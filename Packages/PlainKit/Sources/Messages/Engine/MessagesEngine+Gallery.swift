@@ -108,9 +108,11 @@ extension MessagesEngine {
         END;
         CREATE TRIGGER gallery_link_au AFTER UPDATE OF body, card_url, sort_key, state, mentions ON message
         BEGIN
-          DELETE FROM gallery_link WHERE message_id = new.id;
           INSERT OR IGNORE INTO gallery_link_todo (message_id, conversation_id)
-            SELECT new.id, new.conversation_id WHERE new.state != 4 AND (new.kind = 2 OR instr(new.body, '.') > 0 OR instr(new.body, '://') > 0);
+            SELECT new.id, new.conversation_id WHERE new.state != 4 AND (
+              new.kind = 2 OR instr(new.body, '.') > 0 OR instr(new.body, '://') > 0
+              OR EXISTS (SELECT 1 FROM gallery_link WHERE message_id = new.id));
+          DELETE FROM gallery_link WHERE message_id = new.id;
         END;
         INSERT INTO gallery_link_todo (message_id, conversation_id)
           SELECT id, conversation_id FROM message WHERE state != 4 AND (kind = 2 OR instr(body, '.') > 0 OR instr(body, '://') > 0);
@@ -169,8 +171,19 @@ extension MessagesEngine {
     /// message is unpinned, so it stops taking a place in the account's 200 with no item left to
     /// unpin it from (independent review 7).
     nonisolated static func scanGalleryLinks(
-        conversationRow: Int64?, limit: Int = galleryLinkBatch, in db: Database
+        conversationRow: Int64?, onlyMessage: Int64? = nil, limit: Int = galleryLinkBatch, in db: Database
     ) throws -> (read: Int, unpinned: [SettingsOp]) {
+        var filters = [String]()
+        var values = [Int64]()
+        if let conversationRow {
+            filters.append("t.conversation_id = ?")
+            values.append(conversationRow)
+        }
+        if let onlyMessage {
+            filters.append("t.message_id = ?")
+            values.append(onlyMessage)
+        }
+        values.append(Int64(limit))
         let rows = try Row.fetchAll(
             db,
             sql: """
@@ -178,10 +191,10 @@ extension MessagesEngine {
                 FROM gallery_link_todo t
                 JOIN message m ON m.id = t.message_id
                 LEFT JOIN conversation c ON c.id = m.conversation_id
-                \(conversationRow == nil ? "" : "WHERE t.conversation_id = ?")
+                \(filters.isEmpty ? "" : "WHERE " + filters.joined(separator: " AND "))
                 LIMIT ?
                 """,
-            arguments: conversationRow.map { [$0, limit] } ?? [limit]
+            arguments: StatementArguments(values)
         )
         var unpinned = [SettingsOp]()
         for r in rows {
@@ -286,9 +299,20 @@ extension MessagesEngine {
     /// gallery's gate asks this for the item an action names (lead, review code-10): its cost does
     /// not grow with what the gallery has loaded.
     func galleryItem(key: String, conversationID: String) async -> GalleryItem? {
-        guard let store, let own, let conversation = ID16(uuidString: conversationID), Self.galleryMessage(ofKey: key) != nil else { return nil }
-        // An address waits for its message's own read (an edit since).
-        if Self.isLinkKey(key) { await findGalleryLinks(conversationID: conversationID) }
+        guard let store, let own, let conversation = ID16(uuidString: conversationID), let message = Self.galleryMessage(ofKey: key) else { return nil }
+        // An address waits for its own message's read (an edit since), that message alone
+        // (review code-11): never the chat's whole scan.
+        if Self.isLinkKey(key) {
+            let scan = await store.attempt("messages.galleryItemLinks") { db -> (read: Int, unpinned: [SettingsOp]) in
+                guard let row = try db.conversationRowID(conversation),
+                      let id = try Int64.fetchOne(
+                          db, sql: "SELECT id FROM message WHERE conversation_id = ? AND client_id = ? ORDER BY id LIMIT 1", arguments: [row, message.bytes]
+                      )
+                else { return (0, []) }
+                return try Self.scanGalleryLinks(conversationRow: row, onlyMessage: id, in: db)
+            }
+            syncUnpinned(scan?.unpinned ?? [])
+        }
         let directory = attachmentsFolder()
         let me = own.account.uuidString
         let now = nowMs
@@ -323,8 +347,14 @@ extension MessagesEngine {
             return nil
         }
         let chat = conversation.uuidString
-        let marks = try String.fetchSet(db, sql: "SELECT message FROM hidden_mark WHERE conversation = ?", arguments: [chat])
-        let pins = try String.fetchSet(db, sql: "SELECT item FROM gallery_pin WHERE conversation = ?", arguments: [chat])
+        // That message's mark and pins alone: the read does not grow with the chat.
+        let marks = try String.fetchSet(
+            db, sql: "SELECT message FROM hidden_mark WHERE conversation = ? AND message = ?", arguments: [chat, message.uuidString]
+        )
+        let pins = try String.fetchSet(
+            db, sql: "SELECT item FROM gallery_pin WHERE conversation = ? AND item > ? AND item < ?",
+            arguments: [chat, message.uuidString + "/", message.uuidString + "0"]
+        )
         let units = try galleryBatch(
             tab, conversationRow: conversationRow, chat: chat, after: nil, onlyMessage: found["id"] as Int64, marks: marks, pins: pins, me: me,
             nowMs: nowMs, directory: directory, in: db

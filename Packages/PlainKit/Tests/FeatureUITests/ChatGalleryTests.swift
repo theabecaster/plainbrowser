@@ -199,6 +199,46 @@ import UIKit
         #expect(covered > 100 && open > 100)
     }
 
+    /// The visit is told only the gallery's items it needs (hidden now, or known to it), and
+    /// that changes nothing: in random visits, telling it every item and telling it the filtered
+    /// ones leave the same visit and cover the same quotes (review code-11).
+    @MainActor @Test(arguments: [0, 1, 2, 3] as [UInt64])
+    func theVisitsNotesLeaveOutOnlyWhatChangesNothing(_ seed: UInt64) {
+        var random = SplitMix(seed: seed &+ 0x707e)
+        let ids = (0..<10).map { _ in UUID() }
+        func told(_ hidesMedia: Bool) -> [(id: UUID, marked: Bool, byChat: Bool)] {
+            ids.filter { _ in Bool.random(using: &random) }.map { id in
+                (id, Bool.random(using: &random), hidesMedia && Bool.random(using: &random))
+            }
+        }
+        for _ in 0..<300 {
+            let hidesMedia = Bool.random(using: &random)
+            var visit = HiddenVisit()
+            visit.confirm()
+            for _ in 0..<Int.random(in: 0...5, using: &random) {
+                let id = ids.randomElement(using: &random)!
+                switch Int.random(in: 0..<4, using: &random) {
+                case 0: visit.hide(id)
+                case 1: visit.unhide(id)
+                case 2: visit.showElsewhere([id: (Bool.random(using: &random), Bool.random(using: &random))])
+                default: visit.noteElsewhere(told(hidesMedia))
+                }
+            }
+            let items = told(hidesMedia)
+            let filter = ChatGalleryNoteFilter(hidesMedia: hidesMedia, known: visit.knownElsewhere)
+            // What the gallery asks per item: `byChat` is Hide Media over what carries media.
+            let kept = items.filter { item in
+                let carries = item.byChat || (!hidesMedia && Bool.random(using: &random))
+                return filter.keeps(ChatGalleryCoverQuery(message: item.id, isMarked: item.marked, carriesMedia: carries))
+            }
+            var all = visit, some = visit
+            let coveredAll = all.noteElsewhere(items)
+            let coveredSome = some.noteElsewhere(kept)
+            #expect(all == some)
+            #expect(coveredAll == coveredSome)
+        }
+    }
+
     /// A small seeded generator: the random states are the same on every run.
     nonisolated struct SplitMix: RandomNumberGenerator {
         var state: UInt64
@@ -375,7 +415,8 @@ import UIKit
             host.hidesMedia = false
             let (controller, window) = try await openInfo(model, chat, host: host)
             let media = controller.listedForTest.filter { $0.media != nil }
-            let item = try #require(media.first { $0.media?.state == .ready && $0.media?.file != nil } ?? media.first)
+            // Save needs the photo here (its file), as the menu offers it only then.
+            let item = try #require(media.first { $0.media?.state == .ready && $0.media?.file != nil })
             let other = try #require(controller.listedForTest.first { $0.message != item.message })
             let what = "\(action) \(phase) \(itemGoes ? "gone" : "kept")"
             // The change: the item's message unsent, or another item pinned (the item stays).
@@ -412,6 +453,8 @@ import UIKit
                     controller.heldForTest == 0 && controller.gateTraceForTest.count > traced
                 }
             }
+            // Save then asks its permission through `gated`: its answer comes on a later turn.
+            if action == .save { try await until(controller, "\(what): Save answered") { saved != nil } }
             let trace = try #require(controller.gateTraceForTest.last)
             #expect(trace.id == item.id && trace.ran == !itemGoes, "\(what): \(trace.ran ? "ran" : "refused")")
             // What the action does, only when it ran.
@@ -440,15 +483,64 @@ import UIKit
         host.hidesMedia = false
         let (controller, window) = try await openInfo(model, chat, host: host)
         defer { window.isHidden = true }
-        // One listed but not on screen.
-        controller.view.layoutIfNeeded()
-        let away = try #require(controller.listedForTest.first { controller.cellForTest($0.id) == nil && $0.media?.file != nil })
+        // The Links tab (an address is always here to share), one listed but not on screen.
+        controller.pickForTest(.links)
+        try await until(controller, "the Links tab is listed", each: { controller.view.layoutIfNeeded() }) {
+            controller.selectedTab == .links && !controller.readingForTest && controller.listedForTest.count > 20
+                && controller.listedForTest.allSatisfy { $0.link != nil }
+        }
+        let away = try #require(controller.listedForTest.first { controller.cellForTest($0.id) == nil })
         controller.shareForTest(away.id)
         let sheet = try #require(controller.presentedViewController as? UIActivityViewController)
         let cell = try #require(controller.cellForTest(away.id), "brought on screen")
         let popover = try #require(sheet.popoverPresentationController)
         #expect(popover.sourceView === cell)
         sheet.dismiss(animated: false)
+    }
+
+    /// A tile scrolled away before its stand-in was decoded (the decode cancelled) asks for it
+    /// again when it comes back, never staying blank (review indep-8).
+    @MainActor @Test func aTileBackOnScreenGetsItsStandIn() async throws {
+        let pictures = ChatMediaPictures(maxPixels: 120, limit: 2, cacheBytes: 1_000_000, decodeSignpost: "messages.gallery.decode")
+        var media = ChatMedia(id: UUID().uuidString, index: 0, kind: .photo, aspect: 1, file: nil, state: .remote)
+        media.thumb = try #require(FixturePictures.jpeg(index: 0, aspect: 1, width: 24))
+        let tile = ChatMediaTile(frame: CGRect(x: 0, y: 0, width: 100, height: 100))
+        tile.show(media, pictures: pictures, radius: 0)
+        // Scrolled away before the stand-in came: its decode is cancelled.
+        pictures.cancel(media)
+        // Back on screen: the same item.
+        tile.show(media, pictures: pictures, radius: 0)
+        // One decode per stand-in: this ask waits on the tile's, and answers after it.
+        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in pictures.thumb(media) { _ in done.resume() } }
+        #expect(tile.imageView.image != nil, "the tile shows its stand-in")
+    }
+
+    /// The viewer's Save asks the gallery's gate, as the menu's Save does: held while the photo
+    /// is read, then let through, or refused once its message is gone (review code-11).
+    @MainActor @Test(arguments: [false, true])
+    func theViewersSaveAsksTheGalleryGate(_ itemGoes: Bool) async throws {
+        let model = MessagesFixtureModel(.hidden)
+        let chat = MessagesFixtureModel.MediaConversation.ivy
+        let host = StubHost()
+        host.hidesMedia = false
+        let (controller, window) = try await openInfo(model, chat, host: host)
+        defer { window.isHidden = true }
+        let item = try #require(controller.listedForTest.first { $0.media?.state == .ready && $0.media?.file != nil })
+        let other = try #require(controller.listedForTest.first { $0.message != item.message })
+        controller.tapForTest(item.id)
+        try await until(controller, "the viewer opens") { controller.presentedViewController is MediaViewerController }
+        let viewer = try #require(controller.presentedViewController as? MediaViewerController)
+        model.holdsGalleryReads = true
+        if itemGoes { model.unsend(item.message, in: chat) } else { model.setGalleryPinned(true, item: other, in: chat) }
+        #expect(controller.changeUnreadForTest)
+        var answer: Bool?
+        let asking = Task { @MainActor in answer = await viewer.saveAllowedForTest() }
+        try await until(controller, "Save's permission is held at the gate") { controller.heldForTest == 1 }
+        #expect(answer == nil)
+        model.holdsGalleryReads = false
+        await asking.value
+        #expect(answer == !itemGoes)
+        controller.presentedViewController?.dismiss(animated: false)
     }
 
     /// The chat going while Info shows it (deleted here or on another phone) ends everything at
@@ -586,7 +678,9 @@ import UIKit
         }
         let holds = controller.holdsForTest
         let applies = controller.readAgainAppliesForTest
-        #expect(holds.count == rounds)
+        // Each round's Save is held at least once (the menu's gate; its permission through
+        // `gated` too while the read again is still under way).
+        #expect(holds.count >= rounds)
         // A landing a newer apply took over is applied by that one, and not counted.
         #expect(!applies.isEmpty)
         let worstHold = holds.max() ?? .zero

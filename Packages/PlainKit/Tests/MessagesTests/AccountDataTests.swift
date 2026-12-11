@@ -246,6 +246,10 @@ import Testing
         await server.hold("/v1/account/settings")
         #expect(await ana1.engine.setGalleryPinned(true, key: ka, conversationID: chat))
         #expect(await ana2.engine.setGalleryPinned(true, key: kb, conversationID: chat))
+        // Both phones' writes are under way on the same record (review indep-8): one of them
+        // loses the race when they go.
+        try await eventually("both writes wait at the server") { await server.waitingCount("/v1/account/settings") == 2 }
+        let conflictsBefore = await server.settingsConflicts["ana"] ?? 0
         await server.release("/v1/account/settings")
         try await eventually("both pins on both phones") {
             let one = await galleryPins(ana1), two = await galleryPins(ana2)
@@ -253,6 +257,7 @@ import Testing
             let settled = !pendingOne && !pendingTwo
             return settled && one == [ka: 0, kb: 0] && two == [ka: 0, kb: 0]
         }
+        #expect((await server.settingsConflicts["ana"] ?? 0) > conflictsBefore, "one write met a conflict, and recovered")
         // Unpin on one phone: gone from the other.
         #expect(await ana2.engine.setGalleryPinned(false, key: ka, conversationID: chat))
         try await eventually("unpinned on ana1") { await galleryPins(ana1) == [kb: 0] }

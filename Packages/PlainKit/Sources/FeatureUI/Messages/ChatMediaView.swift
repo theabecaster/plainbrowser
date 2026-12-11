@@ -367,7 +367,9 @@ final class ChatMediaTile: UIView {
             imageView.image = image
             return
         }
-        if shownKey != key {
+        // Another item, or this one with nothing drawn yet (its stand-in's decode was cancelled
+        // when the tile scrolled away; review indep-8): its stand-in is asked for again.
+        if shownKey != key || imageView.image == nil {
             // Another item: its stand-in replaces the old picture now, never a stale one.
             if shownKey?.hasPrefix(item.id + "|") != true { imageView.image = nil }
             shownKey = key

@@ -516,10 +516,7 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
         Task { [weak self] in
             // The viewer closed meanwhile (its message covered): nothing is saved.
             let saved = await MediaSaving.save(file, video: video) { [weak self] in
-                guard let self, self.view.window != nil, !self.isBeingDismissed else { return false }
-                // The gallery's gate: held during its read, refused once the photo is gone.
-                guard let gate = self.gate else { return true }
-                return await gate(item)
+                await self?.saveAllowed(item) ?? false
             }
             guard let self else { return }
             if saved {
@@ -531,6 +528,22 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
             }
         }
     }
+
+    /// Save's permission, asked after Photos' answer: the viewer still up, and the gallery's gate
+    /// (held during its read, refused once the photo is gone).
+    private func saveAllowed(_ item: MediaViewerItem) async -> Bool {
+        guard view.window != nil, !isBeingDismissed else { return false }
+        guard let gate else { return true }
+        return await gate(item)
+    }
+
+    #if DEBUG
+    /// What Save asks for the photo on show, as Save asks it.
+    func saveAllowedForTest() async -> Bool {
+        guard let shown else { return false }
+        return await saveAllowed(shown)
+    }
+    #endif
 
     /// One line over the viewer's foot, gone by itself.
     private func say(_ text: String) {

@@ -40,4 +40,8 @@ extension FixedChoices {
     /// first). The close takes about 0.4 s; if its end never comes, the move starts after this,
     /// in seconds, so a pin is never left unmoved.
     public static let messagesGalleryMenuCloseWait: Double = 0.8
+    /// Reads of an action's one item at the gate while the chat keeps changing under it (each
+    /// read is one message, about a millisecond): three cover a burst of changes; past them the
+    /// action is refused rather than run on an answer older than the model.
+    public static let messagesGalleryGateReads = 3
 }

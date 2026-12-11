@@ -462,6 +462,11 @@ final class ChatGalleryBridge: ChatGalleryHost {
 
     func galleryShowAll(_ loaded: Set<UUID>) { conversation?.showAllHidden(at: nil, alsoLoaded: loaded) }
 
+    func galleryNoteFilter() -> ChatGalleryNoteFilter? {
+        guard let conversation else { return ChatGalleryNoteFilter(hidesMedia: false, known: []) }
+        return ChatGalleryNoteFilter(hidesMedia: conversation.hidesMedia, known: conversation.hiddenVisit.knownElsewhere)
+    }
+
     func galleryNote(_ items: [ChatGalleryCoverQuery]) {
         conversation?.noteGalleryItems(items.map { (id: $0.message, isHidden: $0.isMarked, carriesMedia: $0.carriesMedia) })
     }

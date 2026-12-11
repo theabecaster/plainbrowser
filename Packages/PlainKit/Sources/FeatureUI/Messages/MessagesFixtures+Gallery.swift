@@ -35,15 +35,25 @@ extension MessagesFixtureModel {
 
     public func galleryItem(_ id: String, in conversation: UUID) async -> ChatGalleryItem? {
         if holdsGalleryReads { await withCheckedContinuation { heldGalleryReads.append($0) } }
-        // Trail Crew's own first (its 3,000), found by id alone, as the store reads one message.
-        if var item = galleryOnly[conversation]?.first(where: { $0.id == id }) {
-            item.isPinned = (galleryPins[conversation] ?? []).contains(id)
+        let pinned = (galleryPins[conversation] ?? []).contains(id)
+        // Trail Crew's own (its 3,000) are searched off the main thread, as the store reads one
+        // message off it (review code-11).
+        if let own = galleryOnly[conversation], var item = await Self.find(id, in: own) {
+            item.isPinned = pinned
             return item
         }
+        // A history's item: its message, then that message's items alone.
+        let prefix = String(id.prefix { $0 != "/" })
+        guard let message = history[conversation]?.first(where: { $0.id.uuidString.lowercased() == prefix }) else { return nil }
         for tab in ChatGalleryTab.allCases {
-            if let item = galleryItems(tab, in: conversation).first(where: { $0.id == id }) { return item }
+            if let item = galleryItems(tab, of: [message], pins: pinned ? [id] : Set()).first(where: { $0.id == id }) { return item }
         }
         return nil
+    }
+
+    @concurrent
+    private nonisolated static func find(_ id: String, in items: [ChatGalleryItem]) async -> ChatGalleryItem? {
+        items.first { $0.id == id }
     }
 
     public func setGalleryPinned(_ pinned: Bool, item: ChatGalleryItem, in conversation: UUID) {
@@ -113,8 +123,24 @@ extension MessagesFixtureModel {
     /// A chat's items of a tab, newest first: its history's, then (Trail Crew) its own.
     func galleryItems(_ tab: ChatGalleryTab, in conversation: UUID) -> [ChatGalleryItem] {
         let pins = Set(galleryPins[conversation] ?? [])
+        var items = galleryItems(tab, of: (history[conversation] ?? []).reversed(), pins: pins)
+        for item in galleryOnly[conversation] ?? [] {
+            let fits = switch (tab, item.content) {
+            case (.media, .media), (.links, .link), (.files, .file): true
+            default: false
+            }
+            guard fits else { continue }
+            var item = item
+            item.isPinned = pins.contains(item.id)
+            items.append(item)
+        }
+        return items
+    }
+
+    /// The items of a tab in these history messages, in their order.
+    func galleryItems(_ tab: ChatGalleryTab, of messages: some Sequence<ChatMessage>, pins: Set<String>) -> [ChatGalleryItem] {
         var items = [ChatGalleryItem]()
-        for message in (history[conversation] ?? []).reversed() where message.kind == .message {
+        for message in messages where message.kind == .message {
             let base = { (id: String, index: Int, content: ChatGalleryItem.Content) in
                 ChatGalleryItem(
                     id: id, message: message.id, index: index, sender: message.sender, isOwn: message.isOwn, date: message.date,
@@ -140,16 +166,6 @@ extension MessagesFixtureModel {
                     items.append(base("\(messageID)/l\(i + 1)", 0, .link(ChatGalleryLink(url: link.url))))
                 }
             }
-        }
-        for item in galleryOnly[conversation] ?? [] {
-            let fits = switch (tab, item.content) {
-            case (.media, .media), (.links, .link), (.files, .file): true
-            default: false
-            }
-            guard fits else { continue }
-            var item = item
-            item.isPinned = pins.contains(item.id)
-            items.append(item)
         }
         return items
     }

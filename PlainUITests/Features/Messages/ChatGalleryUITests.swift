@@ -165,27 +165,56 @@ final class ChatGalleryUITests: XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: back, object: nil)], timeout: 5), .completed, "unpinned, it loses the mark")
     }
 
-    /// Show in Chat closes Info and the chat goes to the message: an older one, off screen where
-    /// the chat opened, comes on screen.
+    /// Show in Chat closes Info and the chat goes to the message: an older one, not loaded in the
+    /// chat yet (its history paged, as the store's is), is paged in and comes on screen (review
+    /// indep-8).
     func testShowInChatClosesInfo() throws {
-        let app = launch("media")
-        // Ivy's oldest file, far above the chat's end where it opens.
+        let app = launch("media", extra: ["-PlainMessagesPaged", "6"])
+        // Ivy's oldest file, pages above the chat's end where it opens.
         let bubble = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Trail map.pdf")).firstMatch
-        XCTAssertFalse(bubble.exists && bubble.isHittable, "the file's message starts off screen")
+        XCTAssertFalse(bubble.exists, "the file's message is not loaded in the chat")
+        showInChat(app, "Trail map.pdf")
+        XCTAssertTrue(app.descendants(matching: .any)["chat.messages"].firstMatch.exists, "the chat shows")
+        let there = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in bubble.exists && bubble.isHittable }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [there], timeout: 10), .completed, "the chat paged in the file's message and went to it")
+    }
+
+    /// A hidden item Show All showed in the gallery stays shown through Show in Chat, when its
+    /// message has to be paged into the chat first: the grant passes from the gallery to the
+    /// history (review indep-8).
+    func testShowInChatKeepsAShownHiddenItemShown() throws {
+        let app = launch("hidden", extra: ["-PlainMessagesPaged", "6", "-PlainPrivateLock", "faceID", "-PlainPrivateLockAnswer", "unlock"])
+        let bubble = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Trail map.pdf")).firstMatch
+        XCTAssertFalse(bubble.exists, "the file's message is not loaded in the chat")
         openInfo(app)
         pick(app, "Files")
+        let showAll = app.buttons["chat.gallery.showAll"].firstMatch
+        XCTAssertTrue(showAll.waitFor(timeout: 5), "Hide Media covers the files")
+        showAll.tap()
+        showInChat(app, "Trail map.pdf", opened: true)
+        // Shown, not a cover: the bubble's own name is there to read.
+        let there = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in bubble.exists && bubble.isHittable }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [there], timeout: 10), .completed, "the file's message is paged in and shows, uncovered")
+        XCTAssertEqual(
+            app.descendants(matching: .any).matching(identifier: "chat.cover").matching(NSPredicate(format: "label CONTAINS %@", "Trail map")).count, 0,
+            "no cover for it"
+        )
+    }
+
+    /// The file's row in Files (Info open), its menu's Show in Chat; Info closes.
+    private func showInChat(_ app: XCUIApplication, _ name: String, opened: Bool = false) {
+        if !opened {
+            openInfo(app)
+            pick(app, "Files")
+        }
         let row = app.descendants(matching: .any).matching(identifier: "chat.gallery.file")
-            .matching(NSPredicate(format: "label CONTAINS %@", "Trail map.pdf")).firstMatch
+            .matching(NSPredicate(format: "label CONTAINS %@", name)).firstMatch
         XCTAssertTrue(row.waitFor(timeout: 10), "the file is listed")
         row.press(forDuration: 0.8)
         let show = app.buttons["chat.gallery.showInChat"].firstMatch
         XCTAssertTrue(show.waitFor(timeout: 5))
         show.tap()
         XCTAssertTrue(app.segmentedControls["chat.gallery.tabs"].waitForNonExistence(timeout: 5), "Info closes")
-        XCTAssertTrue(app.descendants(matching: .any)["chat.messages"].firstMatch.exists, "the chat shows")
-        let end = Date().addingTimeInterval(5)
-        while !(bubble.exists && bubble.isHittable), Date() < end { pause(0.2) }
-        XCTAssertTrue(bubble.isHittable, "the chat went to the file's message")
     }
 
     /// A file's row opens it in Quick Look over Info; Done comes back to Info.

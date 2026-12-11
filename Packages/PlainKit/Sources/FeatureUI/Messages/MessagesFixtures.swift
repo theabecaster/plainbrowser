@@ -131,6 +131,7 @@ public final class MessagesFixtureModel: MessagesUIModel {
         self.sendDelay = sendDelay
         me = ChatPerson(id: Self.id(0), name: "Abe", handle: "abe")
         setup = scenario == .setupWaiting ? .waitingForKey : scenario == .setupMissing || scenario == .setupFresh ? .keyMissing : nil
+        defer { pageHistories() }
         guard scenario != .empty, scenario != .setupWaiting, scenario != .setupFresh else { return }
         if scenario == .media || scenario == .hidden || scenario == .gallery {
             buildMedia()
@@ -380,11 +381,39 @@ public final class MessagesFixtureModel: MessagesUIModel {
             }
         }
     }
-    public func hasEarlier(in conversation: UUID) -> Bool { false }
-    public func loadEarlier(in conversation: UUID) async {}
+    /// `-PlainMessagesPaged <n>`: each history is loaded from its newest `n` messages, and
+    /// earlier pages of `n` come in as the chat asks, as the engine's do (a gallery item's message
+    /// may be in none yet; review indep-8). Off: the whole history at once.
+    nonisolated static let pageSize: Int? = {
+        let arguments = ProcessInfo.processInfo.arguments
+        guard let at = arguments.firstIndex(of: "-PlainMessagesPaged"), at + 1 < arguments.count else { return nil }
+        return Int(arguments[at + 1])
+    }()
+
+    /// Paged: how many of a history's oldest messages are not loaded yet.
+    var unloaded: [UUID: Int] = [:]
+
+    /// Paged: every history loaded from its newest page; what comes later is loaded as it comes.
+    private func pageHistories() {
+        guard let size = Self.pageSize else { return }
+        for (conversation, messages) in history { unloaded[conversation] = max(0, messages.count - size) }
+    }
+
+    private func notLoaded(_ conversation: UUID) -> Int {
+        min(unloaded[conversation] ?? 0, history[conversation]?.count ?? 0)
+    }
+
+    public func hasEarlier(in conversation: UUID) -> Bool { notLoaded(conversation) > 0 }
+
+    public func loadEarlier(in conversation: UUID) async {
+        guard let size = Self.pageSize else { return }
+        // A page's read takes a moment, as the store's does.
+        try? await Task.sleep(for: .milliseconds(120))
+        unloaded[conversation] = max(0, notLoaded(conversation) - size)
+    }
 
     public func messages(in conversation: UUID) -> [ChatMessage] {
-        let messages = history[conversation] ?? []
+        let messages = Array((history[conversation] ?? []).dropFirst(notLoaded(conversation)))
         let hidesMedia = summary(conversation)?.hidesMedia ?? false
         // A quote of a hidden message says so until it is shown, as the engine's quotes do.
         let hidden = Set(messages.filter { HiddenMessages.isHidden($0, hidesMedia: hidesMedia) }.map(\.id))

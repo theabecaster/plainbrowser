@@ -553,6 +553,40 @@ import Testing
         let pending = try await world.store.read { db in try db.engineValue("settings.pending") }
         let ops = try JSONDecoder().decode([MessagesEngine.SettingsOp].self, from: try #require(pending))
         #expect(ops.contains { if case .galleryPin(chat, one, false) = $0 { true } else { false } })
+        // Its last link edited into plain words (no "." or "://" left): it is still read again,
+        // as it had links, and that pin goes too (reviews code-11, indep-8).
+        try await world.store.write { db in
+            try db.execute(sql: "UPDATE message SET body = ? WHERE id = ?", arguments: ["never mind", message.row])
+        }
+        let last = try await world.store.write { db in try MessagesEngine.scanGalleryLinks(conversationRow: nil, in: db) }
+        #expect(last.unpinned.compactMap { op -> String? in
+            if case .galleryPin(chat, let item, false) = op { return item }
+            return nil
+        } == [two])
+        #expect(try await world.pinned(.links).items.isEmpty)
+        #expect(try await world.all(.links).isEmpty)
+        // A message with no links that stays without (a typo fixed) is not queued.
+        let plain = try await world.message(kind: .text, body: "hello")
+        try await world.store.write { db in
+            try db.execute(sql: "UPDATE message SET body = ? WHERE id = ?", arguments: ["hello there", plain.row])
+        }
+        let queued = try await world.store.read { db in try Int64.fetchOne(db, sql: "SELECT count(*) FROM gallery_link_todo") }
+        #expect(queued == 0)
+    }
+
+    /// The gate's one-item read of a link reads that message's waiting addresses alone: the
+    /// chat's other waiting messages stay waiting (review code-11).
+    @Test func oneLinkReadScansOnlyItsOwnMessage() async throws {
+        var world = try World()
+        try await world.setUp()
+        let mine = try await world.message(kind: .text, body: "see https://mine.example.com")
+        let other = try await world.message(kind: .text, body: "and https://other.example.com")
+        let scan = try await world.store.write { db in
+            try MessagesEngine.scanGalleryLinks(conversationRow: 1, onlyMessage: mine.row, in: db)
+        }
+        #expect(scan.read == 1)
+        let waiting = try await world.store.read { db in try Int64.fetchAll(db, sql: "SELECT message_id FROM gallery_link_todo") }
+        #expect(waiting == [other.row])
     }
 
     /// On disk: a pin and a page survive closing and opening the store again (a relaunch).

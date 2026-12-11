@@ -181,6 +181,13 @@ nonisolated struct HiddenVisit: Equatable {
         }
     }
 
+    /// The messages elsewhere this visit knows of (its own marks, grants, and those last told
+    /// hidden): with the ones hidden now, all `noteElsewhere` needs told; any other item told
+    /// would change nothing (the gallery leaves them out, so the main thread is not spent on them).
+    var knownElsewhere: Set<UUID> {
+        Set(marks.keys).union(grantedElsewhere).union(markedElsewhere).union(mediaElsewhere)
+    }
+
     /// Show All found these hidden messages loaded outside this history (the chat's gallery),
     /// hidden as the gallery last told (`marked`, `byChat`): they show, and that is what a later
     /// report is judged against (`noteElsewhere`; Codex rounds 45 and 46).

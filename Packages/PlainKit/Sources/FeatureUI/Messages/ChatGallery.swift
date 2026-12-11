@@ -109,6 +109,18 @@ nonisolated public struct ChatGalleryCoverQuery: Hashable, Sendable {
     }
 }
 
+/// Which of the gallery's items the visit needs told (`ChatGalleryHost.galleryNoteFilter`): the
+/// ones hidden now (marked, or carrying media in a chat that hides it) and the ones it knows of
+/// (`HiddenVisit.knownElsewhere`). Worked out off the main thread with the notes.
+nonisolated struct ChatGalleryNoteFilter: Equatable, Sendable {
+    var hidesMedia: Bool
+    var known: Set<UUID>
+
+    func keeps(_ item: ChatGalleryCoverQuery) -> Bool {
+        item.isMarked || (hidesMedia && item.carriesMedia) || known.contains(item.message)
+    }
+}
+
 extension HiddenCoverRule {
     /// A gallery item's message, asked by the visit's one rule.
     nonisolated func isCovered(_ item: ChatGalleryCoverQuery) -> Bool {

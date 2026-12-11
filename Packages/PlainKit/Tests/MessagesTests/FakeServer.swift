@@ -129,6 +129,8 @@ actor FakeServer: MessagesTransport {
     private var forgotten: [String: Set<Data>] = [:]
     private var historyFloors: [String: UInt64] = [:]
     private var settingsHistory: [String: [Data]] = [:]
+    /// Settings writes answered 409 (a stale base), by account name: a conflict test's proof.
+    private(set) var settingsConflicts: [String: Int] = [:]
     /// Every list each account published, in order (api §4 `devices/history`), by account name.
     private var lists: [String: [[String: Any]]] = [:]
     /// The account's read position per conversation (`account_read`, api §7), by account name.
@@ -753,6 +755,7 @@ actor FakeServer: MessagesTransport {
             let current = settings[session.name]?.revision ?? 0
             guard base == current else {
                 if base + 1 == current, settings[session.name]?.blob == blob { return (200, ["revision": current]) }
+                settingsConflicts[session.name, default: 0] += 1
                 return (409, ["error": "revision_conflict", "message": "", "revision": current])
             }
             if let old = settings[session.name] { settingsHistory[session.name, default: []].append(old.blob) }

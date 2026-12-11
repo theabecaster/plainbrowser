@@ -40,6 +40,8 @@ protocol ChatGalleryHost: AnyObject {
 extension ChatGalleryHost {
     /// The visit covers this item now.
     func galleryIsCovered(_ item: ChatGalleryCoverQuery) -> Bool { galleryCoverRule().isCovered(item) }
+    /// Which items `galleryNote` needs: nil, every one.
+    func galleryNoteFilter() -> ChatGalleryNoteFilter? { nil }
 }
 
 /// Info's one list (docs/research/chat-gallery-design.md §3): the chat's own rows, then the
@@ -418,12 +420,13 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         guard !closed else { return }
         let marks = model.summary(conversation)?.hiddenMessageIDs
         notedMarks = marks
-        host?.galleryNote(Self.notes(Array(tabs.values), marks: marks))
+        host?.galleryNote(Self.notes(Array(tabs.values), marks: marks, filter: host?.galleryNoteFilter()))
     }
 
     /// Every loaded item of every tab for the visit, one entry per message: marked or not by the
-    /// chat's marks, carrying media or not.
-    nonisolated static func notes(_ tabs: [TabData], marks: Set<UUID>?) -> [ChatGalleryCoverQuery] {
+    /// chat's marks, carrying media or not; only those `filter` keeps (the rest would change
+    /// nothing in the visit).
+    nonisolated static func notes(_ tabs: [TabData], marks: Set<UUID>?, filter: ChatGalleryNoteFilter? = nil) -> [ChatGalleryCoverQuery] {
         var byMessage = [UUID: ChatGalleryCoverQuery]()
         for data in tabs {
             for item in data.pinned + data.items {
@@ -435,7 +438,8 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
                 byMessage[item.message] = query
             }
         }
-        return Array(byMessage.values)
+        guard let filter else { return Array(byMessage.values) }
+        return byMessage.values.filter(filter.keeps)
     }
 
     override func viewDidDisappear(_ animated: Bool) {
@@ -545,9 +549,22 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         #endif
         let model = model, conversation = conversation
         Task { [weak self] in
-            let now = await model.galleryItem(id, in: conversation)
+            // A change the model published while the item was read (an edit, an Undo Send, a
+            // delete after the read began) reads it again, so the answer is never older than the
+            // model (review code-11). Bounded: past the tries, the action is refused.
+            var now: ChatGalleryItem?
+            var settled = false
+            for _ in 0..<FixedChoices.messagesGalleryGateReads {
+                let before = model.galleryRevision(of: conversation)
+                now = await model.galleryItem(id, in: conversation)
+                if model.galleryRevision(of: conversation) == before {
+                    settled = true
+                    break
+                }
+            }
             // Ended meanwhile (Info closed, the chat gone): already refused.
             guard let self, let action = self.held.removeValue(forKey: turn) else { return }
+            if !settled { now = nil }
             self.finish(action, now.flatMap(self.uncovered))
             #if DEBUG
             self.changedForTest()
@@ -716,8 +733,10 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     }
 
     @concurrent
-    nonisolated static func planned(_ inputs: ListInputs, notesOf tabs: [TabData], marks: Set<UUID>?) async -> (ListPlan, [ChatGalleryCoverQuery]) {
-        (plan(inputs), notes(tabs, marks: marks))
+    nonisolated static func planned(
+        _ inputs: ListInputs, notesOf tabs: [TabData], marks: Set<UUID>?, filter: ChatGalleryNoteFilter?
+    ) async -> (ListPlan, [ChatGalleryCoverQuery]) {
+        (plan(inputs), notes(tabs, marks: marks, filter: filter))
     }
 
     /// Applies the list now, worked out on the main thread: for what must show at once (the
@@ -746,15 +765,21 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         let key = listKey()
         let marks = model.summary(conversation)?.hiddenMessageIDs
         let all = Array(tabs.values)
+        let filter = host?.galleryNoteFilter()
         Task { [weak self] in
-            let (plan, notes) = await Self.planned(inputs, notesOf: all, marks: marks)
+            let (plan, notes) = await Self.planned(inputs, notesOf: all, marks: marks, filter: filter)
             guard let self, self.planTurn == turn else { return }
             let interval = landing.map { _ in Signposts.signposter.beginInterval(Signposts.messagesGalleryReadAgainApply) }
             let started = ContinuousClock.now
             self.planning = false
             if !self.closed {
-                self.notedMarks = marks
-                self.host?.galleryNote(notes)
+                if self.host?.galleryNoteFilter() == filter, self.model.summary(self.conversation)?.hiddenMessageIDs == marks {
+                    self.notedMarks = marks
+                    self.host?.galleryNote(notes)
+                } else {
+                    // The visit or the marks changed meanwhile: told as they are now.
+                    self.noteItems()
+                }
             }
             if self.listKey() == key {
                 self.applyPlan(plan, key: key, animated: animated)
@@ -1724,14 +1749,22 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         guard let media = item.media, let file = media.file else { return }
         Signposts.signposter.emitEvent(Signposts.messagesGalleryAction, "save")
         let id = item.id
+        // Photos' permission can take a while: covered or gone meanwhile, nothing is saved. The
+        // gate answers for the item as the model has it then (review code-9: the cached list
+        // alone let a revoked item through).
+        let allowed: @MainActor @Sendable () async -> Bool = { [weak self] in
+            guard let self else { return false }
+            return await self.gated(id) != nil
+        }
+        #if DEBUG
+        let stand = savesForTest
+        #endif
         Task { [weak self] in
-            // Photos' permission can take a while: covered or gone meanwhile, nothing is saved.
-            // Listed and not covered as the list and the visit are then, a read again landed first
-            // (review code-9: the cached list alone let a revoked item through).
-            let saved = await MediaSaving.save(file, video: media.kind == .video) { [weak self] in
-                guard let self else { return false }
-                return await self.gated(id) != nil
-            }
+            #if DEBUG
+            let saved = if let stand { await stand(allowed) } else { await MediaSaving.save(file, video: media.kind == .video, allowed: allowed) }
+            #else
+            let saved = await MediaSaving.save(file, video: media.kind == .video, allowed: allowed)
+            #endif
             self?.viewerSay(saved ? MessagesWording.saved : MessagesWording.couldNotSave)
             if saved { Haptic.success.play(in: self?.view) }
         }
@@ -1869,9 +1902,22 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     var openWhenHereForTest: String? { openWhenHere }
     /// The menu's Pin or Unpin, through the gate.
     func pinForTest(_ id: String, _ pinned: Bool) { gate(id) { $0.setPinned(pinned, $1) } }
-    /// What Save's permission asks (`gated`, which wraps this gate), answered by `done`.
+    /// Photos in package tests: what the real Save does with its permission (`allowed`, the gate
+    /// through `gated`) in place of the photo library.
+    var savesForTest: (@MainActor (_ allowed: @MainActor @Sendable () async -> Bool) async -> Bool)?
+    /// The menu's Save as a tap runs it (the gate, then Save and its permission through `gated`),
+    /// answered by `done`: saved or not.
     func saveForTest(_ id: String, _ done: @escaping @MainActor (Bool) -> Void) {
-        gate(id, refused: { done(false) }) { _, _ in done(true) }
+        savesForTest = { [weak self] allowed in
+            let saved = await allowed()
+            done(saved)
+            self?.changedForTest()
+            return saved
+        }
+        gate(id, refused: { [weak self] in
+            done(false)
+            self?.changedForTest()
+        }) { $0.save($1) }
     }
     /// Info closed for good (Info dismissed, or the chat gone).
     var closedForTest: Bool { closed }

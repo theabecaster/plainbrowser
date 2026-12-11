@@ -431,7 +431,9 @@ The hold menu is the system's context menu: its lift and haptic, nothing of Plai
   off the main thread from values (`ChatInfoViewController.plan`, the visit as
   `HiddenCoverRule`, the chat's own rule). The main thread tells the visit and applies the finished snapshot.
   What must show at once (the visit, a Hide, a tab change, a Pin's move) still applies on the
-  main thread. A new message alone applies nothing until its read lands.
+  main thread. A new message alone applies nothing until its read lands. The visit is told only
+  the items it needs (hidden now, or known to it: `ChatGalleryNoteFilter`), so its own work on
+  the main thread grows with the hidden ones, not the gallery.
 - An action during a read again (a tap, a menu action, Save, Share) reads only its own item
   (`galleryItem`: its message alone, off the main thread), never waits for the read again.
 - The 3,000-item fixture (a group with 2,400 photos and videos, 400 links, 200 files over 18

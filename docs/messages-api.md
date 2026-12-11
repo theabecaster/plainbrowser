@@ -915,9 +915,10 @@ Passport row "Notices" only while the list has an entry; the gravest unseen `toa
 (ban, then removal, then answers) becomes the shell's toast after a `seen` call agrees; opening
 Notices acknowledges the entries on screen. A decision whose target changed since (an unban the
 person has not seen, then a new ban; the previous build's change during a deploy) asks for no
-toast and claims none: the newest decision tells. Such an acknowledgment counts the entry seen
-but does not spend its toast: if the server later takes the decision as it stands (the backfill),
-the revision is unseen again and its toast is owed. A banned account keeps the Passport's ban notice,
+toast and claims none: the newest decision tells. Such an acknowledgment counts the entry seen,
+but spends no toast and starts no appeal window: if the server later takes the decision as it
+stands (the backfill), that is a new revision, unseen, with its toast when one was owed, and
+its window starts at the next acknowledgment. A banned account keeps the Passport's ban notice,
 whose "Ask for a Review" opens the appeal field when the ban's Notice has `can_appeal`. Report
 entries ("Report reviewed") are quiet: never a toast.
 

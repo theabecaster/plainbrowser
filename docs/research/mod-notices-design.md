@@ -374,8 +374,9 @@ Notice = {"id", "rev": 3, "kind": "comment" | "ban", "phase": "hidden" | "remove
           "seen": true, "toast": false,    // toast: this revision deserves a toast and had none
           "claimed": false}                // seen by this session's acknowledgment (seen_by): its toast alone
                                            // both false while the decision is not its target's (review 63);
-                                           // an acknowledgment then records no seen_by, and if the backfill
-                                           // adopts the decision its toast is owed again (review 65)
+                                           // an acknowledgment then records no seen_by and starts no window;
+                                           // if the backfill adopts the decision it is a new revision, unseen,
+                                           // with its toast and its dropped push or email (reviews 65, 67)
 ```
 
 An app that meets a `kind`, `phase` or `answer` it does not know shows the entry's date and
@@ -389,7 +390,9 @@ reports).
 with `not_before` 10 minutes ahead. The job reads a due row without a lock, then locks the
 event's row and the outbox row in that order (§6's order),
 drops the row if the event has moved on (a newer `rev`, a retraction, a deleted account), sends
-with a 10-second limit while it holds the lock, marks it and commits; a reversal therefore waits
+with a 10-second limit while it holds the lock, marks it and commits (a run stops taking rows
+after 20 seconds, so a provider that never answers holds the minute jobs only that long; the
+rest wait for the next run); a reversal therefore waits
 for a send in flight and is then told as a reversal. A crash between the send and the commit can
 send one notice twice: the email carries an idempotency key (event and revision) and the push a
 collapse id, which the providers honour within their own windows; beyond that one duplicate is
@@ -884,7 +887,9 @@ Where the build differs from the text above, and why:
   decision's own time; `appeals reverse` needs a waiting appeal and `unban` checks it before the
   `banned/` object goes; `reports close` with the same outcome changes nothing.
 - After round 2: a decision's last revision is kept in `mod_targets` when its row goes (a
-  trigger), so revisions never restart after retention or a backfill; repaired reversals queue
+  trigger), so revisions never restart after retention or a backfill; a comment's is kept for
+  good under a hash of its id (review 68: a client picks comment ids, and an author can post
+  again under one once everything about the old comment is gone); repaired reversals queue
   the push and email an ordinary one would; operator moves lock the open reporters' account rows
   before any comment row (Delete Account's order); `reports close` rechecks under the report's
   lock; `status` lists bans without decisions and decisions without bans; one 10-second limit
@@ -899,8 +904,9 @@ Where the build differs from the text above, and why:
   the column that build already honours (`hold_released_at`, moved to 7 days before the 180-day
   cap and put back after; `report_keeps`), never through the safety-or-legal `hold` flag, which
   stays the operator's. A release by either build (`reports hold <id> off`) cannot shorten it:
-  0031's `report_kept` trigger remembers any written release as the one to put back and keeps
-  the later of it and `kept_until` (reviews 64, 65). Reports carry a revision (`rev`, migration `0031`, moved by a trigger on any build's
+  0031's `report_kept` trigger remembers every release written while a keep exists, whatever
+  its value, as the one to put back, and keeps the later of it and `kept_until`; the keep's own
+  writes mark their transaction (`plain.keep_write`) and pass (reviews 64, 65, 67). Reports carry a revision (`rev`, migration `0031`, moved by a trigger on any build's
   change of state or outcome); `reports close --rev` refuses a stale close. `appeals reverse`
   needs the bucket only for a ban.
 - Rounds 39 to 60 kept finding one class: the previous build changes comments and bans without

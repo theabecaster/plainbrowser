@@ -408,7 +408,9 @@ Nothing changed` on stderr with exit 1. Every change below:
   `--answer` (default `kept`) and an optional `--note`; `--rule` refused.
 - Revisions never repeat on one target: a new decision on a comment (or a new ban of an
   account) starts one past the previous decision's last revision, so a command retried with an
-  old `--rev` can never act on a newer decision.
+  old `--rev` can never act on a newer decision. A comment's last revision is kept for good
+  (under a hash of its id), so a comment id used again after everything about the old comment
+  is gone goes on from there.
 - During a deploy the previous build changes comments and bans without decisions. Every command
   and answer on a decision whose target changed since is refused: `refused: the target changed
   since this decision (a previous build changed it without a decision); run notices backfill,

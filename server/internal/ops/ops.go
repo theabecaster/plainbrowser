@@ -1113,6 +1113,9 @@ func (e *Env) ban(ctx context.Context, who string, flags map[string]string) erro
 			}
 			var rep any
 			switch {
+			case result == "already_banned":
+				// This attempt attached no report, and the standing ban's
+				// decision does not keep one: null, never the one sent.
 			case report != "":
 				rep = map[string]any{"id": reportID.ID, "kind": "message"}
 			case commentReport != "":

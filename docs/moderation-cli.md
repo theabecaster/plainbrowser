@@ -605,7 +605,7 @@ Success (exit 0):
 |---|---|
 | `reports close` | `"report": {"id", "kind": "message" \| "comment" \| "ai", "state": "closed", "outcome", "rev"}` (`rev` after the close) |
 | `comments hold\|remove\|restore` | `"comment": {"id", "state", "rule": n \| null, "silent": bool, "author": "<uuid>" \| null}`, `"decision": {"id", "rev", "state"} \| null`, `"note": "already held; nothing changed" \| "retracted: the person was never told" \| … \| null` |
-| `ban` | `"account": Account`, `"result": "banned" \| "already_banned"`, `"rule"`, `"report": {"id", "kind": "message" \| "comment"} \| null`, `"decision": {"id", "rev", "state"} \| null` (the standing ban's), `"generation": "<opaque>" \| null` (the account's after: `--generation` for the next command) |
+| `ban` | `"account": Account`, `"result": "banned" \| "already_banned"`, `"rule"` and `"report": {"id", "kind": "message" \| "comment"} \| null` (the report this command attached to its ban; null for `already_banned`, which attaches none, whatever report it was sent with), `"decision": {"id", "rev", "state"} \| null` (the standing ban's), `"generation": "<opaque>" \| null` (the account's after: `--generation` for the next command) |
 | `unban` | `"account": Account`, `"result": "unbanned" \| "not_banned" \| "not_banned_leftover_removed"`, `"decision": {"id", "rev", "state"} \| null`, `"note": "…" \| null`, `"generation"` |
 | `appeals uphold\|reverse` | `"decision": {"id", "rev", "state", "phase"}` (after the answer), `"verb": "upheld" \| "reversed"`, `"answer": "kept" \| "rule" \| "context" \| null` (as stored), `"rule": n \| null`, `"comment": {"id", "state": "…" \| null} \| null` (null state: its row is gone), `"ban": {"result": "kept" \| "unbanned" \| …} \| null` |
 

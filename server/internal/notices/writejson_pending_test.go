@@ -607,20 +607,47 @@ func TestOpOverlapAfterTheFence(t *testing.T) {
 			release.Do(func() { close(goOn) })
 			t.Fatalf("%s: A's lock: %d killed", w.name, n)
 		}
+		// A's transaction: the one session left open, idle, in this database.
+		aPid := e.count(`SELECT pid FROM pg_stat_activity WHERE datname = current_database() AND state = 'idle in transaction'`)
 		go func() {
 			out, _ := e.runOps(nil, full...)
 			bDone <- out
 		}()
-		// B waits on a lock A's transaction holds (or has not come yet).
-		for try := 0; try < 100 && e.count(`SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND datname = current_database()`) == 0; try++ {
-			time.Sleep(20 * time.Millisecond)
+		// B waits on A's transaction itself before A goes on.
+		waiting := false
+		for try := 0; try < 250 && !waiting; try++ {
+			waiting = e.count(`SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND $1::int = ANY (pg_blocking_pids(pid))`, aPid) == 1
+			if !waiting {
+				time.Sleep(20 * time.Millisecond)
+			}
 		}
 		release.Do(func() { close(goOn) })
+		if !waiting {
+			<-done
+			<-bDone
+			t.Fatalf("%s: B never waited on A's transaction (pid %d)", w.name, aPid)
+		}
 		a, b := decode(t, <-done), decode(t, <-bDone)
 		if a["ok"] != true || a["changed"] != true || b["code"] != "op_used" || !eff.all() ||
 			e.count(`SELECT count(*) FROM ops_log WHERE op_id = $1`, token) != 1 ||
 			e.str(`SELECT coalesce(changed::text, 'pending') FROM ops_log WHERE op_id = $1`, token) != "true" {
 			t.Fatalf("%s: A %v, B %v (effect %v)", w.name, a, b, eff.all())
 		}
+	}
+}
+
+// A repeat ban under the same rule with another report attaches none: its
+// object's report is null, never the one it was sent with.
+func TestRepeatBanNamesNoReport(t *testing.T) {
+	e := newEnv(t)
+	ana, ben, cy := e.user("ana"), e.user("ben"), e.user("cy")
+	a, b := e.report(ben, e.post(ana, "first")), e.report(cy, e.post(ana, "second"))
+	first := e.opsJSON("ban", "@ana", "--rule", "3", "--comment-report", a.String(), "--json", "--op", e.tok("reporta"))
+	if rep, _ := first["report"].(map[string]any); rep["id"] != a.String() {
+		t.Fatalf("the ban: %v", first)
+	}
+	m := e.opsJSON("ban", "@ana", "--rule", "3", "--comment-report", b.String(), "--json", "--op", e.tok("reportb"))
+	if m["result"] != "already_banned" || m["report"] != nil {
+		t.Fatalf("the repeat: %v", m)
 	}
 }

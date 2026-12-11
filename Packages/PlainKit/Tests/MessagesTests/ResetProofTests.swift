@@ -256,6 +256,113 @@ struct ResetProofTests {
 
     /// A deleted install's session that the vault never took (the Keychain refused it): the new
     /// install keeps it as a pending sign-out, whose answer names the proof.
+    /// An engine on the same Keychain after Plain was deleted and installed again: its files are
+    /// gone (a new folder), the Keychain stays.
+    static func reinstalled(_ store: InMemorySecretStore, server: FakeServer) throws -> (MessagesEngine, URL, String) {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "reset-reinstall-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let suite = "ResetProofTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        var config = MessagesEngineConfiguration(
+            server: .dev, directory: directory, clientHeader: "ios/1/1",
+            secrets: FreshInstallSecrets(store, defaults: defaults, directory: directory), transport: server, devAuthSecret: "s"
+        )
+        config.baseURL = Self.base
+        config.accountKeyWait = 0.1
+        config.accountKeyPoll = 0.05
+        config.enrollRetryDelay = nil
+        return (MessagesEngine(config), directory, suite)
+    }
+
+    /// The class of rx-adv4/rx-code5/rx-adv5 (a token left where only an app file found it):
+    /// the owner, offline and unaware of the run's first Start Fresh, signs out; then Plain is
+    /// deleted and installed again, which empties the list of pending sign-outs. The token is
+    /// still a proof at the next start.
+    @Test func anOfflineSignOutThenAReinstallKeepsTheProof() async throws {
+        let server = FakeServer()
+        let (old, new) = try await phones(server)
+        let account = try #require(ID16(uuidString: await old.accountID))
+        let oldToken = try #require(try old.secrets.read(.session))
+        await old.engine.setActive(false)
+        await server.setProofOnReplace(true)
+        try await new.engine.replaceAccountKey()
+        await server.fail("/v1/devices/me/push", times: 1000)
+        try await old.engine.signOut()
+        await old.engine.leavingTask?.value
+        await server.fail("/v1/devices/me/push", times: 0)
+        let (engine, directory, suite) = try Self.reinstalled(old.secrets, server: server)
+        defer {
+            try? FileManager.default.removeItem(at: directory)
+            UserDefaults().removePersistentDomain(forName: suite)
+        }
+        await engine.boot()
+        await engine.checkEndedAccount()
+        await engine.retryPendingSignOut()
+        #expect(try Self.proofs(old.secrets, account) == [oldToken], "the reinstall lost the offline Sign Out's proof")
+    }
+
+    /// The run's first Start Fresh lands between Sign Out's push unregistration and its sign-out,
+    /// which the server answers 204 for a session already gone (review rx-code5): the token is
+    /// still a proof at the next start.
+    @Test func aSignOutRacingTheFirstStartFreshKeepsTheProof() async throws {
+        let server = FakeServer()
+        let (old, _) = try await phones(server)
+        let account = try #require(ID16(uuidString: await old.accountID))
+        let oldToken = try #require(try old.secrets.read(.session))
+        await old.engine.setActive(false)
+        await server.setProofOnReplace(true)
+        await server.setEndsOnPushUnregister(true)
+        try await old.engine.signOut()
+        await old.engine.leavingTask?.value
+        #expect(await old.engine.pendingSignOutIDs().isEmpty, "the sign-out did not finish")
+        await old.engine.checkEndedAccount()
+        #expect(try proofs(old, account) == [oldToken], "the 204 dropped the proof")
+    }
+
+    /// A reinstall whose check cannot hand the old session over (the Keychain refuses the pending
+    /// sign-out and the vault, review rx-adv5): no sign-in writes over the old token until it can.
+    /// The sign-in fails and changes nothing; tried again once the Keychain answers, it works and
+    /// the token is a proof at the next start.
+    @Test func aReinstallThatCannotHandOverTheOldSessionNeverOverwritesIt() async throws {
+        let server = FakeServer()
+        let (old, new) = try await phones(server)
+        let account = try #require(ID16(uuidString: await old.accountID))
+        let oldToken = try #require(try old.secrets.read(.session))
+        await old.engine.setActive(false)
+        await server.setProofOnReplace(true)
+        try await new.engine.replaceAccountKey()
+        let (engine, directory, suite) = try Self.reinstalled(old.secrets, server: server)
+        defer {
+            try? FileManager.default.removeItem(at: directory)
+            UserDefaults().removePersistentDomain(forName: suite)
+        }
+        old.secrets.refusesWrite = Self.refusing(["vault", "signOut"])
+        await #expect(throws: (any Error).self) { try await engine.signInForDevelopment(name: "ana") }
+        #expect(try old.secrets.read(.session) == oldToken, "a sign-in wrote over the old session's token")
+        old.secrets.refusesWrite = nil
+        try await engine.signInForDevelopment(name: "ana")
+        await engine.checkEndedAccount()
+        await engine.retryPendingSignOut()
+        await engine.checkEndedAccount()
+        #expect(try Self.proofs(old.secrets, account) == [oldToken])
+    }
+
+    /// The clock set back, a full room, and an eviction that fails (review rx-adv5): the newest
+    /// proof is the newest by the order the vault kept them in, never by the clock, and is sent.
+    @Test func aProofKeptWithTheClockBackIsStillTheNewest() throws {
+        let store = InMemorySecretStore()
+        let vault = ResetProofVault(store)
+        let account = ID16.random()
+        let day: UInt64 = 86_400_000
+        for i in 0..<8 { try vault.record(Crypto.random32(), .proof(account), nowMs: (100 + UInt64(i)) * day) }
+        let newest = Crypto.random32()
+        store.refusesDelete = { if case .resetProof = $0 { true } else { false } }
+        try vault.record(newest, .proof(account), nowMs: 1 * day)
+        store.refusesDelete = nil
+        #expect(try vault.proofs(account, nowMs: 1 * day).first == newest, "the clock decided which proof is newest")
+        #expect(try vault.proofs(account, nowMs: 1 * day).count == 8)
+    }
+
     @Test func aReinstallKeepsTheEndedToken() async throws {
         let server = FakeServer()
         let directory = FileManager.default.temporaryDirectory.appending(path: "reset-proof-\(UUID().uuidString)")

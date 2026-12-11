@@ -19,6 +19,8 @@ struct ResetProofModelTests {
     enum Step: CustomStringConvertible {
         case hear, hearBare, start, signIn, signOut, reinstall
         case raceHearSignOut, raceHearSignIn
+        /// The network goes (true) or comes back (false): a Sign Out then stays pending.
+        case offline(Bool)
         case faults(read: Set<String>, write: Set<String>, delete: Set<String>)
         case clock(hours: Int)
 
@@ -34,6 +36,7 @@ struct ResetProofModelTests {
             case .raceHearSignIn: "race(hear, signIn)"
             case .faults(let r, let w, let d): "faults(read: \(r.sorted()), write: \(w.sorted()), delete: \(d.sorted()))"
             case .clock(let h): "clock(\(h)h)"
+            case .offline(let on): "offline(\(on))"
             }
         }
     }
@@ -62,7 +65,7 @@ struct ResetProofModelTests {
 
     static func randomStep(_ rng: inout Seeded) -> Step {
         func subset() -> Set<String> { Set(items.filter { _ in Int.random(in: 0..<3, using: &rng) == 0 }) }
-        switch Int.random(in: 0..<12, using: &rng) {
+        switch Int.random(in: 0..<13, using: &rng) {
         case 0: return .hear
         case 1: return .hearBare
         case 2: return .start
@@ -73,6 +76,7 @@ struct ResetProofModelTests {
         case 7: return .raceHearSignIn
         case 8, 9: return .faults(read: subset(), write: subset(), delete: subset())
         case 10: return .faults(read: [], write: [], delete: [])
+        case 11: return .offline(Bool.random(using: &rng))
         default: return .clock(hours: Int.random(in: -48...120, using: &rng))
         }
     }
@@ -81,7 +85,25 @@ struct ResetProofModelTests {
     @Test(arguments: Array(UInt64(1)...UInt64(40))) func theProofIsNeverLost(seed: UInt64) async throws {
         var rng = Seeded(state: seed)
         let plan = (0..<Self.steps).map { _ in Self.randomStep(&rng) }
-        let note = "seed \(seed): \(plan)"
+        try await Self.run(plan, note: "seed \(seed): \(plan)")
+    }
+
+    /// The class rounds rx-adv4, rx-code5 and rx-adv5 found, as fixed runs: a token left where only
+    /// an app file found it (an offline Sign Out, then a reinstall) or written over before it was
+    /// handed on (a reinstall whose check could not keep the old session, then a sign-in).
+    static let lostCopies: [[Step]] = [
+        [.offline(true), .signOut, .reinstall, .offline(false), .start],
+        [.offline(true), .signOut, .reinstall, .start, .offline(false), .signIn],
+        [.reinstall, .faults(read: [], write: ["vault", "signOut"], delete: []), .signIn, .faults(read: [], write: [], delete: []), .signIn],
+        [.reinstall, .faults(read: [], write: ["vault", "signOut"], delete: []), .start, .signIn, .faults(read: [], write: [], delete: [])],
+    ]
+
+    @Test(arguments: Array(lostCopies.indices)) func theClassOfLostCopiesIsNeverLost(index: Int) async throws {
+        let plan = Self.lostCopies[index]
+        try await Self.run(plan, note: "fixed run \(index): \(plan)")
+    }
+
+    static func run(_ plan: [Step], note: String) async throws {
 
         let server = FakeServer()
         let clock = Clock()
@@ -99,7 +121,10 @@ struct ResetProofModelTests {
         let store = old.secrets
         let account = try #require(ID16(uuidString: await old.accountID))
         let proof = try #require(try store.read(.session))
-        // The run's first Start Fresh, elsewhere: the old phone's session is the proof.
+        // The run's first Start Fresh, elsewhere: the old phone's session is the proof. The old
+        // phone is in the background and hears nothing by itself, so each step's path is the one
+        // that meets the end (review rx-code5).
+        await old.engine.setActive(false)
         await server.setProofOnReplace(true)
         try await new.engine.replaceAccountKey()
         await server.setProofOnReplace(false)
@@ -188,11 +213,15 @@ struct ResetProofModelTests {
                 store.refusesDelete = ResetProofTests.refusing(delete)
             case .clock(let hours):
                 clock.move(hours: hours)
+            case .offline(let on):
+                for path in ["/v1/devices/me/push", "/v1/auth/sign-out", "/v1/account/status"] { await server.fail(path, times: on ? 100_000 : 0) }
             }
             #expect(try held(), "lost after step \(i) (\(step)); \(note)")
         }
 
-        // The faults stop; the phone hears whatever it has not heard, and starts twice.
+        // The faults stop and the network comes back; the phone hears whatever it has not heard,
+        // and starts twice.
+        for path in ["/v1/devices/me/push", "/v1/auth/sign-out", "/v1/account/status"] { await server.fail(path, times: 0) }
         store.refusesRead = nil
         store.refusesWrite = nil
         store.refusesDelete = nil

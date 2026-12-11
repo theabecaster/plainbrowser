@@ -147,6 +147,10 @@ actor FakeServer: MessagesTransport {
     /// tests choose which Start Fresh starts a run.
     private(set) var proofOnReplace = false
     func setProofOnReplace(_ on: Bool) { proofOnReplace = on }
+    /// The next push unregistration answers, then ends its session as a Start Fresh elsewhere
+    /// would: the sign-out right after it meets a session already gone.
+    private(set) var endsOnPushUnregister = false
+    func setEndsOnPushUnregister(_ on: Bool) { endsOnPushUnregister = on }
     /// Tokens whose session_invalid answer says "proof": true.
     private(set) var proofTokens: Set<String> = []
     /// Each Start Fresh's `ended` list as sent (nil: absent).
@@ -795,6 +799,13 @@ actor FakeServer: MessagesTransport {
                 "session_token": token, "session_expires_at": 1_896_464_800_000, "created": created, "account": accountJSON(accounts[name]!),
             ])
         }
+        // The real server signs out a session that is already gone with 204, as one it ends now
+        // (auth/account.go HandleSignOut): it tells nothing of why (review rx-code5).
+        if method == "POST", path == "/v1/auth/sign-out",
+           let auth = request.value(forHTTPHeaderField: "Authorization").map({ String($0.dropFirst(7)) }), ended[auth] != nil
+        {
+            return (204, nil)
+        }
         if let auth = request.value(forHTTPHeaderField: "Authorization").map({ String($0.dropFirst(7)) }), let reason = ended[auth] {
             if proofTokens.contains(auth), let name = endedAccount[auth], let id = accounts[name]?.id {
                 return (401, ["error": "session_invalid", "message": "", "reason": reason, "proof": true, "account": id.uuidString])
@@ -963,6 +974,11 @@ actor FakeServer: MessagesTransport {
             sessions[auth] = nil
             return (204, nil)
         case ("DELETE", "devices") where path == "/v1/devices/me/push":
+            // A Start Fresh elsewhere lands between this and the sign-out (review rx-code5).
+            if endsOnPushUnregister, let device = session.device {
+                endsOnPushUnregister = false
+                endSessions(of: [device], except: nil, reason: "device_replaced")
+            }
             return (204, nil)
         case ("GET", "account") where path == "/v1/account/settings":
             guard session.device != nil else { return error(403, "device_required") }

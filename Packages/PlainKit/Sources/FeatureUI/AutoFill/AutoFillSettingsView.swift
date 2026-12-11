@@ -458,9 +458,9 @@ struct AutoFillCardEditor: View {
         var digits = typed.filter(\.isNumber)
         if old.hasSuffix("/"), typed == old.dropLast() { return String(digits.dropLast()) }
         // Typed text holds no separator but the slash this puts after the month; a pasted "3/29"
-        // is left as typed, never read as March.
+        // is left as typed, never read as March. A lone digit is a month however it came.
         let typedOnly = typed.enumerated().allSatisfy { $0.element.isNumber || ($0.offset == 2 && $0.element == "/") }
-        if typedOnly, let first = digits.first, first > "1" { digits = "0" + digits }
+        if typedOnly || digits.count == 1, let first = digits.first, first > "1" { digits = "0" + digits }
         digits = String(digits.prefix(4))
         if digits.count >= 2 { return String(digits.prefix(2)) + "/" + String(digits.dropFirst(2)) }
         return digits

@@ -57,6 +57,8 @@ struct CardFieldShapeTests {
         #expect(expiry("0329 ", was: "") == "03/29")
         #expect(expiry("3/29", was: "") == "32/9")
         #expect(expiry("/29", was: "03/29") == "29/")
+        // A lone digit is a month however it came.
+        #expect(expiry(" 3", was: "") == "03/")
     }
 
     @Test func theNumberGroupsAndKeepsAtMost19Digits() {

@@ -1252,6 +1252,20 @@ func autoHoldReporters(note string) int {
 	return v
 }
 
+// BanDecisionGaps counts, for status, the banned accounts with no ban
+// decision, and the active ban decisions that are not their account's ban
+// as it stands: the account is not banned, or its ban changed since the
+// decision (FindTargets' rule: the change count, the ban's time or rule).
+func BanDecisionGaps(ctx context.Context, q db.Querier) (missing, stale int, err error) {
+	err = q.QueryRow(ctx, `SELECT
+		(SELECT count(*) FROM accounts a WHERE a.banned_at IS NOT NULL
+			AND NOT EXISTS (SELECT 1 FROM mod_events e WHERE e.account_id = a.id AND e.kind = 'ban' AND e.state = 'active')),
+		(SELECT count(*)`+fromTarget+`LEFT JOIN accounts a ON a.id = e.account_id
+			WHERE e.kind = 'ban' AND e.state = 'active'
+			AND (NOT `+currentSQL+` OR a.banned_at IS NULL OR e.at <> a.banned_at OR e.rule IS DISTINCT FROM a.ban_rule))`).Scan(&missing, &stale)
+	return missing, stale, err
+}
+
 // FindTargets reads the targets, without locks. The removed comments are
 // read with the log of removals once (a note is the comment's id), only for
 // comments with no active decision.
@@ -1705,7 +1719,9 @@ func Expire(ctx context.Context, q db.Querier, now time.Time) error {
 				AND NOT EXISTS (SELECT 1 FROM comments c WHERE c.id = substr(t.target, 3)::uuid)
 				AND NOT EXISTS (SELECT 1 FROM mod_events e WHERE e.comment_id = substr(t.target, 3)::uuid))
 			OR (t.target LIKE 'b:%' AND NOT EXISTS (SELECT 1 FROM accounts a WHERE a.id = substr(t.target, 3)::uuid))`,
-		// The comments' floor stays: it names no comment.
+		// The comments' floor keeps only its highest row (it names no
+		// comment); rows under it say nothing more.
+		`DELETE FROM mod_floor WHERE rev < (SELECT max(rev) FROM mod_floor)`,
 		`DELETE FROM mod_targets t WHERE t.target LIKE 'b:%' AND NOT EXISTS (SELECT 1 FROM accounts a WHERE 'b:' || a.id = t.target)`,
 		`DELETE FROM mod_outbox WHERE (state <> 'pending' AND done_at < $1::timestamptz - interval '7 days') OR (state = 'pending' AND not_before < $1::timestamptz - interval '7 days')`,
 	} {

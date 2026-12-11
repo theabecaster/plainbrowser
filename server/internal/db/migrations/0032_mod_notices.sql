@@ -72,7 +72,8 @@ CREATE INDEX mod_events_comment ON mod_events (comment_id) WHERE comment_id IS N
 -- date (docs/privacy.md promises none is kept). Rows are only added, never
 -- updated, so no deletion waits for another's lock (review 71: one shared
 -- row made retention and Delete Account wait on each other); one is added
--- only above the highest so far, so the table stays a few rows.
+-- only above the highest so far, and the retention job deletes every row
+-- under the highest (review 73), which never lowers it.
 CREATE TABLE mod_targets (
     target text PRIMARY KEY,
     rev    integer NOT NULL
@@ -80,6 +81,7 @@ CREATE TABLE mod_targets (
 CREATE TABLE mod_floor (
     rev integer NOT NULL
 );
+CREATE INDEX mod_floor_rev ON mod_floor (rev);
 CREATE FUNCTION mod_events_keep_rev() RETURNS trigger AS $$
 BEGIN
     IF OLD.kind = 'comment' THEN

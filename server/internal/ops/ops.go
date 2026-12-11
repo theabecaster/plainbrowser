@@ -1162,16 +1162,14 @@ func (e *Env) status(ctx context.Context) error {
 	e.printf("\nbans: %d objects, %d problems\n", len(objects), problems)
 	// The decisions against the bans (design §6): a previous build or a
 	// crash can leave one without the other; notices backfill repairs both.
-	var noEvent, stale int
-	if err := e.Pool.QueryRow(ctx, `SELECT
-		(SELECT count(*) FROM accounts a WHERE a.banned_at IS NOT NULL
-			AND NOT EXISTS (SELECT 1 FROM mod_events m WHERE m.account_id = a.id AND m.kind = 'ban' AND m.state = 'active')),
-		(SELECT count(*) FROM mod_events m WHERE m.kind = 'ban' AND m.state = 'active'
-			AND NOT EXISTS (SELECT 1 FROM accounts a WHERE a.id = m.account_id AND a.banned_at IS NOT NULL))`).Scan(&noEvent, &stale); err != nil {
+	// A decision of an earlier ban (the previous build unbanned and banned
+	// again) counts as stale too (review 74), by the backfill's own rule.
+	noEvent, stale, err := modevents.BanDecisionGaps(ctx, e.Pool)
+	if err != nil {
 		return err
 	}
 	if noEvent+stale > 0 {
-		e.printf("decisions: %d banned accounts without a ban decision, %d ban decisions on accounts not banned (run notices backfill)\n", noEvent, stale)
+		e.printf("decisions: %d banned accounts without a ban decision, %d ban decisions not the account's ban as it stands (run notices backfill)\n", noEvent, stale)
 	} else {
 		e.printf("decisions: every ban has its decision\n")
 	}

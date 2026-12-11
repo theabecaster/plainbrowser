@@ -84,8 +84,11 @@ func TestATokenMovesWithEveryWrite(t *testing.T) {
 					_, rev, _ := e.commentRead(c)
 					return acts(commentRevArgs("restore", rev)...)
 				}},
-				{"the previous build writes its state", func() bool { return true }, func() bool {
-					others := map[string][]string{"visible": {"held", "removed"}, "held": {"visible", "removed"}, "removed": {"visible", "held"}}[state()]
+				// Only the moves the previous build makes (origin/dev comments: Hold
+				// a visible comment, Restore a held one, Remove any): a removed
+				// comment stays removed there (review 110-3).
+				{"the previous build writes its state", func() bool { return state() != "removed" }, func() bool {
+					others := map[string][]string{"visible": {"held", "removed"}, "held": {"visible", "removed"}}[state()]
 					e.oldState(c, others[r.IntN(len(others))])
 					return true
 				}},

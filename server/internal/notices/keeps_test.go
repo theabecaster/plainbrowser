@@ -106,9 +106,11 @@ func TestAReportIsKeptOnlyForItsOwnRestrictions(t *testing.T) {
 				do   func()
 			}
 			steps := []step{
-				{"the previous build holds the comment", func() bool { return e.state(c) != "held" }, func() { oldWrite("held") }},
+				// Only the moves the previous build makes (origin/dev comments: Hold
+				// a visible comment, Restore a held one, Remove any) (review 110-3).
+				{"the previous build holds the comment", func() bool { return e.state(c) == "visible" }, func() { oldWrite("held") }},
 				{"the previous build removes the comment", func() bool { return e.state(c) != "removed" }, func() { oldWrite("removed") }},
-				{"the previous build restores the comment", func() bool { return e.state(c) != "visible" }, func() { oldWrite("visible") }},
+				{"the previous build restores the comment", func() bool { return e.state(c) == "held" }, func() { oldWrite("visible") }},
 				{"the previous build bans on the report", func() bool { return !isBanned() }, func() {
 					now := e.clock.Now()
 					e.exec(`UPDATE accounts SET banned_at = $2, ban_rule = 6 WHERE id = $1`, ana.id, now)

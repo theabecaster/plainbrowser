@@ -100,6 +100,8 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
         layout.minimumLineSpacing = pageGap
         layout.minimumInteritemSpacing = 0
         pages.isPagingEnabled = true
+        // A list read a page at a time: a swipe against its end asks again even with one page.
+        pages.alwaysBounceHorizontal = loadMore != nil
         pages.showsHorizontalScrollIndicator = false
         pages.backgroundColor = .clear
         pages.contentInsetAdjustmentBehavior = .never

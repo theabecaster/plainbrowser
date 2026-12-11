@@ -163,14 +163,16 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         let revisionChanged = newRevision != revision
         revision = newRevision
         // The other tabs read again when they show (review round 1: they kept what had left).
-        if revisionChanged { for key in Array(tabs.keys) where key != selectedTab { tabs[key]?.stale = true } }
+        if revisionChanged {
+            for key in Array(tabs.keys) where key != selectedTab || tabs[key]?.loading == true { tabs[key]?.stale = true }
+        }
         // The visit may have changed: what shows is worked out again (it reads nothing).
         apply(animated: false)
         if tabs[selectedTab]?.loaded != true {
             // A change while the first page is on its way: read again once it lands.
             if revisionChanged, tabs[selectedTab]?.loading == true { tabs[selectedTab]?.stale = true }
             load(selectedTab)
-        } else if revisionChanged || tabs[selectedTab]?.stale == true {
+        } else if tabs[selectedTab]?.loading != true, revisionChanged || tabs[selectedTab]?.stale == true {
             refresh(selectedTab)
         }
     }
@@ -244,6 +246,11 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             data.next = page.next
             data.loading = false
             self.tabs[tab] = data
+            if data.stale, tab == self.selectedTab {
+                // The chat changed while the page came: the whole list is read again.
+                self.refresh(tab)
+                return true
+            }
             if tab == self.selectedTab { self.apply(animated: false) }
             return true
         }
@@ -293,9 +300,14 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
                 cursor = page.next
             } while cursor != nil && items.count < wanted
             guard self.tabs[tab]?.generation == generation else { return }
-            self.tabs[tab] = TabData(pinned: pinned, items: items, next: next, loaded: true, generation: generation, offset: self.tabs[tab]?.offset)
+            // A change while this read ran (review round 3): read again, now or when it shows.
+            let changedMeanwhile = self.tabs[tab]?.stale == true
+            var fresh = TabData(pinned: pinned, items: items, next: next, loaded: true, generation: generation, offset: self.tabs[tab]?.offset)
+            fresh.stale = changedMeanwhile
+            self.tabs[tab] = fresh
             if tab == self.selectedTab { self.apply(animated: !Motion.prefersCrossfade) }
             self.closeIfGone()
+            if changedMeanwhile, tab == self.selectedTab { self.refresh(tab) }
         }
     }
 
@@ -321,7 +333,9 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         let tab = selectedTab
         let data = tabs[tab] ?? TabData()
         let shown = shown(tab)
-        if !data.loaded {
+        if !data.loaded || (data.stale && !data.loading) {
+            // Never seen, or the chat changed while another tab showed: nothing of the old read
+            // shows (an item hidden or gone meanwhile) until it is read again (review round 3).
             snapshot.appendSections([.status])
             snapshot.appendItems([.loading], toSection: .status)
         } else if shown.isEmpty {
@@ -357,6 +371,12 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         snapshot.reconfigureItems(changed)
         shownItems = byID
         if let menuItem, byID[menuItem] == nil { collectionView.contextMenuInteraction?.dismissMenu() }
+        if let id = openWhenHere, let item = byID[id], item.media?.state == .ready, item.media?.file != nil, presentedViewController == nil {
+            openWhenHere = nil
+            openViewer(at: item)
+        } else if let id = openWhenHere, byID[id] == nil {
+            openWhenHere = nil
+        }
         dataSource.apply(snapshot, animatingDifferences: animated) { [weak self] in
             guard let self else { return }
             self.placeTabs()
@@ -711,6 +731,11 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
         placeTabs()
+        // Near the end, the next page: also past a run of covered pages, where no new cell
+        // comes on screen to ask (review round 3).
+        guard scrollView.isDragging || scrollView.isDecelerating else { return }
+        let ahead = scrollView.bounds.height * FixedChoices.messagesGalleryPageAhead
+        if scrollView.contentSize.height - (scrollView.contentOffset.y + scrollView.bounds.height) < ahead { loadMore(selectedTab) }
     }
 
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
@@ -733,7 +758,19 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         // The next page is asked for two screens ahead.
         let ahead = collectionView.bounds.height * FixedChoices.messagesGalleryPageAhead
         if collectionView.contentSize.height - cell.frame.maxY < ahead { loadMore(selectedTab) }
+        // A photo not here starts by itself when its tile shows (design §6); a video or a file
+        // waits for its tap. Only listed items have cells: a covered one never downloads.
+        if case .gallery(let id)? = dataSource.itemIdentifier(for: indexPath), let item = byID[id], let media = item.media,
+           media.kind == .photo, media.state == .remote, requested.insert(id).inserted {
+            Signposts.signposter.emitEvent(Signposts.messagesLoadMedia, "gallery-auto")
+            model.loadGalleryItem(item, in: conversation)
+        }
     }
+
+    /// Photos asked for by their tile's showing, once each.
+    private var requested = Set<String>()
+    /// A tapped photo or video on its way: the viewer opens when it is here, if it still shows.
+    private var openWhenHere: String?
 
     func collectionView(_ collectionView: UICollectionView, didEndDisplaying cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
         (cell as? ChatGalleryTileCell)?.cancel(pictures)
@@ -776,6 +813,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             case .ready where media.file != nil: openViewer(at: item)
             case .remote, .ready:
                 Signposts.signposter.emitEvent(Signposts.messagesLoadMedia, "gallery")
+                openWhenHere = item.id
                 model.loadGalleryItem(item, in: conversation)
             case .loading, .unavailable:
                 Haptic.nothingThere.play(in: view)
@@ -819,6 +857,12 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             // viewer's list whole.
             for _ in 0..<FixedChoices.messagesGalleryViewerPageTries {
                 guard let self else { return nil }
+                // What is listed and not given yet first (a download that landed since).
+                let listed = self.viewerOrder().filter { !delivered.ids.contains($0.media.id) }
+                if !listed.isEmpty {
+                    delivered.ids.formUnion(listed.map(\.media.id))
+                    return listed
+                }
                 guard let task = self.loadMore(.media) else {
                     // No page to read now: the tab's end, or a read again under way.
                     return self.tabs[.media]?.next == nil && self.tabs[.media]?.loading != true ? nil : []

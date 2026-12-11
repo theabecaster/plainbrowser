@@ -594,6 +594,7 @@ actor MessagesEngine: MessagesBackend {
             // The gallery's addresses, a batch at a time while Plain is in front: a chat's first
             // Links tab then has little left to read (chat-gallery design §4.1).
             Task(priority: .background) { await self.findGalleryLinksInBackground() }
+            Task(priority: .background) { await self.dropGonePins() }
             await resume()
             // Back from the background with a conversation still on screen: what came meanwhile
             // is read, and its signal runs again.

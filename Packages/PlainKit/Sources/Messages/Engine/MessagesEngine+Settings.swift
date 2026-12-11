@@ -553,7 +553,14 @@ extension MessagesEngine {
                     sql: "INSERT OR REPLACE INTO hidden_mark (conversation, message, local_only) VALUES (?, ?, 1)", arguments: [mark.conversation, mark.message]
                 )
             }
-            for pin in missingPins {
+            // A pin or unpin of the same item noted after these went (still pending) is newer:
+            // it decides, not this one (review round 3: an unpin made meanwhile came back).
+            let pending = (try db.engineValue("settings.pending")).flatMap { try? JSONDecoder().decode([SettingsOp].self, from: $0) } ?? []
+            var newer = Set<String>()
+            for op in pending.dropFirst(ops.count) {
+                if case .galleryPin(let c, let i, _) = op { newer.insert(c + "/" + i) }
+            }
+            for pin in missingPins where !newer.contains(pin.conversation + "/" + pin.item) {
                 let order = (try db.int("SELECT max(pinned_order) FROM gallery_pin") ?? 0) + 1
                 try db.execute(
                     sql: "INSERT OR REPLACE INTO gallery_pin (conversation, item, pinned_order, local_only) VALUES (?, ?, ?, 1)",

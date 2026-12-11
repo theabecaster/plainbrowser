@@ -245,7 +245,10 @@ nonisolated enum ChatGalleryRules {
     }
 
     static func actions(for item: ChatGalleryItem) -> [Action] {
-        var actions: [Action] = [item.isPinned ? .unpin : .pin, .showInChat]
+        // A gone item (no longer available) can be unpinned, never pinned (design §6).
+        let gone = item.media?.state == .unavailable || item.file?.state == .unavailable
+        var actions: [Action] = item.isPinned ? [.unpin] : gone ? [] : [.pin]
+        actions.append(.showInChat)
         switch item.content {
         case .media:
             if item.isHere { actions += [.save, .share] }

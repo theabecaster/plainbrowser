@@ -435,6 +435,39 @@ import Testing
         #expect(Set(left) == [keys[2], early])
     }
 
+    /// An unsend or a delete, on any path, frees its pins' places: the store's triggers note the
+    /// message and the next drain unpins it; a message written again under its id keeps its pin
+    /// (review round 3).
+    @Test func unsentAndDeletedPinsAreDroppedWithoutOpeningTheGallery() async throws {
+        var world = try World()
+        try await world.setUp()
+        let unsent = try await world.message(kind: .media)
+        let deleted = try await world.message(kind: .media)
+        let rewritten = try await world.message(kind: .media)
+        let keys = [unsent, deleted, rewritten].map { MessagesEngine.galleryKey(message: $0.client, attachment: 0) }
+        for key in keys { try await world.pin(key) }
+        let chat = world.chat.uuidString
+        try await world.store.write { db in
+            try db.execute(sql: "UPDATE message SET state = 4 WHERE id = ?", arguments: [unsent.row])
+            try db.execute(sql: "DELETE FROM message WHERE id = ?", arguments: [deleted.row])
+            try db.execute(sql: "DELETE FROM message WHERE id = ?", arguments: [rewritten.row])
+            try db.execute(
+                sql: """
+                    INSERT INTO message (conversation_id, author_id, client_id, seq, sort_key, membership_version, sent_at, kind, state)
+                    VALUES (1, 2, ?, 999, 999, 0, 0, 1, 2)
+                    """,
+                arguments: [rewritten.client.bytes]
+            )
+        }
+        let ops = try await world.store.write { db in try MessagesEngine.gonePins(in: db) }
+        #expect(Set(ops.compactMap { op -> String? in
+            if case .galleryPin(chat, let item, false) = op { return item }
+            return nil
+        }) == [keys[0], keys[1]])
+        // Drained: nothing left to note.
+        #expect(try await world.store.write { db in try MessagesEngine.gonePins(in: db) }.isEmpty)
+    }
+
     // MARK: A large chat
 
     /// The 3,000-item chat (design §9): each page reads in a few milliseconds wherever it starts.

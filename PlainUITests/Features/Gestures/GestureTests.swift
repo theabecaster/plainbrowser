@@ -280,7 +280,7 @@ final class GestureTests: XCTestCase {
         let first = app.webViews.staticTexts["Pinch Article"]
         let second = app.webViews.staticTexts["The Quiet Page"]
         wait({ first.exists && second.exists && first.frame.maxX <= second.frame.minX }, timeout: 10, "the two pages side by side")
-        wait({ (pill.value as? String)?.hasSuffix("/article") == true }, "the second pane has the focus")
+        wait({ pill.addressShown?.hasSuffix("/article") == true }, "the second pane has the focus")
         // Reader's check of both pages.
         pause(1.5)
         return app
@@ -293,7 +293,7 @@ final class GestureTests: XCTestCase {
         let app = try launchSplitOfTwoArticles()
         app.webViews.staticTexts["Pinch Article"].tap()
         let pill = app.buttons["addressPill"].firstMatch
-        wait({ (pill.value as? String)?.hasSuffix("/pinch-article") == true }, "the tapped pane has the focus")
+        wait({ pill.addressShown?.hasSuffix("/pinch-article") == true }, "the tapped pane has the focus")
         let area = app.webViews.images["Pinch area"]
         XCTAssertTrue(area.waitFor(timeout: 3))
         XCTAssertLessThan(area.frame.maxX, app.windows.firstMatch.frame.midX + 40, "the pinch area is in the first pane")

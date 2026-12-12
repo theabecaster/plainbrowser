@@ -102,7 +102,7 @@ final class EngineTests: XCTestCase {
         app.submit(server.address("/a"))
         app.waitForPage("Page A")
         let pill = app.buttons["addressPill"]
-        XCTAssertEqual(pill.value as? String, "http://" + server.address("/a"))
+        XCTAssertEqual(pill.addressShown, "http://" + server.address("/a"))
         XCTAssertFalse(app.buttons["back"].isEnabled, "a first page has nothing to go back to")
         app.webViews.links["Go to B"].tap()
         app.waitForPage("Page B")

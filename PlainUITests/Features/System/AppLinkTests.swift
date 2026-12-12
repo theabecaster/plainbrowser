@@ -177,7 +177,7 @@ final class AppLinkTests: XCTestCase {
         openFromAnotherApp(page("/b"))
         // Nothing for the first seconds; then the tab, with the link's address, loading nothing.
         let pill = app.buttons["addressPill"]
-        let held = NSPredicate { _, _ in (pill.value as? String) == self.page("/b") }
+        let held = NSPredicate { _, _ in pill.addressShown == self.page("/b") }
         XCTAssertEqual(fastWait(for: [XCTNSPredicateExpectation(predicate: held, object: nil)], timeout: 10), .completed)
         XCTAssertFalse(app.webViews.staticTexts["Page B"].exists)
         XCTAssertFalse(app.webViews.staticTexts["Page A"].exists)

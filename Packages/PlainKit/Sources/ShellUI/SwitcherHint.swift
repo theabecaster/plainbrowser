@@ -214,7 +214,7 @@ final class SwitcherHint {
 
     private func play(_ browser: BrowserViewController) {
         playing = true
-        let started = browser.tabsUI.swipe.playHint { [weak self] shown in
+        let blocker = browser.tabsUI.swipe.playHint { [weak self] shown in
             self?.playing = false
             guard shown, let self else { return }
             Self.shownThisLaunch = true
@@ -223,9 +223,9 @@ final class SwitcherHint {
             record.save(to: self.defaults)
             if record.isRetired { Signposts.signposter.emitEvent(Signposts.switcherHintSkip, "count") }
         }
-        if !started {
+        if let blocker {
             playing = false
-            skip("state")
+            skip("state-\(blocker)")
         }
     }
 }

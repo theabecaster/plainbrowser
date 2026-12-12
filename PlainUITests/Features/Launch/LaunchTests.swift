@@ -84,7 +84,7 @@ final class LaunchTests: XCTestCase {
         XCTAssertFalse(app.keyboards.firstMatch.exists, "the last tab opens with the bar resting, no keyboard")
         let pill = app.buttons["addressPill"]
         XCTAssertTrue(pill.waitFor(timeout: 2))
-        XCTAssertEqual(pill.value as? String, address("/launch"))
+        XCTAssertEqual(pill.addressShown, address("/launch"))
         // The live page takes over, still with no keyboard, and the other tab is a swipe away.
         app.waitForPage("Launch Page")
         XCTAssertFalse(app.keyboards.firstMatch.exists)
@@ -134,7 +134,7 @@ final class LaunchTests: XCTestCase {
         let gone = NSPredicate { _, _ in !app.keyboards.firstMatch.exists }
         XCTAssertEqual(fastWait(for: [XCTNSPredicateExpectation(predicate: gone, object: nil)], timeout: 3), .completed)
         app.waitForPage("Launch Page")
-        XCTAssertEqual(app.buttons["addressPill"].value as? String, address("/launch"))
+        XCTAssertEqual(app.buttons["addressPill"].addressShown, address("/launch"))
         keep(XCUIScreen.main.screenshot(), "back on the tab")
     }
 

@@ -14,7 +14,8 @@ public enum BarLog {
     /// follow), `swipe` (the swipe took it over), `rest-<why>` (it went back: `lift`, `sideways`,
     /// `state`, `touch`, `down`, `bump`, `pan`, `hold`); the taught swipe up: `hint`, then `rest-shown`,
     /// or `hint-touch-<ms into it>` and `rest-touch` when a touch took the page back; `hint-skip-<why>`
-    /// when its moment was not quiet (`SwitcherHintMoment.Skip`, or `touch`).
+    /// when its moment was not quiet (`SwitcherHintMoment.Skip`, or `touch`), or `hint-skip-state-<why>`
+    /// when the swipe up itself could not start (`TabSwipe.playHint`).
     static let identifier = "plainBarLog"
 
     private static let views = NSHashTable<UIView>.weakObjects()

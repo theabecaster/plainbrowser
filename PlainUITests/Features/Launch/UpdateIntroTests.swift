@@ -172,7 +172,7 @@ final class UpdateIntroTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["updateIntroNewInPlain"].waitForNonExistence(timeout: 5), "the update intro stayed")
         pause(0.8)
         XCTAssertTrue(app.webViews.staticTexts["Launch Page"].waitFor(timeout: 10), "the page is not back")
-        XCTAssertEqual(app.buttons["addressPill"].firstMatch.value as? String, "http://" + server.address("/launch"))
+        XCTAssertEqual(app.buttons["addressPill"].firstMatch.addressShown, "http://" + server.address("/launch"))
         XCTAssertFalse(app.keyboards.firstMatch.exists, "the last tab comes back with the bar resting, no keyboard")
         let field = app.textFields["searchField"]
         XCTAssertFalse(field.exists && field.hasKeyboardFocus, "the search took focus over the last tab")

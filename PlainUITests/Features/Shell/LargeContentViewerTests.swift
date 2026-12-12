@@ -38,12 +38,18 @@ final class LargeContentViewerTests: XCTestCase {
         app.waitForPage("Page B")
         pause(1)
 
-        // More has no menu: lifting on it after the hold opens it, as a tap would.
+        // More without a menu: lifting on it after the hold opens it, as a tap would. On the phone
+        // bar More's hold is the tabs menu (below), so there a tap opens it.
+        let phoneBar = app.hasPhoneBar()
         let more = app.buttons["more"].firstMatch
         XCTAssertTrue(more.waitFor(timeout: 3))
-        mark("more")
-        more.press(forDuration: 2.0)
-        XCTAssertTrue(app.buttons["menu.share"].waitFor(timeout: 3), "lifting on More opens it")
+        if phoneBar {
+            more.tap()
+        } else {
+            mark("more")
+            more.press(forDuration: 2.0)
+        }
+        XCTAssertTrue(app.buttons["menu.share"].waitFor(timeout: 3), "More opens")
         attachMainScreen("more-after-hold")
         dismissMenu(app)
 

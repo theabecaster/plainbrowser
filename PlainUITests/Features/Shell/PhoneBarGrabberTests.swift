@@ -353,6 +353,8 @@ final class PhoneBarGrabberTests: XCTestCase {
     /// (`hint-touch-<ms>`); the test aims each hold from the last landing until one is within
     /// 40 ms of its mark. Every hold, on the mark or not, must open the menu.
     func testAHoldDuringTheTaughtMotionIsThePages() throws {
+        // Up to five launches for each of three marks, about 12 s each: more than the default 2 min.
+        executionTimeAllowance = 300
         var landings: [String] = []
         for target in [50.0, 150.0, 300.0] {
             // The tap on Open in Background returns about as the menu goes; the settle is 1 s.
@@ -376,6 +378,7 @@ final class PhoneBarGrabberTests: XCTestCase {
                 let seen = events(log, since: before)
                 let landed = seen.compactMap { $0.hasPrefix("hint-touch-") ? Double($0.dropFirst("hint-touch-".count)) : nil }.first
                 landings.append("aim \(Int(target)) ms, waited \(Int(delay * 1000)) ms: \(landed.map { "landed \(Int($0)) ms" } ?? "no landing") \(seen)")
+                print("HOLD AIM \(landings.last ?? "")")
                 XCTAssertTrue(opened, "a hold on the link opens its menu (\(landings.last ?? ""))")
                 assertNothingLeftLifted(seen)
                 if let landed {

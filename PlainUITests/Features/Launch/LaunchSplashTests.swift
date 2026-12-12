@@ -103,7 +103,7 @@ final class LaunchSplashTests: XCTestCase {
         XCTAssertTrue(how.hasPrefix("metal") || how.hasPrefix("iris"), "the dive did not run to its end: \(how)")
         assertFolded(how)
         XCTAssertFalse(app.keyboards.firstMatch.exists, "the last tab opens with the bar resting, no keyboard")
-        XCTAssertEqual(app.buttons["addressPill"].value as? String, "http://" + server.address("/launch"))
+        XCTAssertEqual(app.buttons["addressPill"].addressShown, "http://" + server.address("/launch"))
         XCTAssertTrue(app.webViews.staticTexts["Launch Page"].waitFor(timeout: 10))
         keep(XCUIScreen.main.screenshot(), "after the dive")
     }

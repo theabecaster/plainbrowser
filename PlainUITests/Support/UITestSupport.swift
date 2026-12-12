@@ -257,6 +257,18 @@ extension XCUIApplication {
     }
 }
 
+@MainActor
+extension XCUIElement {
+    /// The address the pill shows: its value without the tab count the phone bar's pill ends it
+    /// with ("http://localhost:1234/a, 3 tabs" reads "http://localhost:1234/a"). Other bars' pills
+    /// carry no count, so their value is the address as it is.
+    var addressShown: String? {
+        guard let value = value as? String else { return nil }
+        guard let count = value.range(of: #", \d+ tabs?(, [^,]+)?$"#, options: .regularExpression) else { return value }
+        return String(value[..<count.lowerBound])
+    }
+}
+
 // MARK: - The tabs menu and Site Settings
 
 @MainActor

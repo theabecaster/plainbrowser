@@ -289,10 +289,23 @@ final class TabSwipe: NSObject, UIGestureRecognizerDelegate {
     /// at rest (never mid-collapse), nothing over it, and the switcher with a card to show. Not
     /// under Reduce Motion, where the swipe moves nothing until it lands.
     private func preLiftAllowed(_ browser: BrowserViewController) -> Bool {
-        browser.usesSingleRow && !browser.chromeOnTop && !Motion.prefersCrossfade && swipe == nil
-            && browser.presentedViewController == nil && !browser.isEditingAddress
-            && browser.collapseProgress == 0 && browser.acceptsBarGestures && browser.rules.swipeUpOpensGallery
-            && galleryTransition == nil
+        preLiftBlocker(browser) == nil
+    }
+
+    /// What keeps the first points (and the taught swipe up) from running now; nil: nothing. The
+    /// bar log names it when the taught motion cannot start (`hint-skip-state-<why>`).
+    private func preLiftBlocker(_ browser: BrowserViewController) -> StaticString? {
+        if !browser.usesSingleRow { return "rows" }
+        if browser.chromeOnTop { return "top" }
+        if Motion.prefersCrossfade { return "crossfade" }
+        if swipe != nil { return "swipe" }
+        if browser.presentedViewController != nil { return "presented" }
+        if browser.isEditingAddress { return "editing" }
+        if browser.collapseProgress != 0 { return "collapsed" }
+        if !browser.acceptsBarGestures { return "gestures" }
+        if !browser.rules.swipeUpOpensGallery { return "rule" }
+        if galleryTransition != nil { return "transition" }
+        return nil
     }
 
     /// The page at the swipe's pose for `translation` (from the lift's start), and the bar faded
@@ -356,17 +369,21 @@ final class TabSwipe: NSObject, UIGestureRecognizerDelegate {
     /// the cards' edges show as the page goes `FixedChoices.switcherHintProgress` toward its card,
     /// then the release that falls short of the commit line carries it back, as a swipe let go
     /// early does. The same code a finger drives (`trackGallery`, `releaseGallery`), never a copy
-    /// of it. False when a swipe up could not start now. `ended` runs once the page is back and
+    /// of it. Nil once it started; else why a swipe up could not start now. `ended` runs once the page is back and
     /// the switcher gone, and says whether the lift reached its top (else a finger, the bar or a
     /// sheet cut it short).
-    func playHint(ended: @escaping (Bool) -> Void) -> Bool {
-        guard let browser, hint == nil, preLift == nil, mode == .none, preLiftAllowed(browser),
-              browser.view.window != nil else { return false }
+    func playHint(ended: @escaping (Bool) -> Void) -> StaticString? {
+        guard let browser else { return "browser" }
+        if hint != nil { return "hint" }
+        if preLift != nil { return "lifted" }
+        if mode != .none { return "mode" }
+        if let blocker = preLiftBlocker(browser) { return blocker }
+        if browser.view.window == nil { return "window" }
         let interval = Signposts.signposter.beginInterval(Signposts.switcherHint)
         // The toast of the act (Opened in background) stays: the motion answers it.
         guard let transition = browser.presentGallery(source: "hint", interactive: true, keepsToast: true) else {
             Signposts.signposter.endInterval(Signposts.switcherHint, interval, "no switcher")
-            return false
+            return "switcher"
         }
         galleryTransition = transition
         galleryLatch.reset()
@@ -379,7 +396,7 @@ final class TabSwipe: NSObject, UIGestureRecognizerDelegate {
         let link = CADisplayLink(target: self, selector: #selector(hintFrame(_:)))
         hint = Hint(link: link, start: CACurrentMediaTime(), interval: interval, transition: transition, ended: ended)
         link.add(to: .main, forMode: .common)
-        return true
+        return nil
     }
 
     @objc private func hintFrame(_ link: CADisplayLink) {

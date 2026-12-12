@@ -1,9 +1,9 @@
 // Package notices is the affected person's side of moderation
 // (docs/research/mod-notices-design.md §4, §6, §7; docs/messages-api.md
 // "Moderation notices"): the four app routes that list a person's
-// notices, acknowledge them and appeal, behind PLAIN_MOD_NOTICES, and the
-// outbox job that sends the account push and the ban emails. The
-// decisions themselves are recorded by modevents, whatever the flag says.
+// notices, acknowledge them and appeal, and the outbox job that sends the
+// account push and the ban emails. The decisions themselves are recorded
+// by modevents.
 package notices
 
 import (
@@ -30,16 +30,6 @@ import (
 	"plainbrowser.com/server/internal/mail"
 	"plainbrowser.com/server/internal/modevents"
 	"plainbrowser.com/server/internal/ratelimit"
-)
-
-// Modes of PLAIN_MOD_NOTICES.
-const (
-	// ModeOff: the routes answer 404 and nothing is sent (the default).
-	ModeOff = "off"
-	// ModeRoutes: the four app routes answer; no push, no email.
-	ModeRoutes = "routes"
-	// ModeAll: the routes, the account push and the ban emails.
-	ModeAll = "all"
 )
 
 // The limits of design §7.
@@ -76,8 +66,6 @@ type Service struct {
 	Log     *slog.Logger
 	Auth    *auth.Service
 	RateKey []byte
-	// Mode is PLAIN_MOD_NOTICES: off, routes or all.
-	Mode string
 	// Push sends the account push; nil sends none. Topic is its bundle id.
 	Push  apns.Sender
 	Topic string
@@ -105,11 +93,6 @@ func (s *Service) batchTimeout() time.Duration {
 	}
 	return batchTimeout
 }
-
-func (s *Service) routesOn() bool { return s.Mode == ModeRoutes || s.Mode == ModeAll }
-
-// ReachOn reports whether the push and the emails go.
-func (s *Service) ReachOn() bool { return s.Mode == ModeAll }
 
 func (s *Service) now() time.Time { return s.Clock.Now() }
 
@@ -265,9 +248,6 @@ func parseCursor(s string) (*cursor, error) {
 }
 
 func (s *Service) session(r *http.Request) (*auth.Session, error) {
-	if !s.routesOn() {
-		return nil, httpx.ErrNotFound
-	}
 	return s.Auth.Authenticate(r.Context(), r, auth.NeedBanOK)
 }
 

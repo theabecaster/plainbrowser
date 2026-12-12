@@ -870,10 +870,9 @@ as on every route. Every member below is required and no other is accepted (400 
 
 The affected person's side of moderation (docs/research/mod-notices-design.md §4, §6, §7). What
 Plain did to the person's own comment or account, the rule, and an appeal; and, for a person
-who reported, whether Plain acted. The server records every decision whatever the flag says;
-the four routes below answer only while `PLAIN_MOD_NOTICES` is `routes` or `all` (default
-`off`): otherwise every one is 404 `not_found`, and the app shows no Notices row and keeps the
-ban notice's support link.
+who reported, whether Plain acted. The server records every decision, and the four routes below
+always answer (an older server without them answers 404 `not_found`, and the app shows no
+Notices row and keeps the ban notice's support link).
 
 All four take any session of the account, **banned, unbound or without a handle too**
 (`NeedBanOK`), read and write only the caller's own entries, and answer `Cache-Control:
@@ -934,7 +933,7 @@ session's), 10 a day per source address (`appeal_account`, `appeal_device`, `app
 refused or failed appeal counts toward none of these three (only toward the reads, as every
 signed-in, well-formed appeal call does).
 
-**The push** (`PLAIN_MOD_NOTICES=all`): a plain alert, not the message pipeline, for a ban, an
+**The push**: a plain alert, not the message pipeline, for a ban, an
 unban, an appeal's answer, and the reversal of a removal the person was shown: payload exactly
 `{"aps": {"alert": {"loc-key": "An update about your account"}, "mutable-content": 1}}`, collapse id
 `plain.account`, no rule, site or handle. `mutable-content` lets the app's notification extension

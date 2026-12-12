@@ -14988,6 +14988,11 @@ rounds; §15 lists where the build differs).
 - **`invite hold|release` and `moderators add|remove` take no `--generation`** (lead,
   2026-12-11): they are operator set-up verbs with no person's content at stake, and they set
   the value they name. They refuse the flag rather than ignore it.
+- **No switch for moderation notices (2026-12-12).** Owner rule: no feature flags or off
+  switches; the feature ships on. `PLAIN_MOD_NOTICES` and its three modes (`off`, `routes`,
+  `all`) are removed: the four app routes always answer, and the account push and ban emails
+  always run (the variable is ignored if still set in an environment). The iOS app keeps
+  treating a 404 for Notices as an older server without the routes.
 
 ## Messages: pasting photos into the composer (2026-12-09, paste-image)
 

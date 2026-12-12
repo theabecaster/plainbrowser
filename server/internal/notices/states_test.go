@@ -742,7 +742,7 @@ func TestAnAppealThatWaitedPastItsWindowIsClosed(t *testing.T) {
 // (review 56). A backfilled hold reads the count from its log note: three
 // say it, two do not (TestE1AutoHold: three, live).
 func TestAnAutoHoldByTwoIsNotSaidToBeAfterReports(t *testing.T) {
-	e := newEnvMode(t, "all", func(c *config.Config) { c.ReportAlerts.HoldReporters = 2 })
+	e := newEnvWith(t, func(c *config.Config) { c.ReportAlerts.HoldReporters = 2 })
 	ana := e.user("ana")
 	c := e.post(ana, "reported by two")
 	e.report(e.user("r1"), c)

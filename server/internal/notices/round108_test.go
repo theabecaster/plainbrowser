@@ -101,7 +101,7 @@ func TestUnbansOfADeletedAccountRunOneAtATime(t *testing.T) {
 	done := make(chan error, 1)
 	go func() {
 		var out bytes.Buffer
-		env := &ops.Env{Pool: e.app.Pool, Bucket: e.bucket, Clock: e.clock, Auth: e.app.Auth, Out: &out, Warn: &bytes.Buffer{}, Operator: "owner", Notices: e.mode, ServerEnv: "prod", Version: "test"}
+		env := &ops.Env{Pool: e.app.Pool, Bucket: e.bucket, Clock: e.clock, Auth: e.app.Auth, Out: &out, Warn: &bytes.Buffer{}, Operator: "owner", ServerEnv: "prod", Version: "test"}
 		done <- env.Run(ctx, []string{"unban", ana.id.String(), "--generation", read})
 	}()
 	waited := false

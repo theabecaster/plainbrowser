@@ -248,17 +248,8 @@ func lookUp(ctx context.Context, q db.Querier, token string, m map[string]any, b
 	}
 }
 
-// tellsOf is the notice channels in use where the command runs
-// (PLAIN_MOD_NOTICES): capabilities' "tells", and every write's.
-func tellsOf(notices string) []string {
-	switch notices {
-	case "routes":
-		return []string{"app"}
-	case "all":
-		return []string{"app", "push", "email"}
-	}
-	return []string{}
-}
+// tells is what a decision tells the person; always all three since the switch was removed (owner 2026-12-11).
+var tells = []string{"app", "push", "email"}
 
 // opRun is one write run with --json: its token, the command, and what the
 // write's own transaction recorded and captured.
@@ -946,18 +937,13 @@ func (e *Env) checkExpect(flags map[string]string) ([]string, error) {
 	if want, ok := flags["expect-env"]; ok && want != e.ServerEnv {
 		return nil, coded("wrong_env", fmt.Sprintf("refused: this server's env is %q, not %q. Nothing changed", e.ServerEnv, want))
 	}
-	tells := tellsOf(e.Notices)
 	if want, ok := flags["expect-tells"]; ok {
 		list, err := parseTells(want)
 		if err != nil {
 			return nil, err
 		}
 		if !sameSet(list, tells) {
-			now := "none"
-			if len(tells) > 0 {
-				now = strings.Join(tells, ",")
-			}
-			return nil, coded("wrong_tells", fmt.Sprintf("refused: this change would tell by %s, not %s. Nothing changed", now, want))
+			return nil, coded("wrong_tells", fmt.Sprintf("refused: this change would tell by %s, not %s. Nothing changed", strings.Join(tells, ","), want))
 		}
 	}
 	if e.ReadOnly {

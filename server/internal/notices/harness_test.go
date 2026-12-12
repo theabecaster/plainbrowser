@@ -51,8 +51,7 @@ func (s *syncBuffer) Write(p []byte) (int, error) {
 	return s.b.Write(p)
 }
 
-// env is one in-process server with the notices routes on (mode all), a
-// fake clock, bucket, push and mail.
+// env is one in-process server with a fake clock, bucket, push and mail.
 type env struct {
 	t      *testing.T
 	app    *app.App
@@ -63,24 +62,23 @@ type env struct {
 	base   string
 	mu     sync.Mutex
 	addrN  int
-	mode   string
 	// warned holds what the operator commands wrote to stderr.
 	warned bytes.Buffer
 	// afterRead, when set, runs between a show command's reads (ops.Env.AfterRead).
 	afterRead func(step string)
 }
 
-func newEnv(t *testing.T) *env { return newEnvMode(t, "all") }
+func newEnv(t *testing.T) *env { return newEnvWith(t) }
 
-func newEnvMode(t *testing.T, mode string, change ...func(*config.Config)) *env {
+func newEnvWith(t *testing.T, change ...func(*config.Config)) *env {
 	t.Helper()
-	e := &env{t: t, clock: clock.NewFake(t0), mail: &mail.Recorder{}, mode: mode}
+	e := &env{t: t, clock: clock.NewFake(t0), mail: &mail.Recorder{}}
 	e.bucket = bucket.NewMemory(e.clock.Now)
 	e.push = apnstest.New(e.clock.Now)
 	cfg := config.Config{Env: "prod", Addr: "127.0.0.1:0", DatabaseURL: testpg.URL(t), DBMaxConns: 32,
 		RateKey: bytes.Repeat([]byte{1}, 32), TombstoneKey: bytes.Repeat([]byte{2}, 32),
 		TrustProxyHeader: true, LogLevel: "info", ShutdownGrace: 5 * time.Second,
-		WebHost: "plainbrowser.com", APIHost: "api.plainbrowser.com", ModNotices: mode, BlockedWords: wordlist.Default()}
+		WebHost: "plainbrowser.com", APIHost: "api.plainbrowser.com", BlockedWords: wordlist.Default()}
 	cfg.APNs.Topic = "com.plainbrowser.app"
 	for _, c := range change {
 		c(&cfg)
@@ -268,7 +266,7 @@ func (e *env) ops(args ...string) (string, error) {
 	e.t.Helper()
 	e.clock.Advance(time.Second) // each command a second later, so stored times order
 	var out bytes.Buffer
-	env := &ops.Env{Pool: e.app.Pool, Bucket: e.bucket, Clock: e.clock, Auth: e.app.Auth, Out: &out, Warn: &e.warned, AfterRead: e.afterRead, Operator: "owner", Notices: e.mode, ServerEnv: "prod", Version: "test"}
+	env := &ops.Env{Pool: e.app.Pool, Bucket: e.bucket, Clock: e.clock, Auth: e.app.Auth, Out: &out, Warn: &e.warned, AfterRead: e.afterRead, Operator: "owner", ServerEnv: "prod", Version: "test"}
 	err := env.Run(context.Background(), args)
 	return out.String(), err
 }

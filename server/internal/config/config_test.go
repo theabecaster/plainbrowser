@@ -529,38 +529,3 @@ func TestReportAlertSettings(t *testing.T) {
 		}
 	}
 }
-
-// PLAIN_MOD_NOTICES: unset or "off" is off, "routes" and "all" pass through
-// (surrounding space trimmed), anything else is refused by name without the
-// value, in dev and prod alike.
-func TestModNotices(t *testing.T) {
-	dev := func(v *string) map[string]string {
-		m := map[string]string{"PLAIN_ENV": "dev", "DATABASE_URL": "postgres://x", "PLAIN_RATE_KEY": key, "PLAIN_TOMBSTONE_KEY": key}
-		if v != nil {
-			m["PLAIN_MOD_NOTICES"] = *v
-		}
-		return m
-	}
-	prod := func(v *string) map[string]string {
-		m := withProd(map[string]string{"DATABASE_URL": "postgres://x", "PLAIN_RATE_KEY": key, "PLAIN_TOMBSTONE_KEY": key})
-		if v != nil {
-			m["PLAIN_MOD_NOTICES"] = *v
-		}
-		return m
-	}
-	str := func(s string) *string { return &s }
-	for _, build := range []func(*string) map[string]string{dev, prod} {
-		for in, want := range map[*string]string{nil: "off", str(""): "off", str("off"): "off", str("routes"): "routes", str(" all "): "all"} {
-			c, err := Load(env(build(in)))
-			if err != nil || c.ModNotices != want {
-				t.Fatalf("%v: %q %v, want %q", in, c.ModNotices, err, want)
-			}
-		}
-		for _, bad := range []string{"on", "ALL", "secret-x"} {
-			_, err := Load(env(build(&bad)))
-			if err == nil || !strings.Contains(err.Error(), "PLAIN_MOD_NOTICES") || strings.Contains(err.Error(), "secret") {
-				t.Fatalf("%q: %v", bad, err)
-			}
-		}
-	}
-}

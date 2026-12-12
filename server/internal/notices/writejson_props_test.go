@@ -62,7 +62,7 @@ func (e *env) runOps(after func(), args ...string) (string, error) {
 func (e *env) runEnv(set func(*ops.Env), args ...string) (string, error) {
 	var out bytes.Buffer
 	env := &ops.Env{Pool: e.app.Pool, Bucket: e.bucket, Clock: e.clock, Auth: e.app.Auth, Out: &out, Warn: io.Discard,
-		Operator: "owner", Notices: e.mode, ServerEnv: "prod", Version: "test"}
+		Operator: "owner", ServerEnv: "prod", Version: "test"}
 	if set != nil {
 		set(env)
 	}

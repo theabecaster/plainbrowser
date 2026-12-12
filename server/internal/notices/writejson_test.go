@@ -374,13 +374,6 @@ func TestWriteJSONOpsCancelAndLog(t *testing.T) {
 		"--expect-tells", "email,app,push"); m["changed"] != true {
 		t.Fatalf("matching expectations: %v", m)
 	}
-	// Notices off: no channel.
-	off := newEnvMode(t, "off")
-	bo := off.user("bo")
-	cc := off.post(bo, "x")
-	if m = off.opsJSON("comments", "hold", cc.String(), "--account", "@bo", "--json", "--op", off.tok("off"), "--expect-tells", "none"); len(m["tells"].([]any)) != 0 {
-		t.Fatalf("tells with notices off: %v", m)
-	}
 	// capabilities.
 	caps := decode(t, e.mustOps("capabilities", "--json"))
 	found := false

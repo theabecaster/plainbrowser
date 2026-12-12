@@ -479,9 +479,9 @@ report once if it still exists (section 9); otherwise decides on `ops_log` and s
 
 **In the app (branch `mod-notices`, 2026-12-09; docs/research/mod-notices-design.md).** Every
 hold, automatic hold, removal and ban records a **decision** (`mod_events`, migration `0032`) in
-the same transaction as the action, whatever `PLAIN_MOD_NOTICES` says; so does every restore and
+the same transaction as the action; so does every restore and
 unban (the decision is reversed). The person sees their decisions in the Passport under Notices
-(wire §12b) once the flag is `routes` or `all`, and appeals each decision once, within 90 days
+(wire §12b) and appeals each decision once, within 90 days
 of first seeing it. The operator works them with `appeals list|show|uphold|reverse`, sees an
 account's record with `account history` (and the `Repeat` marker on `reports show`), and every
 change names its target with `--account` and `--rev` (docs/moderation-cli.md). Appeals waiting
@@ -502,7 +502,7 @@ object is written again; another rule is refused until an unban); `unban` of an 
 not banned changes nothing; `comments remove` refuses a removed or deleted comment. None records
 a second decision or tells the person twice.
 
-**Telling the person** (`PLAIN_MOD_NOTICES=all`): a push "An update about your account" for a
+**Telling the person**: a push "An update about your account" for a
 ban, an unban, an appeal's answer, and the reversal of a removal they were shown (at most 2 a
 day); an email, only to an email sign-in address, for a ban, an unban and a ban appeal's answer,
 text only, with no link that signs in. Both wait 10 minutes in `mod_outbox`, so `--mistake` on

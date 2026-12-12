@@ -50,12 +50,8 @@ type outRow struct {
 }
 
 // Send is the mod_notices job: it sends the due rows, one transaction
-// each. With PLAIN_MOD_NOTICES below "all" it sends nothing and the rows
-// wait (rows older than a day are dropped once it is on, never sent late).
+// each (rows older than a day are dropped, never sent late).
 func (s *Service) Send(ctx context.Context) error {
-	if !s.ReachOn() {
-		return nil
-	}
 	now := s.now()
 	// A row some device already took ends as sent (partial), never as
 	// cancelled.

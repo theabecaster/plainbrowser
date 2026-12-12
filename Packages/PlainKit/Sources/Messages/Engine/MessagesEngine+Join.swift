@@ -309,6 +309,8 @@ extension MessagesEngine {
         guard let s = scope else { return true }
         let joinPath = "/v1/account/joins/\(Base64URL.encode(join.code.join.bytes))"
         do {
+            // Outstanding forget notes for this account must clear before a scan is accepted (design §14 [r11, r23]).
+            guard forgetNotedJoinedKeys()?.contains(account) == false else { throw JoinRefusal.failed }
             let sealed = DeviceJoin.Sealed(enc: try answer.enc.bytes32(), blob: answer.blob.data)
             let payload = try DeviceJoin.open(sealed, code: join.code, privateKey: join.privateKey)
             let key = try AccountKey(seed: payload.seed.raw)
@@ -324,15 +326,24 @@ extension MessagesEngine {
             }
             // The device that enrolls must be the one the code named.
             guard let deviceKey = try config.secrets.deviceKey(), deviceKey.publicKey == join.code.deviceKey else { throw JoinRefusal.failed }
+            // Re-verify no forget note for this account appeared while checking the checkpoint.
+            guard forgetNotedJoinedKeys()?.contains(account) == false else { throw JoinRefusal.failed }
             // The checkpoint first: a quit between the two never leaves a joined key without the
-            // list it must chain from (enrollment would drop it as an orphan).
+            // list it must chain from (enrollment would drop it as an orphan). Saving the newly
+            // verified checkpoint clears any `joinRevoked` mark for that key in the same write.
+            let previousStored = s.stored
+            let newKeyHex = key.publicKey.hex
             s.stored?.joinCheckpointVersion = payload.checkpoint.version
             s.stored?.joinCheckpointHash = payload.checkpoint.listHash.hex
-            s.stored?.joinCheckpointKey = key.publicKey.hex
+            s.stored?.joinCheckpointKey = newKeyHex
+            if s.stored?.joinRevoked == newKeyHex { s.stored?.joinRevoked = nil }
             // On disk before the key lands, or not at all: a key kept while its checkpoint is only
             // in memory goes as an orphan after a restart, with this device already enrolled
             // (review adv26). The answer stays on the server and is tried again.
-            guard saveSession() else { return nil }
+            guard saveSession() else {
+                s.stored = previousStored
+                return nil
+            }
             try keepAsideBeforeReplacing(account, with: key)
             try config.secrets.storeJoined(key, account: account)
         } catch let error as APIError where error.isUnknownOutcome || error.status == 429 || (error.status ?? 0) >= 500 {
@@ -689,42 +700,202 @@ extension MessagesEngine {
         #endif
     }
 
-    /// The session of `account` is ending here: its joined key, if it has one, goes. Noted first,
-    /// then tried at once. Throws when the note could not be written: the caller keeps the token.
-    func forgetJoinedKey(of account: ID16) throws {
-        var accounts = try joinedKeysToForget()
-        if !accounts.contains(account.hex) {
-            accounts.insert(account.hex)
-            try writeJoinedKeysToForget(accounts)
+    private enum JoinedForgetNote {
+        case keyed(account: ID16, key: Bytes32)
+        case legacy(account: ID16)
+
+        var account: ID16 {
+            switch self {
+            case .keyed(let account, _), .legacy(let account): account
+            }
+        }
+
+        var encoded: String {
+            switch self {
+            case .keyed(let account, let key): "\(account.hex):\(key.hex)"
+            case .legacy(let account): account.hex
+            }
+        }
+
+        static func parse(_ line: String) -> JoinedForgetNote? {
+            if let sep = line.firstIndex(of: ":") {
+                let accountPart = String(line[..<sep])
+                let keyPart = String(line[line.index(after: sep)...])
+                guard let account = Hex.decode(accountPart).flatMap(ID16.init),
+                      let key = Hex.decode(keyPart).flatMap(Bytes32.init)
+                else { return nil }
+                return .keyed(account: account, key: key)
+            }
+            guard let account = Hex.decode(line).flatMap(ID16.init) else { return nil }
+            return .legacy(account: account)
+        }
+    }
+
+    /// Resolves the public key (hex) of the live bound session's join checkpoint, falling back
+    /// to the held `.joined` local key for checkpoints written before `joinCheckpointKey` existed.
+    func currentJoinCheckpointKey() -> String? {
+        guard let stored = scope?.stored else { return nil }
+        if let hex = stored.joinCheckpointKey { return hex }
+        guard stored.joinCheckpointVersion != nil || stored.joinCheckpointHash != nil,
+              let account = ID16(uuidString: stored.accountID),
+              let local = try? config.secrets.localAccountKey(account), local.provenance == .joined
+        else { return nil }
+        return local.key.publicKey.hex
+    }
+
+    /// Hole 1, one durable step (design §6, §13 [r22]): called synchronously before any status ask
+    /// or other await whenever the bound live session meets a `session_invalid` (bare or with any
+    /// reason) or a revoked stream event. Prohibits any further use of the joined key in one
+    /// `saveSession()` write (`joinRevoked` + drop checkpoint), falls back to immediate deletion or
+    /// a forget note if that write fails, and then tries physical deletion via `forgetJoinedKey`.
+    func revokeJoinedKey(reason: MessagesSessionEnd? = nil) {
+        guard let s = scope, let stored = s.stored else { return }
+        let account = ID16(uuidString: stored.accountID)
+        let hasCheckpoint = stored.joinCheckpointVersion != nil || stored.joinCheckpointHash != nil || stored.joinCheckpointKey != nil
+        if hasCheckpoint {
+            let checkpointKey = currentJoinCheckpointKey()
+            if let checkpointKey { s.stored?.joinRevoked = checkpointKey }
+            s.stored?.dropJoinCheckpoint()
+            let saved = saveSession()
+            emit(.joinedKey(false))
+            guard let account else { return }
+            if !saved {
+                var deleted = false
+                if let local = try? config.secrets.localAccountKey(account), local.provenance == .joined,
+                   checkpointKey == nil || local.key.publicKey.hex == checkpointKey
+                {
+                    deleted = (try? config.secrets.deleteLocalAccountKey(account)) != nil
+                }
+                if !deleted {
+                    try? forgetJoinedKey(of: account, key: checkpointKey)
+                }
+            }
+            let keyStillPresent: Bool = {
+                do {
+                    guard let local = try config.secrets.localAccountKey(account) else { return false }
+                    return local.provenance == .joined && (checkpointKey == nil || local.key.publicKey.hex == checkpointKey)
+                } catch {
+                    return true
+                }
+            }()
+            if keyStillPresent {
+                do { try forgetJoinedKey(of: account, key: checkpointKey) } catch {
+                    if let local = try? config.secrets.localAccountKey(account), local.provenance == .joined,
+                       checkpointKey == nil || local.key.publicKey.hex == checkpointKey
+                    {
+                        try? config.secrets.deleteLocalAccountKey(account)
+                    }
+                }
+            }
+            return
+        }
+        guard let account else { return }
+        if let revokedKey = stored.joinRevoked {
+            let keyStillPresent: Bool = {
+                do {
+                    guard let local = try config.secrets.localAccountKey(account) else { return false }
+                    return local.provenance == .joined && local.key.publicKey.hex == revokedKey
+                } catch {
+                    return true
+                }
+            }()
+            if keyStillPresent {
+                do { try forgetJoinedKey(of: account, key: revokedKey) } catch {
+                    if let local = try? config.secrets.localAccountKey(account), local.provenance == .joined,
+                       local.key.publicKey.hex == revokedKey
+                    {
+                        try? config.secrets.deleteLocalAccountKey(account)
+                    }
+                }
+            } else {
+                forgetNotedJoinedKeys()
+            }
+        } else if let local = try? config.secrets.localAccountKey(account), local.provenance == .joined {
+            let keyHex = local.key.publicKey.hex
+            do { try forgetJoinedKey(of: account, key: keyHex) } catch {
+                try? config.secrets.deleteLocalAccountKey(account)
+            }
+        }
+    }
+
+    /// The session of `account` is ending here: its joined key, if it has one, goes. Noted first
+    /// with its public key (design §13 [r23]), then tried at once. Throws when the note could not
+    /// be written: the caller keeps the token.
+    func forgetJoinedKey(of account: ID16, key publicKeyHex: String? = nil) throws {
+        var resolvedKey = publicKeyHex.flatMap(Hex.decode).flatMap(Bytes32.init)
+        if resolvedKey == nil, let stored = scope?.stored, stored.accountID == account.uuidString {
+            resolvedKey = (stored.joinCheckpointKey ?? stored.joinRevoked).flatMap(Hex.decode).flatMap(Bytes32.init)
+        }
+        let note: JoinedForgetNote
+        if let resolvedKey {
+            note = .keyed(account: account, key: resolvedKey)
+        } else {
+            do {
+                guard let local = try config.secrets.localAccountKey(account), local.provenance == .joined else {
+                    forgetNotedJoinedKeys()
+                    return
+                }
+                note = .keyed(account: account, key: local.key.publicKey)
+            } catch {
+                // Locked Keychain and no checkpoint key in hand: write an account-only note that
+                // `forgetNotedJoinedKeys` resolves once on unlock.
+                note = .legacy(account: account)
+            }
+        }
+        var entries = try joinedKeysToForget()
+        let encoded = note.encoded
+        if !entries.contains(encoded) {
+            entries.insert(encoded)
+            try writeJoinedKeysToForget(entries)
         }
         forgetNotedJoinedKeys()
     }
 
-    /// Deletes the noted joined keys it can, and drops a note only once its key is gone (or was no
-    /// joined key). A session of the same account never drops one: none can start while its
-    /// account's note stands (`adopt`, review final26). Returns the accounts still noted; nil when
-    /// the notes cannot be read, which holds every account.
+    /// Deletes the noted joined keys it can, matching each note's public key so a newer scan's key
+    /// is never touched (design §13 [r23]). Older account-only notes are resolved once against the
+    /// key held now (rewritten with its public key if `.joined`, else dropped). A session of the
+    /// same account never drops one: none can start while its account's note stands (`adopt`,
+    /// review final26). Returns the accounts still noted; nil when the notes cannot be read, which
+    /// holds every account.
     @discardableResult
     func forgetNotedJoinedKeys() -> Set<ID16>? {
         guard let noted = try? joinedKeysToForget() else { return nil }
         guard !noted.isEmpty else { return [] }
         var left = noted
-        for hex in noted {
-            guard let account = Hex.decode(hex).flatMap(ID16.init) else { left.remove(hex); continue }
+        for entry in noted {
+            guard let note = JoinedForgetNote.parse(entry) else { left.remove(entry); continue }
             // Locked (or a read or delete that failed): the note stays for the next try.
             let local: LocalAccountKey?
-            do { local = try config.secrets.localAccountKey(account) } catch { continue }
-            if local?.provenance == .joined {
-                do { try config.secrets.deleteLocalAccountKey(account) } catch { continue }
+            do { local = try config.secrets.localAccountKey(note.account) } catch { continue }
+            switch note {
+            case .keyed(let account, let key):
+                if let local, local.provenance == .joined, local.key.publicKey == key {
+                    do { try config.secrets.deleteLocalAccountKey(account) } catch { continue }
+                }
+                left.remove(entry)
+            case .legacy(let account):
+                // Older build's account-only note: resolve once against the key held now.
+                if let local, local.provenance == .joined {
+                    let resolved = JoinedForgetNote.keyed(account: account, key: local.key.publicKey).encoded
+                    left.remove(entry)
+                    left.insert(resolved)
+                    do {
+                        try config.secrets.deleteLocalAccountKey(account)
+                        left.remove(resolved)
+                    } catch {
+                        // Keep the rewritten keyed note so the legacy note is resolved once.
+                    }
+                } else {
+                    left.remove(entry)
+                }
             }
-            left.remove(hex)
         }
         // A note that could not be cleared still stands: its account stays held (review final27),
         // or a later key of it could be taken for the one noted.
         if left != noted {
             do { try writeJoinedKeysToForget(left) } catch { left = noted }
         }
-        return Set(left.compactMap { Hex.decode($0).flatMap(ID16.init) })
+        return Set(left.compactMap { JoinedForgetNote.parse($0)?.account })
     }
 
     /// Before this device's own copy (`localAccountKey`) takes another key: a key made here that
@@ -859,10 +1030,28 @@ extension MessagesEngine {
         }
     }
 
+    /// Whether a `.joined` local key for `account` is usable in the live bound session: it must
+    /// match a join checkpoint on the live stored session and not be named in `joinRevoked`.
+    func isUsableJoinedKey(_ key: Bytes32, for account: ID16) -> Bool {
+        guard let s = scope, let stored = s.stored, stored.accountID == account.uuidString else { return false }
+        guard stored.joinRevoked != key.hex else { return false }
+        return joinCheckpoint(for: key) != nil
+    }
+
+    /// This device's own copy of `account`'s key, treating any `.joined` copy without a matching
+    /// join checkpoint in the live stored session (or named in `joinRevoked`) as absent.
+    func usableLocalAccountKey(_ account: ID16) throws -> LocalAccountKey? {
+        guard let local = try config.secrets.localAccountKey(account) else { return nil }
+        if local.provenance == .joined, !isUsableJoinedKey(local.key.publicKey, for: account) {
+            return nil
+        }
+        return local
+    }
+
     /// True when this device holds the key a scan brought (Sign Out asks first: it forgets it).
     func holdsJoinedKey() -> Bool {
         guard let session, let account = ID16(uuidString: session.accountID),
-              let local = try? config.secrets.localAccountKey(account) else { return false }
+              let local = try? usableLocalAccountKey(account) else { return false }
         return local.provenance == .joined
     }
 
@@ -889,7 +1078,7 @@ extension MessagesEngine {
     /// This device's account key: the one that signs the list it pinned, from iCloud Keychain or
     /// its own copy (joined or made); without a pin, iCloud Keychain's, else its own.
     func ownAccountKey(_ account: ID16) -> AccountKey? {
-        let local = (try? config.secrets.localAccountKey(account)).flatMap { $0 }?.key
+        let local = (try? usableLocalAccountKey(account)).flatMap { $0 }?.key
         if let pinned = trust[account]?.head.list.accountKey {
             if let synced = (try? config.secrets.accountKey(account, signing: pinned)).flatMap({ $0 }) { return synced }
             if local?.publicKey == pinned { return local }
@@ -908,7 +1097,7 @@ extension MessagesEngine {
     /// own (a joined or made key).
     func accountKeyMatching(_ wanted: Bytes32, account: ID16) throws -> AccountKey? {
         if let key = try config.secrets.accountKey(account, signing: wanted) { return key }
-        if let local = try config.secrets.localAccountKey(account), local.key.publicKey == wanted { return local.key }
+        if let local = try usableLocalAccountKey(account), local.key.publicKey == wanted { return local.key }
         return nil
     }
 }

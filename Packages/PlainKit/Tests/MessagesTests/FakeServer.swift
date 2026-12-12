@@ -304,6 +304,13 @@ actor FakeServer: MessagesTransport {
         heldPaths[path] = nil
         for c in waiting.removeValue(forKey: path) ?? [] { c.resume() }
     }
+    /// Resumes the oldest held request matching `path` while keeping the hold active for later ones.
+    func releaseNext(_ path: String) {
+        guard var list = waiting[path], !list.isEmpty else { return }
+        let first = list.removeFirst()
+        waiting[path] = list.isEmpty ? nil : list
+        first.resume()
+    }
     func waitingCount(_ path: String) -> Int { waiting[path]?.count ?? 0 }
     /// Envelope rows still queued for an account's devices: none once its devices acknowledged them.
     func queuedEnvelopes(_ account: String) -> Int {

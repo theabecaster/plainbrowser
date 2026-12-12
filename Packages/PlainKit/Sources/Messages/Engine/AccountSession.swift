@@ -108,6 +108,23 @@ final class AccountSession {
     /// failed.
     var statusAsks = 0
     var statusApplied = 0
+
+    /// Why a session is asking `/v1/account/status` to resolve a revocation.
+    enum Trigger: Equatable, Sendable {
+        case bare401
+        case revokedStream
+    }
+
+    /// Status-resolution state for this session (design §6).
+    enum Revocation: Equatable, Sendable {
+        case none
+        case asking(Trigger)
+        case owed(failures: Int, Trigger)
+    }
+
+    var revocation: Revocation = .none
+    var revocationTask: Task<MessagesEngine.RevocationOutcome, Never>?
+    var revocationRetry: Task<Void, Never>?
     var store: SessionStore?
     /// Stores opened during boot or enrollment before being installed on `store`; closed on retire.
     var provisionalStores: [MessagesStore] = []
@@ -345,6 +362,11 @@ final class AccountSession {
 
         streamTask?.cancel()
         streamTask = nil
+        revocationRetry?.cancel()
+        revocationRetry = nil
+        revocationTask?.cancel()
+        revocationTask = nil
+        revocation = .none
         outboxTask?.cancel()
         outboxTask = nil
         visibleTask?.cancel()

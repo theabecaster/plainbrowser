@@ -651,18 +651,21 @@ extension MessagesEngine {
         var accountKey = try serverHead.map { try config.secrets.accountKey(account, signing: $0.list.accountKey) }
             ?? config.secrets.accountKeys(account).first
         // This device's own copy (a key a scan brought, or one it made by Start Fresh) serves when
-        // it is the one the server's list is signed by (key-recovery-design §7.3).
-        let local = try? config.secrets.localAccountKey(account)
+        // it is the one the server's list is signed by (key-recovery-design §7.3). A key a scan
+        // brought serves only with a matching checkpoint in the live stored session and no
+        // `joinRevoked` mark for it; one without (an orphan from an earlier sign-in) goes.
+        let rawLocal = try? config.secrets.localAccountKey(account)
+        let local: LocalAccountKey?
+        if let rawLocal, rawLocal.provenance == .joined, !isUsableJoinedKey(rawLocal.key.publicKey, for: account) {
+            try? config.secrets.deleteLocalAccountKey(account)
+            local = nil
+        } else {
+            local = rawLocal
+        }
         if let local, let serverHead, local.key.publicKey == serverHead.list.accountKey,
            accountKey?.publicKey != serverHead.list.accountKey, !(replaceKey && local.provenance == .joined)
         {
-            // A key a scan brought serves with the checkpoint it came with, checked below before
-            // it signs anything; one without (an orphan from an earlier sign-in) goes.
-            if local.provenance != .joined || joinCheckpoint(for: local.key.publicKey) != nil {
-                accountKey = local.key
-            } else {
-                try? config.secrets.deleteLocalAccountKey(account)
-            }
+            accountKey = local.key
         }
         // Signed out while the list was read: nothing below may write a key for this session.
         try s.checkLive()
@@ -779,7 +782,7 @@ extension MessagesEngine {
                 // A copy of its own that still signs the server's list (a key a scan brought)
                 // stays until the server says yes: a refused Start Fresh never costs this phone
                 // the key it set up with. The pending item holds the new key meanwhile.
-                let held = try? config.secrets.localAccountKey(account)
+                let held = try? usableLocalAccountKey(account)
                 let heldServes = held?.key.publicKey == serverHead.list.accountKey
                 // A key this phone made that nothing has settled (iCloud Keychain does not hold
                 // it: an earlier Start Fresh the server may have taken, or one it refused since as
@@ -2136,10 +2139,12 @@ extension MessagesEngine {
         }
     }
 
-    /// The checkpoint a scan brought with `key`, if this session has one for it. A session
-    /// from before the key was kept with it holds it for the joined copy's key.
+    /// The checkpoint a scan brought with `key`, if this session has one for it and `joinRevoked`
+    /// does not name it. A session from before the key was kept with it holds it for the joined
+    /// copy's key.
     func joinCheckpoint(for key: Bytes32) -> DeviceJoin.Checkpoint? {
-        guard let session, let version = session.joinCheckpointVersion,
+        guard let session, session.joinRevoked != key.hex,
+              let version = session.joinCheckpointVersion,
               let hash = session.joinCheckpointHash.flatMap(Hex.decode).flatMap(Bytes32.init)
         else { return nil }
         let owner: Bytes32? = if let hex = session.joinCheckpointKey {
@@ -2887,6 +2892,7 @@ extension MessagesEngine {
     private func performEraseLocal(deleteAccountKey: Bool, notice: MessagesSessionEnd? = nil) -> SessionKey {
         let erasingKey = current.key
         let account = current.stored.flatMap { ID16(uuidString: $0.accountID) }
+        let joinedKeyHex = current.stored?.joinCheckpointKey ?? current.stored?.joinRevoked
         let oldStore = current.store
         let oldStep = current.setupStep
         let provisional = current.provisionalStores
@@ -2911,8 +2917,10 @@ extension MessagesEngine {
             // start and sign-in, `forgetNotedJoinedKeys`). With no room for the note, the
             // delete is tried here alone.
             if let account {
-                do { try forgetJoinedKey(of: account) } catch {
-                    if (try? config.secrets.localAccountKey(account))?.provenance == .joined {
+                do { try forgetJoinedKey(of: account, key: joinedKeyHex) } catch {
+                    if let local = try? config.secrets.localAccountKey(account), local.provenance == .joined,
+                       joinedKeyHex == nil || local.key.publicKey.hex == joinedKeyHex
+                    {
                         try? config.secrets.deleteLocalAccountKey(account)
                     }
                 }
@@ -2965,7 +2973,7 @@ extension MessagesEngine {
             do {
                 let status: AuthWire.Status = try await api.call("GET", "/v1/account/status", token: token)
                 // Signed out, or another account, while the answer was on its way: it is not this
-                // account's standing (as `streamRevoked`).
+                // account's standing (as `resolveRevocation`).
                 guard s.live, s.token == token else { throw MessagesError.notSignedIn }
                 // A newer answer already applied: it is the standing, not this older one.
                 guard await applyStatus(status, ask: ask) else { return s.stored?.banned == true ? s.stored?.bannedRule : nil }
@@ -2978,42 +2986,126 @@ extension MessagesEngine {
         }
     }
 
-    /// What `GET /v1/account/status` answered for a revoked stream or bare 401.
-    enum StreamRevokedOutcome: Equatable, Sendable {
-        /// The answer ended the session, marked the account banned, or required an update.
+    /// What `GET /v1/account/status` answered for a revoked stream or bare 401 (design §6).
+    enum RevocationOutcome: Equatable, Sendable {
+        /// This ask's answer applied and says active.
+        case confirmedActive
+        /// This ask's answer was older than one already applied; the session's standing now is active.
+        case supersededActive
+        /// The answer ended the session, marked the account banned, or required an update
+        /// (applied now, or already the session's standing).
         case ended
-        /// HTTP 200 active (not banned).
-        case active
         /// Transport failure or no definitive answer; session state unchanged.
         case unreachable
-        /// The session token changed while waiting on the status call.
+        /// The session was replaced while waiting on the status call.
         case stale
     }
 
-    /// The stream was revoked (api §6): a ban, a session that ended, or this device left the
-    /// list. The status call tells which; no answer changes nothing (account minors: a ban is
-    /// not shown as "Sign in again").
+    /// Resolves a bare 401 `session_invalid` or a revoked stream via `GET /v1/account/status`,
+    /// single flight per session (design §6). Revokes any joined key synchronously before any
+    /// await. Only cancellation before the ask returns `.unreachable`; once the ask is under way,
+    /// callers receive the computed outcome.
     @discardableResult
-    func streamRevoked(token: String) async -> StreamRevokedOutcome {
-        guard let s = scope else { return .stale }
+    func resolveRevocation(trigger: AccountSession.Trigger) async -> RevocationOutcome {
+        guard let s = scope, let token = s.token else { return .stale }
+        revokeJoinedKey(reason: nil)
+        guard !Task.isCancelled else { return .unreachable }
+        if let existing = s.revocationTask {
+            return await existing.value
+        }
+        let key = s.key
+        let task = Self.$bound.withValue(key) {
+            LifecycleGateContext.$heldEngines.withValue([]) {
+                Task<RevocationOutcome, Never> {
+                    await self.performRevocationAsk(token: token, trigger: trigger)
+                }
+            }
+        }
+        s.revocationTask = task
+        let outcome = await task.value
+        if s.live, s.revocationTask == task { s.revocationTask = nil }
+        return outcome
+    }
+
+    private func performRevocationAsk(token: String, trigger: AccountSession.Trigger) async -> RevocationOutcome {
+        guard let s = scope, s.token == token else { return .stale }
+        let priorFailures: Int = if case .owed(let n, _) = s.revocation { n } else { 0 }
+        s.revocationRetry?.cancel()
+        s.revocationRetry = nil
+        s.revocation = .asking(trigger)
+        defer {
+            if s.live { s.revocationTask = nil }
+        }
         s.statusAsks &+= 1
         let ask = s.statusAsks
         do {
             let status: AuthWire.Status = try await api.call("GET", "/v1/account/status", token: token)
             guard s.live, s.token == token else { return .stale }
-            await applyStatus(status, ask: ask)
-            if status.state == "banned" { return .ended }
-            guard status.state == "active" else { return .unreachable }
-            return s.stored?.banned == true ? .ended : .active
+            let applied = await applyStatus(status, ask: ask)
+            guard s.live, s.token == token else { return .stale }
+            if applied {
+                s.revocation = .none
+                if status.state == "banned" { return .ended }
+                if status.state == "active" {
+                    return (s.stored?.banned == true || s.stored?.invalid == true || updateRequired) ? .ended : .confirmedActive
+                }
+                return .unreachable
+            } else {
+                s.revocation = .none
+                if s.stored == nil || s.stored?.invalid == true || s.stored?.banned == true || updateRequired {
+                    return .ended
+                }
+                return .supersededActive
+            }
         } catch {
             let stillLive = s.live && s.token == token
             // The refusal answered the status call itself: never ask for the rule again (review 130-3).
             handleSessionError(error, token: token, asksRule: false)
             guard stillLive else { return .stale }
             if !s.live || s.token != token || s.stored == nil || s.stored?.invalid == true || s.stored?.banned == true || updateRequired {
+                if s.live { s.revocation = .none }
                 return .ended
             }
+            if case .transport = error {
+                let failures = priorFailures + 1
+                s.revocation = .owed(failures: failures, trigger)
+                scheduleRevocationRetry(failures: failures, trigger: trigger)
+            } else {
+                s.revocation = .none
+            }
             return .unreachable
+        }
+    }
+
+    /// Schedules one session-owned retry after a transport failure on `/v1/account/status`,
+    /// whether or not a stream runs (design §6, hole 3).
+    private func scheduleRevocationRetry(failures: Int, trigger: AccountSession.Trigger) {
+        guard let s = scope, s.live, s.revocationRetry == nil else { return }
+        let key = s.key
+        let delay = Self.reconnectDelay(failures: failures, random: config.random())
+        let sleep = config.sleep
+        s.revocationRetry = Self.$bound.withValue(key) {
+            LifecycleGateContext.$heldEngines.withValue([]) {
+                Task { [weak self] in
+                    await sleep(delay)
+                    guard !Task.isCancelled, let self else { return }
+                    await self.inSession(key) {
+                        await self.runRevocationRetry(trigger: trigger)
+                    }
+                }
+            }
+        }
+    }
+
+    private func runRevocationRetry(trigger: AccountSession.Trigger) async {
+        guard let s = scope, s.live, let token = s.token else { return }
+        s.revocationRetry = nil
+        guard case .owed = s.revocation else { return }
+        let outcome = await resolveRevocation(trigger: trigger)
+        if trigger == .bare401, outcome == .confirmedActive, s.live, s.token == token,
+           let stored = s.stored, !stored.invalid, !stored.banned, !updateRequired
+        {
+            handleSessionError(APIError.http(status: 401, code: "session_invalid", body: Data(), retryAfter: nil), token: token)
         }
     }
 }
@@ -3026,6 +3118,9 @@ extension MessagesEngine {
     func applyStatus(_ status: AuthWire.Status, ask: Int) async -> Bool {
         guard let s = scope, ask > s.statusApplied else { return false }
         s.statusApplied = ask
+        s.revocation = .none
+        s.revocationRetry?.cancel()
+        s.revocationRetry = nil
         let banned = status.state == "banned"
         if s.stored?.banned != banned || s.stored?.bannedRule != (banned ? status.rule : nil) {
             s.stored?.banned = banned

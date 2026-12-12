@@ -117,9 +117,9 @@ extension MessagesEngine {
                         statusChecked = true
                         if !Task.isCancelled {
                             switch outcome {
-                            case .ended, .active:
+                            case .ended, .confirmedActive:
                                 end = .revoked
-                            case .unreachable:
+                            case .supersededActive, .unreachable:
                                 end = .dropped
                             case .stale:
                                 // A new session took over while this run waited (e.g. a
@@ -150,6 +150,30 @@ extension MessagesEngine {
                 end = .dropped
             }
             if Task.isCancelled { break }
+            if end == .revoked, !statusChecked {
+                // A revocation is a ban, an ended session or a device that left the list: the
+                // status call says which, instead of assuming "Sign in again" (account minors).
+                let outcome = await resolveRevocation(trigger: .revokedStream)
+                statusChecked = true
+                if Task.isCancelled { break }
+                switch outcome {
+                case .ended, .confirmedActive:
+                    end = .revoked
+                case .supersededActive, .unreachable:
+                    end = .dropped
+                case .stale:
+                    if streamRun == run {
+                        streamTask = nil
+                        if active, !updateRequired, let session, !session.invalid, !session.banned,
+                           self.token != nil, session.handle != nil, session.enrolled, store != nil
+                        {
+                            startLoops()
+                        }
+                        if streamTask == nil { setConnection(.offline) }
+                    }
+                    return
+                }
+            }
             switch end {
             case .rollover:
                 // Reconnect at once, no backoff (rule 2).
@@ -161,9 +185,6 @@ extension MessagesEngine {
             case .replaced, .revoked:
                 // Rule 4 and 5: not until the app next becomes active, or never.
                 ended()
-                // A revocation is a ban, an ended session or a device that left the list: the
-                // status call says which, instead of assuming "Sign in again" (account minors).
-                if end == .revoked, !statusChecked { await streamRevoked(token: token) }
                 return
             case .dropped:
                 let now = nowMs
@@ -207,7 +228,9 @@ extension MessagesEngine {
                     case .rollover: return .rollover
                     case .resync: return .resync
                     case .replaced: return .replaced
-                    case .revoked: return .revoked
+                    case .revoked:
+                        revokeJoinedKey(reason: nil)
+                        return .revoked
                     case .typing(let typing):
                         await handleTyping(typing)
                     case .join(let join):
@@ -237,18 +260,17 @@ extension MessagesEngine {
         await store.attempt("messages.resetQueueCursor") { db -> Void in try db.execute(sql: "UPDATE account SET queue_committed = 0, queue_acked = 0 WHERE id = 1") }
     }
 
-    /// A bare 401 `session_invalid` has no reason; asks `/v1/account/status` first because
-    /// clean-up and the notice depend on it, and falls back to `handleSessionError` only when
-    /// status explicitly answers active. Returns nil for any other error.
-    func resolveBareSessionInvalid(_ error: APIError, token: String) async -> StreamRevokedOutcome? {
+    /// A bare 401 `session_invalid` has no reason; revokes any joined key synchronously, asks
+    /// `/v1/account/status` first because clean-up and the notice depend on it, and falls back to
+    /// `handleSessionError` only when status explicitly applies as active. Returns nil for any
+    /// other error.
+    func resolveBareSessionInvalid(_ error: APIError, token: String) async -> RevocationOutcome? {
         guard error.status == 401, error.code == "session_invalid", Self.endReason(error) == nil else { return nil }
+        guard let s = scope, s.token == token else { return .stale }
+        revokeJoinedKey(reason: nil)
         guard !Task.isCancelled else { return .unreachable }
-        guard let s = scope else { return .stale }
-        let outcome: StreamRevokedOutcome = s.token == token
-            ? await streamRevoked(token: token)
-            : .stale
-        guard !Task.isCancelled else { return .unreachable }
-        if outcome == .active, s.live, s.token == token, let stored = s.stored, !stored.invalid, !stored.banned, !updateRequired {
+        let outcome = await resolveRevocation(trigger: .bare401)
+        if outcome == .confirmedActive, s.live, s.token == token, let stored = s.stored, !stored.invalid, !stored.banned, !updateRequired {
             handleSessionError(error, token: token)
         }
         return outcome

@@ -94,14 +94,18 @@ struct StoredSession: Codable, Sendable, Equatable {
     var joinCheckpointVersion: UInt64?
     var joinCheckpointHash: String?
     var joinCheckpointKey: String?
+    /// Public key (hex) of a scan-joined key whose session met a `session_invalid` or revoked
+    /// stream (design §13 [r22]). Blocks any lookup or later sign-in of the same account from
+    /// reusing that key until a newer scan verifies and saves a fresh checkpoint for it.
+    var joinRevoked: String?
     /// The id of the session's token (`PendingSignOuts.id`), written with it at sign-in. The file
     /// and the Keychain item are written apart, and either can fail, so this file names the
     /// account of that token only: an older build's file (no id) or one left from another
     /// session names no token's owner (review rx-adv16).
     var tokenID: String?
 
-    /// The server ended the session that scanned (this device removed, or the key replaced), or
-    /// the session is gone without a word: a key a scan brought has nothing left to serve, and
+    /// The session that scanned ended (or met a `session_invalid` or revoked stream), or the
+    /// session is gone without a word: a key a scan brought has nothing left to serve, and
     /// without its checkpoint no later session of the account takes it up again (it goes as an
     /// orphan at the next setup), whatever happened to the note that deletes it.
     mutating func dropJoinCheckpoint() {
@@ -1329,6 +1333,9 @@ actor MessagesEngine: MessagesBackend {
             // not delete the session's file): its scan's checkpoint goes with it, so a key a scan
             // brought never serves a later sign-in on its word (review adv24).
             if case .success(nil) = read, current.stored?.invalid != true {
+                if let checkpointKey = Self.$bound.withValue(current.key, operation: { currentJoinCheckpointKey() }) {
+                    current.stored?.joinRevoked = checkpointKey
+                }
                 current.stored?.dropJoinCheckpoint()
                 current.stored?.invalid = true
                 Self.$bound.withValue(current.key) { saveSession() }
@@ -1538,6 +1545,9 @@ actor MessagesEngine: MessagesBackend {
             // Kept: later events must not flip the screen back (account minors).
             guard !updateRequired else { return }
             updateRequired = true
+            current.revocation = .none
+            current.revocationRetry?.cancel()
+            current.revocationRetry = nil
             Self.$bound.withValue(current.key) {
                 stopLoops()
                 emitAccount()
@@ -1551,6 +1561,9 @@ actor MessagesEngine: MessagesBackend {
         case "session_invalid":
             guard s.stored != nil, s.stored?.invalid != true else { return }
             let reason = Self.endReason(error)
+            // A scan-joined phone forgets its joined key on any session end (design §6, §13 [r22]),
+            // synchronously before any further work or token removal.
+            revokeJoinedKey(reason: reason)
             if reason == .accountDeleted {
                 // Deleted from another device (or this one's answer was lost): everything this
                 // device holds for the account goes, the account key too (review M14).
@@ -1562,27 +1575,12 @@ actor MessagesEngine: MessagesBackend {
                 return
             }
             // This device's own copy of the key (key-recovery-design §7.3): a replacement elsewhere
-            // made it worthless, and a removal ends a key a scan brought, so a borrowed or lost
-            // phone the owner removed keeps nothing. Both go on the server's word: a key a scan
-            // brought is still on the device that let this one in, and a replaced key is one the
-            // server could retire by itself (Start Fresh needs only a session). A key nothing has
-            // settled (made here, iCloud Keychain without it) may be the account's only copy: it
-            // stays, as at every end of a session (`eraseLocalNow`).
-            // A joined key goes the durable way, noted before the token goes (`forgetJoinedKey`):
-            // a locked phone cannot read or delete it now, and the note finishes it at the next
-            // start or sign-in (review final25/adv17).
-            if let account = session.flatMap({ ID16(uuidString: $0.accountID) }), reason == .replaced || reason == .removed {
-                do { try forgetJoinedKey(of: account) } catch {
-                    if (try? config.secrets.localAccountKey(account))?.provenance == .joined {
-                        try? config.secrets.deleteLocalAccountKey(account)
-                    }
-                }
-                if reason == .replaced { try? config.secrets.dropSettledLocalCopy(account) }
+            // made it worthless, and it goes on the server's word (Start Fresh needs only a
+            // session). A key nothing has settled (made here, iCloud Keychain without it) may be
+            // the account's only copy: it stays, as at every end of a session (`eraseLocalNow`).
+            if reason == .replaced, let account = session.flatMap({ ID16(uuidString: $0.accountID) }) {
+                try? config.secrets.dropSettledLocalCopy(account)
             }
-            // A key a scan brought serves no later session of the account once the server
-            // removed this device or replaced the key: its checkpoint goes now, whether or not
-            // its note or its delete above worked (a locked phone, a full disk: review adv24).
-            if reason == .replaced || reason == .removed { session?.dropJoinCheckpoint() }
             session?.invalid = true
             session?.ended = reason
             endNotice = reason
@@ -1617,6 +1615,9 @@ actor MessagesEngine: MessagesBackend {
             // answers say nothing now.
             statusAsks &+= 1
             statusApplied = statusAsks
+            s.revocation = .none
+            s.revocationRetry?.cancel()
+            s.revocationRetry = nil
             guard session?.banned != true else {
                 // A rule ask this refusal overtook is asked again: the ban shows its rule.
                 if asksRule, session?.bannedRule == nil {

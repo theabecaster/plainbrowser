@@ -108,9 +108,11 @@ extension MessagesEngine {
         setJoinCode(.starting)
         let interval = Signposts.signposter.beginInterval(Signposts.joinCodeShown)
         let run = joins.run, epoch = sessionEpoch
-        joins.task = Task { [weak self] in
-            await self?.runJoin(run: run, epoch: epoch)
-            Signposts.signposter.endInterval(Signposts.joinCodeShown, interval)
+        joins.task = MessagesEngine.$batchEpoch.withValue(nil) {
+            Task { [weak self] in
+                await self?.runJoin(run: run, epoch: epoch)
+                Signposts.signposter.endInterval(Signposts.joinCodeShown, interval)
+            }
         }
     }
 
@@ -503,10 +505,12 @@ extension MessagesEngine {
         joins.pendingExpiry?.cancel()
         joins.pendingExpiry = rows.first.map { first in
             let epoch = sessionEpoch
-            return Task { [weak self] in
-                try? await Task.sleep(for: .seconds(max(first.expiresAt.timeIntervalSince(now), 0) + 1))
-                guard !Task.isCancelled, let self else { return }
-                await self.expirePendingJoins(epoch: epoch)
+            return MessagesEngine.$batchEpoch.withValue(nil) {
+                Task { [weak self] in
+                    try? await Task.sleep(for: .seconds(max(first.expiresAt.timeIntervalSince(now), 0) + 1))
+                    guard !Task.isCancelled, let self else { return }
+                    await self.expirePendingJoins(epoch: epoch)
+                }
             }
         }
     }

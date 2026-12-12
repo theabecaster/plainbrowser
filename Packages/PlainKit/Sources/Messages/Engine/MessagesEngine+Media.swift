@@ -197,7 +197,7 @@ extension MessagesEngine {
     /// Starts the uploads and downloads that are due, and sets a wake for the next retry.
     func kickTransfers() {
         guard store != nil, token != nil, session?.enrolled == true else { return }
-        Task { await self.startDueTransfers() }
+        Task { await MessagesEngine.$batchEpoch.withValue(nil) { await self.startDueTransfers() } }
     }
 
     private func startDueTransfers() async {
@@ -282,7 +282,7 @@ extension MessagesEngine {
         }
         guard let due else { return }
         for message in due.uploads where uploadTasks[message] == nil && !copyingMessages.contains(message) {
-            uploadTasks[message] = Task { await self.upload(message: message) }
+            uploadTasks[message] = MessagesEngine.$batchEpoch.withValue(nil) { Task { await self.upload(message: message) } }
         }
         for row in due.loads where loadTasks[row] == nil && !loadQueue.contains(row) { loadQueue.append(row) }
         startQueuedLoads()
@@ -294,10 +294,12 @@ extension MessagesEngine {
         transferWake?.cancel()
         transferWakeAt = time
         let wait = Double(time - min(time, nowMs)) / 1000
-        transferWake = Task {
-            await self.config.sleep(wait)
-            guard !Task.isCancelled else { return }
-            await self.transferWoke()
+        transferWake = MessagesEngine.$batchEpoch.withValue(nil) {
+            Task {
+                await self.config.sleep(wait)
+                guard !Task.isCancelled else { return }
+                await self.transferWoke()
+            }
         }
     }
 
@@ -309,7 +311,7 @@ extension MessagesEngine {
 
     func stopTransfers() {
         for task in uploadTasks.values { task.cancel() }
-        for task in loadTasks.values { task.cancel() }
+        for entry in loadTasks.values { entry.task.cancel() }
         uploadTasks = [:]
         loadTasks = [:]
         loadQueue = []
@@ -712,7 +714,7 @@ extension MessagesEngine {
         // One more look once this upload's task has ended (`uploadTasks`): the accept may have
         // come, or a release may run while the lists below are published, and a look that finds
         // this task still listed skips the message. A held message is not due, so the look is free.
-        defer { Task { await self.kickTransfers() } }
+        defer { MessagesEngine.$batchEpoch.withValue(nil) { _ = Task { await self.kickTransfers() } } }
         if accepted { return }
         emitTransfer(conversation: conversation.uuidString, message: client.uuidString, nil)
         await publishAll()
@@ -756,10 +758,12 @@ extension MessagesEngine {
         // running pass may have read the server before what this connect would see.
         guard !requestRecheckRunning else { requestRecheckAgain = true; return }
         requestRecheckRunning = true
-        repeat {
-            requestRecheckAgain = false
-            await recheckRequestsOnce()
-        } while requestRecheckAgain
+        await MessagesEngine.$batchEpoch.withValue(nil) {
+            repeat {
+                requestRecheckAgain = false
+                await recheckRequestsOnce()
+            } while requestRecheckAgain
+        }
         requestRecheckRunning = false
     }
 
@@ -979,6 +983,7 @@ extension MessagesEngine {
 
     /// Rows committed by a batch: their downloads queue up.
     func startLoads(_ rows: [Int64], conversation: ID16) {
+        guard !batchIsStale else { return }
         for row in rows where loadTasks[row] == nil && !loadQueue.contains(row) { loadQueue.append(row) }
         startQueuedLoads()
     }
@@ -1007,17 +1012,26 @@ extension MessagesEngine {
     }
 
     private func startQueuedLoads() {
+        guard !batchIsStale else { return }
         while loadTasks.count < FixedChoices.messagesMaxDownloads, !loadQueue.isEmpty {
             let row = loadQueue.removeFirst()
             guard loadTasks[row] == nil else { continue }
-            loadTasks[row] = Task { await self.download(row) }
+            let id = UUID()
+            let task = MessagesEngine.$batchEpoch.withValue(nil) {
+                Task { await self.download(row, id: id) }
+            }
+            loadTasks[row] = (id: id, task: task)
         }
     }
 
-    private func download(_ row: Int64) async {
+    private func download(_ row: Int64, id: UUID) async {
         defer {
-            loadTasks[row] = nil
-            startQueuedLoads()
+            if loadTasks[row]?.id == id {
+                loadTasks[row] = nil
+                if !Task.isCancelled {
+                    MessagesEngine.$batchEpoch.withValue(nil) { startQueuedLoads() }
+                }
+            }
         }
         guard let store, let token, let folder = attachmentsFolder() else { return }
         let now = nowMs

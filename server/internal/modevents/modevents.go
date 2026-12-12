@@ -294,11 +294,7 @@ func adopt(ctx context.Context, tx pgx.Tx, e *Event, now time.Time) error {
 		e.SeenRev = rev
 	}
 	e.Rev, e.ChangedAt = rev, now
-	if owed {
-		told(ctx, tx, e, effects.EntryShown)
-	} else {
-		told(ctx, tx, e, effects.EntryQuiet)
-	}
+	told(ctx, tx, e)
 	// The new revision notes the target's count (mod_events_changes_seen).
 	if _, err := tx.Exec(ctx, `UPDATE mod_events SET rev = $2, toast_rev = $3, seen_rev = $4, changed_at = $5 WHERE id = $1`,
 		e.ID, e.Rev, e.ToastRev, e.SeenRev, now); err != nil {
@@ -570,17 +566,7 @@ func nextRevQ(ctx context.Context, tx db.Querier, where string, arg any) (int, e
 }
 
 func insert(ctx context.Context, tx pgx.Tx, e *Event) error {
-	// The person's new entry: never listed when silent, with an app alert
-	// when its toast is owed (a removal, a ban), else quiet (a hold, a
-	// backfilled decision).
-	switch {
-	case e.Silent:
-		told(ctx, tx, e, effects.EntryNone)
-	case e.ToastRev > 0 && e.ToastRev == e.Rev:
-		told(ctx, tx, e, effects.EntryShown)
-	default:
-		told(ctx, tx, e, effects.EntryQuiet)
-	}
+	told(ctx, tx, e)
 	_, err := tx.Exec(ctx, `INSERT INTO mod_events (id, account_id, kind, phase, rule, auto, basis, at, silent, silent_reason, source,
 			comment_id, host, body, state, decided_by, rev, toast_rev, seen_rev, changed_at, report_id, outcome, backfilled, inferred)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, 0, $19, $20, $21, $22, $22)`,
@@ -590,10 +576,20 @@ func insert(ctx context.Context, tx pgx.Tx, e *Event) error {
 }
 
 // told reports a change of the person's decision entry to the command's
-// effects (package effects): entry is effects.EntryShown exactly when the
-// change moved the toast revision to the new revision.
-func told(ctx context.Context, tx pgx.Tx, e *Event, entry string) {
-	effects.Person(ctx, tx, e.Account, entry, entry == effects.EntryShown)
+// effects (package effects), from the event as the change leaves it, by
+// the notices API's own rules (notices' listed and its toast): a silent or
+// retracted decision is never listed (effects.EntryNone, no alert); a
+// listed one alerts when its toast revision is its revision
+// (effects.EntryShown), else it is quiet. Called once the change set e.
+func told(ctx context.Context, tx pgx.Tx, e *Event) {
+	switch {
+	case e.Silent || e.State == StateRetracted:
+		effects.Person(ctx, tx, e.Account, effects.EntryNone, false)
+	case e.ToastRev > 0 && e.ToastRev == e.Rev:
+		effects.Person(ctx, tx, e.Account, effects.EntryShown, true)
+	default:
+		effects.Person(ctx, tx, e.Account, effects.EntryQuiet, false)
+	}
 }
 
 // holdReports records that the event's decision rests on the reports, all
@@ -799,7 +795,7 @@ func toRemoved(ctx context.Context, tx pgx.Tx, e *Event, rule int, by string, re
 	phase := PhaseRemoved
 	e.Phase, e.Rule, e.Rev, e.ShownAt, e.AppealUntil, e.ChangedAt = &phase, &rule, e.Rev+1, nil, nil, now
 	e.ToastRev = e.Rev
-	told(ctx, tx, e, effects.EntryShown)
+	told(ctx, tx, e)
 	if _, err := tx.Exec(ctx, `UPDATE mod_events SET phase = 'removed', rule = $2, rev = $3, toast_rev = $3, shown_at = NULL,
 		appeal_until = NULL, changed_at = $4, decided_by = coalesce($5, decided_by),
 		inferred = ($5::text IS NULL) WHERE id = $1`, e.ID, rule, e.Rev, now, strp(by)); err != nil {
@@ -837,10 +833,8 @@ func Reverse(ctx context.Context, tx pgx.Tx, e *Event, r Reversal) (answered boo
 	e.State, e.Restored, e.ReversedAt, e.Rev, e.ChangedAt = StateReversed, r.Restored, &r.Now, e.Rev+1, r.Now
 	if !quiet {
 		e.ToastRev = e.Rev
-		told(ctx, tx, e, effects.EntryShown)
-	} else {
-		told(ctx, tx, e, effects.EntryQuiet)
 	}
+	told(ctx, tx, e)
 	if _, err := tx.Exec(ctx, `UPDATE mod_events SET state = 'reversed', restored = $2, reversed_at = $3, rev = $4, toast_rev = $5,
 		changed_at = $3 WHERE id = $1`, e.ID, r.Restored, r.Now, e.Rev, e.ToastRev); err != nil {
 		return false, err
@@ -881,7 +875,7 @@ func Retractable(ctx context.Context, q db.Querier, e *Event) (bool, error) {
 // nobody sees it), so a command read before the retraction is refused.
 func Retract(ctx context.Context, tx pgx.Tx, e *Event, now time.Time) error {
 	e.State, e.Rev, e.ChangedAt = StateRetracted, e.Rev+1, now
-	told(ctx, tx, e, effects.EntryNone)
+	told(ctx, tx, e)
 	if _, err := tx.Exec(ctx, `UPDATE mod_events SET state = 'retracted', rev = $2, changed_at = $3 WHERE id = $1`, e.ID, e.Rev, now); err != nil {
 		return err
 	}
@@ -904,7 +898,7 @@ func Close(ctx context.Context, tx pgx.Tx, e *Event, now time.Time) error {
 		return nil
 	}
 	e.State, e.Rev, e.ChangedAt = StateClosed, e.Rev+1, now
-	told(ctx, tx, e, effects.EntryQuiet)
+	told(ctx, tx, e)
 	if _, err := tx.Exec(ctx, `UPDATE mod_events SET state = 'closed', rev = $2, changed_at = $3 WHERE id = $1`, e.ID, e.Rev, now); err != nil {
 		return err
 	}
@@ -931,7 +925,7 @@ func Unsilence(ctx context.Context, tx pgx.Tx, e *Event, reports []ids.ID, now t
 	}
 	e.Silent, e.Rev, e.ChangedAt = false, e.Rev+1, now
 	e.ToastRev = e.Rev
-	told(ctx, tx, e, effects.EntryShown)
+	told(ctx, tx, e)
 	if _, err := tx.Exec(ctx, `UPDATE mod_events SET silent = false, rev = $2, toast_rev = $2, changed_at = $3 WHERE id = $1`,
 		e.ID, e.Rev, now); err != nil {
 		return err
@@ -998,11 +992,10 @@ func repairStaleBan(ctx context.Context, tx pgx.Tx, e *Event, banned bool, now t
 		return err
 	}
 	e.State, e.Rev = StateReversed, e.Rev+1
-	if banned {
-		told(ctx, tx, e, effects.EntryQuiet)
-	} else {
-		told(ctx, tx, e, effects.EntryShown)
+	if !banned {
+		e.ToastRev = e.Rev
 	}
+	told(ctx, tx, e)
 	if !banned {
 		if err := queue(ctx, tx, e, true, now); err != nil {
 			return err
@@ -1037,7 +1030,7 @@ func Uphold(ctx context.Context, tx pgx.Tx, e *Event, code string, note *string,
 	}
 	e.Rev, e.ChangedAt = e.Rev+1, now
 	e.ToastRev = e.Rev
-	told(ctx, tx, e, effects.EntryShown)
+	told(ctx, tx, e)
 	if _, err := tx.Exec(ctx, `UPDATE mod_events SET rev = $2, toast_rev = $2, changed_at = $3 WHERE id = $1`, e.ID, e.Rev, now); err != nil {
 		return err
 	}

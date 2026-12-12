@@ -525,8 +525,11 @@ private final class Removal: @unchecked Sendable {
         let id = nextID
         chats[id] = Chat(id: id, store: storeID)
         let gone = deleted
+        // As TeamChat does: the account's turn is taken when the chat is made, and the open runs
+        // in its own task, which may reach the store after a later sign-out (job 20).
+        let account = store.account
         tasks.append(Task {
-            let (data, lease) = await store.open(file)
+            let (data, lease) = await store.open(file, account: account)
             self.opened(id, data: data, lease: lease, gone: gone)
         })
     }

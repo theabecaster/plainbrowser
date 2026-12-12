@@ -337,15 +337,18 @@ public final class TeamChat {
         self.entries = entries
         self.consent = consent
         transport.onAnswer = { [weak self] answer in self?.received(answer) }
-        loaded = Task { await self.start() }
+        // The account's turn now, not when the open runs: a chat made before a sign-out never
+        // opens the next account's log (job 20).
+        let account = logStore.account
+        loaded = Task { await self.start(account: account) }
     }
 
-    private func start() async {
+    private func start(account: Int) async {
         let data = helpData
         // Through the log's owner: nothing while an erase is owed, so a deleted log never returns.
         var stored: Data?
         if let logURL {
-            (stored, lease) = await logStore.open(logURL)
+            (stored, lease) = await logStore.open(logURL, account: account)
             // Closed while the open waited (review r25): nothing more to load or save.
             if Task.isCancelled { return }
         }

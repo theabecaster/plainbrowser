@@ -270,6 +270,23 @@ import Testing
         #expect(data == nil && lease == 0, "an open across a sign-out got a lease")
         #expect(!FileManager.default.fileExists(atPath: file.deletingLastPathComponent().path), "an open across a sign-out made the folder")
     }
+
+    /// Job 20: a chat made before a sign-out whose open reaches the store only after it (TeamChat
+    /// opens in its own task) gets no lease and makes no folder; a chat made after it opens.
+    @Test func aChatMadeBeforeASignOutNeverOpensAfterIt() async throws {
+        let (folder, _) = try setUp()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appending(path: "PlainTeam/log.json")
+        let store = store(World())
+        let before = store.account
+        store.leave()
+        await store.retire(left: true)
+        let (data, lease) = await store.open(file, account: before)
+        #expect(data == nil && lease == 0, "a chat made before the sign-out got a lease")
+        #expect(!FileManager.default.fileExists(atPath: file.deletingLastPathComponent().path), "a chat made before the sign-out made the folder")
+        let (_, since) = await store.open(file, account: store.account)
+        #expect(since > 0, "a chat made after the sign-out got no lease")
+    }
 }
 
 /// Holds one suspended call until the test opens it.

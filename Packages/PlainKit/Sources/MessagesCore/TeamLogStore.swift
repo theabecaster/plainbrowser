@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 
 /// Whether this phone's help log is owed an erase after a delete (the engine's record, kept
 /// until the file is gone): none, owed under a token, or unknown (the engine cannot say now).
@@ -68,8 +69,9 @@ public actor TeamLogStore {
     /// Moves on every delete event and sign-out: an erase step that waited across one stops, and
     /// the next step reads the newer state, so it never undoes a newer delete's bookkeeping (r26).
     private var generation = 0
-    /// Moves on every sign-out: an open that waited across one gets nothing (review r28).
-    private var accounts = 0
+    /// Moves on every sign-out, at once on the caller's thread (`leave`): an open made before
+    /// one gets nothing, even when it reaches the store after it (review r28, job 20).
+    private let accounts = Mutex(0)
     /// Moves on every lease an open makes valid (the engine said none): an erase step's "owed"
     /// read from before it is from before that erase was done, and is read again.
     private var grants = 0
@@ -120,19 +122,31 @@ public actor TeamLogStore {
         return .unknown
     }
 
+    /// The signed-in account's turn: a chat takes it when it is made and opens with it, so an
+    /// open that reaches the store after a sign-out never opens as the next account.
+    public nonisolated var account: Int { accounts.withLock { $0 } }
+
+    /// The account is leaving (a sign-out, or another account): every open made before now gets
+    /// nothing. Called on the caller's thread before `retire(left: true)` is queued.
+    public nonisolated func leave() {
+        accounts.withLock { $0 += 1 }
+    }
+
     /// The log's bytes and the lease its writes carry. No bytes while an erase is owed: a deleted
-    /// log never comes back. While the engine cannot say, it waits; a cancelled open, or one that
-    /// waited across a sign-out, gets lease 0, which never writes.
-    public func open(_ url: URL) async -> (data: Data?, lease: Int) {
-        let account = accounts
+    /// log never comes back. While the engine cannot say, it waits; a cancelled open, or one made
+    /// before a sign-out (`account`, taken when the chat was made), gets lease 0, which never
+    /// writes and makes no folder.
+    public func open(_ url: URL, account taken: Int? = nil) async -> (data: Data?, lease: Int) {
+        let account = taken ?? self.account
+        guard account == self.account else { return (nil, 0) }
         var state = await current()
         var waits = openRetries[...]
         while state == .unknown {
-            if Task.isCancelled || account != accounts { return (nil, 0) }
+            if Task.isCancelled || account != self.account { return (nil, 0) }
             try? await Task.sleep(for: waits.popFirst() ?? openRetries.last ?? .seconds(5))
             state = await current()
         }
-        guard account == accounts else { return (nil, 0) }
+        guard account == self.account else { return (nil, 0) }
         let lease = nextLease
         nextLease += 1
         Self.makeFolder(for: url)
@@ -223,11 +237,14 @@ public actor TeamLogStore {
     /// The account changed or signed out (review r27): every lease and held write ends, an open
     /// under way gets nothing, and the erase under way stops, so nothing in flight writes this
     /// account's log again. The next account's erase starts from nothing.
-    public func retire() {
+    ///
+    /// - Parameter left: `leave` was already called for this sign-out (the service calls it at
+    ///   once, then queues this); otherwise this leaves now.
+    public func retire(left: Bool = false) {
+        if !left { leave() }
         files = [:]
         changes += 1
         generation += 1
-        accounts += 1
         erase = Erase()
         target = nil
         close = nil

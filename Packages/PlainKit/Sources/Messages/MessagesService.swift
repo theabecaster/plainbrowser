@@ -117,7 +117,10 @@ public final class MessagesService {
                 // Only on leaving a ready account: at launch nothing is in flight, and a chat
                 // opened right away keeps its lease.
                 if account.isReady, !state.isReady || state.account?.id != account.account?.id {
-                    inTeamLog { await $0.retire() }
+                    // At once: a help chat made before this, whose open reaches the log's owner
+                    // after the retire, still opens as the account that left (job 20).
+                    teamLog.leave()
+                    inTeamLog { await $0.retire(left: true) }
                 }
                 account = state
                 onAccountChange?(state)

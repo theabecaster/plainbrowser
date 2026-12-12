@@ -3571,7 +3571,7 @@ private final class CountingDefaults: UserDefaults {
     }
 }
 
-/// Deterministic virtual clock for draft-save timer tests (no real wall-clock `Task.sleep`).
+/// Deterministic virtual clock for draft-save timer tests: no real wall-clock waits.
 @MainActor private final class VirtualDraftClock {
     private struct Waiter {
         let id: Int

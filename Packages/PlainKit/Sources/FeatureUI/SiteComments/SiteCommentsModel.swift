@@ -402,6 +402,17 @@ public struct SiteCommentPerson: Identifiable {
     /// Refusals this sheet put back from Messages' word: its own Delete's answer then adds
     /// nothing (no second line).
     @ObservationIgnored private var refusalsShown: Set<UUID> = []
+    /// Incremented whenever a read starts (first page, more, replies, refresh, one): scopes
+    /// delete tombstones and blocked-mention filters to reads begun at or before the event
+    /// (Codex round 47, items 2 and 4).
+    @ObservationIgnored private var readCounter = 0
+    /// Comments that left the deleting set without a refusal in this sheet, mapped to the read
+    /// counter at that moment so earlier in-flight reads never bring them back (Codex round 47,
+    /// item 2).
+    @ObservationIgnored private var deletedAt: [UUID: Int] = [:]
+    /// The last deleting set seen by this sheet, diffed when `deletingChanged` runs (Codex round
+    /// 47, item 2).
+    @ObservationIgnored private var previousDeleting: Set<UUID> = []
 
     /// - Parameters:
     ///   - openAt: the comment a Messages card named; the sheet opens at it.
@@ -670,6 +681,8 @@ public struct SiteCommentPerson: Identifiable {
 
     public func load() async {
         guard !isClosed else { return }
+        readCounter += 1
+        let readAt = readCounter
         generation += 1
         let generation = generation
         phase = .loading
@@ -689,7 +702,7 @@ public struct SiteCommentPerson: Identifiable {
         }
         spinner?.cancel()
         guard !isClosed, !Task.isCancelled, generation == self.generation else { return }
-        show(result)
+        show(result, readAt: readAt)
         if case .success = result, let openAt {
             self.openAt = nil
             await open(at: openAt)
@@ -707,6 +720,10 @@ public struct SiteCommentPerson: Identifiable {
 
     /// The thread's own state: a later read can turn an open thread off (it wins over the list).
     public func show(_ result: Result<SiteCommentsPage, SiteCommentsReadError>) {
+        show(result, readAt: nil)
+    }
+
+    private func show(_ result: Result<SiteCommentsPage, SiteCommentsReadError>, readAt: Int?) {
         let wasLoading = phase == .loading
         let next: SiteCommentsPhase
         switch result {
@@ -724,7 +741,7 @@ public struct SiteCommentPerson: Identifiable {
             showsSpinner = false
             phase = next
             if case .success(let page) = result {
-                threads = withoutDeleting(page.comments).map(SiteCommentThread.init)
+                threads = withoutDeleting(page.comments, readAt: readAt).map(SiteCommentThread.init)
                 hasMore = page.hasMore
                 nextCursor = page.next
                 isReadOnly = page.isReadOnly
@@ -750,6 +767,8 @@ public struct SiteCommentPerson: Identifiable {
         guard hasMore, !isLoadingMore, phase == .thread, let cursor = nextCursor else { return }
         isLoadingMore = true
         if moreFailed { withAnimation(SiteCommentsMotion.quick) { moreFailed = false } }
+        readCounter += 1
+        let readAt = readCounter
         let generation = generation
         run { [weak self] in
             guard let self else { return }
@@ -773,7 +792,7 @@ public struct SiteCommentPerson: Identifiable {
                 UIAccessibility.post(notification: .announcement, argument: SiteCommentsWording.moreFailed)
             case .success(let page):
                 let known = Set(self.threads.map(\.id))
-                let new = self.withoutDeleting(page.comments).filter { !known.contains($0.id) }
+                let new = self.withoutDeleting(page.comments, readAt: readAt).filter { !known.contains($0.id) }
                 let mentionsChanged = page.mentionsOn != self.mentionsOn
                 let readOnlyChanged = page.isReadOnly != self.isReadOnly
                 if mentionsChanged { self.mentionsOn = page.mentionsOn }
@@ -798,10 +817,21 @@ public struct SiteCommentPerson: Identifiable {
     /// reply shows under its parent alone, with the rest of the sub-thread one tap above it. A
     /// comment that is gone leaves the thread at its top, with one line saying so.
     private func open(at id: UUID, marks: Bool = true) async {
-        if position(of: id) == nil {
+        if let existing = position(of: id) {
+            let found = existing.reply.map { threads[existing.thread].replies[$0] } ?? threads[existing.thread].root
+            if found.state == .deleted {
+                // A deleted placeholder on the first page is gone: show the notice without
+                // highlighting or marking `openedAt`, and keep its replies (independent round 44,
+                // item 2).
+                showsGoneNotice = marks
+                return
+            }
+        } else {
+            readCounter += 1
+            let readAt = readCounter
             let found: (comment: SiteComment, parent: SiteComment?)?
             do throws(SiteCommentsReadError) {
-                found = try await client.one(id, host: host).map { self.withoutRemovedName($0) }
+                found = try await client.one(id, host: host).map { self.withoutRemovedName($0, readAt: readAt) }
             } catch {
                 guard !isClosed else { return }
                 // The thread's own state wins; a lookup that only failed leaves the thread at its top.
@@ -814,13 +844,18 @@ public struct SiteCommentPerson: Identifiable {
                 return
             }
             guard !isDeleting(found.comment.id) else {
+                previousDeleting.insert(found.comment.id)
                 // Messages is still deleting it: gone for now, kept for a refusal, which puts it
                 // where the card would have opened it.
                 deletingTarget = found.comment.id
                 showsGoneNotice = marks
                 return
             }
-            place(found)
+            guard !isDeleted(found.comment.id, readAt: readAt), found.comment.state != .deleted else {
+                showsGoneNotice = marks
+                return
+            }
+            place(found, readAt: readAt)
         }
         // A shared reply shows with its parent: the parent at the top, the reply right under it.
         if let (thread, reply) = position(of: id) { scroll(to: reply == nil ? id : threads[thread].id, atTop: true, reply: reply == nil ? nil : id) }
@@ -837,12 +872,12 @@ public struct SiteCommentPerson: Identifiable {
 
     /// A comment a card opened that was not on the first page goes to the top: a reply under its
     /// parent, alone, with the rest of the sub-thread one tap above it.
-    private func place(_ found: (comment: SiteComment, parent: SiteComment?)) {
+    private func place(_ found: (comment: SiteComment, parent: SiteComment?), readAt: Int? = nil) {
         if let parent = found.parent {
             // A parent Messages is still deleting shows as "Deleted comment" above the reply,
             // as a read shows it, and is kept for a refusal.
             var thread = threads.first { $0.id == parent.id }
-                ?? SiteCommentThread(root: withoutDeleting([parent], keepingPlace: true)[0])
+                ?? SiteCommentThread(root: withoutDeleting([parent], keepingPlace: true, readAt: readAt)[0])
             thread.replies = [found.comment]
             thread.isExpanded = true
             thread.earlierReplies = max(0, parent.replyCount - 1)
@@ -858,10 +893,13 @@ public struct SiteCommentPerson: Identifiable {
     /// meanwhile stay).
     private func restoreTarget(_ id: UUID) async {
         var answer: (comment: SiteComment, parent: SiteComment?)?
+        var readAt = readCounter
         var wait = restoreRetry
         reading: while true {
+            readCounter += 1
+            readAt = readCounter
             do throws(SiteCommentsReadError) {
-                answer = try await client.one(id, host: host).map { self.withoutRemovedName($0) }
+                answer = try await client.one(id, host: host).map { self.withoutRemovedName($0, readAt: readAt) }
                 break reading
             } catch {
                 // An answer that the thread is off is final; any other means no answer yet. The
@@ -878,7 +916,9 @@ public struct SiteCommentPerson: Identifiable {
                 wait = min(wait * 2, FixedChoices.commentRestoreRetryCap)
             }
         }
-        guard !isClosed, let found = answer, !isDeleting(id), position(of: id) == nil else { return }
+        guard !isClosed, let found = answer, !isDeleting(id), !isDeleted(id, readAt: readAt), found.comment.state != .deleted,
+              position(of: id) == nil
+        else { return }
         withAnimation(SiteCommentsMotion.reflow) {
             showsGoneNotice = false
             guard let parent = found.parent else {
@@ -897,7 +937,7 @@ public struct SiteCommentPerson: Identifiable {
                 }
                 threads[index].isExpanded = true
             } else {
-                place(found)
+                place(found, readAt: readAt)
             }
         }
     }
@@ -923,6 +963,8 @@ public struct SiteCommentPerson: Identifiable {
         loadingReplies.insert(id)
         let fromStart = thread.earlierReplies > 0 || !thread.didLoadReplies
         let cursor = fromStart ? nil : thread.cursor
+        readCounter += 1
+        let readAt = readCounter
         let generation = generation
         run { [weak self] in
             guard let self else { return }
@@ -944,7 +986,7 @@ public struct SiteCommentPerson: Identifiable {
                     let local = thread.replies.filter { thread.posted.contains($0.id) }
                     let loaded = fromStart ? [] : thread.replies.filter { !thread.posted.contains($0.id) }
                     let known = Set((loaded + local).map(\.id))
-                    let replies = self.withoutDeleting(page.comments, parent: id)
+                    let replies = self.withoutDeleting(page.comments, parent: id, readAt: readAt)
                     self.threads[index].replies = loaded + replies.filter { !known.contains($0.id) } + local
                     self.threads[index].hasMoreReplies = page.hasMore
                     self.threads[index].cursor = page.next
@@ -1024,7 +1066,12 @@ public struct SiteCommentPerson: Identifiable {
         // at the limit becomes `@handle` first. The field is held meanwhile.
         let posted = SiteCommentMentions.posted(snapshot.text, tokens: snapshot.tokens)
         let accounts = Array(Set(snapshot.tokens.map(\.friend.accountID)))
-        let own = failedPost.flatMap { $0.text == posted.body && $0.mentions == posted.mentions ? $0.id : nil }
+        // Match the same post identity `send()` checks for `retried`, so a retry aimed at another
+        // thread or reply target still counts the earlier reservation (Codex round 47, item 3).
+        let own = failedPost.flatMap {
+            $0.text == posted.body && $0.thread == destination.target?.thread
+                && $0.replyTo == destination.replyToAccount && $0.mentions == posted.mentions ? $0.id : nil
+        }
         let asker = accountKey
         isPosting = true
         // The post is the person's from the tap: the wait is not the sheet's work, so closing
@@ -1172,6 +1219,8 @@ public struct SiteCommentPerson: Identifiable {
             self.pendingText = nil
             switch result {
             case .success(let stored):
+                // A post's success answer is never filtered by `blockedMentions`, so mentions after
+                // an unblock keep showing (Codex round 47, item 4).
                 let shown = self.accountKey == asker ? self.withoutRemovedName(stored) : stored
                 withAnimation(SiteCommentsMotion.quick) {
                     self.update(pending.id) { $0 = shown }
@@ -1330,21 +1379,25 @@ public struct SiteCommentPerson: Identifiable {
             var failure: SiteCommentsActionError?
             switch await self.client.deleteWithinWindow(comment.id, host: self.host, tappedAt: tappedAt, as: account) {
             case .deleted:
+                self.deletedAt[comment.id] = self.readCounter
                 return
             case .pending:
                 // No definite answer: it stays hidden while Messages repeats the delete; a
                 // refusal later puts it back (`deleteRefused`).
+                self.previousDeleting.insert(comment.id)
                 self.deletingCopies[comment.id] = (stored, root, reply ?? thread, keepsPlace, true)
                 return
             case .notDeleted(let error):
                 // Messages tells every open sheet of a refusal, this one too: whichever comes
                 // first puts the comment back, once, with one line.
+                self.deletedAt[comment.id] = nil
                 self.deletingCopies[comment.id] = nil
                 if self.refusalsShown.remove(comment.id) != nil { return }
                 failure = error
             case .outsideWindow:
                 do throws(SiteCommentsActionError) {
                     try await self.client.delete(comment.id)
+                    self.deletedAt[comment.id] = self.readCounter
                 } catch {
                     failure = error
                 }
@@ -1434,7 +1487,7 @@ public struct SiteCommentPerson: Identifiable {
     private func hideAuthor(of comment: SiteComment, blockedBy asker: String?) {
         guard let handle = comment.handle else { return }
         let blocked = comment.authorID?.lowercased()
-        if let blocked, let asker { blockedMentions[asker, default: []].insert(blocked) }
+        if let blocked, let asker { blockedMentions[asker, default: [:]][blocked] = readCounter }
         let stripMentions = blocked != nil && asker != nil && accountKey == asker
         withAnimation(SiteCommentsMotion.reflow) {
             threads.removeAll { $0.root.handle == handle }
@@ -1741,10 +1794,11 @@ public struct SiteCommentPerson: Identifiable {
     /// The names removed in this sheet (Remove My Name answered): the comment and the account
     /// whose name it was, lowercased.
     @ObservationIgnored private var namesRemoved: Set<String> = []
-    /// Accounts blocked since this sheet opened, keyed by the blocking account's `accountKey`:
-    /// incoming reads strip those mentions from that account's own comments (independent round 43,
-    /// item 4).
-    @ObservationIgnored private var blockedMentions: [String: Set<String>] = [:]
+    /// Accounts blocked since this sheet opened, keyed by the blocking account's `accountKey` and
+    /// the `readCounter` when the block landed: reads started at or before that count strip those
+    /// mentions from that account's own comments, while later reads and post answers keep new
+    /// mentions after an unblock (independent round 43, item 4; Codex round 47, item 4).
+    @ObservationIgnored private var blockedMentions: [String: [String: Int]] = [:]
 
     /// Whether `comment` belongs to the signed-in account now.
     private func isOwnComment(_ comment: SiteComment) -> Bool {
@@ -1761,50 +1815,67 @@ public struct SiteCommentPerson: Identifiable {
     }
 
     /// A comment as a read gives it, without any name removed from it in this sheet or any
-    /// mention of an account blocked since the sheet opened on the signed-in account's own
-    /// comments (independent round 43, item 4).
-    private func withoutRemovedName(_ comment: SiteComment) -> SiteComment {
-        let blocked = accountKey.flatMap { blockedMentions[$0] } ?? []
+    /// mention of an account blocked at or after `readAt` on the signed-in account's own comments
+    /// (independent round 43, item 4; Codex round 47, item 4). Nil `readAt` (such as a post's
+    /// success answer) never applies `blockedMentions`.
+    private func withoutRemovedName(_ comment: SiteComment, readAt: Int? = nil) -> SiteComment {
+        let blocked: [String: Int] = readAt == nil ? [:] : (accountKey.flatMap { blockedMentions[$0] } ?? [:])
         let filterBlocked = !blocked.isEmpty && isOwnComment(comment)
         guard !namesRemoved.isEmpty || filterBlocked else { return comment }
         var comment = comment
         let id = comment.id, removed = namesRemoved
         comment.mentions.removeAll { mention in
-            removed.contains(Self.removedKey(id, mention.accountID))
-                || (filterBlocked && blocked.contains(mention.accountID))
+            if removed.contains(Self.removedKey(id, mention.accountID)) { return true }
+            guard filterBlocked, let readAt, let blockedAt = blocked[mention.accountID] else { return false }
+            return readAt <= blockedAt
         }
         return comment
     }
 
-    private func withoutRemovedName(_ found: (comment: SiteComment, parent: SiteComment?)) -> (comment: SiteComment, parent: SiteComment?) {
-        (withoutRemovedName(found.comment), found.parent.map(withoutRemovedName))
+    private func withoutRemovedName(
+        _ found: (comment: SiteComment, parent: SiteComment?), readAt: Int? = nil
+    ) -> (comment: SiteComment, parent: SiteComment?) {
+        (withoutRemovedName(found.comment, readAt: readAt), found.parent.map { withoutRemovedName($0, readAt: readAt) })
     }
 
     // A Delete Messages is still running (design §2.2 step 5).
 
-    /// The comments a read lists, without those Messages is still deleting: a top-level one with
-    /// replies stays as "Deleted comment", as a Delete leaves it. Each is kept for a refusal.
+    /// Whether `id` finished deleting at or after the read that started at `readAt` (Codex round
+    /// 47, item 2).
+    private func isDeleted(_ id: UUID, readAt: Int?) -> Bool {
+        guard let readAt, let at = deletedAt[id] else { return false }
+        return readAt <= at
+    }
+
+    /// The comments a read lists, without those Messages is still deleting or finished deleting
+    /// after `readAt`: a top-level one with replies stays as "Deleted comment", as a Delete leaves
+    /// it. Pending ones are kept for a refusal.
     /// `keepingPlace`: a top-level one keeps its place even when the read counts no replies (a
     /// shared reply's parent, which has one).
-    private func withoutDeleting(_ comments: [SiteComment], parent: UUID? = nil, keepingPlace: Bool = false) -> [SiteComment] {
+    private func withoutDeleting(
+        _ comments: [SiteComment], parent: UUID? = nil, keepingPlace: Bool = false, readAt: Int? = nil
+    ) -> [SiteComment] {
         var out: [SiteComment] = []
-        for (index, comment) in comments.map { self.withoutRemovedName($0) }.enumerated() {
-            guard isDeleting(comment.id) else {
+        for (index, comment) in comments.map({ self.withoutRemovedName($0, readAt: readAt) }).enumerated() {
+            let deleting = isDeleting(comment.id)
+            if deleting { previousDeleting.insert(comment.id) }
+            let deleted = !deleting && isDeleted(comment.id, readAt: readAt)
+            guard deleting || deleted else {
                 out.append(comment)
                 continue
             }
             let keepsPlace = parent == nil && (keepingPlace || comment.replyCount > 0)
-            if deletingCopies[comment.id] == nil {
+            if deleting, deletingCopies[comment.id] == nil {
                 deletingCopies[comment.id] = (comment, parent ?? comment.id, index, keepsPlace, false)
             }
             guard keepsPlace else { continue }
-            var deleted = comment
-            deleted.state = .deleted
-            deleted.handle = nil
-            deleted.body = ""
-            deleted.isOwn = false
-            deleted.mentions = []
-            out.append(deleted)
+            var placeholder = comment
+            placeholder.state = .deleted
+            placeholder.handle = nil
+            placeholder.body = ""
+            placeholder.isOwn = false
+            placeholder.mentions = []
+            out.append(placeholder)
         }
         return out
     }
@@ -1812,10 +1883,19 @@ public struct SiteCommentPerson: Identifiable {
     /// Messages' pending-delete set changed (`MessagesService.commentsDeleting`): hides any
     /// already-loaded row in `ids` so another open sheet on the same thread does not keep showing
     /// a comment deleted elsewhere, keeping its copy for a later refusal (independent round 43,
-    /// item 2). A sheet that did the delete itself has already removed or marked the row, so its
-    /// own state is untouched.
+    /// item 2). Records `deletedAt` for ids that leave without a refusal so earlier in-flight
+    /// reads never bring them back (Codex round 47, item 2). A sheet that did the delete itself
+    /// has already removed or marked the row, so its own state is untouched.
     public func deletingChanged(_ ids: Set<UUID>) {
-        guard !isClosed, !ids.isEmpty else { return }
+        guard !isClosed else { return }
+        let previous = previousDeleting
+        previousDeleting = ids
+        for id in previous.subtracting(ids) where !refusalsShown.contains(id) {
+            deletedAt[id] = readCounter
+        }
+        for id in ids.subtracting(previous) {
+            refusalsShown.remove(id)
+        }
         for id in ids {
             guard let (thread, reply) = position(of: id) else { continue }
             let stored = reply.map { threads[thread].replies[$0] } ?? threads[thread].root
@@ -1845,6 +1925,7 @@ public struct SiteCommentPerson: Identifiable {
     /// it (every open sheet hears each refusal; only those that hid the comment act).
     @discardableResult public func deleteRefused(_ id: UUID) -> Bool {
         guard !isClosed else { return false }
+        deletedAt[id] = nil
         let isTarget = deletingTarget == id
         if isTarget { deletingTarget = nil }
         if let copy = deletingCopies.removeValue(forKey: id) {

@@ -242,8 +242,11 @@ import UIKit
     func snapshot() -> (text: String, tokens: [CommentToken]) {
         if textView.markedTextRange != nil {
             textView.unmarkText()
-            mentions.reconcile()
         }
+        // Always reconcile before reading so a friend lost during IME composition whose marked
+        // range already cleared without a text-change callback becomes `@handle` (independent
+        // round 44, item 1).
+        mentions.reconcile()
         return (text, tokens)
     }
 
@@ -301,6 +304,7 @@ import UIKit
     }
 
     func textViewDidEndEditing(_ textView: UITextView) {
+        if mentions.reconcileOwed { mentions.reconcile() }
         onFocus(false)
         mentions.hideSuggestions()
     }

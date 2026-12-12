@@ -271,7 +271,8 @@ extension MessagesEngine {
         let key = Self.commentKey(draft.commentID)
         let host = draft.host
         let page = CommentMentionRules.page(draft.page, host: host) == nil ? nil : draft.page
-        let recipients = Array(named.filter { $0 != own.account.uuidString }.prefix(FixedChoices.commentMentionsPerComment))
+        let me = own.account.uuidString
+        let recipients = Array(named.filter { $0 != me }.prefix(FixedChoices.commentMentionsPerComment))
         let now = nowMs
         let chosen = recipients
         // Every row this post may settle is marked as possibly sent (`post_unknown`) in the same
@@ -305,6 +306,23 @@ extension MessagesEngine {
                 }
             }
             for account in chosen where !existing.contains(where: { $0.account == account }) {
+                // Skip if this device already holds an outgoing mention card for this comment in
+                // that DM so a very late retry after pruning never sends a second card (independent
+                // round 44, item 3).
+                let alreadySent = try Row.fetchAll(
+                    db,
+                    sql: """
+                        SELECT m.card_data FROM message m
+                        JOIN conversation c ON c.id = m.conversation_id JOIN contact p ON p.id = c.peer_contact_id
+                        JOIN contact a ON a.id = m.author_id
+                        WHERE c.kind = 0 AND p.account_id = ? AND a.account_id = ? AND m.kind = ? AND m.state != ?
+                          AND m.card_url LIKE '%/' || ?
+                        """,
+                    arguments: [account, me, StoredMessageKind.card.rawValue, StoredMessageState.unsent.rawValue, key]
+                ).contains {
+                    ($0["card_data"] as Data?).flatMap { try? JSONDecoder().decode(StoredCardData.self, from: $0) }?.mention == true
+                }
+                if alreadySent { continue }
                 try db.execute(
                     sql: """
                         INSERT INTO comment_mention (comment_id, host, page, created_at, last_attempt_at, recipient_account, state, post_unknown)

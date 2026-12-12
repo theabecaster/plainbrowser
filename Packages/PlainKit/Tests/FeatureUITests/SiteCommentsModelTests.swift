@@ -7,6 +7,23 @@ import Testing
 /// The Site Comments sheet's model on a scripted client (docs/research/site-comments.md,
 /// sections 7, 8 and 11): what it asks the client for, and what it does with each answer.
 @MainActor @Suite struct SiteCommentsModelTests {
+    /// Holds a scripted read until opened.
+    actor ReadGate {
+        private var opened = false
+        private var waiters: [CheckedContinuation<Void, Never>] = []
+
+        func wait() async {
+            if opened { return }
+            await withCheckedContinuation { waiters.append($0) }
+        }
+
+        func open() {
+            opened = true
+            for waiter in waiters { waiter.resume() }
+            waiters = []
+        }
+    }
+
     /// Answers from closures, and keeps what it was asked.
     final class Client: SiteCommentsClient, @unchecked Sendable {
         struct Post: Equatable {
@@ -20,6 +37,8 @@ import Testing
         private var _reads: [String?] = []
         private var _replies: [String?] = []
         private var _posts: [Post] = []
+        private var _readStarted: ReadGate?
+        private var _readHold: ReadGate?
         var pages: [String?: SiteCommentsPage] = [:]
         var replyPages: [String?: SiteCommentsPage] = [:]
         var postFailure: SiteCommentsPostFailure?
@@ -37,6 +56,14 @@ import Testing
         /// A read with this cursor answers that the host is off.
         var offCursor: String?
         var postDelay = 0
+        var readStarted: ReadGate? {
+            get { lock.withLock { _readStarted } }
+            set { lock.withLock { _readStarted = newValue } }
+        }
+        var readHold: ReadGate? {
+            get { lock.withLock { _readHold } }
+            set { lock.withLock { _readHold = newValue } }
+        }
 
         var reads: [String?] { lock.withLock { _reads } }
         var replyReads: [String?] { lock.withLock { _replies } }
@@ -45,7 +72,12 @@ import Testing
         func makeID() -> UUID { UUID() }
 
         func read(host: String, cursor: String?) async throws(SiteCommentsReadError) -> SiteCommentsPage {
-            lock.withLock { _reads.append(cursor) }
+            let (started, hold) = lock.withLock {
+                _reads.append(cursor)
+                return (_readStarted, _readHold)
+            }
+            if let started { await started.open() }
+            if let hold { await hold.wait() }
             if let offCursor, cursor == offCursor { throw .off(.host) }
             guard let page = pages[cursor] else { throw .failed(.server) }
             return page
@@ -670,6 +702,75 @@ import Testing
         #expect(second.deleteRefused(rootWithReply.id))
         #expect(second.threads[0].root.state == .visible)
         #expect(second.threads[0].root.body == "parent")
+    }
+
+    /// Codex round 47, item 2: a read started in a second sheet before a comment is deleted must
+    /// not bring the deleted comment back once the delete finishes and Messages clears
+    /// `commentsDeleting`, while a read started after the deletion shows a reused id.
+    @Test func row_c47_2_aReadBegunBeforeADeleteNeverBringsItBack() async {
+        let client = Client()
+        let own = SiteComment(authorID: "me", handle: "me", isOwn: true, body: "mine", created: Date())
+        client.pages = [nil: SiteCommentsPage(comments: [own, ana])]
+
+        let first = model(client)
+        let second = model(client)
+        defer { first.close(); second.close() }
+        await first.load()
+        await second.load()
+        #expect(first.threads.map(\.id) == [own.id, ana.id])
+        #expect(second.threads.map(\.id) == [own.id, ana.id])
+
+        // Hold a refresh begun in the second sheet before the first sheet deletes the comment.
+        let started = ReadGate(), hold = ReadGate()
+        client.readStarted = started
+        client.readHold = hold
+        let refresh = Task { await second.load() }
+        await started.wait()
+
+        // First sheet deletes; Messages adds then clears `commentsDeleting` without a refusal.
+        first.delete(own)
+        second.deletingChanged([own.id])
+        second.deletingChanged([])
+
+        // Release the earlier stale read: the deleted comment does not come back.
+        client.readStarted = nil
+        client.readHold = nil
+        await hold.open()
+        await refresh.value
+        #expect(second.threads.map(\.id) == [ana.id], "stale read does not bring the deleted comment back")
+
+        // A read started after the deletion shows a comment with the same id.
+        let reused = SiteComment(id: own.id, authorID: "me", handle: "me", isOwn: true, body: "reused", created: Date())
+        client.pages = [nil: SiteCommentsPage(comments: [reused, ana])]
+        await second.load()
+        #expect(second.threads.map(\.id) == [own.id, ana.id], "later read shows a reused id")
+        #expect(second.threads.first?.root.body == "reused")
+    }
+
+    /// Independent round 44, item 2: opening at a deleted placeholder on the first page shows the
+    /// gone notice without highlighting or setting `openedAt`, and keeps its replies intact.
+    @Test func row_i44_2_aDeletedTargetOnTheFirstPageShowsGone() async {
+        let client = Client()
+        let deleted = SiteComment(handle: nil, body: "", created: Date(), replyCount: 1, state: .deleted)
+        let reply = SiteComment(authorID: "l", handle: "leo", body: "still here", created: Date())
+        client.pages = [nil: SiteCommentsPage(comments: [deleted, ana])]
+        client.replyPages = [nil: SiteCommentsPage(comments: [reply])]
+
+        let model = model(client, openAt: deleted.id)
+        defer { model.close() }
+        await model.load()
+
+        #expect(model.showsGoneNotice, "a deleted first-page target shows the gone notice")
+        #expect(model.openedAt == nil, "not marked as openedAt")
+        #expect(model.highlighted == nil, "not highlighted")
+        #expect(model.scrollTarget == nil, "does not scroll to the deleted placeholder")
+        #expect(client.oneReads == 0)
+        #expect(model.threads.map(\.id) == [deleted.id, ana.id])
+        #expect(model.threads[0].root.state == .deleted && model.threads[0].root.replyCount == 1)
+
+        model.toggleReplies(of: deleted.id)
+        await until { model.threads[0].didLoadReplies }
+        #expect(model.threads[0].replies.map(\.id) == [reply.id], "its replies remain intact")
     }
 }
 #endif

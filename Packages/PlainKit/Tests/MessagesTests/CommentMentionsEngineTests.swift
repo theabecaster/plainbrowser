@@ -2396,6 +2396,102 @@ import Testing
             throw error
         }
     }
+
+    /// Codex round 47, item 1: an incoming unsend bumps the conversation's `messageChangeCount`
+    /// right after its transaction commits, before post-commit async work or the rest of the
+    /// batch finishes, so a waiting mention tap cannot open the retracted card's page during
+    /// that wait.
+    @Test func aChangeCountMovesWhenAnUnsendCommitsBeforeTheBatchEnds() async throws {
+        let (ana, friends, remote) = try await scene()
+        let ben = friends[0]
+        let service = await MainActor.run { MessagesService(backend: ben.device.engine) }
+        let thread = await MainActor.run { service.thread(for: ben.dm) }
+        try await eventually("ben's thread loaded") {
+            await MainActor.run { thread.isLoaded && service.conversations.contains { $0.id == ben.dm } }
+        }
+        let id = newComment()
+        let stored = comment(id, by: await ana.accountID, mentioning: [ben.id])
+        remote.keep(stored)
+        await post(ana, draft(id, friends)) { .success(stored) }
+        try await eventually("ana has the card") { await cards(ana, in: ben.dm).first?.id != nil }
+        let cardID = try #require(await cards(ana, in: ben.dm).first?.id)
+        try await eventually("ben's thread has the card") {
+            await MainActor.run { thread.messages.contains { $0.id == cardID } }
+        }
+        try await eventually("queues acked before unsend") {
+            let benQueued = await server.queuedEnvelopes("ben")
+            let anaQueued = await server.queuedEnvelopes("ana")
+            return benQueued == 0 && anaQueued == 0
+        }
+        let before = await MainActor.run { service.messageChangeCount(for: ben.dm) }
+        let committed = Gate(), release = Gate()
+        let benEngine = ben.device.engine
+        let benDevice = ben.device
+        let dm = ben.dm
+        await benEngine.setApplyAfterCommit {
+            guard await benDevice.texts(in: dm).contains("<unsent>") else { return }
+            await benEngine.setApplyAfterCommit(nil)
+            await committed.open()
+            await release.wait()
+        }
+        do {
+            try await ana.engine.unsend(messageID: cardID, conversationID: ben.dm)
+            await committed.wait()
+            #expect(await unsentCount(ben.device, in: ben.dm) == 1, "the unsend transaction committed")
+            try await eventually("change count moved while apply is held before batch ends", seconds: 5) {
+                await MainActor.run { service.messageChangeCount(for: ben.dm) > before }
+            }
+            #expect(await server.queuedEnvelopes("ben") >= 1, "the batch has not finished or acknowledged yet")
+            await release.open()
+            try await eventually("the batch finishes and reloads the thread") {
+                await MainActor.run {
+                    thread.messages.contains { item in
+                        guard item.id == cardID else { return false }
+                        if case .unsent = item.content { return true }
+                        return false
+                    }
+                }
+            }
+            await stop([ana, ben.device])
+        } catch {
+            await benEngine.setApplyAfterCommit(nil)
+            await release.open()
+            await stop([ana, ben.device])
+            throw error
+        }
+    }
+
+    /// Independent round 44, item 3: a post whose answer was lost is reconciled and delivers its
+    /// card; after 24 hours `pruneCommentMentions` removes the `queued` row; a very late retry
+    /// with the same comment id skips inserting a new row because this device already holds the
+    /// outgoing mention card in that DM, so no second card is queued.
+    @Test func row_i44_3_aRetryAfterPruneSendsNoSecondCard() async throws {
+        let (ana, friends, remote) = try await scene()
+        let ben = friends[0]
+        let id = newComment()
+        let stored = comment(id, by: await ana.accountID, mentioning: [ben.id])
+        remote.keep(stored)
+
+        await post(ana, draft(id, friends)) { .failure(.offline) }
+        #expect(await states(ana, id) == [ben.id: .waiting])
+
+        await ana.engine.reconcileCommentMentions()
+        #expect(await states(ana, id) == [ben.id: .queued])
+        try await eventually("ben has the first card") { await mentionCards(ben.device, in: ben.dm).count == 1 }
+        #expect(await mentionCards(ana, in: ben.dm).count == 1)
+
+        clock.advance(FixedChoices.commentMentionWindow + 1)
+        await ana.engine.pruneCommentMentions()
+        #expect(await states(ana, id).isEmpty, "the queued row was pruned past 24 hours")
+
+        let retry = await post(ana, draft(id, friends)) { .success(stored) }
+        #expect((try? retry.get())?.id == id)
+        #expect(await states(ana, id).isEmpty, "freeze skipped the recipient whose card is already in the DM")
+        try await settled(ana, ben)
+        #expect(await mentionCards(ana, in: ben.dm).count == 1, "no second card queued")
+        #expect(await mentionCards(ben.device, in: ben.dm).count == 1, "no second card delivered")
+        await stop([ana, ben.device])
+    }
 }
 
 extension MessagesEngine {

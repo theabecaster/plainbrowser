@@ -95,24 +95,31 @@ public enum SiteCommentsFixture: String, CaseIterable, Sendable {
 
     public static func account(_ number: Int) -> String { String(format: "00000000-0000-7000-8000-%012d", number) }
 
+    /// Independently fixed id for Mira's reply in `sharedReply`, never copied from `routed` so a
+    /// wrong routed id cannot make a `shared-reply` test pass (Codex round 47, item 5).
+    public static let sharedReplyID = UUID(uuidString: "00000000-0000-7000-8000-0000000000cd")!
+
     /// The sheet's model for a scenario, set up to show it once the first read answers.
     /// - Parameter tintHold: how long a shared comment keeps its tint (longer for a still capture).
-    /// - Parameter routed: the comment a route opens the sheet at (a mention row's tap). The
-    ///   scenario's own target takes its id: Mira's reply in `sharedReply` (only when `routed`
-    ///   arrives; without one `sharedReply` opens with no target), no comment in `sharedGone`,
-    ///   Jules's comment otherwise. So the sheet opens at the route's comment only when the route
-    ///   passed it.
-    /// - Parameter fixedTarget: Jules's comment keeps this id whatever the route passes, and the
-    ///   sheet opens at nothing by itself: only a route that passed exactly this id marks it
-    ///   (a test of the routing itself, `-PlainTestCommentsTarget <id>`).
+    /// - Parameter routed: the comment a route opens the sheet at (a mention row's tap). In
+    ///   `sharedReply` Mira's reply keeps an independently fixed id (`fixedTarget ?? sharedReplyID`),
+    ///   so `routed` opens it only when it equals that id; no comment takes `routed` in
+    ///   `sharedGone`; Jules's comment takes it otherwise when `fixedTarget` is nil.
+    /// - Parameter fixedTarget: the scenario's target (Mira's reply in `sharedReply`, Jules's
+    ///   comment otherwise) keeps this id whatever the route passes, and the sheet opens at nothing
+    ///   by itself: only a route that passed exactly this id marks it (a test of the routing
+    ///   itself, `-PlainTestCommentsTarget <id>`).
     public static func model(
         for scenario: SiteCommentsFixture, host: String = host, tintHold: Duration = FixedChoices.commentSharedTintHold,
         openAt routed: UUID? = nil, fixedTarget: UUID? = nil
     ) -> SiteCommentsModel {
         let now = Date()
-        let julesID = fixedTarget
-            ?? routed.flatMap { [SiteCommentsFixture.sharedReply, .sharedGone].contains(scenario) ? nil : $0 } ?? UUID()
-        let miraID = routed.flatMap { scenario == .sharedReply ? $0 : nil } ?? UUID()
+        let julesID = scenario == .sharedReply
+            ? UUID()
+            : (fixedTarget ?? (scenario == .sharedGone ? nil : routed) ?? UUID())
+        // Mira's reply keeps a fixed id independent of `routed` so only a matching routed id opens
+        // it (Codex round 47, item 5).
+        let miraID = scenario == .sharedReply ? (fixedTarget ?? Self.sharedReplyID) : UUID()
         let data = FakeThread(now: now, jules: julesID, miraReply: miraID)
         var script = ScriptedSiteComments.Script(page: SiteCommentsPage(comments: data.roots), replies: data.replies)
         var account = SiteCommentsAccount.signedIn(handle: me, hasConversations: true)

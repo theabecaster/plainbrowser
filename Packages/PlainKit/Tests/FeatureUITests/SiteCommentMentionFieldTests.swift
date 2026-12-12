@@ -1747,6 +1747,126 @@ import UIKit
         #expect(updatedLate?.body == "hi @robin later")
         #expect(updatedLate?.mentions.isEmpty == true, "in-flight read drops blocked mention on own comment")
     }
+
+    /// Codex round 47, item 3: after a failed post at Robin's 4th mention of the day, changing
+    /// destination (Cancel Reply) and posting the same words is a new post whose daily count
+    /// check must count the earlier reservation, so Robin goes as plain `@handle` at 5.
+    @Test func row_c47_3_aRetryToAnotherPlaceIsANewPostWithItsOwnCount() async throws {
+        let client = Client()
+        let parent = SiteComment(authorID: "00000000-0000-7000-8000-000000000099", handle: "ana", body: "parent", created: Date())
+        client.page = SiteCommentsPage(comments: [parent], mentionsOn: true)
+        let (model, field, window) = await sheet(client)
+        defer { window.isHidden = true; model.close() }
+        let limit = FixedChoices.commentMentionsPerFriendPerDay
+        var reserved: [(id: UUID, account: String)] = []
+        var excludedSeen: [UUID?] = []
+        model.mentionCounts = { _, excluding in
+            excludedSeen.append(excluding)
+            let robinReserved = reserved.filter { $0.account == Self.robinID && $0.id != excluding }.count
+            return [Self.robinID: (limit - 1) + robinReserved]
+        }
+
+        // First post: reply to `parent` at Robin's 4th mention, answer lost offline.
+        model.reply(to: parent)
+        type("hi @ro", in: field)
+        field.mentions.pick(robin, how: "test")
+        client.postFailure = .offline
+        model.post()
+        await until { client.posts.count == 1 && !model.isPosting }
+        let first = try #require(client.posts.first)
+        #expect(first.parent == parent.id)
+        #expect(first.mentioning?.recipients == [Self.robinID])
+        for recipient in first.mentioning?.recipients ?? [] { reserved.append((first.id, recipient)) }
+
+        // Cancel Reply and post the same words top-level: the earlier reservation counts as 5th.
+        model.cancelReply()
+        client.postFailure = nil
+        model.post()
+        await until { client.posts.count == 2 && !model.isPosting }
+        let second = client.posts[1]
+        #expect(!excludedSeen.contains(first.id), "a changed destination must not exclude the earlier failed post")
+        #expect(second.id != first.id, "a changed destination mints a new comment id")
+        #expect(second.parent == nil)
+        #expect(second.body == "hi @robin")
+        #expect(second.mentioning == nil, "counting the earlier reservation reaches the limit, so Robin goes as @handle")
+    }
+
+    /// Codex round 47, item 4: blocked-mention suppression applies only to rows and reads from
+    /// before the block; posting a new comment mentioning the person after an unblock keeps the
+    /// mention on the success answer and on subsequent reads.
+    @Test func row_c47_4_aMentionAfterUnblockShows() async throws {
+        let client = Client()
+        let robinComment = SiteComment(authorID: Self.robinID, handle: "robin", isOwn: false, body: "from robin", created: Date())
+        client.page = SiteCommentsPage(comments: [robinComment], mentionsOn: true)
+        let (model, field, window) = await sheet(client)
+        defer { window.isHidden = true; model.close() }
+
+        model.onBlock = { _ in true }
+        model.block(robinComment)
+        await until { !model.threads.contains { $0.id == robinComment.id } }
+
+        // After an unblock, posting a new comment mentioning Robin keeps the mention.
+        type("welcome back @ro", in: field)
+        field.mentions.pick(robin, how: "test")
+        model.post()
+        await until { client.posts.count == 1 && !model.isPosting }
+        let posted = try #require(model.threads.first?.root)
+        #expect(posted.body == "welcome back @robin")
+        #expect(posted.mentions.map(\.accountID) == [Self.robinID], "post success keeps the mention after unblock")
+
+        // A fresh read begun after the block also keeps the mention.
+        client.page = SiteCommentsPage(comments: [posted], mentionsOn: true)
+        await model.load()
+        #expect(model.threads.first?.root.mentions.map(\.accountID) == [Self.robinID])
+    }
+
+    /// Independent round 44, item 1: a friend who becomes ineligible while IME marked text is
+    /// active elsewhere in the field cannot be reconciled during composition; if composition ends
+    /// without a text-change callback, `snapshot()` still reconciles and replaces their display
+    /// name with `@handle`.
+    @Test func row_i44_1_aFriendLostDuringCompositionGoesAsHandle() async {
+        let (model, field, window) = await sheet()
+        defer { window.isHidden = true; model.close() }
+        type("hi @ro", in: field)
+        field.mentions.pick(robin, how: "test")
+        #expect(field.text == "hi Robin García ")
+        #expect(field.tokens.map(\.friend.accountID) == [Self.robinID])
+
+        // Start marked text elsewhere, then remove Robin from eligible friends.
+        field.textView.setMarkedText("ka", selectedRange: NSRange(location: 2, length: 0))
+        #expect(field.textView.markedTextRange != nil)
+        field.setFriends(eligible: [], offered: [])
+        #expect(field.mentions.reconcileOwed, "reconcile deferred while marked text exists")
+
+        // End composition without firing any delegate callback, then take a post snapshot.
+        let delegate = field.textView.delegate
+        field.textView.delegate = nil
+        field.textView.unmarkText()
+        field.textView.delegate = delegate
+        #expect(field.textView.markedTextRange == nil)
+        #expect(field.text == "hi Robin García ka")
+
+        let snap = field.snapshot()
+        #expect(!snap.text.contains("Robin") && !snap.text.contains("García"), "no raw display name remains: \(snap.text)")
+        #expect(snap.text == "hi @robin ka", "the lost friend became @handle")
+        #expect(snap.tokens.isEmpty)
+        #expect(!field.mentions.reconcileOwed)
+
+        // Ending composition with a selection-change callback also reconciles the owed deferral.
+        field.setText("")
+        let eligible = SiteCommentMentions.eligible(Self.friends, me: Self.me)
+        field.setFriends(eligible: eligible, offered: eligible)
+        type("hi @ro", in: field)
+        field.mentions.pick(robin, how: "test")
+        field.textView.setMarkedText("ka", selectedRange: NSRange(location: 2, length: 0))
+        field.setFriends(eligible: [], offered: [])
+        #expect(field.mentions.reconcileOwed)
+        field.textView.unmarkText()
+        field.mentions.selectionChanged()
+        #expect(!field.text.contains("Robin") && !field.text.contains("García"))
+        #expect(field.text == "hi @robin ka")
+        #expect(!field.mentions.reconcileOwed)
+    }
 }
 
 private final class QuietHost: ConversationHost {

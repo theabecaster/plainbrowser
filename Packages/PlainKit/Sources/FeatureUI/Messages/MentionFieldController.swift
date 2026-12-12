@@ -83,6 +83,9 @@ import os
     private var listShownFlag = false
     /// Bound: names are being put back as `@handle` (each replace reports a change).
     private var replacingLost = false
+    /// A `reconcile()` returned early for active IME marked text and still needs to run once
+    /// composition ends (independent round 44, item 1).
+    private(set) var reconcileOwed = false
 
     init(
         textView: ComposerTextView, list: ComposerMentionList, binding: Binding, maxTokens: Int,
@@ -122,6 +125,7 @@ import os
     func forgetTokens() {
         tokens = [:]
         removedTokens = [:]
+        reconcileOwed = false
     }
 
     /// Puts names on the words the field holds now (a draft, a message being edited, a post that
@@ -167,7 +171,14 @@ import os
     /// - Parameter restyle: draw the look even when no name changed (a pick, a draft, a text
     ///   size change). Otherwise a keystroke that leaves every name whole costs no restyle.
     func reconcile(restyle: Bool = false) {
-        guard textView.markedTextRange == nil, !replacingLost else { return }
+        if textView.markedTextRange != nil {
+            // Defer until marked text ends so a friend lost mid-composition becomes `@handle` as
+            // soon as composition finishes (independent round 44, item 1).
+            reconcileOwed = true
+            return
+        }
+        guard !replacingLost else { return }
+        reconcileOwed = false
         let runs = runs()
         guard !runs.isEmpty || !tokens.isEmpty else { return }
         let storage = textView.textStorage
@@ -351,6 +362,9 @@ import os
     /// nearer edge. Typing after a name is plain text.
     func selectionChanged() {
         guard textView.markedTextRange == nil else { return }
+        // Composition can end without a text-change callback: finish any reconcile skipped while
+        // marked text was active (independent round 44, item 1).
+        if reconcileOwed { reconcile() }
         let selection = textView.selectedRange
         if selection.length == 0,
            let run = runs().first(where: { $0.range.location < selection.location && selection.location < NSMaxRange($0.range) }) {

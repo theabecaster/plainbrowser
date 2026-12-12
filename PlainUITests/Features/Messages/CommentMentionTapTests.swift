@@ -11,6 +11,8 @@ import XCTest
 @MainActor
 final class CommentMentionTapTests: XCTestCase {
     private static let comment = "00000000-0000-7000-8000-0000000000cc"
+    /// Fixed id for Mira's reply in `shared-reply` (`SiteCommentsFixtures.sharedReplyID`).
+    private static let replyComment = "00000000-0000-7000-8000-0000000000cd"
     private static let tapNotification = "dev.plain.test.commentMentionTap"
 
     private var server: TestServer!
@@ -22,13 +24,17 @@ final class CommentMentionTapTests: XCTestCase {
 
     /// - Parameter tintHold: seconds the opened-at comment keeps its tint (long, for still shots).
     /// - Parameter restoreFails: the saved tabs' first read fails (`-PlainTestTabSessionReadFails`).
-    private func launch(thread: String, later: Bool = false, tintHold: String = "30", restoreFails: Bool = false) -> XCUIApplication {
+    private func launch(
+        thread: String, comment: String = Self.comment, target: String? = nil, later: Bool = false, tintHold: String = "30",
+        restoreFails: Bool = false
+    ) -> XCUIApplication {
         let app = XCUIApplication.introSeen()
         app.launchArguments += [
             "-PlainTestComments", thread, "-PlainTestCommentsHost", "nytimes.com", "-PlainTestCommentsTintHold", tintHold,
             // The card's page: a full address, as a stored card's `page` is.
-            "-PlainTestCommentMentionTap", "nytimes.com/\(Self.comment)", "http://" + server.address("/long"),
+            "-PlainTestCommentMentionTap", "nytimes.com/\(comment)", "http://" + server.address("/long"),
         ]
+        if let target { app.launchArguments += ["-PlainTestCommentsTarget", target] }
         if later { app.launchArguments.append("-PlainTestCommentMentionTapLater") }
         if restoreFails { app.launchArguments.append("-PlainTestTabSessionReadFails") }
         app.launch()
@@ -112,11 +118,11 @@ final class CommentMentionTapTests: XCTestCase {
         XCTAssertTrue(waitUntil(timeout: 10) { cards.count == 1 }, "the fallback tab took the page")
     }
 
-    /// Row 37: a mentioned reply opens under its parent. `shared-reply` opens with no target when
-    /// no routed id arrives (independent round 43, item 5), so `siteComment.openedAt` appears on
-    /// Mira's reply only when the route delivered its id.
+    /// Row 37: a mentioned reply opens under its parent. `shared-reply` gives Mira's reply an
+    /// independently fixed id (independent round 43, item 5; Codex round 47, item 5), so
+    /// `siteComment.openedAt` appears on Mira's reply only when the route delivered that exact id.
     func test37_aColdTapOnAReplyOpensItUnderItsParent() throws {
-        let app = launch(thread: "shared-reply")
+        let app = launch(thread: "shared-reply", comment: Self.replyComment, target: Self.replyComment)
         XCTAssertTrue(sheet(app).waitFor(timeout: 60), "the thread opens over the new tab")
         let opened = app.descendants(matching: .any)["siteComment.openedAt"].firstMatch
         XCTAssertTrue(opened.waitFor(timeout: 30), "the routed reply carries the opened-at marker")
@@ -187,7 +193,11 @@ final class CommentMentionTapTests: XCTestCase {
         for thread in ["loaded", "shared-reply"] {
             // A warm tap on a page: the frames start the moment the row is tapped, with no query
             // in between (a query can take seconds on a slow runner, past the whole hold).
-            let app = launch(thread: thread, later: true, tintHold: "1")
+            let isReply = thread == "shared-reply"
+            let app = launch(
+                thread: thread, comment: isReply ? Self.replyComment : Self.comment,
+                target: isReply ? Self.replyComment : nil, later: true, tintHold: "1"
+            )
             app.go(to: server.address("/a"), heading: "Page A")
             tapRow()
             // As fast as the screen can be read (about 0.3 s a frame): the sheet arriving, the

@@ -743,6 +743,14 @@ extension MessagesEngine {
             try Self.noteForget(result.forget, keys: keys, in: db)
             return result
         }
+        // Publish the invalidation immediately after this transaction commits, before attachment
+        // cleanup, trust snapshots, or later queue rows run (Codex round 47, item 1).
+        var committed = [fields.conversationID.uuidString]
+        if case .sync(.deleteConversation(let target, _)) = body, target != fields.conversationID {
+            committed.append(target.uuidString)
+        }
+        emit(.messagesCommitted(conversationIDs: committed))
+        if let hook = applyAfterCommit { await hook() }
 
         if !result.forget.isEmpty || result.forgot { Task { await self.flushHistory() } }
         if let account = result.acceptedBy {

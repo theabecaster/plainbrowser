@@ -15,21 +15,25 @@ extension MessagesEngine {
         if outboxTask == nil {
             let (signal, wake) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
             outboxWake = wake
-            outboxTask = Task { [weak self] in
-                await self?.runOutbox(signal)
+            outboxTask = MessagesEngine.$batchEpoch.withValue(nil) {
+                Task { [weak self] in
+                    await self?.runOutbox(signal)
+                }
             }
             wake.yield()
         }
         if streamTask == nil {
             streamRun += 1
             let run = streamRun
-            streamTask = Task { [weak self] in
-                await self?.resumeParked()
-                await self?.applyKeyPolicyToHeld()
-                await self?.resumeHeld(from: nil)
-                await self?.maintainPrekeys()
-                await self?.flushReports()
-                await self?.runStream(run: run)
+            streamTask = MessagesEngine.$batchEpoch.withValue(nil) {
+                Task { [weak self] in
+                    await self?.resumeParked()
+                    await self?.applyKeyPolicyToHeld()
+                    await self?.resumeHeld(from: nil)
+                    await self?.maintainPrekeys()
+                    await self?.flushReports()
+                    await self?.runStream(run: run)
+                }
             }
         }
     }
@@ -144,12 +148,12 @@ extension MessagesEngine {
                     case .read(let read):
                         await noteAccountRead(read.conversationID, seq: read.seq)
                     case .settings:
-                        Task { await self.syncSettings() }
+                        MessagesEngine.$batchEpoch.withValue(nil) { _ = Task { await self.syncSettings() } }
                     case .history:
                         Task { await self.readHistory() }
                     case .profile:
                         // Renamed on another phone: this one shows and sends the new name (N9).
-                        Task { await self.syncProfile(force: true) }
+                        MessagesEngine.$batchEpoch.withValue(nil) { _ = Task { await self.syncProfile(force: true) } }
                     case .rollover: return .rollover
                     case .resync: return .resync
                     case .replaced: return .replaced

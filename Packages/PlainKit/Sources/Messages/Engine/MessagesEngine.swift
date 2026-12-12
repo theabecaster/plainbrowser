@@ -265,7 +265,7 @@ actor MessagesEngine: MessagesBackend {
     // Photos, videos and files (`MessagesEngine+Media`).
     /// Uploads running, by message row; downloads running, by attachment row.
     var uploadTasks: [Int64: Task<Void, Never>] = [:]
-    var loadTasks: [Int64: Task<Void, Never>] = [:]
+    var loadTasks: [Int64: (id: UUID, task: Task<Void, Never>)] = [:]
     /// Messages whose card picture is being fetched now (`downloadCardImage`), so a resume never
     /// fetches one twice.
     var cardImageLoads: Set<Int64> = []
@@ -611,7 +611,7 @@ actor MessagesEngine: MessagesBackend {
     func boot() async {
         // A second caller waits for the boot in progress (its store opening), never returns
         // before it: a background launch's first call may be a notification's reply.
-        if bootTask == nil { bootTask = Task { await self.bootOnce() } }
+        if bootTask == nil { bootTask = MessagesEngine.$batchEpoch.withValue(nil) { Task { await self.bootOnce() } } }
         await bootTask?.value
     }
 
@@ -777,10 +777,12 @@ actor MessagesEngine: MessagesBackend {
               error.isUnknownOutcome || error.status == 429 || error.status == 409
         else { return }
         let epoch = sessionEpoch, sleep = config.sleep
-        enrollRetry = Task { [weak self] in
-            await sleep(delay)
-            guard !Task.isCancelled else { return }
-            await self?.retryEnrollment(epoch: epoch)
+        enrollRetry = MessagesEngine.$batchEpoch.withValue(nil) {
+            Task { [weak self] in
+                await sleep(delay)
+                guard !Task.isCancelled else { return }
+                await self?.retryEnrollment(epoch: epoch)
+            }
         }
     }
 

@@ -643,9 +643,11 @@ extension MessagesEngine {
     /// A history write failed: the flush or read that stopped goes again after a rest
     /// (`messagesWriteRetryDelay`), not at once, and not only at the next start.
     private func retryHistoryAfterWriteFailure(flush: Bool) {
-        Task { [weak self, sleep = config.sleep] in
-            await sleep(FixedChoices.messagesWriteRetryDelay)
-            if flush { await self?.flushHistory() } else { await self?.readHistory() }
+        MessagesEngine.$batchEpoch.withValue(nil) {
+            _ = Task { [weak self, sleep = config.sleep] in
+                await sleep(FixedChoices.messagesWriteRetryDelay)
+                if flush { await self?.flushHistory() } else { await self?.readHistory() }
+            }
         }
     }
 

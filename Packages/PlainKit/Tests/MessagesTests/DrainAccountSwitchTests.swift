@@ -1,8 +1,11 @@
+import CoreGraphics
 import Foundation
+import ImageIO
 @testable import Messages
 import MessagesCore
 import PlainSQLite
 import Testing
+import UniformTypeIdentifiers
 
 /// A queue page fetched under one account's session never writes into the next account's store
 /// when the device switches accounts while the fetch is in flight.
@@ -611,6 +614,97 @@ import Testing
         await reopened.engine.stopLoops()
         await server.release("/v1/queue")
         await reopened.probe.stop()
+    }
+
+    @Test func aPhotoUploadStartedInABatchStillRunsForTheNextAccount() async throws {
+        let server = FakeServer()
+        let device = await TestDevice.make(transport: server, baseURL: Self.base, secret: "x")
+        let carla = await TestDevice.make(transport: server, baseURL: Self.base, secret: "x")
+        try await device.signUp(name: "ana", handle: "ana")
+        await device.engine.setActive(true)
+        try await eventually("ana connected") { await device.probe.connection == .connected }
+
+        try await carla.signUp(name: "carla", handle: "carla")
+        await carla.engine.setActive(true)
+        try await eventually("carla connected") { await carla.probe.connection == .connected }
+
+        let anaID = try #require(await device.engine.own?.account)
+        let carlaID = try #require(await carla.engine.own?.account)
+
+        // Ana has a profile photo before any conversation exists, so no upload starts yet.
+        try await device.engine.setProfile(MessagesProfile(name: "Ana", photoJPEG: Self.drainTestPhoto(red: 0.9)))
+        #expect(await !device.engine.photoUploading)
+
+        // Ana already accepted Carla, so Carla's group arrives active and its commit batch starts
+        // `runPhotoUploads()` from inside Ana's queue batch.
+        await server.pretendHasAccepted(anaID, carlaID)
+        await server.holdAnswers("/v1/attachments")
+        _ = try await carla.engine.createGroup(name: "Crew", memberAccountIDs: [anaID.uuidString])
+
+        try await eventually("ana's photo upload is in flight") {
+            await server.answersWaiting("/v1/attachments") == 1
+        }
+        await server.stopHoldingAnswers("/v1/attachments")
+        #expect(await device.engine.photoUploading)
+
+        // Sign Ana out and sign Ben in on the same engine while Ana's upload is still suspended.
+        await device.engine.signOut()
+        await device.engine.leavingTask?.value
+        try await eventually("signed out") { await device.probe.account == .signedOut }
+
+        try await device.engine.signInForDevelopment(name: "ben")
+        try await device.engine.setHandle("ben")
+        try await eventually("ben connected") {
+            let ready = await device.probe.account.isReady
+            let connected = await device.probe.connection == .connected
+            return ready && connected
+        }
+        #expect(await device.engine.photoUploading)
+
+        // Ben sets a profile photo and creates a group with Carla: his upload joins the shared
+        // queue while `photoUploading` is still true, so no second worker starts.
+        try await device.engine.setProfile(MessagesProfile(name: "Ben", photoJPEG: Self.drainTestPhoto(red: 0.2, green: 0.4, blue: 0.9)))
+        let benGroup = try await device.engine.createGroup(name: "Ben Crew", memberAccountIDs: [carlaID.uuidString])
+        let benGroupID = try #require(ID16(uuidString: benGroup))
+        #expect(await device.engine.photoUploading)
+        #expect(await device.engine.photoUploadQueue.contains(benGroupID))
+
+        // Release Ana's held upload: the shared worker must drop Ana's stale upload without
+        // committing it and go on to upload and commit Ben's queued photo.
+        await server.releaseAnswers("/v1/attachments")
+        try await eventually("ben's photo upload is sent") {
+            await server.attachments.values.contains {
+                $0.owner == "ben" && $0.conversation == benGroupID && $0.expiresAt != nil
+            }
+        }
+        try await eventually("photo upload worker finished") { await !device.engine.photoUploading }
+
+        let benStore = try #require(await device.engine.store)
+        let benProfileSent = try await benStore.read { db in
+            try Int64.fetchOne(db, sql: "SELECT profile_sent FROM conversation WHERE server_id = ?", arguments: [benGroup])
+        }
+        #expect(benProfileSent == 1)
+        #expect(await server.attachments.values.filter { $0.owner == "ana" }.allSatisfy { $0.expiresAt == nil })
+
+        await device.engine.setActive(false)
+        await device.probe.stop()
+        await carla.engine.setActive(false)
+        await carla.probe.stop()
+    }
+
+    private static func drainTestPhoto(red: CGFloat, green: CGFloat = 0.4, blue: CGFloat = 0.2) -> Data {
+        let side = 320
+        let context = CGContext(
+            data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+        )!
+        context.setFillColor(CGColor(srgbRed: red, green: green, blue: blue, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: side, height: side))
+        let out = NSMutableData()
+        let destination = CGImageDestinationCreateWithData(out, UTType.jpeg.identifier as CFString, 1, nil)!
+        CGImageDestinationAddImage(destination, context.makeImage()!, [kCGImageDestinationLossyCompressionQuality: 0.8] as CFDictionary)
+        _ = CGImageDestinationFinalize(destination)
+        return out as Data
     }
 }
 

@@ -682,7 +682,9 @@ extension MessagesEngine {
             ).compactMap { r -> (Int64, ID16)? in ID16(uuidString: r["server_id"] as String).map { (r["message_id"] as Int64, $0) } }
         }) ?? []
         // One at a time, behind whatever this run receives: a backlog never fetches all at once.
-        Task { for (message, conversation) in waiting { await self.downloadCardImage(messageID: message, conversation: conversation) } }
+        MessagesEngine.$batchEpoch.withValue(nil) {
+            _ = Task { for (message, conversation) in waiting { await self.downloadCardImage(messageID: message, conversation: conversation) } }
+        }
     }
 
     private func downloadCardImage(messageID: Int64, conversation: ID16) async {

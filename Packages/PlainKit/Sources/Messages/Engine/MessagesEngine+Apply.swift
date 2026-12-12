@@ -748,7 +748,9 @@ extension MessagesEngine {
             didAccept(fields.conversationID, by: account)
             kickTransfers()
         }
-        if let name = result.ownName, Self.cleanName(name) != session?.profileName { Task { await self.syncProfile(force: true) } }
+        if let name = result.ownName, Self.cleanName(name) != session?.profileName {
+            MessagesEngine.$batchEpoch.withValue(nil) { _ = Task { await self.syncProfile(force: true) } }
+        }
         if let id = result.photoFetch { Task { await self.fetchProfilePhoto(id) } }
         if let id = result.groupPhotoFetch { Task { await self.fetchProfilePhoto(id) } }
         // A photo removed or replaced leaves its file (the sweep keeps what a row still names).

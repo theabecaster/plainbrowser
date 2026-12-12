@@ -106,13 +106,39 @@ extension MessagesEngine {
                         // A bare 401 has no reason; ask status first because clean-up and the
                         // notice depend on it.
                         statusChecked = true
-                        if !Task.isCancelled, self.token == token {
-                            await streamRevoked(token: token)
-                            if !Task.isCancelled, self.token == token, session != nil, session?.invalid != true, session?.banned != true, !updateRequired {
-                                handleSessionError(error, token: token)
+                        if !Task.isCancelled {
+                            let outcome: StreamRevokedOutcome = self.token == token
+                                ? await streamRevoked(token: token)
+                                : .stale
+                            if !Task.isCancelled {
+                                switch outcome {
+                                case .ended:
+                                    end = .revoked
+                                case .active:
+                                    if self.token == token, session != nil, session?.invalid != true, session?.banned != true, !updateRequired {
+                                        handleSessionError(error, token: token)
+                                    }
+                                    end = .revoked
+                                case .unreachable:
+                                    end = .dropped
+                                case .stale:
+                                    // A new session took over while this run waited (e.g. a
+                                    // same-account sign-in whose `startLoops` saw this task still
+                                    // set): release only our own handle without calling `ended()`
+                                    // and start loops for the current session if it is ready.
+                                    if streamRun == run {
+                                        streamTask = nil
+                                        if active, !updateRequired, let session, !session.invalid, !session.banned,
+                                           self.token != nil, session.handle != nil, session.enrolled, store != nil
+                                        {
+                                            startLoops()
+                                        }
+                                        if streamTask == nil { setConnection(.offline) }
+                                    }
+                                    return
+                                }
                             }
                         }
-                        end = .revoked
                     } else {
                         handleSessionError(error, token: token)
                         if response.statusCode == 401 { end = .revoked }

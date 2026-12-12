@@ -2732,22 +2732,45 @@ extension MessagesEngine {
         }
     }
 
+    /// What `GET /v1/account/status` answered for a revoked stream or bare 401.
+    enum StreamRevokedOutcome: Equatable, Sendable {
+        /// The answer ended the session, marked the account banned, or required an update.
+        case ended
+        /// HTTP 200 active (not banned).
+        case active
+        /// Transport failure or no definitive answer; session state unchanged.
+        case unreachable
+        /// The session token changed while waiting on the status call.
+        case stale
+    }
+
     /// The stream was revoked (api §6): a ban, a session that ended, or this device left the
     /// list. The status call tells which; no answer changes nothing (account minors: a ban is
     /// not shown as "Sign in again").
-    func streamRevoked(token: String) async {
+    @discardableResult
+    func streamRevoked(token: String) async -> StreamRevokedOutcome {
         do {
             let status: AuthWire.Status = try await api.call("GET", "/v1/account/status", token: token)
-            guard self.token == token else { return }
-            if status.state == "banned", session?.banned != true {
-                session?.banned = true
-                session?.bannedRule = status.rule
-                saveSession()
-                stopLoops()
-                emitAccount()
+            guard self.token == token else { return .stale }
+            if status.state == "banned" {
+                if session?.banned != true {
+                    session?.banned = true
+                    session?.bannedRule = status.rule
+                    saveSession()
+                    stopLoops()
+                    emitAccount()
+                }
+                return .ended
             }
+            return .active
         } catch {
+            let current = self.token == token
             handleSessionError(error, token: token)
+            guard current else { return .stale }
+            if self.token != token || session == nil || session?.invalid == true || session?.banned == true || updateRequired {
+                return .ended
+            }
+            return .unreachable
         }
     }
 }

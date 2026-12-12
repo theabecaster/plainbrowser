@@ -73,6 +73,9 @@ enum SyncSchema {
     static let accountsSeenKey = "accountsSeen"
     /// This phone's own earlier Device record names waiting to be deleted in iCloud.
     static let retiredDeviceIDsKey = "retiredDeviceIDs"
+    /// Set when the user deleted Plain's iCloud data; the daily refresh sends nothing until a tab
+    /// change sends this device's record again.
+    static let devicePurgedKey = "devicePurged"
     /// What `stopSyncTracking` keeps: about this device and its data, not the account's state.
     static let keptKeys = [deviceIDKey, deviceIDBoundKey, accountKey, eligibleSinceKey, accountsSeenKey]
     /// A fingerprint of the iCloud account last synced (kept across sign-outs), so a different

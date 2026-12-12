@@ -217,6 +217,9 @@ extension AppDatabase {
     public static let syncAccountKey = SyncSchema.accountKey
     /// The `syncState` key of every account this device synced with (main database, JSON list).
     public static let syncAccountsSeenKey = SyncSchema.accountsSeenKey
+    /// The `syncState` key set when the user deleted Plain's iCloud data; the daily refresh sends
+    /// nothing until a tab change sends this device's record again.
+    public static let syncDevicePurgedKey = SyncSchema.devicePurgedKey
 
     /// History from before the switch to the current account (another account's): kept here, and
     /// never sent to or cleared by this one. Nil when there was no switch.

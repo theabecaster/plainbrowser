@@ -432,12 +432,18 @@ public actor SyncCoordinator {
     /// This device's record goes again once `FixedChoices.otherDeviceRefreshInterval` has passed
     /// since it last reached iCloud, even with no tab changed: a device in use never ages out on
     /// the others. A `sentAt` in the future (saved while the clock was ahead and later set back)
-    /// counts as due so refresh is never suppressed.
+    /// counts as due so refresh is never suppressed. After a purge, nothing goes until a tab
+    /// change sends this device's record again.
     private func refreshDeviceIfDue() async {
         guard isRunning else { return }
         let sentAt: Date?
         do { sentAt = try await main.syncDeviceSentAt() } catch { return }
         guard isRunning else { return }
+        if sentAt == nil {
+            let purged: Bool
+            do { purged = try await main.syncState(AppDatabase.syncDevicePurgedKey) != nil } catch { return }
+            guard isRunning, !purged else { return }
+        }
         let current = now()
         if let sentAt, sentAt <= current, current.timeIntervalSince(sentAt) < FixedChoices.otherDeviceRefreshInterval { return }
         deviceRefreshDue = true
@@ -540,6 +546,7 @@ public actor SyncCoordinator {
                 if entity.kind == .device {
                     lastDeviceSend = now()
                     deviceRefreshDue = false
+                    do { try await main.setSyncState(AppDatabase.syncDevicePurgedKey, nil) } catch { WriteFailures.note("sync.devicePurged", error) }
                     if let modified = record.modificationDate { await noteServerTime(modified) }
                 }
             }
@@ -868,10 +875,12 @@ public actor SyncCoordinator {
     public func purged() async {
         guard isRunning else { return }
         for (_, database) in await databases() { do { try await database.stopSyncTracking() } catch { WriteFailures.note("sync.stopTracking", error) } }
+        do { try await main.setSyncState(AppDatabase.syncDevicePurgedKey, Data([1])) } catch { WriteFailures.note("sync.devicePurged", error) }
         for task in observers.values { task.cancel() }
         observers = [:]
         inflight = [:]
         serverTime = nil
+        deviceRefreshDue = false
         retiredDeviceIDs = []
         transport?.addPending(zoneSaves: [SyncZone.plain, SyncZone.profile(Profile.defaultID)], zoneDeletes: [])
         // This device's data stays out of the emptied account, as for another account.

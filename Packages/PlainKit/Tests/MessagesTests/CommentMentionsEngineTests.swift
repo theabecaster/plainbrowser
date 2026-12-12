@@ -1953,6 +1953,58 @@ import Testing
         await stop([ana, ben.device])
     }
 
+    /// Codex code round 41: two take-back passes overlapped, and an older one's outcome cleared
+    /// what a newer one owed. Passes now run one at a time: a scan asked while one holds after
+    /// reading the cards never runs beside it, but after it, and the card is taken back once.
+    @Test func test52g6_c41_takeBackPassesNeverOverlap() async throws {
+        let (ana, friends, _, id) = try await delivered()
+        let ben = friends[0]
+        try await eventually("the card left ana's outbox") { await ana.probe.unsent == 0 }
+        try await ana.failWrites(.insert, on: "outbox")
+        #expect(await ana.engine.deleteComment(id, host: Self.host, tappedAt: tapped(clock.now)) == .deleted)
+        #expect(await unsendsDone(ana, id) == 0)
+        try await ana.healWrites(.insert, on: "outbox")
+        let passes = PassCounter()
+        await ana.engine.setCommentTakeBackAfterRead { await passes.enter() }
+        let engine = ana.engine
+        let first = Task { await engine.takeBackLateMentionCards() }
+        try await eventually("the first pass holds after reading the cards") { await passes.inside == 1 }
+        // A second scan while the first holds: it does not run beside it.
+        await engine.takeBackLateMentionCards()
+        #expect(await passes.inside == 1)
+        #expect(await passes.most == 1, "never two passes at once")
+        await passes.release()
+        await first.value
+        #expect(await passes.most == 1)
+        try await eventually("ben's card is taken back") { await unsentCount(ben.device, in: ben.dm) == 1 }
+        #expect(await unsendsDone(ana, id) == 1)
+        #expect(await !ana.engine.commentLateTakeBackOwed)
+        await ana.engine.setCommentTakeBackAfterRead(nil)
+        await stop([ana, ben.device])
+    }
+
+    /// Counts the take-back passes inside their hold, and the most at once; the first holds
+    /// until released.
+    actor PassCounter {
+        private(set) var inside = 0
+        private(set) var most = 0
+        private var held = true
+        private var waiters: [CheckedContinuation<Void, Never>] = []
+
+        func enter() async {
+            inside += 1
+            most = max(most, inside)
+            if held { await withCheckedContinuation { waiters.append($0) } }
+            inside -= 1
+        }
+
+        func release() {
+            held = false
+            waiters.forEach { $0.resume() }
+            waiters = []
+        }
+    }
+
     /// Ends a test that armed the upkeep: Ana stops first, so the wait it ends runs nothing.
     private func finish(_ ticker: Ticker, _ devices: [TestDevice]) async {
         await stop(devices)

@@ -470,6 +470,15 @@ actor MessagesEngine: MessagesBackend {
     /// A late card's take-back that the store could not record as owed (its reopen and its
     /// unsends both failed): the upkeep stays armed for it.
     var commentLateTakeBackOwed = false
+    /// Take-back passes running, by comment key, with whether another was asked meanwhile (it
+    /// runs after, never beside: Codex code rounds 40 and 41).
+    var commentTakeBacksRunning: [String: Bool] = [:]
+    /// A late-card scan is running, and whether another was asked meanwhile.
+    var commentLateScanRunning = false
+    var commentLateScanAgain = false
+    /// Tests: runs inside each take-back pass once it has read the cards, before any unsend.
+    var commentTakeBackAfterRead: (@Sendable () async -> Void)?
+    func setCommentTakeBackAfterRead(_ work: (@Sendable () async -> Void)?) { commentTakeBackAfterRead = work }
     var commentUpkeepRunning = false
     /// Tests run something between a post's answer and its cards' enqueue (a Clear, a Delete).
     var commentMentionBeforeEnqueue: (@Sendable () async -> Void)?

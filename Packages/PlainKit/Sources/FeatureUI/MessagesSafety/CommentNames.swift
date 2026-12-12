@@ -302,8 +302,10 @@ public final class PassportNamesModel {
         removing[row.commentID] = nil
         settled += 1
         switch outcome {
-        case .success, .failure(.notFound):
-            // Done, or gone meanwhile: nothing shows the name, which is what was asked.
+        case .success:
+            // Done, or gone meanwhile (the server answers a removal the same for every comment):
+            // nothing shows the name, which is what was asked. A "not found" is no such answer:
+            // a server without the route removed nothing (independent round 38, item 2).
             removed.insert(row.commentID)
             if let at = rows.firstIndex(of: row) { rows.remove(at: at) }
         case .failure:

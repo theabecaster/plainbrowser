@@ -188,14 +188,28 @@ import Testing
     @Test func aRemovalOfACommentGoneSinceTheLoadEndsWithTheRowGoneAndNoError() async {
         let source = Source()
         source.pages = [.success(CommentNamesPage(rows: [Self.row(1), Self.row(2)], count: 2))]
-        source.removals = [.success(()), .failure(.notFound)]
+        source.removals = [.success(()), .success(())]
         let model = PassportNamesModel(source: source)
         await model.load()
         await model.remove(Self.row(1)) // deleted meanwhile: the server's 204
-        await model.remove(Self.row(2)) // hidden meanwhile, answered as not found
+        await model.remove(Self.row(2)) // hidden meanwhile: the server's 204 too
         #expect(model.rows.isEmpty)
         #expect(!model.removalFailed)
         #expect(model.value == "None")
+    }
+
+    /// Independent round 38, item 2: a removal answered "not found" (a server without the
+    /// route) removed nothing: the row comes back and the failure shows.
+    @Test func aRemovalAnsweredNotFoundBringsTheRowBack() async {
+        let source = Source()
+        source.pages = [.success(CommentNamesPage(rows: [Self.row(1)], count: 1))]
+        source.removals = [.failure(.notFound)]
+        let model = PassportNamesModel(source: source)
+        await model.load()
+        await model.remove(Self.row(1))
+        #expect(model.rows == [Self.row(1)])
+        #expect(model.removalFailed)
+        #expect(model.value == "1")
     }
 
     /// Codex code round 33, item 3: two refused removals out at once came back in the wrong

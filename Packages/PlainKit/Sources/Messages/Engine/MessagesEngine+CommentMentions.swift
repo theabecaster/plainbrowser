@@ -878,7 +878,38 @@ extension MessagesEngine {
     /// True once the work is done and stored.
     @discardableResult
     private func takeBackMentionCards(_ key: String, id: UUID, session: CommentWorkSession) async -> Bool {
-        guard isCurrent(session), let own else { return false }
+        // One pass per comment at a time: one asked meanwhile runs after it, on the cards as they
+        // are then, and only the last pass's outcome is stored (Codex code rounds 40 and 41: an
+        // older pass that read the cards before a late one arrived marked the take-back done).
+        if commentTakeBacksRunning[key] != nil {
+            commentTakeBacksRunning[key] = true
+            return false
+        }
+        commentTakeBacksRunning[key] = false
+        defer { commentTakeBacksRunning[key] = nil }
+        while true {
+            guard let settled = await takeBackPass(key, id: id, session: session) else { return false }
+            if commentTakeBacksRunning[key] == true {
+                commentTakeBacksRunning[key] = false
+                continue
+            }
+            // Done only when every card has its outcome; not done, owed in the store as well.
+            let flag = settled ? 1 : 0
+            let stored: Void? = await session.store.attempt("messages.commentRetractionDone") { db -> Void in
+                try db.execute(sql: "UPDATE comment_retraction SET unsends_done = ? WHERE comment_id = ? AND phase = 1", arguments: [flag, key])
+            }
+            if commentTakeBacksRunning[key] == true {
+                commentTakeBacksRunning[key] = false
+                continue
+            }
+            return settled && stored != nil
+        }
+    }
+
+    /// One take-back pass: true once every card has a durable outcome, false when one is still
+    /// owed, nil when it stopped (signed out, another account, the store unreadable).
+    private func takeBackPass(_ key: String, id: UUID, session: CommentWorkSession) async -> Bool? {
+        guard isCurrent(session), let own else { return nil }
         let store = session.store
         let signposter = Signposts.signposter
         let interval = signposter.beginInterval(Signposts.commentsMentionUnsend, id: signposter.makeSignpostID())
@@ -892,14 +923,15 @@ extension MessagesEngine {
             }
         } catch {
             Self.logFailure("messages.commentRetractionRead", error)
-            return false
+            return nil
         }
         if let row, nowMs <= row.tapped + UInt64(FixedChoices.commentMentionWindow * 1000),
            let url = SiteCommentLink.url(host: row.host, comment: id)?.absoluteString {
-            guard let cards = await ownMentionCards(url: url, own: own.account, in: store) else { return false }
+            guard let cards = await ownMentionCards(url: url, own: own.account, in: store) else { return nil }
+            if let work = commentTakeBackAfterRead { await work() }
             var settled = true
             for card in cards {
-                guard isCurrent(session) else { return false }
+                guard isCurrent(session) else { return nil }
                 do {
                     try await unsendMessage(messageID: card.message, conversationID: card.conversation, retracting: true)
                     count += 1
@@ -911,12 +943,9 @@ extension MessagesEngine {
                     settled = false
                 }
             }
-            guard settled else { return false }
+            return settled
         }
-        let done: Void? = await store.attempt("messages.commentRetractionDone") { db -> Void in
-            try db.execute(sql: "UPDATE comment_retraction SET unsends_done = 1 WHERE comment_id = ? AND phase = 1", arguments: [key])
-        }
-        return done != nil
+        return true
     }
 
     /// This account's mention cards naming `url` that are not unsent: (client id, conversation).
@@ -945,6 +974,21 @@ extension MessagesEngine {
     /// that fails stays owed and the upkeep runs it again; it is done again only once every card
     /// has a durable outcome (`takeBackMentionCards`). A read that fails is owed the same way.
     func takeBackLateMentionCards() async {
+        // One scan at a time: one asked meanwhile runs after it, so only the last scan, which
+        // saw every card, sets or clears what is owed (Codex code round 41).
+        if commentLateScanRunning {
+            commentLateScanAgain = true
+            return
+        }
+        commentLateScanRunning = true
+        defer { commentLateScanRunning = false }
+        repeat {
+            commentLateScanAgain = false
+            await lateTakeBackScan()
+        } while commentLateScanAgain
+    }
+
+    private func lateTakeBackScan() async {
         guard let session = commentWorkSession(), let own else { return }
         let store = session.store
         let since = Int64(nowMs) - Int64(FixedChoices.commentMentionWindow * 1000)

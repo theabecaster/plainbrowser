@@ -21,8 +21,12 @@ public struct CommentNamesView: View {
         @Bindable var model = model
         Group {
             switch model.phase {
-            case .loading, .unavailable:
+            case .loading:
                 DelayedSpinner()
+            case .unavailable:
+                // A server without the list (its 404 came while the list was open): an end, never
+                // a spinner (independent round 38, item 3).
+                ReadFailedView(message: String(localized: "Couldn't load."), systemImage: "at") { await model.refresh() }
             case .failed:
                 ReadFailedView(message: String(localized: "Couldn't load."), systemImage: "at") { await model.load() }
             case .loaded where model.isEmpty:

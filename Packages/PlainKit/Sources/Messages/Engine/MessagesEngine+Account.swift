@@ -227,7 +227,7 @@ extension MessagesEngine {
                     ? .confirmSwitch(to: account, tokenID: tokenID)
                     : .signIn(account: account, tokenID: tokenID)
                 let adoption = LifecycleAdoption(signedIn: signedIn, raw: raw, method: method, suggestedName: suggestedName)
-                let driver = LifecycleDriver(engine: self, adoption: adoption, adoptionAccount: account)
+                let driver = LifecycleDriver(engine: self, adoption: adoption)
                 do {
                     try await AccountLifecycle.run(event, on: driver)
                 } catch let error as MessagesError {
@@ -1465,7 +1465,7 @@ extension MessagesEngine {
 
     /// Keeps a session token as a pending sign-out: Keychain item first (throws if it cannot be
     /// written), then its id in `signouts.json` (a failed list write leaves a durable orphan item
-    /// that the next `.start` lists via `owed`). Returns true when both succeeded.
+    /// that the next `.retryPending` or `.start` lists). Returns true when both succeeded.
     @discardableResult
     private func keepPendingSignOut(_ raw: Data, id: ID16) throws -> Bool {
         try config.secrets.write(.signOutToken(id), raw)
@@ -2132,11 +2132,6 @@ extension MessagesEngine {
         if let expectedEpoch = driver.expectedEpoch {
             guard sessionEpoch == expectedEpoch else { throw MessagesError.server(code: "superseded") }
         }
-        if let adoptionAccount = driver.adoptionAccount {
-            if forgetNotedJoinedKeys()?.contains(adoptionAccount) != false {
-                throw MessagesError.server(code: "keychain")
-            }
-        }
         if driver.captureDeviceRemoval {
             driver.setCapturedDeviceRemoval(deviceRemoval(key: driver.signOutJoinedKey))
         }
@@ -2458,15 +2453,12 @@ extension MessagesEngine {
 
     func prepareSignOutOnServer(_ id: ID16, driver: LifecycleDriver) async throws -> AccountLifecycle.SignOutTicket? {
         try await withThrowingLifecycleGateSync {
-            guard try self.readPendingSignOutIDs().contains(id), !self.signingOutIDs.contains(id) else { return nil }
-            self.signingOutIDs.insert(id)
-            let raw: Data?
-            do {
-                raw = try self.config.secrets.read(.signOutToken(id))
-            } catch {
-                self.signingOutIDs.remove(id)
-                throw error
+            guard !self.signingOutIDs.contains(id) else { return nil }
+            let raw = try self.config.secrets.read(.signOutToken(id))
+            if raw == nil {
+                guard try self.readPendingSignOutIDs().contains(id) else { return nil }
             }
+            self.signingOutIDs.insert(id)
             if let raw { driver.setSignOutRaw(raw, for: id) }
             return AccountLifecycle.SignOutTicket(id: id, generation: self.vaultGeneration)
         }
@@ -2810,7 +2802,6 @@ final class LifecycleDriver: AccountLifecycleExecutor, Sendable {
 
     let engine: MessagesEngine
     let adoption: LifecycleAdoption?
-    let adoptionAccount: ID16?
     let signOutLeftovers: LifecycleSignOutLeftovers?
     let eraseNotice: MessagesSessionEnd?
     let startFreshCheck: (epoch: Int, token: String)?
@@ -2823,7 +2814,6 @@ final class LifecycleDriver: AccountLifecycleExecutor, Sendable {
     init(
         engine: MessagesEngine,
         adoption: LifecycleAdoption? = nil,
-        adoptionAccount: ID16? = nil,
         signOutLeftovers: LifecycleSignOutLeftovers? = nil,
         eraseNotice: MessagesSessionEnd? = nil,
         startFreshCheck: (epoch: Int, token: String)? = nil,
@@ -2834,7 +2824,6 @@ final class LifecycleDriver: AccountLifecycleExecutor, Sendable {
     ) {
         self.engine = engine
         self.adoption = adoption
-        self.adoptionAccount = adoptionAccount
         self.signOutLeftovers = signOutLeftovers
         self.eraseNotice = eraseNotice
         self.startFreshCheck = startFreshCheck

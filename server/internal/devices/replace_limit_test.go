@@ -136,3 +136,41 @@ func TestEveryRefusalAtTheLimitTakesTheSameWork(t *testing.T) {
 		t.Fatal("the proof was not checked")
 	}
 }
+
+// Under the daily limit, replaceAllowed returns before provesRunStart: neither
+// the run-anchor query nor the ended-token query executes (review round 30).
+func TestUnderTheLimitSkipsProofLookup(t *testing.T) {
+	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	token := make([]byte, 32)
+	token[0] = 7
+	sum := sha256.Sum256(token)
+	encoded := b64.EncodeToString(token)
+	cases := []struct {
+		name   string
+		window []time.Time
+		extra  []bool
+		ended  []string
+	}{
+		{"none in window", nil, nil, []string{encoded}},
+		{"one in window", []time.Time{now.Add(-time.Hour)}, []bool{false}, []string{encoded}},
+		{"two in window", []time.Time{now.Add(-2 * time.Hour), now.Add(-time.Hour)}, []bool{false, false}, []string{encoded}},
+	}
+	for _, c := range cases {
+		tx := &limitTx{window: c.window, extra: c.extra, held: [][]byte{sum[:]}}
+		extra, err := replaceAllowed(context.Background(), tx, ids.ID{}, c.ended, now)
+		if err != nil || extra {
+			t.Fatalf("%s: got extra=%v err=%v, want false nil", c.name, extra, err)
+		}
+		for _, sql := range tx.ran {
+			if strings.Contains(sql, "lag(retired_at)") {
+				t.Fatalf("%s: ran the run-anchor query under the limit: %s", c.name, sql)
+			}
+			if strings.Contains(sql, "token_hash") || strings.Contains(sql, "ended_sessions") {
+				t.Fatalf("%s: ran the ended-token query under the limit: %s", c.name, sql)
+			}
+		}
+		if len(tx.ran) != 2 {
+			t.Fatalf("%s: ran %d statements, want 2 (review check and window count)", c.name, len(tx.ran))
+		}
+	}
+}

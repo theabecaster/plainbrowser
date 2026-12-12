@@ -239,7 +239,7 @@ public enum AccountLifecycle {
         case askStatus([ID16])
         /// Record the server's verdict for `tokenID` in `ResetProofVault` if `vaultGeneration` matches.
         case recordAnswer(ID16, ResetProofVault.Word, expectedGeneration: Int)
-        /// Run the single-owner pending sign-out call for a listed pending token.
+        /// Run the single-owner pending sign-out call for a pending token (listed or held as `.signOutToken`).
         case signOutOnServer(ID16)
         /// Delete `.signOutToken(id)`, clear leftovers, and remove `id` from `signouts.json`.
         case dropPending(ID16)
@@ -706,9 +706,23 @@ public enum AccountLifecycle {
             return steps
 
         case .retryPending:
-            guard !state.unreadable.contains(.pendingList), !state.pendingList.isEmpty else { return [] }
+            let u = state.unreadable
+            guard !u.contains(.pendingList) else { return [] }
+            let listed = Set(state.pendingList)
+            let orphans: [ID16] = u.contains(.pendingItems)
+                ? []
+                : state.pendingItems.subtracting(listed).sorted()
+            var toSignOut: [ID16] = []
+            var seen: Set<ID16> = []
+            for id in state.pendingList + orphans where seen.insert(id).inserted {
+                toSignOut.append(id)
+            }
+            guard !toSignOut.isEmpty else { return [] }
             var steps: [PlannedStep] = [PlannedStep(.sweep(ending: false), onFailure: .abort)]
-            for id in state.pendingList {
+            for id in orphans {
+                steps.append(PlannedStep(.listOrphan(id), onFailure: .continueAndOwe))
+            }
+            for id in toSignOut {
                 steps.append(PlannedStep(.signOutOnServer(id), onFailure: .continueAndOwe))
             }
             return steps

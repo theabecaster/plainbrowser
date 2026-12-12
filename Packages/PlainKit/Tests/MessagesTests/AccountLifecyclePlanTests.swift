@@ -878,6 +878,59 @@ import Testing
         ])
     }
 
+    @Test func retryPendingReconcilesOrphansBeforeSigningOut() {
+        // Orphan only: lists it (`.continueAndOwe`) then signs it out on the server.
+        let orphanOnly = AccountLifecycle.State(
+            pendingList: [],
+            pendingItems: [Self.t2]
+        )
+        #expect(AccountLifecycle.plan(orphanOnly, .retryPending) == [
+            .init(.sweep(ending: false), onFailure: .abort),
+            .init(.listOrphan(Self.t2), onFailure: .continueAndOwe),
+            .init(.signOutOnServer(Self.t2), onFailure: .continueAndOwe),
+        ])
+
+        // Listed ids and multiple orphans: orphans are listed first (sorted), then listed ids are
+        // signed out before orphans, each id at most once.
+        let mixed = AccountLifecycle.State(
+            pendingList: [Self.t2, Self.t2],
+            pendingItems: [Self.t2, Self.t3, Self.t1]
+        )
+        #expect(AccountLifecycle.plan(mixed, .retryPending) == [
+            .init(.sweep(ending: false), onFailure: .abort),
+            .init(.listOrphan(Self.t1), onFailure: .continueAndOwe),
+            .init(.listOrphan(Self.t3), onFailure: .continueAndOwe),
+            .init(.signOutOnServer(Self.t2), onFailure: .continueAndOwe),
+            .init(.signOutOnServer(Self.t1), onFailure: .continueAndOwe),
+            .init(.signOutOnServer(Self.t3), onFailure: .continueAndOwe),
+        ])
+
+        // Unreadable `.pendingItems` skips orphans while still retrying readable listed ids.
+        let unreadableItems = AccountLifecycle.State(
+            pendingList: [Self.t1],
+            pendingItems: [Self.t2],
+            unreadable: [.pendingItems]
+        )
+        #expect(AccountLifecycle.plan(unreadableItems, .retryPending) == [
+            .init(.sweep(ending: false), onFailure: .abort),
+            .init(.signOutOnServer(Self.t1), onFailure: .continueAndOwe),
+        ])
+        let unreadableItemsOnly = AccountLifecycle.State(
+            pendingList: [],
+            pendingItems: [Self.t2],
+            unreadable: [.pendingItems]
+        )
+        #expect(AccountLifecycle.plan(unreadableItemsOnly, .retryPending).isEmpty)
+
+        // Unreadable `.pendingList` skips everything (as `owed` does).
+        let unreadableList = AccountLifecycle.State(
+            pendingList: [],
+            pendingItems: [Self.t2],
+            unreadable: [.pendingList]
+        )
+        #expect(AccountLifecycle.plan(unreadableList, .retryPending).isEmpty)
+    }
+
     // MARK: Explicit regression tests for findings 1-4 and 7
 
     @Test func finding1SignOutInterleavedWithSignInPreservesNewSession() async throws {
@@ -2151,15 +2204,12 @@ private actor ModelHarness {
         return try await HarnessSchedulerContext.$holdsGate.withValue(true) {
             defer { if acquired { self.leaveGate() } }
             guard !self.processDead else { return nil }
-            guard try self.readPendingListFile().contains(id), !self.signingOutIDs.contains(id) else { return nil }
-            self.signingOutIDs.insert(id)
-            let raw: Data?
-            do {
-                raw = try self.store.read(.signOutToken(id))
-            } catch {
-                self.signingOutIDs.remove(id)
-                throw error
+            guard !self.signingOutIDs.contains(id) else { return nil }
+            let raw = try self.store.read(.signOutToken(id))
+            if raw == nil {
+                guard try self.readPendingListFile().contains(id) else { return nil }
             }
+            self.signingOutIDs.insert(id)
             if let raw { driver.setSignOutRaw(raw, for: id) }
             return AccountLifecycle.SignOutTicket(id: id, generation: self.vaultGeneration)
         }

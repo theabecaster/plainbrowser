@@ -683,6 +683,71 @@ import Testing
         #expect(await server.exact("POST /v1/auth/sign-out") == 2)
     }
 
+    /// Sign Out writes `.signOutToken(id)` to Keychain, but writing `signouts.json` fails (review
+    /// round 30): local erase still succeeds, and once storage recovers, `backgroundRefresh()`
+    /// alone reconciles the orphan item and signs the session out on the server once; a later
+    /// foreground activation sends no duplicate.
+    @Test func signOutWithRefusedPendingListWriteSignsOutOnBackgroundRefreshWithoutDuplicate() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "plain-lifecycle-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let secrets = InMemorySecretStore()
+        let cloud = InMemorySecretStore()
+        let phone = await TestDevice.make(
+            transport: server, baseURL: Self.base, secret: "x", secrets: secrets, directory: directory, cloud: cloud
+        )
+        try await phone.signUp(name: "ana", handle: "ana")
+        let raw = try #require(try secrets.read(.session))
+        let id = try #require(PendingSignOuts.id(of: raw))
+        let sessionFile = directory.appending(path: "session.json")
+        let storeFile = directory.appending(path: "messages.sqlite")
+
+        // Block `signouts.json` with a non-empty directory so the list write fails while
+        // `.signOutToken(id)` succeeds and the local erase completes.
+        let signOutsURL = directory.appending(path: PendingSignOuts.fileName)
+        try FileManager.default.createDirectory(at: signOutsURL, withIntermediateDirectories: true)
+        try Data("block".utf8).write(to: signOutsURL.appending(path: "blocker"))
+
+        try await phone.engine.signOut()
+        await phone.engine.leavingTask?.value
+        await phone.engine.setActive(false)
+        #expect(await phone.engine.accountState == .signedOut)
+        #expect(await phone.engine.session == nil)
+        #expect(!FileManager.default.fileExists(atPath: sessionFile.path))
+        #expect(!FileManager.default.fileExists(atPath: storeFile.path))
+        #expect(try secrets.read(.signOutToken(id)) != nil)
+        #expect(await server.exact("POST /v1/auth/sign-out") == 0)
+
+        // Restore storage: `signouts.json` is absent while `.signOutToken(id)` stays as an orphan.
+        try FileManager.default.removeItem(at: signOutsURL)
+        #expect(await phone.engine.pendingSignOutIDs().isEmpty)
+        #expect(try secrets.read(.signOutToken(id)) != nil)
+
+        // `backgroundRefresh()` alone reconciles the orphan and tells the server once.
+        await phone.engine.backgroundRefresh()
+        #expect(await server.exact("DELETE /v1/devices/me/push") == 1)
+        #expect(await server.exact("POST /v1/auth/sign-out") == 1)
+        #expect(try secrets.read(.signOutToken(id)) == nil)
+        #expect(await phone.engine.pendingSignOutIDs().isEmpty)
+        let vault = ResetProofVault(secrets)
+        #expect(try vault.holds(raw))
+
+        // Foreground activation runs `.start` and sends no duplicate sign-out.
+        let server = self.server
+        await phone.engine.setActive(true)
+        try await eventually("foreground activation finished status check") {
+            let asked = await server.count("/v1/account/status") >= 1
+            let cleared = (try? vault.holds(raw)) == false
+            return asked && cleared
+        }
+        #expect(await server.exact("DELETE /v1/devices/me/push") == 1)
+        #expect(await server.exact("POST /v1/auth/sign-out") == 1)
+        #expect(try secrets.read(.signOutToken(id)) == nil)
+        #expect(await phone.engine.pendingSignOutIDs().isEmpty)
+        await phone.engine.setActive(false)
+        try await phone.engine.closeForTest()
+        await phone.probe.stop()
+    }
+
     /// A reinstall: the deleted install's session signs out before the new enrollment, which
     /// then removes the old entry instead of leaving a ghost device for 35 days.
     @Test func aReinstallSignsOutTheOldEntry() async throws {

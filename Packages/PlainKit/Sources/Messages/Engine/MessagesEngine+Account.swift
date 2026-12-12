@@ -353,15 +353,17 @@ extension MessagesEngine {
         // while the person was deciding): a ready device never enrolls again, and never replaces.
         if session?.enrolled == true, store != nil { return }
         guard sessionEpoch == epoch, token == asking else { throw MessagesError.notSignedIn }
-        let task = Task {
-            do {
-                // Checked again where the work starts: nothing came between.
-                guard self.sessionEpoch == epoch, self.token == asking else { throw MessagesError.notSignedIn }
-                try await self.enroll(replaceKey: replaceKey)
-            } catch {
-                // Before the next enrollment in line starts: the ask is on screen again.
-                self.restoreAsk(epoch: epoch)
-                throw error
+        let task = MessagesEngine.$batchEpoch.withValue(nil) {
+            Task {
+                do {
+                    // Checked again where the work starts: nothing came between.
+                    guard self.sessionEpoch == epoch, self.token == asking else { throw MessagesError.notSignedIn }
+                    try await self.enroll(replaceKey: replaceKey)
+                } catch {
+                    // Before the next enrollment in line starts: the ask is on screen again.
+                    self.restoreAsk(epoch: epoch)
+                    throw error
+                }
             }
         }
         enrollTask = task
@@ -888,10 +890,12 @@ extension MessagesEngine {
     func watchForAccountKey() {
         guard keyWatch == nil, let wanted = keyWanted else { return }
         let epoch = sessionEpoch, poll = config.accountKeyPoll, sleep = config.sleep
-        keyWatch = Task { [weak self] in
-            while true {
-                await sleep(poll)
-                guard !Task.isCancelled, let self, await self.accountKeyWatchGoesOn(account: wanted.account, key: wanted.key, epoch: epoch) else { return }
+        keyWatch = MessagesEngine.$batchEpoch.withValue(nil) {
+            Task { [weak self] in
+                while true {
+                    await sleep(poll)
+                    guard !Task.isCancelled, let self, await self.accountKeyWatchGoesOn(account: wanted.account, key: wanted.key, epoch: epoch) else { return }
+                }
             }
         }
     }
@@ -979,7 +983,7 @@ extension MessagesEngine {
             await running.value
             return
         }
-        let sync = Task { await self.runBlocksSyncs(token: token) }
+        let sync = Task { await MessagesEngine.$batchEpoch.withValue(nil) { await self.runBlocksSyncs(token: token) } }
         blocksSync = sync
         await sync.value
     }
@@ -1014,9 +1018,11 @@ extension MessagesEngine {
     func scheduleBlocksRetry() {
         guard blocksRetry == nil else { return }
         let epoch = sessionEpoch, sleep = config.sleep
-        blocksRetry = Task { [weak self] in
-            await sleep(FixedChoices.messagesWriteRetryDelay)
-            await self?.retryBlocksSync(epoch: epoch)
+        blocksRetry = MessagesEngine.$batchEpoch.withValue(nil) {
+            Task { [weak self] in
+                await sleep(FixedChoices.messagesWriteRetryDelay)
+                await self?.retryBlocksSync(epoch: epoch)
+            }
         }
     }
 
@@ -1388,7 +1394,9 @@ extension MessagesEngine {
         let unkept = kept ? nil : held
         var joined: JoinedLeftovers?
         if let joinedKey, let unsaved, let held { joined = JoinedLeftovers(left: unsaved, token: held, key: joinedKey) }
-        leavingTask = Task { await self.retryPendingSignOut(removing: removal, sending: joined, alsoSigningOut: unkept) }
+        leavingTask = MessagesEngine.$batchEpoch.withValue(nil) {
+            Task { await self.retryPendingSignOut(removing: removal, sending: joined, alsoSigningOut: unkept) }
+        }
     }
 
     /// A joined key's settings left over, sent once by the Sign Out that made them with the copy of
@@ -1710,14 +1718,16 @@ extension MessagesEngine {
             await running.value
             if signOutTask == running { signOutTask = nil }
         }
-        let task = Task {
-            if let removal { await self.removeOwnDevice(removal) }
-            if let joined {
-                var left = joined.left
-                _ = await self.flushLeftovers(&left, token: joined.token, key: joined.key)
+        let task = MessagesEngine.$batchEpoch.withValue(nil) {
+            Task {
+                if let removal { await self.removeOwnDevice(removal) }
+                if let joined {
+                    var left = joined.left
+                    _ = await self.flushLeftovers(&left, token: joined.token, key: joined.key)
+                }
+                if let unkept { _ = await self.finishSignOut(token: unkept) }
+                await self.signOutPendingTokens()
             }
-            if let unkept { _ = await self.finishSignOut(token: unkept) }
-            await self.signOutPendingTokens()
         }
         signOutTask = task
         await task.value
@@ -1915,8 +1925,7 @@ extension MessagesEngine {
         groupChangesWaiting = []
         groupPhotoUploads = [:]
         let account = session.flatMap { ID16(uuidString: $0.accountID) }
-        store?.close()
-        store = nil
+        closeStore()
         removeStoreFiles()
         if deleteAccountKey, let account {
             try? config.secrets.deleteEverything(account: account)
@@ -1964,6 +1973,11 @@ extension MessagesEngine {
         own = nil
         trust = [:]
         resetTyping()
+        // Per-account batch state never outlives a session: another account must never send or
+        // apply receipts or typing ends gathered for this one.
+        pendingDelivered = [:]
+        pendingRead = [:]
+        typingEndedInBatch = []
         chains = [:]
         offered = [:]
         dataKeys = nil

@@ -217,7 +217,7 @@ jobs:
           cores=$(sysctl -n hw.ncpu)
           export TEST_RUNNER_SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH=$(( cores < 8 ? cores : 8 ))
           source scripts/lib/sim.zsh
-          udid=$(PLAIN_SIM_TEMPLATES=0 sim_new plain-ci-pkg com.apple.CoreSimulator.SimDeviceType.iPhone-17 com.apple.CoreSimulator.SimRuntime.iOS-27-2)
+          udid=$(xcrun simctl create plain-ci-pkg com.apple.CoreSimulator.SimDeviceType.iPhone-17 com.apple.CoreSimulator.SimRuntime.iOS-27-2)
           mkdir -p build/test
           rc=0
           (cd Packages/PlainKit && xcodebuild test -scheme PlainKit-Package -destination "id=$udid" \
@@ -289,7 +289,7 @@ jobs:
             type=com.apple.CoreSimulator.SimDeviceType.iPhone-17 runtime=com.apple.CoreSimulator.SimRuntime.iOS-27-2
           fi
           # A throwaway runner: no template to keep.
-          udid=$(PLAIN_SIM_TEMPLATES=0 sim_new plain-ci-$DEVICE $type $runtime)
+          udid=$(xcrun simctl create plain-ci-$DEVICE $type $runtime)
           # What Xcode runs for the plan: the shards (and the rerun list) come from it.
           xcodebuild -project Plain.xcodeproj -scheme Plain -testPlan $PLAN -destination "id=$udid" \
             -derivedDataPath build/sim test-without-building -enumerate-tests -test-enumeration-style flat \
@@ -385,7 +385,7 @@ jobs:
         # No Device Hub on a hosted runner: the Duo's inner rows use the resizable window, and
         # summary.txt says so. The sheets are made where the rows are brought together (scripts/ci.sh).
         run: |
-          PLAIN_SIM_TEMPLATES=0 PLAIN_MATRIX_ON_HOST=1 scripts/matrix.sh --$MATRIX_MODE --rows $ROW --resizable ${=MATRIX_TESTS} --out build/matrix-out
+          PLAIN_SIM_RESET=erase PLAIN_MATRIX_ON_HOST=1 scripts/matrix.sh --$MATRIX_MODE --rows $ROW --resizable ${=MATRIX_TESTS} --out build/matrix-out
       - uses: actions/upload-artifact@v7
         if: always()
         with:

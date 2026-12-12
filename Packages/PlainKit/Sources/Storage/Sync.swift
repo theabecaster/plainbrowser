@@ -137,13 +137,32 @@ public struct OtherDevice: Hashable, Sendable, Identifiable {
     public var updatedAt: Date
     /// Most recently active first.
     public var tabs: [DeviceTab]
+    /// Sent by a build from before each install kept its record across reinstalls: nothing
+    /// refreshes it, and it may be a deleted install's (`FixedChoices.legacyOtherDeviceLifetime`).
+    public var isLegacy: Bool
 
-    public init(id: String, name: String, kind: Kind, updatedAt: Date, tabs: [DeviceTab]) {
+    public init(id: String, name: String, kind: Kind, updatedAt: Date, tabs: [DeviceTab], isLegacy: Bool = false) {
         self.id = id
         self.name = name
         self.kind = kind
         self.updatedAt = updatedAt
         self.tabs = tabs
+        self.isLegacy = isLegacy
+    }
+
+    /// Whether a Device record name came from a build before each install kept its record across
+    /// reinstalls. Shipped builds made device ids with `UUID().uuidString` (uppercase); new
+    /// installs make lowercase UUIDs. The case of the record name is the marker because adding a
+    /// field would need a CloudKit Production schema deployment, and a TestFlight build must never
+    /// depend on a console step.
+    public static func isPreFixDeviceRecordName(_ name: String) -> Bool {
+        !(UUID(uuidString: name) != nil && name == name.lowercased())
+    }
+
+    /// How long after its last send the device still counts: never past this, it is a device
+    /// no longer used or an install deleted from its phone.
+    public var lifetime: TimeInterval {
+        isLegacy ? FixedChoices.legacyOtherDeviceLifetime : FixedChoices.otherDeviceLifetime
     }
 }
 
@@ -161,6 +180,19 @@ public struct SyncSnapshot: Sendable {
     public var pending: SyncChange?
     public var systemFields: Data?
     public var lastHash: String?
+    /// Whether this device record is held back after a purge until a tab change queues a new send.
+    public let devicePurgeHeld: Bool
+
+    public init(
+        value: Value, pending: SyncChange?, systemFields: Data?, lastHash: String?,
+        devicePurgeHeld: Bool = false
+    ) {
+        self.value = value
+        self.pending = pending
+        self.systemFields = systemFields
+        self.lastHash = lastHash
+        self.devicePurgeHeld = devicePurgeHeld
+    }
 }
 
 /// What a synced thing holds now, read when its record is sent. Nil from `syncPayload` means it
@@ -198,6 +230,9 @@ extension AppDatabase {
     public static let syncAccountKey = SyncSchema.accountKey
     /// The `syncState` key of every account this device synced with (main database, JSON list).
     public static let syncAccountsSeenKey = SyncSchema.accountsSeenKey
+    /// The `syncState` key set when the user deleted Plain's iCloud data; the daily refresh sends
+    /// nothing until a tab change sends this device's record again.
+    public static let syncDevicePurgedKey = SyncSchema.devicePurgedKey
 
     /// History from before the switch to the current account (another account's): kept here, and
     /// never sent to or cleared by this one. Nil when there was no switch.
@@ -313,9 +348,42 @@ extension AppDatabase {
     public func stopSyncTracking() async throws {
         let flags = syncFlags
         try await writer.write { db in
-            flags.setTracking(false)
-            try Self.forgetAccountState(in: db)
+            try Self.stopTracking(flags: flags, markDevicePurged: false, in: db)
         }
+    }
+
+    /// Stops tracking and forgets everything sync kept after the user deleted Plain's iCloud data,
+    /// recording the purge marker in the same transaction so the daily refresh sends nothing until
+    /// a tab change saves this device's record again.
+    public func stopSyncTrackingAfterPurge() async throws {
+        let flags = syncFlags
+        try await writer.write { db in
+            try Self.stopTracking(flags: flags, markDevicePurged: true, in: db)
+        }
+    }
+
+    /// Records the purge marker and deletes any pending device outbox entry in one write, so
+    /// neither a pre-purge outbox entry nor the daily refresh sends it until a later tab change.
+    public func recordDevicePurge() async throws {
+        let device = SyncEntity(.device, "")
+        try await writer.write { db in
+            try db.execute(
+                sql: "INSERT OR REPLACE INTO \(Schema.syncState) (key, value) VALUES (?, ?)",
+                arguments: [SyncSchema.devicePurgedKey, Data([1])])
+            try db.execute(
+                sql: "DELETE FROM \(Schema.syncOutbox) WHERE kind = ? AND key = ?",
+                arguments: [device.kind.rawValue, device.key])
+        }
+    }
+
+    private static func stopTracking(flags: SyncFlags, markDevicePurged: Bool, in db: Database) throws {
+        try Self.forgetAccountState(in: db)
+        if markDevicePurged {
+            try db.execute(
+                sql: "INSERT OR REPLACE INTO \(Schema.syncState) (key, value) VALUES (?, ?)",
+                arguments: [SyncSchema.devicePurgedKey, Data([1])])
+        }
+        flags.setTracking(false)
     }
 
     /// What sync kept for one account: the outbox, record names, merges, history deletes, other
@@ -353,16 +421,175 @@ extension AppDatabase {
 
     /// This install's device id, made once and kept across sign-outs.
     public func syncDeviceID() async throws -> String {
+        try await syncDeviceID(kept: nil).id
+    }
+
+    /// This install's device id. `kept`: the id this phone keeps outside the app (the Keychain,
+    /// which outlives a deletion of Plain), so a reinstall takes over its earlier record instead
+    /// of adding a device. Only lowercase UUIDs (`!OtherDevice.isPreFixDeviceRecordName`) are
+    /// kept; an uppercase id from a pre-fix build is replaced once with a lowercase one, and its
+    /// old record (`replaced`) is forgotten here and deleted from iCloud.
+    ///
+    /// When `keychainAvailable` is true and a lowercase stored id carries the bound marker
+    /// (`SyncSchema.deviceIDBoundKey`), a database whose Keychain is empty (`kept == nil`) or holds
+    /// a different lowercase id was restored onto another phone (or its Keychain was wiped): the
+    /// phone uses its own kept id or makes a new lowercase one, and forgets the local device record
+    /// row without returning the old name as `replaced`, because the original phone still owns that
+    /// record in iCloud. Neither branch queues a device outbox entry while the purge marker
+    /// (`SyncSchema.devicePurgedKey`) is set.
+    public func syncDeviceID(kept: String?, keychainAvailable: Bool = false) async throws -> (id: String, replaced: String?) {
         try await writer.write { db in
-            if let data = try Data.fetchOne(
-                db, sql: "SELECT value FROM \(Schema.syncState) WHERE key = ?", arguments: [SyncSchema.deviceIDKey]),
-                let id = String(data: data, encoding: .utf8) {
-                return id
+            let stored = try Data.fetchOne(
+                db, sql: "SELECT value FROM \(Schema.syncState) WHERE key = ?", arguments: [SyncSchema.deviceIDKey]
+            ).flatMap { String(data: $0, encoding: .utf8) }
+            let isBound = try Data.fetchOne(
+                db, sql: "SELECT value FROM \(Schema.syncState) WHERE key = ?", arguments: [SyncSchema.deviceIDBoundKey]
+            ) != nil
+            let validKept = kept.flatMap { OtherDevice.isPreFixDeviceRecordName($0) ? nil : $0 }
+            let validStored = stored.flatMap { OtherDevice.isPreFixDeviceRecordName($0) ? nil : $0 }
+            let restored = keychainAvailable && isBound && validStored != nil
+                && (kept == nil || (validKept != nil && validStored != validKept))
+            let id: String
+            if let validKept {
+                id = validKept
+            } else if let validStored, !restored {
+                id = validStored
+            } else {
+                id = UUID().uuidString.lowercased()
             }
-            let id = UUID().uuidString
+            if id != stored {
+                try db.execute(
+                    sql: "INSERT OR REPLACE INTO \(Schema.syncState) (key, value) VALUES (?, ?)",
+                    arguments: [SyncSchema.deviceIDKey, Data(id.utf8)])
+            }
+            if validKept != nil {
+                try db.execute(
+                    sql: "INSERT OR REPLACE INTO \(Schema.syncState) (key, value) VALUES (?, ?)",
+                    arguments: [SyncSchema.deviceIDBoundKey, Data([1])])
+            } else if restored || validStored == nil {
+                // This id is not confirmed in the Keychain yet: `markSyncDeviceIDBound` sets the
+                // marker once the Keychain write lands.
+                try db.execute(
+                    sql: "DELETE FROM \(Schema.syncState) WHERE key = ?", arguments: [SyncSchema.deviceIDBoundKey])
+            }
+            let isPurged = try Data.fetchOne(
+                db, sql: "SELECT value FROM \(Schema.syncState) WHERE key = ?", arguments: [SyncSchema.devicePurgedKey]
+            ) != nil
+            let device = SyncEntity(.device, "")
+            let replaced: String?
+            if restored {
+                // Another phone still owns the restored database's device record: forget it here
+                // and send a fresh record under `id`, never deleting the old one from iCloud.
+                try db.execute(
+                    sql: "DELETE FROM \(Schema.syncRecord) WHERE kind = ? AND key = ?",
+                    arguments: [device.kind.rawValue, device.key])
+                if !isPurged {
+                    try db.execute(
+                        sql: "INSERT OR IGNORE INTO \(Schema.syncOutbox) (kind, key, changedAt) VALUES (?, ?, ?)",
+                        arguments: [device.kind.rawValue, device.key, Date()])
+                }
+                replaced = nil
+            } else {
+                replaced = try String.fetchOne(
+                    db, sql: "SELECT recordName FROM \(Schema.syncRecord) WHERE kind = ? AND key = ? AND recordName != ?",
+                    arguments: [device.kind.rawValue, device.key, id])
+                if let replaced {
+                    try db.execute(sql: "DELETE FROM \(Schema.syncRecord) WHERE recordName = ?", arguments: [replaced])
+                    if !isPurged {
+                        try db.execute(
+                            sql: "INSERT OR IGNORE INTO \(Schema.syncOutbox) (kind, key, changedAt) VALUES (?, ?, ?)",
+                            arguments: [device.kind.rawValue, device.key, Date()])
+                    }
+                    try Self.addSyncStateNames([replaced], to: SyncSchema.retiredDeviceIDsKey, in: db)
+                }
+            }
+            // Its own record is never another device here, nor pending deletion.
+            try db.execute(sql: "DELETE FROM \(Schema.syncDevice) WHERE id = ?", arguments: [id])
+            try Self.removeSyncStateName(id, from: SyncSchema.retiredDeviceIDsKey, in: db)
+            return (id, replaced)
+        }
+    }
+
+    /// Marks the stored device id as written to this phone's Keychain, so a later launch with an
+    /// empty Keychain knows this database was restored onto another phone.
+    public func markSyncDeviceIDBound() async throws {
+        try await setSyncState(SyncSchema.deviceIDBoundKey, Data([1]))
+    }
+
+    /// The server time of this device's last saved Device record, kept across launches so a fast
+    /// local clock never hides or prunes other devices early; nil when none has been recorded.
+    public func syncServerTime() async throws -> Date? {
+        try await syncState(SyncSchema.serverTimeKey)
+            .flatMap { String(data: $0, encoding: .utf8) }
+            .flatMap(Double.init)
+            .map(Date.init(timeIntervalSince1970:))
+    }
+
+    /// Records the server time of this device's last saved Device record, keeping the newest time
+    /// observed.
+    public func recordSyncServerTime(_ date: Date) async throws {
+        try await writer.write { db in
+            let stored = try Data.fetchOne(
+                db, sql: "SELECT value FROM \(Schema.syncState) WHERE key = ?", arguments: [SyncSchema.serverTimeKey]
+            ).flatMap { String(data: $0, encoding: .utf8) }.flatMap(Double.init).map(Date.init(timeIntervalSince1970:))
+            if let stored, stored >= date { return }
             try db.execute(
-                sql: "INSERT INTO \(Schema.syncState) (key, value) VALUES (?, ?)", arguments: [SyncSchema.deviceIDKey, Data(id.utf8)])
-            return id
+                sql: "INSERT OR REPLACE INTO \(Schema.syncState) (key, value) VALUES (?, ?)",
+                arguments: [SyncSchema.serverTimeKey, Data(String(date.timeIntervalSince1970).utf8)])
+        }
+    }
+
+    /// When this device's tabs last reached iCloud (its record's last save); nil: never.
+    public func syncDeviceSentAt() async throws -> Date? {
+        try await writer.read { db in
+            try Date.fetchOne(
+                db, sql: "SELECT modifiedAt FROM \(Schema.syncRecord) WHERE kind = ? AND key = '' AND systemFields IS NOT NULL",
+                arguments: [SyncKind.device.rawValue])
+        }
+    }
+
+    /// This phone's own earlier Device record names whose delete in iCloud has not been
+    /// acknowledged yet.
+    public func retiredDeviceIDs() async throws -> [String] {
+        try await writer.read { db in
+            try Self.syncStateNames(SyncSchema.retiredDeviceIDsKey, in: db)
+        }
+    }
+
+    /// Records that a retired own Device record delete was acknowledged by iCloud, clearing `name`
+    /// from the pending delete set.
+    public func deviceDeleteDone(_ name: String) async throws {
+        try await writer.write { db in
+            try Self.removeSyncStateName(name, from: SyncSchema.retiredDeviceIDsKey, in: db)
+        }
+    }
+
+    private static func syncStateNames(_ key: String, in db: Database) throws -> [String] {
+        guard let data = try Data.fetchOne(
+            db, sql: "SELECT value FROM \(Schema.syncState) WHERE key = ?", arguments: [key])
+        else { return [] }
+        return (try? JSONDecoder().decode([String].self, from: data)) ?? []
+    }
+
+    private static func addSyncStateNames(_ names: [String], to key: String, in db: Database) throws {
+        guard !names.isEmpty else { return }
+        let updated = Set(try syncStateNames(key, in: db)).union(names).sorted()
+        try db.execute(
+            sql: "INSERT OR REPLACE INTO \(Schema.syncState) (key, value) VALUES (?, ?)",
+            arguments: [key, try JSONEncoder().encode(updated)])
+    }
+
+    private static func removeSyncStateName(_ name: String, from key: String, in db: Database) throws {
+        var names = try syncStateNames(key, in: db)
+        let before = names.count
+        names.removeAll { $0 == name }
+        guard names.count != before else { return }
+        if names.isEmpty {
+            try db.execute(sql: "DELETE FROM \(Schema.syncState) WHERE key = ?", arguments: [key])
+        } else {
+            try db.execute(
+                sql: "INSERT OR REPLACE INTO \(Schema.syncState) (key, value) VALUES (?, ?)",
+                arguments: [key, try JSONEncoder().encode(names)])
         }
     }
 
@@ -538,6 +765,27 @@ extension AppDatabase {
         }
     }
 
+    /// Forgets this device's deleted record and queues a resend in one transaction unless the purge marker is set, returning whether a resend was queued.
+    @discardableResult
+    public func resendOwnDevice(recordName: String, at date: Date = Date()) async throws -> Bool {
+        try await writer.write { db in
+            try Self.resendOwnDevice(recordName: recordName, at: date, in: db)
+        }
+    }
+
+    private static func resendOwnDevice(recordName: String, at date: Date, in db: Database) throws -> Bool {
+        try db.execute(sql: "DELETE FROM \(Schema.syncRecord) WHERE recordName = ?", arguments: [recordName])
+        let isPurged = try Data.fetchOne(
+            db, sql: "SELECT value FROM \(Schema.syncState) WHERE key = ?", arguments: [SyncSchema.devicePurgedKey]
+        ) != nil
+        guard !isPurged else { return false }
+        try db.execute(
+            sql: "INSERT OR IGNORE INTO \(Schema.syncOutbox) (kind, key, changedAt) VALUES (?, ?, ?)",
+            arguments: [SyncKind.device.rawValue, "", date]
+        )
+        return true
+    }
+
     /// Record names of history deletes older than `FixedChoices.historyMaxAge`: no visit they
     /// cover is still kept on any device, so they go here and in iCloud. Pages whose record outlived
     /// the sync window are marked, so their record is deleted in iCloud (never on another device).
@@ -596,7 +844,15 @@ extension AppDatabase {
             }
             let value: SyncSnapshot.Value = excluded
                 ? .excluded : try Self.payload(for: entity, now: now, in: db).map { .value($0) } ?? .gone
-            return SyncSnapshot(value: value, pending: pending, systemFields: row?["systemFields"], lastHash: row?["lastHash"])
+            var devicePurgeHeld = false
+            if entity.kind == .device, pending == nil {
+                devicePurgeHeld = try Data.fetchOne(
+                    db, sql: "SELECT value FROM \(Schema.syncState) WHERE key = ?", arguments: [SyncSchema.devicePurgedKey]
+                ) != nil
+            }
+            return SyncSnapshot(
+                value: value, pending: pending, systemFields: row?["systemFields"], lastHash: row?["lastHash"],
+                devicePurgeHeld: devicePurgeHeld)
         }
     }
 
@@ -1004,10 +1260,40 @@ extension AppDatabase {
 
     // MARK: Other devices
 
+    /// Hides cached `otherDevices` rows until sync confirms the signed-in iCloud account, so
+    /// another account's devices never show before sync starts or after sign-out.
+    public func holdOtherDevices() {
+        syncFlags.setOtherDevicesHeld(true)
+    }
+
+    /// Allows `otherDevices` to read cached rows once sync has confirmed the signed-in account.
+    public func releaseOtherDevices() {
+        syncFlags.setOtherDevicesHeld(false)
+    }
+
+    /// Supplies this phone's kept install id off the main thread so `otherDevices` skips this
+    /// phone's own entry even before sync starts.
+    public func setInstallIDProvider(_ provider: @escaping @Sendable () -> String?) {
+        syncFlags.setInstallIDProvider(provider)
+    }
+
+    private static func storedDeviceID(in db: Database) throws -> String? {
+        try Data.fetchOne(
+            db, sql: "SELECT value FROM \(Schema.syncState) WHERE key = ?", arguments: [SyncSchema.deviceIDKey]
+        ).flatMap { String(data: $0, encoding: .utf8) }
+    }
+
+    private static func isOwnDeviceName(_ id: String, in db: Database) throws -> Bool {
+        if try storedDeviceID(in: db) == id { return true }
+        return try syncStateNames(SyncSchema.retiredDeviceIDsKey, in: db).contains(id)
+    }
+
     /// Stores another device's tabs as it sent them.
     public func saveOtherDevice(_ device: OtherDevice) async throws {
         let tabs = try JSONEncoder().encode(device.tabs)
         try await writer.write { db in
+            // A fetch retried after this phone learned its own id must never list it.
+            if try Self.isOwnDeviceName(device.id, in: db) { return }
             try db.execute(
                 sql: "INSERT OR REPLACE INTO \(Schema.syncDevice) (id, name, kind, updatedAt, tabs) VALUES (?, ?, ?, ?, ?)",
                 arguments: [device.id, device.name, device.kind.rawValue, device.updatedAt, tabs]
@@ -1021,23 +1307,102 @@ extension AppDatabase {
         }
     }
 
-    /// Other devices that sent their tabs in `FixedChoices.otherDeviceLifetime`, most recently
-    /// updated first, each with its tabs of `profile` (all profiles when nil) that has any.
+    /// Removes every cached `syncDevice` row in one write (an iCloud account change).
+    public func forgetOtherDevices() async throws {
+        try await writer.write { db in
+            try db.execute(sql: "DELETE FROM \(Schema.syncDevice)")
+        }
+    }
+
+    /// Applies a fetched Device record deletion, queuing an own-device resend unless the purge marker is set and returning whether one was queued.
+    public func removeFetchedDevice(id: String, at date: Date = Date()) async throws -> Bool {
+        try await writer.write { db in
+            if try Self.storedDeviceID(in: db) == id {
+                return try Self.resendOwnDevice(recordName: id, at: date, in: db)
+            }
+            try db.execute(sql: "DELETE FROM \(Schema.syncDevice) WHERE id = ?", arguments: [id])
+            return false
+        }
+    }
+
+    private static func storedServerTime(in db: Database) throws -> Date? {
+        try Data.fetchOne(
+            db, sql: "SELECT value FROM \(Schema.syncState) WHERE key = ?", arguments: [SyncSchema.serverTimeKey]
+        ).flatMap { String(data: $0, encoding: .utf8) }.flatMap(Double.init).map(Date.init(timeIntervalSince1970:))
+    }
+
+    /// The reference time used to hide other devices: capped `FixedChoices.otherDeviceClockMargin`
+    /// past the stored server time (or, before one is recorded, past the newest cached `syncDevice`
+    /// row) so a phone whose local clock runs fast never hides what it cannot prove old. Returns
+    /// `.distantPast` when neither a server time nor a cached row exists.
+    private static func otherDevicesReference(now: Date, in db: Database) throws -> Date {
+        let margin = FixedChoices.otherDeviceClockMargin
+        if let serverTime = try storedServerTime(in: db) {
+            return min(now, serverTime.addingTimeInterval(margin))
+        }
+        if let newest = try Date.fetchOne(
+            db, sql: "SELECT updatedAt FROM \(Schema.syncDevice) ORDER BY updatedAt DESC LIMIT 1") {
+            return min(now, newest.addingTimeInterval(margin))
+        }
+        return .distantPast
+    }
+
+    /// Deletes local `syncDevice` rows older than `FixedChoices.otherDeviceLifetime` before the
+    /// last confirmed server time, or dated more than `FixedChoices.otherDeviceClockMargin` past
+    /// the later of that server time and this phone's clock, so dead or misdated entries stop
+    /// taking space locally. Cached rows from shipped builds carry the sender's own clock, so a
+    /// row dated past the later of the confirmed server time and this phone's clock, plus the
+    /// margin, cannot be a server time; a live device re-sends within a day
+    /// (`FixedChoices.otherDeviceRefreshInterval`) and returns with a server date. Local only:
+    /// never touches iCloud, and prunes nothing before a server time is recorded.
+    @discardableResult
+    public func pruneOtherDevices(now: Date = Date()) async throws -> Int {
+        try await writer.write { db in
+            guard let serverTime = try Self.storedServerTime(in: db) else { return 0 }
+            let oldest = serverTime.addingTimeInterval(-FixedChoices.otherDeviceLifetime)
+            let newest = max(serverTime, now).addingTimeInterval(FixedChoices.otherDeviceClockMargin)
+            try db.execute(
+                sql: "DELETE FROM \(Schema.syncDevice) WHERE updatedAt < ? OR updatedAt > ?",
+                arguments: [oldest, newest]
+            )
+            return db.changesCount
+        }
+    }
+
+    /// Other devices within their lifetime (`OtherDevice.lifetime`), most recently updated
+    /// first, each with its tabs of `profile` (all profiles when nil) that has any. Returns an
+    /// empty list while held pending account confirmation, and drops this phone's own id (from
+    /// the install-id provider or stored `syncState`) and its retired ids.
     public func otherDevices(profile: ProfileID? = nil, now: Date = Date()) async throws -> [OtherDevice] {
-        try await writer.read { db in
+        let flags = syncFlags
+        guard !flags.isOtherDevicesHeld else { return [] }
+        return try await writer.read { db in
+            guard !flags.isOtherDevicesHeld else { return [] }
+            let reference = try Self.otherDevicesReference(now: now, in: db)
+            let cutoff = reference == .distantPast ? Date.distantPast : reference.addingTimeInterval(-FixedChoices.otherDeviceLifetime)
             let rows = try Row.fetchAll(
                 db, sql: "SELECT * FROM \(Schema.syncDevice) WHERE updatedAt >= ? ORDER BY updatedAt DESC",
-                arguments: [now.addingTimeInterval(-FixedChoices.otherDeviceLifetime)]
+                arguments: [cutoff]
             )
+            guard !rows.isEmpty else { return [] }
+            let keptID = flags.currentInstallID()
             let decoder = JSONDecoder()
-            return rows.compactMap { row in
+            let devices = try rows.compactMap { row -> OtherDevice? in
+                let id: String = row["id"]
+                if id == keptID { return nil }
+                if try Self.isOwnDeviceName(id, in: db) { return nil }
                 var tabs = (try? decoder.decode([DeviceTab].self, from: row["tabs"] as Data)) ?? []
                 if let profile { tabs.removeAll { $0.profileID != profile } }
                 guard !tabs.isEmpty else { return nil }
-                return OtherDevice(
-                    id: row["id"], name: row["name"], kind: OtherDevice.Kind(rawValue: row["kind"]) ?? .phone,
-                    updatedAt: row["updatedAt"], tabs: tabs.sorted { $0.lastActiveAt > $1.lastActiveAt })
+                let device = OtherDevice(
+                    id: id, name: row["name"], kind: OtherDevice.Kind(rawValue: row["kind"]) ?? .phone,
+                    updatedAt: row["updatedAt"], tabs: tabs.sorted { $0.lastActiveAt > $1.lastActiveAt },
+                    isLegacy: OtherDevice.isPreFixDeviceRecordName(id))
+                let deviceCutoff = reference == .distantPast ? Date.distantPast : reference.addingTimeInterval(-device.lifetime)
+                return device.updatedAt >= deviceCutoff ? device : nil
             }
+            guard !flags.isOtherDevicesHeld else { return [] }
+            return devices
         }
     }
 

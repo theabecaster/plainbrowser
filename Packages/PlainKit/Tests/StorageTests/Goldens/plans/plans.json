@@ -113,6 +113,13 @@
   },
   {
     "plan" : [
+      "SCAN syncDevice",
+      "USE TEMP B-TREE FOR ORDER BY"
+    ],
+    "sql" : "SELECT updatedAt FROM syncDevice ORDER BY updatedAt DESC LIMIT 1"
+  },
+  {
+    "plan" : [
       "SEARCH historyVisit USING INDEX historyVisit_on_url (url=?)"
     ],
     "sql" : "SELECT 1 FROM historyVisit WHERE url = ? AND visitedAt BETWEEN ? AND ? LIMIT 1"
@@ -410,6 +417,12 @@
       "SEARCH syncRecord USING INDEX sqlite_autoindex_syncRecord_2 (kind=? AND key=?)"
     ],
     "sql" : "SELECT recordName FROM syncRecord WHERE kind = ? AND key = ?"
+  },
+  {
+    "plan" : [
+      "SEARCH syncRecord USING INDEX sqlite_autoindex_syncRecord_2 (kind=? AND key=?)"
+    ],
+    "sql" : "SELECT recordName FROM syncRecord WHERE kind = ? AND key = ? AND recordName != ?"
   },
   {
     "plan" : [

@@ -368,7 +368,9 @@ import Testing
         await a.start(account: "first")
         await a.coordinator.stop()
         await a.start(account: "second")
-        #expect(try await a.database.syncOutbox().isEmpty)
+        // Nothing of the first account's data; only this device's own entry, which a start sends
+        // to an account it never reached (`refreshDeviceIfDue`).
+        #expect(try await a.database.syncOutbox().map(\.entity) == [SyncEntity(.device, "")])
         try await a.database.addFavorite(url: url("new"), title: "New")
         #expect(try await a.database.syncOutbox().map(\.entity.key).contains(url("new").absoluteString))
         // Signing out keeps the data.

@@ -32,11 +32,10 @@
 # side), <out>/<row>/xcodebuild.log (and result.xcresult, on the Mac that ran it),
 # <out>/summary.txt.
 #
-# Simulators: <prefix>-<row>, prefix PLAIN_SIM_PREFIX (default plain-matrix-<lane>, the lane being
-# PLAIN_LANE or this checkout's folder name, so two lanes' matrices on one Mac never share a
-# simulator; must start with plain-matrix). Each is cloned from the Mac's template (scripts/lib/sim.zsh) for its row,
-# booted alone, shut down after it and deleted; the exit trap deletes any this run made. No other
-# simulator is touched (the templates stay; nothing boots them).
+# Simulators come from this Mac's simulator set (scripts/lib/sim.zsh): the run claims one set,
+# resets the set's device before every row to its saved clean copy, boots it alone, and shuts it
+# down after the row; the exit trap shuts down any device this run used. Nothing is deleted and
+# no other simulator is touched.
 # The Duo's fold comes from scripts/duo-fold.sh (Device Hub). When Device Hub can't be driven
 # (Mac locked, no Accessibility access), an inner row is NOT captured: the summary says so, with
 # the reason, and the run exits 1. Only --resizable uses the resizable window
@@ -46,8 +45,6 @@ setopt extended_glob
 source "${0:A:h}/lib/common.zsh"
 source "${0:A:h}/lib/sim.zsh"
 
-PREFIX=${PLAIN_SIM_PREFIX:-plain-matrix-${${PLAIN_LANE:-${ROOT:t}}//[^A-Za-z0-9._-]/-}}
-[[ $PREFIX == plain-matrix* ]] || { print -u2 "PLAIN_SIM_PREFIX must start with plain-matrix"; exit 1; }
 RUNTIME=com.apple.CoreSimulator.SimRuntime.iOS-27-2
 DUO_RUNTIME=com.apple.CoreSimulator.SimRuntime.iOS-27-2-iPhone19-4
 
@@ -117,7 +114,7 @@ while (( $# )); do
       [[ -n ${2:-} && $2 != *[[:space:]]* ]] || { print -u2 -r -- "--app-arg takes one word: '${2:-}'"; exit 1; }
       app_args+=$2; forward+=($1 $2); shift ;;
     -only-testing:*) tests+=$1; forward+=$1 ;;
-    -h|--help) sed -n '2,43p' $0; exit 0 ;;
+    -h|--help) sed -n '2,42p' $0; exit 0 ;;
     *) print -u2 "unknown argument: $1 (see --help)"; exit 1 ;;
   esac
   shift
@@ -225,6 +222,23 @@ if (( sheets_only )); then
   exit ${failed:-0}
 fi
 
+sim_reset_env=""
+if [[ -n ${PLAIN_SIM_RESET:-} ]]; then
+  [[ $PLAIN_SIM_RESET == (restore|erase) ]] || {
+    print -u2 "matrix.sh: PLAIN_SIM_RESET must be restore or erase (got $PLAIN_SIM_RESET)"
+    exit 1
+  }
+  sim_reset_env="PLAIN_SIM_RESET=$PLAIN_SIM_RESET "
+fi
+# Idle guard for xcodebuild: must stay above the 600 s maximum test allowance.
+xcb_idle=${PLAIN_XCODEBUILD_IDLE:-900}
+if [[ ! $xcb_idle =~ '^[1-9][0-9]*$' ]] || (( xcb_idle <= 600 )); then
+  print -u2 "matrix.sh: PLAIN_XCODEBUILD_IDLE must be an integer greater than 600 (got $xcb_idle)"
+  exit 2
+fi
+xcb_idle_env=""
+[[ -n ${PLAIN_XCODEBUILD_IDLE:-} ]] && xcb_idle_env="PLAIN_XCODEBUILD_IDLE=$PLAIN_XCODEBUILD_IDLE "
+
 # --host local, or auto:<name> while one of this Mac's shared slots is free: the same matrix here,
 # nice'd, in that slot (scripts/lib/remote.zsh), then the build output removed. Otherwise, on a
 # test Mac: sync this checkout there, run the same matrix in one of its job slots, bring the
@@ -234,7 +248,7 @@ if [[ ${PLAIN_MATRIX_ON_HOST:-0} != 1 ]] && (( ! local_run )); then
   source scripts/lib/remote.zsh
   [[ -n $host ]] || host=$(remote_default_host)
   if [[ $host == local || $host == auto:* ]]; then
-    here="PLAIN_MATRIX_ON_HOST=1 ${PLAIN_SIM_PREFIX:+PLAIN_SIM_PREFIX=${(q)PLAIN_SIM_PREFIX}} scripts/matrix.sh ${(j: :)${(@q)forward}} --out ${(q)out}; r=\$?; rm -rf build/sim build/build.log; exit \$r"
+    here="${sim_reset_env}${xcb_idle_env}PLAIN_MATRIX_ON_HOST=1 scripts/matrix.sh ${(j: :)${(@q)forward}} --out ${(q)out}; r=\$?; rm -rf build/sim build/build.log; exit \$r"
     rc=0
     if [[ $host == local ]]; then
       print "== matrix on this Mac (local slot)"
@@ -255,7 +269,7 @@ if [[ ${PLAIN_MATRIX_ON_HOST:-0} != 1 ]] && (( ! local_run )); then
     print "== matrix on $host (lane $lane)"
     rc=0
     remote_run $host $lane \
-      "rm -rf $remote_out; PLAIN_MATRIX_ON_HOST=1 ${PLAIN_SIM_PREFIX:+PLAIN_SIM_PREFIX=${(q)PLAIN_SIM_PREFIX}} scripts/matrix.sh ${(j: :)${(@q)forward}} --out $remote_out" \
+      "rm -rf $remote_out; ${sim_reset_env}${xcb_idle_env}PLAIN_MATRIX_ON_HOST=1 scripts/matrix.sh ${(j: :)${(@q)forward}} --out $remote_out" \
       || rc=$?
     rm -rf $out
     mkdir -p $out
@@ -289,29 +303,81 @@ mkdir -p $out
 summary=$out/summary.txt
 note() { print -r -- "$*" | tee -a $summary; }
 
-created=() background=()
+background=()
+duo_open=""
+duo_open_udid=""
 cleanup() {
+  local pid u state=""
   for pid in $background; do kill $pid 2>/dev/null || true; done
-  for udid in $created; do
-    pkill -f "appResize start --device $udid" 2>/dev/null || true
-    xcrun simctl shutdown $udid 2>/dev/null || true
-    xcrun simctl delete $udid 2>/dev/null || true
+  for u in $SIM_SET_USED; do
+    pkill -f "appResize start --device $u" 2>/dev/null || true
   done
+  if [[ -n $duo_open ]]; then
+    if [[ -n $duo_open_udid ]]; then
+      state=$(_sim_device_state "$duo_open_udid") || state=""
+    fi
+    if [[ -z $duo_open_udid || $state == Booted ]]; then
+      if scripts/duo-fold.sh "$duo_open" Closed >/dev/null 2>&1 \
+         || scripts/duo-fold.sh "$duo_open" Closed >/dev/null 2>&1; then
+        duo_open=""
+        duo_open_udid=""
+      else
+        print -u2 "matrix: could not fold $duo_open back Closed on exit"
+      fi
+    fi
+  fi
+  sim_set_release_devices
 }
 trap cleanup EXIT
-trap 'exit 130' INT TERM
+trap 'exit 130' INT; trap 'exit 143' TERM; trap 'exit 129' HUP
+sim_set_claim
+
+close_duo() {
+  local row_id=$1 sim_name=$2 log=$3 was_opened=${4:-1}
+  local rc1=0 rc2=0
+  scripts/duo-fold.sh "$sim_name" Closed >>"$log" 2>&1 || rc1=$?
+  if (( rc1 == 0 )); then
+    duo_open=""
+    duo_open_udid=""
+    return 0
+  fi
+  scripts/duo-fold.sh "$sim_name" Closed >>"$log" 2>&1 || rc2=$?
+  if (( rc2 == 0 )); then
+    duo_open=""
+    duo_open_udid=""
+    return 0
+  fi
+  if (( ! was_opened && rc1 == 3 && rc2 == 3 )); then
+    duo_open=""
+    duo_open_udid=""
+    return 0
+  fi
+  note "$row_id: could not fold Duo back Closed after retry (see $row_id/duo-fold.log)"
+  print -u2 "matrix: $row_id: could not fold $sim_name back Closed after retry (see $row_id/duo-fold.log)"
+  failed=1
+  return 1
+}
 
 # Keeps the app in the simulator's resizable window at the given size while the tests run,
 # starting a new appResize session each time the tests relaunch the app.
 keep_resized() {
-  local udid=$1 size=$2 last="" pid session=""
+  local udid=$1 size=$2 owner=$3 last="" pid session="" state=""
   while true; do
+    if ! kill -0 "$owner" 2>/dev/null; then
+      [[ -n $session ]] && kill "$session" 2>/dev/null || true
+      return 0
+    fi
+    state=$(_sim_device_state "$udid") || state=""
+    if [[ $state != Booted ]]; then
+      [[ -n $session ]] && kill "$session" 2>/dev/null || true
+      return 0
+    fi
     # awk reads to the end: an early exit can SIGPIPE simctl, and pipefail with set -e ends the loop.
-    pid=$(xcrun simctl spawn $udid launchctl list 2>/dev/null | awk '/UIKitApplication:dev\.abrahamgonzalez\.plainbrowser\[/ && !found {print $1; found = 1}')
+    pid=$(with_timeout 60 xcrun simctl spawn $udid launchctl list 2>/dev/null | awk '/UIKitApplication:dev\.abrahamgonzalez\.plainbrowser\[/ && !found {print $1; found = 1}') || pid=""
     # A new app (the tests relaunched it), or a session that ended without taking the app.
     [[ -n $session ]] && ! kill -0 $session 2>/dev/null && last=""
     if [[ -n $pid && $pid != - && $pid != $last ]]; then
-      [[ -n $session ]] && kill $session 2>/dev/null
+      [[ -n $session ]] && kill "$session" 2>/dev/null || true
       sleep 1
       xcrun devicectl device appResize start --device $udid --preferred-size $size >/dev/null 2>&1 &
       session=$!
@@ -326,40 +392,35 @@ note "started $(date '+%Y-%m-%d %H:%M'), $(git rev-parse --short HEAD 2>/dev/nul
 failed=0
 for row in $rows; do
   IFS='|' read -r id type screen size appearance motion _ <<<"$row"
-  name=$PREFIX-$id
   dir=$out/$id
   mkdir -p $dir
   print "== $id ($type, $screen, text $size, $appearance, motion $motion)"
 
-  # A simulator left by an earlier, killed run of this script has the same name: replace it.
-  while udid=$(sim_udid $name) && [[ -n $udid ]]; do
-    xcrun simctl shutdown $udid 2>/dev/null || true
-    xcrun simctl delete $udid
-  done
   runtime=$RUNTIME
   [[ $type == iPhone-Duo ]] && runtime=$DUO_RUNTIME
-  # A clone of the Mac's template for this device (scripts/lib/sim.zsh): its first-boot setup is
-  # already done.
-  udid=$(sim_new $name com.apple.CoreSimulator.SimDeviceType.$type $runtime)
-  created+=$udid
-  sim_boot $udid
-  xcrun simctl ui $udid appearance $appearance
-  xcrun simctl ui $udid content_size $size
+  devtype=com.apple.CoreSimulator.SimDeviceType.$type
+  udid=$(sim_set_device $devtype $runtime) || exit 1
+  name=$(sim_set_name $SIM_SET $devtype) || exit 1
+  # Every row resets the device, even when two rows share a device type, so settings never leak.
+  sim_set_reset $udid $runtime || exit 1
+  sim_boot $udid || exit 1
+  with_timeout 60 xcrun simctl ui $udid appearance $appearance
+  with_timeout 60 xcrun simctl ui $udid content_size $size
   # A new simulator's keyboard first shows its slide-to-type introduction over the keys.
-  xcrun simctl spawn $udid defaults write com.apple.Preferences DidShowContinuousPathIntroduction -bool true
+  with_timeout 60 xcrun simctl spawn $udid defaults write com.apple.Preferences DidShowContinuousPathIntroduction -bool true
   # iOS 27 still showed it with that key alone (keyboard pass, 2026-12-05): the keyboard's own
   # domain and the gesture keyboard's key too.
-  xcrun simctl spawn $udid defaults write com.apple.keyboard.preferences DidShowContinuousPathIntroduction -bool true
-  xcrun simctl spawn $udid defaults write com.apple.Preferences DidShowGestureKeyboardIntroduction -bool true
+  with_timeout 60 xcrun simctl spawn $udid defaults write com.apple.keyboard.preferences DidShowContinuousPathIntroduction -bool true
+  with_timeout 60 xcrun simctl spawn $udid defaults write com.apple.Preferences DidShowGestureKeyboardIntroduction -bool true
   if [[ $motion == reduce ]]; then
-    xcrun simctl spawn $udid defaults write com.apple.Accessibility ReduceMotionEnabled -bool true
+    with_timeout 60 xcrun simctl spawn $udid defaults write com.apple.Accessibility ReduceMotionEnabled -bool true
   elif [[ $motion == contrast ]]; then
-    xcrun simctl ui $udid increase_contrast enabled
+    with_timeout 60 xcrun simctl ui $udid increase_contrast enabled
   elif [[ $motion == transparency ]]; then
-    xcrun simctl spawn $udid defaults write com.apple.Accessibility EnhancedBackgroundContrastEnabled -bool true
+    with_timeout 60 xcrun simctl spawn $udid defaults write com.apple.Accessibility EnhancedBackgroundContrastEnabled -bool true
   fi
 
-  orientation=portrait extra="" how="" held=""
+  orientation=portrait extra="" how="" held="" duo_opened=0 resize_pid=""
   case $screen in
     landscape) orientation=landscape ;;
     portrait) ;;
@@ -370,9 +431,32 @@ for row in $rows; do
     *)  # The Duo: a fold state, then a rotation for the inner portrait rows.
       how="Device Hub"
       for step in ${(s:+:)screen}; do
-        if (( resizable )) || ! scripts/duo-fold.sh $name $step >>$dir/duo-fold.log 2>&1; then
+        if (( resizable )); then
           how=""
           break
+        fi
+        if [[ $step != Closed ]]; then
+          duo_open=$name
+          duo_open_udid=$udid
+        fi
+        fold_rc=0
+        scripts/duo-fold.sh "$name" "$step" >>$dir/duo-fold.log 2>&1 || fold_rc=$?
+        if (( fold_rc != 0 )); then
+          if (( fold_rc == 3 )) && [[ $step == Open ]] && (( ! duo_opened )); then
+            # Open failed before pressing any button: nothing changed.
+            duo_open=""
+            duo_open_udid=""
+          elif [[ $step != Closed ]]; then
+            duo_opened=1
+          fi
+          how=""
+          break
+        fi
+        if [[ $step != Closed ]]; then
+          duo_opened=1
+        elif [[ $duo_open == "$name" ]]; then
+          duo_open=""
+          duo_open_udid=""
         fi
         sleep 2
       done
@@ -384,17 +468,23 @@ for row in $rows; do
         note "$id: NOT captured: $why"
         print -r -- "matrix: $id NOT captured: $why" >&2
         failed=1
-        xcrun simctl shutdown $udid 2>/dev/null || true
-        xcrun simctl delete $udid
-        created=(${created:#$udid})
+        if (( duo_opened )); then
+          close_duo "$id" "$name" "$dir/duo-fold.log" || exit 1
+        fi
+        _sim_set_shutdown "$udid" || {
+          note "$id: failed to shut down $name ($udid)"
+          print -u2 "matrix: failed to shut down $name ($udid)"
+          exit 1
+        }
         continue
       elif [[ -z $how && $screen == Open* ]]; then
         how="the resizable window (--resizable), not the Duo's inner screen"
         extra="-PlainIgnoreOcclusions"
         window=951x669
         [[ $screen == *Rotate* ]] && window=669x951
-        keep_resized $udid $window &
-        background+=$!
+        keep_resized $udid $window $$ &
+        resize_pid=$!
+        background+=($resize_pid)
       elif [[ -z $how ]]; then
         how="the simulator's default (closed); Device Hub not driven"
       fi
@@ -405,30 +495,44 @@ for row in $rows; do
   [[ $how == "Device Hub" && $screen == Open ]] && touch $dir/.upright
 
   result=$dir/result.xcresult
+  warmup_rc=0
   if [[ -n $held ]]; then
     # A new install's first scene comes up full screen whatever its size restrictions say: one
     # run of the warm-up test first saves the window's scene, which the row's own run restores.
-    env TEST_RUNNER_PLAIN_MATRIX_ARGS="-PlainWindowSize $held${app_args:+ ${app_args[*]}}" TEST_RUNNER_PLAIN_MATRIX_WINDOW=$held \
-      TEST_RUNNER_PLAIN_MATRIX_ORIENTATION=$orientation \
+    xcb_idle_guard "$xcb_idle" "$dir/warmup.log" \
+      env TEST_RUNNER_PLAIN_MATRIX_ARGS="-PlainWindowSize $held${app_args:+ ${app_args[*]}}" TEST_RUNNER_PLAIN_MATRIX_WINDOW="$held" \
+      TEST_RUNNER_PLAIN_MATRIX_ORIENTATION="$orientation" \
       xcodebuild -project Plain.xcodeproj -scheme Plain -destination "id=$udid" -derivedDataPath build/sim \
-      -only-testing:PlainUITests/IPadCaptureTests/testCapture0WindowWarmUp test-without-building \
-      > $dir/warmup.log 2>&1 || true
+      -only-testing:PlainUITests/IPadCaptureTests/testCapture0WindowWarmUp test-without-building || warmup_rc=$?
   fi
-  if env TEST_RUNNER_PLAIN_CAPTURE=1 TEST_RUNNER_PLAIN_CAPTURE_FAVORITES=1 TEST_RUNNER_PLAIN_CAPTURE_HISTORY=1 \
-      TEST_RUNNER_PLAIN_CAPTURE_TAG=focus TEST_RUNNER_PLAIN_MATRIX_ARGS="$extra${held:+ -PlainWindowSize $held}${app_args:+ ${app_args[*]}}" TEST_RUNNER_PLAIN_MATRIX_WINDOW=$held \
-      TEST_RUNNER_PLAIN_MATRIX_ORIENTATION=$orientation TEST_RUNNER_PLAIN_MATRIX_TEXT_SIZE=$size \
-      xcodebuild -project Plain.xcodeproj -scheme Plain -destination "id=$udid" \
-      -derivedDataPath build/sim -resultBundlePath $result \
-      -test-timeouts-enabled YES -default-test-execution-time-allowance 300 \
-      -maximum-test-execution-time-allowance 600 $tests \
-      test-without-building > $dir/xcodebuild.log 2>&1; then
-    verdict=passed
-  else
+  xcb_rc=0
+  if (( warmup_rc == 124 )); then
     verdict=failed
     failed=1
+  else
+    xcb_idle_guard "$xcb_idle" "$dir/xcodebuild.log" \
+      env TEST_RUNNER_PLAIN_CAPTURE=1 TEST_RUNNER_PLAIN_CAPTURE_FAVORITES=1 TEST_RUNNER_PLAIN_CAPTURE_HISTORY=1 \
+      TEST_RUNNER_PLAIN_CAPTURE_TAG=focus TEST_RUNNER_PLAIN_MATRIX_ARGS="$extra${held:+ -PlainWindowSize $held}${app_args:+ ${app_args[*]}}" TEST_RUNNER_PLAIN_MATRIX_WINDOW="$held" \
+      TEST_RUNNER_PLAIN_MATRIX_ORIENTATION="$orientation" TEST_RUNNER_PLAIN_MATRIX_TEXT_SIZE="$size" \
+      xcodebuild -project Plain.xcodeproj -scheme Plain -destination "id=$udid" \
+      -derivedDataPath build/sim -resultBundlePath "$result" \
+      -test-timeouts-enabled YES -default-test-execution-time-allowance 300 \
+      -maximum-test-execution-time-allowance 600 $tests \
+      test-without-building || xcb_rc=$?
+    if (( xcb_rc == 0 )); then
+      verdict=passed
+    else
+      verdict=failed
+      failed=1
+    fi
   fi
   if [[ -n $extra ]]; then
-    kill ${background[-1]} 2>/dev/null || true
+    if [[ -n $resize_pid ]]; then
+      kill $resize_pid 2>/dev/null || true
+      wait $resize_pid 2>/dev/null || true
+      background=(${background:#$resize_pid})
+      resize_pid=""
+    fi
     pkill -f "appResize start --device $udid" 2>/dev/null || true
   fi
   counts=""
@@ -457,17 +561,28 @@ for row in $rows; do
     # top left corner.
     [[ -n $extra ]] && print -r -- "$(( ${window%x*} * 3 ))x$(( ${window#*x} * 3 ))+0+0" > $dir/.crop
   fi
-  note "$id: $verdict${counts:+ ($counts)}$([[ -f $result/Info.plist ]] || print ' (no complete result bundle)'); log: $id/xcodebuild.log"
+  if (( warmup_rc == 124 )); then
+    note "$id: $verdict; warm-up xcodebuild stopped after $xcb_idle s without output; log: $id/warmup.log"
+  else
+    idle_note=""
+    (( xcb_rc == 124 )) && idle_note="; xcodebuild stopped after $xcb_idle s without output"
+    note "$id: $verdict${counts:+ ($counts)}$([[ -f $result/Info.plist ]] || print ' (no complete result bundle)')${idle_note}; log: $id/xcodebuild.log"
+  fi
   # The idle probe's log is in the app's container, which goes with the simulator: keep it first.
   if (( ${app_args[(I)-PlainIdleProbe]} )); then
-    container=$(xcrun simctl get_app_container $udid dev.abrahamgonzalez.plainbrowser data 2>/dev/null) \
+    container=$(with_timeout 60 xcrun simctl get_app_container $udid dev.abrahamgonzalez.plainbrowser data 2>/dev/null) \
       && cp $container/tmp/plain-idle-probe.log $dir/ 2>/dev/null \
       || note "$id: no idle probe log"
   fi
+  if (( duo_opened )); then
+    close_duo "$id" "$name" "$dir/duo-fold.log" || exit 1
+  fi
   # One booted simulator at a time: the machine is shared and often loaded.
-  xcrun simctl shutdown $udid 2>/dev/null || true
-  xcrun simctl delete $udid
-  created=(${created:#$udid})
+  _sim_set_shutdown "$udid" || {
+    note "$id: failed to shut down $name ($udid)"
+    print -u2 "matrix: failed to shut down $name ($udid)"
+    exit 1
+  }
 done
 
 make_sheets

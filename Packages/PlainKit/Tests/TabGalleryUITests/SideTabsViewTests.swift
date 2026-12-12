@@ -532,11 +532,14 @@ extension SideTabsViewTests {
         let items = titles.map { TabGalleryItem(id: UUID(), title: $0.0, url: URL(string: $0.1)) }
         let shortTitles = ShortTitles(writer: nil, conditions: { false })
         let keys = items.map { ShortTitleKey(url: $0.url, title: $0.title) }
-        for item in items { shortTitles.prepare(title: item.title, url: item.url, isPrivate: false) }
-        let deadline = ContinuousClock.now + .seconds(5)
-        while keys.contains(where: { shortTitles.cached($0) == nil }), ContinuousClock.now < deadline {
-            try await Task.sleep(for: .milliseconds(20))
+        // The rules run at utility priority: on a loaded Mac they take seconds, not milliseconds.
+        // Each result posts didChange; wait for the one that leaves every key ready, not for a
+        // guessed time (a 5 s poll failed under load, 2026-12-11).
+        let ready = expectation(forNotification: ShortTitles.didChange, object: shortTitles) { _ in
+            !keys.contains { shortTitles.cached($0) == nil }
         }
+        for item in items { shortTitles.prepare(title: item.title, url: item.url, isPrivate: false) }
+        await fulfillment(of: [ready], timeout: 30)
         XCTAssertFalse(keys.contains { shortTitles.cached($0) == nil }, "the rules' short titles are ready")
 
         func label(in view: UIView) -> UILabel? {

@@ -33,6 +33,22 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   state per window; the button, the pane and the full-screen surface are drawn from it, and the
   surface turns around mid-way, so the last tap wins (docs/decisions.md, "A control never stores
   the state it shows"). Not run: a fold in the middle of the motion (needs the device's hinge).
+- **Other devices: slow clock future-date pruning (lead, fix-reinstall-devices review, 2026-12-12):**
+  a slow local clock plus an old own save can prune a live entry locally until that phone sends
+  again (at most a day). Bound future-date pruning by confirmed server-dated rows. (Codex MINOR,
+  145e22161.)
+
+- **Other devices: upgrade test restart before retired delete acknowledgment (lead,
+  fix-reinstall-devices review, 2026-12-12):** the upgrade test should restart between queueing a
+  retired own id's delete and its acknowledgment, to prove the re-queue at start. (Codex NOTE,
+  145e22161.)
+
+- **Other devices: a purge whose marker cannot be stored (lead, fix-reinstall-devices review,
+  2026-12-12):** When the user deletes Plain's iCloud data and the database write that records the
+  purge fails, a later relaunch can send this phone's device record again without a tab change.
+  Cost: one re-upload of this phone's own tab list after the user deleted Plain's iCloud data.
+  Proposed fix: when the marker write fails, the purge reports the failure to the user instead of
+  claiming success. (Codex BLOCKING on 9de32d446, accepted by the lead as a follow-up.)
 
 - **Use Another Device and Start Fresh: privacy policy, email and reset limit (owner, 2026-12-10):**
   both sentences the lane adds to the privacy policy (docs/privacy.md and

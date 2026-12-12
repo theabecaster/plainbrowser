@@ -402,6 +402,10 @@ public struct SiteCommentPerson: Identifiable {
     /// The first wait before a failed window re-read retries (`FixedChoices.commentRestoreRetryFirst`;
     /// shorter in tests).
     @ObservationIgnored var restoreRetry = FixedChoices.commentRestoreRetryFirst
+    /// Waits for a retry backoff step; tests inject a gate to observe backoff without fixed sleeps.
+    @ObservationIgnored var sleepForRetry: @Sendable (Duration) async -> Void = { duration in
+        _ = try? await Task.sleep(for: duration)
+    }
     /// Bumped when a window re-read replaces the sheet's rows so the view anchors its scroll
     /// position on the first visible row (window re-read, lead decision).
     public private(set) var windowVersion = 0
@@ -640,8 +644,12 @@ public struct SiteCommentPerson: Identifiable {
     public func accountChanged(_ account: SiteCommentsAccount) {
         guard account != self.account else { return }
         let identityChanged = !SiteCommentsWindow.sameAccountIdentity(self.account, account)
+        var droppedOwnIDs: Set<UUID> = []
+        var droppedSnapshotIDs: Set<UUID> = []
         // Clear in-flight like state only on an identity change, not for `hasConversations` (Codex round 54, item 2).
         if identityChanged {
+            droppedOwnIDs = Set(ownPosts.keys)
+            droppedSnapshotIDs = snapshotParentIDs
             (likesInFlight, confirmedLikes, snapshotParentIDs) = ([:], [:], [])
             // Drop the previous account's kept posts and parent snapshots so the new account's
             // window read is the truth (Codex round 56, item 2).
@@ -651,11 +659,47 @@ public struct SiteCommentPerson: Identifiable {
         withAnimation(SiteCommentsMotion.quick) {
             self.account = account
             if !isSignedIn { replyTarget = nil }
-            if identityChanged { (postFailure, limitEnds) = (nil, nil) }
+            if identityChanged {
+                (postFailure, limitEnds) = (nil, nil)
+                // Remove account-local rows synchronously so the next account never sees the
+                // previous account's unconfirmed text or parent snapshots while the read is held
+                // or failing (Codex round 57, item 1).
+                removeLocalAccountRows(ownIDs: droppedOwnIDs, snapshotParentIDs: droppedSnapshotIDs)
+            }
             markOwn(clearLikes: identityChanged)
         }
         friendsChanged()
         if identityChanged { windowGeneration += 1; refreshWindow() }
+    }
+
+    /// Removes rows that belong only to the previous account's local state (its pending or kept
+    /// own posts and parent snapshots not supplied by the window read) before the replacement read
+    /// answers (Codex round 57, item 1).
+    private func removeLocalAccountRows(ownIDs: Set<UUID>, snapshotParentIDs: Set<UUID>) {
+        threads.removeAll { thread in
+            snapshotParentIDs.contains(thread.id) || ownIDs.contains(thread.id) || thread.root.isPending
+        }
+        for index in threads.indices {
+            let posted = threads[index].posted
+            let removedPending = threads[index].replies.filter(\.isPending).count
+            threads[index].replies.removeAll { reply in
+                ownIDs.contains(reply.id) || reply.isPending || posted.contains(reply.id)
+            }
+            threads[index].posted = []
+            if removedPending > 0 {
+                threads[index].root.replyCount = max(threads[index].replies.count, threads[index].root.replyCount - removedPending)
+            }
+            if threads[index].earlierReplies > 0 {
+                threads[index].earlierReplies = threads[index].replies.isEmpty
+                    ? 0
+                    : max(0, threads[index].root.replyCount - threads[index].replies.count)
+            }
+            if threads[index].root.replyCount == 0 || (!threads[index].didLoadReplies && threads[index].replies.isEmpty) {
+                threads[index].isExpanded = false
+            }
+        }
+        loadedReplyPages = loadedReplyPages.filter { id, _ in threads.contains { $0.id == id } }
+        if let target = replyTarget, !threads.contains(where: { $0.id == target.thread }) { replyTarget = nil }
     }
 
     /// Whose comments are one's own follows the account: after a sign-in in the open sheet, the
@@ -681,8 +725,10 @@ public struct SiteCommentPerson: Identifiable {
             }
             friendsChanged()
         case .off:
-            // The thread's own state wins over everything else in the sheet.
-            run { [weak self] in await self?.readOffState() }
+            // The thread's own state wins over everything else in the sheet; re-read through the
+            // window loop so a definitive top-level off answer settles and transient or
+            // contradictory answers follow retry backoff (Codex round 56, item 1; Codex round 57, item 3).
+            refreshWindow()
         case .signedOut: accountChanged(.signedOut)
         case .banned:
             if case .banned = account { return }
@@ -1870,34 +1916,23 @@ public struct SiteCommentPerson: Identifiable {
 
     /// Bumps the generation counter and coalesces a window re-read so a burst of events causes one
     /// read; failed reads retry with backoff until answered (window re-read, lead decision).
-    private func refreshWindow(delayFirst: Bool = false) {
+    private func refreshWindow() {
         guard !isClosed, didStartLoad, phase == .thread || phase == .loading else { return }
         windowGeneration += 1
         windowDirty = true
         windowSleep?.cancel()
         guard windowTask == nil else { return }
         windowTask = Task { [weak self] in
-            await self?.runWindowLoop(delayFirst: delayFirst)
+            await self?.runWindowLoop()
             self?.windowTask = nil
         }
     }
 
-    private func runWindowLoop(delayFirst: Bool = false) async {
+    private func runWindowLoop() async {
         var wait = restoreRetry
-        var sleepBeforeRead = delayFirst
         while !isClosed, windowDirty {
             guard phase == .thread || phase == .loading else { windowDirty = false; return }
             let gen = windowGeneration
-            if sleepBeforeRead {
-                sleepBeforeRead = false
-                let sleep = Task { _ = try? await Task.sleep(for: wait) }
-                windowSleep = sleep
-                await sleep.value
-                windowSleep = nil
-                guard !isClosed else { return }
-                wait = gen != windowGeneration ? restoreRetry : min(wait * 2, FixedChoices.commentRestoreRetryCap)
-                if gen != windowGeneration { continue }
-            }
             windowDirty = false
             let plan = makeWindowPlan()
             let fetched = await SiteCommentsWindow.fetch(plan, client: client)
@@ -1910,12 +1945,13 @@ public struct SiteCommentPerson: Identifiable {
                 onFirstShown?()
                 onFirstShown = nil
                 return
-            case .offReadNeeded:
-                run { [weak self] in await self?.readOffState() }
-                return
-            case .failed:
+            case .offReadNeeded, .failed:
+                // Route contradictory `.off` answers (e.g. replies answering off while the
+                // top-level read succeeds) through the backoff loop, keeping displayed rows until
+                // a definitive top-level answer arrives (Codex round 57, item 3).
                 windowDirty = true
-                let sleep = Task { _ = try? await Task.sleep(for: wait) }
+                let retrySleep = sleepForRetry
+                let sleep = Task { await retrySleep(wait) }
                 windowSleep = sleep
                 await sleep.value
                 windowSleep = nil
@@ -1931,31 +1967,6 @@ public struct SiteCommentPerson: Identifiable {
                 wait = restoreRetry
                 applyWindow(built)
             }
-        }
-    }
-
-    /// Checks whether the thread turned off without blanking the current rows while the read is out.
-    private func readOffState() async {
-        guard !isClosed else { return }
-        windowGeneration += 1
-        let gen = windowGeneration
-        windowDirty = false
-        windowSleep?.cancel()
-        let result: Result<SiteCommentsPage, SiteCommentsReadError>
-        do throws(SiteCommentsReadError) { result = .success(try await client.read(host: host, cursor: nil)) } catch { result = .failure(error) }
-        guard !isClosed, !Task.isCancelled, gen == windowGeneration else { return }
-        switch result {
-        case .failure(.off(let off)):
-            spinner?.cancel()
-            applyFirstPage(.failure(.off(off)))
-            onFirstShown?()
-            onFirstShown = nil
-        case .failure(.failed):
-            // Keep the displayed window, kept posts and card target on a transient read failure
-            // and retry through the window loop with backoff (Codex round 56, item 1).
-            refreshWindow(delayFirst: true)
-        case .success:
-            if didStartLoad, phase == .thread || phase == .loading { refreshWindow() } else { applyFirstPage(result) }
         }
     }
 

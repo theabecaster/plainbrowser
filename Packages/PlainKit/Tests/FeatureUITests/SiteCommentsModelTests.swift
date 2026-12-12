@@ -26,6 +26,69 @@ import Testing
         }
     }
 
+    /// Captures retry backoff sleeps one step at a time without fixed sleeps.
+    actor RetrySleeper {
+        private var recorded: [Duration] = []
+        private var active: (id: UUID, continuation: CheckedContinuation<Void, Never>)?
+        private var cancelledIDs: Set<UUID> = []
+        private var waiters: [(step: Int, continuation: CheckedContinuation<Void, Never>)] = []
+
+        var durations: [Duration] { recorded }
+
+        func park(_ duration: Duration) async {
+            let id = UUID()
+            await withTaskCancellationHandler {
+                await self.park(id: id, duration: duration)
+            } onCancel: {
+                Task { await self.cancel(id: id) }
+            }
+        }
+
+        private func park(id: UUID, duration: Duration) async {
+            recorded.append(duration)
+            let count = recorded.count
+            if cancelledIDs.remove(id) != nil || Task.isCancelled {
+                notifyWaiters(count: count)
+                return
+            }
+            await withCheckedContinuation { continuation in
+                active = (id, continuation)
+                notifyWaiters(count: count)
+            }
+        }
+
+        private func notifyWaiters(count: Int) {
+            let ready = waiters.filter { count >= $0.step }
+            waiters.removeAll { count >= $0.step }
+            for waiter in ready { waiter.continuation.resume() }
+        }
+
+        private func cancel(id: UUID) {
+            if active?.id == id {
+                active?.continuation.resume()
+                active = nil
+            } else {
+                cancelledIDs.insert(id)
+            }
+        }
+
+        func waitUntilSleeping(step: Int) async {
+            if recorded.count >= step { return }
+            await withCheckedContinuation { continuation in
+                if recorded.count >= step {
+                    continuation.resume()
+                } else {
+                    waiters.append((step, continuation))
+                }
+            }
+        }
+
+        func resumeOne() {
+            active?.continuation.resume()
+            active = nil
+        }
+    }
+
     /// Answers from closures, and keeps what it was asked.
     final class Client: SiteCommentsClient, @unchecked Sendable {
         struct Post: Equatable {
@@ -3001,13 +3064,22 @@ import Testing
         #expect(model.threads[1].replies.last?.id == pendingReplyID)
         #expect(model.threads[1].replies.last?.isPending == true)
 
-        // Switch to B while a newer top-level comment pushes `parent` onto page 2.
+        // Switch to B while a newer top-level comment pushes `parent` onto page 2, holding B's
+        // replacement read to inspect the intermediate state (Codex round 57, item 1).
         client.pages = [
             nil: SiteCommentsPage(comments: [newerRoot, other], next: "p2"),
             "p2": SiteCommentsPage(comments: [parentForB, sam], next: nil),
         ]
+        let bReadStarted = ReadGate(), bReadHold = ReadGate()
+        client.holdNextRead(cursor: nil, started: bReadStarted, hold: bReadHold, snapshotBeforeHold: false)
         currentID = "acct-b"
         model.accountChanged(.signedIn(handle: "bob", hasConversations: true))
+        #expect(model.threads[1].replies.map(\.id) == [leo.id], "A's pending reply is removed synchronously on switch")
+        #expect(model.threads[1].root.replyCount == 1)
+        #expect(model.threads.allSatisfy { !$0.root.isLiked && $0.replies.allSatisfy { !$0.isLiked } }, "no filled heart from A while B's read is held")
+        await bReadStarted.wait()
+        #expect(model.threads[1].replies.map(\.id) == [leo.id], "A's pending reply stays gone while B's read is held")
+        await bReadHold.open()
         await until { model.windowReadsForTesting >= 1 }
         #expect(model.threads.map(\.id) == [newerRoot.id, other.id], "A's parent snapshot and pending reply do not show for B")
         #expect(model.threads.allSatisfy { !$0.root.isLiked && $0.replies.allSatisfy { !$0.isLiked } }, "no filled heart from A")
@@ -3027,6 +3099,226 @@ import Testing
         #expect(model.threads.map(\.id) == [newerRoot.id, other.id, parentForB.id, sam.id])
         #expect(!model.threads[2].root.isLiked, "B sees the parent unliked")
         #expect(!model.threads[2].replies.contains { $0.id == pendingReplyID })
+    }
+
+    /// Codex round 57, item 1: switching accounts synchronously removes A's pending posts and
+    /// parent snapshot rows from `threads` before B's replacement read answers, so B never sees
+    /// A's unconfirmed text even while B's read is held or failing.
+    @Test func row_c57_1_accountSwitchSynchronouslyRemovesPendingPostsAndSnapshotParents() async {
+        // Variant 1: A's pending reply sits under a parent snapshot row not supplied by page 1.
+        do {
+            let client = Client()
+            let base = Date(timeIntervalSince1970: 1_700_000_000)
+            let other = SiteComment(authorID: "o", handle: "otto", body: "top", created: base)
+            let parentLikedByA = SiteComment(
+                authorID: "a", handle: "ana", body: "liked parent", created: base.addingTimeInterval(1),
+                likeCount: 1, isLiked: true, replyCount: 1
+            )
+            var parentForB = parentLikedByA
+            parentForB.isLiked = false
+            let newerRoot = SiteComment(authorID: "n", handle: "nora", body: "newer root", created: base.addingTimeInterval(2))
+
+            client.pages = [
+                nil: SiteCommentsPage(comments: [other, parentLikedByA], next: "p2"),
+                "p2": SiteCommentsPage(comments: [sam], next: nil),
+            ]
+            client.repliesByParent = [parentLikedByA.id: [nil: SiteCommentsPage(comments: [leo], next: nil)]]
+
+            var currentID: String? = "acct-a"
+            let model = model(client, account: .signedIn(handle: "alice", hasConversations: true))
+            model.ownAccountID = { currentID }
+            model.restoreRetry = .zero
+            defer { model.close() }
+            await model.load()
+            model.toggleReplies(of: parentLikedByA.id)
+            await until { model.threads[1].didLoadReplies && model.isIdleForTesting }
+
+            // Hold A's reply Post, then re-read after `parentLikedByA` moves to page 2 so `threads`
+            // holds both the parent snapshot row and A's pending reply.
+            let postStarted = ReadGate(), postHold = ReadGate()
+            client.postStarted = postStarted
+            client.postHold = postHold
+            let pendingReplyID = UUID()
+            client.enqueueID(pendingReplyID)
+            model.reply(to: model.threads[1].root)
+            model.draft = "A's unconfirmed reply"
+            model.post()
+            await postStarted.wait()
+
+            client.pages = [
+                nil: SiteCommentsPage(comments: [newerRoot, other], next: "p2"),
+                "p2": SiteCommentsPage(comments: [parentLikedByA, sam], next: nil),
+            ]
+            model.friendsChanged(blocksChanged: ["other"])
+            await until { model.windowReadsForTesting >= 1 }
+            #expect(model.threads.map(\.id) == [newerRoot.id, other.id, parentLikedByA.id], "A has parent snapshot row")
+            #expect(model.threads[2].replies.map(\.id) == [pendingReplyID], "A has pending reply under snapshot")
+            #expect(model.threads[2].replies[0].isPending)
+
+            // Switch to B with B's replacement read held: snapshot parent and pending reply leave synchronously.
+            client.pages = [
+                nil: SiteCommentsPage(comments: [newerRoot, other], next: "p2"),
+                "p2": SiteCommentsPage(comments: [parentForB, sam], next: nil),
+            ]
+            let bReadStarted = ReadGate(), bReadHold = ReadGate()
+            client.holdNextRead(cursor: nil, started: bReadStarted, hold: bReadHold, snapshotBeforeHold: false)
+            currentID = "acct-b"
+            model.accountChanged(.signedIn(handle: "bob", hasConversations: true))
+            #expect(model.threads.map(\.id) == [newerRoot.id, other.id], "snapshot parent leaves synchronously on switch")
+            #expect(!model.threads.flatMap { [$0.root] + $0.replies }.contains { $0.id == pendingReplyID || $0.body == "A's unconfirmed reply" })
+            #expect(model.threads.allSatisfy { !$0.root.isLiked && $0.replies.allSatisfy { !$0.isLiked } })
+
+            await bReadStarted.wait()
+            #expect(model.threads.map(\.id) == [newerRoot.id, other.id], "stays clean while B's read is held")
+
+            // Even if B's replacement read keeps failing, A's rows never reappear.
+            client.readError = .failed(.offline)
+            let bRetryStarted = ReadGate(), bRetryHold = ReadGate()
+            client.holdNextRead(cursor: nil, started: bRetryStarted, hold: bRetryHold, snapshotBeforeHold: false)
+            await bReadHold.open()
+            await bRetryStarted.wait()
+            #expect(model.threads.map(\.id) == [newerRoot.id, other.id], "stays clean while B's read fails")
+            #expect(!model.threads.flatMap { [$0.root] + $0.replies }.contains { $0.id == pendingReplyID })
+
+            client.readError = nil
+            await bRetryHold.open()
+            await until { model.windowReadsForTesting >= 2 }
+
+            client.postFailure = .changed(.signedOut)
+            client.postStarted = nil
+            client.postHold = nil
+            await postHold.open()
+            await until { !model.isPosting && model.windowReadsForTesting >= 3 && model.isIdleForTesting }
+            #expect(model.threads.map(\.id) == [newerRoot.id, other.id])
+        }
+
+        // Variant 2: A's pending top-level post leaves synchronously when switching to B with B's read held.
+        do {
+            let client = Client()
+            let likedByA = SiteComment(authorID: "a", handle: "ana", body: "liked", created: Date(), likeCount: 1, isLiked: true)
+            var unlikedForB = likedByA
+            unlikedForB.isLiked = false
+            client.pages = [nil: SiteCommentsPage(comments: [likedByA, sam])]
+
+            var currentID: String? = "acct-a"
+            let model = model(client, account: .signedIn(handle: "alice", hasConversations: true))
+            model.ownAccountID = { currentID }
+            defer { model.close() }
+            await model.load()
+
+            let postStarted = ReadGate(), postHold = ReadGate()
+            client.postStarted = postStarted
+            client.postHold = postHold
+            let pendingTopID = UUID()
+            client.enqueueID(pendingTopID)
+            model.draft = "A's unconfirmed top-level"
+            model.post()
+            await postStarted.wait()
+            #expect(model.threads.map(\.id) == [pendingTopID, likedByA.id, sam.id])
+
+            client.pages = [nil: SiteCommentsPage(comments: [unlikedForB, sam])]
+            let bReadStarted = ReadGate(), bReadHold = ReadGate()
+            client.holdNextRead(cursor: nil, started: bReadStarted, hold: bReadHold, snapshotBeforeHold: false)
+            currentID = "acct-b"
+            model.accountChanged(.signedIn(handle: "bob", hasConversations: true))
+            #expect(model.threads.map(\.id) == [likedByA.id, sam.id], "A's pending top-level post leaves synchronously")
+            #expect(!model.threads[0].root.isLiked, "A's heart clears synchronously")
+            await bReadStarted.wait()
+            #expect(model.threads.map(\.id) == [likedByA.id, sam.id])
+
+            await bReadHold.open()
+            client.postFailure = .changed(.signedOut)
+            client.postStarted = nil
+            client.postHold = nil
+            await postHold.open()
+            await until { !model.isPosting && model.isIdleForTesting }
+            #expect(model.threads.map(\.id) == [likedByA.id, sam.id])
+        }
+    }
+
+    /// Codex round 57, item 3: when replies repeatedly answer `.changed(.off)` while the top-level
+    /// read succeeds, the window loop routes the contradiction through exponential backoff instead
+    /// of spinning through `readOffState()`, and keeps the displayed rows until a definitive answer arrives.
+    @Test func row_c57_3_contradictoryReplyOffFollowsBackoffAndKeepsRows() async {
+        let client = Client()
+        let parent = SiteComment(authorID: "a", handle: "ana", body: "root", created: Date(), replyCount: 1)
+        client.pages = [nil: SiteCommentsPage(comments: [parent, sam])]
+        client.repliesByParent = [parent.id: [nil: SiteCommentsPage(comments: [leo])]]
+
+        let sleeper = RetrySleeper()
+        let model = model(client)
+        model.sleepForRetry = { duration in await sleeper.park(duration) }
+        defer { model.close() }
+        await model.load()
+        model.toggleReplies(of: parent.id)
+        await until { model.threads[0].didLoadReplies && model.isIdleForTesting }
+        #expect(model.threads.map(\.id) == [parent.id, sam.id])
+        #expect(model.threads[0].replies.map(\.id) == [leo.id])
+
+        let first = FixedChoices.commentRestoreRetryFirst
+        let second = min(first * 2, FixedChoices.commentRestoreRetryCap)
+        let third = min(second * 2, FixedChoices.commentRestoreRetryCap)
+
+        // Replies repeatedly answer `.changed(.off)` while top-level reads continue to succeed.
+        client.replyError = .changed(.off)
+        let topBefore = client.reads.count
+        let repliesBefore = client.replyReads.count
+        model.nameRemoved(from: sam.id, account: "me")
+
+        await sleeper.waitUntilSleeping(step: 1)
+        let waits1 = await sleeper.durations
+        #expect(waits1 == [first], "first contradictory .off waits initial backoff")
+        #expect(client.reads.count == topBefore + 1, "one top-level read per backoff attempt")
+        #expect(client.replyReads.count == repliesBefore + 1, "one reply read per backoff attempt")
+        #expect(model.phase == .thread)
+        #expect(model.threads.map(\.id) == [parent.id, sam.id], "displayed rows stay during backoff")
+        #expect(model.threads[0].replies.map(\.id) == [leo.id])
+        #expect(!model.isIdleForTesting)
+
+        await sleeper.resumeOne()
+        await sleeper.waitUntilSleeping(step: 2)
+        let waits2 = await sleeper.durations
+        #expect(waits2 == [first, second], "second contradictory .off doubles backoff")
+        #expect(client.reads.count == topBefore + 2)
+        #expect(client.replyReads.count == repliesBefore + 2)
+        #expect(model.phase == .thread)
+        #expect(model.threads.map(\.id) == [parent.id, sam.id])
+        #expect(model.threads[0].replies.map(\.id) == [leo.id])
+
+        await sleeper.resumeOne()
+        await sleeper.waitUntilSleeping(step: 3)
+        let waits3 = await sleeper.durations
+        #expect(waits3 == [first, second, third], "third contradictory .off continues exponential backoff")
+        #expect(client.reads.count == topBefore + 3)
+        #expect(client.replyReads.count == repliesBefore + 3)
+        #expect(model.phase == .thread)
+        #expect(model.threads.map(\.id) == [parent.id, sam.id])
+        #expect(model.threads[0].replies.map(\.id) == [leo.id])
+
+        // Once replies succeed again, the window read finishes cleanly and resets backoff.
+        client.replyError = nil
+        await sleeper.resumeOne()
+        await until { model.windowReadsForTesting >= 1 && model.isIdleForTesting }
+        #expect(model.phase == .thread)
+        #expect(model.threads.map(\.id) == [parent.id, sam.id])
+        #expect(model.threads[0].replies.map(\.id) == [leo.id])
+
+        // An `.off` action while replies still contradict top-level also backs off from `first`,
+        // then settles once a definitive top-level `.off` answer arrives.
+        client.likeFailure = .changed(.off)
+        client.replyError = .changed(.off)
+        model.toggleLike(sam)
+        await sleeper.waitUntilSleeping(step: 4)
+        let waits4 = await sleeper.durations
+        #expect(waits4 == [first, second, third, first], "backoff resets after success and covers .off actions")
+        #expect(model.phase == .thread)
+        #expect(model.threads.map(\.id) == [parent.id, sam.id])
+
+        client.readError = .off(.optedOut)
+        await sleeper.resumeOne()
+        await until { model.phase == .off(.optedOut) && model.isIdleForTesting }
+        #expect(model.phase == .off(.optedOut))
+        #expect(model.threads.isEmpty)
     }
 }
 #endif

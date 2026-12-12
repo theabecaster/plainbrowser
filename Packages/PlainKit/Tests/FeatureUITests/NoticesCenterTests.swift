@@ -3588,16 +3588,26 @@ private final class CountingDefaults: UserDefaults {
         let id = nextID
         nextID += 1
         let deadline = now + duration
-        try await withTaskCancellationHandler {
-            try await withCheckedThrowingContinuation { continuation in
-                if Task.isCancelled {
-                    continuation.resume(throwing: CancellationError())
-                    return
+        try await withTaskCancellationHandler(
+            operation: { () async throws -> Void in
+                try await self.enqueue(id, deadline)
+            },
+            onCancel: { @Sendable [weak self] () -> Void in
+                _ = Task { @MainActor in
+                    self?.cancel(id)
                 }
-                waiters.append(Waiter(id: id, deadline: deadline, continuation: continuation))
+            },
+            isolation: #isolation
+        )
+    }
+
+    private func enqueue(_ id: Int, _ deadline: Duration) async throws {
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
+            if Task.isCancelled {
+                continuation.resume(throwing: CancellationError())
+                return
             }
-        } onCancel: {
-            Task { @MainActor [weak self] in self?.cancel(id) }
+            waiters.append(Waiter(id: id, deadline: deadline, continuation: continuation))
         }
     }
 

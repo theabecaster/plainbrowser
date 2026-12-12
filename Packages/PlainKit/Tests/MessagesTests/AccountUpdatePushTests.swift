@@ -12,12 +12,14 @@ import UserNotifications
     /// What the server sends (server/internal/notices/outbox.go): the key, never a body.
     static let userInfo: [AnyHashable: Any] = ["aps": ["alert": ["loc-key": NotificationChoices.accountUpdateKey]]]
 
-    @Test func theExtensionShowsOnlyTheGenericWords() async {
+    /// Off the main actor, as the extension runs it: the content goes to `process` whole
+    /// (UNMutableNotificationContent is not Sendable).
+    @Test nonisolated func theExtensionShowsOnlyTheGenericWords() async {
         let content = UNMutableNotificationContent()
         content.title = "@ana"
         content.subtitle = "example.com"
         content.body = "anything the payload carried"
-        content.userInfo = Self.userInfo
+        content.userInfo = ["aps": ["alert": ["loc-key": NotificationChoices.accountUpdateKey]]]
         let shown = await NotificationPresenter.process(content)
         #expect(shown.body == NotificationChoices.accountUpdateKey)
         #expect(shown.title.isEmpty && shown.subtitle.isEmpty && shown.attachments.isEmpty)

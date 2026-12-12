@@ -241,6 +241,7 @@ final class Engine: CKSyncEngineDelegate, SyncTransport, Sendable {
                 deleted: sent.deletedRecordIDs,
                 failedDeletes: sent.failedRecordDeletes.map { ($0.key, $0.value) })
         case .willFetchChanges:
+            await coordinator.willFetch()
             fetchInterval.withLock { $0 = signposter.beginInterval(Signposts.syncFetch, id: signposter.makeSignpostID()) }
         case .didFetchChanges:
             await coordinator.didFetch()
@@ -253,7 +254,9 @@ final class Engine: CKSyncEngineDelegate, SyncTransport, Sendable {
             if let interval = sendInterval.withLock({ state -> OSSignpostIntervalState? in defer { state = nil }; return state }) {
                 signposter.endInterval(Signposts.syncSend, interval)
             }
-        case .sentDatabaseChanges, .willFetchRecordZoneChanges, .didFetchRecordZoneChanges:
+        case .didFetchRecordZoneChanges(let fetched):
+            await coordinator.fetchedZone(fetched.zoneID, failed: fetched.error != nil)
+        case .sentDatabaseChanges, .willFetchRecordZoneChanges:
             break
         @unknown default:
             break

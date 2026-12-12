@@ -1068,19 +1068,17 @@ extension AppDatabase {
         }
     }
 
-    /// Forgets the other devices past their lifetime (`OtherDevice.lifetime`) and returns their
-    /// ids, whose records then go from iCloud: an install deleted from its phone never sends
-    /// again, so without this its entry would stay for good.
+    /// Forgets the other devices that sent nothing in `FixedChoices.otherDeviceLifetime` and
+    /// returns their ids, whose records then go from iCloud: an install deleted from its phone
+    /// never sends again, so without this its entry would stay for good. Legacy entries too only
+    /// then: they are hidden sooner (`OtherDevice.lifetime`), but one may be a live device on an
+    /// old build, which sends only when a tab changes.
     public func expireOtherDevices(now: Date = Date()) async throws -> [String] {
         try await writer.write { db in
             var kept = try Self.keptDevices(in: db)
-            let rows = try Row.fetchAll(db, sql: "SELECT id, updatedAt FROM \(Schema.syncDevice)")
-            let expired: [String] = rows.compactMap { row in
-                let id: String = row["id"]
-                let updatedAt: Date = row["updatedAt"]
-                let lifetime = kept.contains(id) ? FixedChoices.otherDeviceLifetime : FixedChoices.legacyOtherDeviceLifetime
-                return updatedAt < now.addingTimeInterval(-lifetime) ? id : nil
-            }
+            let expired = try String.fetchAll(
+                db, sql: "SELECT id FROM \(Schema.syncDevice) WHERE updatedAt < ?",
+                arguments: [now.addingTimeInterval(-FixedChoices.otherDeviceLifetime)])
             for id in expired {
                 try db.execute(sql: "DELETE FROM \(Schema.syncDevice) WHERE id = ?", arguments: [id])
                 kept.remove(id)

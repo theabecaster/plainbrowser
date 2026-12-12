@@ -17,8 +17,10 @@ final class FakeServer: Sendable {
     }
     private let state = Mutex(State())
 
-    func register(_ device: String) {
-        state.withLock { $0.unseen[device] = ([], []) }
+    /// `fetchesAll`: the device's first fetch brings every record there is, as a new install's
+    /// does; otherwise only changes made after this.
+    func register(_ device: String, fetchesAll: Bool = false) {
+        state.withLock { $0.unseen[device] = (fetchesAll ? Array($0.records.keys) : [], []) }
     }
 
     func save(_ record: CKRecord, from device: String) {
@@ -234,14 +236,14 @@ struct FakeDevice {
 
     init(
         _ name: String, server: FakeServer, installID: (any SyncInstallIDStore)? = nil, database: AppDatabase? = nil,
-        now: @escaping @Sendable () -> Date = { Date() }
+        fetchesAll: Bool = false, now: @escaping @Sendable () -> Date = { Date() }
     ) throws {
         self.name = name
         self.database = try database ?? AppDatabase.inMemory()
         host = FakeHost(main: self.database)
         coordinator = SyncCoordinator(
             main: self.database, host: host, device: SyncDeviceInfo(name: name, kind: .phone), installID: installID, now: now)
-        server.register(name)
+        server.register(name, fetchesAll: fetchesAll)
     }
 
     func start(account: String = "account-1") async {
@@ -258,6 +260,12 @@ struct FakeDevice {
     func fetch(from server: FakeServer) async {
         let unseen = server.takeUnseen(name)
         await coordinator.fetched(modifications: unseen.modified, deletions: unseen.deleted)
+    }
+
+    /// A fetch's end, the Plain zone fetched (`failed`: with an error).
+    func endFetch(plainZoneFailed failed: Bool = false) async {
+        await coordinator.fetchedZone(SyncZone.plain, failed: failed)
+        await coordinator.didFetch()
     }
 
     /// A full round: send, then fetch.

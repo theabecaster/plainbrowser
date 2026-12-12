@@ -1985,10 +1985,11 @@ public enum FixedChoices {
     /// phone never sends again). Daily: one small save per day of use.
     public static let otherDeviceRefreshInterval: TimeInterval = 24 * 3600
     /// A record from a build before each install kept its record across reinstalls (every
-    /// reinstall added a device) ends after this: those builds never refresh it, so most such
-    /// entries are deleted installs, and a device still on such a build comes back when it next
-    /// sends its tabs. Two days: an old entry is gone soon after the update, and a device used
-    /// every day or two never blinks out.
+    /// reinstall added a device) is hidden after this: those builds never refresh it, so most
+    /// such entries are deleted installs, and a device still on such a build shows again when it
+    /// next sends its tabs. Deleted from iCloud only after `otherDeviceLifetime`, like any other,
+    /// so a live old-build device never loses its record. Two days: an old entry is gone from the
+    /// menu soon after the update, and a device used every day or two never blinks out.
     public static let legacyOtherDeviceLifetime: TimeInterval = 2 * 24 * 3600
     /// Records per batch sent to iCloud: CloudKit takes at most 400 per request.
     public static let syncBatchSize = 300

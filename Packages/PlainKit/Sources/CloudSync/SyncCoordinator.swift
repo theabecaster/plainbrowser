@@ -80,6 +80,11 @@ public actor SyncCoordinator {
     private var lastDeviceSend: Date?
     /// This device's record goes even if its tabs are what iCloud holds (a refresh).
     private var deviceRefreshDue = false
+    /// In the fetch under way: the Plain zone, which holds every device's record, came in whole,
+    /// and every device record in it was stored. Only then does this device know the others well
+    /// enough to end any (`expireOtherDevices`).
+    private var plainZoneFetched = false
+    private var deviceWriteFailed = false
     private var deviceSendScheduled: Task<Void, Never>?
     private var pushScheduled: Task<Void, Never>?
     private var observers: [ProfileID: Task<Void, Never>] = [:]
@@ -214,6 +219,8 @@ public actor SyncCoordinator {
         inflight = [:]
         lastDeviceSend = nil
         deviceRefreshDue = false
+        plainZoneFetched = false
+        deviceWriteFailed = false
         for (_, database) in await databases() {
             do { try await database.stopSyncTracking() } catch { WriteFailures.note("sync.stopTracking", error) }
         }
@@ -343,8 +350,11 @@ public actor SyncCoordinator {
 
     /// Other devices past their lifetime go from iCloud, from here as from every device: an
     /// install deleted from its phone never says goodbye, so its entry would stay for good. Only
-    /// right after a fetch, when what this device knows of the others is current: before it, a
-    /// device that sent since the last fetch would look gone.
+    /// right after a fetch of the Plain zone, when what this device knows of the others is
+    /// current: before it, a device that sent since the last fetch would look gone. Deleted from
+    /// iCloud only past `FixedChoices.otherDeviceLifetime`, legacy entries included: those are
+    /// hidden sooner (`OtherDevice.lifetime`), but a device still on an old build re-sends only on
+    /// a tab change, so its record stays until it is idle as long as any.
     private func expireOtherDevices() async {
         guard isRunning, let expired = try? await main.expireOtherDevices(now: now()), !expired.isEmpty else { return }
         transport?.addPending(saves: [], deletes: expired.map { CKRecord.ID(recordName: $0, zoneID: SyncZone.plain) })
@@ -526,7 +536,10 @@ public actor SyncCoordinator {
                 // It sent again: a delete queued on what this device knew before is stale (the
                 // fetch's end decides again, `expireOtherDevices`).
                 transport?.removePending(deletes: [record.recordID])
-                try? await main.saveOtherDevice(other)
+                do { try await main.saveOtherDevice(other) } catch {
+                    WriteFailures.note("sync.otherDevice", error)
+                    deviceWriteFailed = true
+                }
                 devicesChanged = true
             case .payload(let payload, let modifiedAt):
                 guard let (_, database) = await startedDatabase(for: record.recordID.zoneID) else {
@@ -610,9 +623,24 @@ public actor SyncCoordinator {
         if await host?.profileIDs().contains(profile) == true { mustRefetch = true }
     }
 
-    /// A fetch ended: zones iCloud said were missing come back for profiles still here.
+    /// A fetch begins.
+    public func willFetch() {
+        plainZoneFetched = false
+        deviceWriteFailed = false
+    }
+
+    /// A zone's changes finished coming in; `failed`: the zone's fetch ended in an error.
+    public func fetchedZone(_ zone: CKRecordZone.ID, failed: Bool) {
+        if zone == SyncZone.plain, !failed { plainZoneFetched = true }
+    }
+
+    /// A fetch ended: other devices past their lifetime end, when the Plain zone came in whole
+    /// (after a failed fetch this device's view of the others may be old, and a device that sent
+    /// since would look gone); zones iCloud said were missing come back for profiles still here.
     public func didFetch() async {
-        await expireOtherDevices()
+        if plainZoneFetched, !deviceWriteFailed, !mustRefetch { await expireOtherDevices() }
+        plainZoneFetched = false
+        deviceWriteFailed = false
         guard !missingZones.isEmpty else { return }
         let zones = missingZones
         missingZones = []

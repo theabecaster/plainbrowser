@@ -15628,3 +15628,17 @@ on the sheet, so the bar stayed covered.
 - Test: `PageSheetLandscapeTests` (Start and a page, on a phone on its side: the sheet leaves the
   window's top clear, rests on the bottom edge within UIKit's float, and a tap outside closes it;
   the pill opens the field after).
+
+## iCloud tabs: other devices are hidden, never deleted (2026-12-12, fix-reinstall-devices)
+
+- **Chosen:** no phone deletes another phone's `Device` record from iCloud. Each phone deletes only
+  its own earlier record (a reinstall takeover or the one-time uppercase-to-lowercase move). Entries
+  past their lifetime are hidden from "On Other Devices" (pre-fix after 2 days, kept after 14, by
+  server date against a server-capped reference time) and pruned locally from `syncDevice` after 14
+  days so dead rows stop taking space on the phone.
+- **Pre-fix marker:** record-name case (`OtherDevice.isPreFixDeviceRecordName`: uppercase UUID from
+  shipped builds vs. lowercase UUID from fixed installs), so no CloudKit Production schema change
+  is needed.
+- **Why:** deleting other phones' records from iCloud could remove live devices after restarts,
+  clock skew or cache purges (found across review rounds on this lane).
+- **Cost:** dead `Device` records stay in iCloud, a few KB each, and are never shown.

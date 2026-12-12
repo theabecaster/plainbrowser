@@ -4,12 +4,24 @@ import CloudKit
 import Foundation
 import PlainSQLite
 @testable import Storage
+import Synchronization
 import Testing
 
 /// "On Other Devices" lists only devices that exist: a reinstall takes over its earlier entry,
-/// and an entry nothing refreshes ends on its own (owner, 2026-12-12: earlier installs on the
+/// and an entry nothing refreshes hides on its own (owner, 2026-12-12: earlier installs on the
 /// same phone stayed as separate devices for good).
 @Suite struct DeviceEntryTests {
+    private final class FailOnce: Sendable {
+        private let armed = Mutex(true)
+        var isArmed: Bool { armed.withLock { $0 } }
+        func fire() -> Bool {
+            armed.withLock { value in
+                defer { value = false }
+                return value
+            }
+        }
+    }
+
     let server = FakeServer()
 
     private func url(_ path: String) -> URL { URL(string: "https://example.com/\(path)")! }
@@ -183,25 +195,37 @@ import Testing
         let oldBuild = entry("old build, in use", id: "C1B2C3D4-E5F6-4789-ABCD-EF0123456789", age: 1 * day)
         let idle = entry("idle a week", id: UUID().uuidString.lowercased(), age: 7 * day)
         let gone = entry("gone", id: UUID().uuidString.lowercased(), age: 15 * day)
+        await b.coordinator.noteServerTime(clock.now)
         await b.coordinator.fetched(modifications: [deletedInstall, oldBuild, idle, gone], deletions: [])
         await b.endFetch()
 
         // An old build's entry is hidden two days after its last send, any other after 14.
         #expect(Set(try await b.database.otherDevices(now: clock.now).map(\.name)) == ["old build, in use", "idle a week"])
-        // Only an entry idle 14 days goes from iCloud, so no device lists it again. A hidden old
-        // build's stays: it may be a live device that sends only when a tab changes.
-        #expect(b.transport.pendingDeletes == [gone.recordID])
+        // No phone deletes another phone's record from iCloud; entries past 14 days are pruned locally.
+        #expect(b.transport.pendingDeletes.isEmpty)
+        let cachedAfterFirstFetch = try await b.database.writer.read {
+            try Set(String.fetchAll($0, sql: "SELECT id FROM syncDevice"))
+        }
+        #expect(cachedAfterFirstFetch == [
+            deletedInstall.recordID.recordName, oldBuild.recordID.recordName, idle.recordID.recordName,
+        ])
 
         clock.advance(1.5 * day)
+        await b.coordinator.noteServerTime(clock.now)
         await b.endFetch()
         #expect(try await b.database.otherDevices(now: clock.now).map(\.name) == ["idle a week"])
-        #expect(b.transport.pendingDeletes == [gone.recordID])
+        #expect(b.transport.pendingDeletes.isEmpty)
 
-        // 14 days after its last send, the old build's entry goes from iCloud too.
+        // Past 14 days, local rows are pruned while iCloud receives no deletes for other devices.
         clock.advance(10 * day)
+        await b.coordinator.noteServerTime(clock.now)
         await b.endFetch()
-        #expect(Set(b.transport.pendingDeletes) == [gone.recordID, deletedInstall.recordID, idle.recordID])
+        #expect(b.transport.pendingDeletes.isEmpty)
         #expect(try await b.database.otherDevices(now: clock.now).isEmpty)
+        let cachedAfterThirdFetch = try await b.database.writer.read {
+            try Set(String.fetchAll($0, sql: "SELECT id FROM syncDevice"))
+        }
+        #expect(cachedAfterThirdFetch == [oldBuild.recordID.recordName])
     }
 
     @Test func aHiddenOldBuildShowsAgainWhenItSends() async throws {
@@ -217,6 +241,7 @@ import Testing
             record.encryptedValues["tabs"] = try? JSONEncoder().encode([DeviceTab(url: url("old"), title: "Old", profileID: Profile.defaultID, lastActiveAt: clock.now)])
             return record
         }
+        await b.coordinator.noteServerTime(clock.now)
         await b.coordinator.fetched(modifications: [send(age: 5 * 24 * 3600)], deletions: [])
         await b.endFetch()
         #expect(try await b.database.otherDevices(now: clock.now).isEmpty)
@@ -238,22 +263,28 @@ import Testing
         record["kind"] = "phone"
         record.encryptedValues["name"] = "A"
         record.encryptedValues["tabs"] = try? JSONEncoder().encode([DeviceTab(url: url("a"), title: "A", profileID: Profile.defaultID, lastActiveAt: clock.now)])
+        await b.coordinator.noteServerTime(clock.now)
         await b.coordinator.fetched(modifications: [record], deletions: [])
         await b.endFetch()
 
-        // Fifteen days on, a fetch whose Plain zone failed: A may have sent since, so it stays.
+        // Fifteen days on, a fetch whose Plain zone failed prunes nothing locally and deletes nothing in iCloud.
         clock.advance(15 * 24 * 3600)
+        await b.coordinator.noteServerTime(clock.now)
         await b.coordinator.willFetch()
         await b.endFetch(plainZoneFailed: true)
         #expect(b.transport.pendingDeletes.isEmpty)
-        // A fetch that never reached the Plain zone ends nothing either.
+        #expect(try await b.database.writer.read { try Int.fetchOne($0, sql: "SELECT COUNT(*) FROM syncDevice") } == 1)
+        // A fetch that never reached the Plain zone prunes nothing either.
         await b.coordinator.willFetch()
         await b.coordinator.didFetch()
         #expect(b.transport.pendingDeletes.isEmpty)
-        // One that brought it whole does.
+        #expect(try await b.database.writer.read { try Int.fetchOne($0, sql: "SELECT COUNT(*) FROM syncDevice") } == 1)
+        // One that brought it whole prunes the local row without queuing any iCloud delete.
         await b.coordinator.willFetch()
         await b.endFetch()
-        #expect(b.transport.pendingDeletes == [record.recordID])
+        #expect(b.transport.pendingDeletes.isEmpty)
+        #expect(try await b.database.otherDevices(now: clock.now).isEmpty)
+        #expect(try await b.database.writer.read { try Int.fetchOne($0, sql: "SELECT COUNT(*) FROM syncDevice") } == 0)
     }
 
     @Test func aDeviceInUseRefreshesItsEntryDaily() async throws {
@@ -295,7 +326,12 @@ import Testing
         try await b.database.setSyncState(SyncSchema.deviceTimesFromServerKey, Data([1]))
         await b.start()
         await b.endFetch()
-        #expect(b.transport.pendingDeletes.map(\.recordName) == ["fifteen-days"])
+        #expect(b.transport.pendingDeletes.isEmpty)
+        #expect(try await b.database.otherDevices(now: clock.now).map(\.id) == ["one-day"])
+        let remaining = try await b.database.writer.read {
+            try Set(String.fetchAll($0, sql: "SELECT id FROM syncDevice"))
+        }
+        #expect(remaining == ["one-day", "three-days"])
     }
 
     @Test func aLiveDeviceDeletedByAStaleViewSendsItsEntryAgain() async throws {
@@ -313,31 +349,7 @@ import Testing
         #expect(deviceRecords.first?.encryptedValues["tabs"] != nil)
     }
 
-    @Test func aFreshSendCancelsADeleteQueuedOnAStaleView() async throws {
-        let clock = FakeClock()
-        let a = try FakeDevice("A", server: server, installID: FakeInstallID(), now: { clock.now })
-        let b = try FakeDevice("B", server: server, now: { clock.now })
-        await a.start()
-        await b.start()
-        try await a.database.insertTestTab(url: url("page"), title: "Page")
-        await a.sync(server)
-        await b.fetch(from: server)
-        await b.endFetch()
-        let id = try #require(deviceRecords.first { $0.encryptedValues["name"] as? String == "A" }?.recordID)
-
-        // Fifteen days on, B's view says A is gone and queues the delete; before it goes, A sends.
-        clock.advance(15 * 24 * 3600)
-        await b.endFetch()
-        #expect(b.transport.pendingDeletes.contains(id))
-        await a.coordinator.willEnterBackground()
-        await a.send(to: server)
-        await b.fetch(from: server)
-        await b.endFetch()
-        #expect(!b.transport.pendingDeletes.contains(id))
-        #expect(try await b.database.otherDevices(now: clock.now).map(\.name) == ["A"])
-    }
-
-    @Test func anotherDevicesPreFixEntryHidesAfterTwoDaysAndGoesAfter14() async throws {
+    @Test func anotherDevicesPreFixEntryHidesAfterTwoDays() async throws {
         let clock = FakeClock()
         let b = try FakeDevice("B", server: server, now: { clock.now })
         await b.start()
@@ -351,18 +363,24 @@ import Testing
         record.encryptedValues["tabs"] = try JSONEncoder().encode([
             DeviceTab(url: url("old"), title: "Old", profileID: Profile.defaultID, lastActiveAt: clock.now),
         ])
+        await b.coordinator.noteServerTime(clock.now)
         await b.coordinator.fetched(modifications: [record], deletions: [])
         await b.endFetch()
         #expect(try await b.database.otherDevices(now: clock.now).map(\.name) == ["Old Phone"])
 
         clock.advance(1.5 * day)
+        await b.coordinator.noteServerTime(clock.now)
         await b.endFetch()
         #expect(try await b.database.otherDevices(now: clock.now).isEmpty)
         #expect(b.transport.pendingDeletes.isEmpty)
+        #expect(try await b.database.writer.read { try Int.fetchOne($0, sql: "SELECT COUNT(*) FROM syncDevice") } == 1)
 
         clock.advance(12 * day)
+        await b.coordinator.noteServerTime(clock.now)
         await b.endFetch()
-        #expect(b.transport.pendingDeletes == [record.recordID])
+        #expect(try await b.database.otherDevices(now: clock.now).isEmpty)
+        #expect(b.transport.pendingDeletes.isEmpty)
+        #expect(try await b.database.writer.read { try Int.fetchOne($0, sql: "SELECT COUNT(*) FROM syncDevice") } == 0)
     }
 
     @Test func aRestoredBackupOnAnotherPhoneTakesANewID() async throws {
@@ -444,12 +462,14 @@ import Testing
             ])
             return record
         }
+        await b.coordinator.noteServerTime(clock.now)
         await b.coordinator.fetched(modifications: [deviceRecord(at: clock.now)], deletions: [])
         await b.endFetch()
         clock.advance(15 * 24 * 3600)
+        await b.coordinator.noteServerTime(clock.now)
 
         // Force inserts into syncDevice to fail while leaving reads and deletes intact, so only
-        // the !mustRefetch guard keeps expireOtherDevices from deleting the stale cached row.
+        // the !mustRefetch guard keeps pruneOtherDevices from deleting the stale cached row.
         try await b.database.writer.write { db in
             try db.execute(sql: """
                 CREATE TRIGGER fail_syncDevice_insert BEFORE INSERT ON syncDevice
@@ -462,6 +482,7 @@ import Testing
         await b.endFetch()
         #expect(await b.coordinator.mustRefetch)
         #expect(b.transport.pendingDeletes.isEmpty)
+        #expect(try await b.database.writer.read { try Int.fetchOne($0, sql: "SELECT COUNT(*) FROM syncDevice") } == 1)
     }
 
     @Test func aFastLocalClockDeletesNothingEarly() async throws {
@@ -481,15 +502,19 @@ import Testing
         await b.coordinator.noteServerTime(clock.now)
         await b.endFetch()
 
-        // Local clock jumps 20 days ahead without any new server time: nothing expires early.
+        // Local clock jumps 20 days ahead without any new server time: nothing hides or prunes early.
         clock.advance(20 * 24 * 3600)
         await b.endFetch()
         #expect(b.transport.pendingDeletes.isEmpty)
+        #expect(try await b.database.otherDevices(now: clock.now).map(\.name) == ["A"])
+        #expect(try await b.database.writer.read { try Int.fetchOne($0, sql: "SELECT COUNT(*) FROM syncDevice") } == 1)
 
-        // Once the server clock catches up, the 20-day-old entry expires.
+        // Once the server clock catches up, the 20-day-old entry hides and prunes locally, with no iCloud delete.
         await b.coordinator.noteServerTime(clock.now)
         await b.endFetch()
-        #expect(b.transport.pendingDeletes == [record.recordID])
+        #expect(b.transport.pendingDeletes.isEmpty)
+        #expect(try await b.database.otherDevices(now: clock.now).isEmpty)
+        #expect(try await b.database.writer.read { try Int.fetchOne($0, sql: "SELECT COUNT(*) FROM syncDevice") } == 0)
     }
 
     @Test func anUpgradeThatFetchesItsOldRecordBeforeDeletingItNeverListsIt() async throws {
@@ -528,32 +553,91 @@ import Testing
         #expect(updated.transport.pendingDeletes.isEmpty)
     }
 
-    @Test func anExpiryInterruptedBeforeItsDeleteIsSentIsRetriedAtTheNextStart() async throws {
+    @Test func noPhoneEverDeletesAnotherPhonesRecord() async throws {
         let clock = FakeClock()
         let b = try FakeDevice("B", server: server, now: { clock.now })
         await b.start()
-        let id = CKRecord.ID(recordName: UUID().uuidString.lowercased(), zoneID: SyncZone.plain)
-        let stale = CKRecord(recordType: SyncRecordType.device, recordID: id)
-        stale["modifiedAt"] = clock.now.addingTimeInterval(-15 * 24 * 3600) as NSDate
-        stale["kind"] = "phone"
-        stale.encryptedValues["name"] = "Gone"
-        stale.encryptedValues["tabs"] = try JSONEncoder().encode([
-            DeviceTab(url: url("gone"), title: "Gone", profileID: Profile.defaultID, lastActiveAt: clock.now),
-        ])
-        await b.coordinator.fetched(modifications: [stale], deletions: [])
+        let day: TimeInterval = 24 * 3600
+        func entry(_ name: String, id: String, age: TimeInterval) throws -> CKRecord {
+            let record = CKRecord(recordType: SyncRecordType.device, recordID: CKRecord.ID(recordName: id, zoneID: SyncZone.plain))
+            record["modifiedAt"] = clock.now.addingTimeInterval(-age) as NSDate
+            record["kind"] = "phone"
+            record.encryptedValues["name"] = name
+            record.encryptedValues["tabs"] = try JSONEncoder().encode([
+                DeviceTab(url: url(name), title: name, profileID: Profile.defaultID, lastActiveAt: clock.now),
+            ])
+            return record
+        }
+        let kept = try entry("Kept", id: UUID().uuidString.lowercased(), age: 30 * day)
+        let preFix = try entry("PreFix", id: "A1B2C3D4-E5F6-4789-ABCD-EF0123456789", age: 30 * day)
+        await b.coordinator.noteServerTime(clock.now)
+        await b.coordinator.fetched(modifications: [kept, preFix], deletions: [])
+        for _ in 0..<3 {
+            await b.coordinator.willFetch()
+            await b.endFetch()
+            clock.advance(5 * day)
+            await b.coordinator.noteServerTime(clock.now)
+        }
+
+        #expect(b.transport.pendingDeletes.isEmpty)
+        #expect(try await b.database.otherDevices(now: clock.now).isEmpty)
+        #expect(try await b.database.writer.read { try Int.fetchOne($0, sql: "SELECT COUNT(*) FROM syncDevice") } == 0)
+    }
+
+    @Test func aFastClockWithNoServerTimeHidesNothingItCannotProveOldAndDeletesNothingNotItsOwn() async throws {
+        let clock = FakeClock()
+        let realNow = clock.now
+        clock.advance(20 * 24 * 3600)
+        let b = try FakeDevice("B", server: server, now: { clock.now })
+        await b.start()
+        func entry(_ name: String, id: String) throws -> CKRecord {
+            let record = CKRecord(recordType: SyncRecordType.device, recordID: CKRecord.ID(recordName: id, zoneID: SyncZone.plain))
+            record["modifiedAt"] = realNow as NSDate
+            record["kind"] = "phone"
+            record.encryptedValues["name"] = name
+            record.encryptedValues["tabs"] = try JSONEncoder().encode([
+                DeviceTab(url: url(name), title: name, profileID: Profile.defaultID, lastActiveAt: realNow),
+            ])
+            return record
+        }
+        let kept = try entry("Kept", id: UUID().uuidString.lowercased())
+        let preFix = try entry("PreFix", id: "A1B2C3D4-E5F6-4789-ABCD-EF0123456789")
+        await b.coordinator.willFetch()
+        await b.coordinator.fetched(modifications: [kept, preFix], deletions: [])
         await b.endFetch()
-        #expect(b.transport.pendingDeletes == [id])
 
-        // App terminated before the engine persisted or sent the delete: a fresh transport on the
-        // same database queues it again on start.
-        let relaunched = try FakeDevice("B", server: server, database: b.database, now: { clock.now })
-        await relaunched.start()
-        #expect(relaunched.transport.pendingDeletes.contains(id))
+        #expect(b.transport.pendingDeletes.isEmpty)
+        #expect(Set(try await b.database.otherDevices(now: clock.now).map(\.name)) == ["Kept", "PreFix"])
+        #expect(try await b.database.writer.read { try Int.fetchOne($0, sql: "SELECT COUNT(*) FROM syncDevice") } == 2)
+    }
 
-        await relaunched.coordinator.sent(saved: [], failedSaves: [], deleted: [id], failedDeletes: [])
-        let afterAck = try FakeDevice("B", server: server, database: b.database, now: { clock.now })
-        await afterAck.start()
-        #expect(afterAck.transport.pendingDeletes.isEmpty)
+    @Test func ownRecordDeletedElsewhereIsSentAgainEvenIfForgettingFailsOnce() async throws {
+        let a = try FakeDevice("A", server: server, installID: FakeInstallID())
+        await a.start()
+        try await a.database.insertTestTab(url: url("page"), title: "Page")
+        await a.sync(server)
+        let id = try #require(deviceRecords.first?.recordID)
+
+        let failOnce = FailOnce()
+        try await a.database.writer.write { db in
+            db.add(function: DatabaseFunction("fail_syncRecord_delete_once", argumentCount: 0, pure: false) { _ in
+                failOnce.fire()
+            })
+            try db.execute(sql: """
+                CREATE TRIGGER fail_syncRecord_delete BEFORE DELETE ON syncRecord
+                WHEN fail_syncRecord_delete_once()
+                BEGIN SELECT RAISE(ABORT, 'disk error'); END
+                """)
+        }
+
+        server.delete(id, from: "elsewhere")
+        await a.fetch(from: server)
+        await a.send(to: server)
+
+        #expect(!failOnce.isArmed)
+        #expect(await a.coordinator.mustRefetch == false)
+        #expect(deviceRecords.map(\.recordID) == [id])
+        #expect(deviceRecords.first?.encryptedValues["tabs"] != nil)
     }
 
     @Test func twoStartsAtOnceSettleOnOneID() async throws {

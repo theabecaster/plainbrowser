@@ -449,7 +449,6 @@ extension AppDatabase {
             // Its own record is never another device here, nor pending deletion.
             try db.execute(sql: "DELETE FROM \(Schema.syncDevice) WHERE id = ?", arguments: [id])
             try Self.removeSyncStateName(id, from: SyncSchema.retiredDeviceIDsKey, in: db)
-            try Self.removeSyncStateName(id, from: SyncSchema.expiringDevicesKey, in: db)
             return (id, replaced)
         }
     }
@@ -461,7 +460,7 @@ extension AppDatabase {
     }
 
     /// The server time of this device's last saved Device record, kept across launches so a fast
-    /// local clock never expires other devices early; nil when none has been recorded.
+    /// local clock never hides or prunes other devices early; nil when none has been recorded.
     public func syncServerTime() async throws -> Date? {
         try await syncState(SyncSchema.serverTimeKey)
             .flatMap { String(data: $0, encoding: .utf8) }
@@ -509,31 +508,19 @@ extension AppDatabase {
         }
     }
 
-    /// Device record names whose delete in iCloud has not been acknowledged yet: `retired` are
-    /// this phone's own earlier names, and `expiring` are other devices past their lifetime.
-    public func pendingDeviceDeletes() async throws -> (retired: [String], expiring: [String]) {
+    /// This phone's own earlier Device record names whose delete in iCloud has not been
+    /// acknowledged yet.
+    public func retiredDeviceIDs() async throws -> [String] {
         try await writer.read { db in
-            (
-                retired: try Self.syncStateNames(SyncSchema.retiredDeviceIDsKey, in: db),
-                expiring: try Self.syncStateNames(SyncSchema.expiringDevicesKey, in: db)
-            )
+            try Self.syncStateNames(SyncSchema.retiredDeviceIDsKey, in: db)
         }
     }
 
-    /// Records that a Device record delete was acknowledged by iCloud, clearing `name` from both
-    /// pending delete sets.
+    /// Records that a retired own Device record delete was acknowledged by iCloud, clearing `name`
+    /// from the pending delete set.
     public func deviceDeleteDone(_ name: String) async throws {
         try await writer.write { db in
             try Self.removeSyncStateName(name, from: SyncSchema.retiredDeviceIDsKey, in: db)
-            try Self.removeSyncStateName(name, from: SyncSchema.expiringDevicesKey, in: db)
-        }
-    }
-
-    /// Cancels a pending expiry delete for another device that sent again, leaving retired own
-    /// device names untouched.
-    public func cancelExpiry(_ name: String) async throws {
-        try await writer.write { db in
-            try Self.removeSyncStateName(name, from: SyncSchema.expiringDevicesKey, in: db)
         }
     }
 
@@ -735,6 +722,18 @@ extension AppDatabase {
     public func forgetSyncRecord(_ name: String) async throws {
         try await writer.write { db in
             try db.execute(sql: "DELETE FROM \(Schema.syncRecord) WHERE recordName = ?", arguments: [name])
+        }
+    }
+
+    /// Forgets this device's deleted record and marks its tabs to be sent again in one transaction,
+    /// so a failure never leaves the old system fields and fingerprint behind to suppress the resend.
+    public func resendOwnDevice(recordName: String, at date: Date = Date()) async throws {
+        try await writer.write { db in
+            try db.execute(sql: "DELETE FROM \(Schema.syncRecord) WHERE recordName = ?", arguments: [recordName])
+            try db.execute(
+                sql: "INSERT OR IGNORE INTO \(Schema.syncOutbox) (kind, key, changedAt) VALUES (?, ?, ?)",
+                arguments: [SyncKind.device.rawValue, "", date]
+            )
         }
     }
 
@@ -1221,21 +1220,36 @@ extension AppDatabase {
         }
     }
 
-    /// Forgets the other devices that sent nothing in `FixedChoices.otherDeviceLifetime` and
-    /// returns their ids, whose records then go from iCloud: an install deleted from its phone
-    /// never sends again, so without this its entry would stay for good. Legacy entries too only
-    /// then: they are hidden sooner (`OtherDevice.lifetime`), but one may be a live device on an
-    /// old build, which sends only when a tab changes.
-    public func expireOtherDevices(now: Date = Date()) async throws -> [String] {
+    /// The reference time used to hide and prune other devices: capped two refresh intervals past
+    /// the stored server time (or, before one is recorded, past the newest cached `syncDevice` row)
+    /// so a phone whose local clock runs fast never hides or prunes what it cannot prove old.
+    /// Returns `.distantPast` when neither a server time nor a cached row exists.
+    private static func otherDevicesReference(now: Date, in db: Database) throws -> Date {
+        let margin = 2 * FixedChoices.otherDeviceRefreshInterval
+        if let serverTime = try Data.fetchOne(
+            db, sql: "SELECT value FROM \(Schema.syncState) WHERE key = ?", arguments: [SyncSchema.serverTimeKey]
+        ).flatMap({ String(data: $0, encoding: .utf8) }).flatMap(Double.init).map(Date.init(timeIntervalSince1970:)) {
+            return min(now, serverTime.addingTimeInterval(margin))
+        }
+        if let newest = try Date.fetchOne(
+            db, sql: "SELECT updatedAt FROM \(Schema.syncDevice) ORDER BY updatedAt DESC LIMIT 1") {
+            return min(now, newest.addingTimeInterval(margin))
+        }
+        return .distantPast
+    }
+
+    /// Deletes local `syncDevice` rows older than `FixedChoices.otherDeviceLifetime` before the
+    /// reference date so dead entries stop taking space locally. Local only: never touches iCloud.
+    @discardableResult
+    public func pruneOtherDevices(now: Date = Date()) async throws -> Int {
         try await writer.write { db in
-            let expired = try String.fetchAll(
-                db, sql: "SELECT id FROM \(Schema.syncDevice) WHERE updatedAt < ?",
-                arguments: [now.addingTimeInterval(-FixedChoices.otherDeviceLifetime)])
-            for id in expired {
-                try db.execute(sql: "DELETE FROM \(Schema.syncDevice) WHERE id = ?", arguments: [id])
-            }
-            try Self.addSyncStateNames(expired, to: SyncSchema.expiringDevicesKey, in: db)
-            return expired
+            let reference = try Self.otherDevicesReference(now: now, in: db)
+            let cutoff = reference == .distantPast ? Date.distantPast : reference.addingTimeInterval(-FixedChoices.otherDeviceLifetime)
+            try db.execute(
+                sql: "DELETE FROM \(Schema.syncDevice) WHERE updatedAt < ?",
+                arguments: [cutoff]
+            )
+            return db.changesCount
         }
     }
 
@@ -1243,9 +1257,11 @@ extension AppDatabase {
     /// first, each with its tabs of `profile` (all profiles when nil) that has any.
     public func otherDevices(profile: ProfileID? = nil, now: Date = Date()) async throws -> [OtherDevice] {
         try await writer.read { db in
+            let reference = try Self.otherDevicesReference(now: now, in: db)
+            let cutoff = reference == .distantPast ? Date.distantPast : reference.addingTimeInterval(-FixedChoices.otherDeviceLifetime)
             let rows = try Row.fetchAll(
                 db, sql: "SELECT * FROM \(Schema.syncDevice) WHERE updatedAt >= ? ORDER BY updatedAt DESC",
-                arguments: [now.addingTimeInterval(-FixedChoices.otherDeviceLifetime)]
+                arguments: [cutoff]
             )
             let decoder = JSONDecoder()
             return rows.compactMap { row in
@@ -1257,7 +1273,8 @@ extension AppDatabase {
                     id: id, name: row["name"], kind: OtherDevice.Kind(rawValue: row["kind"]) ?? .phone,
                     updatedAt: row["updatedAt"], tabs: tabs.sorted { $0.lastActiveAt > $1.lastActiveAt },
                     isLegacy: OtherDevice.isPreFixDeviceRecordName(id))
-                return device.updatedAt >= now.addingTimeInterval(-device.lifetime) ? device : nil
+                let deviceCutoff = reference == .distantPast ? Date.distantPast : reference.addingTimeInterval(-device.lifetime)
+                return device.updatedAt >= deviceCutoff ? device : nil
             }
         }
     }

@@ -91,10 +91,6 @@ final class FakeTransport: SyncTransport, Sendable {
         state.withLock { $0.saves.removeAll { saves.contains($0) } }
     }
 
-    func removePending(deletes: [CKRecord.ID]) {
-        state.withLock { $0.deletes.removeAll { deletes.contains($0) } }
-    }
-
     func addPending(zoneSaves: [CKRecordZone.ID], zoneDeletes: [CKRecordZone.ID]) {
         state.withLock { state in
             state.zoneSaves.append(contentsOf: zoneSaves)

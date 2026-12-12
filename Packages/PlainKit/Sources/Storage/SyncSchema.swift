@@ -41,7 +41,7 @@ enum SyncSchema {
     /// another phone (empty Keychain) takes a new id without deleting the original phone's record.
     static let deviceIDBoundKey = "deviceIDBound"
     /// The server time of this device's last saved Device record, kept across launches so a phone
-    /// whose local clock runs fast never expires other devices early.
+    /// whose local clock runs fast never hides or prunes other devices early.
     static let serverTimeKey = "serverTime"
     /// With an account other than the last: history visits and tabs from before this date stay.
     static let eligibleSinceKey = "eligibleSince"
@@ -52,8 +52,6 @@ enum SyncSchema {
     static let accountsSeenKey = "accountsSeen"
     /// This phone's own earlier Device record names waiting to be deleted in iCloud.
     static let retiredDeviceIDsKey = "retiredDeviceIDs"
-    /// Other devices' Device record names whose expiry delete is waiting to reach iCloud.
-    static let expiringDevicesKey = "expiringDevices"
     /// Set once cached `syncDevice` rows from pre-fix builds (sender-local timestamps) were dropped.
     static let deviceTimesFromServerKey = "deviceTimesFromServer"
     /// What `stopSyncTracking` keeps: about this device and its data, not the account's state.

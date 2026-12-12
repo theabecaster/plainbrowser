@@ -484,13 +484,24 @@ actor ScriptedSiteComments: SiteCommentsClient {
     }
 
     func one(_ comment: UUID, host: String) async throws(SiteCommentsReadError) -> (comment: SiteComment, parent: SiteComment?)? {
-        if let shared = script.shared, shared.comment.id == comment { return shared }
-        if let root = script.page.comments.first(where: { $0.id == comment }) { return (root, nil) }
+        switch script.read {
+        case .succeeds: break
+        case .fails(let error): throw error
+        case .never:
+            await forever()
+            throw .failed(.server)
+        }
+        if let root = script.page.comments.first(where: { $0.id == comment }) {
+            return root.state == .visible ? (root, nil) : nil
+        }
         for (parentID, list) in script.replies {
             if let reply = list.first(where: { $0.id == comment }) {
                 let parent = script.page.comments.first { $0.id == parentID }
                 return (reply, parent)
             }
+        }
+        if let shared = script.shared, shared.comment.id == comment {
+            return shared.parent == nil && shared.comment.state != .visible ? nil : shared
         }
         return nil
     }

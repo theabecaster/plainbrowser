@@ -134,7 +134,8 @@ nonisolated enum SiteCommentsWindow {
     static func fetch(_ plan: Plan, client: any SiteCommentsClient) async -> FetchResult {
         var (topComments, topPages, cursor, lastTop) = ([SiteComment](), 0, Optional<String>.none, Optional<SiteCommentsPage>.none)
         var (seenTop, lastTopPageIDs, lastPageHadVisible, emptyLeft) = (Set<UUID>(), Set<UUID>(), false, 5)
-        let maxTop = plan.topExhausted ? max(plan.topPages + 10, 50) : plan.topPages + 6
+        let targetTopPages = max(1, plan.topPages)
+        let maxTop = plan.topExhausted ? max(targetTopPages + 10, 50) : targetTopPages + 6
         while topPages < maxTop {
             if Task.isCancelled { return .failed(.server) }
             let page: SiteCommentsPage
@@ -153,7 +154,7 @@ nonisolated enum SiteCommentsWindow {
             (lastTopPageIDs, lastPageHadVisible, lastTop, topPages) = (pageNewIDs, pageHasVisible, page, topPages + 1)
             guard let next = page.next, next != cursor else { break }
             if plan.topExhausted { cursor = next; continue }
-            if topPages >= plan.topPages {
+            if topPages >= targetTopPages {
                 // Judge visibility on the newly requested page so paging does not stall behind a
                 // blocked page after a nonempty earlier page (Codex round 53, item 5).
                 if !pageHasVisible, emptyLeft > 0 { emptyLeft -= 1; cursor = next; continue }

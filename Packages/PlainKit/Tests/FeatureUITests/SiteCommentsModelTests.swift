@@ -2805,5 +2805,82 @@ import Testing
             #expect(afterReplies.first?.body == "target reply off page 1")
         }
     }
+
+    /// Opening at a target that the first page does not hold keeps the target and page-1 rows
+    /// visible (never blanking to `.loading`) through every trigger the Passport hand-over can
+    /// cause: a `nameRemoved` window re-read, an unchanged-identity `accountChanged` refresh, and
+    /// a repeated `loadIfNeeded()`.
+    @Test func openingAtOffPageTargetKeepsTargetAndFirstPageRowsThroughPassportRereads() async {
+        let client = Client()
+        let base = Date(timeIntervalSince1970: 1_700_000_000)
+        let target = SiteComment(authorID: "j", handle: "jules", body: "target off page 1", created: base)
+        client.pages = [
+            nil: SiteCommentsPage(comments: [ana, sam], next: "p2"),
+            "p2": SiteCommentsPage(comments: [target], next: nil),
+        ]
+        client.stored = [target.id: (target, nil)]
+
+        let model = model(client, account: .signedIn(handle: "me", hasConversations: false), openAt: target.id)
+        model.ownAccountID = { "me" }
+        defer { model.close() }
+
+        await model.loadIfNeeded()
+        #expect(model.phase == .thread)
+        #expect(!model.replacesPreviousState, "initial arrival from loading has no outgoing state delay")
+        #expect(model.openedAt == target.id)
+        #expect(model.threads.map(\.id) == [target.id, ana.id, sam.id])
+
+        // Re-running `loadIfNeeded()` never resets an already-loaded sheet to `.loading`.
+        await model.loadIfNeeded()
+        #expect(model.phase == .thread)
+        #expect(model.threads.map(\.id) == [target.id, ana.id, sam.id])
+
+        // Passport name removal event triggers a window re-read; rows stay visible while it is out
+        // and both target and page-1 rows remain after it lands.
+        let rereadStarted = ReadGate(), rereadHold = ReadGate()
+        client.holdNextRead(cursor: nil, started: rereadStarted, hold: rereadHold, snapshotBeforeHold: false)
+        model.nameRemoved(from: target.id, account: "me")
+        await rereadStarted.wait()
+        #expect(model.phase == .thread, "re-read keeps the thread phase while in flight")
+        #expect(model.threads.map(\.id) == [target.id, ana.id, sam.id], "re-read keeps current rows while in flight")
+        await rereadHold.open()
+        await until { model.windowReadsForTesting >= 1 && model.isIdleForTesting }
+        #expect(model.windowReadsForTesting >= 1 && model.isIdleForTesting)
+        #expect(model.phase == .thread)
+        #expect(model.openedAt == target.id)
+        #expect(model.threads.map(\.id) == [target.id, ana.id, sam.id])
+
+        // Account update with unchanged identity (e.g. `hasConversations` flips) keeps target and page-1 rows.
+        model.accountChanged(.signedIn(handle: "me", hasConversations: true))
+        #expect(model.phase == .thread)
+        #expect(model.openedAt == target.id)
+        #expect(model.threads.map(\.id) == [target.id, ana.id, sam.id])
+
+        // A subsequent Passport name removal for another comment still preserves target and page-1 rows.
+        model.nameRemoved(from: UUID(), account: "me")
+        await until { model.windowReadsForTesting >= 2 && model.isIdleForTesting }
+        #expect(model.windowReadsForTesting >= 2 && model.isIdleForTesting)
+        #expect(model.phase == .thread)
+        #expect(model.openedAt == target.id)
+        #expect(model.threads.map(\.id) == [target.id, ana.id, sam.id])
+
+        #if DEBUG
+        let fixtureTarget = UUID(uuidString: "00000000-0000-7000-8000-0000000000CC")!
+        let fixture = SiteCommentsFixtures.model(
+            for: .shared, host: "nytimes.com", openAt: fixtureTarget, fixedTarget: fixtureTarget
+        )
+        defer { fixture.close() }
+        await fixture.loadIfNeeded()
+        #expect(fixture.phase == .thread)
+        #expect(fixture.openedAt == fixtureTarget)
+        #expect(fixture.threads.contains { $0.id == fixtureTarget })
+        let initialIDs = fixture.threads.map(\.id)
+        fixture.nameRemoved(from: fixtureTarget, account: SiteCommentsFixtures.account(1))
+        await until { fixture.windowReadsForTesting >= 1 && fixture.isIdleForTesting }
+        #expect(fixture.phase == .thread)
+        #expect(fixture.openedAt == fixtureTarget)
+        #expect(fixture.threads.map(\.id) == initialIDs)
+        #endif
+    }
 }
 #endif

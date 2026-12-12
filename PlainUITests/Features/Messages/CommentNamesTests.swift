@@ -77,6 +77,10 @@ final class CommentNamesTests: XCTestCase {
         XCTAssertTrue(opened.waitFor(timeout: 10), "the sheet opened at the row's comment")
         XCTAssertTrue(opened.label.contains("Long reads are better in Reader here"), "that comment: \(opened.label)")
         XCTAssertFalse(list(app).exists, "the Passport gave way")
+        XCTAssertTrue(sheet.waitForStableFrame(timeout: 5), "the sheet has settled")
+        XCTAssertTrue(opened.waitForStableFrame(timeout: 5), "the opened comment has settled")
+        let header = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Public comments from people who use Plain")).firstMatch
+        XCTAssertTrue(header.waitFor(timeout: 5), "the thread header is visible")
         attachEveryScreen("names-opened")
     }
 

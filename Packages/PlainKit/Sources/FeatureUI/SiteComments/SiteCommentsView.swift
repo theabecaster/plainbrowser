@@ -38,7 +38,7 @@ public struct SiteCommentsView: View {
         // Reduce Motion: what would move changes at once inside one crossfade of the sheet.
         .background { SiteCommentsCrossfade(structure: structure) }
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { sheetHeight = $0 }
-        .task { await model.load() }
+        .task { await model.loadIfNeeded() }
         // The sheet is gone: nothing still on its way may touch the thread.
         .onDisappear { model.close() }
         // A failed post or action is heard once, where it is shown, without moving the focus.
@@ -134,7 +134,7 @@ public struct SiteCommentsView: View {
 
     private var stateChange: AnyTransition {
         .asymmetric(
-            insertion: .opacity.animation(SiteCommentsMotion.stateArrive),
+            insertion: .opacity.animation(model.replacesPreviousState ? SiteCommentsMotion.stateArrive : SiteCommentsMotion.arrive),
             removal: .opacity.animation(SiteCommentsMotion.stateLeave)
         )
     }

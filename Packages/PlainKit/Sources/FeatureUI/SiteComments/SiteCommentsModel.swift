@@ -225,6 +225,9 @@ public struct SiteCommentPerson: Identifiable {
 @MainActor @Observable public final class SiteCommentsModel {
     public let host: String
     public private(set) var phase = SiteCommentsPhase.loading
+    /// True when the current phase replaced another shown state (rather than arriving from the
+    /// initial loading state), so the view delays insertion only when another state is leaving.
+    private(set) var replacesPreviousState = false
     /// The thread is still loading after `FixedChoices.commentsLoadingDelay`.
     public private(set) var showsSpinner = false
     public private(set) var threads: [SiteCommentThread] = []
@@ -675,7 +678,7 @@ public struct SiteCommentPerson: Identifiable {
             friendsChanged()
         case .off:
             // The thread's own state wins over everything else in the sheet.
-            run { [weak self] in await self?.load() }
+            run { [weak self] in await self?.readOffState() }
         case .signedOut: accountChanged(.signedOut)
         case .banned:
             if case .banned = account { return }
@@ -717,6 +720,13 @@ public struct SiteCommentPerson: Identifiable {
     }
 
     // MARK: Reading
+
+    /// Starts the initial load once for the sheet's view task without resetting an already-loaded
+    /// thread to `.loading` if SwiftUI re-runs the task.
+    public func loadIfNeeded() async {
+        guard !didStartLoad else { return }
+        await load()
+    }
 
     public func load() async {
         guard !isClosed else { return }
@@ -806,6 +816,7 @@ public struct SiteCommentPerson: Identifiable {
         }
         // From nothing the state fades in; from another state, the old one leaves first.
         let applied: SiteCommentsWindow.PageResult? = withAnimation(wasLoading ? SiteCommentsMotion.arrive : SiteCommentsMotion.stateLeave) {
+            replacesPreviousState = !wasLoading
             (showsSpinner, phase) = (false, next)
             guard case .success(let page) = result else {
                 (threads, replyTarget, postFailure) = ([], nil, nil)
@@ -1885,7 +1896,7 @@ public struct SiteCommentPerson: Identifiable {
                 onFirstShown = nil
                 return
             case .offReadNeeded:
-                run { [weak self] in await self?.load() }
+                run { [weak self] in await self?.readOffState() }
                 return
             case .failed:
                 windowDirty = true
@@ -1905,6 +1916,24 @@ public struct SiteCommentPerson: Identifiable {
                 wait = restoreRetry
                 applyWindow(built)
             }
+        }
+    }
+
+    /// Checks whether the thread turned off without blanking the current rows while the read is out.
+    private func readOffState() async {
+        guard !isClosed else { return }
+        windowGeneration += 1
+        let gen = windowGeneration
+        windowDirty = false
+        windowSleep?.cancel()
+        let result: Result<SiteCommentsPage, SiteCommentsReadError>
+        do throws(SiteCommentsReadError) { result = .success(try await client.read(host: host, cursor: nil)) } catch { result = .failure(error) }
+        guard !isClosed, !Task.isCancelled, gen == windowGeneration else { return }
+        switch result {
+        case .failure:
+            applyFirstPage(result)
+        case .success:
+            if phase == .thread { refreshWindow() } else { applyFirstPage(result) }
         }
     }
 
@@ -1928,11 +1957,12 @@ public struct SiteCommentPerson: Identifiable {
         if let failedThread = failedPost?.thread {
             replyPlans[failedThread] = .init(pages: max(1, loadedReplyPages[failedThread] ?? 1), exhausted: true)
         }
+        let activeTarget = cardTarget ?? openAt.map { .init(id: $0, marks: true) } ?? startAt.map { .init(id: $0, marks: false) }
         return .init(
             host: host, topPages: max(1, loadedTopPages), topExhausted: loadedTopPages > 0 && !hasMore,
             replyPlans: replyPlans, expandedIDs: Set(threads.filter(\.isExpanded).map(\.id)),
             allowedSnapshotParents: allowedSnapshotParents,
-            cardTarget: cardTarget, account: account, ownAccountID: ownAccountID()?.lowercased(),
+            cardTarget: activeTarget, account: account, ownAccountID: ownAccountID()?.lowercased(),
             blockedFriends: blockedFriendIDs
         )
     }
@@ -1954,6 +1984,7 @@ public struct SiteCommentPerson: Identifiable {
         if mentionsChanged { mentionsOn = built.mentionsOn }
         let changed = built.changed || updated != threads || wasLoading
         withAnimation(wasLoading ? SiteCommentsMotion.arrive : SiteCommentsMotion.quick) {
+            if wasLoading { replacesPreviousState = false }
             (showsSpinner, phase, hasMore, nextCursor, loadedTopPages) = (false, .thread, built.topNext != nil, built.topNext, built.topPages)
             if changed { threads = updated }
             if readOnlyChanged {

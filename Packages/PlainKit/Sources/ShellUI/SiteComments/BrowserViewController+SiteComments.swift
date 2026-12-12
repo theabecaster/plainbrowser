@@ -329,6 +329,9 @@ extension BrowserViewController {
             }
             model.onOpenPassport = { [weak self, weak model] in
                 PassportHost.shared.present { [weak self, weak model] in
+                    #if DEBUG
+                    if SiteCommentsFixtures.requested != nil { return }
+                    #endif
                     // Setting up may have finished, or the account changed, while it was up.
                     guard let self, let model, self.siteCommentsUI.hooks.messages != nil else { return }
                     model.accountChanged(self.siteCommentsAccount())
@@ -349,7 +352,7 @@ extension BrowserViewController {
                 return false
             }
         }
-        followSiteCommentsAccount()
+        followSiteCommentsAccount(for: model)
         hosting.presentationController?.delegate = self
         present(hosting, animated: true)
         // The sheet's first frame is committed with this turn of the run loop.
@@ -446,18 +449,21 @@ extension BrowserViewController {
     }
 
     /// While the sheet is open, the composer's place follows the account (a sign-out elsewhere, a
-    /// ban, the ban's rule arriving).
-    private func followSiteCommentsAccount() {
-        guard let messages = siteCommentsUI.hooks.messages, siteCommentsUI.model != nil else { return }
+    /// ban, the ban's rule arriving). Skipped for scripted fixtures, which own their account.
+    private func followSiteCommentsAccount(for model: SiteCommentsModel) {
+        #if DEBUG
+        if SiteCommentsFixtures.requested != nil { return }
+        #endif
+        guard let messages = siteCommentsUI.hooks.messages, siteCommentsUI.model === model else { return }
         withObservationTracking {
             _ = messages.account
             _ = messages.bannedRule
             _ = messages.conversations.isEmpty
-        } onChange: { [weak self] in
+        } onChange: { [weak self, weak model] in
             Task { @MainActor in
-                guard let self, let model = self.siteCommentsUI.model else { return }
+                guard let self, let model, self.siteCommentsUI.model === model else { return }
                 model.accountChanged(self.siteCommentsAccount())
-                self.followSiteCommentsAccount()
+                self.followSiteCommentsAccount(for: model)
             }
         }
         if case .banned = messages.account, messages.bannedRule == nil {

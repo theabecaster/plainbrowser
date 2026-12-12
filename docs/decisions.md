@@ -5494,10 +5494,13 @@ starts it.
 The cure covers every such state, not one keyboard path. XCTest's counter is
 `+[XCTAnimationsIdleNotifier animationDidStart]` and `animationDidStop`, called from its
 wrappers of the two `UIViewAnimationState` callbacks. In Debug builds under test isolation,
-`Plain/TestAnimationIdle.swift` keeps a small `Ledger` on every state that starts, counting
-`open` starts (once XCTest's start wrapper is in the chain) separately from `uncounted` starts
-(before it). When UIKit frees a state, its remaining `uncounted` and `open` starts are settled
-on the next main-queue turn.
+`Plain/TestAnimationIdle.swift` installs its hooks in `Plain/main.swift` before `UIApplicationMain`
+so every UIKit animation start the app makes is observed from the first callback (an idempotent
+fallback call remains in `AppDelegate` before `IdleProbe`; if the early install ever misses,
+`installedBeforeLaunch` stays false and synthetic stops are suppressed for the whole run). It keeps
+a small `Ledger` on every state that starts, counting `open` starts (once XCTest's start wrapper is
+in the chain) separately from `uncounted` starts (before it). When UIKit frees a state, its
+remaining `uncounted` and `open` starts are settled on the next main-queue turn.
 - **Uncounted-start deficit and reservation (2026-12-12, `fix-dev-flakes-c`).**
   `isAnimationInProgress` only proves some animation is open, not that XCTest still holds a
   freed state's count. Three orders around XCTest's wrapping can otherwise let a synthetic stop
@@ -5506,15 +5509,14 @@ on the next main-queue turn.
   start and a counted start, its uncounted animation stops first, and another counted state B
   frees while A's counted animation still moves; (3) the reverse of (1): A starts before
   wrapping, B and C start after, B frees and reports a synthetic stop (`2 -> 1`), then A stops
-  (`1 -> 0`) while C still moves. One rule closes the whole class:
+  (`1 -> 0`) while C still moves. Installing in `Plain/main.swift` before `UIApplicationMain`
+  ensures every UIKit animation start enters the ledger so the reservation rule covers all starts:
   - A global `uncountedOutstanding` counts uncounted starts not yet stopped and whose state has
     not yet freed.
   - A stop on a ledger consumes `uncounted` first when it has any (decrementing
     `uncountedOutstanding` and, while XCTest's stop wrapper is in the chain, growing global
     `xctestDeficit` by 1); otherwise it consumes `open`. A stop with no ledger or neither count
-    left (either a start before our install or a stop with no start; when XCTest wrapped after us
-    it could not have counted the start, and when XCTest wrapped before us it is uncertain) also
-    grows `xctestDeficit` by 1 while wrapped.
+    left (a stop without a matching recorded start) also grows `xctestDeficit` by 1 while wrapped.
   - A freed ledger releases its remaining `uncounted` starts from `uncountedOutstanding` (XCTest
     never counted them and never will see their stop) and feeds its `open` starts into
     `reportStops`, on a later main-queue turn.

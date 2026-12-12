@@ -13,13 +13,16 @@ import UIKit
 /// keyboard inside it. Nothing is left moving, but the count never matches again, so every later
 /// step waits 60 s for "App animations complete" (docs/decisions.md, "UI test idle stalls").
 ///
-/// How: every state that starts gets a small `Ledger` tied to it, recording `open` starts (started
-/// once XCTest's start wrapper is in the chain) separately from `uncounted` starts (started before
-/// it). XCTest wraps the two callbacks with its own functions (`class_replaceMethod`), so each
-/// wrapper is an implementation living in XCTAutomationSupport: the one ours replaced (XCTest
-/// first), the one IdleProbe's replaces (XCTest between the two), or the outermost one when a
-/// callback fires (XCTest last, as in practice: its session starts after launch). Once seen, it
-/// stays: XCTest never unwraps.
+/// How: installed in `Plain/main.swift` before `UIApplicationMain` so every UIKit animation start
+/// the app makes is observed from the first callback and covered by the reservation rule below (an
+/// idempotent fallback in `AppDelegate` installs before `IdleProbe` if the early lookup ever
+/// misses, but suppresses synthetic stops for the whole run). Every state that starts gets a small
+/// `Ledger` tied to it, recording `open` starts (started once XCTest's start wrapper is in the
+/// chain) separately from `uncounted` starts (started before it). XCTest wraps the two callbacks
+/// with its own functions (`class_replaceMethod`), so each wrapper is an implementation living in
+/// XCTAutomationSupport: the one ours replaced (XCTest first), the one IdleProbe's replaces
+/// (XCTest between the two), or the outermost one when a callback fires (XCTest last, as in
+/// practice: its session starts after launch). Once seen, it stays: XCTest never unwraps.
 ///
 /// One rule closes the whole uncounted-start class (no order of starts, stops and frees around
 /// XCTest's wrapping may let a synthetic stop end a live animation's wait):
@@ -91,6 +94,10 @@ enum TestAnimationIdle {
     private static var pendingSynthetic = 0
     private static var flushScheduled = false
     private static var installed = false
+    /// Whether the hooks installed in `Plain/main.swift` before `UIApplicationMain`. Only then has
+    /// the ledger observed every UIKit animation start in the process; a late fallback install
+    /// suppresses synthetic stops for the whole run so an unseen start cannot cause over-reporting.
+    private static var installedBeforeLaunch = false
 
     /// The open starts of one animation state; freed with it.
     private final class Ledger {
@@ -109,14 +116,15 @@ enum TestAnimationIdle {
         }
     }
 
-    static func balanceFreedStatesIfTesting() {
+    static func balanceFreedStatesIfTesting(beforeLaunch: Bool = false) {
         guard TestIsolation.isActive, !installed,
               let state = NSClassFromString("UIViewAnimationState"),
               let start = class_getInstanceMethod(state, startSelector),
               let stop = class_getInstanceMethod(state, stopSelector) else { return }
 
         installed = true
-        // XCTest wrapped the callbacks before launch finished: ours goes around its wrapper.
+        installedBeforeLaunch = beforeLaunch
+        // XCTest wrapped the callbacks before our install: ours goes around its wrapper.
         if isXCTest(method_getImplementation(start)) { xctestCounts = true }
         if isXCTest(method_getImplementation(stop)) { xctestStops = true }
 
@@ -214,15 +222,14 @@ enum TestAnimationIdle {
                 return
             }
         }
-        // No ledger, or a ledger with neither `uncounted` nor `open` starts left. If XCTest's stop
-        // wrapper is not in the chain yet, XCTest did not receive this stop. If it is, XCTest
-        // received a stop for which we recorded no start: either UIKit stopped a state without ever
-        // starting it, or the start ran before `balanceFreedStatesIfTesting()` installed. When
-        // XCTest wrapped after us (the usual case), it never unwraps and cannot have counted that
-        // earlier start; even when XCTest had already wrapped before us, we cannot tell a start
-        // after XCTest's install from one before it or a stop with no start at all. Because
-        // under-reporting can only cost a 60 s wait while over-reporting hides live motion, any
-        // such wrapped stop adds to the deficit.
+        // No ledger, or a ledger with neither `uncounted` nor `open` starts left. Because
+        // `balanceFreedStatesIfTesting(beforeLaunch: true)` installs in `Plain/main.swift` before
+        // `UIApplicationMain`, every UIKit animation start is observed (and if the fallback in
+        // `AppDelegate` ever ran instead, `installedBeforeLaunch` is false and synthetic stops stay
+        // suppressed for the whole run). If XCTest's stop wrapper is not in the chain yet, XCTest
+        // did not receive this stop. If it is, XCTest received a stop without a matching recorded
+        // start; because under-reporting can only cost a 60 s wait while over-reporting hides live
+        // motion, any such wrapped stop adds to the deficit.
         if xctestStops {
             xctestDeficit += 1
             let reason = ledger == nil ? "no ledger" : "no recorded start"
@@ -261,8 +268,15 @@ enum TestAnimationIdle {
     /// carried `pendingSynthetic`, first pays any `xctestDeficit` from unmatched stops XCTest
     /// already received, then holds back up to `uncountedOutstanding` in `pendingSynthetic` (those
     /// stops may still arrive at XCTest unmatched), and reports only the remainder under
-    /// `isAnimationInProgress`.
+    /// `isAnimationInProgress`. Suppressed for the whole run if the hooks did not install before
+    /// `UIApplicationMain`.
     private static func reportStops(_ count: Int) {
+        guard installedBeforeLaunch else {
+            if count > 0 {
+                IdleProbe.note("ledger: suppressed \(count) synthetic stop(s) (installed after launch)")
+            }
+            return
+        }
         pendingSynthetic += count
         guard pendingSynthetic > 0 else { return }
 

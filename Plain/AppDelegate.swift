@@ -16,8 +16,8 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         MessagesEntry.makeService = { _ = AppServices.shared.startMessages() }
         MessagesBackgroundRefresh.register()
         #if DEBUG
-        // Before the probe: XCTest's wrapper, when it is already there, must be the one this
-        // finds under its own (`TestAnimationIdle`).
+        // Fallback if the pre-launch install in `main.swift` missed (idempotent when already
+        // installed), kept before the probe so XCTest's wrapper stays under `IdleProbe`'s.
         TestAnimationIdle.balanceFreedStatesIfTesting()
         IdleProbe.startIfRequested()
         TestKeyboard.keepSoftwareKeyboardIfTesting()

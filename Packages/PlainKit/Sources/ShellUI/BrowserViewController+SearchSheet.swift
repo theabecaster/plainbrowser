@@ -300,6 +300,9 @@ extension BrowserViewController {
     /// Places everything for `progress` (0 the resting pill, 1 the open sheet): transform and
     /// alpha only.
     func applyFocusProgress(_ progress: CGFloat) {
+        #if DEBUG
+        defer { noteChromeSet() }
+        #endif
         let ui = sheetUI
         guard ui.isLaidOutOpen else { return }
         let p = min(max(progress, 0), 1)

@@ -6,6 +6,8 @@
 /// sample, a model on the collapse's curve off the straight line between the two samples (frame
 /// 16). `BarMotionCheckTests.theCheckReadsRecordedStalls` feeds them to the check itself (`BarMotionCheck`).
 enum BarScrollMotionStalls {
+    /// How many frames of these draw a place set between two samples (re-recorded with set-events).
+    static let unsampledDrawn = 1
     static let runs: [(name: String, gestures: [(name: String, frames: String)])] = [
         ("try 1", [
             ("slow drag down", #"""

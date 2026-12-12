@@ -15,27 +15,30 @@ struct BarMotionCheck {
         let hostText: String, wideHostText: String
         /// The search sheet's morph scales the pill in this frame (the field opening or closing).
         let morphing: Bool
+        /// Every place the bar set for the glass since the last sample (the probe's set-events):
+        /// what a commit between two samples can draw.
+        var sets: [CGRect] = []
     }
 
     /// What a gesture's frames show, judged frame by frame (the live test's `check`, and the
     /// recorded stalls' replay): the frames that fail, and the gesture's numbers.
     struct Judgement {
         var steps: [String] = []
-        var relaxed = 0, lateSteps = 0, pops = 0
+        /// `unsampled`: frames drawn on a place the bar set between two samples, never sampled as
+        /// a model (a stall's commit); `lateSteps`: steps passed by the span rule after a missed tick.
+        var unsampled = 0, lateSteps = 0, pops = 0
         var largest = 0.0, largestTracking = 0.0, largestFinger = 0.0
     }
 
-    /// Every frame-by-frame rule over a gesture's frames, its own two mutations included; the
-    /// bar's curve (`setModels`) must already hold them (`learn`).
+    /// Every frame-by-frame rule over a gesture's frames, its own two mutations included.
     func judge(_ frames: [Sample]) -> Judgement {
         // Drawn as set, every frame (`drawnAsSet`), and the check itself, twice: the same frames
         // with the bar drawn a frame later than the check allows fail it wherever the bar moved,
-        // and the same frames with a missed tick made and the bar drawn 2 pt off its curve in it
-        // fail it there, so neither a bar that lags nor one drawn off its own path is passed by
-        // the allowance after a missed tick.
+        // and the same frames with a missed tick made and the bar drawn 2 pt off every place it
+        // set fail it there, so neither a bar that lags nor one drawn off its own places passes
+        // after a missed tick.
         let tick = Self.tick(frames)
-        let (drawnSteps, relaxedFrames, _) = drawnAsSet(frames)
-        let relaxed = relaxedFrames.count
+        let (drawnSteps, unsampledFrames, _) = drawnAsSet(frames)
         var lateFrames: Set<Int> = []
         var steps = drawnSteps
         if Self.moves(frames) {
@@ -46,7 +49,7 @@ struct BarMotionCheck {
         if !mutated.isEmpty {
             let (_, _, failing) = drawnAsSet(offCurve)
             let passed = mutated.filter { !failing.contains($0) }
-            if !passed.isEmpty { steps.append("the check passed the bar drawn 2 pt off its curve after a missed tick (frames \(passed))") }
+            if !passed.isEmpty { steps.append("the check passed the bar drawn 2 pt off its places after a missed tick (frames \(passed))") }
         }
         var largest = 0.0, largestTracking = 0.0, largestFinger = 0.0
         var pops = 0
@@ -84,8 +87,8 @@ struct BarMotionCheck {
             // stall passes: the frame after the stall draws the bar's true travel over the
             // stall's span in one step. That is what a stalled main thread shows on screen, not a
             // fault of the bar, and it is intended (the lead's ruling of 2026-12-11). It is bounded
-            // by the span's own progress and by the cap below (a tenth of the frames, with the
-            // curve allowance), and a step past the span fails (`aCatchUpPastTheSpanFails`).
+            // by the span's own progress and by the cap below (a tenth of the frames), and a step
+            // past the span fails (`aCatchUpPastTheSpanFails`).
             if index > 1, s.time - last.time > 1.5 * tick || last.time - before.time > 1.5 * tick {
                 let ticks = max(1, (s.time - before.time) / tick - 1)
                 let fingerSpan = max(finger, abs(s.offset - before.offset))
@@ -133,59 +136,32 @@ struct BarMotionCheck {
                 steps.append(String(format: "frame %d: the pill's width turned (%.1f to %.1f)", index, last.drawn.width, s.drawn.width))
             }
         }
-        // Either allowance after a missed tick, on more than a tenth of the frames, fails: a bar
-        // that lags or skips is never hidden as missed ticks.
-        let helped = relaxedFrames.union(lateFrames)
-        if helped.count * 10 > frames.count {
-            steps.append("\(helped.count) of \(frames.count) frames passed by an allowance after a missed tick: more than a tenth")
+        // The span rule after a missed tick, on more than a tenth of the frames, fails: a bar
+        // that skips is never hidden as missed ticks.
+        if lateFrames.count * 10 > frames.count {
+            steps.append("\(lateFrames.count) of \(frames.count) frames passed by an allowance after a missed tick: more than a tenth")
         }
         let lateSteps = lateFrames.count
-        return Judgement(steps: steps, relaxed: relaxed, lateSteps: lateSteps, pops: pops,
+        return Judgement(steps: steps, unsampled: unsampledFrames.count, lateSteps: lateSteps, pops: pops,
                          largest: largest, largestTracking: largestTracking, largestFinger: largestFinger)
     }
 
-    /// The glass as the bar set it, by collapse progress, from every gesture so far (never a drawn
-    /// rect, and never a frame of the search sheet's morph): the collapse places the glass from
-    /// the progress alone, so these models are the bar's own curve, sampled densely by the slow
-    /// drags. Sorted by progress.
-    private(set) var setModels: [(progress: Double, rect: CGRect)] = []
-
-    mutating func learn(_ frames: [Sample]) {
-        setModels += frames.filter { !$0.morphing }.map { ($0.progress, $0.model) }
-        setModels.sort { $0.progress < $1.progress }
-    }
-
-    /// Drawn as set: each frame's drawn glass is this frame's model or the last frame's (the model
-    /// may move after the frame's sample, before its commit). Around a missed tick (a gap of more
-    /// than one and a half ticks between two samples) a commit can carry a model the probe never
-    /// sampled: touches held up by the stall arrive together, and more than one model is set
-    /// between two samples. That commit shows in the late sample itself or in the frame after it
-    /// (the drawn rect is a frame behind its model): in those two frames only, a drawn rect on the
-    /// bar's own curve (`setModels`, the models it set) at a progress strictly between this
-    /// frame's sample and the last one's, every edge within half a point, is a model the bar set.
-    /// Never where the bar retraces its path (`retraces`: a model or drawing from its earlier pass,
-    /// drawn late, lies between the samples again), and never at a turn (`turns`), where the path just taken lies between the two samples. The
-    /// cap on the frames that need it is the gesture's (`judge`). Returns the frames that fail
-    /// (described, and their indices), and the frames the allowance passed.
-    private func drawnAsSet(_ frames: [Sample]) -> (steps: [String], relaxed: Set<Int>, failing: Set<Int>) {
-        let tick = Self.tick(frames)
-        var steps: [String] = [], relaxed: Set<Int> = [], failing: Set<Int> = []
+    /// Drawn as set: each frame's drawn glass is within 1.5 pt of a place the bar set for it
+    /// lately: this frame's model or the last frame's (the model may move after the frame's sample,
+    /// before its commit), or any place the probe saw the bar set since the sample before last
+    /// (`Sample.sets`). Around a missed tick a commit can carry a place set between two samples
+    /// (touches held up by the stall arrive together): the probe noted it as set, so it is read,
+    /// not guessed. A place set longer ago (a stale model replayed, a frame of lag) is in none of
+    /// these and fails. Returns the frames that fail (described, and their indices), and the
+    /// frames drawn on a set place no sample showed as a model.
+    private func drawnAsSet(_ frames: [Sample]) -> (steps: [String], unsampled: Set<Int>, failing: Set<Int>) {
+        var steps: [String] = [], unsampled: Set<Int> = [], failing: Set<Int> = []
         for (index, s) in frames.enumerated() {
-            let previousModel = index > 0 ? frames[index - 1].model : s.model
-            guard Self.distance(s.drawn, s.model) > 1.5, Self.distance(s.drawn, previousModel) > 1.5 else { continue }
-            let late = index > 0 && s.time - frames[index - 1].time > 1.5 * tick
-            let afterLate = index > 1 && frames[index - 1].time - frames[index - 2].time > 1.5 * tick
-            // Never where the bar retraces its path: when its path before the last move crossed a
-            // progress strictly between the two samples, every model it set there, sampled or
-            // not, and every drawing of them, lies between them again, and a bar drawn late
-            // replays one. A bar that moves one way never retraces: its older path lies outside
-            // the span, off the curve between the two samples.
-            let retraces = Self.retraces(frames, at: index)
-            // Nor at a turn: between two samples either side of a turn lies the path the bar just
-            // took, every model it set there, so a bar drawn frames late would pass as one the
-            // probe missed. A turn under a stall has no allowance: drawn as set, or it fails.
-            if late || afterLate, !retraces, !Self.turns(frames, at: index), onCurve(s.drawn, between: frames[index - 1], and: s) {
-                relaxed.insert(index)
+            let previous = index > 0 ? frames[index - 1] : s
+            guard Self.distance(s.drawn, s.model) > 1.5, Self.distance(s.drawn, previous.model) > 1.5 else { continue }
+            let recent = s.sets + (index > 0 ? previous.sets : [])
+            if recent.contains(where: { Self.distance(s.drawn, $0) <= 1.5 }) {
+                unsampled.insert(index)
                 continue
             }
             failing.insert(index)
@@ -193,34 +169,7 @@ struct BarMotionCheck {
                                 s.drawn.minX, s.drawn.minY, s.drawn.width, s.drawn.height,
                                 s.model.minX, s.model.minY, s.model.width, s.model.height))
         }
-        return (steps, relaxed, failing)
-    }
-
-    /// Whether the bar's path before the last move crossed a progress strictly between the last
-    /// sample's and this one's: the bar is going back over a path it took. The path, not only the
-    /// samples: between two samples the bar passed every progress between theirs and was drawn
-    /// there in frames the probe saw only as drawn rects, so a late frame replaying one of those
-    /// drawings lies on the curve between the samples again (Codex round 5's case). The last move
-    /// itself is the turn rule's (`turns`).
-    private static func retraces(_ frames: [Sample], at index: Int) -> Bool {
-        guard index >= 3 else { return false }
-        let (low, high) = (min(frames[index - 1].progress, frames[index].progress), max(frames[index - 1].progress, frames[index].progress))
-        return (1...(index - 2)).contains { k in
-            let (a, b) = (min(frames[k - 1].progress, frames[k].progress), max(frames[k - 1].progress, frames[k].progress))
-            return min(b, high) - max(a, low) > 0.000_1
-        }
-    }
-
-    /// Whether the bar's progress moves the other way from the last sample to this one than in
-    /// its last move before (a held bar's last move counts).
-    private static func turns(_ frames: [Sample], at index: Int) -> Bool {
-        let now = frames[index].progress - frames[index - 1].progress
-        guard abs(now) > 0.000_1 else { return false }
-        for k in stride(from: index - 1, to: 0, by: -1) {
-            let before = frames[k].progress - frames[k - 1].progress
-            if abs(before) > 0.000_1 { return (before > 0) != (now > 0) }
-        }
-        return false
+        return (steps, unsampled, failing)
     }
 
     /// The probe's tick: the median time between two samples.
@@ -229,38 +178,11 @@ struct BarMotionCheck {
         return gaps.isEmpty ? 1.0 / 60 : gaps[gaps.count / 2]
     }
 
-    /// Whether `r` is the bar's own glass at a progress strictly between samples `a` and `b`: on
-    /// the curve through their models and every model the bar set at a progress between theirs
-    /// (`setModels`), straight between two neighbouring models, every edge within half a point.
-    private func onCurve(_ r: CGRect, between a: Sample, and b: Sample) -> Bool {
-        let (low, high) = a.progress < b.progress ? (a, b) : (b, a)
-        guard high.progress - low.progress > 0.0001 else { return false }
-        let inside = setModels.filter { $0.progress > low.progress && $0.progress < high.progress }
-        let points = [(progress: low.progress, rect: low.model)] + inside + [(progress: high.progress, rect: high.model)]
-        for (p, q) in zip(points, points.dropFirst()) {
-            guard let t = Self.along(r, from: p.rect, to: q.rect) else { continue }
-            let progress = p.progress + t * (q.progress - p.progress)
-            if progress > low.progress, progress < high.progress { return true }
-        }
-        return false
-    }
-
-    /// Where `r` lies on the straight line from `a` to `b` (0 at `a`, 1 at `b`), every edge within
-    /// half a point, or nil. Two models less than half a point apart: their middle, if `r` is
-    /// within half a point of it.
-    private static func along(_ r: CGRect, from a: CGRect, to b: CGRect) -> Double? {
-        let ea = [a.minX, a.minY, a.maxX, a.maxY], eb = [b.minX, b.minY, b.maxX, b.maxY], er = [r.minX, r.minY, r.maxX, r.maxY]
-        guard let k = (0..<4).max(by: { abs(eb[$0] - ea[$0]) < abs(eb[$1] - ea[$1]) }) else { return nil }
-        let t = abs(eb[k] - ea[k]) > 0.5 ? (er[k] - ea[k]) / (eb[k] - ea[k]) : 0.5
-        guard t >= 0, t <= 1 else { return nil }
-        return (0..<4).allSatisfy({ abs(ea[$0] + t * (eb[$0] - ea[$0]) - er[$0]) <= 0.5 }) ? Double(t) : nil
-    }
-
-    /// The frames with a missed tick made and the bar drawn off its curve in it (the check's own
+    /// The frames with a missed tick made and the bar drawn off its places in it (the check's own
     /// test): at up to three frames where the bar moved more than 3 pt (the first, the middle and
     /// the last such), the frame's sample is made two ticks late and its glass drawn at the middle
-    /// of the last frame's model and this one's, grown by 2 pt on every edge. A grown glass is off
-    /// the bar's curve at every progress (the collapse never grows the glass's width and height
+    /// of the last frame's model and this one's, grown by 2 pt on every edge. A grown glass is
+    /// none of the places the bar set (the collapse never grows the glass's width and height
     /// together, and the hide moves it at one size). Returns the frames and the mutated indices.
     private static func offCurveInAGap(_ frames: [Sample], tick: Double) -> (frames: [Sample], mutated: [Int]) {
         func edge(_ a: CGRect, _ b: CGRect) -> CGFloat {
@@ -281,7 +203,7 @@ struct BarMotionCheck {
             return Sample(time: s.time + delay, offset: s.offset, tracking: s.tracking, progress: s.progress, drawn: drawn, model: s.model,
                           barTop: s.barTop, barAlpha: s.barAlpha, animations: s.animations, inset: s.inset, keys: s.keys,
                           host: s.host, hostAlpha: s.hostAlpha, wideHost: s.wideHost, wideHostAlpha: s.wideHostAlpha,
-                          hostText: s.hostText, wideHostText: s.wideHostText, morphing: s.morphing)
+                          hostText: s.hostText, wideHostText: s.wideHostText, morphing: s.morphing, sets: s.sets)
         }
         return (result, mutated)
     }
@@ -295,7 +217,7 @@ struct BarMotionCheck {
             return Sample(time: s.time, offset: s.offset, tracking: s.tracking, progress: s.progress, drawn: drawn, model: s.model,
                           barTop: s.barTop, barAlpha: s.barAlpha, animations: s.animations, inset: s.inset, keys: s.keys,
                           host: s.host, hostAlpha: s.hostAlpha, wideHost: s.wideHost, wideHostAlpha: s.wideHostAlpha,
-                          hostText: s.hostText, wideHostText: s.wideHostText, morphing: s.morphing)
+                          hostText: s.hostText, wideHostText: s.wideHostText, morphing: s.morphing, sets: s.sets)
         }
     }
 
@@ -320,11 +242,18 @@ struct BarMotionCheck {
     /// A frame as one line of text: what the live test attaches for reading a failure, and what
     /// `sample(fromReport:)` reads back (the recorded stalls are such lines).
     static func report(_ s: Sample) -> String {
-        String(format: "%.4f off %.2f trk %d p %.4f drawn %.2f %.2f %.2f %.2f model %.2f %.2f %.2f %.2f bar %.2f/%.2f anim %d %@ inset %.2f host %.2f %.2f %.2f wide %.2f %.2f %.2f '%@' '%@' morph %d",
+        String(format: "%.4f off %.2f trk %d p %.4f drawn %.2f %.2f %.2f %.2f model %.2f %.2f %.2f %.2f bar %.2f/%.2f anim %d %@ inset %.2f host %.2f %.2f %.2f wide %.2f %.2f %.2f '%@' '%@' morph %d%@",
                s.time, s.offset, s.tracking ? 1 : 0, s.progress, s.drawn.minX, s.drawn.minY, s.drawn.width, s.drawn.height,
                s.model.minX, s.model.minY, s.model.width, s.model.height, s.barTop, s.barAlpha, s.animations, s.keys, s.inset,
                s.host.minX, s.host.width, s.hostAlpha, s.wideHost.minX, s.wideHost.width, s.wideHostAlpha, s.hostText, s.wideHostText,
-               s.morphing ? 1 : 0)
+               s.morphing ? 1 : 0, Self.setsText(s.sets))
+    }
+
+    /// The sets as `report` writes them: " sets <count> x y w h …", or nothing without any.
+    private static func setsText(_ sets: [CGRect]) -> String {
+        guard !sets.isEmpty else { return "" }
+        let values = sets.flatMap { [$0.minX, $0.minY, $0.width, $0.height] }.map { String(format: "%.2f", $0) }
+        return " sets \(sets.count) " + values.joined(separator: " ")
     }
 
     /// A frame as `report` writes it, or nil.
@@ -350,6 +279,16 @@ struct BarMotionCheck {
                       keys: words[(animAt + 2)..<insetAt].joined(separator: " "),
                       host: CGRect(x: host[0], y: 0, width: host[1], height: drawn[3]), hostAlpha: host[2],
                       wideHost: CGRect(x: wide[0], y: 0, width: wide[1], height: drawn[3]), wideHostAlpha: wide[2],
-                      hostText: quoted[1], wideHostText: quoted[3], morphing: quoted[4].contains("morph 1"))
+                      hostText: quoted[1], wideHostText: quoted[3], morphing: quoted[4].contains("morph 1"),
+                      sets: sets(after: String(quoted[4...].joined(separator: "'"))))
+    }
+
+    /// The sets after a report's last quote (`setsText`), none when it notes none.
+    private static func sets(after tail: String) -> [CGRect] {
+        let words = tail.split(separator: " ").map(String.init)
+        guard let at = words.firstIndex(of: "sets"), at + 1 < words.count, let count = Int(words[at + 1]) else { return [] }
+        let values = words.dropFirst(at + 2).compactMap { Double($0) }
+        guard values.count == count * 4 else { return [] }
+        return (0..<count).map { CGRect(x: values[4 * $0], y: values[4 * $0 + 1], width: values[4 * $0 + 2], height: values[4 * $0 + 3]) }
     }
 }

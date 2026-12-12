@@ -22,8 +22,8 @@ final class BarScrollMotionTests: XCTestCase {
     private var server: TestServer!
 
     private typealias Sample = BarMotionCheck.Sample
-    /// The frame rules, and the bar's curve learned from every gesture so far.
-    private var motion = BarMotionCheck()
+    /// The frame rules.
+    private let motion = BarMotionCheck()
 
     private var summaries: [String] = []
 
@@ -46,7 +46,6 @@ final class BarScrollMotionTests: XCTestCase {
         waitForRest(state)
         let resting = samples(probe).last?.model ?? .zero
         let restingWidth = resting.width
-        motion.learn(samples(probe))
 
         func point(_ y: CGFloat) -> XCUICoordinate { webView.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: y)) }
 
@@ -264,7 +263,6 @@ final class BarScrollMotionTests: XCTestCase {
             XCTAssertLessThanOrEqual(abs(end - returns), 0.001, "\(name): the bar rests at \(end), not \(returns)")
         }
         attach(frames, named: name)
-        motion.learn(frames)
 
         let judged = motion.judge(frames)
         let steps = judged.steps
@@ -303,9 +301,9 @@ final class BarScrollMotionTests: XCTestCase {
             }
             summaries.append("\(name): the second touch came \(interrupted ? "while the bar or the page moved" : "at rest")")
         }
-        summaries.append(String(format: "%@: %d frames over %.2f s (%.0f Hz); largest edge step %.1f pt/frame (%.1f while tracking, finger up to %.1f pt/frame); host pops %d; drawn on the bar's curve between two samples around a missed tick %d; steps allowed over a missed tick %d",
+        summaries.append(String(format: "%@: %d frames over %.2f s (%.0f Hz); largest edge step %.1f pt/frame (%.1f while tracking, finger up to %.1f pt/frame); host pops %d; drawn on a place set between two samples %d; steps allowed over a missed tick %d",
                                 name, frames.count, span, span > 0 ? Double(frames.count - 1) / span : 0, judged.largest, judged.largestTracking,
-                                judged.largestFinger, judged.pops, judged.relaxed, judged.lateSteps))
+                                judged.largestFinger, judged.pops, judged.unsampled, judged.lateSteps))
         XCTAssertTrue(steps.isEmpty, "\(name): \(steps.prefix(8).joined(separator: "; "))")
     }
 
@@ -330,6 +328,15 @@ final class BarScrollMotionTests: XCTestCase {
         XCTAssertTrue(rested, "the bar did not come to rest")
     }
 
+    /// The places the bar set since the last sample, as the probe writes them ("time x y w h",
+    /// `|`-separated): the rects.
+    private static func sets(_ field: String) -> [CGRect] {
+        field.split(separator: "|").compactMap { set in
+            let v = set.split(separator: " ").compactMap { Double($0) }
+            return v.count == 5 ? CGRect(x: v[1], y: v[2], width: v[3], height: v[4]) : nil
+        }
+    }
+
     private func samples(_ probe: XCUIElement) -> [Sample] {
         let value = probe.value as? String ?? ""
         return value.split(separator: ";").compactMap { line in
@@ -343,7 +350,8 @@ final class BarScrollMotionTests: XCTestCase {
                 barTop: n[12], barAlpha: n[13], animations: Int(n[14]), inset: n[15], keys: parts[16],
                 host: rect(17), hostAlpha: n[21], wideHost: rect(22), wideHostAlpha: n[26],
                 hostText: parts[27], wideHostText: parts.count > 28 ? parts[28] : "",
-                morphing: parts.count > 29 && parts[29] == "1"
+                morphing: parts.count > 29 && parts[29] == "1",
+                sets: parts.count > 30 ? Self.sets(parts[30]) : []
             )
         }
     }

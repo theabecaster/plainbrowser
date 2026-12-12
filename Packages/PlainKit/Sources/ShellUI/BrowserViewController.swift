@@ -43,6 +43,10 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     let panes = PanesController()
     /// The Duo layout: panes, sidebar, the chrome's lane, folds (`+Panes`, `+SideTabs`).
     let duo = DuoUIState()
+    #if DEBUG
+    /// `-PlainChromeProbe`'s probe (`+ChromeProbe`): told of every glass place the bar sets.
+    weak var chromeProbe: ChromeProbe?
+    #endif
     /// The side pane beside the page on a wide screen (`+SidePane`).
     let sidePaneUI = SidePaneUIState()
     /// The keyboard shortcuts' focus, the system's undo for a close, the pinch to the overview
@@ -1497,6 +1501,9 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
 
     /// Places the pill and button bar for collapse `progress` with transform and alpha only.
     func applyCollapse(_ progress: CGFloat) {
+        #if DEBUG
+        defer { noteChromeSet() }
+        #endif
         // The suggestion sits by the whole bar; a bar on its way down takes it away.
         if progress > 0 { hideDarkPagesSuggestion() }
         // While the search sheet holds the pill and the bar, their place is its progress.

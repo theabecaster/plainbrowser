@@ -1157,87 +1157,118 @@ import WebEngine
             MessagesEntry.service = previousService
         }
 
-        let narrowLayout = DuoLayout(DuoLayoutInput(
-            pageArea: CGRect(x: 0, y: 0, width: 390, height: 844),
-            isRegularWidth: false, isRegularHeight: true, tabLayout: .above, requestedSidebar: .hidden,
-            paneCount: 1, tabCount: 1, division: nil, isDivisionActive: false,
-            sidePaneOpen: false, sidePaneWidth: .narrow, sidePaneTakesOver: false
-        ))
-        let wideLayout = DuoLayout(DuoLayoutInput(
-            pageArea: CGRect(x: 0, y: 24, width: 951, height: 645),
-            isRegularWidth: true, isRegularHeight: true, tabLayout: .above, requestedSidebar: .rail,
-            paneCount: 1, tabCount: 1, division: nil, isDivisionActive: false,
-            sidePaneOpen: false, sidePaneWidth: .narrow, sidePaneTakesOver: false
-        ))
-
         // 1. Narrow -> Wide with only the narrow surface already created: stale open must open in
         //    the wide side-pane controller (creating it hidden), never in the hidden surface.
-        let browser1 = try Self.makeBrowser()
-        browser1.view.bounds = CGRect(x: 0, y: 0, width: 390, height: 844)
-        browser1.duo.layout = narrowLayout
-        #expect(browser1.showMessages(cause: .user))
-        #expect(browser1.setMessagesOpen(false, motion: .instant, cause: .user))
-        #expect(browser1.messagesUI.surface != nil)
-        #expect(browser1.sidePaneUI.controller?.messages == nil)
+        do {
+            let browser1 = try Self.makeBrowser()
+            let window1 = Self.makeWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+            browser1.traitOverrides.horizontalSizeClass = .compact
+            browser1.traitOverrides.verticalSizeClass = .regular
+            window1.rootViewController = browser1
+            window1.isHidden = false
+            defer {
+                browser1.sheetUI.driver.jump(to: 0)
+                browser1.messagesUI.surfaceDriver.jump(to: 0)
+                browser1.sidePaneUI.divider?.cancel(relayout: false)
+                window1.isHidden = true
+                window1.rootViewController = nil
+            }
+            browser1.updateTraitsIfNeeded()
+            browser1.updateDuoLayout()
+            browser1.view.layoutIfNeeded()
+            #expect(browser1.duo.layout?.sidePaneAvailable == false)
+            #expect(browser1.showMessages(cause: .user))
+            #expect(browser1.setMessagesOpen(false, motion: .instant, cause: .user))
+            #expect(browser1.messagesUI.surface != nil)
+            #expect(browser1.sidePaneUI.controller?.messages == nil)
 
-        browser1.view.bounds = CGRect(x: 0, y: 0, width: 951, height: 669)
-        browser1.duo.layout = wideLayout
-        browser1.messagesFollowLayout()
-        #expect(browser1.messagesUI.surface != nil)
-        #expect(browser1.sidePaneUI.controller?.messages == nil)
+            window1.frame = CGRect(x: 0, y: 0, width: 951, height: 669)
+            browser1.view.frame = window1.bounds
+            browser1.traitOverrides.horizontalSizeClass = .regular
+            browser1.traitOverrides.verticalSizeClass = .regular
+            browser1.updateTraitsIfNeeded()
+            browser1.updateDuoLayout()
+            browser1.view.layoutIfNeeded()
+            browser1.messagesFollowLayout()
+            #expect(browser1.duo.layout?.sidePaneAvailable == true)
+            #expect(browser1.messagesUI.surface != nil)
+            #expect(browser1.sidePaneUI.controller?.messages == nil)
 
-        let staleWideTicket = browser1.sidePaneUI.ticket()
-        #expect(browser1.openSidePane(.history, cause: .user))
-        let openedWide = browser1.openMessages(
-            conversationID: targetID.uuidString, cause: .late(staleWideTicket, door: "notification")
-        )
-        #expect(!openedWide)
-        #expect(browser1.sidePaneUI.isRequested)
-        #expect(browser1.sidePaneUI.section == .history)
-        #expect(browser1.sidePaneUI.controller?.section == .history)
-        #expect(browser1.messagesUI.surface?.openConversation == nil)
-        let widePaneMessages = try #require(browser1.sidePaneUI.controller?.messages)
-        #expect(widePaneMessages.openConversation == targetID)
-        #expect(!widePaneMessages.isShown)
+            let staleWideTicket = browser1.sidePaneUI.ticket()
+            #expect(browser1.openSidePane(.history, cause: .user))
+            let openedWide = browser1.openMessages(
+                conversationID: targetID.uuidString, cause: .late(staleWideTicket, door: "notification")
+            )
+            #expect(!openedWide)
+            #expect(browser1.sidePaneUI.isRequested)
+            #expect(browser1.sidePaneUI.section == .history)
+            #expect(browser1.sidePaneUI.controller?.section == .history)
+            #expect(browser1.messagesUI.surface?.openConversation == nil)
+            let widePaneMessages = try #require(browser1.sidePaneUI.controller?.messages)
+            #expect(widePaneMessages.openConversation == targetID)
+            #expect(!widePaneMessages.isShown)
 
-        #expect(browser1.showMessages(cause: .user))
-        #expect(browser1.sidePaneUI.controller?.messages?.openConversation == targetID)
-        #expect(browser1.sidePaneUI.controller?.messages?.isShown == true)
+            #expect(browser1.showMessages(cause: .user))
+            #expect(browser1.sidePaneUI.controller?.messages?.openConversation == targetID)
+            #expect(browser1.sidePaneUI.controller?.messages?.isShown == true)
+        }
 
         // 2. Wide -> Narrow with only the wide side-pane controller already created: stale open
         //    must open in the narrow surface (creating it hidden), never in the hidden pane.
-        let browser2 = try Self.makeBrowser()
-        browser2.view.bounds = CGRect(x: 0, y: 0, width: 951, height: 669)
-        browser2.duo.layout = wideLayout
-        #expect(browser2.showMessages(cause: .user))
-        #expect(browser2.closeSidePane(animated: false, cause: .user))
-        #expect(browser2.sidePaneUI.controller?.messages != nil)
-        #expect(browser2.messagesUI.surface == nil)
+        do {
+            let browser2 = try Self.makeBrowser()
+            let window2 = Self.makeWindow(frame: CGRect(x: 0, y: 0, width: 951, height: 669))
+            browser2.traitOverrides.horizontalSizeClass = .regular
+            browser2.traitOverrides.verticalSizeClass = .regular
+            window2.rootViewController = browser2
+            window2.isHidden = false
+            defer {
+                browser2.sheetUI.driver.jump(to: 0)
+                browser2.messagesUI.surfaceDriver.jump(to: 0)
+                browser2.sidePaneUI.divider?.cancel(relayout: false)
+                window2.isHidden = true
+                window2.rootViewController = nil
+            }
+            browser2.updateTraitsIfNeeded()
+            browser2.updateDuoLayout()
+            browser2.view.layoutIfNeeded()
+            #expect(browser2.duo.layout?.sidePaneAvailable == true)
+            #expect(browser2.showMessages(cause: .user))
+            #expect(browser2.closeSidePane(animated: false, cause: .user))
+            #expect(browser2.sidePaneUI.controller?.messages != nil)
+            #expect(browser2.messagesUI.surface == nil)
 
-        browser2.view.bounds = CGRect(x: 0, y: 0, width: 390, height: 844)
-        browser2.duo.layout = narrowLayout
-        browser2.messagesFollowLayout()
-        #expect(browser2.sidePaneUI.controller?.messages != nil)
-        #expect(browser2.messagesUI.surface == nil)
+            window2.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
+            browser2.view.frame = window2.bounds
+            browser2.traitOverrides.horizontalSizeClass = .compact
+            browser2.traitOverrides.verticalSizeClass = .regular
+            browser2.updateTraitsIfNeeded()
+            browser2.updateDuoLayout()
+            browser2.view.layoutIfNeeded()
+            browser2.messagesFollowLayout()
+            #expect(browser2.duo.layout?.sidePaneAvailable == false)
+            #expect(browser2.sidePaneUI.controller?.messages != nil)
+            #expect(browser2.messagesUI.surface == nil)
 
-        let staleNarrowTicket = browser2.sidePaneUI.ticket()
-        browser2.sidePaneUI.set(requested: true, section: .history, cause: .user)
-        let openedNarrow = browser2.openMessages(
-            conversationID: targetID.uuidString, cause: .late(staleNarrowTicket, door: "passport")
-        )
-        #expect(!openedNarrow)
-        #expect(!browser2.isMessagesSurfaceOpen)
-        #expect(browser2.sidePaneUI.isRequested)
-        #expect(browser2.sidePaneUI.section == .history)
-        #expect(browser2.sidePaneUI.controller?.messages?.openConversation == nil)
-        let narrowSurface = try #require(browser2.messagesUI.surface)
-        #expect(narrowSurface.openConversation == targetID)
-        #expect(!narrowSurface.isShown)
-        #expect(narrowSurface.view.isHidden)
+            let staleNarrowTicket = browser2.sidePaneUI.ticket()
+            browser2.sidePaneUI.set(requested: true, section: .history, cause: .user)
+            let openedNarrow = browser2.openMessages(
+                conversationID: targetID.uuidString, cause: .late(staleNarrowTicket, door: "passport")
+            )
+            #expect(!openedNarrow)
+            #expect(!browser2.isMessagesSurfaceOpen)
+            #expect(browser2.sidePaneUI.isRequested)
+            #expect(browser2.sidePaneUI.section == .history)
+            #expect(browser2.sidePaneUI.controller?.messages?.openConversation == nil)
+            let narrowSurface = try #require(browser2.messagesUI.surface)
+            #expect(narrowSurface.openConversation == targetID)
+            #expect(!narrowSurface.isShown)
+            #expect(narrowSurface.view.isHidden)
 
-        #expect(browser2.showMessages(cause: .user))
-        #expect(browser2.messagesUI.surface?.openConversation == targetID)
-        #expect(browser2.messagesUI.surface?.isShown == true)
+            #expect(browser2.showMessages(cause: .user))
+            #expect(browser2.messagesUI.surface?.openConversation == targetID)
+            #expect(browser2.messagesUI.surface?.isShown == true)
+        }
     }
 
     // MARK: P4 — Show Tabs matches dev's fallback for both current and stale tickets
@@ -1603,6 +1634,8 @@ import WebEngine
             window.isHidden = true
             window.rootViewController = nil
         }
+        let initialTab = browser.session.tabs.newTab(url: URL(string: "https://example.com/initial")!)
+        browser.show(initialTab)
         browser.sidePaneUI.set(requested: true, section: .messages, cause: .user)
         browser.updateDuoLayout()
         browser.view.layoutIfNeeded()
@@ -1633,6 +1666,7 @@ import WebEngine
         //    its fade completion is invalidated, B opens, and History stays selected.
         opener.answerNext(false)
         await Self.waitUntil { !browser.messagesUI.isOfferingCardToApp }
+        #expect(!browser.messagesUI.isOfferingCardToApp)
 
         #expect(browser.isShowingPostViewer)
         #expect(browser.messagesUI.viewer.content?.url == urlB)
@@ -1658,6 +1692,7 @@ import WebEngine
         #expect(browser.messagesUI.viewer.content?.url == urlB)
         #expect(browser.session.tabs.entries(private: false).count == tabCountBeforeExplicit)
         await Self.waitForPostViewerPhase(browser, .closed)
+        #expect(browser.messagesUI.viewer.rules.phase == .closed)
     }
 
     // MARK: R4 — Queued popup child from viewer tab survives automatic close during and after fade
@@ -2069,17 +2104,64 @@ import WebEngine
         }
     }
 
+    @MainActor
+    private final class ExpiringWait {
+        private var continuation: CheckedContinuation<Bool, Never>?
+        private var onFinish: (@MainActor () -> Void)?
+        private var timer: Timer?
+
+        init(
+            timeout: TimeInterval,
+            continuation: CheckedContinuation<Bool, Never>,
+            onFinish: @escaping @MainActor () -> Void
+        ) {
+            self.continuation = continuation
+            self.onFinish = onFinish
+            let timer = Timer(timeInterval: timeout, repeats: false) { _ in
+                MainActor.assumeIsolated {
+                    self.finish(false)
+                }
+            }
+            self.timer = timer
+            RunLoop.main.add(timer, forMode: .common)
+        }
+
+        func finish(_ succeeded: Bool) {
+            guard let continuation else { return }
+            self.continuation = nil
+            timer?.invalidate()
+            timer = nil
+            let cleanup = onFinish
+            onFinish = nil
+            cleanup?()
+            continuation.resume(returning: succeeded)
+        }
+    }
+
     #if DEBUG
-    private static func waitForPostViewerPhase(_ browser: BrowserViewController, _ target: PostViewerPhase) async {
+    private static func waitForPostViewerPhase(
+        _ browser: BrowserViewController,
+        _ target: PostViewerPhase,
+        timeout: TimeInterval = 5,
+        sourceLocation: SourceLocation = #_sourceLocation
+    ) async {
         guard browser.messagesUI.viewer.rules.phase != target else { return }
-        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+        let reached = await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
             let previous = browser.messagesUI.viewer.debugOnPhaseChange
+            let wait = ExpiringWait(timeout: timeout, continuation: continuation) {
+                browser.messagesUI.viewer.debugOnPhaseChange = previous
+            }
             browser.messagesUI.viewer.debugOnPhaseChange = { phase in
                 previous?(phase)
                 guard phase == target else { return }
-                browser.messagesUI.viewer.debugOnPhaseChange = previous
-                continuation.resume()
+                wait.finish(true)
             }
+        }
+        if !reached {
+            Issue.record(
+                "Timed out waiting for post viewer phase \(target) (current: \(browser.messagesUI.viewer.rules.phase))",
+                sourceLocation: sourceLocation
+            )
         }
     }
     #endif
@@ -2112,27 +2194,47 @@ import WebEngine
     private final class ControlledAppLinkOpener: AppLinkOpening {
         private var pending: [(url: URL, continuation: CheckedContinuation<Bool, Never>)] = []
         private(set) var receivedCount = 0
-        private var waiters: [(target: Int, continuation: CheckedContinuation<Void, Never>)] = []
+        private var waiters: [(id: UUID, target: Int, wait: ExpiringWait)] = []
 
         func openInApp(_ url: URL) async -> Bool {
             await withCheckedContinuation { continuation in
                 pending.append((url, continuation))
                 receivedCount += 1
-                var remaining: [(target: Int, continuation: CheckedContinuation<Void, Never>)] = []
+                var remaining: [(id: UUID, target: Int, wait: ExpiringWait)] = []
+                var ready: [ExpiringWait] = []
                 for waiter in waiters {
                     if receivedCount >= waiter.target {
-                        waiter.continuation.resume()
+                        ready.append(waiter.wait)
                     } else {
                         remaining.append(waiter)
                     }
                 }
                 waiters = remaining
+                for wait in ready {
+                    wait.finish(true)
+                }
             }
         }
 
-        func waitForRequestCount(_ target: Int) async {
+        func waitForRequestCount(
+            _ target: Int,
+            timeout: TimeInterval = 5,
+            sourceLocation: SourceLocation = #_sourceLocation
+        ) async {
             guard receivedCount < target else { return }
-            await withCheckedContinuation { waiters.append((target, $0)) }
+            let id = UUID()
+            let reached = await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
+                let wait = ExpiringWait(timeout: timeout, continuation: continuation) { [weak self] in
+                    self?.waiters.removeAll { $0.id == id }
+                }
+                waiters.append((id, target, wait))
+            }
+            if !reached {
+                Issue.record(
+                    "Timed out waiting for AppLinkOpener request count \(target) (received: \(receivedCount))",
+                    sourceLocation: sourceLocation
+                )
+            }
         }
 
         func answerNext(_ opened: Bool) {

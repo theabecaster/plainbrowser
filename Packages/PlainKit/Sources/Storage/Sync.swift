@@ -381,11 +381,12 @@ extension AppDatabase {
     /// kept; an uppercase id from a pre-fix build is replaced once with a lowercase one, and its
     /// old record (`replaced`) is forgotten here and deleted from iCloud.
     ///
-    /// When `keychainAvailable` is true, `kept` is nil, and a lowercase stored id carries the
-    /// bound marker (`SyncSchema.deviceIDBoundKey`), this database was restored onto another phone
-    /// (or its Keychain was wiped): a new lowercase id is made and the local device record row is
-    /// forgotten without returning the old name as `replaced`, because the original phone still
-    /// owns that record in iCloud.
+    /// When `keychainAvailable` is true and a lowercase stored id carries the bound marker
+    /// (`SyncSchema.deviceIDBoundKey`), a database whose Keychain is empty (`kept == nil`) or holds
+    /// a different lowercase id was restored onto another phone (or its Keychain was wiped): the
+    /// phone uses its own kept id or makes a new lowercase one, and forgets the local device record
+    /// row without returning the old name as `replaced`, because the original phone still owns that
+    /// record in iCloud.
     public func syncDeviceID(kept: String?, keychainAvailable: Bool = false) async throws -> (id: String, replaced: String?) {
         try await writer.write { db in
             let stored = try Data.fetchOne(
@@ -396,7 +397,8 @@ extension AppDatabase {
             ) != nil
             let validKept = kept.flatMap { OtherDevice.isPreFixDeviceRecordName($0) ? nil : $0 }
             let validStored = stored.flatMap { OtherDevice.isPreFixDeviceRecordName($0) ? nil : $0 }
-            let restored = keychainAvailable && kept == nil && validStored != nil && isBound
+            let restored = keychainAvailable && isBound && validStored != nil
+                && (kept == nil || (validKept != nil && validStored != validKept))
             let id: String
             if let validKept {
                 id = validKept

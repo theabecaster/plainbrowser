@@ -386,6 +386,29 @@ import Testing
         #expect(Set(deviceRecords.map(\.recordID.recordName)) == [idA, idB])
     }
 
+    @Test func aRestoredBackupOnAPhoneWithItsOwnIDLeavesTheOriginalRecord() async throws {
+        let keychainA = FakeInstallID()
+        let a = try FakeDevice("A", server: server, installID: keychainA)
+        await a.start()
+        try await a.database.insertTestTab(url: url("a"), title: "A")
+        await a.sync(server)
+        let idA = try #require(try keychainA.read())
+        #expect(deviceRecords.map(\.recordID.recordName) == [idA])
+
+        // Backup of A restored onto another phone that already keeps its own Keychain id.
+        let keychainB = FakeInstallID()
+        let idB = UUID().uuidString.lowercased()
+        try keychainB.write(idB)
+        let restored = try FakeDevice("B", server: server, installID: keychainB, database: a.database)
+        await restored.start()
+        #expect(restored.transport.pendingDeletes.isEmpty)
+        #expect(try await restored.database.syncDeviceID() == idB)
+        #expect(try keychainB.read() == idB)
+
+        await restored.send(to: server)
+        #expect(Set(deviceRecords.map(\.recordID.recordName)) == [idA, idB])
+    }
+
     @Test func aKeychainThatCannotBeReadStartsNothing() async throws {
         let keychain = FakeInstallID()
         keychain.failsRead = true

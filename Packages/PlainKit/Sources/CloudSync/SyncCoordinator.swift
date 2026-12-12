@@ -215,7 +215,7 @@ public actor SyncCoordinator {
         }
         var ownDeviceDeleted = false
         if !devicePurged, earlyDeletions.contains(id) {
-            if await applyRetrying(generation: generation, { try await self.main.resendOwnDevice(recordName: id, at: self.now()) }) {
+            if await applyRetryingResult(generation: generation, { try await self.main.resendOwnDevice(recordName: id, at: self.now()) }) == true {
                 ownDeviceDeleted = true
             }
             guard generation == stopGeneration else { return }
@@ -512,6 +512,10 @@ public actor SyncCoordinator {
         // The value, its change and the server's fields from one read: the send acknowledges
         // exactly the change it carries.
         guard let snapshot = try? await database.syncSnapshot(for: entity, recordName: id.recordName, now: now()) else { return nil }
+        if snapshot.devicePurgeHeld {
+            transport?.removePending(saves: [id])
+            return nil
+        }
         let payload: SyncPayload
         switch snapshot.value {
         case .value(let value): payload = value
@@ -714,7 +718,7 @@ public actor SyncCoordinator {
                 // This device's own record was deleted in iCloud (for example by an earlier build
                 // whose view was stale): forget its fields and send it again as a new record.
                 let recordName = id.recordName
-                if await applyRetrying(generation: fetchGeneration, { try await self.main.resendOwnDevice(recordName: recordName, at: self.now()) }) {
+                if await applyRetryingResult(generation: fetchGeneration, { try await self.main.resendOwnDevice(recordName: recordName, at: self.now()) }) == true {
                     ownDeviceDeleted = true
                 }
             case SyncRecordType.device:

@@ -180,6 +180,19 @@ public struct SyncSnapshot: Sendable {
     public var pending: SyncChange?
     public var systemFields: Data?
     public var lastHash: String?
+    /// Whether this device record is held back after a purge until a tab change queues a new send.
+    public let devicePurgeHeld: Bool
+
+    public init(
+        value: Value, pending: SyncChange?, systemFields: Data?, lastHash: String?,
+        devicePurgeHeld: Bool = false
+    ) {
+        self.value = value
+        self.pending = pending
+        self.systemFields = systemFields
+        self.lastHash = lastHash
+        self.devicePurgeHeld = devicePurgeHeld
+    }
 }
 
 /// What a synced thing holds now, read when its record is sent. Nil from `syncPayload` means it
@@ -752,20 +765,25 @@ extension AppDatabase {
         }
     }
 
-    /// Forgets this device's deleted record and marks its tabs to be sent again in one transaction,
-    /// so a failure never leaves the old system fields and fingerprint behind to suppress the resend.
-    public func resendOwnDevice(recordName: String, at date: Date = Date()) async throws {
+    /// Forgets this device's deleted record and queues a resend in one transaction unless the purge marker is set, returning whether a resend was queued.
+    @discardableResult
+    public func resendOwnDevice(recordName: String, at date: Date = Date()) async throws -> Bool {
         try await writer.write { db in
             try Self.resendOwnDevice(recordName: recordName, at: date, in: db)
         }
     }
 
-    private static func resendOwnDevice(recordName: String, at date: Date, in db: Database) throws {
+    private static func resendOwnDevice(recordName: String, at date: Date, in db: Database) throws -> Bool {
         try db.execute(sql: "DELETE FROM \(Schema.syncRecord) WHERE recordName = ?", arguments: [recordName])
+        let isPurged = try Data.fetchOne(
+            db, sql: "SELECT value FROM \(Schema.syncState) WHERE key = ?", arguments: [SyncSchema.devicePurgedKey]
+        ) != nil
+        guard !isPurged else { return false }
         try db.execute(
             sql: "INSERT OR IGNORE INTO \(Schema.syncOutbox) (kind, key, changedAt) VALUES (?, ?, ?)",
             arguments: [SyncKind.device.rawValue, "", date]
         )
+        return true
     }
 
     /// Record names of history deletes older than `FixedChoices.historyMaxAge`: no visit they
@@ -826,7 +844,12 @@ extension AppDatabase {
             }
             let value: SyncSnapshot.Value = excluded
                 ? .excluded : try Self.payload(for: entity, now: now, in: db).map { .value($0) } ?? .gone
-            return SyncSnapshot(value: value, pending: pending, systemFields: row?["systemFields"], lastHash: row?["lastHash"])
+            let devicePurgeHeld = entity.kind == .device && pending == nil && (try Data.fetchOne(
+                db, sql: "SELECT value FROM \(Schema.syncState) WHERE key = ?", arguments: [SyncSchema.devicePurgedKey]
+            ) != nil)
+            return SyncSnapshot(
+                value: value, pending: pending, systemFields: row?["systemFields"], lastHash: row?["lastHash"],
+                devicePurgeHeld: devicePurgeHeld)
         }
     }
 
@@ -1288,14 +1311,11 @@ extension AppDatabase {
         }
     }
 
-    /// Applies a fetched Device record deletion. When `id` is this device's stored id, forgets its
-    /// deleted record and marks its tabs to be sent again in one transaction, returning `true`;
-    /// otherwise deletes any cached `syncDevice` row and returns `false`.
+    /// Applies a fetched Device record deletion, queuing an own-device resend unless the purge marker is set and returning whether one was queued.
     public func removeFetchedDevice(id: String, at date: Date = Date()) async throws -> Bool {
         try await writer.write { db in
             if try Self.storedDeviceID(in: db) == id {
-                try Self.resendOwnDevice(recordName: id, at: date, in: db)
-                return true
+                return try Self.resendOwnDevice(recordName: id, at: date, in: db)
             }
             try db.execute(sql: "DELETE FROM \(Schema.syncDevice) WHERE id = ?", arguments: [id])
             return false

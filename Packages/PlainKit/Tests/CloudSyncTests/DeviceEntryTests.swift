@@ -1456,6 +1456,79 @@ import Testing
         #expect(deviceRecords.isEmpty)
     }
 
+    @Test func aSaveLeftInTheEngineBeforeAnEarlyPurgeNeverGoes() async throws {
+        let clock = FakeClock()
+        let keychain = FakeInstallID()
+        let b = try FakeDevice("B", server: server, installID: keychain, now: { clock.now })
+        await b.start()
+        try await b.database.insertTestTab(url: url("before"), title: "Before")
+        await b.sync(server)
+        let id = try #require(deviceRecords.first?.recordID)
+
+        // A device save is already pending in the engine before an early purge arrives.
+        b.transport.addPending(saves: [id], deletes: [])
+        #expect(b.transport.pendingSaves.contains(id))
+
+        let relaunched = SyncCoordinator(
+            main: b.database, host: b.host, device: SyncDeviceInfo(name: "B", kind: .phone),
+            installID: keychain, now: { clock.now })
+        await relaunched.attach(b.transport)
+        server.deleteZone(SyncZone.plain, from: "elsewhere")
+        await relaunched.purged()
+        #expect(try await b.database.syncState(AppDatabase.syncDevicePurgedKey) != nil)
+        #expect(b.transport.pendingSaves.contains(id))
+
+        #expect(await relaunched.record(for: id) == nil)
+        #expect(!b.transport.pendingSaves.contains(id))
+        #expect(deviceRecords.isEmpty)
+
+        // After a tab change, building the device record succeeds again.
+        try await b.database.insertTestTab(url: url("after"), title: "After")
+        #expect(try await b.database.pendingSyncChange(SyncEntity(.device, "")) != nil)
+        let rebuilt = try #require(await relaunched.record(for: id))
+        #expect(rebuilt.recordID == id)
+    }
+
+    @Test func anOwnRecordDeletionAfterAPurgeQueuesNothing() async throws {
+        let clock = FakeClock()
+        let keychain = FakeInstallID()
+        let b = try FakeDevice("B", server: server, installID: keychain, now: { clock.now })
+        await b.start()
+        try await b.database.insertTestTab(url: url("before"), title: "Before")
+        await b.sync(server)
+        let id = try #require(deviceRecords.first?.recordID)
+        let savesBefore = server.saveCount(for: id)
+
+        // After a purge, a fetched deletion of this phone's own record queues no resend.
+        server.deleteZone(SyncZone.plain, from: "elsewhere")
+        await b.coordinator.purged()
+        await b.coordinator.fetched(modifications: [], deletions: [(id, SyncRecordType.device)])
+        await b.transport.send(b.coordinator, to: server, as: b.name)
+
+        #expect(try await b.database.pendingSyncChange(SyncEntity(.device, "")) == nil)
+        #expect(b.transport.pendingSaves.isEmpty)
+        #expect(server.saveCount(for: id) == savesBefore)
+        #expect(deviceRecords.isEmpty)
+
+        // Before start on a relaunch, an own-record deletion still queues nothing.
+        let relaunched = try FakeDevice("B", server: server, installID: keychain, database: b.database, now: { clock.now })
+        await relaunched.coordinator.fetched(modifications: [], deletions: [(id, SyncRecordType.device)])
+        await relaunched.start()
+        await relaunched.transport.send(relaunched.coordinator, to: server, as: relaunched.name)
+
+        #expect(try await b.database.pendingSyncChange(SyncEntity(.device, "")) == nil)
+        #expect(relaunched.transport.pendingSaves.isEmpty)
+        #expect(server.saveCount(for: id) == savesBefore)
+        #expect(deviceRecords.isEmpty)
+
+        // A tab change sends B's record again and clears the purge marker.
+        try await b.database.insertTestTab(url: url("after"), title: "After")
+        await relaunched.send(to: server)
+        #expect(server.saveCount(for: id) == savesBefore + 1)
+        #expect(deviceRecords.map(\.recordID) == [id])
+        #expect(try await b.database.syncState(AppDatabase.syncDevicePurgedKey) == nil)
+    }
+
     @Test func modelNames() {
         #expect(DeviceModelName.name(forIdentifier: "iPhone12,1") == "iPhone 11")
         #expect(DeviceModelName.name(forIdentifier: "iPhone18,1") == "iPhone 17 Pro")

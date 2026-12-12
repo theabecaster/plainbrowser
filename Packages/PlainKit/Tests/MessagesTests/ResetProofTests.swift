@@ -44,6 +44,23 @@ struct ResetProofTests {
         try await eventually("sign in again") { await phone.probe.account == .signInAgain }
     }
 
+    /// Waits until `phone`'s sign-up follow-ups (`syncAccountData`, both `runStream` `readHistory`
+    /// passes, `didConnect`/`refreshUnread`, and join start-up calls) have been answered before
+    /// `closeForTest` stops the loops.
+    static func waitForSignUpFollowUps(of phone: TestDevice, on server: FakeServer) async throws {
+        try await eventually("the old phone's start-up calls") {
+            let settings = await server.exact("GET /v1/account/settings") >= 1
+            let history = await server.exact("GET /v1/history/records") >= 2
+            let unread = await server.exact("GET /v1/unread") >= 1
+            let joinCapable = await server.exact("PUT /v1/devices/me/joins") >= 1
+            let liveJoins = await server.exact("GET /v1/account/joins/live") >= 2
+            let connectedWork = await phone.engine.photoCheckAt != nil
+            let historyPasses = await phone.engine.historyReadPasses >= 2
+            let joinReported = await phone.engine.joins.reportedCapable
+            return settings && history && unread && joinCapable && liveJoins && connectedWork && historyPasses && joinReported
+        }
+    }
+
     static func refusing(_ kinds: Set<String>) -> @Sendable (SecretItem) -> Bool {
         { item in
             switch item {
@@ -293,7 +310,8 @@ struct ResetProofTests {
         let account = try #require(ID16(uuidString: await old.accountID))
         let oldToken = try #require(try old.secrets.read(.session))
         // In the background, the old phone hears nothing of the end by itself.
-        await old.engine.setActive(false)
+        try await Self.waitForSignUpFollowUps(of: old, on: server)
+        try await old.engine.closeForTest()
         await server.setProofOnReplace(true)
         try await new.engine.replaceAccountKey()
         old.secrets.refusesWrite = Self.refusing(["vault", "signOut"])
@@ -316,7 +334,8 @@ struct ResetProofTests {
         let (old, new) = try await phones(server)
         let account = try #require(ID16(uuidString: await old.accountID))
         let oldToken = try #require(try old.secrets.read(.session))
-        await old.engine.setActive(false)
+        try await Self.waitForSignUpFollowUps(of: old, on: server)
+        try await old.engine.closeForTest()
         await server.setProofOnReplace(true)
         try await new.engine.replaceAccountKey()
         // Offline: the sign-out waits as pending.

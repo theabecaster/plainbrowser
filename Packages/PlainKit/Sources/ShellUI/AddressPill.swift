@@ -3438,7 +3438,6 @@ final class HostReveal: UIView {
     var scaleForTest: CGFloat { strips.first?.layer.contentsScale ?? rest.contentsScale }
     /// The strips' opacities, first to last, and the rest's.
     var opacitiesForTest: [Float] { strips.map(\.layer.opacity) + [rest.opacity] }
-    var stripCountForTest: Int { strips.count }
     #endif
 }
 

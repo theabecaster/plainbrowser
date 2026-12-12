@@ -180,6 +180,31 @@ struct BarMotionCheckTests {
         #expect(acrossResult.steps.isEmpty, "\(acrossResult.steps)")
     }
 
+    /// A turn back through an earlier position with pixel rounding (`10.12`, then `20`, then `10`,
+    /// drawn as `10`, `20`, `10` with progress following the turn): one set per frame (`0`, `10.12`,
+    /// `20`, `10` with the model following them and progress `0`, `0.1`, `0.2`, `0.1`), and across
+    /// one candidate window (`[0]`, `[10.12]`, `[20, 10]` with drawn `0`, `0`, `10`, `20`, `10` and
+    /// progress `0`, `0.1`, `0.2`, `0.1`, `0.1`) where both `10.12` and the final `10` are
+    /// candidates for the first drawn `10`. Taking the earliest candidate within 0.5 pt assigns it
+    /// to `10.12` instead of the final `10`, so the following `20` passes instead of failing as out
+    /// of order.
+    @Test func aTurnWithPixelRoundingPasses() {
+        let perFrame = [Self.frame(0, 0, drawn: 0, model: 0),
+                        Self.frame(1, 0.1, drawn: 10, model: 10.12),
+                        Self.frame(2, 0.2, drawn: 20, model: 20),
+                        Self.frame(3, 0.1, drawn: 10, model: 10)]
+        let perFrameResult = Self.judged(perFrame)
+        #expect(perFrameResult.steps.isEmpty, "\(perFrameResult.steps)")
+
+        let sameWindow = [Self.frame(0, 0, drawn: 0, model: 0),
+                          Self.frame(1, 0.1, drawn: 0, model: 10.12),
+                          Self.frame(2, 0.2, drawn: 10, model: 10, sets: [20, 10]),
+                          Self.frame(3, 0.1, drawn: 20, model: 10, sets: []),
+                          Self.frame(4, 0.1, drawn: 10, model: 10, sets: [])]
+        let sameWindowResult = Self.judged(sameWindow)
+        #expect(sameWindowResult.steps.isEmpty, "\(sameWindowResult.steps)")
+    }
+
     /// A bar that holds a frame and then jumps two steps fails on the held frame, whether it holds
     /// an intermediate set place or the last sample's model.
     @Test func aHeldFrameThenAJumpFails() {

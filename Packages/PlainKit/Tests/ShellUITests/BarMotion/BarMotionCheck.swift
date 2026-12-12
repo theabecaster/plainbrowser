@@ -174,13 +174,15 @@ struct BarMotionCheck {
     /// (touches held up by the stall arrive together): the probe noted it as set, so it is read,
     /// not guessed. A place set longer ago (a stale model replayed, a frame of lag) is in none of
     /// these and fails. And in the order set: among matching places at or after the one the frame
-    /// before drew, a frame is assigned the nearest one to the drawn glass, ties to the earliest
-    /// index (picking the nearest keeps overlapping 1.5 pt tolerances from assigning a drawn glass
-    /// to an earlier nearby set and letting a stale replay pass; breaking ties to the earliest
-    /// still handles a turn back through an earlier position, such as `[10, 20, 10]`, so drawing
-    /// `10` takes the earlier `10` and the next frame drawing `20` passes), and if every match was
-    /// set before the one the frame before drew it fails (a place already replaced on screen, drawn
-    /// again, is a stutter). And no held frame while moving: the screen shows the newest commit
+    /// before drew, if any is within 0.5 pt of the drawn glass (a screen's pixel rounding), a frame
+    /// is assigned the earliest of those; otherwise it is assigned the nearest one, ties to the
+    /// earliest index. Both halves earn their place: taking the earliest within pixel rounding
+    /// keeps a real turn back through an earlier position (such as sets `[10.12, 20, 10]` drawn as
+    /// `[10, 20, 10]`) from assigning the first `10` to the final `10` and failing the `20` as out
+    /// of order; taking the nearest beyond rounding keeps a drawn glass from being assigned to an
+    /// earlier set within the 1.5 pt tolerance, which let a stale replay pass in round 9. If every
+    /// match was set before the one the frame before drew it fails (a place already replaced on
+    /// screen, drawn again, is a stutter). And no held frame while moving: the screen shows the newest commit
     /// each frame; a place already on screen shown again while the bar moved is a dropped frame,
     /// then the next frame jumps two steps. Held is geometric, not by set index: a repeated or near
     /// set must neither hide a hold nor make a moving glass look held. A held frame shows the same
@@ -222,10 +224,10 @@ struct BarMotionCheck {
                 steps.append("frame \(index): \(describe)")
                 continue
             }
-            guard let place = candidates
-                .filter({ $0.place >= lastDrawn })
-                .min(by: { $0.distance != $1.distance ? $0.distance < $1.distance : $0.place < $1.place })?
-                .place else {
+            let inOrder = candidates.filter { $0.place >= lastDrawn }
+            let picked = inOrder.filter { $0.distance <= 0.5 }.min(by: { $0.place < $1.place })
+                ?? inOrder.min(by: { $0.distance != $1.distance ? $0.distance < $1.distance : $0.place < $1.place })
+            guard let place = picked?.place else {
                 failing.insert(index)
                 steps.append("frame \(index): \(describe), a place set before the one the frame before drew")
                 continue

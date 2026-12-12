@@ -754,18 +754,21 @@ visit), `DeviceOwner` (the one Face ID / Touch ID / passcode ask, shared with th
 its chat has Hide Media on and it carries a photo, a video, a file or a link card. A hidden
 message is **covered** until it is shown in this visit. A **visit** is one stay of one chat
 screen: it ends when that screen leaves (Back, another chat, Messages or the pane closing), its
-window goes to the background (the device locking too), or at Hide Again. Messages that are not
-hidden behave exactly as before.
+window goes to the background (the device locking too), or at Hide Again. While anything hidden
+shows the chat is **open**; once nothing hidden shows it is **covered** again and the next show
+asks (hidden-rework, 2026-12-09: docs/research/hidden-rework.md). A hidden message that arrives
+during a visit comes covered, even while others are shown (owner, 2026-12-10); a tap shows it
+without asking. Messages that are not hidden behave exactly as before.
 
 | What | Shows when | Never |
 |---|---|---|
 | The cover (a small bubble of one fixed size, `eye.slash` in it, on the sender's side, in their bubble's color) | A hidden message not shown in this visit: own, sending, failed or waiting ones too. Its sender's name and picture (a group), its time and its delivery line stay | Its text, picture, blur, shape, count, file name, link, quote, reactions, upload ring or "Edited"; a size that follows the content |
-| A tap on a cover | Shows that message in place. The visit's first show asks (Face ID, Touch ID, Optic ID, else the passcode); later taps in the same visit show without asking. A cancel leaves it covered, no haptic; a failure plays `failed`. An answer that comes after the visit ended is dropped. A device with no passcode shows without asking | A second ask in one visit; a cover's tap doing anything else (Retry, the viewer, a link) |
+| A tap on a cover | Shows that message in place, only that one (owner, 2026-12-10; `FixedChoices.messagesHiddenTapShowsAll` false): its top stays where it is on screen and what is below makes room; one that would open past the bottom rises just enough to show whole, never past the top. The first show while the chat is covered asks (Face ID, Touch ID, Optic ID, else the passcode); while it is open, taps show without asking. A cancel leaves it covered, no haptic; a failure plays `failed`. An answer that comes after the visit ended is dropped, and one that opens nothing (the message went during the ask) leaves the chat covered. A device with no passcode shows without asking; any other reason the ask is unavailable asks anyway and keeps the covers when it fails | A second ask while the chat is open; a cover's tap doing anything else (Retry, the viewer, a link); anything above the tapped message moving |
 | Hide (message menu, `eye.slash`) | Any message that is not hidden: text, photo, video, file, link. Covers at once, no ask; a reply or an edit of it under way in the composer ends | In a Hide Media chat on a photo, video, file or link (already hidden); on a notice, a waiting message or a key change row |
-| Show All (a cover's menu, `eye`) | A covered message. Shows every hidden message the chat held at the tap, for this visit; asks first unless the visit has. What arrives later, even during the ask, comes covered (a tap shows it) | |
+| Show All (the header's trailing word; a cover's menu, `eye`, "Until you leave") | The header: the chat holds a covered message and nothing hidden shows. The menu: on any cover. Shows every hidden message loaded at the tap, for this visit (from the chat's gallery, the ones it has loaded too); asks first unless the chat is open. From a cover's menu that cover keeps its place; from the header the history keeps its own (at the newest message it stays there). What arrives or pages in later, even during the ask, comes covered: a tap or its cover's Show All shows it. The chat's reach beyond what is loaded at the tap is a later store design (docs/research/hidden-reach-store.md) | In the header while anything hidden shows (Hide Again is there) |
 | Unhide (a hidden message's menu, `eye`) | A marked message outside Hide Media's reach. Always asks, then removes the mark on every device of the account | A message hidden only by Hide Media |
 | A cover's menu | Show All, Unhide (marked), then Retry, Delete or Undo Send as the message allows | Reactions, Reply, Copy, Save, Open, Copy Link, Edit, Report, Block |
-| Hide Again (header, trailing text button) | The visit may show without asking (it asked, or the device has no passcode) and the chat holds a hidden message. Covers every one at once and ends that: the next show asks | Otherwise. A chat left with no hidden message ends the permission by itself |
+| Hide Again (the header's trailing word, in Show All's place) | Anything hidden shows. Covers every one at once and ends the visit: the next show asks. The word crossfades in place with Show All (`Motion.crossfadeDuration`) | Otherwise. A chat left with no hidden message, or with none showing, closes by itself |
 | Hide Media (Info, under Mute; a switch) | Always. On: covers at once, no ask. Off: always asks; an answer after the sheet closed or the app went to the background is dropped | A switch in Settings |
 | The chat list's line for a hidden last message | "Hidden message" for a marked one; "Photo", "Video", "File" or "Link" in a Hide Media chat (no count). After a Hide on this device, until the published list and the open chat show it (checked every `messagesHiddenAheadSeconds`), the line is empty; a Hide the store did not take stays covered | Text, a caption, a count, a file's name, a card's title; search finds only what the line says |
 | A notification in a Hide Media chat | "Photo", "Video", "File" or "Link", no picture attached. Every row is judged again just before it shows: a media row made before Hide Media went on falls back to "New message". A delivered row that shows what its chat hides now (a media row from before Hide Media, a message from before its Hide, here or synced) goes at the next sweep: when Plain sees the change, when it becomes active, and at every run of the extension. A push of a marked message says "Hidden message" (the sender's name stays), whether it was hidden before the push or while it was being opened (then "New message"). An unsend in a chat with Hide Media or a hidden message removes its row without rebuilding it from the previous message, also when the change lands during the unsend | A picture, a caption, a count |
@@ -776,9 +779,33 @@ hidden behave exactly as before.
 | The post viewer of a hidden link card | Opened from a shown card; closes when the visit ends. Open as Tab and Open in App are the user's own export | |
 | The app switcher | A plain cover over the whole window, above anything presented on it (the viewer, Quick Look, a share sheet, a post), as the app stops being active while the visit may show; it fades on return (`Motion.privateUncover`). After a background the chat shows its covers | A snapshot of a shown hidden message |
 
+A move cut short (ui-motion §4.3): a show while Hide Again's cover still closes opens it from
+where it is drawn, and a row that changes while its cover moves (an edit, a picture's size,
+another row's show) goes on from where it is drawn to its new shape in one motion.
+
+#### Who else reads the visit (hidden-rework, 2026-12-10)
+
+The chat's gallery in its Info sits over the conversation, so it is part of the same visit: what
+the chat may show, the gallery may show, nothing else. The conversation owns the visit
+(`ConversationViewController.hiddenVisit`); others read `ConversationViewController.hiddenState`
+(`HiddenVisitState`, main actor, `@Observable`) and never change it:
+
+| API | What it gives |
+|---|---|
+| `isCovered(_ message: ChatMessage)` | The message (as the model has it) shows as its cover now |
+| `isCovered(id:isHidden:carriesMedia:)` | The same for what is read without its whole message (a gallery item): its id, the store's hidden mark (or `ChatSummary.hiddenMessageIDs`), and whether it carries a photo, video, file or card. Covered until this visit shows it. A Hide or Unhide made here before the store has it counts |
+| `shownIDs`, `mayShow` | The hidden messages this visit shows; whether a show needs no ask |
+| `revision`, `lastChange` | The one change signal: `revision` bumps once per change (observe it with `MessagesObservation.track`), `lastChange` says which: `.shown` (a tap, Show All, Unhide, Hide Media off), `.coveredAgain` (a Hide here or elsewhere, Hide Media on, while something else still shows), `.closed` (the last shown message covered, or nothing hidden left in the chat: the next show asks), `.ended(.hideAgain / .background / .left)` |
+| `noteGalleryItems(_:)` on the conversation | The gallery tells how every item it has loaded is hidden now, the whole set each time it reads them and an empty one when it closes: one shown and hidden again since, or gone, covers again (its quotes here too), and shown hidden items keep the chat open and its header on Hide Again |
+| `showAllHidden(at:alsoLoaded:)` on the conversation | Show All from elsewhere: the conversation's own ask and motion; `alsoLoaded`, the hidden messages the caller has loaded and covered at the tap (the gallery's), show with the history's |
+
+A reader drops anything covered in the frame the signal arrives: a viewer or Quick Look on it
+closes, as the conversation's own do.
+
 Signposts: `messages.hidden.hide`, `messages.hidden.unhide`, `messages.hidden.show`,
 `messages.hidden.showAll`, `messages.hidden.cover`, `messages.hidden.media` (events),
-`messages.hidden.ask` (interval).
+`messages.hidden.ask`, `messages.hidden.revealMove`, `messages.hidden.coverMove` (intervals: the
+ask; a cover opening or closing, from the layout to rest).
 
 ### Messages: mentions (2026-12-09, group-mentions lane)
 
@@ -1140,7 +1167,7 @@ Each row names its signpost (`Signposts+MessagesUI.swift`).
 | New Message | Always on the list. A tap on a person opens the conversation with them at once (no Start step; owner, 2026-12-06); the row spins while a new one is made, and a failure keeps the sheet up with its line | `messages.new` |
 | New Group (New Message, first row) | New Message with nothing typed, groups can be made, and two or more friends. Turns the rows into checkmarks under a "Group name (optional)" field, titled New Group, with Back and Create; Create needs two people ("Pick 2 or more people." until then) | `messages.new` ("group") |
 | Add a Friend (New Message, under New Group) | New Message with nothing typed, and the Passport's flow is connected | `messages.new` ("addFriend") |
-| Setup line (list) and the empty list's setup | This phone is still setting up Messages (`MessagesUIModel.setup`, review N4; docs/research/new-device-keys.md): over the rows, its title (a tap opens the Passport when there is a choice); with no rows, in the empty list's place, the title, what is happening and one button: Start Fresh when the account key is not on this phone (the Passport opens with the confirmation up), Open Passport with too many devices. A spinner turns while it waits and while it asks, since it is still looking for the key. Add a Friend waits for it | `messages.setupBanner` |
+| Setup line (list) and the empty list's setup | This phone is still setting up Messages (`MessagesUIModel.setup`, review N4; docs/research/new-device-keys.md): over the rows, its title (a tap opens the Passport when there is a choice); with no rows, in the empty list's place, the title, what is happening and one button: Use Another Device when a scan can work (`can_join` ready or update; the Passport opens with the code), with Start Fresh plain under it; otherwise Start Fresh when the account key is not on this phone (the Passport opens with the confirmation up), Open Passport with too many devices. A spinner turns while it waits and while it asks, since it is still looking for the key. Add a Friend waits for it | `messages.setupBanner` |
 | Search row | The list has a conversation or a request | `messages.search` |
 | Connection line | Offline, cellular off for Plain, or the server unreachable; names how many wait to send | none (a state) |
 | Requests row | A request waits, and not while searching | none (opens the Passport's screen) |
@@ -1282,3 +1309,13 @@ each, tested (`NoticeRulesTests`, `NoticesCenterTests`, `NoticesClientTests`, `N
 | Banned Passport's appeal | The ban's entry, once acknowledged: what it was for (joined to the reason line), what the ban stops, then its standing (the review link opens the field; "Appeal sent"; the answer); the support link otherwise. Its place is held while the server is asked, so nothing swaps | — |
 | Banned Passport's Notices row | The account has entries besides the standing ban | — |
 | The account push's tap | Opens Notices on the Passport at once, with its wait, and the list read again arrives into it; offline too (with Try Again); the Passport alone where the server is known to have no Notices, and back to the Passport if this read finds none | Any other push without a category (matched by the server's `loc-key`, "An update about your account", never by the shown words) |
+
+### Use Another Device (2026-12-09, new-device-journey)
+
+| Control | Shows when | Notes |
+|---|---|---|
+| Use Another Device (Passport card, list's empty state, intro step) | the phone lacks the account key and the server says a scan can work (`can_join` ready or update) | the main button; Start Fresh plain under it. With `none` (no device left, a review account, an older server) it is not shown and Start Fresh leads |
+| The code screen's line | always one: where to go ("On your other device, open Messages and tap Scan Code."), or to update Plain there (`update`), or why it waits (offline, unreachable, too many codes, a scan that failed) | the code dims while it waits; Cancel always |
+| Scan Code for New iPhone/iPad (Passport row, list row) | this device is set up and another device of the account shows a live code | goes with the code (`join_ended`, its 10 minutes); opens the scanner |
+| Too many devices: Try Again, Start Fresh | at the device cap | Start Fresh makes a one-device list, so it is never blocked by the cap |
+| The card's buttons while offline or the server is unreachable | shown, dimmed | the line says why; setup resumes by itself |

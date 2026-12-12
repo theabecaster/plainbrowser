@@ -50,6 +50,12 @@ layout.
 | `17-motion` | iPhone 17 | portrait | Reduce Motion | full | Plain's transitions crossfade instead (`Motion.prefersCrossfade`); the captures still reach every state. |
 | `17-contrast` | iPhone 17 | portrait | Increase Contrast | full | Glyphs and text on the glass, light and private, with the system's higher contrast (`simctl ui increase_contrast`). |
 | `17-dark-contrast` | iPhone 17 | portrait | Dark appearance, Increase Contrast | full | The same in the dark theme. |
+| `17-ax5` | iPhone 17 | portrait | text `accessibility-extra-extra-extra-large` | full | The largest text size: what switches form at the accessibility sizes (Plain's question sheet for Start Fresh, Sign Out and Delete Account) at its worst. |
+| `17-dark-ax3` | iPhone 17 | portrait | Dark appearance, text `accessibility-extra-large` | full | An accessibility size in the dark theme: alerts over Plain's dark screens. |
+| `17-dark-contrast-ax3` | iPhone 17 | portrait | Dark appearance, Increase Contrast, text `accessibility-extra-large` | full | The same with the system's higher contrast. |
+| `17-transparency-ax3` | iPhone 17 | portrait | Reduce Transparency, text `accessibility-extra-large` | full | Materials drawn opaque (`EnhancedBackgroundContrastEnabled`): alerts and sheets with nothing showing through. |
+| `duo-inner-ax3` | iPhone Duo, open | inner screen | text `accessibility-extra-large` | full | The first accessibility size on the widest phone screen. Test Mac with Device Hub only. |
+| `duo-inner-ax5` | iPhone Duo, open | inner screen | text `accessibility-extra-extra-extra-large` | full | The largest text size on the widest phone screen. Test Mac with Device Hub only. |
 | `ipad-mini` | iPad mini (A20 Pro) | 744x1133 portrait | default | quick | The smallest iPad: the Duo inner screen's layout (top bar, strip) on its narrowest regular window. |
 | `ipad-mini-land` | iPad mini (A20 Pro) | 1133x744 landscape | default | full | The mini on its side: regular both ways, the rail and a split fit. |
 | `ipad-air` | iPad Air 11-inch (M4) | 820x1180 portrait | default | full | The common iPad size, upright. |
@@ -106,9 +112,9 @@ scripts/matrix.sh --full                                        # every row, bef
 - Output: `<out>/<row>/<screen>.png`, a contact sheet per screen in `<out>/sheets/` (that screen
   on every row, side by side, labeled with the row and pixel size), the logs and result bundles,
   and `<out>/summary.txt` (pass or fail per row, and how the Duo's fold was set).
-- One simulator at a time, named `plain-matrix-<lane>-<row>` (`PLAIN_SIM_PREFIX` must start with
-  `plain-matrix`): created for its row, shut down and deleted after it; the exit trap deletes any
-  left. Every launch is isolated (`scripts/lib/check-isolation.zsh` runs first).
+- One device per row from the Mac's set (`scripts/lib/sim.zsh`), one at a time: reset before each
+  row and shut down after it (never deleted); the exit trap shuts down any left. Every launch is
+  isolated (`scripts/lib/check-isolation.zsh` runs first).
 - When Device Hub can't be driven (the Mac's screen is locked, or the terminal has no
   Accessibility access), a Duo inner row is NOT captured: `summary.txt` and the run's output say
   "<row>: NOT captured: <reason>" ("screen locked" when it is) and the run exits 1. A silent

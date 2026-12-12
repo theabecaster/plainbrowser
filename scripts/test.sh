@@ -22,10 +22,10 @@
 #
 # With no options it does what it always did: all of `swift test`, then the Smoke plan on the
 # iPhone Duo and iPhone 17 simulators.
-# Simulators are <prefix>-<device>, prefix PLAIN_SIM_PREFIX (default plain-<lane>: PLAIN_LANE or this
-# checkout's folder name, so two lanes on one Mac never share a simulator), cloned from the Mac's
-# templates (scripts/lib/sim.zsh) and deleted afterwards unless KEEP_SIMS=1. Only simulators named
-# plain-* are ever touched. Each test is capped by XCTest's execution time allowance.
+# Simulators come from this Mac's simulator set (scripts/lib/sim.zsh): the run claims one set,
+# resets each device it uses to its saved clean copy before booting it, and shuts it down on exit.
+# Nothing is deleted, and no plain-<lane> simulators are created. Each test is capped by XCTest's
+# execution time allowance.
 # Failed tests run once more, alone. A test that passes the second time is FLAKY: it is reported
 # and logged (build/test/flaky.txt), never silently green. One that fails twice is a failure.
 # Output: a line per step in build/test/summary.txt (also printed); logs and result bundles in
@@ -62,8 +62,6 @@ done
 cores=$(sysctl -n hw.ncpu)
 export TEST_RUNNER_SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH=${PLAIN_TEST_WIDTH:-$(( cores < 8 ? cores : 8 ))}
 
-PREFIX=${PLAIN_SIM_PREFIX:-plain-${${PLAIN_LANE:-${ROOT:t}}//[^A-Za-z0-9._-]/-}}
-[[ $PREFIX == plain || $PREFIX == plain-* ]] || { print -u2 "PLAIN_SIM_PREFIX must start with plain"; exit 1; }
 typeset -A TYPES=(
   duo  "com.apple.CoreSimulator.SimDeviceType.iPhone-Duo com.apple.CoreSimulator.SimRuntime.iOS-27-2-iPhone19-4"
   17   "com.apple.CoreSimulator.SimDeviceType.iPhone-17 com.apple.CoreSimulator.SimRuntime.iOS-27-2"
@@ -77,24 +75,24 @@ note() { print -r -- "$*" | tee -a $summary; }
 failed=0
 results=$ROOT/scripts/lib/test_results.py
 
-created=()
-cleanup() {
-  [[ "${KEEP_SIMS:-0}" == 1 ]] && return
-  for name in $created; do
-    local udid=$(sim_udid $name)
-    [[ -n "$udid" ]] && { xcrun simctl shutdown "$udid" 2>/dev/null || true; xcrun simctl delete "$udid" 2>/dev/null || true; }
-  done
-}
-trap cleanup EXIT
+if [[ $pkg_ios != none ]] || (( ui )); then
+  sim_set_claim
+  trap sim_set_release_devices EXIT
+  trap 'exit 130' INT; trap 'exit 143' TERM; trap 'exit 129' HUP
+fi
 
-# Sets udid to <prefix>-<device>'s, made when missing (not in a subshell: `created` must keep it).
+typeset -A sim_udids sim_names
+# Sets udid and simname for <key> from the claimed set, resetting the device on first use.
 sim_for() {
-  local name=$PREFIX-$1
-  udid=$(sim_udid $name)
-  if [[ -z $udid ]]; then
-    udid=$(sim_new $name ${=TYPES[$1]})
-    created+=$name
+  local key=$1 type runtime
+  read -r type runtime <<<"${TYPES[$key]}"
+  if [[ -z ${sim_udids[$key]:-} ]]; then
+    sim_udids[$key]=$(sim_set_device "$type" "$runtime") || exit 1
+    sim_names[$key]=$(sim_set_name "$SIM_SET" "$type") || exit 1
+    sim_set_reset "${sim_udids[$key]}" "$runtime" || exit 1
   fi
+  udid=${sim_udids[$key]}
+  simname=${sim_names[$key]}
 }
 
 # Every UI test launch must use throwaway state, wherever it runs. Refuse otherwise.
@@ -126,9 +124,27 @@ if [[ $swift != none ]]; then
   label="swift test${filter:+ ($swift)}"
   if (cd Packages/PlainKit && swift test $filter --xunit-output $ROOT/build/test/swift.xml) > build/test/swift.log 2>&1; then
     read run bad <<<"$(python3 $results swift-count build/test/swift.log build/test/swift*.xml(N))"
-    note "PASS $label: $run tests"
+    # A clean exit is a pass only when every test the filter selects was reached: a filter that
+    # matches nothing, or a run cut short, ends cleanly too.
+    skipped=() out=
+    if ! out=$(python3 $results swift-skipped build/test/swift.log build/test/swift*.xml(N)); then
+      failed=1
+      note "FAIL $label: $run tests ended, but which of them skipped could not be read (build/test/swift.log)"
+    elif skipped=(${(f)out}); (( ${run:-0} == 0 )); then
+      failed=1
+      note "FAIL $label: no test ran (build/test/swift.log)"
+    elif ! counts=$(swift_complete); then
+      failed=1
+      note "FAIL $label: $(( run - ${#skipped} )) passed, ${#skipped} skipped, but not every test the filter selects was reached (${counts:-no list}; build/test/swift.log)"
+    elif (( ${#skipped} >= run )); then
+      # Every test asked skipped itself: not a failure, never a pass; named.
+      note "SKIPPED $label: all $run tests skipped themselves (build/test/swift.log)"
+      print -l -- ${skipped/#/  } | tee -a $summary
+    else
+      note "PASS $label: $(( run - ${#skipped} )) tests${skipped:+, ${#skipped} skipped}"
+    fi
   else
-    fails=(${(f)"$(python3 $results swift-failed build/test/swift.log build/test/swift*.xml(N))"})
+    fails=(${(f)"$(python3 $results swift-failed build/test/swift.log build/test/swift*.xml(N) || true)"})
     if (( ! ${#fails} )); then
       failed=1
       note "FAIL $label: no test failed, so the build or the runner did (build/test/swift.log)"
@@ -137,7 +153,7 @@ if [[ $swift != none ]]; then
       failed=1
       note "FAIL $label: ${#fails} failed, and a test process crashed (build/test/swift.log)"
       print -l -- ${fails/#/  } | sed 's/\\//g' | tee -a $summary
-    elif (( retry )) && ! counts=$(swift_complete); then
+    elif ! counts=$(swift_complete); then
       failed=1
       note "FAIL $label: ${#fails} failed, and the run stopped before every test ran (${counts:-no list}; build/test/swift.log)"
       print -l -- ${fails/#/  } | sed 's/\\//g' | tee -a $summary
@@ -151,7 +167,11 @@ if [[ $swift != none ]]; then
       # FLAKY only when the second run ended cleanly and every failed test passed in it (not
       # skipped, not missing).
       print -rl -- $fails > build/test/swift-rerun/ids.txt
-      again=(${(f)"$(python3 $results swift-unpassed build/test/swift-rerun/ids.txt build/test/swift-rerun.log build/test/swift-rerun/swift*.xml(N))"})
+      # A second try whose results cannot be read passed nothing: every asked test stays failed.
+      if ! out=$(python3 $results swift-unpassed build/test/swift-rerun/ids.txt build/test/swift-rerun.log build/test/swift-rerun/swift*.xml(N)); then
+        out=${(F)fails}
+      fi
+      again=(${(f)out})
       if (( rerun_rc || ${#again} )); then
         failed=1
         note "FAIL $label: ${#fails} failed, ${#again} again on a second try (build/test/swift.log)"
@@ -173,9 +193,14 @@ fi
 # failures, and its summary lines. The xcodebuild args come last, without the result bundle.
 run_tests() {
   local label=$1 bundle=$2 log=$3; shift 3
-  local rc=0 counts fails again
+  local rc=0 counts fails again out=
   rm -rf $bundle ${bundle:r}-rerun.xcresult
-  "$@" -resultBundlePath $bundle > $log 2>&1 || rc=$?
+  xcb_idle_guard "$xcb_idle" "$log" "$@" -resultBundlePath "$bundle" || rc=$?
+  if (( rc == 124 )); then
+    failed=1
+    note "FAIL $label: xcodebuild wrote nothing for $xcb_idle s and was stopped ($log)"
+    return
+  fi
   if [[ ! -d $bundle ]]; then
     failed=1
     note "FAIL $label: no results, the build or the runner failed ($log)"
@@ -183,71 +208,178 @@ run_tests() {
     return
   fi
   read p f s secs <<<"$(python3 $results xcresult-count $bundle)"
-  if (( rc == 0 )); then
-    note "PASS $label: $p passed, $s skipped, ${secs}s ($bundle)"
+  # A run that asked for tests and ran none passes nothing: an id or a plan that selects no test
+  # ends cleanly with 0 tests.
+  if (( p + f + s == 0 )); then
+    failed=1
+    note "FAIL $label: no test ran (the tests asked for were not found, or the runner stopped first) ($log)"
     return
   fi
-  fails=(${(f)"$(python3 $results xcresult-failed $bundle)"})
-  if (( ! ${#fails} )); then
+  fails=()
+  if (( rc )) && ! out=$(python3 $results xcresult-failed $bundle); then
+    failed=1
+    note "FAIL $label: the run failed and its results could not be read ($bundle)"
+    return
+  fi
+  (( rc == 0 )) || fails=(${(f)out})
+  # The tests the run should have reached, to name the ones it never did (a crash or a stopped
+  # runner took them): by id, never by count (a test reported twice hid one never run). A run
+  # that ended cleanly is checked too: fewer tests than asked is never a pass.
+  local listargs=() missing=() a
+  for a in "$@"; do [[ $a == test ]] && listargs+=test-without-building || listargs+=$a; done
+  # xcodebuild will not write over an earlier run's list: it fails, and every run then looked
+  # stopped early and lost its retry.
+  rm -f ${bundle:r}-list.json
+  local listed=0 try read_ok=0
+  # Twice before giving up: on a loaded host the list can fail once (or come back unreadable).
+  for try in 1 2; do
+    rm -f ${bundle:r}-list.json
+    listed=0
+    if "${listargs[@]}" -enumerate-tests -test-enumeration-style flat -test-enumeration-format json \
+        -test-enumeration-output-path ${bundle:r}-list.json >> ${log:r}-list.log 2>&1; then
+      listed=$(jq '[.. | objects | select(has("enabledTests")) | .enabledTests[]] | length' ${bundle:r}-list.json 2>/dev/null || print 0)
+    fi
+    if (( listed > 0 )) && out=$(python3 $results xcresult-missing $bundle ${bundle:r}-list.json); then
+      read_ok=1
+      break
+    fi
+  done
+  if (( ! read_ok )); then
+    failed=1
+    if (( rc == 0 )); then
+      note "FAIL $label: $p passed, but the run's test list could not be read, so it is not known that every test asked ran ($bundle)"
+    else
+      note "FAIL $label: $f failed, and the run's test list could not be read, so the tests it never reached cannot be named ($bundle)"
+      print -l -- ${fails/#/  } | tee -a $summary
+    fi
+    return
+  fi
+  missing=(${(f)out})
+  if (( rc == 0 && ! ${#missing} )); then
+    if (( p == 0 )); then
+      # Every test asked skipped itself (a test for another kind of screen): not a failure,
+      # never a pass; named.
+      note "SKIPPED $label: all $s tests skipped themselves, ${secs}s ($bundle)"
+      { python3 $results xcresult-skipped $bundle || print "  (their names could not be read)"; } | sed 's/^/  /' | tee -a $summary
+    else
+      note "PASS $label: $p passed, $s skipped, ${secs}s ($bundle)"
+    fi
+    return
+  fi
+  if (( ! retry )); then
+    failed=1
+    if (( ${#fails} || ${#missing} )); then
+      note "FAIL $label: $f failed${missing:+, ${#missing} not reached}, $p passed ($bundle)"
+      print -l -- ${fails/#/  } ${missing/#/  } | tee -a $summary
+    else
+      note "FAIL $label: $p passed, but the run failed without a failed test (crash or timeout?) ($log)"
+      grep -E 'error:|failed|encountered an error' $log | sort -u | head -15 || true
+    fi
+    return
+  fi
+  if (( ! ${#fails} && ! ${#missing} )); then
     failed=1
     note "FAIL $label: $p passed, but the run failed without a failed test (crash or timeout?) ($log)"
     grep -E 'error:|failed|encountered an error' $log | sort -u | head -15 || true
     return
   fi
-  # A second try of the failures alone is fair only when the first run reached every test.
-  local listargs=() expected=0 a
-  for a in "$@"; do [[ $a == test ]] && listargs+=test-without-building || listargs+=$a; done
-  # xcodebuild will not write over an earlier run's list: it fails, and every run then looked
-  # stopped early ("N of 0 tests ran") and lost its retry.
-  rm -f ${bundle:r}-list.json
-  if "${listargs[@]}" -enumerate-tests -test-enumeration-style flat -test-enumeration-format json \
-      -test-enumeration-output-path ${bundle:r}-list.json > ${log:r}-list.log 2>&1; then
-    expected=$(jq '[.. | objects | select(has("enabledTests")) | .enabledTests[]] | length' ${bundle:r}-list.json 2>/dev/null || print 0)
-  fi
-  if (( retry && (expected == 0 || p + f + s < expected) )); then
-    failed=1
-    note "FAIL $label: $f failed, and $(( p + f + s )) of ${expected:-?} tests ran: the run stopped early ($bundle)"
-    print -l -- ${fails/#/  } | tee -a $summary
-    return
-  fi
-  if (( ! retry )); then
-    failed=1
-    note "FAIL $label: $f failed, $p passed ($bundle)"
-    print -l -- ${fails/#/  } | tee -a $summary
-    return
-  fi
+  # Named under the run's result line below; here only in the log.
+  (( ${#missing} )) && print -r -- "$label: ${#missing} of $listed tests not reached; they go to the second try"
   # Only the failures, once. The args that chose tests go; these ids choose instead.
-  local args=() a
+  local args=()
   for a in "$@"; do [[ $a == -only-testing:* || $a == -skip-testing:* ]] || args+=$a; done
   args=(${args:/test/test-without-building})
   local rerun_rc=0
-  "${args[@]}" ${^fails/#/-only-testing:} -resultBundlePath ${bundle:r}-rerun.xcresult > ${log:r}-rerun.log 2>&1 || rerun_rc=$?
-  again=(); local rp=0
-  if [[ -d ${bundle:r}-rerun.xcresult ]]; then
-    again=(${(f)"$(python3 $results xcresult-failed ${bundle:r}-rerun.xcresult)"})
-    read rp _ _ _ <<<"$(python3 $results xcresult-count ${bundle:r}-rerun.xcresult)"
-  fi
-  # FLAKY only when the second run ended cleanly and ran every failed test.
-  if (( rerun_rc || ${#again} || ${rp:-0} < ${#fails} )); then
+  # One id per test: a failure and a not-reached entry can name the same test in its two spellings.
+  local asked=() seen=() id k
+  for id in $fails $missing; do
+    k=${id%\(\)}
+    (( ${seen[(Ie)$k]} )) && continue
+    seen+=$k; asked+=$id
+  done
+  # Each id is an argument: far more than the plans hold would pass the system's limit, and the
+  # retry would never start. Past that, the run fails and names them.
+  if (( ${#asked} > 3000 )); then
     failed=1
-    note "FAIL $label: $f failed, ${#again} again on a second try ($bundle)"
-    print -l -- ${${again:-$fails}/#/  } | tee -a $summary
+    note "FAIL $label: $f failed${missing:+, ${#missing} not reached}: too many to try again by id (${#asked}) ($bundle)"
+    print -l -- ${asked/#/  } | tee -a $summary
+    return
+  fi
+  xcb_idle_guard "$xcb_idle" "${log:r}-rerun.log" \
+    "${args[@]}" ${^asked/#/-only-testing:} -resultBundlePath "${bundle:r}-rerun.xcresult" || rerun_rc=$?
+  if (( rerun_rc == 124 )); then
+    failed=1
+    note "FAIL $label: the retry's xcodebuild wrote nothing for $xcb_idle s and was stopped (${log:r}-rerun.log)"
+    print -l -- ${asked/#/  } | tee -a $summary
+    return
+  fi
+  # Every asked test, as it ended on the second try: failed again, skipped, or not run at all (a
+  # retry by id that selects nothing ends cleanly with 0 tests, 2026-12-11).
+  local unpassed=() notrun=()
+  if [[ -d ${bundle:r}-rerun.xcresult ]] && out=$(python3 $results xcresult-unpassed ${bundle:r}-rerun.xcresult $asked); then
+    unpassed=(${(f)out})
   else
-    note "FLAKY $label: $f failed, then passed alone ($bundle)"
-    print -l -- ${fails/#/  } | tee -a $summary
-    print -l -- $fails | sed "s/^/$plan /" >> build/test/flaky.txt
+    # No results, or results that cannot be read: nothing asked is known to have passed.
+    unpassed=(${^asked}' not run')
+  fi
+  notrun=(${(M)unpassed:#* not run})
+  # A test the first run never reached that skipped itself on the second try ran: not a failure.
+  # A test that failed and then skipped stays a failure.
+  local kept=() line retryskips=()
+  for line in $unpassed; do
+    if [[ $line == *' skipped' ]] && (( ! ${fails[(Ie)${line% skipped}]} )); then
+      retryskips+=${line% skipped}
+      continue
+    fi
+    kept+=$line
+  done
+  unpassed=($kept)
+  local first="$f failed${missing:+, ${#missing} not reached}"
+  # FLAKY only when the second run ended cleanly and passed every asked test.
+  if (( rerun_rc || ${#unpassed} )); then
+    failed=1
+    note "FAIL $label: $first; on a second try ${#unpassed} did not pass, ${#notrun} of them not run ($bundle)"
+    print -l -- ${${unpassed:-$asked}/#/  } | tee -a $summary
+  else
+    local rp=0
+    read rp _ _ _ <<<"$(python3 $results xcresult-count ${bundle:r}-rerun.xcresult 2>/dev/null || print 0)"
+    if (( ! ${#fails} && p == 0 && ${rp:-0} == 0 )); then  # (skips only, on both tries)
+      # Nothing failed and nothing passed on either try: every test skipped itself, a whole
+      # bundle the first run never reached included.
+      note "SKIPPED $label: all tests skipped themselves, a second try included ($bundle)"
+      { python3 $results xcresult-skipped $bundle; python3 $results xcresult-skipped ${bundle:r}-rerun.xcresult; } 2>/dev/null | sed 's/^/  /' | tee -a $summary || true
+    else
+      # The tests that passed alone are the flaky ones; those that skipped themselves are named apart.
+      local passedalone=(${asked:|retryskips})
+      if (( ${#passedalone} )); then
+        note "FLAKY $label: $first, then passed alone${retryskips:+ (${#retryskips} skipped themselves)} ($bundle)"
+        print -l -- ${passedalone/#/  } ${retryskips/#/  skipped: } | tee -a $summary
+        print -l -- $passedalone | sed "s/^/$plan /" >> build/test/flaky.txt
+      else
+        # Nothing failed; the tests the first run never reached ran on the second try and
+        # skipped themselves.
+        note "PASS $label: $p passed; ${#retryskips} not reached at first, then skipped themselves ($bundle)"
+        print -l -- ${retryskips/#/  skipped: } | tee -a $summary
+      fi
+    fi
   fi
 }
 
 timeouts=(-test-timeouts-enabled YES -default-test-execution-time-allowance 120 -maximum-test-execution-time-allowance 300)
+# Idle guard for xcodebuild: must stay above the 300 s maximum test allowance.
+xcb_idle=${PLAIN_XCODEBUILD_IDLE:-600}
+if [[ ! $xcb_idle =~ '^[1-9][0-9]*$' ]] || (( xcb_idle <= 300 )); then
+  print -u2 "test.sh: PLAIN_XCODEBUILD_IDLE must be an integer greater than 300 (got $xcb_idle)"
+  exit 2
+fi
 
 # --- PlainKit on an iOS simulator ---
 if [[ $pkg_ios != none ]]; then
-  sim_for ${devices[1]}
+  sim_for ${devices[1]} || exit 1
   targets=()
   [[ $pkg_ios != all ]] && targets=(${^${(s:,:)pkg_ios}/#/-only-testing:})
   # The package builds into its own derived data: its scheme is not the app's.
-  run_tests "package tests on $PREFIX-${devices[1]}${targets:+ ($pkg_ios)}" \
+  run_tests "package tests on $simname${targets:+ ($pkg_ios)}" \
     $ROOT/build/test/package-ios.xcresult $ROOT/build/test/package-ios.log \
     zsh -c 'cd Packages/PlainKit && exec xcodebuild "$@"' xcodebuild \
     -scheme PlainKit-Package -destination "id=$udid" -derivedDataPath $ROOT/build/pkg $timeouts test $targets
@@ -257,14 +389,17 @@ fi
 if (( ui )); then
   scripts/build.sh
   for d in $devices; do
-    sim_for $d
-    run_tests "UI $plan on $PREFIX-$d${only:+ (${#only} ids)}" \
+    sim_for $d || exit 1
+    run_tests "UI $plan on $simname${only:+ (${#only} ids)}" \
       build/test/$plan-$d.xcresult build/test/$plan-$d.log \
       xcodebuild -project Plain.xcodeproj -scheme Plain -testPlan $plan -destination "id=$udid" \
       -derivedDataPath build/sim $timeouts test-without-building $only $skip
     # One booted simulator at a time: the machine is shared.
-    xcrun simctl shutdown "$udid" 2>/dev/null || true
+    _sim_set_shutdown "$udid" || {
+      note "FAIL shutdown $simname ($udid)"
+      print -u2 "test.sh: failed to shut down $simname ($udid)"
+      exit 1
+    }
   done
 fi
-[[ $pkg_ios != none ]] && { xcrun simctl shutdown "$(sim_udid $PREFIX-${devices[1]})" 2>/dev/null || true; }
 exit $failed

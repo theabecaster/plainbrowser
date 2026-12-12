@@ -9,7 +9,9 @@ import MessagesCore
 /// Passport (owner, 2026-12-05). The first time this install reads its secrets, with no mark
 /// in the app's own defaults (which go with the app), it deletes this device's items: the
 /// session, the device key, the prekeys. Never the account key, which iCloud Keychain keeps for
-/// the person's other devices; signing in again brings the account back.
+/// the person's other devices; signing in again brings the account back. This device's own copy
+/// of a key goes too where nothing needs it (a key a scan brought; one made here that iCloud
+/// Keychain holds); a key only this phone holds stays for the account's next sign-in here.
 ///
 /// The deleted install's session is not dropped: its token becomes a pending sign-out, which the
 /// engine confirms with the server at the next start, before any enrollment. The old device entry
@@ -60,6 +62,10 @@ nonisolated final class FreshInstallSecrets: SecretStore, @unchecked Sendable {
                 // A "Sign in again" check credential belongs to the deleted install's data.
                 try base.delete(.endedSession)
                 try base.deleteDeviceItems()
+                // The deleted install's own copy of an account key, where nothing needs it: a
+                // key a scan brought leaves a borrowed phone with nothing. A key only this
+                // phone holds stays for that account's next sign-in here (protocol §6A rule 6).
+                for account in try base.localAccountKeyAccounts() { try base.dropSettledLocalCopy(account) }
                 defaults.set(true, forKey: Self.installedKey)
             } catch {}
         }
@@ -93,6 +99,21 @@ nonisolated final class FreshInstallSecrets: SecretStore, @unchecked Sendable {
     func prekeyIDs() throws -> [ID16] {
         checkInstall()
         return try base.prekeyIDs()
+    }
+
+    func syncedAccountKeyIDs(_ account: ID16) throws -> [Bytes32] {
+        checkInstall()
+        return try base.syncedAccountKeyIDs(account)
+    }
+
+    func localAccountKeyAccounts() throws -> [ID16] {
+        checkInstall()
+        return try base.localAccountKeyAccounts()
+    }
+
+    func keptAccountKeyIDs(_ account: ID16) throws -> [Bytes32] {
+        checkInstall()
+        return try base.keptAccountKeyIDs(account)
     }
 
     func deleteDeviceItems() throws {

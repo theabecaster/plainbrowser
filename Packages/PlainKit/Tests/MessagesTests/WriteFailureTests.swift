@@ -130,6 +130,22 @@ extension TestDevice {
         try await store.write { db in try db.execute(sql: "DROP TRIGGER temp.fail_\(kind.rawValue)_\(table)") }
     }
 
+    /// From now on every read of `table` on this phone fails, as an I/O error would: a TEMP view
+    /// of that name hides the table on the one connection of the in-memory store, and reading it
+    /// overflows an integer. Writes to `table` fail too while it is hidden.
+    func failReads(of table: String) async throws {
+        let store = try #require(await engine.store)
+        try await store.write { db in
+            try db.execute(sql: "CREATE TEMP VIEW \(table) AS SELECT abs(-9223372036854775807 - 1) AS account_id")
+        }
+    }
+
+    /// Reads work again.
+    func healReads(of table: String) async throws {
+        let store = try #require(await engine.store)
+        try await store.write { db in try db.execute(sql: "DROP VIEW temp.\(table)") }
+    }
+
     func unread(_ conversation: String) async -> Int? {
         await probe.conversations.first { $0.id == conversation }?.unreadCount
     }

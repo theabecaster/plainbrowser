@@ -4,6 +4,48 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **Other devices: slow clock future-date pruning (lead, fix-reinstall-devices review, 2026-12-12):**
+  a slow local clock plus an old own save can prune a live entry locally until that phone sends
+  again (at most a day). Bound future-date pruning by confirmed server-dated rows. (Codex MINOR,
+  145e22161.)
+
+- **Other devices: upgrade test restart before retired delete acknowledgment (lead,
+  fix-reinstall-devices review, 2026-12-12):** the upgrade test should restart between queueing a
+  retired own id's delete and its acknowledgment, to prove the re-queue at start. (Codex NOTE,
+  145e22161.)
+
+- **Other devices: a purge whose marker cannot be stored (lead, fix-reinstall-devices review,
+  2026-12-12):** When the user deletes Plain's iCloud data and the database write that records the
+  purge fails, a later relaunch can send this phone's device record again without a tab change.
+  Cost: one re-upload of this phone's own tab list after the user deleted Plain's iCloud data.
+  Proposed fix: when the marker write fails, the purge reports the failure to the user instead of
+  claiming success. (Codex BLOCKING on 9de32d446, accepted by the lead as a follow-up.)
+
+- **Use Another Device and Start Fresh: privacy policy, email and reset limit (owner, 2026-12-10):**
+  both sentences the lane adds to the privacy policy (docs/privacy.md and
+  server/internal/web/privacy.md) are approved as written: "one short notice when Messages
+  starts fresh on a new device (it has no link)" and "When you let another of your devices into
+  Messages by scanning its code, a sealed copy of your key passes through Plain's server for up
+  to 10 minutes; the server cannot open it." A first email draft was not approved ("make it
+  clear to the user what they are supposed to do, with a clear path of action"; "securing an
+  account doesn't mean much to anyone"). The second is approved with this exact text, built:
+  subject "Your Plain messages were reset"; body "Messages for @<handle> were set up again on a
+  new device on <date>. Your earlier messages are not on that device, and your other devices
+  were signed out." / "If this was you, you don't need to do anything." / "If it wasn't you,
+  someone else can read this email account. Do this, in order:" / "1. Change the password of
+  this email account." / "2. Open Plain on your phone, tap Messages and sign in again." / "3. Tap
+  Start Fresh, not Use Another Device. That signs the other device out." / "Plain". With no
+  handle it says "your account"; the date reads "January 2, 2006 at 15:04 UTC". He disliked
+  "started fresh" as a description, so the sign-in line on a phone another device signed out
+  matches the email: "Messages were reset on another device." (design lead approved).
+  Reset limit: "Owner always gets one more": after 3 resets in 24 hours, one more is still
+  allowed from a phone that was signed in to the account before that day's first reset, and an
+  intruder must not qualify. Today's data could not prove "signed in before" (signing in
+  again deleted the phone's only ended-session token); the lead approved the smallest sound
+  design (docs/messages-auth.md §7.8 on branch `reset-extra`, with three limits for the owner to
+  see). Built on branches `new-device-journey` (email, line) and `reset-extra` (the one more),
+  not merged.
+
 - **The sign-in stutters while dragged with the keyboard up (owner, 2026-12-09, TestFlight, just
   signed out of Messages):** "when I scroll the sign-in view when I just logged out, I see a log in
   view that stutters a bunch as I drag the dialog up and down with the keyboard out; this seems
@@ -27,6 +69,21 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   removed-comment or ban entry) and "Plain acted on it." (a reporter's Report Reviewed entry when
   the report was acted on) as written. Review had suggested removing the first and naming the
   outcome, or "Your report was reviewed", for the second; both suggestions were declined.
+
+- **Hidden messages: the reveal looks weird, a scroll jump, unclear rules (owner, 2026-12-09
+  night, from his phone):** "the hidden to show animation needs to be reviewed, seems weird; also
+  that whole feature needs to be reviewed too: I got a weird scroll up trying to see it; needs to
+  feel more intuitive; I'm not sure when things hide again or when all of them unhide. Think of
+  better UX in general and transition animations." Branch `hidden-rework`, merged 2026-12-11. Findings,
+  the new rule and the motion: docs/research/hidden-rework.md.
+  Owner answers (2026-12-10, through the lead): (1) a tap on a covered message shows only the one
+  tapped, never every hidden message in the chat; (2) a new message that would be hidden arrives
+  covered, even while others are shown; (3) his own answer, the same day: the Face ID unlock lasts
+  "Until I leave the chat": one Face ID per visit to a chat, later taps in that visit show at
+  once, and everything covers again on leaving. Built that way, and (4) accepted by the owner the
+  same day ("sounds good to me"): Hide Again, or hiding the last message that shows, also ends the
+  visit, so the next show asks (otherwise a cover put back by hand would open for anyone who taps
+  it).
 
 - **The bottom bar stutters while scrolling, on a regular iPhone (owner, 2026-12-09, a TestFlight
   tester's video beside Basement Browser):** "it is sort of the handling of the conversion of the
@@ -158,9 +215,13 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   built on branch `new-device-keys`, for the next TestFlight once merged. Ten seconds, then
   "Looking for your messages" with one button, Start Fresh, on the Passport, the Messages list
   and the intro, and a way to it from Site Comments; the phone keeps looking for the key and
-  finishes by itself if it comes. Still open: letting another device in with a scan (step 2),
-  comments before setup is finished (step 1b). docs/research/new-device-keys.md; decision "A new
-  device without the account key".
+  finishes by itself if it comes. Step 2 built on branch `new-device-journey` (2026-12-09):
+  Use Another Device (a scan from a signed-in device brings the key, only offered when a scan
+  can work), the Scan Code row on the old device, the tightened words, Start Fresh limited to 3 a
+  day with an email notice, the share sheet's setting-up line, the intro's code asked in place.
+  Still open: comments before setup is finished (step 1b's comments part), the empty chat's line
+  after Start Fresh. docs/research/new-device-keys.md, docs/research/key-recovery-design.md;
+  decisions "A new device without the account key", "A new device's journey".
 - **Open Copied Link has a cut piece of a circle at its right end (owner, 2026-12-09, Duo outer
   screen, "still"):** built on branch `copied-link-row`, for the next TestFlight once merged. It
   was the system Paste button, shown when another app copied the link: the row sized its slot
@@ -184,6 +245,10 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   custom engine's "%s" line, Import's Safari step and destination, About's license. The AutoFill
   editors keep each field's name above a filled field. The rule is in
   docs/ui-reference.md, "Settings"; decision: "Settings: no explanatory footers".
+  The same rule, 2026-12-11 (lead): the chat's Info sheet lost the line under Hide Media
+  ("Photos, videos, files and links in this chat stay covered until you show them."; it came
+  with the hidden-media lane on 2026-12-08, before the rule). "Until you leave" under Show All in
+  a cover's menu stays: it is the action's own scope, not a hint under a setting.
 - **Post View for links from outside Plain may come back (2026-12-09):** for 1.0 a post's link
   that another app (or a widget, Shortcuts, Spotlight, Handoff) hands to Plain loads its real
   page. Owner: "Real page for outside links." Apple's rule for a default browser asks for the

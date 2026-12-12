@@ -54,14 +54,82 @@ extension Wire {
         public let deviceID: ID16
         public let list: SignedList
         public let prekeys: [SignedPK]
+        /// This build can scan a join code (wire §4D); older servers ignore it.
+        public let joins: Bool
 
-        public init(deviceID: ID16, list: SignedList, prekeys: [SignedPK]) {
+        public init(deviceID: ID16, list: SignedList, prekeys: [SignedPK], joins: Bool = true) {
             self.deviceID = deviceID
             self.list = list
             self.prekeys = prekeys
+            self.joins = joins
         }
 
-        enum CodingKeys: String, CodingKey { case deviceID = "device_id", list, prekeys }
+        enum CodingKeys: String, CodingKey { case deviceID = "device_id", list, prekeys, joins }
+    }
+
+    /// `GET /v1/account/joins/status` (wire §4D).
+    public struct JoinStatus: Wire.Model {
+        public let canJoin: String
+        enum CodingKeys: String, CodingKey { case canJoin = "can_join" }
+    }
+
+    /// `POST /v1/account/joins` (wire §4D).
+    public struct JoinStart: Wire.Model {
+        public let joinID: B64
+        public let kind: Int
+        public let commit: B64
+
+        public init(joinID: Data, kind: Int, commit: Data) {
+            self.joinID = B64(joinID)
+            self.kind = kind
+            self.commit = B64(commit)
+        }
+
+        enum CodingKeys: String, CodingKey { case joinID = "join_id", kind, commit }
+    }
+
+    public struct JoinStarted: Wire.Model {
+        public let expiresInS: Int
+        enum CodingKeys: String, CodingKey { case expiresInS = "expires_in_s" }
+    }
+
+    /// `GET /v1/account/joins/{id}`: what a scanning device checks (wire §4D).
+    public struct JoinInfo: Wire.Model {
+        public let kind: Int
+        public let commit: B64
+        public let atCap: Bool
+        enum CodingKeys: String, CodingKey { case kind, commit, atCap = "at_cap" }
+    }
+
+    /// `GET /v1/account/joins/live`.
+    public struct JoinLive: Wire.Model {
+        public struct Join: Wire.Model {
+            public let joinID: B64
+            public let kind: Int
+            public let expiresInS: Int
+            enum CodingKeys: String, CodingKey { case joinID = "join_id", kind, expiresInS = "expires_in_s" }
+        }
+
+        public let joins: [Join]
+    }
+
+    /// `PUT /v1/account/joins/{id}`: the sealed answer (wire §4D).
+    public struct JoinPut: Wire.Model {
+        public let enc: B64
+        public let blob: B64
+
+        public init(enc: Data, blob: Data) {
+            self.enc = B64(enc)
+            self.blob = B64(blob)
+        }
+    }
+
+    /// `GET /v1/account/joins/mine/blob`: the answer the new device reads back.
+    public struct JoinBlob: Wire.Model {
+        public let joinID: B64
+        public let enc: B64
+        public let blob: B64
+        enum CodingKeys: String, CodingKey { case joinID = "join_id", enc, blob }
     }
 
     /// `PUT /v1/account/devices` (wire §4).

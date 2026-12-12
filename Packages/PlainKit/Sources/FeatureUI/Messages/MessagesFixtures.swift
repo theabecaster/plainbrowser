@@ -33,6 +33,11 @@ public final class MessagesFixtureModel: MessagesUIModel {
         case setupMissing = "setup-missing"
         /// The key did not come on a phone with nothing on it yet: the ask, with Start Fresh.
         case setupFresh = "setup-fresh"
+        /// As `setupFresh`, with another device that can scan: Use Another Device, Start Fresh
+        /// under it (key-recovery-design §2).
+        case setupJoin = "setup-join"
+        /// The standard world on a signed-in device while another shows a code: the Scan Code row.
+        case joinRow = "join-row"
         /// The App Store screenshots' world (`scripts/store-shots.sh`): a few friends and a group,
         /// everything delivered, no link cards (they show other companies' names) and no error.
         case store
@@ -83,6 +88,8 @@ public final class MessagesFixtureModel: MessagesUIModel {
     public private(set) var requestCount = 0
     public private(set) var connection: ChatConnection = .online
     public private(set) var setup: ChatSetup?
+    public private(set) var joinAvailable = false
+    public private(set) var pendingJoinIsPad: Bool?
     public let capabilities: ChatCapabilities = .all
     public private(set) var failure: ChatFailure?
 
@@ -106,8 +113,11 @@ public final class MessagesFixtureModel: MessagesUIModel {
         self.now = now
         self.sendDelay = sendDelay
         me = ChatPerson(id: Self.id(0), name: "Abe", handle: "abe")
-        setup = scenario == .setupWaiting ? .waitingForKey : scenario == .setupMissing || scenario == .setupFresh ? .keyMissing : nil
-        guard scenario != .empty, scenario != .setupWaiting, scenario != .setupFresh else { return }
+        setup = scenario == .setupWaiting ? .waitingForKey
+            : scenario == .setupMissing || scenario == .setupFresh || scenario == .setupJoin ? .keyMissing : nil
+        joinAvailable = scenario == .setupJoin
+        if scenario == .joinRow { pendingJoinIsPad = false }
+        guard scenario != .empty, scenario != .setupWaiting, scenario != .setupFresh, scenario != .setupJoin else { return }
         if scenario == .media || scenario == .hidden {
             buildMedia()
             if scenario == .hidden { buildHidden() }
@@ -775,6 +785,7 @@ public final class MessagesFixtureModel: MessagesUIModel {
             summary.date = last.date
             summary.isWaitingToSend = last.isOwn && last.delivery == .sending
             summary.hasFailed = last.isOwn && last.delivery == .failed
+            summary.hiddenMessageIDs = Set((self.history[conversation] ?? []).filter(\.isHidden).map(\.id))
         }
         // The conversation with the newest message leads the list.
         conversations.sort { $0.date > $1.date }
@@ -1434,6 +1445,22 @@ extension MessagesFixtureModel {
         }
         if let index = messages.firstIndex(where: { $0.text == "The view from the top" }) {
             messages[index].isHidden = true
+        }
+        // `-PlainHiddenLongHistory`: twenty-four older hidden texts before the rest, so the history
+        // is long enough on every screen to scroll a cover past its top edge (the cut-cover UI
+        // test; on the Duo's inner screen in landscape the history was too short, 2026-12-11).
+        if ProcessInfo.processInfo.arguments.contains("-PlainHiddenLongHistory"), let ivy = friends.first(where: { $0.id == Self.id(6) }) {
+            let start = (messages.map(\.date).min() ?? now).addingTimeInterval(-3_600)
+            let older: [ChatMessage] = (0..<24).map { i in
+                let own = i % 2 == 1
+                var m = ChatMessage(
+                    id: Self.id(2700 + i), sender: own ? me : ivy, isOwn: own,
+                    text: "Earlier message \(i + 1)", date: start.addingTimeInterval(TimeInterval((i - 24) * 60))
+                )
+                m.isHidden = true
+                return m
+            }
+            messages = older + messages
         }
         history[MediaConversation.ivy] = messages
         refreshSummary(MediaConversation.ivy)

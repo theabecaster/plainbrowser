@@ -284,19 +284,21 @@ cd ~/plainbrowser && git fetch origin
 sha=$(git rev-parse origin/messages); echo "candidate $sha"
 # 1. A fast-forward, from what production runs. Prints "ff ok".
 git merge-base --is-ancestor origin/server-prod $sha && echo "ff ok"
-# 2. The schema production is at, and what this promotion adds. Expect 0015, then 0016-0018.
+# 2. The schema production is at, and what this promotion adds. Expect production's newest
+#    migration (prodVersion in server/internal/db/db_test.go), then what this promotion adds.
 git ls-tree --name-only origin/server-prod server/internal/db/migrations/ | tail -1
 git diff --stat origin/server-prod $sha -- server/internal/db/migrations/
-#    Any migration past 0018: read it first. It must be additive and safe for the old build
+#    Any migration past prodVersion: read it first. It must be additive and safe for the old build
 #    during the overlap (no dropped or renamed column or table the old build uses, no new
 #    NOT NULL column without a default, no foreign key the old build's deletes would trip).
 # 3. Every server test, on a throwaway Postgres (the script makes and removes it).
 wt switch --create promote-check --base $sha --no-cd
 cd ~/plainbrowser/.claude/worktrees/promote-check/server
 scripts/test.sh -race ./...
-# 4. The dry run: production's state (0001-0015, pinned to the checksums production applied),
-#    then every later migration; the old build refused on the new schema; its Delete Account
-#    still works; 0018 waits out a busy accounts table instead of failing.
+# 4. The dry run: production's state (migrations up to prodVersion, pinned to the checksums
+#    production applied), then every later migration; the old build refused on the new schema;
+#    its Delete Account still works; a migration waits out a busy accounts table instead of
+#    failing. With no migration past prodVersion the dry run says so and skips.
 scripts/test.sh -v -run 'TestUpgradeFromProduction|TestProductionMigrationsUnchanged|TestMigrationWaitsOutAnAccountWrite' ./internal/db/
 # 5. Optional: production's variables parse (both keys, every required setting). Nothing is
 #    printed but "config ok" and the word list's source, count and hash (section 10), or the
@@ -310,9 +312,12 @@ cd ~/plainbrowser && wt remove promote-check; git branch -D promote-check 2>/dev
 # 7. At promotion, read-only, on production's database: the bans the old build logged with a
 #    note (free text this build no longer writes). The lead decides what to do with any rows.
 #    SELECT count(*) FROM ops_log WHERE command = 'ban' AND note IS NOT NULL;
+#    Plan it before the promotion: production's database has no public proxy, so the query
+#    needs a way in (for example a read-only `plain-server` subcommand run with `railway run`).
+#    It was skipped at the 2026-12-11 promotion (server-prod d3d25e5e3) for that reason.
 ```
 
-The tests pin production at 0015 (`prodVersion` and `productionSums` in
+The tests pin production's schema (`prodVersion` and `productionSums` in
 `server/internal/db/db_test.go`). After each promotion, move `prodVersion` to the newest
 migration and add its checksums.
 

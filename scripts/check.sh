@@ -19,8 +19,8 @@
 #                   queue's own tests (scripts/lib/plain-remote-test.zsh: fake hosts, about 2 minutes)
 #   --status [rev]  whether rev (default HEAD) has a green tier-2 result; scripts/testflight.sh asks
 #
-# The lane (the job's folder on the test Mac) is PLAIN_LANE or this checkout's folder name. Its
-# simulators are plain-<lane>-*, made and deleted by scripts/test.sh. Results come back to
+# The lane (the job's folder on the test Mac) is PLAIN_LANE or this checkout's folder name.
+# Simulators come from the Mac's set (scripts/lib/sim.zsh). Results come back to
 # build/check/<time>/ (summary.txt, logs, and the result bundles when something failed); flaky
 # tests are added to build/flaky.log. Each tier-2 or tier-3 result of a committed, clean tree is
 # recorded in the repository's shared git folder (plain-check.log) for --status.
@@ -132,10 +132,28 @@ q=$(jq -r '.quarantined | length' <<<$plan)
 # The job: one queued command, every test.sh run in it, whatever fails.
 # First line: the tree the lane holds (plain-remote snapshots what it copied), so the result is
 # recorded only for exactly that content.
+# Forward PLAIN_SIM_RESET and PLAIN_XCODEBUILD_IDLE to remote runs; never forward PLAIN_SIM_SET
+# or PLAIN_SIM_SETS (jobs that need a specific set say so themselves).
+sim_reset_env=""
+if [[ -n ${PLAIN_SIM_RESET:-} ]]; then
+  [[ $PLAIN_SIM_RESET == (restore|erase) ]] || {
+    print -u2 "check.sh: PLAIN_SIM_RESET must be restore or erase (got $PLAIN_SIM_RESET)"
+    exit 2
+  }
+  sim_reset_env="PLAIN_SIM_RESET=$PLAIN_SIM_RESET "
+fi
+xcb_idle_env=""
+if [[ -n ${PLAIN_XCODEBUILD_IDLE:-} ]]; then
+  if [[ ! $PLAIN_XCODEBUILD_IDLE =~ '^[1-9][0-9]*$' ]] || (( PLAIN_XCODEBUILD_IDLE <= 300 )); then
+    print -u2 "check.sh: PLAIN_XCODEBUILD_IDLE must be an integer greater than 300 (got $PLAIN_XCODEBUILD_IDLE)"
+    exit 2
+  fi
+  xcb_idle_env="PLAIN_XCODEBUILD_IDLE=$PLAIN_XCODEBUILD_IDLE "
+fi
 cmd="print -r -- \"plain-check tree \$(git rev-parse 'HEAD^{tree}' 2>/dev/null)\"; rm -rf build/test && mkdir -p build/test && rc=0"
 for r in ${(f)"$(jq -c '.runs[]' <<<$plan)"}; do
   args=(${(qq)${(f)"$(jq -r '.[]' <<<$r)"}})
-  cmd+="; PLAIN_SIM_PREFIX=plain-$lane scripts/test.sh ${(j: :)args} || rc=1"
+  cmd+="; ${sim_reset_env}${xcb_idle_env}scripts/test.sh ${(j: :)args} || rc=1"
 done
 cmd+='; exit $rc'
 # The job's kind for the queue: build when no run starts a simulator (macOS package tests only),
@@ -184,8 +202,16 @@ if [[ -s $out/flaky.txt ]]; then
 fi
 
 result=pass
+# No summary back from the test Mac: nothing can be confirmed, so it is not a pass.
+if (( ! rc )) && [[ ! -f $out/summary.txt ]]; then
+  print -u2 "check.sh: the run's summary did not come back from $host: the result cannot be confirmed"
+  rc=1
+fi
 (( rc )) && result=fail
 [[ $result == pass && -s $out/flaky.txt ]] && result=flaky
+# Every step skipped all its tests: not a failure, never a pass.
+[[ $result == pass && -f $out/summary.txt ]] && grep -q '^SKIPPED' $out/summary.txt \
+  && ! grep -q '^PASS' $out/summary.txt && result=skipped
 # Recorded for --status only for the content that really ran: the lane's tree, when it is a
 # commit's tree here (HEAD's, or an earlier one if HEAD moved during the run).
 if (( tier >= 2 )) && [[ -n $lane_tree ]]; then
@@ -200,7 +226,7 @@ if (( tier >= 2 )) && [[ -n $lane_tree ]]; then
 fi
 
 print
-[[ -f $out/summary.txt ]] && grep -E '^(FAIL|FLAKY)|^  ' $out/summary.txt || true
+[[ -f $out/summary.txt ]] && grep -E '^(FAIL|FLAKY|SKIPPED)|^  ' $out/summary.txt || true
 print "check: ${(U)result} (tier $tier) in $(( took / 60 ))m $(( took % 60 ))s on $host"
 print "  results: $out (summary.txt, logs$( (( rc )) && print ", result bundles"))"
 (( rc )) || print "  result bundles: on $host, ~/plain-lanes/$lane/build/test/"

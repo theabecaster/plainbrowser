@@ -96,8 +96,9 @@ func TestOnlyTheOperatorBans(t *testing.T) {
 			t.Errorf("no %q found: update this test", pat)
 		}
 	}
-	// The ban command runs only when the operator types it.
-	if len(banCommandCallers) != 1 || banCommandCallers[0] != "Run" {
-		t.Errorf("the ban command is called from %v, not only from Run", banCommandCallers)
+	// The ban command runs only when the operator types it: Run's dispatch
+	// (with or without --json).
+	if len(banCommandCallers) != 1 || banCommandCallers[0] != "dispatch" {
+		t.Errorf("the ban command is called from %v, not only from Run's dispatch", banCommandCallers)
 	}
 }

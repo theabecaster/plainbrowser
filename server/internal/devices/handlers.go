@@ -149,6 +149,8 @@ type enrollRequest struct {
 	AccountKey B64            `json:"account_key"`
 	List       SignedList     `json:"list"`
 	Prekeys    []SignedPrekey `json:"prekeys"`
+	// Joins: this build can scan a join code (key-recovery-design §4.5).
+	Joins bool `json:"joins"`
 }
 
 // enroll serves the three enrollment endpoints.
@@ -211,6 +213,11 @@ func (s *Service) enroll(w http.ResponseWriter, r *http.Request, kind publishKin
 		if !sameIDs(before, after) {
 			return nil, errRestart
 		}
+		if req.Joins {
+			if _, err := tx.Exec(ctx, `UPDATE devices SET supports_joins = true WHERE device_id = $1`, req.DeviceID); err != nil {
+				return nil, err
+			}
+		}
 		return map[string]any{"version": version}, nil
 	})
 }
@@ -265,7 +272,13 @@ func (s *Service) HandleEnroll(w http.ResponseWriter, r *http.Request) error {
 
 // HandleReplace is POST /v1/account/identity/replace.
 func (s *Service) HandleReplace(w http.ResponseWriter, r *http.Request) error {
-	return s.enroll(w, r, publishReplace)
+	if err := s.enroll(w, r, publishReplace); err != nil {
+		return err
+	}
+	if s.OnReplaced != nil {
+		s.OnReplaced()
+	}
+	return nil
 }
 
 // HandlePutDevices is PUT /v1/account/devices.

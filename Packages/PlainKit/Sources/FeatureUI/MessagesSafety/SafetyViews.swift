@@ -219,6 +219,9 @@ public struct BannedNoticeView: View {
 
     /// The question up, one at a time.
     @State private var asking: Leaving?
+    /// Each question, while up: Plain's own question at the accessibility sizes (`AccessibleQuestion`).
+    @State private var signOutAsAlert: Bool?
+    @State private var deleteAsAlert: Bool?
 
     /// - Parameter supportURL: the build's own server's support page
     ///   (`PassportEnvironment.supportURL`): Plain Dev's never points at production.
@@ -299,7 +302,7 @@ public struct BannedNoticeView: View {
                         .tint(Style.ink)
                         .accessibilityIdentifier("banned.signOut")
                         .disabled(leaving != nil)
-                        .confirmationDialog(questions?.signOut ?? "", isPresented: asks(.signOut), titleVisibility: .visible) {
+                        .accessibleQuestion(questions?.signOut ?? "", isPresented: asks(.signOut), asAlert: $signOutAsAlert) {
                             Button(String(localized: "Sign Out"), role: .destructive, action: onSignOut)
                         }
                     // Quiet red words apart from Sign Out, as on the signed-in Passport (owner,
@@ -321,7 +324,7 @@ public struct BannedNoticeView: View {
                         .padding(.top, Spacing.xl * 2 - Spacing.s)
                         .accessibilityIdentifier("banned.deleteAccount")
                         .disabled(leaving != nil)
-                        .confirmationDialog(questions?.deleteAccount ?? "", isPresented: asks(.delete), titleVisibility: .visible) {
+                        .accessibleQuestion(questions?.deleteAccount ?? "", isPresented: asks(.delete), asAlert: $deleteAsAlert) {
                             Button(String(localized: "Delete Account"), role: .destructive, action: onDeleteAccount)
                         }
                     if let line {

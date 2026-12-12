@@ -13940,15 +13940,33 @@ research it and use the same method." The research, with dated sources and what 
   six buttons and the sidebar toggle (Show Sidebar, Hide Sidebar or Tabs, as it reads); the pill's
   Reload or Stop, Page Appearance (its moon, sun or slashed circle), Messages and Site Comments;
   the field's Copy Link (Copied while it says so), Dictate or Stop Dictation, and Browse; the side
-  pane's Hide Side Pane and Show Page or Full Width. The bar keeps its one interaction on the row;
-  each other control carries its own. UIKit turns the viewer on only at the accessibility sizes.
+  pane's Hide Side Pane and Show Page or Full Width. Each control carries its own interaction
+  (the bar's buttons too since 2026-12-11, below). UIKit turns the viewer on only at the
+  accessibility sizes.
 - **Apple's behavior, unchanged:** lifting on the glyph acts as a tap (More opens), sliding off
   lets go without acting (Messages).
+- **Superseded for the bar's buttons (2026-12-11, fix-page-sheet-landscape): each bar button has
+  its own viewer, and only while it has no hold menu** (`BarButton.menu`). Back with a history
+  list, Forward, Tabs and New Tab have none; More, Messages, and Back with no list (a tab opened
+  from a link) keep it. Another lane found the tabs menu out of reach by touch at the accessibility
+  sizes. Measured on the iPhone 17 simulator at the largest size (a throwaway diagnostic, holds of
+  1.0, 1.6 and 2.5 s on Back with history, each on a fresh launch): with the bar's one interaction
+  on the row, a 1.0 s hold opened no menu and 1.6 s did, also when the button showed no viewer and
+  also when the interaction's delegate gave no item for it. With no viewer interaction on the
+  button or above it, 1.0 s opened the menu, as at the default size. So the interaction itself
+  holds a menu back, and a menu button must have none above it. The menu's own words grow with the
+  text size, so it is the large view of that control.
+  - **The trade (lead, 2026-12-11):** no sliding from one glyph to the next while the viewer is up,
+    as a toolbar's row allows; in return every bar menu opens at a one-second hold at every size.
+  - `LargeContentViewerTests` (UI) holds Back and Tabs for a second and captures the viewer on
+    Messages and on Back with no list; the unit test checks a menu button has no interaction on it
+    or above it. The pill's Reload, Page Appearance and Listen still show the viewer first (below);
+    they are the pill's, not the bar's, and are left for a follow-up (docs/polish-backlog.md).
 - **Where a glyph also has a long-press menu (Back, Forward, Tabs, New Tab, Reload): the viewer
-  first, then the menu.** The `UILargeContentViewerInteraction` header asks for this ("so that a
+  first, then the menu** (the bar's buttons: superseded above). The `UILargeContentViewerInteraction` header asks for this ("so that a
   user can read text in the large content viewer first"). UIKit already orders it so for a
   button's menu: on the iPhone 17 simulator at the largest size, the viewer shows at once and the
-  menu opens about a second into the hold, with the viewer gone (screen captures every half
+  menu opens about 1.5 s into the hold (measured 2026-12-11, above), with the viewer gone (screen captures every half
   second, `build/shell-fixes-proof/large-content/`). Nothing in Plain changes that timing.
   `LargeContentViewerTests` (UI) holds each one and checks the menu opens and nothing acts by
   mistake.
@@ -15401,6 +15419,63 @@ itself, its re-authentication and the trust policy are unchanged.
   one account until step 2; a friend who never verified moves to the new key with the quiet row
   only (owner, 2026-12-06).
 
+## A new device's journey: Use Another Device, the Start Fresh limit and notice (2026-12-09, new-device-journey)
+
+Design: `docs/research/key-recovery-design.md` (branch `key-recovery-design`), owner rulings of
+2026-12-09: recovery is iCloud Keychain, a scan from another signed-in device, or Start Fresh;
+never a passkey, recovery code, PIN or server-held key; Read Receipts keep the normal default.
+
+- **Use Another Device** (protocol §6A, wire §4D): the new phone shows a QR code (the text
+  `plainjoin1:…`, read only by Plain's scanner: a custom URL scheme can be claimed by any app);
+  the account's other devices show "Scan Code for New iPhone" while the code is live; the scan
+  asks "Let another iPhone in?" / "Allow only if you're holding it." behind Face ID or the
+  passcode; the key travels sealed (HPKE PSK mode, the PSK only in the code) through a 10-minute
+  relay the server cannot open; the new phone checks the seed against the head list and the
+  sealed checkpoint, keeps it on this device only (never in another Apple Account's iCloud
+  Keychain), and enrolls. Reason: it is the only way, short of Start Fresh, for a phone on another
+  Apple Account, and it never gives the server anything it could open.
+- **Only when it can work** (owner): the card offers Use Another Device when the server's
+  `can_join` is `ready` (a device that can scan is signed in) or `update` (the line asks to update
+  Plain there); otherwise Start Fresh is the main button. Review accounts get `none`.
+- **History stays with its key**: a device seeds the history log only under a key it made or got
+  from its own iCloud Keychain, never under a joined one.
+- **Sign Out of a phone let in by a scan** asks first ("Messages and the key on this iPhone are
+  deleted."), then forgets the key.
+- **Every failure after a scan has its one way on** (design lead, 2026-12-10): a spent or wrong
+  code, or a new phone that did not finish, offers Scan Again (the new code is on the other
+  device); a network failure offers Try Again (the same check, or the question again); Done
+  closes either. Where the way on is elsewhere (too many devices; no word from the new phone
+  before the 2-minute wait ends: "Your iPhone may still be setting up." / "Check Messages on
+  your iPhone."), the line says where and OK closes it. A failed check says "Couldn't check this
+  code.", a failed send "Couldn't send.". A new phone that closed its code (the person closed
+  the sheet or left the app) has none: "Your iPhone closed its code." / "On your iPhone, tap Use
+  Another Device, then scan." with Scan Again (Codex design round 21).
+- **Start Fresh** (step 1b, server): 3 in 24 hours per account (review accounts exempt; checked
+  before the re-authentication is spent); ends every other session of the account; one text-only
+  email to the account's address (the lead's words; no link), counted against the email budget,
+  skipped and logged when it is spent. The confirmation: "Earlier messages stay on your other
+  devices, which are signed out. Friends see a new key."
+- **Strings** cut to one short title and at most one line (design lead), `JoinWording` and
+  `MessagesWording`.
+- **Start Fresh retires the old key on the server's yes** (lead, 2026-12-10, Codex adv23): once
+  the server answers yes and a list read right after is signed by the new key, the replaced key
+  leaves iCloud Keychain (its own item goes; the older builds' item moves to the new key), even
+  though only the server says the old key was retired: the new key's signature proves the phone
+  proposed it, not that the server took it. Accepted, not fixed. A server that lies gains nothing
+  it lacks: it never holds the old key's private half, so the worst it can do is leave the account
+  stuck or denied, which a dishonest server can always do (threat model,
+  `docs/research/new-device-keys.md` §4.1: the server can already publish a list under its own
+  key, and can show a phone a list under a key it does not hold so that Start Fresh replaces the
+  real key in iCloud Keychain). Keeping the old key after the person chose to give it up would
+  break the rule that a Start Fresh takes the retired key out of iCloud Keychain, so it never
+  signs again (`docs/messages-protocol.md` §4 rule 1; key-recovery-design §7.3, branch
+  `key-recovery-design`). If an honest server later disagrees (the old key current, this phone in
+  no list), the phone is signed out with that reason, then signing in asks for the key again (Use
+  Another Device or Start Fresh), and Start Fresh works once:
+  `NewDeviceJoinTests.aStartFreshTheServerLiedAboutEndsInAWayBack`.
+- Server: migration `0036_new_device_journey.sql` (`start_fresh_mail`, `device_joins`,
+  `devices.supports_joins`), additive and safe for the build serving during the deploy.
+
 ## The keyboard sheet holds still while it is dragged (2026-12-09, signin-sheet-stutter)
 
 The owner, on TestFlight after signing out of Messages: "when I scroll the sign-in view when I
@@ -15452,6 +15527,40 @@ the keyboard out; this seems like a huge bug". Two per-frame loops, both in
 - **Edit Profile's pushed screen** holds the sheet still under the same drag (before and after),
   so it has no drag to trace; it gets the same keyboard rule. The cause is open
   (docs/polish-backlog.md, "Keyboard sheets").
+## Hidden messages, reworked: one rule, a reveal that opens in place (2026-12-09, hidden-rework)
+
+Owner, 2026-12-09 night: "the hidden to show animation needs to be reviewed, seems weird … I got
+a weird scroll up trying to see it … I'm not sure when things hide again or when all of them
+unhide." Findings, numbers and the review: docs/research/hidden-rework.md.
+
+- **Chosen, the rule:** covered things stay covered; a tap shows that one; Show All shows them
+  all; everything shown covers again when you leave the chat. The header's trailing word is the
+  way out of the state the chat is in: Show All while it holds a covered message and nothing
+  hidden shows, Hide Again while anything hidden shows. While anything hidden shows the chat is
+  open and taps need no Face ID; once nothing hidden shows (Hide Again, leaving, the last shown
+  message hidden or gone) the next show asks. A tap shows only what was tapped, and a message
+  that arrives hidden comes covered even while others show (both the owner's, 2026-12-10;
+  `FixedChoices.messagesHiddenTapShowsAll`). Face ID: the unlock lasts "Until I leave the chat",
+  one Face ID per visit, later taps show at once (the owner's own answer, 2026-12-10). Hide Again,
+  or hiding the last shown message, also ends the unlock, so the next tap asks (the owner,
+  2026-12-10: "sounds good to me"): a cover put back by hand stays shut for anyone who taps it.
+- **Chosen, the place:** the message acted on (a tap, a cover's Show All, Hide, Unhide) keeps its
+  top on screen; what is below makes room. One that would open past the bottom rises just enough
+  to show whole, never past the top (`ConversationViewController.pinnedOffset`). Show All and
+  Hide Again from the header keep the history's place as any change does (the newest message
+  stays put at the end).
+- **Chosen, the motion:** one `Motion.contentSpring`, run as a Core Animation spring
+  (`Motion.animate(spring:)`), for the rows, the scroll, the cover and the parts around the
+  message; the message shows through the opening cover (its parts cut to the cover's outline)
+  while the cover's tint lifts in `Motion.suggestionFade`. Hide is the same move reversed, with
+  the cover opaque from its first frame. Signposts `messages.hidden.revealMove` and
+  `messages.hidden.coverMove`.
+- **Rejected:** a tap that shows everything (shows more than was pointed at, while someone may
+  be watching; kept one constant away); `eye` / `eye.slash` in the header (a glyph there read as a
+  state, design review 1 of hidden-media); a mark on each shown hidden message (noise on every
+  bubble: the header and the covers already say it); a timer that covers again (the moment to
+  cover is leaving, not a clock); a blank cover growing first and the message fading in after it
+  (the old two-step: it read as a pop).
 
 ## The bar's collapse follows the finger (2026-12-09, bar-scroll-stutter)
 
@@ -15625,6 +15734,15 @@ the screen.
   scrolls its text; the same state asks (`asksStartFresh`), so one question at a time still
   holds. Sign Out's and Delete Account's shorter questions fit beside their controls at AX3 and
   keep the popover.
+- **Superseded (2026-12-11): at the accessibility text sizes these questions are Plain's own
+  question sheet, not the system's alert** (`AccessibleQuestion`, `PlainQuestionSheet`). Sign Out
+  and Delete Account moved to the same form after 17-ax5 showed their popovers as narrow columns
+  over their own controls, words broken mid-word. Then on the Duo's inner screen at AX5 the
+  system's alert cut its Cancel in half at its edge, over the page's own Start Fresh, and wrapped
+  its message a word a line (matrix-t). Plain cannot lay out the system's alert, so it draws the
+  question itself: the title and message scroll at the top, and both answers stay pinned whole at
+  the bottom, each across the sheet: the destructive one in Delete's red, then Cancel. A swipe
+  down is Cancel. On a wide window it is a form sheet. The wording is unchanged.
 - **The same fix elsewhere:** the banned Passport's Sign Out and Delete Account
   (`BannedNoticeView` asks from each button, given `Questions`), History's Clear menu, and
   Downloads' Delete File (on the row). "This is a different account" after a sign-in is an alert:
@@ -15641,3 +15759,95 @@ the screen.
   screen must show it; iOS 27 shows it on the phones too, where the bottom sheet is also
   accepted), and that each dismissal leaves the control usable; the class is in the Wide plan
   for the iPad run.
+
+## Content-sized sheets stay on the bottom edge on a phone on its side (2026-12-11, fix-page-sheet-landscape)
+
+Found by the phone-bar-plain matrix (CaptureTests:408 failed on 17-land on dev, every run): on an
+iPhone on its side More covered the whole window with paper, its rows at the top, the bar under
+it. UIKit draws a sheet full screen in compact height unless `prefersEdgeAttachedInCompactHeight`
+is set (default false), and the page sheet's fitted detent was ignored there. A tap outside landed
+on the sheet, so the bar stayed covered.
+
+- **Chosen: every content-sized UIKit sheet goes through `UISheetPresentationController.fitContent`**
+  (`FittedSheet.swift`): one detent at the content's height (capped at the screen's room; the
+  content scrolls past it), the grabber, no expand on scroll, and edge-attached in compact height.
+- **In compact height it takes at most 80% of the room** (`FixedChoices.compactHeightSheetFraction`,
+  lead, 2026-12-11): the page stays visible above it, so it reads as a sheet, and a tap there
+  closes it. The page sheet on a page is about as tall as a phone's window on its side (the first
+  run of the fix still filled it on the iPhone 17 and the SE); its rows scroll inside the sheet.
+  UIKit floats an edge-attached sheet a few points above the bottom edge there (8 pt on the
+  iPhone 17 and the SE), its own form, kept.
+  Upright and on wide screens nothing changes: the sheet was already edge-attached at regular
+  height, and wide screens use the popover.
+- **Sheets it changes:** the page sheet (More, the pill's long press, the side tabs' More). It is
+  the only UIKit sheet sized to its content alone.
+- **Sheets it leaves as they are, and why:** Messages' Info (a fold detent plus `.large`), Send in
+  Plain (a share of the screen plus `.large`) and a person's card (`.medium`, `.large`) grow to the
+  whole screen by design. Site Comments (`.formSheet`, medium and large), the report sheet and the
+  Wallet stand-in are not content-sized. Passport's found card is a SwiftUI sheet with
+  `.presentationDetents([.height])` and its own Done button: SwiftUI has no edge-attached setting
+  for a sheet in compact height, so it stays full screen on a phone on its side (closable by Done).
+- **Rejected: a fix at the caller only.** The next content-sized sheet would repeat it.
+- Test: `PageSheetLandscapeTests` (Start and a page, on a phone on its side: the sheet leaves the
+  window's top clear, rests on the bottom edge within UIKit's float, and a tap outside closes it;
+  the pill opens the field after).
+
+## Simulators: one set per test slot (2026-12-12)
+
+Owner's request: stop making and deleting per-lane simulators and template simulators, and keep one
+plainly named set per test slot on each Mac instead.
+
+- **Chosen: fixed sets per slot, pinned in `~/Library/Developer/plain-sim-set.json` (default 2
+  sets).** Set 1 uses each device type's own name (`iPhone 17`, `iPhone Duo`); set `n > 1` appends
+  ` (<n>)`. The queue already caps simulator jobs per Mac; set 2 is created on first use (usually
+  when two simulator jobs overlap, and also for `nearby-pair.sh` or `PLAIN_SIM_SET=2`). A pinned
+  UDID is accepted only when its exact name, device type,
+  runtime and availability match and no other set or type pins it; the locked pin writer validates
+  the JSON before and after writing and refuses duplicate UDIDs. Jobs shut down the devices they
+  used and never delete simulators: an unavailable device from a removed runtime is left alone and a
+  new available device with the same plain name is created and pinned instead.
+- **Stock devices adopted as set 1.** When Xcode already has an available device with set 1's exact
+  name, device type and runtime (not pinned elsewhere), `sim_set_device_in` pins and uses it rather
+  than creating a duplicate. Missing devices are created on first use.
+- **Reset by restore over erase and clone.** Before touching a device's folder, `sim_set_reset` and
+  `sim_set_prime` confirm `Shutdown` state (`_sim_set_shutdown`, polling up to 120 s with 30 s
+  per-call timeouts; the job fails if not confirmed) and `sim_set_reset` cleans stale
+  `plain-clean.new.*`, `plain-clean-ready.new.*`, `data.restore.*` and `data.old.*` entries before
+  choosing the reset mode. Restore stages the APFS clone (`cp -cR`) of `plain-clean/` into
+  `data.restore.<pid>`, moves `data/` aside to `data.old.<pid>`, moves the stage into `data/`, and
+  then removes `data.old.<pid>` (so a kill mid-publish is repaired by the next reset), and priming
+  stages into `plain-clean.new.<pid>` before replacing `plain-clean/` and writing
+  `plain-clean-ready` (any invalidation removes `plain-clean-ready` before `plain-clean/`). Restore
+  keeps the primed post-setup state and quiet daemon settings per job with stable UDIDs and no
+  extra simulators. Erase repeats first-boot setup and loses the quiet daemon settings on every
+  job, so it is the fallback: when priming is needed with under 25 GB free (the 25 GB threshold
+  applies to priming only, since restore is an APFS clone and needs no free space), on failed prime
+  or failed restore, or when `PLAIN_SIM_RESET=erase`. Cloning needed a template simulator per
+  device type and created and deleted a new simulator every job.
+- **Lock over queue slot numbers, plus reconcile on claim.** `sim_set_claim` holds an exclusive
+  `zsystem flock` on `/tmp/plain-simset-<n>.lock` for the life of the shell (freed by the kernel on
+  exit or kill). Claims take `/tmp/plain-simset-maint.lock` shared while acquiring a set lock, and
+  `--cleanup-old` takes it exclusive alongside all four queue locks and every set lock, so unqueued
+  claims cannot create and take a new set lock during cleanup. On claim, any device pinned to that
+  set that was left booted by an earlier job is shut down before use (after validating name, type,
+  availability and sole ownership). A killed job's orphaned children do not hold the set lock and
+  are stopped by the next claim's shutdown. That leaves the job queue unchanged and also protects
+  jobs run outside the queue.
+- **Timings (2026-12-12, one iPhone 17, iOS 27.2):** restore = 6.9 s copy + 2.5 s boot; old
+  template clone = 4.0 s + 2.6 s; erase = 0.3 s + 19.4 s boot + 17.8 s to quiet the daemons again.
+  A previous job's defaults key and appearance were gone after restore; the quiet daemon settings
+  were kept.
+
+## iCloud tabs: other devices are hidden, never deleted (2026-12-12, fix-reinstall-devices)
+
+- **Chosen:** no phone deletes another phone's `Device` record from iCloud. Each phone deletes only
+  its own earlier record (a reinstall takeover or the one-time uppercase-to-lowercase move). Entries
+  past their lifetime are hidden from "On Other Devices" (pre-fix after 2 days, kept after 14, by
+  server date against a server-capped reference time) and pruned locally from `syncDevice` after 14
+  days so dead rows stop taking space on the phone.
+- **Pre-fix marker:** record-name case (`OtherDevice.isPreFixDeviceRecordName`: uppercase UUID from
+  shipped builds vs. lowercase UUID from fixed installs), so no CloudKit Production schema change
+  is needed.
+- **Why:** deleting other phones' records from iCloud could remove live devices after restarts,
+  clock skew or cache purges (found across review rounds on this lane).
+- **Cost:** dead `Device` records stay in iCloud, a few KB each, and are never shown.

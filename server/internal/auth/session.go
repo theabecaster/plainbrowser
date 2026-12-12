@@ -201,8 +201,9 @@ func (s *Service) endSessions(ctx context.Context, tx pgx.Tx, account ids.ID, no
 	if err := rows.Err(); err != nil {
 		return 0, err
 	}
-	var devices []ids.ID
+	var devices, sessions []ids.ID
 	for _, e := range gone {
+		sessions = append(sessions, e.id)
 		if _, err := tx.Exec(ctx, `DELETE FROM auth_challenges WHERE session_id = $1`, e.id); err != nil {
 			return 0, err
 		}
@@ -211,6 +212,11 @@ func (s *Service) endSessions(ctx context.Context, tx pgx.Tx, account ids.ID, no
 		}
 		if e.device != nil {
 			devices = append(devices, *e.device)
+		}
+	}
+	if len(sessions) > 0 {
+		if err := s.Hooks.SessionsEnded(ctx, tx, account, sessions); err != nil {
+			return 0, err
 		}
 	}
 	if len(devices) > 0 {
@@ -401,6 +407,46 @@ func EndDeviceSessions(ctx context.Context, tx pgx.Tx, devices []ids.ID, keep id
 			return err
 		}
 		if _, err := tx.Exec(ctx, `SELECT pg_notify('session_revoked', $1)`, id.String()); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// EndOtherSessions deletes every session of the account except keep, bound
+// or not (an account-key replacement, docs/research/key-recovery-design.md
+// §7.1). Bound sessions of the old list's devices are already gone with
+// EndDeviceSessions; this reaches the rest, chiefly unbound sign-ins on
+// other phones. Each is announced with NOTIFY session_revoked and keeps its
+// reason for its phone (§7.6).
+func EndOtherSessions(ctx context.Context, tx pgx.Tx, account, keep ids.ID, reason string, now time.Time) error {
+	rows, err := tx.Query(ctx, `DELETE FROM sessions WHERE account_id = $1 AND id <> $2 RETURNING id, token_hash`, account, keep)
+	if err != nil {
+		return err
+	}
+	type ended struct {
+		id   ids.ID
+		hash []byte
+	}
+	list, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (ended, error) {
+		var e ended
+		return e, r.Scan(&e.id, &e.hash)
+	})
+	if err != nil || len(list) == 0 {
+		return err
+	}
+	hashes := make([][]byte, 0, len(list))
+	for _, e := range list {
+		hashes = append(hashes, e.hash)
+	}
+	if err := recordEnded(ctx, tx, hashes, reason, &account, now); err != nil {
+		return err
+	}
+	for _, e := range list {
+		if _, err := tx.Exec(ctx, `DELETE FROM auth_challenges WHERE session_id = $1`, e.id); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `SELECT pg_notify('session_revoked', $1)`, e.id.String()); err != nil {
 			return err
 		}
 	}

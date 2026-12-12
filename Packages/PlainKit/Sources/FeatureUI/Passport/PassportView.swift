@@ -6,6 +6,7 @@ import Messages
 import PerfSignposts
 import PhotosUI
 import SwiftUI
+import UIKit
 
 /// The Passport (docs/research/messages.md §7): signed out it is the offer and the sign-up;
 /// signed in, the card and everything that acts on the account. It lives behind the avatar in
@@ -14,8 +15,13 @@ public struct PassportView: View {
     @Bindable var coordinator: PassportCoordinator
     var onDone: () -> Void
 
-    @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// The window's own width class: the Passport's form sheet reports a compact width inside it
+    /// on an iPad, so a sheet over it reads the window's to know it is over a form sheet. Nil
+    /// until the window has said: the join question and the scanner wait for it, since a sheet
+    /// sized for the wrong width keeps that size (an iPad's question opened at launch filled a
+    /// whole form sheet).
+    @State private var windowIsRegular: Bool?
 
     /// Which of the Passport's screens shows, for the crossfade between them. Each screen keeps
     /// its own identity, so the one leaving is never redrawn as another (review round 1).
@@ -105,13 +111,26 @@ public struct PassportView: View {
             FoundCardView(model: model, coordinator: coordinator, n: nil)
         }
         .sheet(isPresented: $coordinator.showsMyCode) { MyCodeView(coordinator: coordinator) }
+        .sheet(isPresented: $coordinator.showsJoinCode) {
+            JoinCodeView(service: coordinator.service) { coordinator.showsJoinCode = false }
+        }
+        .sheet(item: windowIsRegular == nil ? .constant(nil) : $coordinator.joinAllow, onDismiss: { coordinator.joinAllowDismissed() }) { sheet in
+            JoinAllowView(
+                service: coordinator.service, phase: sheet.phase, isRegular: windowIsRegular == true,
+                onDone: { coordinator.joinAllow = nil }, onScanAgain: { coordinator.scanAgain() }
+            )
+        }
         .sheet(item: $coordinator.entry) { entry in
             PassportEntryHost(entry: entry).ignoresSafeArea()
         }
-        .modifier(ScannerPresentation(coordinator: coordinator, isCompact: sizeClass == .compact))
+        // The window's width, not the sheet's: on an iPad the scanner belongs to the Passport's
+        // form sheet, never over the whole screen.
+        .modifier(ScannerByWindowWidth(coordinator: coordinator, windowIsRegular: $windowIsRegular))
         .onAppear {
             coordinator.flow.opened()
             coordinator.home.opened()
+            // The codes other devices show now (a device opening Plain after the event).
+            coordinator.service.refreshLiveJoins()
         }
         .onDisappear { coordinator.flow.closing() }
         .onChange(of: coordinator.flow.isBanned, initial: true) { _, banned in
@@ -142,19 +161,110 @@ public struct PassportView: View {
     }
 }
 
-/// The scanner over the Passport: full screen in a compact width, a form sheet in a regular one
-/// (share-profile §6.3).
-private struct ScannerPresentation: ViewModifier {
+/// The scanner by the window's width, and the reader that learns it: the Passport's wiring, one
+/// piece, so a test holds the very one the Passport uses (ScannerPresentationWidthTests).
+struct ScannerByWindowWidth: ViewModifier {
     @Bindable var coordinator: PassportCoordinator
-    var isCompact: Bool
+    @Binding var windowIsRegular: Bool?
 
     func body(content: Content) -> some View {
-        if isCompact {
-            content.fullScreenCover(isPresented: $coordinator.showsScanner) { PassportScannerView(coordinator: coordinator) }
-        } else {
-            content.sheet(isPresented: $coordinator.showsScanner) {
+        content
+            .modifier(ScannerPresentation(
+                coordinator: coordinator, isCompact: ScannerPresentation.coversScreen(windowIsRegular: windowIsRegular == true),
+                ready: windowIsRegular != nil
+            ))
+            .background { WindowWidthClassReader { windowIsRegular = $0 } }
+    }
+}
+
+/// The scanner over the Passport: full screen in a compact width, a form sheet in a regular one
+/// (share-profile §6.3).
+struct ScannerPresentation: ViewModifier {
+    @Bindable var coordinator: PassportCoordinator
+    var isCompact: Bool
+    /// The window's width is known: until then the scanner waits (`windowIsRegular`).
+    var ready = true
+
+    /// Full screen only in a compact window (an iPhone); a sheet the size of a form otherwise.
+    static func coversScreen(windowIsRegular: Bool) -> Bool { !windowIsRegular }
+
+    /// Both presentations always stand, and the width only picks which one shows. Never a branch
+    /// around `content`: a width that changed (the first report, once the Passport has come in, or
+    /// an iPad window resized) would rebuild the whole Passport, and every sheet open over it (the
+    /// new phone's code) would come up again in its first state (matrix-r, iPad mini).
+    func body(content: Content) -> some View {
+        content
+            .fullScreenCover(isPresented: shown(isCompact), onDismiss: { coordinator.scannerDismissed() }) {
+                PassportScannerView(coordinator: coordinator)
+            }
+            .sheet(isPresented: shown(!isCompact), onDismiss: { coordinator.scannerDismissed() }) {
                 PassportScannerView(coordinator: coordinator).presentationSizing(.form)
             }
+    }
+
+    private func shown(_ fits: Bool) -> Binding<Bool> {
+        ready && fits ? $coordinator.showsScanner : .constant(false)
+    }
+}
+
+/// Reports whether the window (not the sheet the view sits in) has a regular width, once the
+/// Passport's own presentation has ended, and then whenever it changes (a window resized on an
+/// iPad). Not before: a sheet asked for while the Passport was still sliding in (a join question
+/// opened with it) came up a whole form sheet tall on the iPad mini, even with the width known
+/// (matrix-n), so the first report also says the Passport has settled.
+struct WindowWidthClassReader: UIViewRepresentable {
+    let onChange: (Bool) -> Void
+
+    func makeUIView(context: Context) -> ReaderView { ReaderView(onChange: onChange) }
+    func updateUIView(_ view: ReaderView, context: Context) { view.onChange = onChange }
+
+    final class ReaderView: UIView {
+        var onChange: (Bool) -> Void
+        private var registration: (any UITraitChangeRegistration)?
+        private weak var registeredWindow: UIWindow?
+
+        init(onChange: @escaping (Bool) -> Void) {
+            self.onChange = onChange
+            super.init(frame: .zero)
+            isUserInteractionEnabled = false
+            isHidden = true
+        }
+
+        @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            if let registration { registeredWindow?.unregisterForTraitChanges(registration) }
+            registration = nil
+            registeredWindow = window
+            guard let window else { return }
+            if let transition = owningController?.transitionCoordinator {
+                transition.animate(alongsideTransition: nil) { [weak self] _ in
+                    guard let self, let window = self.window else { return }
+                    self.report(window)
+                }
+            } else {
+                report(window)
+            }
+            registration = window.registerForTraitChanges([UITraitHorizontalSizeClass.self]) { [weak self] (window: UIWindow, _) in
+                self?.report(window)
+            }
+        }
+
+        /// The controller this view belongs to: its transition, while it runs, is the Passport's.
+        private var owningController: UIViewController? {
+            var responder: UIResponder? = next
+            while let current = responder {
+                if let controller = current as? UIViewController { return controller }
+                responder = current.next
+            }
+            return nil
+        }
+
+        /// After the pass that moved it: never a state change in the middle of a view update.
+        private func report(_ window: UIWindow) {
+            let regular = window.traitCollection.horizontalSizeClass == .regular
+            Task { @MainActor [weak self] in self?.onChange(regular) }
         }
     }
 }
@@ -184,9 +294,15 @@ struct PassportHomeView: View {
     /// Start Fresh was asked from outside while its button was off the screen: asked when it
     /// comes on.
     @State private var startFreshPending = false
-    /// The form Start Fresh's question came up in (the alert at the accessibility text sizes),
-    /// held while it is up; nil when it is not (`startFreshQuestion(asAlert:)`).
+    /// The form Start Fresh's question came up in (Plain's own question at the accessibility
+    /// text sizes), held while it is up; nil when it is not (`AccessibleQuestion`).
     @State private var startFreshAsAlert: Bool?
+    /// Sign Out's and Delete Account's questions, while up: Plain's own question at the
+    /// accessibility sizes (`AccessibleQuestion`).
+    @State private var signOutAsAlert: Bool?
+    @State private var deleteAsAlert: Bool?
+    /// Plain's own question is up (any of the three): the Passport's colors go quiet under it.
+    private var questionIsUp: Bool { startFreshAsAlert == true || signOutAsAlert == true || deleteAsAlert == true }
     @State private var cardWidth: CGFloat = 354
     /// The last account on the card, for the moment the screen leaves after a sign-out.
     @State private var leavingAccount: MessagesAccount?
@@ -209,7 +325,20 @@ struct PassportHomeView: View {
                         if let line = home.setUpLine { Text(line).foregroundStyle(Style.inkSecondary) }
                     }
                     .paperRows()
-                    .animation(reduceMotion ? IntroMotion.crossfade : Motion.reflow, value: setup)
+                    .animation(PassportMotion.layout(reduceMotion: reduceMotion), value: setup)
+                }
+
+                // Another device of the account shows a code (key-recovery-design §4.1): one row, the
+                // way to the scanner, for as long as the code is live.
+                if home.setup == nil, home.account != nil, let join = coordinator.service.pendingJoins.first {
+                    Section {
+                        Button { coordinator.scanJoinCode() } label: {
+                            row(JoinWording.scanRow(isPad: join.isPad), Glyph.scanCode.rawValue)
+                        }
+                        .accessibilityIdentifier("passportJoinScan")
+                    }
+                    .paperRows()
+                    .transition(.opacity)
                 }
 
                 Section {
@@ -229,7 +358,7 @@ struct PassportHomeView: View {
                         }
                     }
                     .frame(maxWidth: .infinity)
-                    .animation(reduceMotion ? IntroMotion.crossfade : Motion.reflow, value: home.scan)
+                    .animation(PassportMotion.layout(reduceMotion: reduceMotion), value: home.scan)
                     .listRowInsets(EdgeInsets(top: Spacing.s, leading: 0, bottom: Spacing.s, trailing: 0))
                     .listRowBackground(Color.clear)
                     .listRowSeparator(.hidden)
@@ -333,7 +462,7 @@ struct PassportHomeView: View {
                     .disabled(leavesDisabled)
                     // Outside `.disabled`, so the question never takes the row's disabled state; on a
                     // wide screen it points at the row that asked (owner, 2026-12-09).
-                    .confirmationDialog(home.signOutMessage(device: deviceName), isPresented: confirmationBinding(.signOut), titleVisibility: .visible) {
+                    .accessibleQuestion(home.signOutMessage(device: deviceName), isPresented: confirmationBinding(.signOut), asAlert: $signOutAsAlert) {
                         Button("Sign Out", role: .destructive) { Task { await home.signOut() } }
                     }
                 } footer: {
@@ -358,7 +487,7 @@ struct PassportHomeView: View {
                         .accessibilityLabel(Text("Delete Account"))
                         .accessibilityIdentifier("passportDelete")
                         .disabled(leavesDisabled)
-                        .confirmationDialog(PassportHomeModel.deleteMessage, isPresented: confirmationBinding(.delete), titleVisibility: .visible) {
+                        .accessibleQuestion(PassportHomeModel.deleteMessage, isPresented: confirmationBinding(.delete), asAlert: $deleteAsAlert) {
                             Button("Delete Account", role: .destructive) { Task { await home.deleteAccount() } }
                         }
                         if let line = home.leaveLine {
@@ -391,21 +520,23 @@ struct PassportHomeView: View {
                 // was moved off it, it scrolls there and the question waits for the button
                 // (`startFreshPending`, asked from its `onAppear`): never asked with no anchor to
                 // come from, never lost on the way, never over another question.
-                if !startFreshShown, home.setup == .keyMissing {
+                if !startFreshShown, home.setup == .keyMissing || home.setup == .tooManyDevices {
                     startFreshPending = true
-                    withAnimation(reduceMotion ? IntroMotion.crossfade : Motion.reflow) { proxy.scrollTo(Self.startFreshID, anchor: .top) }
+                    withAnimation(PassportMotion.layout(reduceMotion: reduceMotion)) { proxy.scrollTo(Self.startFreshID, anchor: .top) }
                     return
                 }
                 home.showStartFreshIfWanted(othersAsk: confirming != nil)
             }
         }
         .onChange(of: home.setup) { _, setup in
-            if setup != .keyMissing {
+            if setup != .keyMissing, setup != .tooManyDevices {
                 startFreshPending = false
                 home.startFreshSettled()
             }
         }
         .tint(Style.ink)
+        // A question at the accessibility sizes (Plain's own): nothing bright beside it.
+        .environment(\.passportQuiet, questionIsUp)
         // On the screen, never on a row: the Delete Account row is disabled while it runs, and an
         // alert hung on it came up with its field and buttons dead (owner, 2026-12-09). A row
         // scrolled away would not show it at all (Start Fresh asks from the top).
@@ -490,41 +621,82 @@ struct PassportHomeView: View {
     /// first-time person follows; Start Fresh, the one filled button, when the key is not here;
     /// or Try Again with too many devices.
     @ViewBuilder private func setupRows(_ setup: ChatSetup) -> some View {
-        PassportSetupStatus(setup: setup)
+        let service = coordinator.service
+        PassportSetupStatus(setup: setup, problem: service.setupProblem)
             .accessibilityIdentifier(Self.setupIdentifier(setup))
-            .listRowSeparator(setup == .keyMissing ? .hidden : .automatic, edges: .bottom)
+            .listRowSeparator(setup == .keyMissing || setup == .tooManyDevices ? .hidden : .automatic, edges: .bottom)
+            .task(id: setup) { if setup == .keyMissing || setup == .tooManyDevices { service.refreshJoinAvailability() } }
+        // The buttons wait while setup cannot reach the server; it resumes by itself.
+        let stalled = service.setupProblem != nil
         switch setup {
         case .publishing, .waitingForKey:
             EmptyView()
+        case .keyMissing where service.joinAvailability != .none:
+            // A scan can work (key-recovery-design §2): it is the main way; Start Fresh is the
+            // plain choice under it.
+            Button { coordinator.showsJoinCode = true } label: { PassportButtonLabel(title: JoinWording.useAnotherDevice) }
+                .passportMainButton()
+                .accessibilityIdentifier("passportUseAnotherDevice")
+                .disabled(home.isSettingUpAgain || home.leaving != nil || stalled)
+                .listRowSeparator(.hidden, edges: .all)
+            startFreshPlain(stalled: stalled)
         case .keyMissing:
+            startFreshAsking(
+                Button { home.startFreshTapped(othersAsk: confirming != nil) } label: {
+                    PassportButtonLabel(title: MessagesWording.startFresh, isBusy: home.isSettingUpAgain)
+                }
+                .passportMainButton()
+                .accessibilityIdentifier("passportStartFresh")
+                .disabled(home.isSettingUpAgain || home.leaving != nil || stalled)
+            )
+            .listRowSeparator(.hidden, edges: .all)
+        case .tooManyDevices:
+            Button { home.keepWaiting() } label: { PassportButtonLabel(title: MessagesWording.tryAgain) }
+                .passportMainButton()
+                .accessibilityIdentifier("passportSetupTryAgain")
+                .disabled(stalled)
+                .listRowSeparator(.hidden, edges: .all)
+            // Start Fresh makes a one-device list, so the cap never stops it: no dead end.
+            startFreshPlain(stalled: stalled)
+        }
+    }
+
+    /// Start Fresh as the quiet choice under the main button.
+    private func startFreshPlain(stalled: Bool) -> some View {
+        startFreshAsking(
             Button { home.startFreshTapped(othersAsk: confirming != nil) } label: {
-                PassportButtonLabel(title: MessagesWording.startFresh, isBusy: home.isSettingUpAgain)
+                HStack(spacing: Spacing.s) {
+                    if home.isSettingUpAgain { ProgressView().controlSize(.small) }
+                    Text(MessagesWording.startFresh)
+                }
+                .frame(maxWidth: .infinity, minHeight: Metrics.tapTarget)
             }
-            .passportMainButton()
+            .buttonStyle(.plain)
+            // While any question is up, no color, as the main buttons (`passportQuiet`).
+            .foregroundStyle(questionIsUp ? Style.inkSecondary : Style.accent)
+            .animation(Motion.crossfadeAnimation, value: questionIsUp)
+            .opacity(home.isSettingUpAgain || home.leaving != nil || stalled ? 0.4 : 1)
             .accessibilityIdentifier("passportStartFresh")
+            .disabled(home.isSettingUpAgain || home.leaving != nil || stalled)
+        )
+        .listRowSeparator(.hidden, edges: .all)
+    }
+
+    /// Start Fresh's question and its scroll anchor, on whichever Start Fresh button shows (the
+    /// main one, or the plain one under Use Another Device or Try Again). Outside `.disabled`,
+    /// on the button that asks, as Sign Out's and Delete Account's.
+    private func startFreshAsking(_ button: some View) -> some View {
+        button
             .id(Self.startFreshID)
-            .disabled(home.isSettingUpAgain || home.leaving != nil)
-            // Outside `.disabled`, on the button that asks, as Sign Out's and Delete Account's.
-            .confirmationDialog(
-                MessagesWording.startFreshTitle(isPad: isPad), isPresented: startFreshQuestion(asAlert: false), titleVisibility: .visible
-            ) {
-                Button(MessagesWording.startFresh, role: .destructive) { Task { await home.setUpAgain() } }
-                Button("Cancel", role: .cancel) {}
-            } message: {
-                Text(MessagesWording.startFreshWarning(isPad: isPad))
-            }
             // At the accessibility text sizes the question is taller than the room above or below
             // the button, and the system laid the popover over it, its arrow at the card: there it
-            // is an alert, centered, its text scrolling.
-            .alert(MessagesWording.startFreshTitle(isPad: isPad), isPresented: startFreshQuestion(asAlert: true)) {
+            // is Plain's own question (`AccessibleQuestion`). The form is fixed when the question
+            // comes up and let go when it goes.
+            .accessibleQuestion(
+                MessagesWording.startFreshTitle(isPad: isPad), message: MessagesWording.startFreshWarning(isPad: isPad),
+                isPresented: Binding(get: { home.asksStartFresh }, set: { home.asksStartFresh = $0 }), asAlert: $startFreshAsAlert
+            ) {
                 Button(MessagesWording.startFresh, role: .destructive) { Task { await home.setUpAgain() } }
-                Button("Cancel", role: .cancel) {}
-            } message: {
-                Text(MessagesWording.startFreshWarning(isPad: isPad))
-            }
-            // The form is fixed when the question comes up and let go when it goes.
-            .onChange(of: home.asksStartFresh, initial: true) { _, asked in
-                startFreshAsAlert = asked ? typeSize.isAccessibilitySize : nil
             }
             .onAppear {
                 startFreshShown = true
@@ -534,7 +706,7 @@ struct PassportHomeView: View {
                 Task {
                     try? await Task.sleep(for: .seconds(FixedChoices.passportStartFreshAskDelay))
                     // The choice went meanwhile (the key came): nothing left to ask.
-                    guard home.wantsStartFresh, home.setup == .keyMissing else { return }
+                    guard home.wantsStartFresh, home.setup == .keyMissing || home.setup == .tooManyDevices else { return }
                     // Scrolled away again meanwhile: it waits for the next time it shows.
                     if startFreshShown { home.showStartFreshIfWanted(othersAsk: confirming != nil) } else { startFreshPending = true }
                 }
@@ -545,26 +717,7 @@ struct PassportHomeView: View {
                 if home.asksStartFresh { home.asksStartFresh = false }
                 startFreshAsAlert = nil
             }
-            .listRowSeparator(.hidden, edges: .all)
-        case .tooManyDevices:
-            Button { home.keepWaiting() } label: { row(MessagesWording.tryAgain, "arrow.clockwise") }
-                .accessibilityIdentifier("passportSetupTryAgain")
-        }
     }
-
-    /// Start Fresh's question in one form: the popover from its button, or at the accessibility
-    /// text sizes the alert. One state asks either way (`asksStartFresh`). The form is the one the
-    /// question came up in (`startFreshAsAlert`) until it is answered, so a text size changed while
-    /// it is up never swaps it, and only the form that is up can close it.
-    private func startFreshQuestion(asAlert: Bool) -> Binding<Bool> {
-        Binding(
-            get: { home.asksStartFresh && (startFreshAsAlert ?? typeSize.isAccessibilitySize) == asAlert },
-            set: { asked in
-                if asked { home.asksStartFresh = true } else if (startFreshAsAlert ?? typeSize.isAccessibilitySize) == asAlert { home.asksStartFresh = false }
-            }
-        )
-    }
-
     /// Start Fresh's row, for scrolling to it when it is asked from outside.
     private static let startFreshID = "passportStartFresh"
 

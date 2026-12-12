@@ -10,9 +10,15 @@ import Testing
     let server = FakeServer()
     static let base = URL(string: "https://fake.invalid")!
 
-    private func device(_ secrets: InMemorySecretStore = InMemorySecretStore()) async -> TestDevice {
+    private func device(
+        _ secrets: InMemorySecretStore = InMemorySecretStore(), directory: URL? = nil, sleeps: Sleeps? = nil
+    ) async -> TestDevice {
         await TestDevice.make(
-            transport: server, baseURL: Self.base, secret: "x", secrets: secrets, sleep: { _ in try? await Task.sleep(for: .milliseconds(5)) }
+            transport: server, baseURL: Self.base, secret: "x", secrets: secrets, directory: directory,
+            sleep: { seconds in
+                sleeps?.record(seconds)
+                try? await Task.sleep(for: .milliseconds(5))
+            }
         )
     }
 
@@ -694,10 +700,13 @@ import Testing
         let benNew = try await Pair.replaceKey(of: "ben", on: server)
         let benID = await benNew.accountID
         let benAccount = try #require(ID16(uuidString: benID))
-        for d in [ana1, ana3] {
-            try await eventually("Ana sees Ben's new key") { await d.engine.pin(of: benAccount)?.candidate != nil }
-            await d.engine.acceptKeyChange(accountID: benID, devicesOnly: false)
+        // Both phones hold the change before either accepts: an Accept on one reaches the other
+        // through the account's settings and accepts there too, which clears its candidate before
+        // the wait could see it (flaky on loaded Macs, 2026-12-11).
+        for (name, d) in [("ana1", ana1), ("ana3", ana3)] {
+            try await eventually("\(name) sees Ben's new key") { await d.engine.pin(of: benAccount)?.candidate != nil }
         }
+        for d in [ana1, ana3] { await d.engine.acceptKeyChange(accountID: benID, devicesOnly: false) }
         try await eventually("benNew can write") { await benNew.probe.conversations.contains { $0.id == chat } }
         ids.append(await benNew.send("b3: from my new phone", in: chat))
         try await eventually("ana1 has b3") { await ana1.texts(in: chat).contains("b3: from my new phone") }
@@ -945,6 +954,94 @@ import Testing
         await stop(ana1, again, ben)
     }
 
+    /// A phone that connects while another phone of the account uploads history still gets it:
+    /// it subscribes, then reads. Here ana2 signs in after the chat; it read the log while its
+    /// stream was not open yet, then ana1's upload of a later message landed and was announced
+    /// only to open streams. Before the fix nothing read the log again until the next connect,
+    /// and ana2 lacked the message (twoPhonesReactingAndEditingAtOnceAgree, batch b59: "ana2 has
+    /// both" timed out).
+    @Test func aPhoneConnectingAsAnotherUploadsHistoryGetsIt() async throws {
+        let ana1 = try await signUp("ana")
+        let ben = try await signUp("ben")
+        let chat = try await dm(ana1, with: "ben")
+        _ = await ana1.send("first words", in: chat)
+        try await eventually("ben has it") { await ben.texts(in: chat) == ["first words"] }
+        try await eventually("ana1's history went up") { await server.historyCount("ana") >= 1 }
+
+        // ana1's next uploads wait; ben's message reaches ana1 only (ana2 is not enrolled yet).
+        await server.hold("POST /v1/history/records", of: "ana")
+        _ = await ben.send("hello", in: chat)
+        try await eventually("ana1 has both") { await ana1.texts(in: chat).count == 2 }
+        try await eventually("ana1's upload waits") { await server.waitingCount("POST /v1/history/records") >= 1 }
+
+        // ana2 signs in; its stream waits. It reads the log as far as it goes before that.
+        await server.hold("GET /v1/events", of: "ana")
+        let secrets = InMemorySecretStore()
+        let account = try #require(ID16(uuidString: await ana1.accountID))
+        try secrets.store(try #require(try ana1.secrets.accountKey(account)), account: account)
+        let ana2 = await device(secrets)
+        try await ana2.engine.signInForDevelopment(name: "ana")
+        try await eventually("ready") { await ana2.probe.account.isReady }
+        await ana2.engine.setActive(true)
+        try await eventually("ana2's stream waits") { await server.waitingCount("GET /v1/events") == 1 }
+        try await eventually("ana2 read the log so far") {
+            let texts = await ana2.texts(in: chat), reading = await ana2.engine.historyReading
+            return texts == ["first words"] && !reading
+        }
+
+        // ana1's upload of "hello" lands; its notice reaches only open streams, not ana2's.
+        let keys = try #require(await ana1.engine.accountDataKeys())
+        await server.release("POST /v1/history/records")
+        try await eventually("ana1's uploads landed, hello's too") {
+            let landed = await logHolds("hello", of: "ana", keys: keys), left = await unsent(ana1)
+            return landed && left == 0
+        }
+
+        await server.release("GET /v1/events")
+        try await eventually("ana2 connected") { await ana2.probe.connection == .connected }
+        try await eventually("ana2 has both", seconds: 10) { await ana2.texts(in: chat) == ["first words", "hello"] }
+
+        // A reconnect reads the log again (ana2's own passes): nothing shows twice.
+        await ana2.engine.setActive(false)
+        try await eventually("ana2 offline") { await ana2.probe.connection != .connected }
+        let passes = await ana2.engine.historyReadPasses
+        try await online(ana2)
+        try await eventually("ana2 read the log again") {
+            let started = await ana2.engine.historyReadPasses, reading = await ana2.engine.historyReading
+            return started >= passes + 2 && !reading
+        }
+        #expect(await ana2.texts(in: chat) == ["first words", "hello"], "no duplicates after a reconnect")
+        await stop(ana1, ana2, ben)
+    }
+
+    /// A phone whose event stream the server refuses (busy: 503) still reads the history
+    /// log at each queue catch-up: what only the log has (here, past its expired queue) comes.
+    @Test func aPhoneWhoseStreamIsRefusedStillReadsTheLog() async throws {
+        let ana1 = try await signUp("ana")
+        let ben = try await signUp("ben")
+        let chat = try await dm(ana1, with: "ben")
+        _ = await ana1.send("first words", in: chat)
+        try await eventually("ben has it") { await ben.texts(in: chat) == ["first words"] }
+        let ana2 = try await phone(of: ana1, name: "ana")
+        try await eventually("ana2 has it") { await ana2.texts(in: chat) == ["first words"] }
+        let away = try #require(await ana2.engine.own?.device)
+        await ana2.engine.setActive(false)
+        try await eventually("ana2 offline") { await ana2.probe.connection != .connected }
+
+        // Ben writes while ana2 is away; ana2's queue expires, so only the log has it.
+        _ = await ben.send("hello", in: chat)
+        try await eventually("ana1 has it") { await ana1.texts(in: chat).count == 2 }
+        try await eventually("uploaded") { await unsent(ana1) == 0 }
+        await server.expireQueue(of: away)
+
+        await server.refuse("GET /v1/events", times: 1_000_000, status: 503, code: "unavailable")
+        await ana2.engine.setActive(true)
+        try await eventually("ana2 has it from the log", seconds: 10) { await ana2.texts(in: chat) == ["first words", "hello"] }
+        #expect(await ana2.probe.connection != .connected)
+        await server.refuse("GET /v1/events", times: 0, status: 503, code: "unavailable")
+        await stop(ana1, ana2, ben)
+    }
+
     /// Two phones of one account react to the same message, and edit the same message, at once:
     /// every phone ends with the newer one by the server's order (sync minors).
     @Test func twoPhonesReactingAndEditingAtOnceAgree() async throws {
@@ -1035,6 +1132,190 @@ import Testing
         #expect(await ana1.probe.blocked == [cyID])
         #expect(await ana2.probe.blocked == [cyID])
         await stop(ana1, ana2, ben, cy)
+    }
+
+    /// A failed read of this phone's blocks as it comes back from a server restore never costs a
+    /// block: that sync pushes, deletes and marks nothing, and the next one puts the block the
+    /// restore lost back up (operations 7.5). Read as empty, the restore was marked seen and the
+    /// next sync deleted the block here: the blocked person came back unblocked.
+    @Test func aFailedBlocksReadAfterARestoreKeepsTheBlock() async throws {
+        let ana = try await signUp("ana")
+        let cy = try await signUp("cy")
+        let cyID = await cy.accountID
+        let cyAccount = try #require(ID16(uuidString: cyID))
+        try await ana.engine.setBlocked(true, accountID: cyID)
+        try await eventually("cy blocked on the server") { await server.blocks["ana"]?.contains(cyAccount) == true }
+
+        // The restore loses the block; the phone's read of its blocks fails as it signs in again.
+        await server.restore("ana", keepHistory: await server.historyCount("ana"), keepBlocks: [])
+        try await eventually("asks to sign in again") { await ana.probe.account == .signInAgain }
+        try await ana.failReads(of: "block")
+        let reads = await server.count("GET /v1/blocks")
+        try await ana.engine.signInForDevelopment(name: "ana")
+        try await eventually("back") { await ana.probe.account.isReady }
+        // Online only once the block list was taken (api §8).
+        try await online(ana)
+        #expect(await server.count("GET /v1/blocks") > reads, "the list was read")
+        #expect(await server.blocks["ana"]?.contains(cyAccount) != true, "nothing pushed on a failed read")
+
+        // Reads work again; the sync's own retry puts the block back up and keeps it here.
+        try await ana.healReads(of: "block")
+        try await eventually("cy blocked on the server again") { await server.blocks["ana"]?.contains(cyAccount) == true }
+        try await eventually("the block holds on the phone, the restore seen") { await blocksHeld(ana, are: [cyID]) }
+        await stop(ana, cy)
+    }
+
+    /// A block sync that could not finish is kept across a relaunch: the restore's lost block goes
+    /// back up at the next launch's first connect, not only at the next sign-in.
+    @Test func anOwedBlocksSyncGoesAgainAfterARelaunch() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "plain-blocks-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let secrets = InMemorySecretStore()
+        let ana = await device(secrets, directory: directory)
+        try await ana.signUp(name: "ana", handle: "ana")
+        try await online(ana)
+        let cy = try await signUp("cy")
+        let cyID = await cy.accountID
+        let cyAccount = try #require(ID16(uuidString: cyID))
+        try await ana.engine.setBlocked(true, accountID: cyID)
+        try await eventually("cy blocked on the server") { await server.blocks["ana"]?.contains(cyAccount) == true }
+
+        // The restore loses the block; every read of the phone's blocks fails from then on (the
+        // file's table is away, so the pool's readers fail too).
+        await server.restore("ana", keepHistory: await server.historyCount("ana"), keepBlocks: [])
+        try await eventually("asks to sign in again") { await ana.probe.account == .signInAgain }
+        let store = try #require(await ana.engine.store)
+        let folder = try #require(store.directory)
+        try await store.write { db in try db.execute(sql: "ALTER TABLE block RENAME TO block_away") }
+        try await ana.engine.signInForDevelopment(name: "ana")
+        try await eventually("back") { await ana.probe.account.isReady }
+        try await online(ana)
+        #expect(await server.blocks["ana"]?.contains(cyAccount) != true, "nothing pushed on a failed read")
+
+        // Plain is killed before a read works: its store closes, so it can neither read nor push.
+        await ana.engine.setActive(false)
+        await ana.probe.stop()
+        try #require(await ana.engine.store).close()
+        // The file is whole again before the next launch.
+        let healer = try MessagesStore.open(directory: folder)
+        try await healer.write { db in try db.execute(sql: "ALTER TABLE block_away RENAME TO block") }
+        healer.close()
+
+        let back = await device(secrets, directory: directory)
+        try await eventually("back after the relaunch") { await back.probe.account.isReady }
+        try await online(back)
+        try await eventually("cy blocked on the server again") { await server.blocks["ana"]?.contains(cyAccount) == true }
+        try await eventually("the block holds on the phone, the restore seen") { await blocksHeld(back, are: [cyID]) }
+        await stop(back, cy)
+    }
+
+    /// The phone's database holds exactly these blocks, and has seen the server's restores so far.
+    private func blocksHeld(_ d: TestDevice, are ids: [String]) async -> Bool {
+        let restores = String(await server.restores)
+        guard let store = await d.engine.store else { return false }
+        let held = try? await store.read { db in
+            let seen = try db.engineValue("blocks.restores").map { String(decoding: $0, as: UTF8.self) }
+            return try String.fetchAll(db, sql: "SELECT account_id FROM block ORDER BY account_id") == ids.sorted() && seen == restores
+        }
+        return held == true
+    }
+
+    /// An owed block sync whose first write to the session file failed is written again, also
+    /// while Plain is away, so a relaunch still sends it.
+    @Test func anOwedBlocksSyncIsWrittenAgainAfterASessionWriteFails() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "plain-blocks-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let ana = await device(directory: directory)
+        try await ana.signUp(name: "ana", handle: "ana")
+        try await online(ana)
+        let sessionFile = directory.appending(path: "session.json")
+        let owedInFile: @Sendable () -> Bool = {
+            guard let data = try? Data(contentsOf: sessionFile) else { return false }
+            return (try? JSONDecoder().decode(StoredSession.self, from: data))?.blocksSyncOwed == true
+        }
+
+        // The session file cannot be written (a folder stands in its place), and the blocks
+        // cannot be read.
+        try FileManager.default.removeItem(at: sessionFile)
+        try FileManager.default.createDirectory(at: sessionFile.appending(path: "held"), withIntermediateDirectories: true)
+        let store = try #require(await ana.engine.store)
+        try await store.write { db in try db.execute(sql: "ALTER TABLE block RENAME TO block_away") }
+        let token = try #require(await ana.engine.token)
+        await ana.engine.syncBlocks(token: token)
+        #expect(await ana.engine.blocksSyncOwed, "owed")
+        #expect(!owedInFile(), "not in the file yet")
+
+        // Plain goes away; the file can be written again.
+        await ana.engine.setActive(false)
+        try FileManager.default.removeItem(at: sessionFile)
+        try await eventually("the owed sync is in the session file") { owedInFile() }
+        try await store.write { db in try db.execute(sql: "ALTER TABLE block_away RENAME TO block") }
+        await stop(ana)
+    }
+
+    /// An owed block sync whose session-file write failed while the network was down too is
+    /// written again: the failed list read leaves a retry waiting, not only a failed read here.
+    @Test func anOwedBlocksSyncIsWrittenAgainWhenTheNetworkIsDownToo() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "plain-blocks-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let ana = await device(directory: directory)
+        try await ana.signUp(name: "ana", handle: "ana")
+        try await online(ana)
+        let sessionFile = directory.appending(path: "session.json")
+        let owedInFile: @Sendable () -> Bool = {
+            guard let data = try? Data(contentsOf: sessionFile) else { return false }
+            return (try? JSONDecoder().decode(StoredSession.self, from: data))?.blocksSyncOwed == true
+        }
+
+        // The session file cannot be written, and the block list cannot be fetched.
+        try FileManager.default.removeItem(at: sessionFile)
+        try FileManager.default.createDirectory(at: sessionFile.appending(path: "held"), withIntermediateDirectories: true)
+        await server.fail("/v1/blocks", times: Int.max, of: "ana")
+        let token = try #require(await ana.engine.token)
+        await ana.engine.syncBlocks(token: token)
+        #expect(await ana.engine.blocksSyncOwed, "owed")
+        #expect(!owedInFile(), "not in the file yet")
+
+        // The file can be written again; the network is still down.
+        try FileManager.default.removeItem(at: sessionFile)
+        try await eventually("the owed sync is in the session file") { owedInFile() }
+        await server.fail("/v1/blocks", times: 0, of: "ana")
+        await stop(ana)
+    }
+
+    /// While the session file cannot be written and the list read hangs, the retries that keep
+    /// writing the flag never queue behind the running sync: once its answer comes, it ends.
+    @Test func blocksRetriesNeverPileUpBehindASlowList() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "plain-blocks-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let sleeps = Sleeps()
+        let ana = await device(directory: directory, sleeps: sleeps)
+        try await ana.signUp(name: "ana", handle: "ana")
+        try await online(ana)
+        let sessionFile = directory.appending(path: "session.json")
+
+        // The session file cannot be written; the list read fails (the sync is owed, its flag
+        // not written, retries keep coming), then hangs.
+        try FileManager.default.removeItem(at: sessionFile)
+        try FileManager.default.createDirectory(at: sessionFile.appending(path: "held"), withIntermediateDirectories: true)
+        await server.fail("/v1/blocks", times: Int.max, of: "ana")
+        let token = try #require(await ana.engine.token)
+        await ana.engine.syncBlocks(token: token)
+        #expect(await ana.engine.blocksSyncOwed, "owed")
+        await server.hold("/v1/blocks", of: "ana")
+        await server.fail("/v1/blocks", times: 0, of: "ana")
+        try await eventually("a retry's list read hangs") { await server.waitingCount("/v1/blocks") == 1 }
+        let reads = await server.count("GET /v1/blocks")
+        let waited = sleeps.all.count
+        try await eventually("ten more retries came while it hangs") { sleeps.all.count >= waited + 10 }
+
+        // The answer comes: that sync ends, with no pass queued behind it.
+        await server.release("/v1/blocks")
+        try await eventually("the sync ended") { await ana.engine.blocksSync == nil }
+        #expect(await server.count("GET /v1/blocks") == reads, "no pass after it")
+        #expect(await !ana.engine.blocksSyncOwed, "nothing owed")
+        try FileManager.default.removeItem(at: sessionFile)
+        await stop(ana)
     }
 
     /// A settings write and a history upload that failed go again with the next connection, not

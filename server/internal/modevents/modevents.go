@@ -49,6 +49,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"plainbrowser.com/server/internal/db"
+	"plainbrowser.com/server/internal/effects"
 	"plainbrowser.com/server/internal/ids"
 )
 
@@ -293,6 +294,7 @@ func adopt(ctx context.Context, tx pgx.Tx, e *Event, now time.Time) error {
 		e.SeenRev = rev
 	}
 	e.Rev, e.ChangedAt = rev, now
+	told(ctx, tx, e)
 	// The new revision notes the target's count (mod_events_changes_seen).
 	if _, err := tx.Exec(ctx, `UPDATE mod_events SET rev = $2, toast_rev = $3, seen_rev = $4, changed_at = $5 WHERE id = $1`,
 		e.ID, e.Rev, e.ToastRev, e.SeenRev, now); err != nil {
@@ -564,12 +566,30 @@ func nextRevQ(ctx context.Context, tx db.Querier, where string, arg any) (int, e
 }
 
 func insert(ctx context.Context, tx pgx.Tx, e *Event) error {
+	told(ctx, tx, e)
 	_, err := tx.Exec(ctx, `INSERT INTO mod_events (id, account_id, kind, phase, rule, auto, basis, at, silent, silent_reason, source,
 			comment_id, host, body, state, decided_by, rev, toast_rev, seen_rev, changed_at, report_id, outcome, backfilled, inferred)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, 0, $19, $20, $21, $22, $22)`,
 		e.ID, e.Account, e.Kind, e.Phase, e.Rule, e.Auto, e.Basis, e.At, e.Silent, e.SilentReason, e.Source,
 		e.Comment, e.Host, e.Body, e.State, e.DecidedBy, e.Rev, e.ToastRev, e.ChangedAt, e.ReportID, e.Outcome, e.Backfilled)
 	return err
+}
+
+// told reports a change of the person's decision entry to the command's
+// effects (package effects), from the event as the change leaves it, by
+// the notices API's own rules (notices' listed and its toast): a silent or
+// retracted decision is never listed (effects.EntryNone, no alert); a
+// listed one alerts when its toast revision is its revision
+// (effects.EntryShown), else it is quiet. Called once the change set e.
+func told(ctx context.Context, tx pgx.Tx, e *Event) {
+	switch {
+	case e.Silent || e.State == StateRetracted:
+		effects.Person(ctx, tx, e.Account, effects.EntryNone, false)
+	case e.ToastRev > 0 && e.ToastRev == e.Rev:
+		effects.Person(ctx, tx, e.Account, effects.EntryShown, true)
+	default:
+		effects.Person(ctx, tx, e.Account, effects.EntryQuiet, false)
+	}
 }
 
 // holdReports records that the event's decision rests on the reports, all
@@ -775,6 +795,7 @@ func toRemoved(ctx context.Context, tx pgx.Tx, e *Event, rule int, by string, re
 	phase := PhaseRemoved
 	e.Phase, e.Rule, e.Rev, e.ShownAt, e.AppealUntil, e.ChangedAt = &phase, &rule, e.Rev+1, nil, nil, now
 	e.ToastRev = e.Rev
+	told(ctx, tx, e)
 	if _, err := tx.Exec(ctx, `UPDATE mod_events SET phase = 'removed', rule = $2, rev = $3, toast_rev = $3, shown_at = NULL,
 		appeal_until = NULL, changed_at = $4, decided_by = coalesce($5, decided_by),
 		inferred = ($5::text IS NULL) WHERE id = $1`, e.ID, rule, e.Rev, now, strp(by)); err != nil {
@@ -813,6 +834,7 @@ func Reverse(ctx context.Context, tx pgx.Tx, e *Event, r Reversal) (answered boo
 	if !quiet {
 		e.ToastRev = e.Rev
 	}
+	told(ctx, tx, e)
 	if _, err := tx.Exec(ctx, `UPDATE mod_events SET state = 'reversed', restored = $2, reversed_at = $3, rev = $4, toast_rev = $5,
 		changed_at = $3 WHERE id = $1`, e.ID, r.Restored, r.Now, e.Rev, e.ToastRev); err != nil {
 		return false, err
@@ -853,6 +875,7 @@ func Retractable(ctx context.Context, q db.Querier, e *Event) (bool, error) {
 // nobody sees it), so a command read before the retraction is refused.
 func Retract(ctx context.Context, tx pgx.Tx, e *Event, now time.Time) error {
 	e.State, e.Rev, e.ChangedAt = StateRetracted, e.Rev+1, now
+	told(ctx, tx, e)
 	if _, err := tx.Exec(ctx, `UPDATE mod_events SET state = 'retracted', rev = $2, changed_at = $3 WHERE id = $1`, e.ID, e.Rev, now); err != nil {
 		return err
 	}
@@ -875,6 +898,7 @@ func Close(ctx context.Context, tx pgx.Tx, e *Event, now time.Time) error {
 		return nil
 	}
 	e.State, e.Rev, e.ChangedAt = StateClosed, e.Rev+1, now
+	told(ctx, tx, e)
 	if _, err := tx.Exec(ctx, `UPDATE mod_events SET state = 'closed', rev = $2, changed_at = $3 WHERE id = $1`, e.ID, e.Rev, now); err != nil {
 		return err
 	}
@@ -901,6 +925,7 @@ func Unsilence(ctx context.Context, tx pgx.Tx, e *Event, reports []ids.ID, now t
 	}
 	e.Silent, e.Rev, e.ChangedAt = false, e.Rev+1, now
 	e.ToastRev = e.Rev
+	told(ctx, tx, e)
 	if _, err := tx.Exec(ctx, `UPDATE mod_events SET silent = false, rev = $2, toast_rev = $2, changed_at = $3 WHERE id = $1`,
 		e.ID, e.Rev, now); err != nil {
 		return err
@@ -968,6 +993,10 @@ func repairStaleBan(ctx context.Context, tx pgx.Tx, e *Event, banned bool, now t
 	}
 	e.State, e.Rev = StateReversed, e.Rev+1
 	if !banned {
+		e.ToastRev = e.Rev
+	}
+	told(ctx, tx, e)
+	if !banned {
 		if err := queue(ctx, tx, e, true, now); err != nil {
 			return err
 		}
@@ -1001,6 +1030,7 @@ func Uphold(ctx context.Context, tx pgx.Tx, e *Event, code string, note *string,
 	}
 	e.Rev, e.ChangedAt = e.Rev+1, now
 	e.ToastRev = e.Rev
+	told(ctx, tx, e)
 	if _, err := tx.Exec(ctx, `UPDATE mod_events SET rev = $2, toast_rev = $2, changed_at = $3 WHERE id = $1`, e.ID, e.Rev, now); err != nil {
 		return err
 	}
@@ -1047,6 +1077,8 @@ func queue(ctx context.Context, tx pgx.Tx, e *Event, email bool, now time.Time) 
 			VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT DO NOTHING`, e.ID, e.Account, e.Rev, ch, now.Add(OutboxHold), now); err != nil {
 			return err
 		}
+		// The row exists now (inserted, or there already).
+		effects.Queued(ctx, tx, e.Account, ch)
 	}
 	return nil
 }
@@ -1076,7 +1108,11 @@ func ClearAccountLog(ctx context.Context, tx pgx.Tx, account ids.ID) error {
 	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1, hashtext($2::text))`, logLock, account); err != nil {
 		return err
 	}
-	_, err := tx.Exec(ctx, `UPDATE ops_log SET account_id = NULL WHERE account_id = $1 AND (command LIKE 'comments %' OR command LIKE 'appeals %')`, account)
+	if _, err := tx.Exec(ctx, `UPDATE ops_log SET account_id = NULL WHERE account_id = $1 AND (command LIKE 'comments %' OR command LIKE 'appeals %')`, account); err != nil {
+		return err
+	}
+	// A pending appeal answer's claim (ops op_account) forgets it too.
+	_, err := tx.Exec(ctx, `UPDATE ops_log SET op_account = NULL WHERE op_account = $1 AND command LIKE 'appeals %'`, account)
 	return err
 }
 
@@ -1110,13 +1146,20 @@ var AccountRateBuckets = []string{BucketNoticesRead, BucketNoticesSeen, BucketAp
 // kind is the report's (ReportMessage or ReportComment): a Messages report
 // and a comment report can share an id, and each has its own entry.
 func ReportOutcome(ctx context.Context, tx pgx.Tx, kind string, reporter, report ids.ID, received time.Time, host *string, acted bool, now time.Time) error {
+	_, err := ReportOutcomeWrote(ctx, tx, kind, reporter, report, received, host, acted, now)
+	return err
+}
+
+// ReportOutcomeWrote is ReportOutcome, and says whether it wrote the entry
+// (false: it was there as it should be, or none is due).
+func ReportOutcomeWrote(ctx context.Context, tx pgx.Tx, kind string, reporter, report ids.ID, received time.Time, host *string, acted bool, now time.Time) (bool, error) {
 	if reportTable(kind) == nil {
-		return fmt.Errorf("modevents: no report kind %q", kind)
+		return false, fmt.Errorf("modevents: no report kind %q", kind)
 	}
 	// An entry lives 90 days from its report's arrival (Expire): a report
 	// closed later than that (one held longer) gets none.
 	if !received.After(now.Add(-ReportEntryKeep)) {
-		return nil
+		return false, nil
 	}
 	outcome := "no_action"
 	if acted {
@@ -1126,21 +1169,28 @@ func ReportOutcome(ctx context.Context, tx pgx.Tx, kind string, reporter, report
 	// commits (which deletes the account's decisions after the row).
 	var one int
 	if err := tx.QueryRow(ctx, `SELECT 1 FROM accounts WHERE id = $1 FOR KEY SHARE`, reporter).Scan(&one); errors.Is(err, pgx.ErrNoRows) {
-		return nil
+		return false, nil
 	} else if err != nil {
-		return err
+		return false, err
 	}
 	// The entry is the reporter's own (the key holds the account): an id
 	// another reporter used before its report was purged never reaches
 	// their entry. The same reporter reusing an id gets the new report's
 	// site and date.
-	_, err := tx.Exec(ctx, `INSERT INTO mod_events (id, account_id, kind, at, host, state, rev, toast_rev, changed_at, report_id, report_kind, outcome)
+	tag, err := tx.Exec(ctx, `INSERT INTO mod_events (id, account_id, kind, at, host, state, rev, toast_rev, changed_at, report_id, report_kind, outcome)
 		VALUES ($1, $2, 'report', $3, $4, 'closed', 1, 0, $5, $6, $8, $7)
 		ON CONFLICT (report_kind, report_id, account_id) WHERE kind = 'report'
 		DO UPDATE SET outcome = $7, at = $3, host = $4, rev = mod_events.rev + 1, changed_at = $5
 		WHERE mod_events.outcome IS DISTINCT FROM $7 OR mod_events.at IS DISTINCT FROM $3 OR mod_events.host IS DISTINCT FROM $4`,
 		ids.NewV7(now), reporter, received, host, now, report, outcome, kind)
-	return err
+	if err != nil {
+		return false, err
+	}
+	if tag.RowsAffected() == 0 {
+		return false, nil
+	}
+	effects.Reporter(ctx, tx, reporter)
+	return true, nil
 }
 
 // Counts is what a backfill did.
@@ -2001,6 +2051,9 @@ func Expire(ctx context.Context, q db.Querier, now time.Time) error {
 		// log rows naming the account: they lose it, as ClearAccountLog does.
 		`UPDATE ops_log l SET account_id = NULL WHERE l.account_id IS NOT NULL AND (l.command LIKE 'comments %' OR l.command LIKE 'appeals %')
 			AND NOT EXISTS (SELECT 1 FROM accounts a WHERE a.id = l.account_id)`,
+		// So does a pending appeal answer's claim (op_account).
+		`UPDATE ops_log l SET op_account = NULL WHERE l.op_account IS NOT NULL AND l.command LIKE 'appeals %'
+			AND NOT EXISTS (SELECT 1 FROM accounts a WHERE a.id = l.op_account)`,
 		// A reporter's entry goes with its report's own time: 90 days from
 		// when the report arrived, seen or not.
 		`DELETE FROM mod_events e WHERE e.kind = 'report' AND e.at <= $1::timestamptz - interval '90 days'`,

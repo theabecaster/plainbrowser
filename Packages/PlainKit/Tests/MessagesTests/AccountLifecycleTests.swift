@@ -330,13 +330,13 @@ import Testing
         // The server hears the sign-out only after the status answers: that answer is a good
         // one ("active") for a session this device no longer holds.
         await pair.server.hold("/v1/auth/sign-out")
-        let leaving = Task { await pair.ana.engine.signOut() }
+        let leaving = Task { try await pair.ana.engine.signOut() }
         try await eventually("signed out") { await pair.ana.probe.account == .signedOut }
         await pair.server.release("/v1/account/status")
         await #expect(throws: MessagesError.notSignedIn) { try await asking.value }
         #expect(await pair.ana.probe.account == .signedOut)
         await pair.server.release("/v1/auth/sign-out")
-        await leaving.value
+        try await leaving.value
         await pair.stop()
     }
 

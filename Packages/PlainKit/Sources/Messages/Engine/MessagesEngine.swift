@@ -162,9 +162,42 @@ actor MessagesEngine: MessagesBackend {
     /// Tests: the session file's writes fail (a full disk), so what must survive one is checked.
     var sessionFileWriteFails = false
     func setSessionFileWriteFails(_ value: Bool) { sessionFileWriteFails = value }
-    var store: MessagesStore?
+    private var storeStorage: MessagesStore?
+    private var ownStorage: OwnIdentity?
+    /// Moves on with every assignment to `store` (nil included); paired with `sessionEpoch` in
+    /// `currentBatchEpoch` so any sign-in, erase, or store replacement makes an older queue batch
+    /// see nil `store` and `own` without disturbing `enroll`'s checks on `sessionEpoch`.
+    var storeEpoch = 0
+    /// The `currentBatchEpoch` of the queue batch running on the current task, if any.
+    @TaskLocal static var batchEpoch: Int? = nil
+
+    var currentBatchEpoch: Int { sessionEpoch + storeEpoch }
+
+    /// True when the current task runs a queue batch whose session or store has since changed.
+    var batchIsStale: Bool {
+        if let batch = Self.batchEpoch, batch != currentBatchEpoch { return true }
+        return false
+    }
+
+    var store: MessagesStore? {
+        get { batchIsStale ? nil : storeStorage }
+        set {
+            storeStorage = newValue
+            storeEpoch += 1
+        }
+    }
     var deviceKey: DeviceKey?
-    var own: OwnIdentity?
+    var own: OwnIdentity? {
+        get { batchIsStale ? nil : ownStorage }
+        set { ownStorage = newValue }
+    }
+
+    /// Closes and clears the underlying store directly (teardown can start from inside a batch
+    /// whose epoch has already advanced).
+    func closeStore() {
+        storeStorage?.close()
+        store = nil
+    }
 
     // Protocol state, cached from the store.
     var trust: [ID16: ContactTrust] = [:]
@@ -297,6 +330,9 @@ actor MessagesEngine: MessagesBackend {
     /// Tests only: called in `processNow` right before each row is handled.
     var queueRowBeforeHandle: (@Sendable () async -> Void)?
     func setQueueRowBeforeHandle(_ hook: (@Sendable () async -> Void)?) { queueRowBeforeHandle = hook }
+    /// Tests only: called in `applyBody` right after its committing write returns.
+    var applyAfterWrite: (@Sendable () async -> Void)?
+    func setApplyAfterWrite(_ hook: (@Sendable () async -> Void)?) { applyAfterWrite = hook }
     /// The photos last published to the interface, by account id.
     var photosPublished: [String: ProfilePhotoFile]?
     /// When the last pass over expiring and owed photos ran.

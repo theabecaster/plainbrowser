@@ -739,6 +739,9 @@ extension MessagesEngine {
             return result
         }
 
+        if let hook = applyAfterWrite { await hook() }
+        if batchIsStale { return }
+
         if !result.forget.isEmpty || result.forgot { Task { await self.flushHistory() } }
         if let account = result.acceptedBy {
             noteAccept(fields.conversationID)
@@ -779,6 +782,7 @@ extension MessagesEngine {
     func applyParked(_ effects: [ParkedEffect], conversation: ID16) async {
         guard let store else { return }
         for parked in effects {
+            guard !batchIsStale else { return }
             let id = parked.id
             if let (headerBytes, rest) = SignedBlob.decode(parked.bytes), let (bodyBytes, sig) = SignedBlob.decode(rest),
                let h = try? EnvelopeHeader(parsing: headerBytes), let parsed = try? Body.parse(bodyBytes) {

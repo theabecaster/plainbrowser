@@ -979,7 +979,7 @@ extension MessagesEngine {
             await running.value
             return
         }
-        let sync = Task { await self.runBlocksSyncs(token: token) }
+        let sync = Task { await MessagesEngine.$batchEpoch.withValue(nil) { await self.runBlocksSyncs(token: token) } }
         blocksSync = sync
         await sync.value
     }
@@ -1915,8 +1915,7 @@ extension MessagesEngine {
         groupChangesWaiting = []
         groupPhotoUploads = [:]
         let account = session.flatMap { ID16(uuidString: $0.accountID) }
-        store?.close()
-        store = nil
+        closeStore()
         removeStoreFiles()
         if deleteAccountKey, let account {
             try? config.secrets.deleteEverything(account: account)

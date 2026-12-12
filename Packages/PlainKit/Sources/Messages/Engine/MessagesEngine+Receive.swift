@@ -186,30 +186,34 @@ extension MessagesEngine {
     /// Pages the queue to its head. False when the server could not be reached.
     func drainQueue() async -> Bool {
         guard let token, let startStore = store else { return false }
+        let epoch = currentBatchEpoch
         while !Task.isCancelled {
             let cursor = await committedQueue()
             // Stop before fetching if the session changed while reading the cursor.
-            guard self.token == token, self.store === startStore else { return false }
+            guard currentBatchEpoch == epoch, self.token == token, self.store === startStore else { return false }
             let page: Wire.QueuePage
             do {
                 page = try await api.call("GET", "/v1/queue?after=\(cursor)&limit=\(FixedChoices.messagesQueuePage)", token: token)
             } catch {
                 handleSessionError(error, token: token)
                 // An ack_ahead for an older session never resets another account's cursor.
-                if error.code == "ack_ahead", self.token == token, self.store === startStore { await resetQueueCursor() }
+                if error.code == "ack_ahead", currentBatchEpoch == epoch, self.token == token, self.store === startStore { await resetQueueCursor() }
                 return false
             }
             // A page fetched as one account is never written into another's store.
-            guard self.token == token, self.store === startStore else { return false }
-            await noteRetired(page.retiredPrekeys)
-            // Stop before skipExpired or process if the session changed while noting retired prekeys.
-            guard self.token == token, self.store === startStore else { return false }
-            if cursor < page.expiredThrough {
-                await skipExpired(through: page.expiredThrough)
-                // A page fetched as one account is never written into another's store.
-                guard self.token == token, self.store === startStore else { return false }
+            guard currentBatchEpoch == epoch, self.token == token, self.store === startStore else { return false }
+            let applied: Bool = await MessagesEngine.$batchEpoch.withValue(epoch) {
+                await noteRetired(page.retiredPrekeys)
+                // Stop before skipExpired or process if the session changed while noting retired prekeys.
+                guard currentBatchEpoch == epoch, self.token == token, self.store === startStore else { return false }
+                if cursor < page.expiredThrough {
+                    await skipExpired(through: page.expiredThrough)
+                    // A page fetched as one account is never written into another's store.
+                    guard currentBatchEpoch == epoch, self.token == token, self.store === startStore else { return false }
+                }
+                return await process(page.rows, expecting: (token: token, store: startStore))
             }
-            guard await process(page.rows, expecting: (token: token, store: startStore)) else { return false }
+            guard applied else { return false }
             if page.rows.isEmpty || (page.rows.last?.q ?? 0) >= page.head { break }
         }
         return true
@@ -223,7 +227,7 @@ extension MessagesEngine {
         await store.attempt("messages.skipExpired") { db -> Void in
             try db.execute(sql: "UPDATE account SET queue_committed = max(queue_committed, ?) WHERE id = 1", arguments: [Int64(through)])
         }
-        if let token { Task { await self.syncBlocks(token: token) } }
+        if !batchIsStale, let token { Task { await self.syncBlocks(token: token) } }
     }
 
     private func noteRetired(_ retired: [Wire.RetiredPrekey]) async {
@@ -244,17 +248,22 @@ extension MessagesEngine {
     /// network was needed and missing); the cursor stays before it.
     func process(_ rows: [Wire.QueueRow], expecting: (token: String, store: MessagesStore)? = nil) async -> Bool {
         // One batch at a time, in arrival order: the stream and a queue page never interleave.
+        let epoch = Self.batchEpoch ?? currentBatchEpoch
         let previous = processGate
         let task = Task { [weak self] () -> Bool in
             _ = await previous?.value
             guard let self else { return false }
-            return await self.processIfCurrent(rows, expecting: expecting)
+            return await MessagesEngine.$batchEpoch.withValue(epoch) {
+                await self.processIfCurrent(rows, expecting: expecting, epoch: epoch)
+            }
         }
         processGate = Task { _ = await task.value }
         return await task.value
     }
 
-    private func processIfCurrent(_ rows: [Wire.QueueRow], expecting: (token: String, store: MessagesStore)?) async -> Bool {
+    private func processIfCurrent(_ rows: [Wire.QueueRow], expecting: (token: String, store: MessagesStore)?, epoch: Int) async -> Bool {
+        // A batch queued under one account never starts under another.
+        guard epoch == currentBatchEpoch else { return false }
         // A page fetched as one account is never written into another's store.
         if let expecting, token != expecting.token || store !== expecting.store { return false }
         return await processNow(rows)
@@ -303,8 +312,8 @@ extension MessagesEngine {
         // What this batch accepted goes to the account's history log, with the batches after it.
         scheduleHistoryFlush()
         if !touched.isEmpty {
-            await publishAll()
-            guard self.token == used, self.store === startStore else { return false }
+            await MessagesEngine.$batchEpoch.withValue(nil) { await publishAll() }
+            guard !batchIsStale, self.token == used, self.store === startStore else { return false }
             for conversation in touched { emit(.messagesChanged(conversationID: conversation.uuidString)) }
             wakeOutbox()
         } else {
@@ -363,37 +372,40 @@ extension MessagesEngine {
             do { return try await handleEnvelope(e) } catch {
                 // The row waits: the chain it advanced in memory is read again from the store,
                 // so the retry is not taken for a repeat.
-                chains[e.conversationID] = nil
+                if !batchIsStale { chains[e.conversationID] = nil }
                 throw error
             }
         case .commit(let c):
             do { return try await handleCommit(c) } catch {
                 // The row waits: a chain moved in memory before its write failed is read again
                 // from the store, so the retry applies the commit and saves it.
-                chains[c.conversationID] = nil
+                if !batchIsStale { chains[c.conversationID] = nil }
                 throw error
             }
         case .deviceList(let r):
             let before = Set(trust[r.accountID]?.head.list.devices.map(\.deviceID) ?? [])
             if let list = try? r.list.parsed(), list.list.accountID == r.accountID {
                 await offerList(list, of: r.accountID, source: .queueRow(q: r.q))
-                offered[r.accountID] = nil
+                if !batchIsStale { offered[r.accountID] = nil }
             }
+            guard !batchIsStale else { return nil }
             try await store.write { db in try self.commitQueue(r.q, in: db) }
             await resumeHeldNow(from: r.accountID)
+            guard !batchIsStale else { return nil }
             // A friend's new device learns this account's name and its groups' names (M25).
             let after = Set(trust[r.accountID]?.head.list.devices.map(\.deviceID) ?? [])
             if r.accountID != own.account, !before.isEmpty, !after.subtracting(before).isEmpty { await resendAccountData(to: r.accountID) }
             // This account's own new phone gets its groups' photos from this one (its history
             // may name a copy the server no longer has; a fresh copy may have to go up, so the queue
             // does not wait for it). A friend's new phone has them with the next fresh copy.
-            if r.accountID == own.account, !before.isEmpty, !after.subtracting(before).isEmpty { Task { await self.repeatGroupPhotosToOwnPhones() } }
+            if !batchIsStale, r.accountID == own.account, !before.isEmpty, !after.subtracting(before).isEmpty { Task { await self.repeatGroupPhotosToOwnPhones() } }
             return nil
         case .accountDeleted(let r):
             if var t = await pin(of: r.accountID) {
                 t.markDeleted()
                 await saveTrust(t)
             }
+            guard !batchIsStale else { return nil }
             try await store.write { db in
                 try db.execute(sql: "UPDATE contact SET state = 3 WHERE account_id = ?", arguments: [r.accountID.uuidString])
                 try self.commitQueue(r.q, in: db)
@@ -443,6 +455,7 @@ extension MessagesEngine {
                 try self.commitQueue(r.q, in: db)
                 return forget
             }
+            guard !batchIsStale else { return nil }
             if !forget.isEmpty { Task { await self.flushHistory() } }
             if state == .deleted {
                 // Deleted on another phone: its photo's file goes here now, not at some later sweep.
@@ -466,6 +479,7 @@ extension MessagesEngine {
                 }
                 try self.commitQueue(r.q, in: db)
             }
+            guard !batchIsStale else { return nil }
             // Blocked on another of the account's devices: their bubble leaves here too.
             if r.blocked { await typingEnded(byBlocked: r.accountID) }
             return own.account
@@ -622,6 +636,7 @@ extension MessagesEngine {
                 try await holdCommit(row, commit, after: floor)
                 return nil
             }
+            guard !batchIsStale else { return nil }
             let applied = chain
             let unverifiable = chain.unverifiable
             chains[conversation] = unverifiable ? nil : applied
@@ -638,6 +653,7 @@ extension MessagesEngine {
                 }
                 try self.commitQueue(row.q, in: db)
             }
+            guard !batchIsStale else { return nil }
             // People just added hear this account's name and photo (as they hear the group's
             // name, M25): the profile goes to the group again, the photo under the ref already
             // sent while the server keeps it.
@@ -707,6 +723,7 @@ extension MessagesEngine {
         guard let chain = MembershipChain(
             bootstrap: chainToBuild, row: commit, rowSeq: row.seq, actorKey: { [trust] a, d in trust[a]?.bootstrapDeviceKey(d) }
         ) else {
+            guard !batchIsStale else { return nil }
             // Everything it needed answered: the chain itself does not verify.
             Self.log.error("conversation chain did not verify; row dropped")
             try await store.write { db in try self.commitQueue(row.q, in: db) }
@@ -716,6 +733,7 @@ extension MessagesEngine {
         let info: Wire.ConversationResponse = try await authed { token throws(APIError) in
             try await self.api.call("GET", "/v1/conversations/\(conversation.uuidString)", token: token)
         }
+        guard !batchIsStale else { return nil }
         let mine = info.members.first { $0.accountID == own.account }?.state ?? .accepted
         let state: StoredConversationState = switch mine { case .accepted: .active; case .request: .request; case .deleted: .deleted }
         let listed = state
@@ -753,6 +771,7 @@ extension MessagesEngine {
         let acceptProven = proven, asked = outgoing
         // Every member's handle and keys, so a group shows who is in it and can be answered.
         await loadPins(chain.receiveState.members.map(\.account))
+        guard !batchIsStale else { return nil }
         // The person who put this account in: the creator, or the actor of the commit that added it.
         let adder = chain.receive.last { e in
             (e.commit.commit.op == .create || e.commit.commit.targets.contains(account)) && e.commit.commit.actorAccount != account
@@ -774,6 +793,7 @@ extension MessagesEngine {
             }
             try self.commitQueue(row.q, in: db)
         }
+        guard !batchIsStale else { return nil }
         // A DM someone made with this account, shown with no request: this device signs for it
         // only on its own group record (`autoAccept`, protocol §10A). Off this row.
         if commit.commit.kind == .dm, !ownMade { Task { await self.autoAccept(conversation) } }
@@ -846,6 +866,7 @@ extension MessagesEngine {
 
         // Rule 3: `seq` strictly increases per conversation, whatever the outcome.
         var chain = await chain(of: conversation)
+        guard !batchIsStale else { return nil }
         if var c = chain {
             guard c.admit(rowSeq: row.seq) else {
                 try await store.write { db in try self.commitQueue(row.q, in: db) }
@@ -897,6 +918,7 @@ extension MessagesEngine {
         if outcome == .unverified {
             // Fetch the list and try once more (step 5).
             try await refreshDevices(sender)
+            guard !batchIsStale else { return nil }
             outcome = check()
         }
         if outcome == .needCommits, var c = chain {
@@ -908,12 +930,14 @@ extension MessagesEngine {
                 try await holdEnvelope(row, plaintext, reason: 2)
                 return nil
             }
+            guard !batchIsStale else { return nil }
             if c.fillGap(missing, before: row.seq, actorKey: { [trust] a, d in trust[a]?.currentDeviceKey(d) }) {
                 // Stored, as a gap filled for a held envelope is: a commit that took this
                 // account out of the group is acted on now (the group's photo and name go),
                 // not only when its own row comes.
                 let moved = c, account = own.account, leavingKeys = accountDataKeys(), at = nowMs
                 await store.attempt("messages.saveFilledChain") { db -> Void in try self.saveChain(moved, in: db, nowMs: at, own: account, keys: leavingKeys) }
+                guard !batchIsStale else { return nil }
                 chain = c
                 chains[conversation] = c
                 outcome = check()
@@ -924,7 +948,7 @@ extension MessagesEngine {
         case .accepted(let opened):
             try await apply(opened, row: row)
             // Someone's message: their typing bubble is done (a reaction or an edit is not one).
-            if opened.header.envelopeClass == .message, opened.body.kind != .reaction, typingIn[conversation]?[sender] != nil {
+            if !batchIsStale, opened.header.envelopeClass == .message, opened.body.kind != .reaction, typingIn[conversation]?[sender] != nil {
                 typingEndedInBatch.append((conversation, sender))
             }
             return conversation
@@ -935,6 +959,7 @@ extension MessagesEngine {
             try await recordFailure(row, result: 5, placeholder: false)
             return nil
         case .failed(.duplicate):
+            guard let store = self.store else { return nil }
             try await store.write { db in
                 try Self.noteIngest(conversation, seq: row.seq, in: db)
                 try self.commitQueue(row.q, in: db)
@@ -1042,10 +1067,14 @@ extension MessagesEngine {
     /// start, everything that waits (a resume cut short by a quit or a lost network).
     func resumeHeld(from account: ID16?) async {
         // In line with queue processing: the chains are not moved by two hands at once.
+        let epoch = Self.batchEpoch ?? currentBatchEpoch
         let previous = processGate
         let task = Task { [weak self] () -> Void in
             _ = await previous?.value
-            await self?.resumeHeldNow(from: account)
+            guard let self else { return }
+            await MessagesEngine.$batchEpoch.withValue(epoch) {
+                await self.resumeHeldNow(from: account)
+            }
         }
         processGate = Task { _ = await task.value }
         await task.value
@@ -1054,10 +1083,14 @@ extension MessagesEngine {
     /// `recheckHeld` from outside queue processing, in line with it: a re-check never races the
     /// queue's own, so no envelope is applied twice.
     func recheckHeldInLine(_ scope: HeldScope) async {
+        let epoch = Self.batchEpoch ?? currentBatchEpoch
         let previous = processGate
         let task = Task { [weak self] () -> Void in
             _ = await previous?.value
-            await self?.recheckHeld(scope)
+            guard let self else { return }
+            await MessagesEngine.$batchEpoch.withValue(epoch) {
+                await self.recheckHeld(scope)
+            }
         }
         processGate = Task { _ = await task.value }
         await task.value
@@ -1124,6 +1157,7 @@ extension MessagesEngine {
         var moved = Set<ID16>()
         var stopped = Set<String>()
         for held in rows where !stopped.contains(held.conversation) {
+            guard !batchIsStale else { return moved }
             guard let conversation = ID16(uuidString: held.conversation), var chain = await chain(of: conversation) else {
                 // A conversation that is gone or can't be verified applies nothing more.
                 stopped.insert(held.conversation)
@@ -1150,6 +1184,7 @@ extension MessagesEngine {
                 stopped.insert(held.conversation)
                 continue
             }
+            guard !batchIsStale else { return moved }
             let applied = chain
             let unverifiable = chain.unverifiable
             let account = own.account, now = nowMs
@@ -1176,9 +1211,9 @@ extension MessagesEngine {
             if unverifiable { stopped.insert(held.conversation) }
             moved.insert(conversation)
         }
-        if !moved.isEmpty {
-            await publishAll()
-            for c in moved { emit(.messagesChanged(conversationID: c.uuidString)) }
+        if !moved.isEmpty, !batchIsStale {
+            await MessagesEngine.$batchEpoch.withValue(nil) { await publishAll() }
+            if !batchIsStale { for c in moved { emit(.messagesChanged(conversationID: c.uuidString)) } }
         }
         return moved
     }
@@ -1218,6 +1253,7 @@ extension MessagesEngine {
         }) ?? []
         var touched = Set<ID16>()
         for held in rows {
+            guard !batchIsStale else { return }
             guard let conversation = ID16(uuidString: held.conversation), let account = ID16(uuidString: held.sender),
                   let (header, rest) = SignedBlob.decode(held.plaintext), let (body, sig) = SignedBlob.decode(rest),
                   let h = try? EnvelopeHeader(parsing: header)
@@ -1234,6 +1270,7 @@ extension MessagesEngine {
                 )
             } ?? nil) != nil
             let pin = await pin(of: account)
+            guard !batchIsStale else { return }
             // Bindings were checked when the row came; the re-check starts at step 5.
             func check(_ chain: MembershipChain) -> OpenOutcome {
                 Opening.check(
@@ -1249,6 +1286,7 @@ extension MessagesEngine {
                 // it stays.
                 let version = c.receiveState.version
                 guard await prepareOutOfBandActors(missing.map(\.commit).filter { $0.commit.newVersion > version }) else { continue }
+                guard !batchIsStale else { return }
                 if c.fillGap(missing, before: held.seq, actorKey: { [trust] a, d in trust[a]?.currentDeviceKey(d) }) {
                     let moved = c, account = own.account
                     let leavingKeys = accountDataKeys()
@@ -1264,7 +1302,7 @@ extension MessagesEngine {
                 }
             }
             guard case .accepted(let opened) = outcome else {
-                if case .failed = outcome {
+                if case .failed = outcome, !batchIsStale {
                     // Lost, the next re-check fails it again and tries once more.
                     await store.attempt("messages.dropHeldEnvelope") { db -> Void in try db.execute(sql: "DELETE FROM held_envelope WHERE id = ?", arguments: [held.id]) }
                 }
@@ -1278,9 +1316,9 @@ extension MessagesEngine {
             }
             touched.insert(conversation)
         }
-        if !touched.isEmpty {
-            await publishAll()
-            for c in touched { emit(.messagesChanged(conversationID: c.uuidString)) }
+        if !touched.isEmpty, !batchIsStale {
+            await MessagesEngine.$batchEpoch.withValue(nil) { await publishAll() }
+            if !batchIsStale { for c in touched { emit(.messagesChanged(conversationID: c.uuidString)) } }
         }
     }
 }
@@ -1356,6 +1394,7 @@ extension MessagesEngine {
         if r.accountID != own.account, Identifiers.dmConversationID(own.account, r.accountID) == r.conversationID {
             verdict = await judgeAccept(r.proof, conversation: r.conversationID, peer: r.accountID)
         }
+        guard !batchIsStale else { return }
         // The server's word alone: not past the cut-over.
         let proven = verdict == .proven
         guard proven || (verdict == .bare && !acceptNeedsProof()) else {
@@ -1377,7 +1416,7 @@ extension MessagesEngine {
             try Self.applyAccept(conversationRow: id, by: r.accountID, nowMs: now, in: db)
             return true
         }
-        if ended { didAccept(r.conversationID, by: r.accountID) }
+        if ended, !batchIsStale { didAccept(r.conversationID, by: r.accountID) }
     }
 
     /// After the accept is stored.

@@ -1001,14 +1001,44 @@ import Testing
         try await eventually("ana2 connected") { await ana2.probe.connection == .connected }
         try await eventually("ana2 has both", seconds: 10) { await ana2.texts(in: chat) == ["first words", "hello"] }
 
-        // A reconnect reads the log again: nothing shows twice.
-        let readsBefore = await server.count("GET /v1/history/records")
+        // A reconnect reads the log again (ana2's own passes): nothing shows twice.
         await ana2.engine.setActive(false)
         try await eventually("ana2 offline") { await ana2.probe.connection != .connected }
+        let passes = await ana2.engine.historyReadPasses
         try await online(ana2)
-        try await eventually("ana2 read the log again") { await server.count("GET /v1/history/records") > readsBefore }
-        try await eventually("ana2's read ended") { await ana2.engine.historyReading == false }
+        try await eventually("ana2 read the log again") {
+            let started = await ana2.engine.historyReadPasses, reading = await ana2.engine.historyReading
+            return started >= passes + 2 && !reading
+        }
         #expect(await ana2.texts(in: chat) == ["first words", "hello"], "no duplicates after a reconnect")
+        await stop(ana1, ana2, ben)
+    }
+
+    /// A phone whose event stream the server refuses (busy, an error) still reads the history
+    /// log at each queue catch-up: what only the log has (here, past its expired queue) comes.
+    @Test func aPhoneWhoseStreamIsRefusedStillReadsTheLog() async throws {
+        let ana1 = try await signUp("ana")
+        let ben = try await signUp("ben")
+        let chat = try await dm(ana1, with: "ben")
+        _ = await ana1.send("first words", in: chat)
+        try await eventually("ben has it") { await ben.texts(in: chat) == ["first words"] }
+        let ana2 = try await phone(of: ana1, name: "ana")
+        try await eventually("ana2 has it") { await ana2.texts(in: chat) == ["first words"] }
+        let away = try #require(await ana2.engine.own?.device)
+        await ana2.engine.setActive(false)
+        try await eventually("ana2 offline") { await ana2.probe.connection != .connected }
+
+        // Ben writes while ana2 is away; ana2's queue expires, so only the log has it.
+        _ = await ben.send("hello", in: chat)
+        try await eventually("ana1 has it") { await ana1.texts(in: chat).count == 2 }
+        try await eventually("uploaded") { await unsent(ana1) == 0 }
+        await server.expireQueue(of: away)
+
+        await server.fail("/v1/events", times: 1_000_000)
+        await ana2.engine.setActive(true)
+        try await eventually("ana2 has it from the log", seconds: 10) { await ana2.texts(in: chat) == ["first words", "hello"] }
+        #expect(await ana2.probe.connection != .connected)
+        await server.fail("/v1/events", times: 0)
         await stop(ana1, ana2, ben)
     }
 

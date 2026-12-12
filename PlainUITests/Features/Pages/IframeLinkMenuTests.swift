@@ -14,7 +14,10 @@ final class IframeLinkMenuTests: XCTestCase {
             server = try startTestServer()
         }
         let app = XCUIApplication.isolated()
-        app.launchArguments += extra
+        // No link drag under the menu: its paused lift keeps UIKit's animation open while the
+        // menu shows, and XCUITest then waits 60 s before each step (docs/decisions.md, "UI test
+        // idle stalls"). The menu's items don't depend on the drag.
+        app.launchArguments += ["-PlainUITestNoMenuDrag"] + extra
         app.launch()
         XCTAssertTrue(app.textFields["searchField"].waitFor(timeout: 5))
         return app

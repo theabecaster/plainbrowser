@@ -49,4 +49,38 @@ final class SearchSheetIdleTests: XCTestCase {
         XCTAssertLessThan(open1, idleBudget, "the app idles with the search sheet open")
         XCTAssertLessThan(open2, idleBudget, "the app idles with the search sheet open")
     }
+
+    /// Submitting an address lets the app idle: the action after it waits for nothing. On an
+    /// iPad (and the Duo) the wait after typing an address and Return stuck at 60 s on loaded
+    /// test Macs (Wide plan, 2026-12-10). A timed first address, then five rounds of a timed tap
+    /// on the pill and a timed address and Return; each tap is the first action after the submit
+    /// before it, so it pays any stuck wait, and one more timed tap follows the last submit.
+    func testSubmittingAnAddressLetsTheAppIdle() throws {
+        continueAfterFailure = false
+        let server = try TestServer()
+        try server.start()
+        defer { server.stop() }
+        let app = XCUIApplication.introSeen()
+        app.launch()
+        let field = app.textFields["searchField"]
+        XCTAssertTrue(field.waitFor(timeout: 20))
+        let first = timed("the first address and Return") { field.typeText(server.address("/a") + "\n") }
+        XCTAssertTrue(app.webViews.staticTexts["Page A"].waitFor(timeout: 15))
+        XCTAssertLessThan(first, idleBudget, "the app idled after the first address")
+        let pill = app.buttons["addressPill"]
+        for (round, page) in ["b", "a", "b", "a", "b"].enumerated() {
+            XCTAssertTrue(pill.waitFor(timeout: 5))
+            let tap = timed("round \(round + 1): tap the pill after a submit") { pill.tap() }
+            XCTAssertTrue(field.waitFor(timeout: 5))
+            let submit = timed("round \(round + 1): type an address and Return") {
+                field.typeText(server.address("/\(page)") + "\n")
+            }
+            XCTAssertTrue(app.webViews.staticTexts["Page \(page.uppercased())"].waitFor(timeout: 15))
+            XCTAssertLessThan(tap, idleBudget, "round \(round + 1): the app idled after the submit")
+            XCTAssertLessThan(submit, idleBudget, "round \(round + 1): the app idled after the tap")
+        }
+        XCTAssertTrue(pill.waitFor(timeout: 5))
+        let last = timed("after the last submit: tap the pill") { pill.tap() }
+        XCTAssertLessThan(last, idleBudget, "the app idled after the last submit")
+    }
 }

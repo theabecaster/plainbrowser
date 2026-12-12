@@ -5480,6 +5480,36 @@ keyboard as they were.
   idled again. A start screen off screen, or under a hidden or clear view, now sets its alphas
   without the fade; there was nothing to see.
 
+**Freed states report their stop (2026-12-10, ipad-idle).** The keyboard fix above closed one
+path. The iPad stalls after `typeText("<url>\n")` (IPadSplitTests, DuoTests, SidebarBarTests,
+TopBarOrderTests) came back from another. The smallest repro,
+`SearchSheetIdleTests.testSubmittingAnAddressLetsTheAppIdle`, stalled in 1 of 10 iterations
+on an iPad Pro 13" simulator. In that launch, and in no other, the probe caught one state
+"freed with 1 open": the keyboard's 0.38 s move (the shortcuts bar's `bounds` and `position`,
+the keyboard glass's opacity and filters). It was freed 0.17 s after `typeText`'s second
+hardware-keyboard flip. UIKit freed the state without calling its stop, so XCUITest's count
+never came back to zero. As before, nothing is left on any layer, and nothing the app does
+starts it.
+
+The cure covers every such state, not one keyboard path. XCTest's counter is
+`+[XCTAnimationsIdleNotifier animationDidStart]` and `animationDidStop`, called from its
+wrappers of the two `UIViewAnimationState` callbacks. In Debug builds under test isolation,
+`Plain/TestAnimationIdle.swift` keeps a small object on each state that counts its open
+starts. When UIKit frees the state with starts still open, that object reports one
+`animationDidStop` per open start.
+- It counts a start only once XCTest has wrapped the callbacks, so both count the same starts.
+- It never reports past XCTest's own count (`isAnimationInProgress`).
+- Release builds don't contain it.
+
+It does not cover a state that stays alive and never stops, such as the paused drag lift under
+a menu. A state that is still alive may yet stop, so only a freed one is known to be lost.
+IframeLinkMenuTests (a long press on a link's picture, iPhone 17) now pass
+`-PlainUITestNoMenuDrag`, as the menu bullet above says. Rejected:
+- Balancing a state that has been open too long. A long animation, or one paused on purpose,
+  would then count as done while it still moves.
+- Calling UIKit's own `animationDidStop:finished:` on a freed state. It runs completion
+  blocks.
+
 ## Top band polish: the smooth scroll's last step, the release spring a drag takes over, the handoff's exact match (2026-11-30, band lane)
 
 The top band's polish items (docs/polish-backlog.md, "Wait" and "Phone bar").

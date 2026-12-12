@@ -76,6 +76,9 @@ nonisolated public struct ChatSummary: Identifiable, Hashable, Sendable {
     /// Hide Media: every photo, video, file and link here is covered until shown
     /// (docs/state-rules.md, "Messages: hidden messages").
     public var hidesMedia = false
+    /// The messages marked hidden here (Hide), loaded or not, as the store has them: what reads
+    /// a chat's messages outside the conversation (its gallery) judges them by.
+    public var hiddenMessageIDs: Set<UUID> = []
     /// A group with an unread message that mentions the user or replies to them: the row's `@`.
     public var hasUnreadMention = false
 

@@ -14,6 +14,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -202,7 +203,7 @@ func (e *env) ops(args ...string) (string, error) {
 	e.t.Helper()
 	var out bytes.Buffer
 	env := &ops.Env{Pool: e.app.Pool, Bucket: e.bucket, Clock: e.clock, Auth: e.app.Auth, Out: &out}
-	err := env.Run(context.Background(), args)
+	err := env.Run(context.Background(), withTarget(e.app.Pool, args))
 	return out.String(), err
 }
 
@@ -611,4 +612,69 @@ func (e *env) bindAlive(token string) {
 	raw, _ := enc.DecodeString(token)
 	h := sha256.Sum256(raw)
 	e.exec(`UPDATE sessions SET expires_at = $2, last_seen_at = $3 WHERE token_hash = $1`, h[:], e.clock.Now().Add(90*24*time.Hour), e.clock.Now())
+}
+
+// withTarget adds what an operator reads before a change: --account (the
+// comment's author, or the account) and --rev when there is a decision.
+// reports close gets the report's --rev. Tests of the target check pass
+// their own; the others predate it.
+func withTarget(q interface {
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+}, args []string) []string {
+	has := func(f string) bool {
+		for _, a := range args {
+			if a == f {
+				return true
+			}
+		}
+		return false
+	}
+	ctx := context.Background()
+	if len(args) >= 3 && args[0] == "comments" && (args[1] == "hold" || args[1] == "remove" || args[1] == "restore" || args[1] == "unsilence") {
+		var author *string
+		if err := q.QueryRow(ctx, `SELECT account_id::text FROM comments WHERE id::text = $1`, args[2]).Scan(&author); err != nil {
+			return args
+		}
+		if !has("--account") {
+			acc := "none"
+			if author != nil {
+				acc = *author
+			}
+			args = append(append([]string(nil), args...), "--account", acc)
+		}
+		var rev int
+		if !has("--rev") && q.QueryRow(ctx, `SELECT rev FROM mod_events WHERE comment_id::text = $1 AND kind = 'comment' AND state = 'active'`, args[2]).Scan(&rev) == nil {
+			args = append(args, "--rev", strconv.Itoa(rev))
+		} else if !has("--rev") && (args[1] == "hold" || args[1] == "remove") {
+			// A new decision on a comment that had one: its last revision
+			// (comments show's target_rev).
+			if q.QueryRow(ctx, `SELECT greatest(coalesce((SELECT max(rev) FROM mod_events WHERE comment_id::text = $1 AND kind = 'comment'), 0), 0)`, args[2]).Scan(&rev) == nil && rev > 0 {
+				args = append(args, "--rev", strconv.Itoa(rev))
+			}
+		}
+	}
+	if len(args) >= 2 && args[0] == "ban" && !has("--rev") {
+		// An account banned before: its last ban decision's revision
+		// (account history's ban_rev), unless it is banned now (a repeat).
+		var rev int
+		if q.QueryRow(ctx, `SELECT greatest(coalesce((SELECT max(rev) FROM mod_events WHERE account_id = a.id AND kind = 'ban'), 0), 0)
+			FROM accounts a WHERE (a.id::text = $1 OR '@' || a.handle = $1) AND a.banned_at IS NULL`, args[1]).Scan(&rev) == nil && rev > 0 {
+			args = append(append([]string(nil), args...), "--rev", strconv.Itoa(rev))
+		}
+	}
+	if len(args) >= 2 && args[0] == "unban" && !has("--rev") {
+		var rev int
+		if q.QueryRow(ctx, `SELECT e.rev FROM mod_events e WHERE e.kind = 'ban' AND e.state = 'active' AND (e.account_id::text = $1
+			OR e.account_id = (SELECT id FROM accounts WHERE '@' || handle = $1))`, args[1]).Scan(&rev) == nil {
+			args = append(append([]string(nil), args...), "--rev", strconv.Itoa(rev))
+		}
+	}
+	if len(args) >= 3 && args[0] == "reports" && args[1] == "close" && !has("--rev") {
+		var rev int
+		if q.QueryRow(ctx, `SELECT rev FROM reports WHERE report_id::text = $1 UNION ALL SELECT rev FROM comment_reports WHERE id::text = $1
+			UNION ALL SELECT rev FROM ai_reports WHERE report_id::text = $1`, args[2]).Scan(&rev) == nil {
+			args = append(append([]string(nil), args...), "--rev", strconv.Itoa(rev))
+		}
+	}
+	return args
 }

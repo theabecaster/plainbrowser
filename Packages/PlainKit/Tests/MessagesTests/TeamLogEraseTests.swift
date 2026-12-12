@@ -287,6 +287,31 @@ import Testing
         let (_, since) = await store.open(file, account: store.account)
         #expect(since > 0, "a chat made after the sign-out got no lease")
     }
+
+    /// Codex r29: the engine closes the gate and removes a signed-out account's files before the
+    /// service hears of it; an open under way then gets nothing and makes no folder, and nothing
+    /// opens until an account is ready again.
+    @Test func anOpenUnderWayWhenTheEngineRemovesTheFilesMakesNoFolder() async throws {
+        let (folder, _) = try setUp()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appending(path: "PlainTeam/log.json")
+        let world = World()
+        let store = store(world)
+        world.pauseRead = 1
+        let opening = Task { await store.open(file) }
+        await reach(world.gate)
+        store.gate.leave(close: true)
+        try? FileManager.default.removeItem(at: file.deletingLastPathComponent())
+        await world.gate.open()
+        let (data, lease) = await opening.value
+        #expect(data == nil && lease == 0, "an open under way when the files went got a lease")
+        #expect(!FileManager.default.fileExists(atPath: file.deletingLastPathComponent().path), "an open under way made the folder again")
+        let (_, closed) = await store.open(file, account: store.account)
+        #expect(closed == 0, "a chat opened while no account is ready")
+        store.gate.admit()
+        let (_, ready) = await store.open(file, account: store.account)
+        #expect(ready > 0, "a chat made once the account is ready got no lease")
+    }
 }
 
 /// Holds one suspended call until the test opens it.

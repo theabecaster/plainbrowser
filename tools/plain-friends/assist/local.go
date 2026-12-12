@@ -263,25 +263,37 @@ func objectOK(words []string, off [][]string) bool {
 	return named <= objectWords
 }
 
-// requestSpaces, requestOpeners, requestClosers and requestJoiners are
-// help-eval.py's REQUEST_SPACES, REQUEST_OPENERS, REQUEST_CLOSERS and
-// REQUEST_JOINERS (Codex r27, r28).
+// requestSpaces, requestOpeners, requestClosers, requestJoiners and
+// requestHyphen are help-eval.py's REQUEST_SPACES, REQUEST_OPENERS,
+// REQUEST_CLOSERS, REQUEST_JOINERS and REQUEST_HYPHEN (Codex r27, r28, r29).
 const (
 	requestSpaces  = " \t\n\r\u00a0"
 	requestOpeners = "¿¡\"“("
 	requestClosers = ".,!?;:…\"”)"
-	requestJoiners = "'’-._"
+	requestJoiners = "'’"
+	requestHyphen  = '-'
 )
 
 func isAlnum(r rune) bool { return unicode.IsLetter(r) || unicode.IsNumber(r) }
+
+// alnumRun is help-eval.py's alnum_run(): how many letters or digits run from t[i].
+func alnumRun(t []rune, i int) int {
+	j := i
+	for j < len(t) && isAlnum(t[j]) {
+		j++
+	}
+	return j - i
+}
 
 func isHandleChar(r rune) bool {
 	return r < 0x80 && (unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_')
 }
 
 // requestToken is help-eval.py's request_token(): up to two openers, then a
-// word (runs of letters or digits joined by single joiners) or an @handle,
-// then up to three closers. Punctuation alone (":'(", ";_;") is never a token.
+// word (runs of letters or digits joined by single joiners, or by a hyphen
+// between runs of at least two) or an @handle, then up to three closers.
+// Punctuation alone (":'(", ";_;") is never a token, nor a face made of
+// letters ("u_u", "u.u", "T-T"; Codex r29).
 func requestToken(t []rune) bool {
 	i, n := 0, len(t)
 	for i < n && i < 2 && strings.ContainsRune(requestOpeners, t[i]) {
@@ -303,10 +315,13 @@ func requestToken(t []rune) bool {
 			return false
 		}
 		for i < n {
+			start := i
 			for i < n && isAlnum(t[i]) {
 				i++
 			}
 			if i+1 < n && strings.ContainsRune(requestJoiners, t[i]) && isAlnum(t[i+1]) {
+				i++
+			} else if i+1 < n && t[i] == requestHyphen && i-start >= 2 && alnumRun(t, i+1) >= 2 {
 				i++
 			} else {
 				break

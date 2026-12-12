@@ -321,11 +321,13 @@ public final class TeamChat {
     ///   - logURL: where the help log lives on this phone; nil keeps it in memory (fixtures).
     ///   - logStore: the help log's one owner on this phone (`MessagesService.teamLog`); a store of
     ///     its own by default (fixtures).
+    ///   - logAfter: ends when the service's calls on the log queued so far have run
+    ///     (`MessagesService.teamLogQueued`); the open waits for it.
     ///   - consent: the person's answer to the consent card when there is no log to read it from
     ///     (fixtures).
     ///   - model: the model a device card shows; this device's by default (`TeamDeviceModels`).
     public init(conversation: UUID, transport: any TeamChatTransport, facts: TeamDeviceFacts, logURL: URL?,
-                logStore: TeamLogStore = TeamLogStore(), entries: [TeamEntry] = [], consent: TeamConsent? = nil,
+                logStore: TeamLogStore = TeamLogStore(), logAfter: Task<Void, Never>? = nil, entries: [TeamEntry] = [], consent: TeamConsent? = nil,
                 model: String = TeamDeviceModels.current(), helpData: @escaping @Sendable () -> Data?) {
         self.conversation = conversation
         self.transport = transport
@@ -340,14 +342,19 @@ public final class TeamChat {
         // The account's turn now, not when the open runs: a chat made before a sign-out never
         // opens the next account's log (job 20).
         let account = logStore.account
-        loaded = Task { await self.start(account: account) }
+        loaded = Task { await self.start(account: account, after: logAfter) }
     }
 
-    private func start(account: Int) async {
+    private func start(account: Int, after: Task<Void, Never>?) async {
         let data = helpData
         // Through the log's owner: nothing while an erase is owed, so a deleted log never returns.
         var stored: Data?
         if let logURL {
+            // The service's calls on the log queued before this chat was made (a delete's, a
+            // sign-out's) run first: an open never lands before them and loses its lease to them
+            // (Codex r29).
+            await after?.value
+            if Task.isCancelled { return }
             (stored, lease) = await logStore.open(logURL, account: account)
             // Closed while the open waited (review r25): nothing more to load or save.
             if Task.isCancelled { return }

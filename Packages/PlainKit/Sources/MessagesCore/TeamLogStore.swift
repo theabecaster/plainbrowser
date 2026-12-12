@@ -21,6 +21,51 @@ public enum TeamEraseToken {
     }
 }
 
+/// Who may open the help log (reviews r28, r29): the account's turn, and whether an account is
+/// signed in. Shared by the engine, which closes it at once before it removes a signed-out
+/// account's files and opens it when an account is ready, and the log's owner, which makes the
+/// log's folder only under its lock. So an open under way never makes a removed account's folder
+/// again, and a chat made before a sign-out never opens after it.
+public final class TeamLogGate: Sendable {
+    private struct State {
+        var turn = 0
+        var open: Bool
+    }
+
+    private let state: Mutex<State>
+
+    /// - Parameter open: an account is signed in (a store with no engine: fixtures, tests).
+    public init(open: Bool = true) {
+        state = Mutex(State(open: open))
+    }
+
+    /// The account's turn: a chat takes it when it is made and opens with it.
+    public var turn: Int { state.withLock { $0.turn } }
+
+    /// The account is leaving (a sign-out, another account): every chat made before now opens
+    /// nothing. `close`: nothing opens until `admit` (the engine, before it removes the files).
+    public func leave(close: Bool = false) {
+        state.withLock {
+            $0.turn += 1
+            if close { $0.open = false }
+        }
+    }
+
+    /// An account is ready: chats made from now on may open.
+    public func admit() {
+        state.withLock { $0.open = true }
+    }
+
+    /// Runs `body` under the lock while a chat that took `turn` may open; false when it may not.
+    func whileOpen(_ turn: Int, _ body: () -> Void) -> Bool {
+        state.withLock { now in
+            guard now.open, now.turn == turn else { return false }
+            body()
+            return true
+        }
+    }
+}
+
 /// The Plain Team help log's files on this device, with one owner for all of them (design
 /// §10.1): every chat's reads and writes, every delete and every erase go through it, one at a
 /// time, off the main thread (reviews r22, r23). It is also the erase's only owner (review r28):
@@ -69,9 +114,8 @@ public actor TeamLogStore {
     /// Moves on every delete event and sign-out: an erase step that waited across one stops, and
     /// the next step reads the newer state, so it never undoes a newer delete's bookkeeping (r26).
     private var generation = 0
-    /// Moves on every sign-out, at once on the caller's thread (`leave`): an open made before
-    /// one gets nothing, even when it reaches the store after it (review r28, job 20).
-    private let accounts = Mutex(0)
+    /// Who may open (`TeamLogGate`): the engine's when there is one.
+    public nonisolated let gate: TeamLogGate
     /// Moves on every lease an open makes valid (the engine said none): an erase step's "owed"
     /// read from before it is from before that erase was done, and is read again.
     private var grants = 0
@@ -98,12 +142,14 @@ public actor TeamLogStore {
     ///   - eraseRetries: the waits between erase steps that cannot finish yet (reviews r24, r25);
     ///     the last repeats while the account stays.
     public init(
+        gate: TeamLogGate = TeamLogGate(),
         eraseState: @escaping @Sendable () async -> TeamHelpEraseState = { .none },
         acknowledge: @escaping @Sendable (String) async -> Void = { _ in },
         remover: @escaping @Sendable (URL) -> Bool = { TeamLogStore.remove($0) },
         openRetries: [Duration] = [.milliseconds(250), .milliseconds(500), .seconds(1), .seconds(2), .seconds(5)],
         eraseRetries: [Duration] = [.seconds(2), .seconds(4), .seconds(8), .seconds(16), .seconds(30), .seconds(60), .seconds(120)]
     ) {
+        self.gate = gate
         self.eraseState = eraseState
         self.acknowledge = acknowledge
         self.remover = remover
@@ -122,14 +168,15 @@ public actor TeamLogStore {
         return .unknown
     }
 
-    /// The signed-in account's turn: a chat takes it when it is made and opens with it, so an
-    /// open that reaches the store after a sign-out never opens as the next account.
-    public nonisolated var account: Int { accounts.withLock { $0 } }
+    /// The signed-in account's turn (`TeamLogGate.turn`): a chat takes it when it is made and
+    /// opens with it, so an open that reaches the store after a sign-out never opens as the next
+    /// account.
+    public nonisolated var account: Int { gate.turn }
 
     /// The account is leaving (a sign-out, or another account): every open made before now gets
     /// nothing. Called on the caller's thread before `retire(left: true)` is queued.
     public nonisolated func leave() {
-        accounts.withLock { $0 += 1 }
+        gate.leave()
     }
 
     /// The log's bytes and the lease its writes carry. No bytes while an erase is owed: a deleted
@@ -147,9 +194,11 @@ public actor TeamLogStore {
             state = await current()
         }
         guard account == self.account else { return (nil, 0) }
+        // The folder is made under the gate's lock: the engine closes the gate before it removes
+        // a signed-out account's files, so an open under way never makes them again (r29).
+        guard gate.whileOpen(account, { Self.makeFolder(for: url) }) else { return (nil, 0) }
         let lease = nextLease
         nextLease += 1
-        Self.makeFolder(for: url)
         switch state {
         case .none:
             files[url, default: Leases()].valid.insert(lease)

@@ -297,14 +297,16 @@ struct TeamHelpLogRemovalTests {
                 // A delete, here or on another phone: the engine owes the erase under a new token,
                 // every chat so far held the deleted chat, and the service, on the engine's event
                 // (most times), closes the chats and tells the store before the erase.
+                // The service queues its calls on the store (inTeamLog); chats open after them.
                 deletes += 1
                 await engine.owe(TeamEraseToken.make(serial: deletes, id: "d\(deletes)"))
                 world.deleteAll()
+                let now = store, close = closer(storeID)
                 if rng.next() % 4 != 0 {
                     world.closeAll(store: store, storeID: storeID, file: file)
-                    await store.deleted(file)
+                    world.queue { await now.deleted(file) }
                 }
-                await store.eraseIfOwed(file, close: closer(storeID))
+                world.queue { await now.eraseIfOwed(file, close: close) }
             case 5, 6, 7:
                 await engine.resume(rng.next())
             case 8:
@@ -314,14 +316,30 @@ struct TeamHelpLogRemovalTests {
                 default: await engine.dropNextAck()
                 }
             case 9:
-                // A sign-out and a sign-in of the same account: its files go, its chats close.
-                world.closeAll(store: store, storeID: storeID, file: file)
-                await store.retire()
+                // A sign-out and a sign-in of the same account, in production's order: the engine
+                // closes the gate and removes the files; later the service closes the chats, moves
+                // the turn and queues the retire; the sign-in opens the gate, before or after the
+                // service hears of the sign-out (Codex r29).
+                store.gate.leave(close: true)
                 try? FileManager.default.removeItem(at: account)
                 world.signedOut()
-                await store.eraseIfOwed(file, close: closer(storeID))
+                let now = store, close = closer(storeID)
+                let service = {
+                    world.closeAll(store: now, storeID: storeID, file: file)
+                    now.leave()
+                    world.queue { await now.retire(left: true) }
+                }
+                if rng.next() % 2 == 0 {
+                    service()
+                    now.gate.admit()
+                } else {
+                    now.gate.admit()
+                    service()
+                }
+                world.queue { await now.eraseIfOwed(file, close: close) }
             case 10:
                 // A relaunch: the old process stops, and the account's ready starts the erase.
+                await world.queued?.value
                 await store.retire()
                 world.relaunched()
                 store = makeStore()
@@ -345,6 +363,9 @@ struct TeamHelpLogRemovalTests {
         await world.finish()
         await store.erased()
         if let broken = world.failure { return fail(broken + " at the end") }
+        if world.mustStayGone, FileManager.default.fileExists(atPath: account.path) {
+            return fail("the signed-out account's log came back, at the end")
+        }
         for chat in world.chats.values where chat.fresh && chat.store == storeID && world.closedByErase.contains(chat.id) {
             return fail("chat \(chat.id), opened after the last delete, was closed by an erase")
         }
@@ -510,6 +531,18 @@ private final class Removal: @unchecked Sendable {
     /// Signed out, and no chat opened since: the account's folder must stay gone.
     private(set) var mustStayGone = false
     private var tasks: [Task<Void, Never>] = []
+    /// The service's calls on the store, in order (`MessagesService.inTeamLog`).
+    private(set) var queued: Task<Void, Never>?
+
+    func queue(_ op: @escaping @Sendable () async -> Void) {
+        let previous = queued
+        let next = Task {
+            await previous?.value
+            await op()
+        }
+        queued = next
+        tasks.append(next)
+    }
 
     func live(store: Int) -> Chat? {
         chats.values.first { $0.store == store && !$0.closed }
@@ -525,10 +558,13 @@ private final class Removal: @unchecked Sendable {
         let id = nextID
         chats[id] = Chat(id: id, store: storeID)
         let gone = deleted
-        // As TeamChat does: the account's turn is taken when the chat is made, and the open runs
-        // in its own task, which may reach the store after a later sign-out (job 20).
+        // As TeamChat does: the account's turn and the service's queue are taken when the chat is
+        // made; the open runs in its own task after that queue, and may reach the store after a
+        // later sign-out (job 20, Codex r29).
         let account = store.account
+        let after = queued
         tasks.append(Task {
+            await after?.value
             let (data, lease) = await store.open(file, account: account)
             self.opened(id, data: data, lease: lease, gone: gone)
         })

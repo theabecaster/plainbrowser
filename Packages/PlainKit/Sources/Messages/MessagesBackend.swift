@@ -208,6 +208,9 @@ protocol MessagesBackend: Sendable {
     /// The token of `teamHelpEraseState`, nil for none or unknown.
     func teamHelpEraseOwed() async -> String?
     func teamHelpErased(_ token: String) async
+    /// Who may open the help log (`TeamLogGate`), when the backend removes an account's files
+    /// itself; nil: the service keeps its own, always open.
+    nonisolated var teamLogGate: TeamLogGate? { get }
 }
 
 extension MessagesBackend {
@@ -218,4 +221,5 @@ extension MessagesBackend {
     func teamHelpEraseState() async -> TeamHelpEraseState { .none }
     func teamHelpEraseOwed() async -> String? { nil }
     func teamHelpErased(_ token: String) async {}
+    nonisolated var teamLogGate: TeamLogGate? { nil }
 }

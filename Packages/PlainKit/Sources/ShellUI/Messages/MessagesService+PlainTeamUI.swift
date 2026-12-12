@@ -32,7 +32,7 @@ extension MessagesServiceModel {
         )
         let chat = TeamChat(
             conversation: conversation, transport: transport, facts: facts, logURL: teamLogURL(account: account), logStore: service.teamLog,
-            helpData: { TeamHelpResource.data() }
+            logAfter: service.teamLogQueued, helpData: { TeamHelpResource.data() }
         )
         teamChats[conversation] = (account, chat)
         return chat

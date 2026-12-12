@@ -77,6 +77,9 @@ public final class MessagesService {
     @ObservationIgnored public var onTeamChatCleared: (@MainActor (Set<Int>?) -> Void)?
     /// The last call queued on the help log's owner (`inTeamLog`).
     @ObservationIgnored var teamLogTail: Task<Void, Never>?
+    /// Ends when every call queued on the help log's owner so far has run: a help chat opens its
+    /// log after them (Codex r29).
+    public var teamLogQueued: Task<Void, Never>? { teamLogTail }
     /// The waits between tries of a help-log erase that cannot finish yet (reviews r24, r25); the
     /// last repeats while the account stays. Tests shorten them.
     @ObservationIgnored var teamHelpEraseRetries: [Duration] = [
@@ -94,6 +97,7 @@ public final class MessagesService {
     init(backend: any MessagesBackend) {
         self.backend = backend
         teamLog = TeamLogStore(
+            gate: backend.teamLogGate ?? TeamLogGate(),
             eraseState: { [backend] in await backend.teamHelpEraseState() },
             acknowledge: { [backend] in await backend.teamHelpErased($0) }
         )

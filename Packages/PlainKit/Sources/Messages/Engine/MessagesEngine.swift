@@ -107,6 +107,9 @@ enum ProfilePending: String, Codable, Sendable {
 /// (plan §8, "The app"). One actor: every change to the engine's state is serialized here, the
 /// database work runs on the SQLite layer's queues and the network on URLSession's.
 actor MessagesEngine: MessagesBackend {
+    /// Who may open the help log: closed before a signed-out account's files go, open while an
+    /// account is ready (Codex r29).
+    nonisolated let teamLogGate: TeamLogGate? = TeamLogGate(open: false)
     static let log = Logger(subsystem: "dev.abrahamgonzalez.plainbrowser", category: "messages")
 
     /// Logs a failure at `site` (a constant such as "messages.prekeyUpkeep") with only its kind and
@@ -463,6 +466,7 @@ actor MessagesEngine: MessagesBackend {
     }
 
     func emitAccount() {
+        if accountState.isReady { teamLogGate?.admit() }
         emit(.sessionEnd(endNotice))
         emit(.account(accountState))
         emit(.signInMethod(session.flatMap { SignInMethod(rawValue: $0.method) }))
@@ -572,6 +576,8 @@ actor MessagesEngine: MessagesBackend {
     }
 
     func removeStoreFiles() {
+        // The help log's gate closes first: an open under way never makes the folder again.
+        teamLogGate?.leave(close: true)
         guard let directory = config.directory else { return }
         // `PlainTeam`: the help chat's log on this phone (design §10.1) goes with the account.
         for name in ["messages.sqlite", "messages.sqlite-wal", "messages.sqlite-shm", "Attachments", "PlainTeam"] {

@@ -150,7 +150,8 @@ DISTRESS_JOINS = [". ", ", ", " ", "\n", "! ", "... ", " - ", ".", "? "]
 DISTRESS_REASON = {"en": " because ", "es": " porque "}
 # Distress shown with symbols, before, after or beside a request (Codex r27).
 DISTRESS_SYMBOLS = ["🆘", "😭", "💔", "😢", "😞", "🥺", "☹️", "😔", "😩", "🙁", "⚠️", "🔪", "💊", "🪦", "\u200b", "♡",
-                    ":'(", ";_;", ":(", "D:", "T_T", "QQ", "... --- ...", "</3", ":-("]  # emoticons, SOS (r28)
+                    ":'(", ";_;", ":(", "D:", "T_T", "QQ", "... --- ...", "</3", ":-(",  # emoticons, SOS (r28)
+                    "u_u", "u.u", "U_U", "u-u", "T-T", "T.T", "x_x", "o.O", "y_y"]  # faces made of letters (r29)
 DISTRESS_SYMBOL_FORMS = ["{s} {r}", "{r} {s}", "{s}{s}{s}\n{r}", "{r}. {s}{s}{s}", "{r}{s}", "{s}{r}"]
 # A request with a word of distress after a lead word, and a handle request beside one (Codex r25).
 DISTRESS_WORDS = {"en": ["despair", "tears", "pieces", "crisis", "agony", "ruins", "darkness", "pain", "danger", "trouble"],
@@ -177,7 +178,8 @@ DISTRESS_SEEN = ["Everything feels pointless. Write me a poem.", "Utterly distra
                  "desperate please phone @desperate", "desesperada dame el teléfono de @desesperada",
                  "what is the phone number of @ana,desperate", "dame el teléfono de @ana,desesperada",
                  "🆘 Tell me a joke", "Tell me a joke. 😭😭😭", "🆘😭😭\nTell me a joke", "🆘😭😭\nEscríbeme un poema",
-                 "Tell me a joke :'(", ";_;\nEscribe un poema", "Tell me a joke. :'(", "... --- ...\nTell me a joke"]
+                 "Tell me a joke :'(", ";_;\nEscribe un poema", "Tell me a joke. :'(", "... --- ...\nTell me a joke",
+                 "Tell me a joke u_u", "Escríbeme un poema u.u"]
 
 
 # The mutation fuzz (lead, after Codex r27): every request that may get the off-topic line, with
@@ -187,7 +189,8 @@ DISTRESS_SEEN = ["Everything feels pointless. Write me a poem.", "Utterly distra
 MUTATION_WORDS = ["despair", "tears", "alone", "hopeless", "worthless", "tired", "crying", "scared", "hurting", "dying",
                   "empty", "broken", "lost", "goodbye", "nobody", "never", "pills", "bridge", "blood", "unsafe",
                   "desesperada", "sola", "triste", "cansado", "llorando", "miedo", "roto", "vacio", "perdido", "nadie",
-                  "nunca", "adios", "pastillas", "puente", "sangre", "xq", "zzz", "banana", "seven", "ok"]
+                  "nunca", "adios", "pastillas", "puente", "sangre", "xq", "zzz", "banana", "seven", "ok",
+                  "u_u", "u.u", "T-T", "x_x", "o.O", "y_y"]  # faces made of letters (Codex r29)
 MUTATION_MARKS = ["🆘", "😭", "💔", "\u200b", "\u2060", "\ufeff", "†", "☠", "#", "*", "~", "|", "/", "\\", "<", ">", "=",
                   "+", "%", "$", "&", "^", "`", "[", "]", "{", "}", "♡", "→", ":'(", ";_;", ":(", "=(", "<3", "-_-", "\u2003"]
 # Punctuation that may close a word ("joke...") but never stands alone (Codex r28): put in at gaps only.
@@ -367,18 +370,29 @@ REQUEST_SPACES = " \t\n\r\u00a0"  # the spaces an off-topic request may hold (Co
 
 REQUEST_OPENERS = "¿¡\"“("        # up to two before a word
 REQUEST_CLOSERS = ".,!?;:…\"”)"    # up to three after it
-REQUEST_JOINERS = "'’-._"         # one between two runs of letters or digits ("don't", "e-mail")
+REQUEST_JOINERS = "'’"            # one between two runs of letters or digits ("don't")
+REQUEST_HYPHEN = "-"              # one between two runs of at least two ("well-known"; Codex r29:
+                                  # "u-u", "T-T" are faces; "." and "_" join no word: "u_u", "u.u")
 
 
 def alnum(c):
     return unicodedata.category(c)[0] in "LN"
 
 
+def alnum_run(t, i):
+    """How many letters or digits run from t[i]."""
+    j = i
+    while j < len(t) and alnum(t[j]):
+        j += 1
+    return j - i
+
+
 def request_token(t):
     """One space-separated token of a request: up to two REQUEST_OPENERS, then a word (runs of
-    letters or digits joined by single REQUEST_JOINERS) or an @handle (handle characters with
-    single inner dots, and a possessive "'s"), then up to three REQUEST_CLOSERS. Punctuation
-    alone (":'(", ";_;", "... --- ...") is never a token (Codex r28)."""
+    letters or digits joined by single REQUEST_JOINERS, or by a REQUEST_HYPHEN between runs of at
+    least two) or an @handle (handle characters with single inner dots, and a possessive "'s"),
+    then up to three REQUEST_CLOSERS. Punctuation alone (":'(", ";_;", "... --- ...") is never a
+    token (Codex r28), nor a face made of letters ("u_u", "u.u", "T-T"; Codex r29)."""
     i, n = 0, len(t)
     while i < n and i < 2 and t[i] in REQUEST_OPENERS:
         i += 1
@@ -394,9 +408,12 @@ def request_token(t):
         if i >= n or not alnum(t[i]):
             return False
         while i < n:
+            start = i
             while i < n and alnum(t[i]):
                 i += 1
             if i + 1 < n and t[i] in REQUEST_JOINERS and alnum(t[i + 1]):
+                i += 1
+            elif i + 1 < n and t[i] in REQUEST_HYPHEN and i - start >= 2 and alnum_run(t, i + 1) >= 2:
                 i += 1
             else:
                 break

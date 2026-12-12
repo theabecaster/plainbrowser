@@ -106,6 +106,10 @@ public enum NoticesFixtures {
             // The toast's frame strip: the answer comes after the capture has begun.
             await server.add(removed, toast: true)
             await server.setDelay(.seconds(2))
+        case "removed-held":
+            // The toast's same-open retry: every list read waits until the test releases it (`releaseHeldReads`).
+            await server.add(removed, toast: true)
+            await server.hold("list", at: [.arrived])
         case "slow":
             await server.add(removed, seen: true)
             await server.setDelay(.seconds(3))
@@ -119,6 +123,10 @@ public enum NoticesFixtures {
             // At the next open: a read while Notices is still in front (the appeal's own reads)
             // would bring the answer there, drawn and seen, and the open would owe no toast.
             await server.answerNextAppeal(note: "The link went to a shop selling the same headphones.", afterLeaving: true)
+        case "reverse-later":
+            await server.add(removed, seen: true)
+            // At the next open: reversed with a note, restoring the comment.
+            await server.answerNextAppeal(reverse: true, note: "Our mistake: the link was the site's own store.", afterLeaving: true)
         case "changed":
             await server.add(hidden, seen: true)
             await server.removeOnNextAppeal(rule: 6)

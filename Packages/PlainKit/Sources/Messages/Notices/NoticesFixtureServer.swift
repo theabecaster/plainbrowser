@@ -42,7 +42,7 @@ public actor NoticesFixtureServer: NoticesTransport {
     /// Each call waits this long first (a slow network, for the sending state's captures).
     public var delay: Duration = .zero
     /// The operator answers an appeal at the next read of the list after it: upheld with this
-    /// note, or reversed (a comment restored).
+    /// note, or reversed (a comment restored), with this note.
     private var answerNext: (reverse: Bool, note: String?)?
     /// With `afterLeaving`, the answer waits for Plain to leave the front first (`leftTheFront`):
     /// "at the next open", whatever the screen still reads before then.
@@ -104,6 +104,13 @@ public actor NoticesFixtureServer: NoticesTransport {
         let all = waiting
         waiting = []
         for item in all { item.continuation.resume() }
+    }
+    /// Stops holding list reads and lets every waiting list request go on.
+    public func releaseHeldReads() {
+        hold("list", at: [])
+        let released = waiting.filter { $0.request.route == "list" }
+        waiting.removeAll { $0.request.route == "list" }
+        for item in released { item.continuation.resume() }
     }
     /// Every acknowledgment, as sent.
     public private(set) var acknowledged: [ModerationNotice.Key] = []
@@ -302,7 +309,10 @@ public actor NoticesFixtureServer: NoticesTransport {
                 operatorChanges(entries[index].notice.id) {
                     $0.state = .reversed
                     $0.restored = true
-                    $0.appeal = nil
+                    $0.appeal?.state = .reversed
+                    $0.appeal?.answeredAt = at
+                    $0.appeal?.answer = nil
+                    $0.appeal?.note = pending.note
                 }
             } else {
                 operatorChanges(entries[index].notice.id) {

@@ -44,7 +44,7 @@ final class NoticesTests: XCTestCase {
         let server = try startTestServer()
         let app = XCUIApplication.introSeen()
         app.launchArguments += [
-            "-PlainMessagesFixtures", "-PlainNotices", "removed-slow",
+            "-PlainMessagesFixtures", "-PlainNotices", "removed-held",
             "-PlainOpen", "http://\(server.address("/a"))",
         ]
         app.launch()
@@ -53,11 +53,14 @@ final class NoticesTests: XCTestCase {
         tabs.tap()
         let gallery = app.scrollViews["tabGallery"]
         XCTAssertTrue(gallery.waitFor(timeout: 3), "the tab gallery opened")
+        CFNotificationCenterPostNotification(
+            CFNotificationCenterGetDarwinNotifyCenter(), CFNotificationName("dev.plain.noticesRelease" as CFString), nil, nil, true
+        )
         let toast = app.staticTexts["Plain removed your comment on example.com"]
-        XCTAssertFalse(toast.waitFor(timeout: 4), "no toast while the gallery is up")
+        XCTAssertFalse(toast.waitFor(timeout: 2), "no toast while the gallery is up")
         app.buttons["galleryDone"].tap()
         XCTAssertTrue(gallery.waitForAbsence(timeout: 3), "the tab gallery closed")
-        XCTAssertTrue(toast.waitFor(timeout: 5), "the toast shows once the gallery closes")
+        XCTAssertTrue(toast.waitFor(timeout: 10), "the toast shows once the gallery closes")
         XCTAssertTrue(toast.waitForAbsence(timeout: 8), "the toast hides")
 
         // Opening and closing the gallery again in the same open shows no second toast.
@@ -112,6 +115,33 @@ final class NoticesTests: XCTestCase {
         XCTAssertTrue(answered.staticTexts["Plain kept its decision."].exists)
         XCTAssertTrue(answered.staticTexts["“The link went to a shop selling the same headphones.”"].exists, "the operator's note")
         XCTAssertTrue(answered.descendants(matching: .any).matching(identifier: "notice.support").firstMatch.exists, "the support line: never a dead end")
+    }
+
+    /// A reversed appeal keeps its record and shows the moderator's note alongside the reversal line.
+    func testReversalShowsTheNote() throws {
+        let app = launchShell("reverse-later")
+        openPassportFromSettings(app)
+        openNotices(app)
+        let entry = noticeEntry(NoticeID.removed, in: app)
+        XCTAssertTrue(entry.waitFor(timeout: 5))
+        type("It was the site's own store, not spam.", into: entry, in: app)
+        XCTAssertTrue(entry.buttons["notice.send"].isEnabled)
+        send(entry.buttons["notice.send"], in: entry, app: app) { entry.descendants(matching: .any)["notice.waiting"].exists }
+        XCTAssertTrue(entry.descendants(matching: .any)["notice.waiting"].waitFor(timeout: 10), "the entry says Appeal sent")
+
+        closePassport(app)
+        XCUIApplication.leaveForAnotherApp()
+        XCTAssertTrue(app.waitForBackground())
+        app.activate()
+        let toast = app.staticTexts["Plain restored your comment on example.com"]
+        XCTAssertTrue(toast.waitFor(timeout: 15), "the reversal's toast")
+        app.buttons["toastButton"].tap()
+        XCTAssertTrue(notices(app).waitFor(timeout: 10), "Show opens Notices")
+        let reversed = noticeEntry(NoticeID.removed, in: app)
+        XCTAssertTrue(reversed.descendants(matching: .any)["notice.back"].waitFor(timeout: 10), "the reversal line on the entry")
+        let note = reversed.staticTexts.matching(identifier: "notice.note").firstMatch
+        XCTAssertTrue(note.waitFor(timeout: 5), "the operator's note shows with a reversal")
+        XCTAssertTrue(note.label.contains("Our mistake: the link was the site's own store."), "the note's text: \(note.label)")
     }
 
     /// A send that fails keeps the words with one line; Try Again (the arrow) sends.

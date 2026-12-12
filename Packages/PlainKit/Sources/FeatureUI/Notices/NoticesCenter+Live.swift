@@ -18,7 +18,9 @@ extension NoticesCenter {
     }
 
     #if DEBUG
+    private static let releaseNotification = "dev.plain.noticesRelease"
     private static var fixtureCenter: NoticesCenter?
+    private static var fixtureTransport: NoticesFixtureTransport?
     private static var fixtureLeaving: (any NSObjectProtocol)?
 
     /// One center per process for `-PlainNotices <scenario>`: the shell and a scripted Passport
@@ -31,10 +33,22 @@ extension NoticesCenter {
             client: NoticesClient(transport: transport), inFront: { UIApplication.shared.applicationState == .active }
         )
         fixtureCenter = center
+        fixtureTransport = transport
         // The made-up server hears Plain leave the front (an answer "at the next open").
         fixtureLeaving = NotificationCenter.default.addObserver(
             forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main
         ) { _ in Task { await transport.server.leftTheFront() } }
+        let observer = Unmanaged.passUnretained(center).toOpaque()
+        CFNotificationCenterAddObserver(
+            CFNotificationCenterGetDarwinNotifyCenter(), observer, { _, _, _, _, _ in
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated {
+                        guard let transport = NoticesCenter.fixtureTransport else { return }
+                        Task { await transport.server.releaseHeldReads() }
+                    }
+                }
+            }, Self.releaseNotification as CFString, nil, .deliverImmediately
+        )
         return center
     }
     #endif

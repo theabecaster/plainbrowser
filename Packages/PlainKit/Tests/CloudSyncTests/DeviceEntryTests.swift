@@ -696,7 +696,7 @@ import Testing
         #expect(deviceRecords.map(\.recordID.recordName) == [kept])
     }
 
-    @Test func aRetryAfterSignOutWritesNothing() async throws {
+    @Test(.timeLimit(.minutes(1))) func aRetryAfterSignOutWritesNothing() async throws {
         let clock = FakeClock()
         let b = try FakeDevice("B", server: server, now: { clock.now })
         await b.start(account: "account-1")
@@ -728,25 +728,7 @@ import Testing
         let task = Task {
             await coordinator.fetched(modifications: [record], deletions: [])
         }
-        let entered = await withTaskGroup(of: Bool.self) { group in
-            group.addTask {
-                await enteredRetry.wait()
-                return !Task.isCancelled
-            }
-            group.addTask {
-                try? await Task.sleep(for: .seconds(10))
-                return false
-            }
-            let first = await group.next() ?? false
-            group.cancelAll()
-            return first
-        }
-        guard entered else {
-            Issue.record("retry never started")
-            allowRetry.fire()
-            task.cancel()
-            return
-        }
+        await enteredRetry.wait()
         await b.coordinator.stop()
         try await b.database.writer.write { db in
             try db.execute(sql: "DROP TRIGGER fail_syncDevice_insert")

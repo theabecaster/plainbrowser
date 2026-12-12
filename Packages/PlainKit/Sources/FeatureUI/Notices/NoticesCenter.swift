@@ -87,6 +87,9 @@ public final class NoticesCenter {
     /// The account's session ended (`reset`): the shell takes down the toast it shows for it.
     @ObservationIgnored public var onReset: (() -> Void)?
     @ObservationIgnored private var toldAt: [ModerationNotice.Key: Int] = [:]
+    /// The newest start (`ledger.start()`) of a request whose answer was applied: a word that
+    /// Notices are on, as of then. Reset with the ledger.
+    @ObservationIgnored private var answeredAt = 0
     /// Revisions drawn here that the server still counts unseen (the ban shown while its
     /// acknowledgment is owed): never toasted later, a relaunch included (review 124-2). Kept
     /// across a quit (`drawnUnseenKey`) until the server counts it seen or moves it on, or the
@@ -97,7 +100,11 @@ public final class NoticesCenter {
     public private(set) var isWorking = false
     public private(set) var line: Line?
     /// Open appeal fields by entry id.
-    public private(set) var appeals: [String: AppealState] = [:]
+    public private(set) var appeals: [String: AppealState] = [:] {
+        didSet { if appeals.values.contains(.failed(.offline)) { waitForConnection() } }
+    }
+    /// Waits for the phone to be online again while a field failed offline (`waitForConnection`).
+    @ObservationIgnored private var offlineWait: Task<Void, Never>?
     /// What the person has written, by entry id: kept through a failure, a change of decision and
     /// a closed field, until it is sent. Kept across a quit or a kill too, with the decision it
     /// was written against (`draftsKey`, review 105-1): gone once sent, emptied or the account
@@ -455,6 +462,8 @@ public final class NoticesCenter {
             lastRead = now()
             listFresh = true
             availability = .available
+            // The server answered: a field that failed offline can send again.
+            rearmOffline()
             apply(.firstPage(page, ordered: true), at: started)
             // A new first page: an earlier page's failure is not this list's.
             pageFailed = false
@@ -471,7 +480,7 @@ public final class NoticesCenter {
         } catch {
             guard generation == self.generation, !Task.isCancelled else { return }
             listFresh = false
-            handle(error, line: true)
+            handle(error, line: true, at: started)
             return
         }
         await place()
@@ -629,7 +638,7 @@ public final class NoticesCenter {
             if !arriving, let after = page.next, ledger.cursors.contains(after) { pageFailed = true }
         } catch {
             guard generation == self.generation, list == ledger.list, !Task.isCancelled else { return }
-            if case .unavailable = error { handle(error, line: false) } else { pageFailed = true }
+            if case .unavailable = error, handle(error, line: false, at: started) {} else { pageFailed = true }
         }
     }
 
@@ -642,6 +651,7 @@ public final class NoticesCenter {
         rereadOwed = false
         availability = .unknown
         ledger = NoticeLedger()
+        answeredAt = 0
         notices = []
         places = [:]
         next = nil
@@ -673,6 +683,8 @@ public final class NoticesCenter {
         toldLater = []
         barrenPages = 0
         owedBan = nil
+        offlineWait?.cancel()
+        offlineWait = nil
         heldBack = false
         // Rows of the account that left: a late callback from one finds nothing to undo.
         rowsShown = [:]
@@ -853,7 +865,7 @@ public final class NoticesCenter {
                     answer = try await call { () async throws(NoticesError) in try await client.seen(batch) }
                 } catch {
                     guard generation == self.generation, !Task.isCancelled else { return (false, said) }
-                    handle(error, line: true)
+                    handle(error, line: true, at: started)
                     return (false, said)
                 }
                 guard generation == self.generation else { return (false, said) }
@@ -1368,9 +1380,9 @@ public final class NoticesCenter {
                 func stays(_ failure: AppealFailure = .couldNotSend) {
                     appeals[id] = ledger.entry(id)?.canAppeal == true ? .failed(failure) : nil
                 }
-                func probeFailed(_ error: NoticesError) {
+                func probeFailed(_ error: NoticesError, at asked: Int) {
                     switch error {
-                    case .unavailable: handle(error, line: false)
+                    case .unavailable: if !handle(error, line: false, at: asked) { stays() }
                     case .notSignedIn: reset()
                     case .offline: stays(.offline)
                     default: stays()
@@ -1382,7 +1394,7 @@ public final class NoticesCenter {
                     page = try await call { () async throws(NoticesError) in try await client.list() }
                 } catch {
                     guard generation == self.generation else { return }
-                    probeFailed(error)
+                    probeFailed(error, at: listed)
                     return
                 }
                 guard generation == self.generation else { return }
@@ -1404,7 +1416,7 @@ public final class NoticesCenter {
                 } catch {
                     guard generation == self.generation else { return }
                     guard error == .notFound else {
-                        probeFailed(error)
+                        probeFailed(error, at: probed)
                         return
                     }
                 }
@@ -1417,7 +1429,7 @@ public final class NoticesCenter {
                 appeals[id] = nil
                 forget(id, words: true)
             case .unavailable:
-                handle(error, line: false)
+                if !handle(error, line: false, at: started) { appeals[id] = .failed(.couldNotSend) }
             case .offline:
                 appeals[id] = .failed(.offline)
             case .limited(let until):
@@ -1430,6 +1442,22 @@ public final class NoticesCenter {
                 appeals[id] = .failed(.couldNotSend)
             }
         }
+    }
+
+    /// A field that failed offline gets its arrow back once the phone is online again, its words
+    /// kept (review 127-3); a read of the list that answers does the same.
+    private func waitForConnection() {
+        guard offlineWait == nil else { return }
+        offlineWait = Task { [weak self] in
+            let back = await NetworkPath.shared.returns()
+            guard let self, !Task.isCancelled else { return }
+            offlineWait = nil
+            if back { rearmOffline() }
+        }
+    }
+
+    private func rearmOffline() {
+        for (id, state) in appeals where state == .failed(.offline) { appeals[id] = .editing }
     }
 
     /// The limit's line goes and the arrow comes back on at the time the server named.
@@ -1467,6 +1495,7 @@ public final class NoticesCenter {
     /// on it (`words`: its draft too, when the answer is the server's word on the entry itself),
     /// and the list is derived again.
     private func apply(_ answer: NoticeLedger.Answer, at started: Int, words: Bool = false) {
+        answeredAt = max(answeredAt, started)
         for id in ledger.apply(answer, startedAt: started) { forget(id, words: words) }
         derive()
     }
@@ -1539,12 +1568,18 @@ public final class NoticesCenter {
     /// Two answers about the same revision (`NoticeLedger.reconciled`).
     static func reconciled(_ a: ModerationNotice, _ b: ModerationNotice) -> ModerationNotice { NoticeLedger.reconciled(a, b) }
 
-    private func handle(_ error: NoticesError, line shows: Bool) {
+    /// Says whether the error was taken: a 404 for Notices (`unavailable`) from a request that
+    /// started before an answer already applied is older than that answer's word that Notices
+    /// are on, and changes nothing (review 126-2).
+    @discardableResult
+    private func handle(_ error: NoticesError, line shows: Bool, at started: Int) -> Bool {
         switch error {
         case .unavailable:
+            guard started > answeredAt else { return false }
             // No Notices on this server: nothing shows, no dead row, and no answer still on its
             // way brings anything back.
             generation += 1
+            answeredAt = 0
             reading = nil
             asking?.cancel()
             asking = nil
@@ -1570,6 +1605,7 @@ public final class NoticesCenter {
         default:
             if shows { line = .couldNotLoad }
         }
+        return true
     }
 }
 

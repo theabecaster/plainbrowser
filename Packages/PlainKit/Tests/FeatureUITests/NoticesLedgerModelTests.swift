@@ -533,6 +533,19 @@ private final class NoticesModel {
             claimed(toast)
             if toast == nil, center.heldToast == nil { break }
         }
+        // The list is the server's, positively: read to its end with nothing in flight, it holds
+        // every standing entry at its revision and nothing else (review 126-3: a list that
+        // showed nothing would pass every check above).
+        await center.refresh(force: true)
+        for _ in 0..<40 where center.next != nil { await center.loadMore() }
+        var standing: Set<ModerationNotice.Key> = []
+        for index in 1...max(1, nextID) {
+            if await server.stands("e\(index)"), let entry = await server.entry("e\(index)") { standing.insert(entry.key) }
+        }
+        let listed = Set(center.notices.map(\.key))
+        if listed != standing || center.notices.count != listed.count {
+            fail("the list read to its end is not the server's: listed \(listed.map { "\($0.id)@\($0.rev)" }.sorted()), server \(standing.map { "\($0.id)@\($0.rev)" }.sorted())")
+        }
         for key in await server.toastsOwed where !told.contains(key) {
             let entry = await server.entry(key.id)
             if await server.stands(key.id), entry?.rev == key.rev {

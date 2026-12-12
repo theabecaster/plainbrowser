@@ -1271,7 +1271,7 @@ each, tested (`NoticeRulesTests`, `NoticesCenterTests`, `NoticesClientTests`, `N
 | More entries | Past 50: a spinner at the list's end that loads the next page; Try Again in its place when that failed | — |
 | The toast's reading past page 1 | The server lists the ban, then waiting appeals, then every unseen entry (no cap) before the seen ones: the open reads on until no unseen entry is left unread, 20 pages at most (`noticesToastPages`), so an unseen removal far down is still told | More than 20 pages in one open (the next open reads them) |
 | Appeal (and "Appeal by <date>") | The server's `can_appeal`: active, not appealed, shown, inside 90 days | Any other state (one appeal per decision, ever) |
-| The field's send arrow | The field is open, 10 to 1,000 characters after the server's cleaning, not sending, and no "You're offline." line (editing re-arms it) | — |
+| The field's send arrow | The field is open, 10 to 1,000 characters after the server's cleaning, not sending, and no "You're offline." line (editing, the phone back online or a read that answers re-arms it) | — |
 | The counter | The last 100 characters before 1,000 (red past it) | Earlier |
 | "Appeal sent <date>" with the clock | The decision's appeal waits | — |
 | The answer | The decision stands after its appeal: "Plain kept its decision.", the code's line, the operator's note, the support line | — |

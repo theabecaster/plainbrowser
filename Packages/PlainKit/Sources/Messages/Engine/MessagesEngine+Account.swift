@@ -1485,7 +1485,9 @@ extension MessagesEngine {
             guard await applyStatus(status, ask: ask) else { return session?.banned == true ? session?.bannedRule : nil }
             return status.state == "banned" ? status.rule : nil
         } catch {
-            throw surfaced(error, token: token)
+            // Its own refusal never asks for the rule again: at most one ask per refusal
+            // elsewhere.
+            throw surfaced(error, token: token, asksRule: false)
         }
     }
 

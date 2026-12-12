@@ -663,7 +663,9 @@ actor MessagesEngine: MessagesBackend {
     /// (api §14). `used` is the token the failed call carried, when the caller knows it: an
     /// answer for a session this device no longer holds says nothing about the current one (a
     /// late error for an old sign-in never ends a new one).
-    func handleSessionError(_ error: any Error, token used: String? = nil) {
+    /// `asksRule` false: the refusal answered the status call itself, which is not asked again
+    /// from here (review 127-1: a server refusing every status call would be asked without end).
+    func handleSessionError(_ error: any Error, token used: String? = nil, asksRule: Bool = true) {
         guard let error = error as? APIError, let code = error.code else { return }
         // Only "this build is too old" holds whatever session the call carried.
         if let used, used != token, code != "upgrade_required" { return }
@@ -701,14 +703,14 @@ actor MessagesEngine: MessagesBackend {
             statusApplied = statusAsks
             guard session?.banned != true else {
                 // A rule ask this refusal overtook is asked again: the ban shows its rule.
-                if session?.bannedRule == nil { Task { _ = try? await self.banRule() } }
+                if asksRule, session?.bannedRule == nil { Task { _ = try? await self.banRule() } }
                 return
             }
             session?.banned = true
             saveSession()
             stopLoops()
             emitAccount()
-            Task { _ = try? await self.banRule() }
+            if asksRule { Task { _ = try? await self.banRule() } }
         case "upgrade_required":
             // Kept: later events must not flip the screen back (account minors).
             guard !updateRequired else { return }
@@ -752,8 +754,8 @@ actor MessagesEngine: MessagesBackend {
 
     /// The error a seam method throws, after the session-wide effects. `used`: the token the
     /// failed call carried, when the caller did not go through `authed` (which checks it).
-    func surfaced(_ error: any Error, token used: String? = nil) -> MessagesError {
-        handleSessionError(error, token: used)
+    func surfaced(_ error: any Error, token used: String? = nil, asksRule: Bool = true) -> MessagesError {
+        handleSessionError(error, token: used, asksRule: asksRule)
         if let e = error as? MessagesError { return e }
         if let e = error as? APIError { return e.public_ }
         return .server(code: "internal")

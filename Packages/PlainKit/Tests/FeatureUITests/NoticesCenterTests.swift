@@ -1127,6 +1127,53 @@ import Testing
         #expect(defaults.array(forKey: NoticesCenter.drawnUnseenKey) == nil)
     }
 
+    /// Sent offline, the field shows the line and keeps the words; once a read answers, the arrow
+    /// is back without an edit (review 127-3).
+    @Test func aFieldThatFailedOfflineSendsAgainOnceOnline() async throws {
+        let online = Flag(false)
+        let server = NoticesFixtureServer(now: { Self.now })
+        let center = NoticesCenter(client: NoticesClient(transport: server, now: { Self.now }), isOnline: { online.value }, now: { Self.now })
+        await server.add(Self.removed(), seen: true)
+        await center.becameActive()
+        center.startAppeal("r1")
+        center.drafts["r1"] = "It was my own shop, not spam."
+        await center.sendAppeal("r1")
+        #expect(center.appeals["r1"] == .failed(.offline))
+        #expect(!center.canSend("r1"))
+        online.value = true
+        await center.refresh(force: true)
+        #expect(center.appeals["r1"] == .editing)
+        #expect(center.canSend("r1") && center.drafts["r1"] == "It was my own shop, not spam.")
+    }
+
+    /// Notices off for a moment: an acknowledgment asked then answers 404 after a newer read found
+    /// them on. The older word changes nothing: the list stays (review 126-2).
+    @Test func anOlderNotFoundForNoticesNeverClearsANewerList() async throws {
+        let (server, center) = Self.make()
+        await server.add(Self.removed(), toast: true)
+        await center.becameActive()
+        let entry = try #require(center.notice("r1"))
+        await server.holdSeen(true)
+        let ack = Task { await center.acknowledge([entry], stillShown: { _ in true }) }
+        do {
+            #expect(try await Self.held(server, 1), "the acknowledgment went")
+            await center.refresh(force: true)
+            await server.setRoutesOff(true)
+        } catch {
+            await server.holdSeen(false)
+            await server.releaseSeen()
+            throw error
+        }
+        await server.holdSeen(false)
+        await server.releaseSeen()
+        #expect(await ack.value == false)
+        #expect(center.availability == .available, "the newer read's word stands")
+        #expect(center.notice("r1") != nil)
+        // A 404 newer than every answer still turns Notices off.
+        await center.refresh(force: true)
+        #expect(center.availability == .unavailable)
+    }
+
     /// An older revision's acknowledgment that fails after the newer one's failed never puts the
     /// older revision back as the one owed: the newer ban keeps its appeal (review 124-1).
     @Test func anOlderBanAcknowledgmentFailingLastLeavesTheNewerOwed() async throws {

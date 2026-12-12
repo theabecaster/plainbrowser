@@ -27,6 +27,9 @@ struct NoticesView: View {
     /// Placeholders on screen in this list: they ask for their acknowledgment only while this
     /// window is in front, and again when it comes back.
     @State private var placeholders: Set<String> = []
+    /// Rows on screen in this list: they count as seen (`rowAppeared`) only while this window is
+    /// in front (review 126-1: a 409's new decision is acknowledged only where it is seen).
+    @State private var rows: Set<String> = []
     /// This screen, for the appeal field that takes the keyboard back (`NoticesCenter.typingIn`).
     @State private var screen = UUID()
 
@@ -55,8 +58,12 @@ struct NoticesView: View {
                             // Drawn, at each revision it shows: a toast for it would tell it twice
                             // (one never scrolled to keeps its toast).
                             .task(id: front ? notice.key : nil) { if front { center.told([notice.key]) } }
-                            .onAppear { center.rowAppeared(notice.id) }
-                            .onDisappear { center.rowDisappeared(notice.id) }
+                            .onAppear {
+                                if rows.insert(notice.id).inserted, front { center.rowAppeared(notice.id) }
+                            }
+                            .onDisappear {
+                                if rows.remove(notice.id) != nil, front { center.rowDisappeared(notice.id) }
+                            }
                     } else {
                         // Not acknowledged yet: a quiet placeholder until the server agrees it
                         // was shown (only entries that come on screen are acknowledged).
@@ -115,6 +122,9 @@ struct NoticesView: View {
         // This window went behind: its placeholders are no longer seen. Back in front, they ask
         // again.
         .onChange(of: front) { _, now in
+            for id in rows.sorted() {
+                if now { center.rowAppeared(id) } else { center.rowDisappeared(id) }
+            }
             for id in placeholders.sorted() {
                 if now {
                     if let notice = center.notice(id), !center.isDrawable(notice) { center.entryAppeared(notice) }

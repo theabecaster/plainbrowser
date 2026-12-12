@@ -89,7 +89,7 @@ extension MessagesEngine: HandoffOutbox {
         } catch {
             guard sessionEpoch == epoch, self.token == token else { return }
             // The session's end, through the same path as any call's (it checks the token too).
-            handleSessionError(error, token: token)
+            handleSessionError(error, token: token, asksRule: false)
             // No answer, or not now: asked again at the next activation.
             if error.isUnknownOutcome || error.status == 429 { return }
             if MessagesSessionFile.read(files.session)?.ended == sharedEnded { remove() }

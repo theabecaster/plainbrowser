@@ -374,6 +374,25 @@ import Testing
         await pair.stop()
     }
 
+    /// A broken server refuses the status call itself as banned: the rule is asked once more
+    /// after the refusal, never again and again (review 127-1).
+    @Test func aStatusCallRefusedAsBannedIsNotAskedWithoutEnd() async throws {
+        let pair = try await Pair.make(activate: false)
+        try await pair.ana.engine.closeForTest() // every status ask is this test's
+        try await pair.ben.engine.closeForTest()
+        let path = "/v1/account/status"
+        await pair.server.ban("ana", rule: 3)
+        await pair.server.statusRefusesTheBan("ana")
+        let asked = await pair.server.count(path)
+        await #expect(throws: (any Error).self) { try await pair.ana.engine.banRule() }
+        #expect(await pair.ana.engine.session?.banned == true)
+        // The refusal of a status call asks nothing more: one call, then quiet.
+        for _ in 0..<200 { await Task.yield() }
+        try await Task.sleep(for: .milliseconds(300)) // proves nothing more arrives
+        #expect(await pair.server.count(path) - asked == 1)
+        await pair.stop()
+    }
+
     /// The newer ask fails (offline): the older one's answer still applies, so a lifted ban is
     /// not left standing.
     @Test func anOlderStatusAnswerAppliesWhenTheNewerAskFails() async throws {

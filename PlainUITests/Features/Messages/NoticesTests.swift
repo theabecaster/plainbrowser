@@ -32,9 +32,7 @@ final class NoticesTests: XCTestCase {
 
         // Leave and come back: no second toast.
         closePassport(app)
-        XCUIApplication.leaveForAnotherApp()
-        XCTAssertTrue(app.waitForBackground(), "Plain went to the background")
-        app.activate()
+        leaveAppAndReturn(app)
         XCTAssertFalse(toast.waitFor(timeout: 6), "a seen change never toasts again")
     }
 
@@ -83,9 +81,7 @@ final class NoticesTests: XCTestCase {
         XCTAssertFalse(eitherToast.waitFor(timeout: 4), "at most one toast per open")
 
         // Leaving and coming back begins a new open, where the second unseen removal toasts.
-        XCUIApplication.leaveForAnotherApp()
-        XCTAssertTrue(app.waitForBackground(), "Plain went to the background")
-        app.activate()
+        leaveAppAndReturn(app)
         releaseReads()
         XCTAssertTrue(secondToast.waitFor(timeout: 15), "the second removal's toast shows in the new open")
     }
@@ -123,9 +119,7 @@ final class NoticesTests: XCTestCase {
         XCTAssertFalse(entry.buttons["notice.appeal"].exists, "one appeal per decision")
 
         closePassport(app)
-        XCUIApplication.leaveForAnotherApp()
-        XCTAssertTrue(app.waitForBackground())
-        app.activate()
+        leaveAppAndReturn(app)
         let toast = app.staticTexts["Plain answered your appeal"]
         XCTAssertTrue(toast.waitFor(timeout: 15), "the answer's toast")
         app.buttons["toastButton"].tap()
@@ -149,9 +143,7 @@ final class NoticesTests: XCTestCase {
         XCTAssertTrue(entry.descendants(matching: .any)["notice.waiting"].waitFor(timeout: 10), "the entry says Appeal sent")
 
         closePassport(app)
-        XCUIApplication.leaveForAnotherApp()
-        XCTAssertTrue(app.waitForBackground())
-        app.activate()
+        leaveAppAndReturn(app)
         let toast = app.staticTexts["Plain restored your comment on example.com"]
         XCTAssertTrue(toast.waitFor(timeout: 15), "the reversal's toast")
         app.buttons["toastButton"].tap()

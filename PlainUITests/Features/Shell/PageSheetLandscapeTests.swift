@@ -17,6 +17,7 @@ final class PageSheetLandscapeTests: XCTestCase {
     }
 
     private func launchOnItsSide() throws -> XCUIApplication {
+        try skipIfDuoRotation()
         continueAfterFailure = false
         server = try startTestServer()
         let app = XCUIApplication.isolated()

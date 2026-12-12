@@ -42,6 +42,7 @@ final class MessagesButtonTapsTests: XCTestCase {
     }
 
     func testFastTapsEndOnTheLastTapOnItsSide() throws {
+        try skipIfDuoRotation()
         XCUIDevice.shared.orientation = .landscapeLeft
         let app = launch(["-PlainMessagesTaps", Self.script])
         check(finish(app, runs: Self.script))
@@ -51,6 +52,7 @@ final class MessagesButtonTapsTests: XCTestCase {
     /// The window turns while the button is tapped: the first run of taps starts upright and ends
     /// on its side, the second the other way.
     func testFastTapsWhileTheWindowTurns() throws {
+        try skipIfDuoRotation()
         // Two runs: an iPad takes its time to turn, and a test has two minutes.
         runInterrupted(
             ["14@220", "10@300"],
@@ -67,9 +69,7 @@ final class MessagesButtonTapsTests: XCTestCase {
     /// half way, and the button still shows the state.
     func testLeavingTheAppMidWay() throws {
         runInterrupted(["14@220", "14@220"]) { app, _ in
-            XCUIDevice.shared.press(.home)
-            pause(1.2)
-            app.activate()
+            leaveAppAndReturn(app)
         }
     }
 
@@ -776,11 +776,6 @@ final class MessagesButtonTapsTests: XCTestCase {
         add(attachment)
     }
 
-    /// True only on the Duo's wide inner screen (two screens, window at least 700 pt wide).
-    private func isDuoInner(_ app: XCUIApplication) -> Bool {
-        XCUIScreen.screens.count > 1 && app.windows.firstMatch.frame.width >= 700
-    }
-
     /// Runs `runs` in one launch, interrupting each run as it starts, and redoes any run whose
     /// interruption missed (`cut=0`) in its own launch, up to `maxAttempts` attempts per run.
     private func runInterrupted(
@@ -794,7 +789,6 @@ final class MessagesButtonTapsTests: XCTestCase {
         }
         let script = runs.joined(separator: ";")
         let app = launch(["-PlainMessagesTaps", script])
-        let duoInner = isDuoInner(app)
         let report = app.descendants(matching: .any)["debug.messagesTaps"].firstMatch
         XCTAssertTrue(report.waitFor(timeout: 30), "the script's report")
         for index in runs.indices {
@@ -826,15 +820,7 @@ final class MessagesButtonTapsTests: XCTestCase {
                 lastLine = retryText.split(separator: "\n").first { $0 != "done" }.map(String.init) ?? ""
                 cut = cutValue(lastLine)
             }
-            if cut == "0", duoInner {
-                // Duo-inner sim-set: scene background/size changes not delivered, see docs/feedback.md
-                let note = XCTAttachment(string: lastLine)
-                note.name = "cut-missed-duo-inner"
-                note.lifetime = .keepAlways
-                add(note)
-            } else {
-                XCTAssertEqual(cut, "1", "the interruption never landed while the run moved after \(maxAttempts) attempts (\(lastLine))")
-            }
+            XCTAssertEqual(cut, "1", "the interruption never landed while the run moved after \(maxAttempts) attempts (\(lastLine))")
         }
     }
 

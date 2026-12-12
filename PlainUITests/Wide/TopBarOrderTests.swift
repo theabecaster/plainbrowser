@@ -51,6 +51,7 @@ final class TopBarOrderTests: XCTestCase {
     /// arriving, Back and Forward, the collapse and the regrow, the switcher, a new tab and a tab
     /// switch, a layout switch, a rotation.
     func testBackLeadsForwardThroughEveryTransition() throws {
+        try skipIfDuoRotation()
         let app = try launch("above")
         check(app, after: "launch")
         app.go(to: server.address("/opener"), heading: "Opener Page")

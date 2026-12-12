@@ -159,6 +159,99 @@ func pause(_ seconds: TimeInterval) {
     Thread.sleep(forTimeInterval: seconds)
 }
 
+// MARK: - Device and app lifecycle
+
+/// True on the iPhone Duo simulator (both its outer and inner screens): matches its model
+/// identifier (`iPhone19,4`, matching the `iOS-27-2-iPhone19-4` runtime), falling back to a phone
+/// with two displays when `SIMULATOR_MODEL_IDENTIFIER` is unavailable. Always false on real
+/// hardware, where Home presses and `XCUIDevice` rotation reach the app normally.
+@MainActor
+var isDuoDevice: Bool {
+    #if targetEnvironment(simulator)
+    if let model = ProcessInfo.processInfo.environment["SIMULATOR_MODEL_IDENTIFIER"], !model.isEmpty {
+        return model == "iPhone19,4"
+    }
+    return UIDevice.current.userInterfaceIdiom == .phone && XCUIScreen.screens.count > 1
+    #else
+    return false
+    #endif
+}
+
+/// Skips a rotation-dependent test on the iPhone Duo simulator, where `XCUIDevice.shared.orientation`
+/// changes never reach the app; rotation there happens only through Device Hub.
+@MainActor
+func skipIfDuoRotation() throws {
+    try XCTSkipIf(isDuoDevice, "Duo rotates only through Device Hub")
+}
+
+/// Leaves `app` for another app via `XCUIApplication.leaveForAnotherApp()` (Settings on every
+/// simulator, since the Duo simulator drops Home presses; Home on hardware so no other app opens
+/// on the owner's phone) and waits deterministically for it to enter the background, failing with
+/// the last observed state if it does not.
+@MainActor
+@discardableResult
+func leaveApp(
+    _ app: XCUIApplication,
+    timeout: TimeInterval = 15,
+    file: StaticString = #filePath,
+    line: UInt = #line
+) -> Bool {
+    XCUIApplication.leaveForAnotherApp()
+    var lastState = app.state
+    let backgrounded = waitUntil(timeout: timeout) {
+        lastState = app.state
+        return lastState == .runningBackgroundSuspended || lastState == .runningBackground
+    }
+    if !backgrounded {
+        XCTFail("app did not enter background within \(timeout) s (last state: \(appStateName(lastState)))", file: file, line: line)
+    }
+    return backgrounded
+}
+
+/// Leaves `app` for another app, waits deterministically for it to enter the background, stays away
+/// for `away` seconds, checks it is still backgrounded, then returns and waits for it to be
+/// foreground again. Uses Settings on every simulator via `XCUIApplication.leaveForAnotherApp()`
+/// (the Duo simulator drops Home presses) and presses Home on hardware so no other app opens on the
+/// owner's phone.
+@MainActor
+func leaveAppAndReturn(
+    _ app: XCUIApplication,
+    away: TimeInterval = 1.2,
+    timeout: TimeInterval = 15,
+    file: StaticString = #filePath,
+    line: UInt = #line
+) {
+    guard leaveApp(app, timeout: timeout, file: file, line: line) else { return }
+    if away > 0 {
+        RunLoop.current.run(until: Date().addingTimeInterval(away))
+    }
+    let stateBeforeReturn = app.state
+    guard stateBeforeReturn == .runningBackground || stateBeforeReturn == .runningBackgroundSuspended else {
+        XCTFail("app did not stay in background while away (state: \(appStateName(stateBeforeReturn)))", file: file, line: line)
+        return
+    }
+    app.activate()
+    var lastState = app.state
+    let foregrounded = waitUntil(timeout: timeout) {
+        lastState = app.state
+        return lastState == .runningForeground
+    }
+    if !foregrounded {
+        XCTFail("app did not return to foreground within \(timeout) s (last state: \(appStateName(lastState)))", file: file, line: line)
+    }
+}
+
+private func appStateName(_ state: XCUIApplication.State) -> String {
+    switch state {
+    case .unknown: "unknown (\(state.rawValue))"
+    case .notRunning: "notRunning (\(state.rawValue))"
+    case .runningBackgroundSuspended: "runningBackgroundSuspended (\(state.rawValue))"
+    case .runningBackground: "runningBackground (\(state.rawValue))"
+    case .runningForeground: "runningForeground (\(state.rawValue))"
+    @unknown default: "rawValue(\(state.rawValue))"
+    }
+}
+
 // MARK: - Screenshots
 
 extension XCTestCase {
@@ -227,7 +320,7 @@ extension XCUIApplication {
     /// Waits until the app has left the foreground (after `leaveForAnotherApp()`): it has resigned
     /// active and its scene is in the background. Returns whether it did within `timeout`.
     @discardableResult
-    func waitForBackground(timeout: TimeInterval = 5) -> Bool {
+    func waitForBackground(timeout: TimeInterval = 15) -> Bool {
         waitUntil(timeout: timeout) { state == .runningBackground || state == .runningBackgroundSuspended }
     }
 

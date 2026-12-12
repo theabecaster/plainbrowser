@@ -185,6 +185,7 @@ final class DuoTests: XCTestCase {
     func testPhoneLandscapePageRunsEdgeToEdge() throws {
         continueAfterFailure = false
         try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .phone, "phones only")
+        try skipIfDuoRotation()
         XCUIDevice.shared.orientation = .landscapeLeft
         addTeardownBlock { XCUIDevice.shared.orientation = .portrait }
         let app = try launch(["-PlainInMemoryStore", "-PlainPaneProbe"])
@@ -292,6 +293,7 @@ final class DuoTests: XCTestCase {
     /// it stays through a rotation to portrait, where the titles open as a drawer over the page.
     func testSidebarWidensToTitlesAndStaysInPortrait() throws {
         try skipUnlessAWideWindowIsPossible()
+        try skipIfDuoRotation()
         let app = try launch(["-PlainInMemoryStore", "-PlainTabLayout", "left"])
         try requireInnerLandscape(app)
         app.go(to: server.address("/a"), heading: "Page A")

@@ -272,6 +272,7 @@ final class SidebarBarTests: XCTestCase {
     /// action closes a drawer first, back to the rail, before the switcher, the page sheet or the
     /// private tab.
     func testTheEdgeSwipeAndTheDrawerFooterInPortrait() throws {
+        try skipIfDuoRotation()
         let app = try launch("left")
         let start = XCUIDevice.shared.orientation
         addTeardownBlock { XCUIDevice.shared.orientation = start }
@@ -331,6 +332,7 @@ final class SidebarBarTests: XCTestCase {
     /// 84 pt, iPad Pro portrait 86 pt, measured in the simulator), and the band ends right under
     /// the row (the row's 4 pt gap), after a rotation and launched upright.
     func testThePortraitTopAreaHugsItsRow() throws {
+        try skipIfDuoRotation()
         let start = XCUIDevice.shared.orientation
         addTeardownBlock { XCUIDevice.shared.orientation = start }
         for layout in ["left", "right"] {

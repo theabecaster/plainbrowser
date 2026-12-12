@@ -204,11 +204,19 @@ run_tests() {
       -test-enumeration-output-path ${bundle:r}-list.json > ${log:r}-list.log 2>&1; then
     expected=$(jq '[.. | objects | select(has("enabledTests")) | .enabledTests[]] | length' ${bundle:r}-list.json 2>/dev/null || print 0)
   fi
-  if (( retry && (expected == 0 || p + f + s < expected) )); then
+  # Tests the first run never reached (a crash or a stopped runner took them) are named and go
+  # to the second try with the failures, so every test ends up run.
+  local missing=()
+  (( retry && expected > p + f + s )) && missing=(${(f)"$(python3 $results xcresult-missing $bundle ${bundle:r}-list.json)"})
+  if (( retry && (expected == 0 || p + f + s + ${#missing} < expected) )); then
     failed=1
-    note "FAIL $label: $f failed, and $(( p + f + s )) of ${expected:-?} tests ran: the run stopped early ($bundle)"
+    note "FAIL $label: $f failed, and $(( p + f + s )) of ${expected:-?} tests ran: the run stopped early, and the tests it missed cannot be named ($bundle)"
     print -l -- ${fails/#/  } | tee -a $summary
     return
+  fi
+  if (( ${#missing} )); then
+    note "$label: $(( p + f + s )) of $expected tests ran; the ${#missing} not reached go to the second try:"
+    print -l -- ${missing/#/  } | tee -a $summary
   fi
   if (( ! retry )); then
     failed=1
@@ -221,21 +229,27 @@ run_tests() {
   for a in "$@"; do [[ $a == -only-testing:* || $a == -skip-testing:* ]] || args+=$a; done
   args=(${args:/test/test-without-building})
   local rerun_rc=0
-  "${args[@]}" ${^fails/#/-only-testing:} -resultBundlePath ${bundle:r}-rerun.xcresult > ${log:r}-rerun.log 2>&1 || rerun_rc=$?
-  again=(); local rp=0
+  local asked=($fails $missing)
+  "${args[@]}" ${^asked/#/-only-testing:} -resultBundlePath ${bundle:r}-rerun.xcresult > ${log:r}-rerun.log 2>&1 || rerun_rc=$?
+  # Every asked test, as it ended on the second try: failed again, skipped, or not run at all (a
+  # retry by id that selects nothing ends cleanly with 0 tests, 2026-12-11).
+  local unpassed=() notrun=()
   if [[ -d ${bundle:r}-rerun.xcresult ]]; then
-    again=(${(f)"$(python3 $results xcresult-failed ${bundle:r}-rerun.xcresult)"})
-    read rp _ _ _ <<<"$(python3 $results xcresult-count ${bundle:r}-rerun.xcresult)"
-  fi
-  # FLAKY only when the second run ended cleanly and ran every failed test.
-  if (( rerun_rc || ${#again} || ${rp:-0} < ${#fails} )); then
-    failed=1
-    note "FAIL $label: $f failed, ${#again} again on a second try ($bundle)"
-    print -l -- ${${again:-$fails}/#/  } | tee -a $summary
+    unpassed=(${(f)"$(python3 $results xcresult-unpassed ${bundle:r}-rerun.xcresult $asked)"})
   else
-    note "FLAKY $label: $f failed, then passed alone ($bundle)"
-    print -l -- ${fails/#/  } | tee -a $summary
-    print -l -- $fails | sed "s/^/$plan /" >> build/test/flaky.txt
+    unpassed=(${^asked}' not run')
+  fi
+  notrun=(${(M)unpassed:#* not run})
+  local first="$f failed${missing:+, ${#missing} not reached}"
+  # FLAKY only when the second run ended cleanly and passed every asked test.
+  if (( rerun_rc || ${#unpassed} )); then
+    failed=1
+    note "FAIL $label: $first; on a second try ${#unpassed} did not pass, ${#notrun} of them not run ($bundle)"
+    print -l -- ${${unpassed:-$asked}/#/  } | tee -a $summary
+  else
+    note "FLAKY $label: $first, then passed alone ($bundle)"
+    print -l -- ${asked/#/  } | tee -a $summary
+    print -l -- $asked | sed "s/^/$plan /" >> build/test/flaky.txt
   fi
 }
 

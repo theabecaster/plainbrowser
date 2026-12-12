@@ -4,6 +4,24 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **Open flakes (ci-green, 2026-12-12):**
+  - **`WebEngineTests` `TierTests/forwardFromAHeldFormResultSendsOnlyThePageGoneForwardTo`:**
+    hit a 60 s "timed out waiting for forward" failure once under load. Cause is open.
+  - **`MessagesTests` `PendingRequestSendTests/aLinkCardGoesAsTheRequestsMessageWithItsPicture`:**
+    hit a 30 s wait for Ben's card picture. A probe disproved the theory that the drain sends the
+    card before its picture; cause is open.
+  - **`MessagesTests` `AcceptProofTests/aPhotoUploadedOnABareAcceptIsNotPostedPastTheCutOver`:**
+    failed 1 of 3 runs alone with a 30 s timeout at load around 60 on `dev` `6f6635143`, after the
+    engine leak fix. Cause is open.
+  - **`MessagesTests` `ResetProofTests` (`aSessionEndedWithoutProofKeepsNothing`,
+    `aSignOutThatCannotKeepItsTokenFails`, `aRefusedReadOfAPendingSignOutLosesNothing`) and
+    `AccountLifecycleTests/aPhoneWithoutTheKeyWaitsAsksAndReplacesOnlyWhenTaken`:** failed in
+    full-target runs on `dev` `6f6635143` on a test Mac. Not yet triaged.
+  - **`MessagesTests` `CardBuilderPlatformTests/anInstagramShareLinkBuildsTheReelsCard`:**
+    failed once in a full-target run because the card built without its picture. Not yet triaged.
+  - **UI tests (`LaunchTests/testReturnAfterALongTimeOpensAFreshSearchThatOpensANewTab`):**
+    hit one 60 s idle stall while typing after the `TestAnimationIdle` idle fix. Cause is open.
+
 - **reset-extra: review findings left open at merge (lead, 2026-12-12):**
   the lead accepted these non-blocking review findings as follow-ups (lane `account-session-object` for the lifecycle ones):
   (a) Failed-write edge: if the server confirms Delete Account but writing `pending-deletes.json` fails, and the person then signs out offline before another request hears `account_deleted`, Sign Out removes the last session reference without recording the deletion debt; when the pending sign-out is later confirmed, the deleted account's synced keys stay on the phone (`AccountLifecycle.swift` ~549-573, 624-633, 829-835). Proposed fix: keep the confirmed deletion in memory after the failed write and require it to be saved before a later Sign Out removes the session reference.

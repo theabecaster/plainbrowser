@@ -1,4 +1,5 @@
 #if DEBUG
+import UIKit
 import XCTest
 
 /// Back by touch on every screen that has a Back (docs/research/gestures-audit.md), the way
@@ -91,17 +92,50 @@ final class SwipeBackTests: XCTestCase {
             throw XCTSkip("Messages is in the side pane: testSidePaneConversationGoesBackBeforeTheSwipeClosesThePane")
         }
         let window = app.windows.firstMatch
+        let messageText = "The second half is the good part"
         let theirs = onScreen(app.descendants(matching: .any).matching(NSPredicate(
-            format: "identifier == 'chat.bubble.theirs' AND label CONTAINS %@", "second half"
+            format: "identifier == 'chat.bubble.theirs' AND label CONTAINS %@", messageText
         )))
         XCTAssertTrue(theirs.waitFor(timeout: 5), "their message is on screen")
-        // The element is the whole row; their one-line bubble sits on its leading two thirds
-        // ("The second half is the good part"), so the trailing eighth of the row is empty.
-        let x = theirs.frame.minX + theirs.frame.width * 0.88
-        let y = theirs.frame.midY / window.frame.height
-        window.coordinate(withNormalizedOffset: CGVector(dx: x / window.frame.width, dy: y)).press(
-            forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: y)),
-            withVelocity: .default, thenHoldForDuration: 0.05
+        let row = theirs.frame
+        let windowFrame = window.frame
+        // ChatMessageCell sets isAccessibilityElement = true on the cell, so no child element
+        // exposes bubbleView or textLabel: theirs.frame is the whole row. Measure the one-line
+        // bubble with ChatMeasurer's rules for a direct chat (16 pt leading margin, 24 pt
+        // horizontal bubble insets, max width min(floor(row * 0.76), 420), body font), then clear
+        // ChatMessageCell.isOnMessage's 4 pt slop (FixedChoices.messagesReplySwipeSlop) by 12 pt.
+        // At default body text (~247 pt wide) the bubble ends near x=287 pt (hit edge 291 pt), so
+        // starting at ~303 pt stays clear of the bubble on both iPhone 17 (402 pt) and iPhone Duo
+        // (466 pt) while giving ~98-162 pt of travel to the trailing edge instead of a 40 pt drag.
+        let margin: CGFloat = 16
+        let horizontalInsets: CGFloat = 24
+        let maxBubble = max(0, min(floor(row.width * 0.76), 420, row.width - margin * 2))
+        let textWidth = ceil((messageText as NSString).boundingRect(
+            with: CGSize(width: max(0, maxBubble - horizontalInsets), height: .greatestFiniteMagnitude),
+            options: [.usesLineFragmentOrigin, .usesFontLeading],
+            attributes: [.font: UIFont.preferredFont(forTextStyle: .body)],
+            context: nil
+        ).width)
+        let bubbleTrailing = row.minX + margin + min(maxBubble, textWidth + horizontalInsets)
+        let replyHitEdge = bubbleTrailing + 4
+        let startX = replyHitEdge + 12
+        let endX = windowFrame.maxX - 1
+        XCTAssertGreaterThan(
+            startX, replyHitEdge,
+            "swipe start (\(startX)) must be right of their bubble (trailing \(bubbleTrailing), hit edge \(replyHitEdge))"
+        )
+        XCTAssertTrue(
+            startX >= windowFrame.minX && startX < endX,
+            "swipe start (\(startX)) must be inside the window (\(windowFrame.minX)...\(windowFrame.maxX), drag end \(endX))"
+        )
+        // Drag to the window's trailing edge and release moving so velocity commits the pop.
+        let origin = window.coordinate(withNormalizedOffset: .zero)
+        let y = row.midY - windowFrame.minY
+        origin.withOffset(CGVector(dx: startX - windowFrame.minX, dy: y)).press(
+            forDuration: 0.05,
+            thenDragTo: origin.withOffset(CGVector(dx: endX - windowFrame.minX, dy: y)),
+            withVelocity: .fast,
+            thenHoldForDuration: 0
         )
         XCTAssertTrue(waitForList(app), "a swipe beside their bubble goes back to the list")
         XCTAssertFalse(app.descendants(matching: .any)["chat.composer.context"].firstMatch.exists, "no reply was set up")

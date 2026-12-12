@@ -835,11 +835,26 @@ actor MessagesEngine: MessagesBackend {
     /// naming another account than the first is no "no" (review rx-adv13); it stays as it is.
     func verdictHere(_ error: APIError, account: ID16?, token: Data) -> ResetProofVault.Verdict {
         let verdict = Self.verdict(error, account: account)
+        // The session's file says who is signed in here only when it names the token in the
+        // session's item. One that names none (an older build's) or another (a switch whose file
+        // write failed while the Keychain write worked) cannot say: the server's account stands,
+        // as one to ask about, never dropped (inventory row T9; tests-77).
+        if case .proof(let named) = verdict, let session, ID16(uuidString: session.accountID) != named,
+           !Self.fileNamesTheSignedInToken(session, item: try? config.secrets.read(.session)) {
+            return .unknown(named)
+        }
         if case .proof(let named) = verdict, let session, ID16(uuidString: session.accountID) != named {
             // A Keychain that cannot say is no "no" either.
             return (try? vault.holdsProof(token)) == false ? .notProof : .unknown(named)
         }
         return verdict
+    }
+
+    /// The session's file names the token held in the session's item (this build's file, written
+    /// with that token). Nil item, or a Keychain that cannot say: it does not.
+    static func fileNamesTheSignedInToken(_ session: StoredSession, item: Data?) -> Bool {
+        guard let bound = session.tokenID, let raw = item else { return false }
+        return PendingSignOuts.id(of: raw)?.hex == bound
     }
 
     static func verdict(_ error: APIError, account: ID16?) -> ResetProofVault.Verdict {

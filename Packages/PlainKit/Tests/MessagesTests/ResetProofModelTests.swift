@@ -216,7 +216,8 @@ struct ResetProofModelTests {
             case .otherAccountFile:
                 var json = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: sessionFile)) as? [String: Any])
                 json["accountID"] = ID16.random().uuidString
-                json["tokenID"] = nil
+                // The switch's file write failed: it still names the other account's token.
+                json["tokenID"] = try #require(PendingSignOuts.id(of: Crypto.random32())).hex
                 try JSONSerialization.data(withJSONObject: json).write(to: sessionFile)
             }
             #expect(try store.resetProofNames().isEmpty, "an older build has no vault")

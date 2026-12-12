@@ -940,6 +940,9 @@ enum TestIsolationMarker {
     /// Key events that reached a browser window (Debug): the value's `keys:N`, so a UI test can
     /// tell a key the simulator never delivered from one Plain ignored.
     private static var keyEvents = 0
+    /// A tab switch is running or queued (Debug): the value's `swiping:1`, so a UI test sends its
+    /// next key once the slide before it ended.
+    private static var switching = false
 
     static func install(in window: UIWindow) {
         guard TestIsolation.isActive else { return }
@@ -962,6 +965,10 @@ enum TestIsolationMarker {
             keyEvents += 1
             for marker in markers.allObjects { marker.accessibilityValue = value }
         }
+        BrowserWindow.tabSwitchChanged = { now in
+            switching = now
+            for marker in markers.allObjects { marker.accessibilityValue = value }
+        }
         #endif
     }
 
@@ -976,7 +983,7 @@ enum TestIsolationMarker {
         let mode = TestIsolation.mode.rawValue
         let base = storeReady ? "\(mode) \(TestIsolation.storeReadyValue)" : mode
         #if DEBUG
-        return "\(base) keys:\(keyEvents)"
+        return "\(base) keys:\(keyEvents) swiping:\(switching ? 1 : 0)"
         #else
         return base
         #endif

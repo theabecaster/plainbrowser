@@ -14,16 +14,19 @@ import Foundation
 nonisolated struct HiddenIndex {
     /// What `update` hands back.
     struct Outcome: Equatable {
-        /// The history as the conversation shows it (`HiddenVisit.apply`).
-        var shown: [ChatMessage]
+        /// The history as the conversation shows it (`HiddenVisit.apply`): a window on the index's
+        /// rows, read before the next update.
+        var shown: HiddenShown
         /// Nothing of hiding applies (most chats): `shown` is the model's history as it is, and
         /// the visit was not asked anything.
         var untouched: Bool
         var header: HiddenVisit.HeaderAction
-        /// The loaded messages shown as covers (empty when `untouched`).
-        var covered: Set<UUID>
-        /// Of `covered`, those the screen did not have covered (`lastCovered`): they cover now.
+        /// Covered now, and not in `lastCovered`: they cover now.
         var newlyCovered: Set<UUID>
+        /// In `lastCovered`, and not covered (or not loaded) now. The screen's covered messages
+        /// become `lastCovered` minus these plus `newlyCovered`: the loaded covers, kept by change
+        /// and never copied whole.
+        var uncovered: Set<UUID>
     }
 
     /// The parts of the visit a row's judgement reads: any change of them between two histories
@@ -61,11 +64,13 @@ nonisolated struct HiddenIndex {
     private var key: Key?
     /// The history last handed in, and each message's place in it as `base + index`: dropping rows
     /// at the top moves `base`, not every entry.
-    private var raw: [ChatMessage] = []
+    /// (The model's rows are kept in a store like `rows`, never the caller's array: freeing a
+    /// history of thousands of rows would land in the next update.)
+    private var kept = HiddenShown.Rows()
     private var place: [UUID: Int] = [:]
     private var base = 0
-    /// What the conversation shows for `raw`, row for row.
-    private var shown: [ChatMessage] = []
+    /// What the conversation shows for `raw`, row for row: `rows.items[rows.lo...]`.
+    private var rows = HiddenShown.Rows()
     /// Loaded messages that are hidden; hidden and shown; covered (the visit's judgement).
     private var hidden: Set<UUID> = []
     private var shownHidden: Set<UUID> = []
@@ -107,9 +112,10 @@ nonisolated struct HiddenIndex {
             } else {
                 for message in raw { judgeHiding(message, visit: visit, hidesMedia: hidesMedia) }
             }
-            shown = raw
+            // Shown as it is: the rows that changed in place take the model's values.
+            if let step { for at in step.changed where at < step.overlap { rows.items[rows.lo + at] = raw[at] } }
             key = Key(visit, hidesMedia: hidesMedia)
-            return Outcome(shown: raw, untouched: true, header: header(visit), covered: [], newlyCovered: [])
+            return Outcome(shown: HiddenShown(rows: rows, count: raw.count), untouched: true, header: header(visit), newlyCovered: [], uncovered: [])
         }
         // The visit catches up: with the rows that changed, or with every row.
         let changed = changedIDs.map { ids in ids.map { raw[place[$0]! - base] } } ?? raw
@@ -124,15 +130,21 @@ nonisolated struct HiddenIndex {
         var judged: [UUID] = []
         if whole {
             for message in raw { judgeHiding(message, visit: visit, hidesMedia: hidesMedia) }
-            judgeAll(visit: visit, hidesMedia: hidesMedia)
+            judgeAll(raw, visit: visit, hidesMedia: hidesMedia)
         } else if let step, let changedIDs {
-            judged = judge(changedIDs, removed: step.removed, again: again, visit: visit, hidesMedia: hidesMedia)
+            judged = judge(raw, changedIDs, removed: step.removed, again: again, visit: visit, hidesMedia: hidesMedia)
         }
         if !asking { visit.closeIfNothingShows(showsHiddenHere: !shownHidden.isEmpty) { place[$0] != nil } }
         key = Key(visit, hidesMedia: hidesMedia)
-        let covered = self.covered
-        let newly = whole ? covered.subtracting(lastCovered) : Set(judged.filter { covered.contains($0) && !lastCovered.contains($0) })
-        return Outcome(shown: shown, untouched: false, header: header(visit), covered: covered, newlyCovered: newly)
+        let newly: Set<UUID>, uncovered: Set<UUID>
+        if whole {
+            newly = covered.subtracting(lastCovered)
+            uncovered = lastCovered.subtracting(covered)
+        } else {
+            newly = Set(judged.lazy.filter { self.covered.contains($0) && !lastCovered.contains($0) })
+            uncovered = Set((judged + (step?.removed ?? [])).lazy.filter { lastCovered.contains($0) && !self.covered.contains($0) })
+        }
+        return Outcome(shown: HiddenShown(rows: rows, count: raw.count), untouched: false, header: header(visit), newlyCovered: newly, uncovered: uncovered)
     }
 
     private func header(_ visit: HiddenVisit) -> HiddenVisit.HeaderAction {
@@ -142,19 +154,19 @@ nonisolated struct HiddenIndex {
 
     // MARK: How the history moved
 
-    /// The history moved from `self.raw` to `raw` by dropping rows at either end, adding rows at
+    /// The history moved from `kept` to `raw` by dropping rows at either end, adding rows at
     /// the bottom and changing rows in place; nil for anything else.
     private func step(to raw: [ChatMessage], unchangedOverlap: Bool) -> Step? {
-        let old = self.raw
+        let old = kept.items[kept.lo...]
         guard !old.isEmpty, let first = raw.first, let at = place[first.id] else { return nil }
-        let start = at - base
+        let start = at - base, from = old.startIndex
         let overlap = min(old.count - start, raw.count)
-        guard old[start + overlap - 1].id == raw[overlap - 1].id else { return nil }
+        guard old[from + start + overlap - 1].id == raw[overlap - 1].id else { return nil }
         var step = Step(dropped: start, overlap: overlap)
-        step.removed = old[..<start].map(\.id) + old[(start + overlap)...].map(\.id)
+        step.removed = old[from..<(from + start)].map(\.id) + old[(from + start + overlap)...].map(\.id)
         if !unchangedOverlap {
             for index in 0..<overlap {
-                let was = old[start + index], now = raw[index]
+                let was = old[from + start + index], now = raw[index]
                 guard was.id == now.id else { return nil }
                 if was != now { step.changed.append(index) }
             }
@@ -174,21 +186,22 @@ nonisolated struct HiddenIndex {
     private mutating func move(_ step: Step, to raw: [ChatMessage]) {
         for id in step.removed { forget(id) }
         base += step.dropped
-        shown.removeFirst(step.dropped)
-        shown.removeLast(shown.count - step.overlap)
+        rows.slide(dropping: step.dropped, keeping: step.overlap)
+        kept.slide(dropping: step.dropped, keeping: step.overlap)
+        for at in step.changed where at < step.overlap { kept.items[kept.lo + at] = raw[at] }
         for index in step.overlap..<raw.count {
             place[raw[index].id] = base + index
-            shown.append(raw[index])
+            rows.items.append(raw[index])
+            kept.items.append(raw[index])
         }
-        self.raw = raw
     }
 
     /// Starts over from `raw`.
     private mutating func start(_ raw: [ChatMessage]) {
-        self.raw = raw
+        kept = HiddenShown.Rows(raw)
         base = 0
         place = Dictionary(raw.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { _, last in last })
-        shown = raw
+        rows = HiddenShown.Rows(raw)
         hidden = []
         shownHidden = []
         covered = []
@@ -246,20 +259,20 @@ nonisolated struct HiddenIndex {
     }
 
     /// Every row as `HiddenVisit.apply` shows it.
-    private mutating func judgeAll(visit: HiddenVisit, hidesMedia: Bool) {
+    private mutating func judgeAll(_ raw: [ChatMessage], visit: HiddenVisit, hidesMedia: Bool) {
         guard visit.touches(raw, hidesMedia: hidesMedia) else {
-            shown = raw
+            rows = HiddenShown.Rows(raw)
             return
         }
         let covered = self.covered, place = self.place
-        shown = raw.map {
+        rows = HiddenShown.Rows(raw.map {
             visit.shows($0, hidesMedia: hidesMedia, covered: covered.contains($0.id), coveredHere: { covered.contains($0) }, loaded: { place[$0] != nil })
-        }
+        })
     }
 
     /// The rows that changed, and the replies quoting a row that came, went, changed or covered
     /// again, shown as `HiddenVisit.apply` shows them. Returns their ids.
-    private mutating func judge(_ changed: [UUID], removed: [UUID], again: Set<UUID>, visit: HiddenVisit, hidesMedia: Bool) -> [UUID] {
+    private mutating func judge(_ raw: [ChatMessage], _ changed: [UUID], removed: [UUID], again: Set<UUID>, visit: HiddenVisit, hidesMedia: Bool) -> [UUID] {
         var ids = changed
         var seen = Set(changed)
         for target in changed + removed + Array(again) {
@@ -268,8 +281,53 @@ nonisolated struct HiddenIndex {
         let covered = self.covered, place = self.place
         for id in ids {
             let at = place[id]! - base
-            shown[at] = visit.shows(raw[at], hidesMedia: hidesMedia, covered: covered.contains(id), coveredHere: { covered.contains($0) }, loaded: { place[$0] != nil })
+            rows.items[rows.lo + at] = visit.shows(raw[at], hidesMedia: hidesMedia, covered: covered.contains(id), coveredHere: { covered.contains($0) }, loaded: { place[$0] != nil })
         }
         return ids
+    }
+}
+
+/// The history as the conversation shows it, as `HiddenIndex` hands it: a window on rows the index
+/// keeps, so a message coming in touches only what it changes (no copy of the history, no slide
+/// of it). Read it before the index's next update: the rows are the index's own, and the next one
+/// moves them.
+nonisolated struct HiddenShown: RandomAccessCollection, Equatable {
+    /// The rows: `items[lo...]` is the history. Rows that leave at the top move `lo`; they go for
+    /// good only once they are most of the array, so each costs once, however long the chat.
+    nonisolated final class Rows {
+        var items: [ChatMessage]
+        var lo = 0
+
+        init(_ items: [ChatMessage] = []) {
+            self.items = items
+        }
+
+        /// `dropping` rows leave at the top, and of the rest the first `keeping` stay.
+        func slide(dropping: Int, keeping: Int) {
+            lo += dropping
+            items.removeLast(items.count - lo - keeping)
+            if lo >= 1024, lo * 2 >= items.count {
+                items.removeFirst(lo)
+                lo = 0
+            }
+        }
+    }
+
+    private let rows: Rows
+    private let lo: Int
+    let count: Int
+
+    init(rows: Rows, count: Int) {
+        self.rows = rows
+        lo = rows.lo
+        self.count = count
+    }
+
+    var startIndex: Int { 0 }
+    var endIndex: Int { count }
+    subscript(position: Int) -> ChatMessage { rows.items[lo + position] }
+
+    static func == (a: HiddenShown, b: HiddenShown) -> Bool {
+        a.count == b.count && a.elementsEqual(b)
     }
 }

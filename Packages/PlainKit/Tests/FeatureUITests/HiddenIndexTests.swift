@@ -10,9 +10,17 @@ import Testing
 @Suite struct HiddenIndexTests {
     /// `ConversationViewController.hiddenModelChanged` before the index (dev 6704a33fb): every
     /// step a pass over the whole history.
+    struct Expected {
+        var shown: [ChatMessage]
+        var untouched: Bool
+        var header: HiddenVisit.HeaderAction
+        var covered: Set<UUID>
+        var newlyCovered: Set<UUID>
+    }
+
     static func reference(
         _ raw: [ChatMessage], visit: inout HiddenVisit, hidesMedia: Bool, asking: Bool, storeHidden: Set<UUID>, lastCovered: Set<UUID>
-    ) -> HiddenIndex.Outcome {
+    ) -> Expected {
         if lastCovered.isEmpty, !visit.mayShow, !visit.showsAny, !visit.touches(raw, hidesMedia: hidesMedia) {
             return .init(shown: raw, untouched: true, header: visit.headerAction(raw, hidesMedia: hidesMedia), covered: [], newlyCovered: [])
         }
@@ -53,7 +61,9 @@ import Testing
         var referenceVisit = HiddenVisit()
         var indexVisit = HiddenVisit()
         var index = HiddenIndex()
+        /// The screen's covered messages: kept whole from the old passes, by change from the index.
         var lastCovered: Set<UUID> = []
+        var indexCovered: Set<UUID> = []
         var clock = Date(timeIntervalSinceReferenceDate: 0)
         var steps = 0
 
@@ -92,15 +102,23 @@ import Testing
                 raw, visit: &referenceVisit, hidesMedia: hidesMedia, asking: asking, storeHidden: store, lastCovered: lastCovered
             )
             let got = index.update(
-                raw, visit: &indexVisit, hidesMedia: hidesMedia, asking: asking, storeHidden: store, lastCovered: lastCovered,
+                raw, visit: &indexVisit, hidesMedia: hidesMedia, asking: asking, storeHidden: store, lastCovered: indexCovered,
                 unchangedOverlap: unchangedOverlap
             )
-            #expect(got == expected, "step \(steps): the index's answer equals the whole passes")
+            #expect(Array(got.shown) == expected.shown, "step \(steps): the index shows what the whole passes show")
+            #expect(got.untouched == expected.untouched && got.header == expected.header, "step \(steps): the same state and word")
+            #expect(got.newlyCovered == expected.newlyCovered, "step \(steps): the same new covers")
             #expect(indexVisit == referenceVisit, "step \(steps): the visits match")
-            // The screen keeps what covers, as the conversation does.
-            if !expected.untouched { lastCovered = expected.covered }
+            // The screen keeps what covers, as the conversation does: whole, or by the index's changes.
+            if !expected.untouched {
+                lastCovered = expected.covered
+                indexCovered.subtract(got.uncovered)
+                indexCovered.formUnion(got.newlyCovered)
+                #expect(indexCovered == lastCovered, "step \(steps): the covers kept by change equal the whole set")
+            }
             // Keep going from the reference's state, so one drift is reported once.
             indexVisit = referenceVisit
+            indexCovered = lastCovered
         }
 
         /// Both visits take the same action of the person.
@@ -171,7 +189,7 @@ import Testing
                     $0.hide(id)
                     $0.closeIfNothingShows(raw, hidesMedia: hides)
                 }
-                lastCovered.insert(id)
+                lastCovered.insert(id); indexCovered.insert(id)
                 if Bool.random(using: &random) { all[at].isHidden = true }
                 update()
             case 67..<71:
@@ -182,7 +200,7 @@ import Testing
                     $0.unhide(target.id)
                     $0.closeIfNothingShows(raw, hidesMedia: hides)
                 }
-                lastCovered.remove(target.id)
+                lastCovered.remove(target.id); indexCovered.remove(target.id)
                 if Bool.random(using: &random), let at = all.firstIndex(where: { $0.id == target.id }) { all[at].isHidden = false }
                 update()
             case 71..<79:
@@ -193,7 +211,7 @@ import Testing
                     $0.confirm()
                     $0.show([target.id], in: raw, hidesMedia: hides)
                 }
-                lastCovered.remove(target.id)
+                lastCovered.remove(target.id); indexCovered.remove(target.id)
                 update()
             case 79..<84:
                 // Show All.
@@ -204,12 +222,12 @@ import Testing
                     $0.confirm()
                     $0.show(ids, in: raw, hidesMedia: hides)
                 }
-                lastCovered.subtract(ids)
+                lastCovered.subtract(ids); indexCovered.subtract(ids)
                 update()
             case 84..<88:
                 // Hide Again.
                 act { $0.end() }
-                lastCovered.formUnion(hiddenLoaded.map(\.id))
+                lastCovered.formUnion(hiddenLoaded.map(\.id)); indexCovered = lastCovered
                 update()
             case 88..<91:
                 // Hide Media on or off.
@@ -245,11 +263,12 @@ import Testing
     }
 
     /// The common case, a message coming in, in a chat with something hidden (every tenth message,
-    /// Hide Media on, three shown): the index's cost at 3,000 loaded messages is the cost at 60, in
-    /// the flat shape of `ConversationCostTests` (at most twice, or 2 ms more).
+    /// Hide Media on, three shown): what the index does per message at 3,000 loaded messages is
+    /// what it does at 60. Flat: within twice the cost at 60 (lead, 2026-12-11), each arrival's
+    /// time printed.
     @Test func aMessageComingInCostsTheSameAt60And3000() {
-        func cost(_ count: Int) -> Double {
-            var world = World(seed: 9, count: count + 40)
+        func cost(_ count: Int) -> [Double] {
+            var world = World(seed: 9, count: count + 80)
             for i in world.all.indices {
                 world.all[i].isHidden = i % 10 == 3
                 world.all[i].quote = nil
@@ -261,9 +280,13 @@ import Testing
             world.indexVisit.confirm()
             world.indexVisit.show(shown, in: raw, hidesMedia: true)
             var covered: Set<UUID> = []
-            covered = world.index.update(raw, visit: &world.indexVisit, hidesMedia: true, asking: false, storeHidden: [], lastCovered: covered).covered
+            func take(_ outcome: HiddenIndex.Outcome) {
+                covered.subtract(outcome.uncovered)
+                covered.formUnion(outcome.newlyCovered)
+            }
+            take(world.index.update(raw, visit: &world.indexVisit, hidesMedia: true, asking: false, storeHidden: [], lastCovered: covered))
             var times: [Double] = []
-            for _ in 0..<15 {
+            for _ in 0..<61 {
                 world.lo += 1
                 world.hi += 1
                 let next = world.raw
@@ -273,13 +296,17 @@ import Testing
                 )
                 let took = ContinuousClock.now - start
                 times.append(Double(took.components.attoseconds) / 1e15 + Double(took.components.seconds) * 1000)
-                covered = outcome.covered
+                take(outcome)
                 #expect(outcome.shown.count == count)
             }
-            return times.sorted()[times.count / 2]
+            return times
         }
+        func median(_ values: [Double]) -> Double { values.sorted()[values.count / 2] }
+        _ = cost(60)
         let small = cost(60), large = cost(3000)
-        print("COST hidden.index.arrival n=60 ms=\(String(format: "%.3f", small)) n=3000 ms=\(String(format: "%.3f", large))")
-        #expect(large <= max(2 * small, small + 2), "flat: \(large) ms at 3,000 against \(small) ms at 60")
+        print("COST hidden.index.arrival n=60 each_ms=\(small.map { String(format: "%.4f", $0) }.joined(separator: ","))")
+        print("COST hidden.index.arrival n=3000 each_ms=\(large.map { String(format: "%.4f", $0) }.joined(separator: ","))")
+        print("COST hidden.index.arrival median n=60 ms=\(String(format: "%.4f", median(small))) n=3000 ms=\(String(format: "%.4f", median(large)))")
+        #expect(median(large) <= 2 * median(small), "flat: \(median(large)) ms at 3,000 against \(median(small)) ms at 60")
     }
 }

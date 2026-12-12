@@ -1027,6 +1027,7 @@ import UIKit
         host.hidesMedia = false
         let (controller, window) = try await openInfo(model, chat, host: host)
         defer { window.isHidden = true }
+        controller.measuresLayoutForTest = true
         var pages = 0
         while !controller.tabAtEndForTest {
             let before = controller.listedForTest.count
@@ -1095,11 +1096,17 @@ import UIKit
                 !controller.readingForTest && controller.readAgainAppliesForTest.count > roundApplies + round
             }
         }
+        let frame = Duration.microseconds(8_333)
         let structural = Array(controller.readAgainAppliesForTest.dropFirst(roundApplies))
-        print("gallery 3000 sections (seed \(seed)): \(structural.count) landings that change the sections, worst on main \(structural.max() ?? .zero)")
-        #expect(structural.allSatisfy { $0 < .milliseconds(50) }, "landings that change the sections: \(structural)")
+        let structuralCPU = Array(controller.readAgainCPUForTest.dropFirst(roundApplies))
+        print("gallery 3000 sections (seed \(seed)): \(structural.count) landings that change the sections, worst main-thread CPU \(structuralCPU.max() ?? .zero), worst wall \(structural.max() ?? .zero)")
+        // The main thread's own CPU time: load on a shared test Mac cannot inflate it (lead,
+        // 2026-12-11); wall time is reported only.
+        #expect(structuralCPU.allSatisfy { $0 < frame }, "landings that change the sections, main-thread CPU: \(structuralCPU)")
         let holds = controller.holdsForTest
+        let holdsCPU = controller.holdsCPUForTest
         let applies = Array(controller.readAgainAppliesForTest.prefix(roundApplies))
+        let appliesCPU = Array(controller.readAgainCPUForTest.prefix(roundApplies))
         // A read again that moved a pin keeps the sections: it lands section by section.
         let bySection = controller.listAppliesForTest.filter(\.bySection).map(\.cost)
         #expect(!bySection.isEmpty, "a read again lands section by section")
@@ -1111,11 +1118,12 @@ import UIKit
         #expect(!applies.isEmpty)
         let worstHold = holds.max() ?? .zero
         let worstApply = applies.max() ?? .zero
-        print("gallery 3000 gate (seed \(seed)): \(holds.count) held actions, worst hold \(worstHold); \(applies.count) reads again over \(listed.count) items, worst landing on main \(worstApply)")
-        // A frame at 120 Hz is 8.3 ms; the bounds are wide for a shared test Mac's simulator, the
-        // printed numbers are the report's.
-        #expect(worstHold < .milliseconds(50), "worst hold \(worstHold)")
-        #expect(worstApply < .milliseconds(50), "worst landing \(worstApply)")
+        let worstHoldCPU = holdsCPU.max() ?? .zero
+        let worstApplyCPU = appliesCPU.max() ?? .zero
+        print("gallery 3000 gate (seed \(seed)): \(holds.count) held actions, worst hold main-thread CPU \(worstHoldCPU) (wall \(worstHold)); \(applies.count) reads again over \(listed.count) items, worst landing main-thread CPU \(worstApplyCPU) (wall \(worstApply))")
+        // Under one frame at 120 Hz, in the main thread's own CPU time, its layout pass included.
+        #expect(worstHoldCPU < frame, "worst hold, main-thread CPU \(worstHoldCPU)")
+        #expect(worstApplyCPU < frame, "worst landing, main-thread CPU \(worstApplyCPU)")
     }
 
     /// A landing's section-by-section change, applied step by step from the old list, never

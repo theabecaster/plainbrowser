@@ -408,6 +408,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             // and the list's plan are worked out off the main thread (`applyOffMain`).
             let landing = Signposts.signposter.beginInterval(Signposts.messagesGalleryReadAgainApply)
             let landed = ContinuousClock.now
+            let landedCPU = Self.threadCPU()
             // A change while this read ran (review round 3): read again, now or when it shows.
             let changedMeanwhile = self.tabs[tab]?.stale == true
             var fresh = TabData(pinned: pinned, items: items, next: next, loaded: true, generation: generation, offset: self.tabs[tab]?.offset)
@@ -426,9 +427,8 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
                 self.loadMore(tab)
             }
             if tab == self.selectedTab, self.pinMotion == nil {
-                let cost = ContinuousClock.now - landed
                 Signposts.signposter.endInterval(Signposts.messagesGalleryReadAgainApply, landing)
-                self.applyOffMain(animated: !Motion.prefersCrossfade, landing: cost)
+                self.applyOffMain(animated: !Motion.prefersCrossfade, landing: LandingStart(wall: landed, cpu: landedCPU))
             } else {
                 self.noteItems()
                 if tab == self.selectedTab {
@@ -443,7 +443,9 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
                 self.closeIfGone(tab)
                 Signposts.signposter.endInterval(Signposts.messagesGalleryReadAgainApply, landing)
                 #if DEBUG
+                if self.measuresLayoutForTest { self.collectionView.layoutIfNeeded() }
                 self.readAgainAppliesForTest.append(ContinuousClock.now - landed)
+                self.readAgainCPUForTest.append(Self.threadCPU() - landedCPU)
                 #endif
             }
             if changedMeanwhile, tab == self.selectedTab { self.refresh(tab) }
@@ -573,6 +575,8 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         /// From when it was held (`messages.gallery.gateHold`), nil when it ran at once.
         var hold: OSSignpostIntervalState?
         var since = ContinuousClock.now
+        /// The main thread's CPU time when it was held.
+        var sinceCPU = Duration.zero
     }
 
     /// The actions held at the gate, by their turn, while their item is read.
@@ -595,6 +599,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         guard reading else { return finish(action, listedNow(id)) }
         action.hold = Signposts.signposter.beginInterval(Signposts.messagesGalleryGateHold)
         action.since = ContinuousClock.now
+        action.sinceCPU = Self.threadCPU()
         heldTurn += 1
         let turn = heldTurn
         held[turn] = action
@@ -654,6 +659,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             Signposts.signposter.endInterval(Signposts.messagesGalleryGateHold, hold)
             #if DEBUG
             holdsForTest.append(ContinuousClock.now - action.since)
+            holdsCPUForTest.append(Self.threadCPU() - action.sinceCPU)
             #endif
         }
         #if DEBUG
@@ -908,7 +914,21 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     /// the main thread then tells the visit and applies the finished snapshot. Anything that
     /// changed what the list is made of meanwhile applies on the main thread instead.
     /// `landing`: the main thread's part of a read again so far (`readAgainApply`).
-    private func applyOffMain(animated: Bool, landing: Duration? = nil) {
+    /// When a read again's landing began on the main thread: its wall time and the main thread's
+    /// own CPU time (load on the Mac does not inflate the latter; lead, 2026-12-11).
+    struct LandingStart {
+        var wall: ContinuousClock.Instant
+        var cpu: Duration
+    }
+
+    /// The calling thread's own CPU time so far.
+    nonisolated static func threadCPU() -> Duration {
+        var time = timespec()
+        clock_gettime(CLOCK_THREAD_CPUTIME_ID, &time)
+        return .seconds(time.tv_sec) + .nanoseconds(time.tv_nsec)
+    }
+
+    private func applyOffMain(animated: Bool, landing start: LandingStart? = nil) {
         planTurn += 1
         let turn = planTurn
         planning = true
@@ -917,11 +937,14 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         let marks = model.summary(conversation)?.hiddenMessageIDs
         let all = Array(tabs.values)
         let filter = host?.galleryNoteFilter()
+        // The landing's first main-thread part ends here, its setup for the plan included.
+        let landing = start.map { (wall: ContinuousClock.now - $0.wall, cpu: Self.threadCPU() - $0.cpu) }
         Task { [weak self] in
             let (plan, notes) = await Self.planned(inputs, notesOf: all, marks: marks, filter: filter)
             guard let self, self.planTurn == turn else { return }
             let interval = landing.map { _ in Signposts.signposter.beginInterval(Signposts.messagesGalleryReadAgainApply) }
             let started = ContinuousClock.now
+            let startedCPU = Self.threadCPU()
             self.planning = false
             if !self.closed {
                 if self.host?.galleryNoteFilter() == filter, self.model.summary(self.conversation)?.hiddenMessageIDs == marks {
@@ -941,7 +964,13 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             }
             if let interval { Signposts.signposter.endInterval(Signposts.messagesGalleryReadAgainApply, interval) }
             #if DEBUG
-            if let landing { self.readAgainAppliesForTest.append(landing + (ContinuousClock.now - started)) }
+            if let landing {
+                // The layout pass the apply sets off belongs to the landing's frame: taken now when
+                // a test measures it.
+                if self.measuresLayoutForTest { self.collectionView.layoutIfNeeded() }
+                self.readAgainAppliesForTest.append(landing.wall + (ContinuousClock.now - started))
+                self.readAgainCPUForTest.append(landing.cpu + (Self.threadCPU() - startedCPU))
+            }
             #endif
         }
     }
@@ -2182,6 +2211,13 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     private(set) var holdsForTest: [Duration] = []
     /// How long each read again's landing held the main thread, in order.
     private(set) var readAgainAppliesForTest: [Duration] = []
+    /// Of each read again's landing, the main thread's own CPU time (its layout pass included
+    /// when `measuresLayoutForTest`).
+    private(set) var readAgainCPUForTest: [Duration] = []
+    /// While each held action waited, the main thread's own CPU time.
+    private(set) var holdsCPUForTest: [Duration] = []
+    /// Landings take their layout pass at once, so it is measured with them.
+    var measuresLayoutForTest = false
     /// Of each apply, the list's own part (the sections or the snapshot handed to the list), and
     /// whether it went section by section.
     private(set) var listAppliesForTest: [(cost: Duration, bySection: Bool)] = []

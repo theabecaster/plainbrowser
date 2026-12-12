@@ -1,15 +1,15 @@
 #!/bin/zsh
 # People Nearby end to end on two simulators at once (docs/research/nearby.md, "Two-simulator
-# test"): builds Plain for testing, makes two iPhone 17 simulators (plain-nearby-<lane>-a and -b),
-# and runs PlainUITests/NearbyPairTests on both in parallel against the dev server. Two fresh
-# accounts sign up, open People Nearby, find each other; a adds b, and b accepts in place.
+# test"): builds Plain for testing, claims sets 1 and 2 (two iPhone 17 simulators from the Mac's
+# sets), and runs PlainUITests/NearbyPairTests on both in parallel against the dev server. Two
+# fresh accounts sign up, open People Nearby, find each other; a adds b, and b accepts in place.
 #
 #   PLAIN_DEV_AUTH_SECRET_FILE=<file> scripts/nearby-pair.sh [--config Debug|Release] [--keep]
 #
 # The dev sign-in's secret is read from that file (mode 0600, outside the worktree) and reaches
-# the runner and the app's environment only. Run it on a test Mac (the job queue). Simulators
-# are deleted at the end unless --keep. Output: build/pair/<config>/ (logs, result bundles, and
-# the screenshots the test attached).
+# the runner and the app's environment only. Run it on a whole test Mac (PLAIN_REMOTE_SLOTS=2)
+# that has two simulator sets. Both simulators are always shut down at the end (never deleted;
+# --keep is a no-op). Output: build/pair/<config>/ (logs, result bundles, attached screenshots).
 set -euo pipefail
 source "${0:A:h}/lib/common.zsh"
 source "${0:A:h}/lib/sim.zsh"
@@ -27,6 +27,19 @@ done
 [[ $config == (Debug|Release) ]] || { print -u2 "--config is Debug or Release"; exit 2; }
 secret_file=${PLAIN_DEV_AUTH_SECRET_FILE:-}
 [[ -n $secret_file && -s $secret_file ]] || { print -u2 "set PLAIN_DEV_AUTH_SECRET_FILE to the dev sign-in secret's file"; exit 2; }
+if (( keep )); then
+  print -u2 "nearby-pair: --keep is ignored (shared set simulators are always shut down on exit)"
+fi
+if [[ -n ${PLAIN_SIM_SETS:-} ]]; then
+  [[ $PLAIN_SIM_SETS =~ '^[1-9][0-9]*$' ]] || { print -u2 "nearby-pair: PLAIN_SIM_SETS must be a positive integer: $PLAIN_SIM_SETS"; exit 2; }
+  sets=$PLAIN_SIM_SETS
+else
+  sets=$(_sim_set_pin_sets)
+fi
+if (( sets < 2 )); then
+  print -u2 "nearby-pair needs a Mac with two simulator sets"
+  exit 2
+fi
 
 out=build/pair/$config
 rm -rf $out && mkdir -p $out
@@ -42,22 +55,19 @@ if ! xcodebuild -project Plain.xcodeproj -scheme Plain -configuration $config \
 fi
 
 type=com.apple.CoreSimulator.SimDeviceType.iPhone-17 runtime=com.apple.CoreSimulator.SimRuntime.iOS-27-2
-# Per lane: two lanes' jobs can run at once on this Mac, and each deletes only its own.
-pair=plain-nearby-${${PLAIN_LANE:-${ROOT:t}}//[^A-Za-z0-9._-]/-}
+PLAIN_SIM_SET=1 sim_set_claim
+sim_set_claim_extra 2 || exit 1
 typeset -A udids
 cleanup() {
-  (( keep )) && return
-  for r in a b; do
-    local u=$(sim_udid $pair-$r)
-    [[ -n $u ]] && { xcrun simctl shutdown $u 2>/dev/null || true; xcrun simctl delete $u 2>/dev/null || true; }
-  done
+  sim_set_release_devices
 }
 trap cleanup EXIT
+trap 'exit 130' INT; trap 'exit 143' TERM; trap 'exit 129' HUP
+udids[a]=$(sim_set_device_in 1 $type $runtime) || exit 1
+udids[b]=$(sim_set_device_in 2 $type $runtime) || exit 1
 for r in a b; do
-  u=$(sim_udid $pair-$r)
-  [[ -z $u ]] && u=$(sim_new $pair-$r $type $runtime)
-  udids[$r]=$u
-  sim_boot $u
+  sim_set_reset ${udids[$r]} $runtime || exit 1
+  sim_boot ${udids[$r]} || exit 1
 done
 
 # The run: fresh accounts each time (a..z and digits only, the dev sign-in's rule).

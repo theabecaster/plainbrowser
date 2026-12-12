@@ -15628,3 +15628,49 @@ on the sheet, so the bar stayed covered.
 - Test: `PageSheetLandscapeTests` (Start and a page, on a phone on its side: the sheet leaves the
   window's top clear, rests on the bottom edge within UIKit's float, and a tap outside closes it;
   the pill opens the field after).
+
+## Simulators: one set per test slot (2026-12-12)
+
+Owner's request: stop making and deleting per-lane simulators and template simulators, and keep one
+plainly named set per test slot on each Mac instead.
+
+- **Chosen: fixed sets per slot, pinned in `~/Library/Developer/plain-sim-set.json` (default 2
+  sets).** Set 1 uses each device type's own name (`iPhone 17`, `iPhone Duo`); set `n > 1` appends
+  ` (<n>)`. The queue already caps simulator jobs per Mac; set 2 is created on first use (usually
+  when two simulator jobs overlap, and also for `nearby-pair.sh` or `PLAIN_SIM_SET=2`). A pinned
+  UDID is accepted only when its exact name, device type,
+  runtime and availability match and no other set or type pins it; the locked pin writer validates
+  the JSON before and after writing and refuses duplicate UDIDs. Jobs shut down the devices they
+  used and never delete simulators: an unavailable device from a removed runtime is left alone and a
+  new available device with the same plain name is created and pinned instead.
+- **Stock devices adopted as set 1.** When Xcode already has an available device with set 1's exact
+  name, device type and runtime (not pinned elsewhere), `sim_set_device_in` pins and uses it rather
+  than creating a duplicate. Missing devices are created on first use.
+- **Reset by restore over erase and clone.** Before touching a device's folder, `sim_set_reset` and
+  `sim_set_prime` confirm `Shutdown` state (`_sim_set_shutdown`, polling up to 120 s with 30 s
+  per-call timeouts; the job fails if not confirmed) and `sim_set_reset` cleans stale
+  `plain-clean.new.*`, `plain-clean-ready.new.*`, `data.restore.*` and `data.old.*` entries before
+  choosing the reset mode. Restore stages the APFS clone (`cp -cR`) of `plain-clean/` into
+  `data.restore.<pid>`, moves `data/` aside to `data.old.<pid>`, moves the stage into `data/`, and
+  then removes `data.old.<pid>` (so a kill mid-publish is repaired by the next reset), and priming
+  stages into `plain-clean.new.<pid>` before replacing `plain-clean/` and writing
+  `plain-clean-ready` (any invalidation removes `plain-clean-ready` before `plain-clean/`). Restore
+  keeps the primed post-setup state and quiet daemon settings per job with stable UDIDs and no
+  extra simulators. Erase repeats first-boot setup and loses the quiet daemon settings on every
+  job, so it is the fallback: when priming is needed with under 25 GB free (the 25 GB threshold
+  applies to priming only, since restore is an APFS clone and needs no free space), on failed prime
+  or failed restore, or when `PLAIN_SIM_RESET=erase`. Cloning needed a template simulator per
+  device type and created and deleted a new simulator every job.
+- **Lock over queue slot numbers, plus reconcile on claim.** `sim_set_claim` holds an exclusive
+  `zsystem flock` on `/tmp/plain-simset-<n>.lock` for the life of the shell (freed by the kernel on
+  exit or kill). Claims take `/tmp/plain-simset-maint.lock` shared while acquiring a set lock, and
+  `--cleanup-old` takes it exclusive alongside all four queue locks and every set lock, so unqueued
+  claims cannot create and take a new set lock during cleanup. On claim, any device pinned to that
+  set that was left booted by an earlier job is shut down before use (after validating name, type,
+  availability and sole ownership). A killed job's orphaned children do not hold the set lock and
+  are stopped by the next claim's shutdown. That leaves the job queue unchanged and also protects
+  jobs run outside the queue.
+- **Timings (2026-12-12, one iPhone 17, iOS 27.2):** restore = 6.9 s copy + 2.5 s boot; old
+  template clone = 4.0 s + 2.6 s; erase = 0.3 s + 19.4 s boot + 17.8 s to quiet the daemons again.
+  A previous job's defaults key and appearance were gone after restore; the quiet daemon settings
+  were kept.

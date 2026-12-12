@@ -27,6 +27,21 @@ func (e *env) toasts(u *user) map[string]bool {
 	return out
 }
 
+// currents is the list's current flag of each entry, by id.
+func (e *env) currents(u *user) map[string]bool {
+	e.t.Helper()
+	out := map[string]bool{}
+	for _, n := range e.notices(u).list("notices") {
+		id, _ := n["id"].(string)
+		c, ok := n["current"].(bool)
+		if !ok {
+			e.t.Fatalf("notice %s has no bool current: %v", id, n)
+		}
+		out[id] = c
+	}
+	return out
+}
+
 // Review 63-2: an unban the person has not seen yet asks for its toast
 // ("Your account is open again") only while that reversal is still the
 // account's ban state. Once the account is banned again it asks for none: not
@@ -44,7 +59,7 @@ func TestAnUnseenUnbanAsksNoToastOnceBannedAgain(t *testing.T) {
 		e.seen(u, ev.ID, ev.Rev)
 		e.mustOps("unban", "@"+u.handle, "--rev", itoa(ev.Rev))
 		ev = e.banEvent(u)
-		if n := e.one(u, ev.ID); n["state"] != "reversed" || n["toast"] != true {
+		if n := e.one(u, ev.ID); n["state"] != "reversed" || n["toast"] != true || n["current"] != true {
 			t.Fatalf("the unban asks for no toast: %v", n)
 		}
 		first[u.handle] = ev
@@ -56,16 +71,23 @@ func TestAnUnseenUnbanAsksNoToastOnceBannedAgain(t *testing.T) {
 	}
 	for _, u := range []*user{ana, ben} {
 		old := first[u.handle]
-		if l := e.toasts(u); l[old.ID] || !l[e.banEvent(u).ID] {
+		again := e.banEvent(u)
+		if l := e.toasts(u); l[old.ID] || !l[again.ID] {
 			t.Fatalf("while banned the list asks for toasts %v (the old unban %s)", l, old.ID)
 		}
-		if n := e.one(u, old.ID); n["toast"] != false || n["seen"] != false {
-			t.Fatalf("while banned the entry asks for a toast: %v", n)
+		if c := e.currents(u); c[old.ID] || !c[again.ID] {
+			t.Fatalf("while banned the list reads current %v (old unban %s, new ban %s)", c, old.ID, again.ID)
+		}
+		if n := e.one(u, old.ID); n["toast"] != false || n["seen"] != false || n["current"] != false {
+			t.Fatalf("while banned the entry asks for a toast or reads current: %v", n)
+		}
+		if n := e.one(u, again.ID); n["current"] != true {
+			t.Fatalf("while banned the new ban entry is not current: %v", n)
 		}
 	}
 	// An app that read the list before the ban acknowledges the old unban:
 	// seen, and no toast claimed.
-	if n := e.seen(ana, first["ana"].ID, first["ana"].Rev); n["seen"] != true || n["toast"] != false || n["claimed"] != false {
+	if n := e.seen(ana, first["ana"].ID, first["ana"].Rev); n["seen"] != true || n["toast"] != false || n["claimed"] != false || n["current"] != false {
 		t.Fatalf("the seen answer claims an \"open again\" while banned: %v", n)
 	}
 	// Ben sees his new ban, then is unbanned again: that unban's toast, and
@@ -76,11 +98,87 @@ func TestAnUnseenUnbanAsksNoToastOnceBannedAgain(t *testing.T) {
 	if l := e.toasts(ben); !l[cur.ID] || l[first["ben"].ID] {
 		t.Fatalf("after the second unban the list asks for toasts %v (newest %s, old %s)", l, cur.ID, first["ben"].ID)
 	}
-	if n := e.seen(ben, cur.ID, e.banEvent(ben).Rev); n["claimed"] != true {
+	if c := e.currents(ben); !c[cur.ID] || c[first["ben"].ID] {
+		t.Fatalf("after the second unban the list reads current %v (newest %s, old %s)", c, cur.ID, first["ben"].ID)
+	}
+	if n := e.seen(ben, cur.ID, e.banEvent(ben).Rev); n["claimed"] != true || n["current"] != true {
 		t.Fatalf("the newest unban's toast is not claimed: %v", n)
 	}
-	if n := e.seen(ben, first["ben"].ID, first["ben"].Rev); n["claimed"] != false {
+	if n := e.seen(ben, first["ben"].ID, first["ben"].Rev); n["claimed"] != false || n["current"] != false {
 		t.Fatalf("the old unban's toast is claimed too: %v", n)
+	}
+}
+
+// Codex 137-1: a reversed comment decision is current only while no newer
+// decision has acted on that comment. Once the restored comment is held or
+// removed again, the old entry reads current: false (in both the list and
+// the one-entry read), and the new entry reads current: true. A report
+// entry is always current: true.
+func TestARestoredCommentHiddenAgainIsNotCurrent(t *testing.T) {
+	e := newEnv(t)
+	ana, ben := e.user("ana"), e.user("ben")
+	c := e.post(ana, "restored, then hidden again")
+	e.mustOps("comments", "remove", c.String(), "--account", "@ana", "--rule", "6")
+	old := e.commentEvent(c)
+	e.seen(ana, old.ID, old.Rev)
+	e.mustOps("comments", "restore", c.String(), "--account", "@ana", "--rev", itoa(old.Rev))
+	old = e.commentEvent(c)
+	if n := e.one(ana, old.ID); n["state"] != "reversed" || n["restored"] != true || n["current"] != true {
+		t.Fatalf("restored comment before re-hide: %v", n)
+	}
+	if cur := e.currents(ana); !cur[old.ID] {
+		t.Fatalf("list before re-hide: %v", cur)
+	}
+	// The same comment is held again: a new decision takes over.
+	e.mustOps("comments", "hold", c.String(), "--account", "@ana", "--rev", e.commentRev(c))
+	again := e.commentEvent(c)
+	if again.ID == old.ID || again.State != "active" {
+		t.Fatalf("no new comment decision: %+v", again)
+	}
+	if cur := e.currents(ana); cur[old.ID] || !cur[again.ID] {
+		t.Fatalf("after re-hide the list reads current %v (old %s, new %s)", cur, old.ID, again.ID)
+	}
+	if n := e.one(ana, old.ID); n["state"] != "reversed" || n["restored"] != true || n["current"] != false {
+		t.Fatalf("old reversed entry after re-hide: %v", n)
+	}
+	if n := e.one(ana, again.ID); n["state"] != "active" || n["current"] != true {
+		t.Fatalf("new hold entry: %v", n)
+	}
+	// A held comment restored and then removed again follows the same rule.
+	d := e.post(ana, "held, restored, then removed")
+	e.mustOps("comments", "hold", d.String(), "--account", "@ana")
+	holdOld := e.commentEvent(d)
+	e.seen(ana, holdOld.ID, holdOld.Rev)
+	e.mustOps("comments", "restore", d.String(), "--account", "@ana", "--rev", itoa(holdOld.Rev))
+	holdOld = e.commentEvent(d)
+	e.mustOps("comments", "remove", d.String(), "--account", "@ana", "--rule", "2", "--rev", e.commentRev(d))
+	removedAgain := e.commentEvent(d)
+	if removedAgain.ID == holdOld.ID || removedAgain.State != "active" {
+		t.Fatalf("no new removal decision: %+v", removedAgain)
+	}
+	if cur := e.currents(ana); cur[holdOld.ID] || !cur[removedAgain.ID] {
+		t.Fatalf("after re-removal the list reads current %v (old %s, new %s)", cur, holdOld.ID, removedAgain.ID)
+	}
+	if n := e.one(ana, holdOld.ID); n["current"] != false {
+		t.Fatalf("old restored hold after re-removal: %v", n)
+	}
+	if n := e.one(ana, removedAgain.ID); n["current"] != true {
+		t.Fatalf("new removal entry: %v", n)
+	}
+	// A report entry is always current: true.
+	repComment := e.post(ana, "reported, no action")
+	cr := e.report(ben, repComment)
+	e.mustOps("reports", "close", cr.String(), "--outcome", "no_action", "--rev", itoa(e.crev(cr)))
+	repList := e.notices(ben).list("notices")
+	if len(repList) != 1 || repList[0]["kind"] != "report" || repList[0]["current"] != true {
+		t.Fatalf("report entry in list: %v", repList)
+	}
+	repID := repList[0]["id"].(string)
+	if n := e.one(ben, repID); n["kind"] != "report" || n["current"] != true {
+		t.Fatalf("report entry one-read: %v", n)
+	}
+	if n := e.seen(ben, repID, 1); n["kind"] != "report" || n["current"] != true {
+		t.Fatalf("report entry seen: %v", n)
 	}
 }
 

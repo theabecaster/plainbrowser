@@ -10,13 +10,14 @@ import Testing
 
     private static func entry(
         _ kind: ModerationNotice.Kind, _ phase: ModerationNotice.Phase? = nil, state: ModerationNotice.State = .active,
-        appeal: ModerationNotice.Appeal.State? = nil, restored: Bool? = nil, seen: Bool = false, toast: Bool = true,
-        changed: TimeInterval = 0, canAppeal: Bool = false, outcome: ModerationNotice.Outcome? = nil
+        appeal: ModerationNotice.Appeal.State? = nil, restored: Bool? = nil, current: Bool = true, seen: Bool = false,
+        toast: Bool = true, changed: TimeInterval = 0, canAppeal: Bool = false, outcome: ModerationNotice.Outcome? = nil
     ) -> ModerationNotice {
         ModerationNotice(
             id: UUID().uuidString, rev: 1, kind: kind, phase: phase, rule: phase == .hidden ? nil : 6, at: now,
-            changedAt: now.addingTimeInterval(changed), state: state, restored: restored, outcome: outcome,
-            appeal: appeal.map { .init(state: $0, at: now) }, canAppeal: canAppeal, seen: seen, toast: toast
+            changedAt: now.addingTimeInterval(changed), state: state, restored: restored, current: current,
+            outcome: outcome, appeal: appeal.map { .init(state: $0, at: now) }, canAppeal: canAppeal, seen: seen,
+            toast: toast
         )
     }
 
@@ -147,19 +148,14 @@ import Testing
         #expect(NoticeRules.standing(Self.entry(.comment, .removed, state: .unknown("archived"), appeal: .upheld)) == .support)
     }
 
-    @Test func aReversedBanSaysOpenOnlyWhileNoBanStands() {
-        let reversedBan = Self.entry(.ban, state: .reversed)
-        let standingBan = Self.entry(.ban, state: .active)
-        let otherReversedBan = Self.entry(.ban, state: .reversed)
-        #expect(NoticeRules.showsReversalLine(reversedBan, standingBan: nil))
-        #expect(!NoticeRules.showsReversalLine(reversedBan, standingBan: standingBan))
-        #expect(NoticeRules.showsReversalLine(reversedBan, standingBan: otherReversedBan))
-        var sameIDBan = standingBan
-        sameIDBan.id = reversedBan.id
-        #expect(NoticeRules.showsReversalLine(reversedBan, standingBan: sameIDBan))
-        #expect(!NoticeRules.showsReversalLine(standingBan, standingBan: nil))
-        #expect(NoticeRules.showsReversalLine(Self.entry(.comment, .removed, state: .reversed, restored: true), standingBan: standingBan))
-        #expect(!NoticeRules.showsReversalLine(Self.entry(.comment, .removed, state: .reversed, restored: false), standingBan: nil))
+    @Test func aReversalSaysItsLineOnlyWhileCurrent() {
+        #expect(NoticeRules.showsReversalLine(Self.entry(.ban, state: .reversed, current: true)))
+        #expect(!NoticeRules.showsReversalLine(Self.entry(.ban, state: .reversed, current: false)))
+        #expect(!NoticeRules.showsReversalLine(Self.entry(.ban, state: .active, current: true)))
+        #expect(NoticeRules.showsReversalLine(Self.entry(.comment, .removed, state: .reversed, restored: true, current: true)))
+        #expect(!NoticeRules.showsReversalLine(Self.entry(.comment, .removed, state: .reversed, restored: true, current: false)))
+        #expect(!NoticeRules.showsReversalLine(Self.entry(.comment, .removed, state: .reversed, restored: false, current: true)))
+        #expect(!NoticeRules.showsReversalLine(Self.entry(.comment, .removed, state: .active, current: true)))
     }
 
     @Test func anAppealNamesItsDecisionsPhase() {

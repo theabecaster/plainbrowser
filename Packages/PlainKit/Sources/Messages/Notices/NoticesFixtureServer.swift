@@ -422,6 +422,12 @@ public actor NoticesFixtureServer: NoticesTransport {
         notice.seen = entry.seenRev >= notice.rev
         notice.toast = entry.toastRev == notice.rev && entry.seenRev < notice.rev
         notice.claimed = notice.seen && !entry.seenElsewhere
+        if notice.kind == .report {
+            notice.current = true
+        } else if !notice.current {
+            notice.toast = false
+            notice.claimed = false
+        }
         notice.appealUntil = entry.shownAt.map { $0.addingTimeInterval(90 * 86_400) }
         let open = notice.appealUntil.map { now() < $0 } ?? false
         notice.canAppeal = notice.state == .active && notice.kind != .report && notice.appeal == nil && open

@@ -4,6 +4,36 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **Notices: account push over friend-request Report sheet (lead, mod-notices-app review,
+  2026-12-12):** an account push tapped while the Passport's friend-request Report sheet is open
+  opens Notices under that sheet; on a wide screen the list can acknowledge entries the sheet
+  covers. Dismiss Passport-owned UIKit sheets before opening Notices. (Codex MINOR, 5f6f6763b.)
+
+- **Notices: address search sheet does not hold open toast (lead, mod-notices-app review,
+  2026-12-12):** the address search sheet does not hold the open's toast, so a toast claimed while
+  search is open can show over the search results. Add the sheet's open state to the toast's free
+  check and its page-free watch. (Codex MINOR, 5f6f6763b.)
+
+- **Notices: cold-launch splash window not counted as a cover (lead, mod-notices-app review,
+  2026-12-12):** the cold-launch splash window does not count as a cover, so a fast read can spend
+  part of the toast's four seconds behind the splash. Register the splash as a scene cover until
+  its window goes. (Codex MINOR, 5f6f6763b.)
+
+- **Notices: banned Passport acknowledgment after ban lifted (lead, mod-notices-app review,
+  2026-12-12):** if the server lifts a ban while the banned Passport's acknowledgment is on its
+  way, a later round can acknowledge the reversal although the banned section no longer shows it.
+  Check each round that the asked id is still the standing ban. (Codex MINOR, 5f6f6763b.)
+
+- **Notices: model test L4 owed-toast tracking (lead, mod-notices-app review, 2026-12-12):** the
+  model test's L4 check records a toast owed only when the fixture hears its acknowledgment, so a
+  change that never offers an eligible removal could pass. Track owed toasts apart from
+  acknowledgments. (Codex MINOR, 5f6f6763b.)
+
+- **Notices: cold push launch drops route after ten seconds (lead, mod-notices-app review,
+  2026-12-12):** on a cold push launch where the account takes more than ten seconds to load, the
+  Notices route is dropped. Keep the route until the account settles; drop it on sign-out. (Codex
+  MINOR, 5f6f6763b.)
+
 - **Other devices: slow clock future-date pruning (lead, fix-reinstall-devices review, 2026-12-12):**
   a slow local clock plus an old own save can prune a live entry locally until that phone sends
   again (at most a day). Bound future-date pruning by confirmed server-dated rows. (Codex MINOR,

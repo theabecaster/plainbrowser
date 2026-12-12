@@ -54,6 +54,9 @@ public struct ModerationNotice: Identifiable, Hashable, Sendable {
     public var state: State
     /// A reversed comment: readable again or not.
     public var restored: Bool?
+    /// Whether this decision is still its target's current one; false once a newer decision has
+    /// acted on the same comment or account.
+    public var current: Bool
     public var outcome: Outcome?
     public var appeal: Appeal?
     /// The server allows an appeal now: active, not appealed yet, shown, window open.
@@ -71,8 +74,8 @@ public struct ModerationNotice: Identifiable, Hashable, Sendable {
     public init(
         id: String, rev: Int, kind: Kind, phase: Phase? = nil, rule: Int? = nil, auto: Bool = false, basis: Basis? = nil,
         at: Date, changedAt: Date? = nil, host: String? = nil, text: String? = nil, state: State = .active,
-        restored: Bool? = nil, outcome: Outcome? = nil, appeal: Appeal? = nil, canAppeal: Bool = false,
-        appealUntil: Date? = nil, seen: Bool = false, toast: Bool = false, claimed: Bool = true
+        restored: Bool? = nil, current: Bool = true, outcome: Outcome? = nil, appeal: Appeal? = nil,
+        canAppeal: Bool = false, appealUntil: Date? = nil, seen: Bool = false, toast: Bool = false, claimed: Bool = true
     ) {
         self.id = id
         self.rev = rev
@@ -87,6 +90,7 @@ public struct ModerationNotice: Identifiable, Hashable, Sendable {
         self.text = text
         self.state = state
         self.restored = restored
+        self.current = current
         self.outcome = outcome
         self.appeal = appeal
         self.canAppeal = canAppeal

@@ -2019,7 +2019,7 @@ import Testing
         let server = NoticesFixtureServer(now: { Self.now })
         await server.add(Self.removed(), seen: true)
         let box = CenterBox()
-        let stale = Data(#"{"notices":[{"id":"r1","rev":1,"kind":"comment","phase":"removed","rule":6,"auto":false,"basis":null,"at":0,"changed_at":0,"host":null,"text":null,"state":"active","restored":null,"outcome":null,"appeal":null,"can_appeal":false,"appeal_until":null,"seen":true,"toast":false,"claimed":false}]}"#.utf8)
+        let stale = Data(#"{"notices":[{"id":"r1","rev":1,"kind":"comment","phase":"removed","rule":6,"auto":false,"basis":null,"at":0,"changed_at":0,"host":null,"text":null,"state":"active","restored":null,"current":true,"outcome":null,"appeal":null,"can_appeal":false,"appeal_until":null,"seen":true,"toast":false,"claimed":false}]}"#.utf8)
         let transport = Stale(server: server, seen: stale, box: box)
         let center = NoticesCenter(client: NoticesClient(transport: transport, now: { Self.now }), now: { Self.now })
         await center.refresh(force: true)
@@ -2285,7 +2285,7 @@ import Testing
         await server.add(ModerationNotice(id: "h1", rev: 1, kind: .comment, phase: .hidden, at: Self.now,
                                           host: "example.com", text: "Buy now"), seen: true)
         await server.operatorChanges("h1") { $0.phase = .removed; $0.rule = 6; $0.auto = false }
-        let old = #"{"id":"h1","rev":1,"kind":"comment","phase":"hidden","rule":6,"auto":false,"basis":null,"at":0,"changed_at":0,"host":null,"text":null,"state":"active","restored":null,"outcome":null,"appeal":{"state":"waiting","at":0,"answered_at":null,"answer":null,"note":null},"can_appeal":false,"appeal_until":null,"seen":true,"toast":false,"claimed":true}"#
+        let old = #"{"id":"h1","rev":1,"kind":"comment","phase":"hidden","rule":6,"auto":false,"basis":null,"at":0,"changed_at":0,"host":null,"text":null,"state":"active","restored":null,"current":true,"outcome":null,"appeal":{"state":"waiting","at":0,"answered_at":null,"answer":null,"note":null},"can_appeal":false,"appeal_until":null,"seen":true,"toast":false,"claimed":true}"#
         let body = status == 200 ? #"{"notice":"# + old + "}" : #"{"error":"appeal_exists","message":"x","notice":"# + old + "}"
         let center = NoticesCenter(client: NoticesClient(transport: OtherAppeal(server: server, status: status, body: body), now: { Self.now }), now: { Self.now })
         await center.refresh(force: true)
@@ -2306,11 +2306,11 @@ import Testing
         let cases: [(status: Int, body: String)] = [
             (
                 200,
-                #"{"notice":{"id":"r1","rev":1,"kind":"comment","phase":"removed","rule":6,"auto":false,"basis":null,"at":0,"changed_at":0,"host":"example.com","text":"Buy now","state":"active","restored":null,"outcome":null,"appeal":{"state":"withdrawn","at":0,"answered_at":null,"answer":null,"note":null},"can_appeal":false,"appeal_until":null,"seen":true,"toast":false,"claimed":true}}"#
+                #"{"notice":{"id":"r1","rev":1,"kind":"comment","phase":"removed","rule":6,"auto":false,"basis":null,"at":0,"changed_at":0,"host":"example.com","text":"Buy now","state":"active","restored":null,"current":true,"outcome":null,"appeal":{"state":"withdrawn","at":0,"answered_at":null,"answer":null,"note":null},"can_appeal":false,"appeal_until":null,"seen":true,"toast":false,"claimed":true}}"#
             ),
             (
                 409,
-                #"{"error":"appeal_exists","message":"x","notice":{"id":"r1","rev":1,"kind":"comment","phase":"removed","rule":6,"auto":false,"basis":null,"at":0,"changed_at":0,"host":"example.com","text":"Buy now","state":"active","restored":null,"outcome":null,"appeal":{"state":"reversed","at":0,"answered_at":0,"answer":null,"note":null},"can_appeal":false,"appeal_until":null,"seen":true,"toast":false,"claimed":true}}"#
+                #"{"error":"appeal_exists","message":"x","notice":{"id":"r1","rev":1,"kind":"comment","phase":"removed","rule":6,"auto":false,"basis":null,"at":0,"changed_at":0,"host":"example.com","text":"Buy now","state":"active","restored":null,"current":true,"outcome":null,"appeal":{"state":"reversed","at":0,"answered_at":0,"answer":null,"note":null},"can_appeal":false,"appeal_until":null,"seen":true,"toast":false,"claimed":true}}"#
             ),
         ]
         for item in cases {
@@ -3180,13 +3180,13 @@ import Testing
     @Test func aSameRevisionAppealExistsWithoutWaitingKeepsTheWords() async throws {
         let sameRevisionBodies = [
             // Upheld on active decision (consistent state, but answering bumps rev — invalid at rev 1).
-            #"{"error":"appeal_exists","message":"x","notice":{"id":"r1","rev":1,"kind":"comment","phase":"removed","rule":6,"auto":false,"basis":null,"at":0,"changed_at":0,"host":"example.com","text":"Buy now","state":"active","restored":null,"outcome":null,"appeal":{"state":"upheld","at":0,"answered_at":0,"answer":"kept","note":null},"can_appeal":false,"appeal_until":null,"seen":true,"toast":false,"claimed":true}}"#,
+            #"{"error":"appeal_exists","message":"x","notice":{"id":"r1","rev":1,"kind":"comment","phase":"removed","rule":6,"auto":false,"basis":null,"at":0,"changed_at":0,"host":"example.com","text":"Buy now","state":"active","restored":null,"current":true,"outcome":null,"appeal":{"state":"upheld","at":0,"answered_at":0,"answer":"kept","note":null},"can_appeal":false,"appeal_until":null,"seen":true,"toast":false,"claimed":true}}"#,
             // Reversed on reversed decision at the same revision.
-            #"{"error":"appeal_exists","message":"x","notice":{"id":"r1","rev":1,"kind":"comment","phase":"removed","rule":6,"auto":false,"basis":null,"at":0,"changed_at":0,"host":"example.com","text":"Buy now","state":"reversed","restored":true,"outcome":null,"appeal":{"state":"reversed","at":0,"answered_at":0,"answer":null,"note":null},"can_appeal":false,"appeal_until":null,"seen":true,"toast":false,"claimed":true}}"#,
+            #"{"error":"appeal_exists","message":"x","notice":{"id":"r1","rev":1,"kind":"comment","phase":"removed","rule":6,"auto":false,"basis":null,"at":0,"changed_at":0,"host":"example.com","text":"Buy now","state":"reversed","restored":true,"current":true,"outcome":null,"appeal":{"state":"reversed","at":0,"answered_at":0,"answer":null,"note":null},"can_appeal":false,"appeal_until":null,"seen":true,"toast":false,"claimed":true}}"#,
             // Withdrawn on closed decision at the same revision.
-            #"{"error":"appeal_exists","message":"x","notice":{"id":"r1","rev":1,"kind":"comment","phase":"removed","rule":6,"auto":false,"basis":null,"at":0,"changed_at":0,"host":"example.com","text":"Buy now","state":"closed","restored":null,"outcome":null,"appeal":{"state":"withdrawn","at":0,"answered_at":0,"answer":null,"note":null},"can_appeal":false,"appeal_until":null,"seen":true,"toast":false,"claimed":true}}"#,
+            #"{"error":"appeal_exists","message":"x","notice":{"id":"r1","rev":1,"kind":"comment","phase":"removed","rule":6,"auto":false,"basis":null,"at":0,"changed_at":0,"host":"example.com","text":"Buy now","state":"closed","restored":null,"current":true,"outcome":null,"appeal":{"state":"withdrawn","at":0,"answered_at":0,"answer":null,"note":null},"can_appeal":false,"appeal_until":null,"seen":true,"toast":false,"claimed":true}}"#,
             // No appeal at all at the same revision.
-            #"{"error":"appeal_exists","message":"x","notice":{"id":"r1","rev":1,"kind":"comment","phase":"removed","rule":6,"auto":false,"basis":null,"at":0,"changed_at":0,"host":"example.com","text":"Buy now","state":"active","restored":null,"outcome":null,"appeal":null,"can_appeal":true,"appeal_until":null,"seen":true,"toast":false,"claimed":true}}"#,
+            #"{"error":"appeal_exists","message":"x","notice":{"id":"r1","rev":1,"kind":"comment","phase":"removed","rule":6,"auto":false,"basis":null,"at":0,"changed_at":0,"host":"example.com","text":"Buy now","state":"active","restored":null,"current":true,"outcome":null,"appeal":null,"can_appeal":true,"appeal_until":null,"seen":true,"toast":false,"claimed":true}}"#,
         ]
         for body in sameRevisionBodies {
             let (defaults, name) = Self.scratchDefaults()
@@ -3215,7 +3215,7 @@ import Testing
         defer { defaults.removePersistentDomain(forName: name) }
         let server = NoticesFixtureServer(now: { Self.now })
         await server.add(Self.removed(), seen: true)
-        let newer = #"{"error":"appeal_exists","message":"x","notice":{"id":"r1","rev":2,"kind":"comment","phase":"removed","rule":6,"auto":false,"basis":null,"at":0,"changed_at":60,"host":"example.com","text":"Buy now","state":"active","restored":null,"outcome":null,"appeal":{"state":"upheld","at":0,"answered_at":60,"answer":"kept","note":null},"can_appeal":false,"appeal_until":null,"seen":true,"toast":false,"claimed":true}}"#
+        let newer = #"{"error":"appeal_exists","message":"x","notice":{"id":"r1","rev":2,"kind":"comment","phase":"removed","rule":6,"auto":false,"basis":null,"at":0,"changed_at":60,"host":"example.com","text":"Buy now","state":"active","restored":null,"current":true,"outcome":null,"appeal":{"state":"upheld","at":0,"answered_at":60,"answer":"kept","note":null},"can_appeal":false,"appeal_until":null,"seen":true,"toast":false,"claimed":true}}"#
         let center = NoticesCenter(
             client: NoticesClient(transport: OtherAppeal(server: server, status: 409, body: newer), now: { Self.now }),
             now: { Self.now }, defaults: defaults

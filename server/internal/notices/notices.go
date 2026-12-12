@@ -123,6 +123,7 @@ type Notice struct {
 	Text        *string `json:"text"`
 	State       string  `json:"state"`
 	Restored    *bool   `json:"restored"`
+	Current     bool    `json:"current"`
 	Outcome     *string `json:"outcome"`
 	Appeal      *Appeal `json:"appeal"`
 	CanAppeal   bool    `json:"can_appeal"`
@@ -168,6 +169,7 @@ func noticeOf(ctx context.Context, q db.Querier, ev *modevents.Event, session id
 		n.Outcome, n.Rule, n.Phase = ev.Outcome, nil, nil
 	}
 	if ev.Kind == modevents.KindReport {
+		n.Current = true
 		return n, nil
 	}
 	// A toast tells the decision's change as the target stands now. One
@@ -176,14 +178,15 @@ func noticeOf(ctx context.Context, q db.Querier, ev *modevents.Event, session id
 	// its target's (modevents.Lock's rule): no toast is asked for, and none
 	// is claimed, so no app says "open again" to a banned person. The
 	// outbox drops its push and email by the same rule.
-	if (n.Toast || n.Claimed) && current == nil {
+	if current == nil {
 		c, err := modevents.Current(ctx, q, ev.ID)
 		if err != nil {
 			return nil, err
 		}
 		current = &c
 	}
-	if current != nil && !*current {
+	n.Current = *current
+	if !*current {
 		n.Toast, n.Claimed = false, false
 	}
 	ap, err := modevents.AppealOf(ctx, q, ev.ID, ev.AppealPhase(), false)
@@ -305,10 +308,25 @@ func (s *Service) HandleList(w http.ResponseWriter, r *http.Request) error {
 		c := cursor{asOf: asOf, g: last.g, at: last.ev.ChangedAt, id: last.ev.ID}.String()
 		next = &c
 	}
+	var check []ids.ID
+	for _, x := range list {
+		if x.ev.Kind != modevents.KindReport {
+			check = append(check, x.ev.ID)
+		}
+	}
+	current, err := modevents.CurrentAll(ctx, s.Pool, check)
+	if err != nil {
+		return err
+	}
 	now := s.now()
 	out := []*Notice{}
 	for _, x := range list {
-		n, err := NoticeOf(ctx, s.Pool, x.ev, sess.ID, now)
+		var cur *bool
+		if x.ev.Kind != modevents.KindReport {
+			c := current[x.ev.ID]
+			cur = &c
+		}
+		n, err := noticeOf(ctx, s.Pool, x.ev, sess.ID, now, cur)
 		if err != nil {
 			return err
 		}
@@ -490,13 +508,20 @@ func (s *Service) HandleSeen(w http.ResponseWriter, r *http.Request) error {
 		}
 		// Whether each decision is its target's, read once under its lock:
 		// the claim recorded below and the answer's claimed agree.
-		current := map[ids.ID]bool{}
+		var check []ids.ID
 		for _, ev := range list {
-			c, err := modevents.Current(ctx, tx, ev.ID)
-			if err != nil {
-				return err
+			if ev.Kind != modevents.KindReport {
+				check = append(check, ev.ID)
 			}
-			current[ev.ID] = c
+		}
+		current, err := modevents.CurrentAll(ctx, tx, check)
+		if err != nil {
+			return err
+		}
+		for _, ev := range list {
+			if ev.Kind == modevents.KindReport {
+				current[ev.ID] = true
+			}
 		}
 		for _, ev := range list {
 			if want[ev.ID] != ev.Rev {
@@ -688,7 +713,8 @@ func (s *Service) HandleAppeal(w http.ResponseWriter, r *http.Request) error {
 			return err
 		}
 		ev.ChangedAt = now
-		out, err = NoticeOf(ctx, tx, ev, sess.ID, now)
+		cur := true
+		out, err = noticeOf(ctx, tx, ev, sess.ID, now, &cur)
 		return err
 	})
 	if err != nil {

@@ -246,6 +246,29 @@ func Current(ctx context.Context, q db.Querier, id ids.ID) (bool, error) {
 	return current, err
 }
 
+// CurrentAll says, without a lock, which of the given decisions are still
+// their targets' (the rule Lock applies), in one query.
+func CurrentAll(ctx context.Context, q db.Querier, list []ids.ID) (map[ids.ID]bool, error) {
+	out := make(map[ids.ID]bool, len(list))
+	if len(list) == 0 {
+		return out, nil
+	}
+	rows, err := q.Query(ctx, `SELECT e.id, `+currentSQL+fromTarget+`WHERE e.id = ANY($1)`, list)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id ids.ID
+		var current bool
+		if err := rows.Scan(&id, &current); err != nil {
+			return nil, err
+		}
+		out[id] = current
+	}
+	return out, rows.Err()
+}
+
 // LockSend locks one event for the outbox, which drops the notices of one
 // whose target changed since (current false) instead of refusing.
 func LockSend(ctx context.Context, tx pgx.Tx, id ids.ID) (ev *Event, current bool, err error) {

@@ -170,9 +170,8 @@ struct NoticesView: View {
 
     /// What decides each row's shape: its standing and its field's state.
     private var layout: [String] {
-        let standingBan = center.standingBan
-        return center.notices.map {
-            "\($0.id)|\(NoticeRules.standing($0))|\(NoticeRules.showsReversalLine($0, standingBan: standingBan))|\(String(describing: center.appeals[$0.id]))"
+        center.notices.map {
+            "\($0.id)|\(NoticeRules.standing($0))|\(NoticeRules.showsReversalLine($0))|\(String(describing: center.appeals[$0.id]))"
         }
     }
 
@@ -375,7 +374,7 @@ struct NoticeStandingView: View {
                     SupportLink(url: environment.supportURL)
                 }
             case .reversed(let restored):
-                let showsLine = NoticeRules.showsReversalLine(notice, standingBan: center.standingBan)
+                let showsLine = NoticeRules.showsReversalLine(notice)
                 let hasNote = notice.appeal?.note?.isEmpty == false
                 let showsSupport = notice.kind != .ban && !restored
                 if showsLine || hasNote || showsSupport {
@@ -417,7 +416,7 @@ struct NoticeStandingView: View {
         // Under Reduce Motion the screen it sits in crossfades instead (Notices' list, the banned
         // Passport), so nothing here moves.
         .animation(reduceMotion ? nil : Motion.reveal, value: NoticeRules.standing(notice))
-        .animation(reduceMotion ? nil : Motion.reveal, value: NoticeRules.showsReversalLine(notice, standingBan: center.standingBan))
+        .animation(reduceMotion ? nil : Motion.reveal, value: NoticeRules.showsReversalLine(notice))
     }
 }
 

@@ -18,6 +18,7 @@ enum NoticesWire {
         var text: String?
         var state: String
         var restored: Bool?
+        var current: Bool
         var outcome: String?
         var appeal: Appeal?
         var can_appeal: Bool
@@ -32,14 +33,14 @@ enum NoticesWire {
 
         private enum CodingKeys: String, CodingKey {
             case id, rev, kind, phase, rule, auto, basis, at, changed_at, host, text, state,
-                 restored, outcome, appeal, can_appeal, appeal_until, seen, toast, claimed
+                 restored, current, outcome, appeal, can_appeal, appeal_until, seen, toast, claimed
         }
 
         init(
             id: String, rev: Int, kind: String, phase: String?, rule: Int?, auto: Bool, basis: String?,
             at: Double, changed_at: Double, host: String?, text: String?, state: String, restored: Bool?,
-            outcome: String?, appeal: Appeal?, can_appeal: Bool, appeal_until: Double?, seen: Bool,
-            toast: Bool, claimed: Bool
+            current: Bool, outcome: String?, appeal: Appeal?, can_appeal: Bool, appeal_until: Double?,
+            seen: Bool, toast: Bool, claimed: Bool
         ) {
             self.id = id
             self.rev = rev
@@ -54,6 +55,7 @@ enum NoticesWire {
             self.text = text
             self.state = state
             self.restored = restored
+            self.current = current
             self.outcome = outcome
             self.appeal = appeal
             self.can_appeal = can_appeal
@@ -79,6 +81,7 @@ enum NoticesWire {
             text = try c.decodeNil(forKey: .text) ? nil : c.decode(String.self, forKey: .text)
             state = try c.decode(String.self, forKey: .state)
             restored = try c.decodeNil(forKey: .restored) ? nil : c.decode(Bool.self, forKey: .restored)
+            current = try c.decode(Bool.self, forKey: .current)
             outcome = try c.decodeNil(forKey: .outcome) ? nil : c.decode(String.self, forKey: .outcome)
             appeal = try c.decodeNil(forKey: .appeal) ? nil : c.decode(Appeal.self, forKey: .appeal)
             can_appeal = try c.decode(Bool.self, forKey: .can_appeal)
@@ -103,6 +106,7 @@ enum NoticesWire {
             try c.encode(text, forKey: .text)
             try c.encode(state, forKey: .state)
             try c.encode(restored, forKey: .restored)
+            try c.encode(current, forKey: .current)
             try c.encode(outcome, forKey: .outcome)
             try c.encode(appeal, forKey: .appeal)
             try c.encode(can_appeal, forKey: .can_appeal)
@@ -211,10 +215,10 @@ enum NoticesWire {
         ModerationNotice(
             id: wire.id.lowercased(), rev: wire.rev, kind: kind(wire.kind), phase: wire.phase.map(phase), rule: wire.rule,
             auto: wire.auto, basis: wire.basis.map(basis), at: date(wire.at), changedAt: date(wire.changed_at),
-            host: wire.host, text: wire.text.map { clip($0, FixedChoices.noticesTextScalars) }, state: state(wire.state), restored: wire.restored,
-            outcome: wire.outcome.map(outcome), appeal: wire.appeal.map(appeal), canAppeal: wire.can_appeal,
-            appealUntil: wire.appeal_until.map(date), seen: wire.seen, toast: wire.toast,
-            claimed: wire.claimed
+            host: wire.host, text: wire.text.map { clip($0, FixedChoices.noticesTextScalars) }, state: state(wire.state),
+            restored: wire.restored, current: wire.current, outcome: wire.outcome.map(outcome),
+            appeal: wire.appeal.map(appeal), canAppeal: wire.can_appeal, appealUntil: wire.appeal_until.map(date),
+            seen: wire.seen, toast: wire.toast, claimed: wire.claimed
         )
     }
 
@@ -223,8 +227,9 @@ enum NoticesWire {
             id: notice.id, rev: notice.rev, kind: raw(notice.kind), phase: notice.phase.map(raw), rule: notice.rule,
             auto: notice.auto, basis: notice.basis.map(raw), at: ms(notice.at), changed_at: ms(notice.changedAt),
             host: notice.host, text: notice.text, state: raw(notice.state), restored: notice.restored,
-            outcome: notice.outcome.map(raw), appeal: notice.appeal.map(wire), can_appeal: notice.canAppeal,
-            appeal_until: notice.appealUntil.map(ms), seen: notice.seen, toast: notice.toast, claimed: notice.claimed
+            current: notice.current, outcome: notice.outcome.map(raw), appeal: notice.appeal.map(wire),
+            can_appeal: notice.canAppeal, appeal_until: notice.appealUntil.map(ms), seen: notice.seen,
+            toast: notice.toast, claimed: notice.claimed
         )
     }
 

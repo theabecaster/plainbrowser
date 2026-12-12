@@ -198,16 +198,10 @@ public enum NoticeRules {
     }
 
     /// Whether a reversed entry shows its present-tense line ("Your account is open again." for a
-    /// ban, "Your comment is back." for a restored comment). A reversed ban drops the line while
-    /// another ban currently stands on the account.
-    public static func showsReversalLine(_ notice: ModerationNotice, standingBan: ModerationNotice?) -> Bool {
-        guard case .reversed(let restored) = standing(notice) else { return false }
-        if notice.kind == .ban {
-            if let standingBan, standingBan.kind == .ban, standingBan.state == .active, standingBan.id != notice.id {
-                return false
-            }
-            return true
-        }
+    /// ban, "Your comment is back." for a restored comment): only while the reversal is still its
+    /// target's current decision.
+    public static func showsReversalLine(_ notice: ModerationNotice) -> Bool {
+        guard notice.current, case .reversed(let restored) = standing(notice) else { return false }
         return restored
     }
 }

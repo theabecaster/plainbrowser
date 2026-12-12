@@ -187,6 +187,9 @@ struct NoticeLedger: Sendable {
     /// (seen, the window once started, an appeal once in), whichever arrived last.
     static func reconciled(_ a: ModerationNotice, _ b: ModerationNotice) -> ModerationNotice {
         var out = b
+        // At the same revision, currency only moves from true to false (making a decision current
+        // again always bumps its revision).
+        out.current = a.current && b.current
         out.seen = a.seen || b.seen
         out.toast = a.toast && b.toast && !out.seen
         // Which phone counted the revision seen never changes once it did: a seen answer says.

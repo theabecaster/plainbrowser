@@ -4,9 +4,9 @@ import Foundation
 import Testing
 
 /// Another entry than the one asked about, on the wire.
-private let otherEntry = #"{"id":"r2","rev":1,"kind":"comment","phase":"removed","rule":6,"auto":false,"basis":null,"at":0,"changed_at":0,"host":null,"text":null,"state":"active","restored":null,"outcome":null,"appeal":null,"can_appeal":false,"appeal_until":null,"seen":true,"toast":false,"claimed":false}"#
+private let otherEntry = #"{"id":"r2","rev":1,"kind":"comment","phase":"removed","rule":6,"auto":false,"basis":null,"at":0,"changed_at":0,"host":null,"text":null,"state":"active","restored":null,"current":true,"outcome":null,"appeal":null,"can_appeal":false,"appeal_until":null,"seen":true,"toast":false,"claimed":false}"#
 /// The entry asked about, with no appeal.
-private let sameEntry = #"{"id":"r1","rev":1,"kind":"comment","phase":"removed","rule":6,"auto":false,"basis":null,"at":0,"changed_at":0,"host":null,"text":null,"state":"active","restored":null,"outcome":null,"appeal":null,"can_appeal":false,"appeal_until":null,"seen":true,"toast":false,"claimed":false}"#
+private let sameEntry = #"{"id":"r1","rev":1,"kind":"comment","phase":"removed","rule":6,"auto":false,"basis":null,"at":0,"changed_at":0,"host":null,"text":null,"state":"active","restored":null,"current":true,"outcome":null,"appeal":null,"can_appeal":false,"appeal_until":null,"seen":true,"toast":false,"claimed":false}"#
 /// Acknowledgment answers naming an entry not asked for, and one entry twice.
 private let strayAcknowledgments: [String] = [
     #"{"notices":["# + otherEntry + "]}",
@@ -42,7 +42,7 @@ private let mismatchedAnswers: [(Int, String)] = [
         let json = """
         {"id":"0193A000-0000-7000-8000-000000000001","rev":3,"kind":"comment","phase":"removed","rule":6,"auto":false,
          "basis":null,"at":1796342400000,"changed_at":1796346000000,"host":"example.com","text":"the comment",
-         "state":"active","restored":null,"outcome":null,
+         "state":"active","restored":null,"current":true,"outcome":null,
          "appeal":{"state":"upheld","at":1796342500000,"answered_at":1796342600000,"answer":"context","note":"A note."},
          "can_appeal":false,"appeal_until":1804118400000,"seen":true,"toast":false,"claimed":false,"future_member":1}
         """
@@ -56,7 +56,7 @@ private let mismatchedAnswers: [(Int, String)] = [
             answer: .context, note: "A note."
         ))
         #expect(notice.appealUntil == Date(timeIntervalSince1970: 1_804_118_400))
-        #expect(notice.seen && !notice.toast && !notice.canAppeal)
+        #expect(notice.current && notice.seen && !notice.toast && !notice.canAppeal)
         #expect(notice.isUnderstood)
         #expect(notice.appealPhase == "removed")
     }
@@ -72,7 +72,7 @@ private let mismatchedAnswers: [(Int, String)] = [
             "id": "0193A000-0000-7000-8000-000000000001", "rev": 3, "kind": "comment", "phase": "removed",
             "rule": 6, "auto": false, "basis": "comments", "at": 1_796_342_400_000.0,
             "changed_at": 1_796_346_000_000.0, "host": "example.com", "text": "the comment",
-            "state": "active", "restored": true, "outcome": "acted", "appeal": fullAppeal,
+            "state": "active", "restored": true, "current": true, "outcome": "acted", "appeal": fullAppeal,
             "can_appeal": false, "appeal_until": 1_804_118_400_000.0, "seen": true, "toast": false,
             "claimed": false,
         ]
@@ -120,6 +120,7 @@ private let mismatchedAnswers: [(Int, String)] = [
         for key in ["phase", "rule", "basis", "host", "text", "restored", "outcome", "appeal", "appeal_until"] {
             #expect(object[key] is NSNull, "expected \(key) to be encoded as null")
         }
+        #expect(object["current"] as? Bool == true)
         let withAppeal = ModerationNotice(
             id: "n2", rev: 1, kind: .ban, at: Self.now, appeal: .init(state: .waiting, at: Self.now)
         )
@@ -136,7 +137,7 @@ private let mismatchedAnswers: [(Int, String)] = [
             var object: [String: Any] = [
                 "id": "x", "rev": 1, "kind": "comment", "phase": "removed", "rule": NSNull(),
                 "auto": false, "basis": NSNull(), "at": 0, "changed_at": 0, "host": NSNull(),
-                "text": NSNull(), "state": "active", "restored": NSNull(), "outcome": NSNull(),
+                "text": NSNull(), "state": "active", "restored": NSNull(), "current": true, "outcome": NSNull(),
                 "appeal": NSNull(), "can_appeal": false, "appeal_until": NSNull(),
                 "seen": false, "toast": false, "claimed": false,
             ]
@@ -322,8 +323,8 @@ private let mismatchedAnswers: [(Int, String)] = [
             let apiBaseURL = URL(string: "https://api.example")!
             let clientHeader = "ios/1/1"
             func accountData(for request: URLRequest) async throws -> (Data, HTTPURLResponse) {
-                let one = #"{"id":"A1","rev":1,"kind":"comment","phase":"removed","rule":6,"auto":false,"basis":null,"at":0,"changed_at":0,"host":null,"text":null,"state":"active","restored":null,"outcome":null,"appeal":null,"can_appeal":false,"appeal_until":null,"seen":true,"toast":false,"claimed":false}"#
-                let other = #"{"id":"a1","rev":2,"kind":"comment","phase":"removed","rule":6,"auto":false,"basis":null,"at":0,"changed_at":0,"host":null,"text":null,"state":"active","restored":null,"outcome":null,"appeal":null,"can_appeal":false,"appeal_until":null,"seen":true,"toast":false,"claimed":false}"#
+                let one = #"{"id":"A1","rev":1,"kind":"comment","phase":"removed","rule":6,"auto":false,"basis":null,"at":0,"changed_at":0,"host":null,"text":null,"state":"active","restored":null,"current":true,"outcome":null,"appeal":null,"can_appeal":false,"appeal_until":null,"seen":true,"toast":false,"claimed":false}"#
+                let other = #"{"id":"a1","rev":2,"kind":"comment","phase":"removed","rule":6,"auto":false,"basis":null,"at":0,"changed_at":0,"host":null,"text":null,"state":"active","restored":null,"current":true,"outcome":null,"appeal":null,"can_appeal":false,"appeal_until":null,"seen":true,"toast":false,"claimed":false}"#
                 let body = Data(("{\"notices\":[" + one + "," + other + "],\"unseen\":0,\"next\":null}").utf8)
                 return (body, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
             }
@@ -352,7 +353,7 @@ private let mismatchedAnswers: [(Int, String)] = [
 
     /// An entry without `seen`, `toast` or `claimed` (always sent) is not used: a missing
     /// `claimed` never lets a second phone show the toast (review 110-3).
-    @Test(arguments: ["seen", "toast", "claimed", "can_appeal", "auto", "changed_at"])
+    @Test(arguments: ["current", "seen", "toast", "claimed", "can_appeal", "auto", "changed_at"])
     func anEntryWithoutAMemberItAlwaysHasIsNotUsed(member: String) async {
         struct Answer: NoticesTransport {
             let apiBaseURL = URL(string: "https://api.example")!
@@ -485,12 +486,24 @@ private let mismatchedAnswers: [(Int, String)] = [
     /// it; an entry without it is not read (review 110-3: no default lets a second phone toast).
     @Test func claimedIsReadAndRequired() throws {
         func decode(_ extra: String) throws -> ModerationNotice {
-            let json = #"{"id":"A1","rev":1,"kind":"comment","phase":"removed","rule":6,"auto":false,"basis":null,"at":0,"changed_at":0,"host":null,"text":null,"state":"active","restored":null,"outcome":null,"appeal":null,"can_appeal":false,"appeal_until":null,"seen":true,"toast":false"# + extra + "}"
+            let json = #"{"id":"A1","rev":1,"kind":"comment","phase":"removed","rule":6,"auto":false,"basis":null,"at":0,"changed_at":0,"host":null,"text":null,"state":"active","restored":null,"current":true,"outcome":null,"appeal":null,"can_appeal":false,"appeal_until":null,"seen":true,"toast":false"# + extra + "}"
             return NoticesWire.value(try JSONDecoder().decode(NoticesWire.Notice.self, from: Data(json.utf8)))
         }
         #expect(throws: DecodingError.self) { try decode("") }
         #expect(try decode(#","claimed":true"#).claimed)
         #expect(try !decode(#","claimed":false"#).claimed)
+    }
+
+    /// `current` says whether the decision is still its target's. The server always sends it; an
+    /// entry without it is not read.
+    @Test func currentIsReadAndRequired() throws {
+        func decode(_ extra: String) throws -> ModerationNotice {
+            let json = #"{"id":"A1","rev":1,"kind":"comment","phase":"removed","rule":6,"auto":false,"basis":null,"at":0,"changed_at":0,"host":null,"text":null,"state":"reversed","restored":true,"outcome":null,"appeal":null,"can_appeal":false,"appeal_until":null,"seen":true,"toast":false,"claimed":false"# + extra + "}"
+            return NoticesWire.value(try JSONDecoder().decode(NoticesWire.Notice.self, from: Data(json.utf8)))
+        }
+        #expect(throws: DecodingError.self) { try decode("") }
+        #expect(try decode(#","current":true"#).current)
+        #expect(try !decode(#","current":false"#).current)
     }
 
     /// The live transport keeps a transport error as it is: a timeout on a working connection is

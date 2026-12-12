@@ -141,8 +141,9 @@ nonisolated struct HiddenIndex {
             newly = covered.subtracting(lastCovered)
             uncovered = lastCovered.subtracting(covered)
         } else {
-            newly = Set(judged.lazy.filter { self.covered.contains($0) && !lastCovered.contains($0) })
-            uncovered = Set((judged + (step?.removed ?? [])).lazy.filter { lastCovered.contains($0) && !self.covered.contains($0) })
+            let covered = self.covered
+            newly = Set(judged.filter { covered.contains($0) && !lastCovered.contains($0) })
+            uncovered = Set((judged + (step?.removed ?? [])).filter { lastCovered.contains($0) && !covered.contains($0) })
         }
         return Outcome(shown: HiddenShown(rows: rows, count: raw.count), untouched: false, header: header(visit), newlyCovered: newly, uncovered: uncovered)
     }

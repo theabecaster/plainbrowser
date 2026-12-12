@@ -82,6 +82,9 @@ public actor SyncCoordinator {
     private var serverTime: Date?
     /// This device's record goes even if its tabs are what iCloud holds (a refresh).
     private var deviceRefreshDue = false
+    /// A purge arrived in this launch: suppresses daily refresh even if writing the durable
+    /// marker failed, until this device's record is saved again or sync stops.
+    private var devicePurged = false
     /// In the fetch under way: the Plain zone, which holds every device's record, came in whole.
     /// Only then (and when no fetched change failed to store, `!mustRefetch`) does this device
     /// know the others well enough to prune stale local rows (`pruneOtherDevices`).
@@ -202,6 +205,7 @@ public actor SyncCoordinator {
         deviceID = id
         serverTime = resetting ? nil : storedServerTime
         retiredDeviceIDs = Set(retired)
+        if resetting { devicePurged = false }
         // Reconcile any Device fetches or deletions that arrived before this phone knew its own id.
         let earlyDeletions = earlyDeviceDeletions
         earlyDeviceDeletions = []
@@ -311,6 +315,7 @@ public actor SyncCoordinator {
         lastDeviceSend = nil
         serverTime = nil
         deviceRefreshDue = false
+        devicePurged = false
         plainZoneFetched = false
         retiredDeviceIDs = []
         earlyDeviceDeletions = []
@@ -432,18 +437,17 @@ public actor SyncCoordinator {
     /// This device's record goes again once `FixedChoices.otherDeviceRefreshInterval` has passed
     /// since it last reached iCloud, even with no tab changed: a device in use never ages out on
     /// the others. A `sentAt` in the future (saved while the clock was ahead and later set back)
-    /// counts as due so refresh is never suppressed. After a purge, nothing goes until a tab
-    /// change sends this device's record again.
+    /// counts as due so refresh is never suppressed. The purge marker is checked first, regardless
+    /// of `sentAt` (and read errors skip rather than force a refresh), so after any purge nothing
+    /// goes until a tab change sends this device's record again.
     private func refreshDeviceIfDue() async {
-        guard isRunning else { return }
+        guard isRunning, !devicePurged else { return }
+        let purged: Bool
+        do { purged = try await main.syncState(AppDatabase.syncDevicePurgedKey) != nil } catch { return }
+        guard isRunning, !devicePurged, !purged else { return }
         let sentAt: Date?
         do { sentAt = try await main.syncDeviceSentAt() } catch { return }
-        guard isRunning else { return }
-        if sentAt == nil {
-            let purged: Bool
-            do { purged = try await main.syncState(AppDatabase.syncDevicePurgedKey) != nil } catch { return }
-            guard isRunning, !purged else { return }
-        }
+        guard isRunning, !devicePurged else { return }
         let current = now()
         if let sentAt, sentAt <= current, current.timeIntervalSince(sentAt) < FixedChoices.otherDeviceRefreshInterval { return }
         deviceRefreshDue = true
@@ -546,6 +550,7 @@ public actor SyncCoordinator {
                 if entity.kind == .device {
                     lastDeviceSend = now()
                     deviceRefreshDue = false
+                    devicePurged = false
                     do { try await main.setSyncState(AppDatabase.syncDevicePurgedKey, nil) } catch { WriteFailures.note("sync.devicePurged", error) }
                     if let modified = record.modificationDate { await noteServerTime(modified) }
                 }
@@ -871,16 +876,37 @@ public actor SyncCoordinator {
     }
 
     /// The user deleted Plain's data in iCloud (Settings > Apple Account > iCloud): it stays
-    /// deleted there. This device keeps its data and syncs only what changes from now on.
+    /// deleted there. This device keeps its data and syncs only what changes from now on. The
+    /// purge marker is recorded with the reset (or on its own if sync has not started yet), and a
+    /// write failure sets `mustRefetch` so the purge is fetched again next launch.
     public func purged() async {
-        guard isRunning else { return }
-        for (_, database) in await databases() { do { try await database.stopSyncTracking() } catch { WriteFailures.note("sync.stopTracking", error) } }
-        do { try await main.setSyncState(AppDatabase.syncDevicePurgedKey, Data([1])) } catch { WriteFailures.note("sync.devicePurged", error) }
+        let generation = stopGeneration
+        devicePurged = true
+        deviceRefreshDue = false
+        guard isRunning else {
+            do {
+                try await main.setSyncState(AppDatabase.syncDevicePurgedKey, Data([1]))
+            } catch {
+                WriteFailures.note("sync.devicePurged", error)
+                if isSameRun(generation: generation) { mustRefetch = true }
+            }
+            return
+        }
+        do {
+            try await main.stopSyncTrackingAfterPurge()
+        } catch {
+            WriteFailures.note("sync.purge", error)
+            if isSameRun(generation: generation) { mustRefetch = true }
+            return
+        }
+        guard isRunning, isSameRun(generation: generation) else { return }
+        for (profile, database) in await databases() where profile != Profile.defaultID {
+            do { try await database.stopSyncTracking() } catch { WriteFailures.note("sync.stopTracking", error) }
+        }
         for task in observers.values { task.cancel() }
         observers = [:]
         inflight = [:]
         serverTime = nil
-        deviceRefreshDue = false
         retiredDeviceIDs = []
         transport?.addPending(zoneSaves: [SyncZone.plain, SyncZone.profile(Profile.defaultID)], zoneDeletes: [])
         // This device's data stays out of the emptied account, as for another account.

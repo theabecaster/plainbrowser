@@ -11,6 +11,7 @@ import Synchronization
 final class FakeServer: Sendable {
     private struct State {
         var records: [CKRecord.ID: CKRecord] = [:]
+        var saveCounts: [CKRecord.ID: Int] = [:]
         var zones: Set<CKRecordZone.ID> = []
         /// Per device: modifications and deletions not fetched yet.
         var unseen: [String: (modified: [CKRecord.ID], deleted: [(CKRecord.ID, String)])] = [:]
@@ -26,6 +27,7 @@ final class FakeServer: Sendable {
     func save(_ record: CKRecord, from device: String) {
         state.withLock { state in
             state.records[record.recordID] = record
+            state.saveCounts[record.recordID, default: 0] += 1
             for key in state.unseen.keys where key != device {
                 state.unseen[key]!.modified.append(record.recordID)
             }
@@ -65,6 +67,7 @@ final class FakeServer: Sendable {
     var zones: Set<CKRecordZone.ID> { state.withLock { $0.zones } }
 
     func records(ofType type: String) -> [CKRecord] { records.filter { $0.recordType == type } }
+    func saveCount(for id: CKRecord.ID) -> Int { state.withLock { $0.saveCounts[id, default: 0] } }
 }
 
 /// Collects what the coordinator hands the engine, and plays the engine against `FakeServer`.

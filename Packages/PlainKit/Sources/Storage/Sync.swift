@@ -335,9 +335,28 @@ extension AppDatabase {
     public func stopSyncTracking() async throws {
         let flags = syncFlags
         try await writer.write { db in
-            flags.setTracking(false)
-            try Self.forgetAccountState(in: db)
+            try Self.stopTracking(flags: flags, markDevicePurged: false, in: db)
         }
+    }
+
+    /// Stops tracking and forgets everything sync kept after the user deleted Plain's iCloud data,
+    /// recording the purge marker in the same transaction so the daily refresh sends nothing until
+    /// a tab change saves this device's record again.
+    public func stopSyncTrackingAfterPurge() async throws {
+        let flags = syncFlags
+        try await writer.write { db in
+            try Self.stopTracking(flags: flags, markDevicePurged: true, in: db)
+        }
+    }
+
+    private static func stopTracking(flags: SyncFlags, markDevicePurged: Bool, in db: Database) throws {
+        try Self.forgetAccountState(in: db)
+        if markDevicePurged {
+            try db.execute(
+                sql: "INSERT OR REPLACE INTO \(Schema.syncState) (key, value) VALUES (?, ?)",
+                arguments: [SyncSchema.devicePurgedKey, Data([1])])
+        }
+        flags.setTracking(false)
     }
 
     /// What sync kept for one account: the outbox, record names, merges, history deletes, other

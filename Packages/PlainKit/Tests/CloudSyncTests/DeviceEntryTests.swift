@@ -1205,6 +1205,79 @@ import Testing
         #expect(refreshed.timeIntervalSince(sentAt) >= FixedChoices.otherDeviceRefreshInterval)
     }
 
+    @Test func aPurgeBeforeStartStillStopsTheDailyRefresh() async throws {
+        let clock = FakeClock()
+        let keychain = FakeInstallID()
+        let b = try FakeDevice("B", server: server, installID: keychain, now: { clock.now })
+        await b.start()
+        try await b.database.insertTestTab(url: url("before"), title: "Before")
+        await b.sync(server)
+        let id = try #require(deviceRecords.first?.recordID)
+        let savesBefore = server.saveCount(for: id)
+        #expect(savesBefore == 1)
+
+        // The user deletes Plain's iCloud data and CKSyncEngine delivers `.purged` before start.
+        server.deleteZone(SyncZone.plain, from: "elsewhere")
+        let relaunched = try FakeDevice("B", server: server, installID: keychain, database: b.database, now: { clock.now })
+        await relaunched.coordinator.purged()
+        #expect(try await relaunched.database.syncState(AppDatabase.syncDevicePurgedKey) != nil)
+
+        // Past a day later, starting and backgrounding do not queue or re-save B's record.
+        clock.advance(FixedChoices.otherDeviceRefreshInterval + 3600)
+        await relaunched.start()
+        await relaunched.coordinator.willEnterBackground()
+        await relaunched.transport.send(relaunched.coordinator, to: server, as: relaunched.name)
+        #expect(try await relaunched.database.pendingSyncChange(SyncEntity(.device, "")) == nil)
+        #expect(try await relaunched.database.syncOutbox().contains { $0.entity == SyncEntity(.device, "") } == false)
+        #expect(server.saveCount(for: id) == savesBefore)
+        #expect(deviceRecords.isEmpty)
+
+        // A later launch with a fresh coordinator still sees the durable marker even though sentAt is set.
+        let afterRelaunch = try FakeDevice("B", server: server, installID: keychain, database: b.database, now: { clock.now })
+        await afterRelaunch.start()
+        await afterRelaunch.coordinator.willEnterBackground()
+        await afterRelaunch.transport.send(afterRelaunch.coordinator, to: server, as: afterRelaunch.name)
+        #expect(try await afterRelaunch.database.pendingSyncChange(SyncEntity(.device, "")) == nil)
+        #expect(server.saveCount(for: id) == savesBefore)
+        #expect(deviceRecords.isEmpty)
+    }
+
+    @Test func aPurgeWhoseResetCannotBeStoredIsFetchedAgain() async throws {
+        let clock = FakeClock()
+        let keychain = FakeInstallID()
+        let b = try FakeDevice("B", server: server, installID: keychain, now: { clock.now })
+        await b.start()
+        try await b.database.insertTestTab(url: url("before"), title: "Before")
+        await b.sync(server)
+        let id = try #require(deviceRecords.first?.recordID)
+        let savesBefore = server.saveCount(for: id)
+
+        try await b.database.writer.write { db in
+            try db.execute(sql: """
+                CREATE TRIGGER fail_syncState_insert BEFORE INSERT ON syncState
+                BEGIN SELECT RAISE(ABORT, 'disk error'); END
+                """)
+        }
+
+        server.deleteZone(SyncZone.plain, from: "elsewhere")
+        await b.coordinator.purged()
+
+        #expect(await b.coordinator.mustRefetch)
+        #expect(try await b.database.syncDeviceSentAt() != nil)
+        #expect(try await b.database.syncState(AppDatabase.syncDevicePurgedKey) == nil)
+
+        clock.advance(FixedChoices.otherDeviceRefreshInterval + 3600)
+        await b.coordinator.willEnterBackground()
+        await b.transport.send(b.coordinator, to: server, as: b.name)
+        #expect(try await b.database.pendingSyncChange(SyncEntity(.device, "")) == nil)
+        #expect(b.transport.pendingSaves.isEmpty)
+        #expect(server.saveCount(for: id) == savesBefore)
+
+        try await b.database.writer.write { db in
+            try db.execute(sql: "DROP TRIGGER fail_syncState_insert")
+        }
+    }
+
     @Test func modelNames() {
         #expect(DeviceModelName.name(forIdentifier: "iPhone12,1") == "iPhone 11")
         #expect(DeviceModelName.name(forIdentifier: "iPhone18,1") == "iPhone 17 Pro")

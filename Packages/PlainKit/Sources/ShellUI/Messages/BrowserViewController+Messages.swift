@@ -1695,7 +1695,7 @@ extension BrowserViewController {
         if MessagesEntry.find == nil { MessagesEntry.find = { _, handle in _ = PassportHost.shared.present(route: .find(handle)) } }
         if MessagesEntry.showRequests == nil { MessagesEntry.showRequests = { _ in _ = PassportHost.shared.present(route: .addFriends) } }
         if PassportHost.shared.prepareOpenConversation == nil && PassportHost.shared.onOpenConversation == nil {
-            PassportHost.shared.prepareOpenConversation = { [weak self] in
+            PassportHost.shared.prepareOpenConversation = { [weak self] _ in
                 let ticket = self?.sidePaneTicket()
                 return { [weak self] id in
                     guard let self, let ticket else { return }

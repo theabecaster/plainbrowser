@@ -257,5 +257,49 @@ import UIKit
         #expect(harness.events.last == Event(action: "dismiss", presenter: ObjectIdentifier(harness.sceneA), animated: true))
         #expect(harness.presentedIn.isEmpty)
     }
+
+    /// Opening a conversation from a Passport passes the view controller the Passport was shown
+    /// over (not whichever window is now in front) to `PassportHost.prepareOpenConversation`.
+    @Test func openingConversationPassesPresentingController() throws {
+        @MainActor final class Harness {
+            let sceneA = UIViewController()
+            let sceneB = UIViewController()
+            var front: UIViewController
+            var presentedBy: [ObjectIdentifier: UIViewController] = [:]
+            var captured: [UIViewController?] = []
+            var delivered: [String] = []
+
+            init() { front = sceneA }
+        }
+
+        let host = PassportHost()
+        let harness = Harness()
+        host.install(service: PassportFixtureService.signedIn(), authorizer: ScriptedAuthorizer()) { harness.front }
+        host.presenterOf = { harness.presentedBy[ObjectIdentifier($0)] }
+        host.presentSheet = { presenter, sheet, _, completion in
+            harness.presentedBy[ObjectIdentifier(sheet)] = presenter
+            completion?()
+        }
+        host.dismissSheet = { _, _, completion in completion?() }
+        host.prepareOpenConversation = { presenter in
+            harness.captured.append(presenter)
+            return { id in harness.delivered.append(id) }
+        }
+
+        let coordinator = try #require(host.present())
+        // Window B moves in front while window A's Passport is still shown.
+        harness.front = harness.sceneB
+
+        let deliver = try #require(coordinator.prepareOpenConversation?())
+        #expect(harness.captured.count == 1)
+        #expect(harness.captured[0] === harness.sceneA)
+        deliver("conversation-1")
+        #expect(harness.delivered == ["conversation-1"])
+
+        coordinator.onOpenConversation?("conversation-2")
+        #expect(harness.captured.count == 2)
+        #expect(harness.captured[1] === harness.sceneA)
+        #expect(harness.delivered == ["conversation-1", "conversation-2"])
+    }
 }
 #endif

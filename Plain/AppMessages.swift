@@ -86,12 +86,12 @@ extension AppServices {
         }
         PassportHost.shared.prepareSignedIn = prepareMessagesAfterSign
         PassportHost.shared.prepareSignedUp = prepareMessagesAfterSign
-        // A conversation the Passport opens: capture originating browser and ticket synchronously
-        // at the person's action BEFORE any async acceptance or dismissal; delivery targets
-        // `frontBrowser` as on dev, dropping only the pane effect (signpost) if another window is
-        // in front or the originating window closed (F5, B3, C4, C5).
-        PassportHost.shared.prepareOpenConversation = { [weak self] in
-            let origin = self?.frontBrowser
+        // A conversation the Passport opens: capture originating browser (the window that shows
+        // the Passport) and ticket synchronously at the person's action BEFORE any async acceptance
+        // or dismissal; delivery targets `frontBrowser` as on dev, dropping only the pane effect
+        // (signpost) if another window is in front or the originating window closed (F5, B3, C4, C5).
+        PassportHost.shared.prepareOpenConversation = { [weak self] presenter in
+            let origin = self?.browser(for: presenter)
             let ticket = origin?.sidePaneTicket()
             return { [weak self, weak origin] id in
                 guard let browser = self?.frontBrowser else { return }

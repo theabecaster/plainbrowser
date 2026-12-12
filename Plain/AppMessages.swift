@@ -95,13 +95,26 @@ extension AppServices {
     /// A notification's tap. On a cold launch the tap comes before the window and the account
     /// are ready: the open waits for both (and for the conversation, when the push brought one
     /// this device has not stored yet), then closes any sheet and shows the chat. A wait that
-    /// runs out opens Messages where it can, never nothing.
+    /// runs out opens Messages where it can, never nothing. A side-pane ticket captured when the
+    /// notification is handled gates only the pane change; the conversation still loads in
+    /// Messages' model.
     private func openFromNotification(_ conversation: String, service: MessagesService) {
         notificationOpen?.cancel()
-        notificationOpen = Task { @MainActor [weak self] in
+        let startBrowser = frontBrowser.flatMap { $0.canOpenMessages ? $0 : nil }
+        let startTicket = startBrowser?.sidePaneTicket()
+        let startedWithBrowser = startBrowser != nil
+        notificationOpen = Task { @MainActor [weak self, weak startBrowser] in
+            weak var trackedBrowser = startBrowser
+            var trackedTicket = startTicket
+            var hasTrackedBrowser = startedWithBrowser
             let deadline = ContinuousClock.now + .seconds(NotificationChoices.openWait)
             @MainActor func waiting() -> Bool {
                 guard let browser = self?.frontBrowser, browser.canOpenMessages else { return true }
+                if !hasTrackedBrowser {
+                    trackedBrowser = browser
+                    trackedTicket = browser.sidePaneTicket()
+                    hasTrackedBrowser = true
+                }
                 switch service.account {
                 case .loading, .settingUp: return true
                 case .ready: return !service.conversations.contains { $0.id == conversation } && !service.requests.contains { $0.id == conversation }
@@ -113,9 +126,12 @@ extension AppServices {
                 if Task.isCancelled { return }
             }
             guard let browser = self?.frontBrowser else { return }
+            if hasTrackedBrowser, browser !== trackedBrowser {
+                return browser.dropStalePaneIntent(door: "notification.otherWindow")
+            }
             // Not signed in (or the session ended): Messages' chip takes the person to the Passport.
             let known = service.account.isReady && service.conversations.contains { $0.id == conversation }
-            browser.openMessagesFromNotification(conversationID: known ? conversation : nil)
+            browser.openMessagesFromNotification(conversationID: known ? conversation : nil, ifCurrent: trackedTicket)
         }
     }
 
@@ -124,10 +140,21 @@ extension AppServices {
     /// signed out, Messages' chip takes the person to the Passport.
     private func openRequestsFromNotification(service: MessagesService) {
         notificationOpen?.cancel()
-        notificationOpen = Task { @MainActor [weak self] in
+        let startBrowser = frontBrowser.flatMap { $0.canOpenMessages ? $0 : nil }
+        let startTicket = startBrowser?.sidePaneTicket()
+        let startedWithBrowser = startBrowser != nil
+        notificationOpen = Task { @MainActor [weak self, weak startBrowser] in
+            weak var trackedBrowser = startBrowser
+            var trackedTicket = startTicket
+            var hasTrackedBrowser = startedWithBrowser
             let deadline = ContinuousClock.now + .seconds(NotificationChoices.openWait)
             @MainActor func waiting() -> Bool {
                 guard let browser = self?.frontBrowser, browser.canOpenMessages else { return true }
+                if !hasTrackedBrowser {
+                    trackedBrowser = browser
+                    trackedTicket = browser.sidePaneTicket()
+                    hasTrackedBrowser = true
+                }
                 switch service.account {
                 case .loading, .settingUp: return true
                 default: return false
@@ -138,7 +165,14 @@ extension AppServices {
                 if Task.isCancelled { return }
             }
             guard let browser = self?.frontBrowser else { return }
-            if service.account.isReady { browser.showMessagesRequests() } else { browser.openMessagesFromNotification(conversationID: nil) }
+            if hasTrackedBrowser, browser !== trackedBrowser {
+                return browser.dropStalePaneIntent(door: "notification.requests.otherWindow")
+            }
+            if service.account.isReady {
+                browser.showMessagesRequests(ifCurrent: trackedTicket)
+            } else {
+                browser.openMessagesFromNotification(conversationID: nil, ifCurrent: trackedTicket)
+            }
         }
     }
 

@@ -117,8 +117,9 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     /// The open `pageSheet.show` interval: More's tap to the sheet at rest.
     private var pageSheetShow: OSSignpostIntervalState?
     /// Show Tabs asked for before the saved tabs were in (a cold launch from Siri); it runs once
-    /// they are (`+System`).
+    /// they are (`+System`), using the side-pane ticket captured when the command arrived.
     var showTabsAwaitingSession = false
+    var showTabsTicket: IntentGate.Ticket?
     /// docs/state-rules.md for the state last applied (`updateButtons`), for hot paths such as
     /// pull to refresh that must not walk the tab list on every scroll callback.
     var rules = ControlRules(ChromeState())

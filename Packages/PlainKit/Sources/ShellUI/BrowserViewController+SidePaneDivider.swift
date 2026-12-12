@@ -46,10 +46,6 @@ final class SidePaneDividerController: NSObject, UIGestureRecognizerDelegate, UI
     private var columnBand: (minY: CGFloat, height: CGFloat) = (0, 0)
     /// What the settle running now still commits when it ends.
     private var pending: Pending?
-    /// The width outcome the divider started a drag from (its in-flight target if caught
-    /// mid-settle, else its resting width), so a committed drag that changes width notes a
-    /// newer user request.
-    private var settledFrom: SidePaneDividerOutcome?
     /// Whether the bar spans the pane now (the take-over line armed, or the pane has the width).
     private var dragInterval: OSSignpostIntervalState?
     private var settleInterval: OSSignpostIntervalState?
@@ -200,12 +196,6 @@ final class SidePaneDividerController: NSObject, UIGestureRecognizerDelegate, UI
                 self.dragInterval = nil
             }
             self.drag = nil
-            let startOutcome = settledFrom
-            settledFrom = nil
-            if pan.state == .ended, outcome != .close,
-               outcome != startOutcome || changesWidth(to: outcome, in: browser) {
-                browser.sidePaneUI.noteRequest()
-            }
             let flicked = abs(velocityX) >= CGFloat(FixedChoices.sidePaneDividerFlick)
             settle(to: outcome, velocity: velocityX, flicked: flicked)
         default:
@@ -225,14 +215,12 @@ final class SidePaneDividerController: NSObject, UIGestureRecognizerDelegate, UI
         guard let browser, let layout = browser.duo.layout else { return false }
         let x: CGFloat
         if driver.isRunning {
-            settledFrom = pending?.outcome ?? restingOutcome()
             x = driver.stop()
             if let settleInterval { Signposts.signposter.endInterval(Signposts.sidePaneSettle, settleInterval, "caught") }
             settleInterval = nil
             pending = nil
         } else {
             guard let column = layout.sidePaneColumn, let divider = layout.sidePaneDivider else { return false }
-            settledFrom = restingOutcome()
             geometry = divider
             x = column.minX
             columnBand = (column.minY, column.height)
@@ -367,19 +355,6 @@ final class SidePaneDividerController: NSObject, UIGestureRecognizerDelegate, UI
     private func restingOutcome() -> SidePaneDividerOutcome {
         guard let browser else { return .rest(.narrow) }
         return browser.sidePaneUI.takesOver ? .takeOver : .rest(browser.sidePaneUI.restWidth)
-    }
-
-    /// True when committing `outcome` would change the pane's width or Full Width state.
-    private func changesWidth(to outcome: SidePaneDividerOutcome, in browser: BrowserViewController) -> Bool {
-        switch outcome {
-        case .rest(let width):
-            let restChanges = browser.duo.layout?.sidePaneCoversSecondPane != true && browser.sidePaneUI.restWidth != width
-            return restChanges || browser.sidePaneUI.takesOver
-        case .takeOver:
-            return !browser.sidePaneUI.takesOver
-        case .close:
-            return false
-        }
     }
 
     // MARK: Settle
@@ -605,7 +580,6 @@ final class SidePaneDividerController: NSObject, UIGestureRecognizerDelegate, UI
         if let settleInterval { Signposts.signposter.endInterval(Signposts.sidePaneSettle, settleInterval, "cancelled") }
         settleInterval = nil
         pending = nil
-        settledFrom = nil
         #if DEBUG
         meter = nil
         #endif
@@ -626,7 +600,6 @@ final class SidePaneDividerController: NSObject, UIGestureRecognizerDelegate, UI
             handle.bump()
             return
         }
-        browser.sidePaneUI.noteRequest()
         move(to: .rest(divider.rests.count == 1 ? divider.rests[0].width : .narrow))
     }
 
@@ -656,7 +629,6 @@ final class SidePaneDividerController: NSObject, UIGestureRecognizerDelegate, UI
               let next = SidePaneDividerStep.step(
                   from: browser.sidePaneUI.restWidth, takesOver: browser.sidePaneUI.takesOver, wider: wider, geometry: divider
               ) else { return false }
-        browser.sidePaneUI.noteRequest()
         Haptic.withoutFeedback { move(to: next.takesOver ? .takeOver : .rest(next.width)) }
         return true
     }
@@ -673,31 +645,23 @@ final class SidePaneDividerController: NSObject, UIGestureRecognizerDelegate, UI
             if divider.rests.count > 1 {
                 let shown = divider.rest(for: browser.sidePaneUI.restWidth).width
                 for rest in divider.rests {
-                    let item = UIAction(title: rest.width.title) { [weak self, weak browser] _ in
-                        guard let self, let browser else { return }
-                        let outcome = SidePaneDividerOutcome.rest(rest.width)
-                        if self.changesWidth(to: outcome, in: browser) { browser.sidePaneUI.noteRequest() }
-                        self.move(to: outcome)
+                    let item = UIAction(title: rest.width.title) { [weak self] _ in
+                        self?.move(to: .rest(rest.width))
                     }
                     item.state = !takesOver && rest.width == shown ? .on : .off
                     item.accessibilityIdentifier = "menu.sidePaneWidth.\(rest.width.rawValue)"
                     items.append(item)
                 }
             } else {
-                let beside = UIAction(title: String(localized: "Beside the Page")) { [weak self, weak browser] _ in
-                    guard let self, let browser else { return }
-                    let outcome = SidePaneDividerOutcome.rest(divider.rests[0].width)
-                    if self.changesWidth(to: outcome, in: browser) { browser.sidePaneUI.noteRequest() }
-                    self.move(to: outcome)
+                let beside = UIAction(title: String(localized: "Beside the Page")) { [weak self] _ in
+                    self?.move(to: .rest(divider.rests[0].width))
                 }
                 beside.state = takesOver ? .off : .on
                 beside.accessibilityIdentifier = "menu.sidePaneWidth.beside"
                 items.append(beside)
             }
-            let full = UIAction(title: String(localized: "Full Width")) { [weak self, weak browser] _ in
-                guard let self, let browser else { return }
-                if !browser.sidePaneUI.takesOver { browser.sidePaneUI.noteRequest() }
-                self.move(to: .takeOver)
+            let full = UIAction(title: String(localized: "Full Width")) { [weak self] _ in
+                self?.move(to: .takeOver)
             }
             full.state = takesOver ? .on : .off
             full.accessibilityIdentifier = "menu.sidePaneWidth.full"
@@ -801,7 +765,6 @@ extension BrowserViewController {
     /// gives the page back beside it at the window's width.
     func toggleSidePaneTakeOver() {
         guard sidePaneDividerMayAct, let divider = sidePaneUI.divider else { return }
-        sidePaneUI.noteRequest()
         divider.move(to: sidePaneUI.takesOver ? .rest(sidePaneUI.restWidth) : .takeOver)
     }
 
@@ -837,40 +800,69 @@ extension BrowserViewController {
     /// again, it is on the same chat, where it was. (Each way in once made room its own way, and
     /// each in-between state was found one entry at a time: rounds SR4 to SR7.)
     func givePageItsRoom(for ask: PageAsk, animated: Bool = true) {
+        applyGivePageItsRoom(for: ask, animated: animated, gate: nil)
+    }
+
+    /// Gated form of `givePageItsRoom` for deferred work: applies only while `ticket` is still
+    /// current. When a newer pane request exists, the whole room-making pass (hiding Messages,
+    /// closing or narrowing the pane, dismissing the post viewer) is skipped and signposted.
+    @discardableResult
+    func givePageItsRoom(for ask: PageAsk, animated: Bool = true, ifCurrent ticket: IntentGate.Ticket, door: StaticString) -> Bool {
+        applyGivePageItsRoom(for: ask, animated: animated, gate: (ticket, door))
+    }
+
+    @discardableResult
+    private func applyGivePageItsRoom(
+        for ask: PageAsk, animated: Bool, gate: (ticket: IntentGate.Ticket, door: StaticString)?
+    ) -> Bool {
+        if let gate, !sidePaneUI.checkCurrent(gate.ticket, door: gate.door) { return false }
         // A card's zoom into its tab is already putting a page on screen. (The post viewer's own
         // zoom is not: the viewer goes, below.)
         // Back's zoom into a chat's card is the other way: it puts Messages on screen, so the
         // page asked for meanwhile gets its room when that zoom lands (`messagesBackEnded`).
         if ask != .post, messagesUI.zoom != nil, !isShowingPostViewer {
-            if messagesUI.isZoomingBack { messagesUI.pageAskedDuringBack = (ask, animated) }
-            return
+            if messagesUI.isZoomingBack {
+                messagesUI.pageAskedDuringBack = (ask, animated, gate?.ticket ?? sidePaneUI.ticket())
+            }
+            return true
         }
         if ask != .post {
             messagesNewerPageAsked()
             dismissPostViewer()
-            if isMessagesSurfaceOpen { hideMessagesSurface(animated: animated) }
+            if isMessagesSurfaceOpen {
+                if let gate {
+                    hideMessagesSurface(animated: animated, ifCurrent: gate.ticket, door: gate.door)
+                } else {
+                    hideMessagesSurface(animated: animated)
+                }
+            }
         }
-        guard sidePaneUI.isRequested else { return }
+        guard sidePaneUI.isRequested else { return true }
         if ask == .otherPane {
             // In a split the pane covers the second page (`DuoLayout.sidePaneCoversSecondPane`),
             // and with the whole width both: the page would open out of sight (second round 7).
-            return closeSidePane(animated: animated)
+            if let gate { return closeSidePane(animated: animated, ifCurrent: gate.ticket, door: gate.door) }
+            closeSidePane(animated: animated)
+            return true
         }
         // A page that lands in a split's second pane, which the pane covers there (Switch to
         // Window to that half): the pane closes for it, as for `.otherPane` (second round 11).
         if ask == .requestedTab, session.tabs.shownSplit != nil, session.tabs.focusedPane == 1,
            duo.layout?.sidePaneCoversSecondPane == true {
-            return closeSidePane(animated: animated)
+            if let gate { return closeSidePane(animated: animated, ifCurrent: gate.ticket, door: gate.door) }
+            closeSidePane(animated: animated)
+            return true
         }
         let fromChat = (ask == .chat || ask == .post) && isMessagesInPane
         let narrowed = sidePaneGivesPageItsWidth(narrowing: fromChat && FixedChoices.messagesLinkNarrowsPane)
-        guard fromChat else { return }
+        guard fromChat else { return true }
         if narrowed {
             Signposts.signposter.emitEvent(Signposts.messagesLinkBeside, "narrowed")
         } else {
             Signposts.signposter.emitEvent(Signposts.messagesLinkBeside, "arrival")
         }
         pageArrivesFromPane()
+        return true
     }
 
     /// Full Width (or the step to Narrow for a chat's page) ends: see `givePageItsRoom`. True

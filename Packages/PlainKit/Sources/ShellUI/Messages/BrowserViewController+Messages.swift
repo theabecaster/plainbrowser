@@ -126,6 +126,9 @@ final class MessagesShellState {
     var debugOfferStarts = 0
     var debugOfferAnswers = 0
     var debugCardOffersView: UIView?
+    /// Web link checks started and answered by `openWebLink`, read by the tap script's report.
+    var debugLinkCheckStarts = 0
+    var debugLinkCheckAnswers = 0
     #endif
     /// Over the surface while it arrives: it takes the touches, so a second fast tap meant for
     /// the bar's button (now under the rising surface) never lands on whatever row or button of
@@ -135,15 +138,17 @@ final class MessagesShellState {
     /// The card-to-tab zoom running now.
     var zoom: TabGalleryTransition?
     var zoomSource: MessagesZoomSource?
+    /// Side-pane ticket captured when the running zoom started, used to gate its ending.
+    var zoomTicket: IntentGate.Ticket?
     /// Bumped when a zoom is replaced, so a late end is ignored.
     var zoomGeneration = 0
     /// The generation of the last zoom Back runs into a chat's card (`messagesBeginBack`): that
     /// zoom puts Messages on screen, not a page.
     var backZoomGeneration: Int?
-    /// A page asked for while Back's zoom runs, and whether it asked to animate: it gets its
-    /// room once the zoom lands (`messagesBackEnded`), so the zoom's end never covers it
-    /// (second round 13).
-    var pageAskedDuringBack: (ask: PageAsk, animated: Bool)?
+    /// A page asked for while Back's zoom runs, whether it asked to animate, and its side-pane
+    /// ticket: it gets its room once the zoom lands (`messagesBackEnded`), so the zoom's end never
+    /// covers it (second round 13).
+    var pageAskedDuringBack: (ask: PageAsk, animated: Bool, ticket: IntentGate.Ticket)?
     /// The zoom running now is Back's, into a chat's card.
     var isZoomingBack: Bool { zoom != nil && backZoomGeneration == zoomGeneration }
     /// A card's link is with iOS, which may hand it to its app (`messagesOpenPost`): a second
@@ -164,42 +169,107 @@ extension BrowserViewController {
 
     // MARK: Opening Messages
 
+    /// Captures this window's current side-pane intent ticket for deferred work outside `ShellUI`
+    /// (such as notification opens waiting for a conversation to arrive).
+    public func sidePaneTicket() -> IntentGate.Ticket {
+        sidePaneUI.ticket()
+    }
+
+    /// Emits the stale-intent signpost when deferred work outside `ShellUI` drops its pane effect
+    /// (e.g. a notification whose wait finished in a different window).
+    public func dropStalePaneIntent(door: StaticString) {
+        Signposts.signposter.emitEvent(Signposts.staleIntentDropped, "\(door, privacy: .public)")
+    }
+
     /// The Messages chip: the Passport screen until the account has a username (signed out, the
     /// profile to finish, a session to sign in again), else Messages, beside the page where the
     /// side pane can show and full screen elsewhere. An account still making its keys opens
     /// Messages: a finished sign-up or sign-in lands there instead of on the Passport again.
     func showMessages(opening conversation: UUID? = nil) {
-        guard let model = messagesModel else { return }
+        applyShowMessages(opening: conversation, gate: nil)
+    }
+
+    /// Gated form of `showMessages` for deferred work: changes the pane only while `ticket` is
+    /// still current.
+    @discardableResult
+    func showMessages(opening conversation: UUID? = nil, ifCurrent ticket: IntentGate.Ticket, door: StaticString) -> Bool {
+        applyShowMessages(opening: conversation, gate: (ticket, door))
+    }
+
+    @discardableResult
+    private func applyShowMessages(
+        opening conversation: UUID?, gate: (ticket: IntentGate.Ticket, door: StaticString)?
+    ) -> Bool {
+        if let gate, !sidePaneUI.checkCurrent(gate.ticket, door: gate.door) { return false }
+        guard let model = messagesModel else { return false }
         // Another conversation was asked for (a notification's tap): the viewer over this one goes.
         if conversation != nil { dismissPostViewer() }
         if let service = MessagesEntry.service, service.account.account?.handle == nil, let showPassport = MessagesEntry.showPassport {
-            return showPassport(self)
+            showPassport(self)
+            return false
         }
         (model as? MessagesServiceModel).map(noteMessagesActive)
         if currentRules().messagesInSidePane {
-            openSidePane(.messages)
-            if let conversation { (sidePaneUI.controller?.messages)?.open(conversation, animated: false) }
-            return
+            let opened: Bool
+            if let gate {
+                opened = openSidePane(.messages, ifCurrent: gate.ticket, door: gate.door)
+            } else {
+                openSidePane(.messages)
+                opened = true
+            }
+            if opened, let conversation { (sidePaneUI.controller?.messages)?.open(conversation, animated: false) }
+            return opened
+        }
+        if let gate {
+            return showMessagesSurface(opening: conversation, animated: true, ifCurrent: gate.ticket, door: gate.door)
         }
         showMessagesSurface(opening: conversation, animated: true)
+        return true
     }
 
     /// Opens a conversation by the engine's id (the Passport's `onOpenConversation`, a
     /// notification's tap): Messages comes up on it.
     public func openMessages(conversationID: String) {
-        guard let id = UUID(uuidString: conversationID) else { return showMessages() }
+        applyOpenMessages(conversationID: conversationID, gate: nil)
+    }
+
+    /// Gated form of `openMessages(conversationID:)` for deferred work.
+    @discardableResult
+    func openMessages(conversationID: String, ifCurrent ticket: IntentGate.Ticket, door: StaticString) -> Bool {
+        applyOpenMessages(conversationID: conversationID, gate: (ticket, door))
+    }
+
+    @discardableResult
+    private func applyOpenMessages(
+        conversationID: String, gate: (ticket: IntentGate.Ticket, door: StaticString)?
+    ) -> Bool {
+        if let gate, !sidePaneUI.checkCurrent(gate.ticket, door: gate.door) { return false }
+        guard let id = UUID(uuidString: conversationID) else {
+            if let gate { return showMessages(ifCurrent: gate.ticket, door: gate.door) }
+            showMessages()
+            return true
+        }
         // From a Passport over a sheet (Settings, Site Comments): the Passport has gone, and the
         // sheet under it closes too, so the conversation never opens behind it (Messages doesn't
         // show while a sheet is up).
         if let sheet = presentedViewController {
-            guard sheet.isBeingDismissed else { return closeSheet { [weak self] in self?.showMessages(opening: id) } }
+            let ticket = gate?.ticket ?? sidePaneUI.ticket()
+            let door: StaticString = gate?.door ?? "openMessages"
+            guard sheet.isBeingDismissed else {
+                closeSheet { [weak self] in _ = self?.showMessages(opening: id, ifCurrent: ticket, door: door) }
+                return true
+            }
             // Already going (a swipe down): once it has gone, or is back, ask again.
             if let transition = sheet.transitionCoordinator {
-                transition.animate(alongsideTransition: nil) { [weak self] _ in self?.openMessages(conversationID: conversationID) }
-                return
+                transition.animate(alongsideTransition: nil) { [weak self] _ in
+                    _ = self?.openMessages(conversationID: conversationID, ifCurrent: ticket, door: door)
+                }
+                return true
             }
         }
+        if let gate { return showMessages(opening: id, ifCurrent: gate.ticket, door: gate.door) }
         showMessages(opening: id)
+        return true
     }
 
     /// Messages on its list (a sign-in just finished): what the chip opens.
@@ -211,20 +281,28 @@ extension BrowserViewController {
     public var canOpenMessages: Bool { tabsUI.isLaunchDone && view.window != nil && messagesUI.zoom == nil }
 
     /// A notification's tap: whatever sheet is up closes first, then the conversation opens
-    /// (a tap never does nothing because something else was on screen).
-    public func openMessagesFromNotification(conversationID: String?) {
+    /// (a tap never does nothing because something else was on screen). When `ticket` was captured
+    /// before a wait and a newer pane choice arrived meanwhile, the pane change is skipped while
+    /// the conversation remains loaded in Messages' model.
+    public func openMessagesFromNotification(conversationID: String?, ifCurrent ticket: IntentGate.Ticket? = nil) {
+        let ticket = ticket ?? sidePaneUI.ticket()
         afterSheetsClose { [weak self] in
             guard let self else { return }
-            if let conversationID { self.openMessages(conversationID: conversationID) } else { self.showMessages() }
+            if let conversationID {
+                self.openMessages(conversationID: conversationID, ifCurrent: ticket, door: "notification")
+            } else {
+                self.showMessages(ifCurrent: ticket, door: "notification")
+            }
         }
     }
 
     /// A friend request's tap: Messages on its list, then Add Friends over it, where the requests
     /// are answered (docs/decisions.md, "Friend-request notifications").
-    public func showMessagesRequests() {
+    public func showMessagesRequests(ifCurrent ticket: IntentGate.Ticket? = nil) {
+        let ticket = ticket ?? sidePaneUI.ticket()
         afterSheetsClose { [weak self] in
             guard let self else { return }
-            self.showMessages()
+            guard self.showMessages(ifCurrent: ticket, door: "notification.requests") else { return }
             MessagesEntry.showRequests?(self)
         }
     }
@@ -382,14 +460,36 @@ extension BrowserViewController {
     /// The one way Messages opens or closes. It only changes the state (`SidePaneUIState.set`);
     /// the surface, the pane and the bar follow from the change, in the same turn
     /// (`sideRequestDidChange`). Asked for what already is, nothing happens.
-    func setMessagesOpen(_ open: Bool, motion: MessagesSurfaceMotion = .animated, request: Bool = true) {
+    func setMessagesOpen(_ open: Bool, motion: MessagesSurfaceMotion = .animated) {
+        applyMessagesOpen(open, motion: motion, gate: nil)
+    }
+
+    /// Gated form of `setMessagesOpen` for deferred work: applies only while `ticket` is still current.
+    @discardableResult
+    func setMessagesOpen(
+        _ open: Bool, motion: MessagesSurfaceMotion = .animated,
+        ifCurrent ticket: IntentGate.Ticket, door: StaticString
+    ) -> Bool {
+        applyMessagesOpen(open, motion: motion, gate: (ticket, door))
+    }
+
+    @discardableResult
+    private func applyMessagesOpen(
+        _ open: Bool, motion: MessagesSurfaceMotion,
+        gate: (ticket: IntentGate.Ticket, door: StaticString)?
+    ) -> Bool {
+        if let gate, !sidePaneUI.checkCurrent(gate.ticket, door: gate.door) { return false }
         if messagesShowsInPane, motion != .placed {
             if open {
+                if let gate { return openSidePane(.messages, ifCurrent: gate.ticket, door: gate.door) }
                 openSidePane(.messages)
+                return true
             } else if isMessagesOpen {
+                if let gate { return closeSidePane(animated: motion == .animated, ifCurrent: gate.ticket, door: gate.door) }
                 closeSidePane(animated: motion == .animated)
+                return true
             }
-            return
+            return true
         }
         let state = messagesUI
         state.surfaceMotion = motion
@@ -397,11 +497,17 @@ extension BrowserViewController {
         guard open != isMessagesOpen else {
             // Already so. Without motion, the surface is still put where the state says.
             if motion != .animated { renderMessagesSurface() }
-            return
+            return true
         }
         // Closed, the section stays Messages: the pane opens on what it showed last.
-        sidePaneUI.set(requested: open, section: open ? .messages : nil, request: request)
+        if let gate {
+            let applied = sidePaneUI.set(requested: open, section: open ? .messages : nil, ifCurrent: gate.ticket, door: gate.door)
+            if applied { saveSidePaneState() }
+            return applied
+        }
+        sidePaneUI.set(requested: open, section: open ? .messages : nil)
         saveSidePaneState()
+        return true
     }
 
     /// The window's side request changed (`SidePaneUIState.onChange`): what is drawn from it
@@ -653,12 +759,36 @@ extension BrowserViewController {
     /// zoom runs, under the switcher and under a sheet that is not the page sheet: then nothing
     /// changes, the button included.
     private func showMessagesSurface(opening conversation: UUID?, animated: Bool) {
+        applyShowMessagesSurface(opening: conversation, animated: animated, gate: nil)
+    }
+
+    @discardableResult
+    private func showMessagesSurface(
+        opening conversation: UUID?, animated: Bool,
+        ifCurrent ticket: IntentGate.Ticket, door: StaticString
+    ) -> Bool {
+        applyShowMessagesSurface(opening: conversation, animated: animated, gate: (ticket, door))
+    }
+
+    @discardableResult
+    private func applyShowMessagesSurface(
+        opening conversation: UUID?, animated: Bool,
+        gate: (ticket: IntentGate.Ticket, door: StaticString)?
+    ) -> Bool {
+        if let gate, !sidePaneUI.checkCurrent(gate.ticket, door: gate.door) { return false }
         let state = messagesUI
-        guard hasMessages, state.zoom == nil, !isShowingGallery else { return }
-        if presentedViewController != nil, !(presentedViewController is PageSheetController) { return }
+        guard hasMessages, state.zoom == nil, !isShowingGallery else { return false }
+        if presentedViewController != nil, !(presentedViewController is PageSheetController) { return false }
         if isEditingAddress { endAddressEditing() }
-        setMessagesOpen(true, motion: animated ? .animated : .instant)
-        if let conversation { state.surface?.open(conversation, animated: false) }
+        let opened: Bool
+        if let gate {
+            opened = setMessagesOpen(true, motion: animated ? .animated : .instant, ifCurrent: gate.ticket, door: gate.door)
+        } else {
+            setMessagesOpen(true, motion: animated ? .animated : .instant)
+            opened = true
+        }
+        if opened, let conversation { state.surface?.open(conversation, animated: false) }
+        return opened
     }
 
     /// Asks for the page back from the full-screen Messages. Beside the page (the pane) Messages
@@ -668,6 +798,15 @@ extension BrowserViewController {
         dismissPostViewer()
         guard isMessagesSurfaceOpen, messagesUI.zoom == nil else { return }
         setMessagesOpen(false, motion: animated ? .animated : .instant)
+    }
+
+    /// Gated form of `hideMessagesSurface` for deferred work.
+    @discardableResult
+    func hideMessagesSurface(animated: Bool, ifCurrent ticket: IntentGate.Ticket, door: StaticString) -> Bool {
+        guard sidePaneUI.checkCurrent(ticket, door: door) else { return false }
+        dismissPostViewer()
+        guard isMessagesSurfaceOpen, messagesUI.zoom == nil else { return true }
+        return setMessagesOpen(false, motion: animated ? .animated : .instant, ifCurrent: ticket, door: door)
     }
 
     /// The window's width changed sides (a fold, an unfold, an iPad resize), or a card's zoom
@@ -688,7 +827,7 @@ extension BrowserViewController {
                 // this one may already have moved it over Messages for the narrow window, where
                 // it would stay with Messages closed (independent round 27).
                 dismissPostViewer()
-                sidePaneUI.set(requested: false, request: false)
+                sidePaneUI.set(requested: false)
                 return saveSidePaneState()
             }
         }
@@ -719,7 +858,7 @@ extension BrowserViewController {
             // Open, with no pane on screen yet (it was never made in this window, or is hidden).
             if isMessagesOpen, sidePaneUI.controller?.view.isHidden != false {
                 makeSidePaneIfNeeded().show(.messages)
-                setSidePane(open: true, flicked: false, animated: false, request: false)
+                setSidePane(open: true, flicked: false, animated: false)
                 acted = true
             } else if isMessagesOpen, surfaceLeft {
                 // The layout already showed the pane again (`applySidePaneLayout`) but left its
@@ -734,7 +873,7 @@ extension BrowserViewController {
             if !sidePaneUI.isAnimating, (duo.layout?.sidePaneColumn != nil) != sidePaneUI.isRequested {
                 acted = true
                 if sidePaneUI.controller != nil {
-                    setSidePane(open: sidePaneUI.isRequested, flicked: false, animated: false, request: false)
+                    setSidePane(open: sidePaneUI.isRequested, flicked: false, animated: false)
                 } else {
                     updateDuoLayout()
                     updatePageInsets()
@@ -871,7 +1010,6 @@ extension BrowserViewController {
         let state = messagesUI
         guard state.zoom == nil, !isShowingGallery, !state.isOfferingCardToApp else { return }
         if presentedViewController != nil { return }
-        sidePaneUI.noteRequest()
         let url = Self.postAddress(for: post.card)
         if messagesOpenSiteComment(url) { return }
         // iOS first: the app that claims the link opens it, as a link tapped anywhere would
@@ -887,7 +1025,7 @@ extension BrowserViewController {
         state.debugOfferStarts += 1
         updateDebugCardOffers()
         #endif
-        let ticket = sidePaneUI.intents.ticket()
+        let ticket = sidePaneUI.ticket()
         // The page beside (or under) Messages now, and how many pages had been asked of it.
         let page = currentTab
         let pageRequests = page?.pageRequests
@@ -900,7 +1038,11 @@ extension BrowserViewController {
         Task { [weak self, weak controller] in
             let opened = await AppLinkCenter.shared.check(
                 original, source: "card", in: scene,
-                isWanted: { [weak self] in self?.sidePaneUI.intents.isCurrent(ticket) ?? false }
+                isWanted: { [weak self] in
+                    guard let self else { return false }
+                    return self.currentTab === page && self.currentTab?.pageRequests == pageRequests
+                        && viewerPage?.pageRequests == viewerRequests
+                }
             )
             guard let self else { return }
             self.messagesUI.isOfferingCardToApp = false
@@ -909,16 +1051,11 @@ extension BrowserViewController {
             self.updateDebugCardOffers()
             #endif
             guard !opened else { return }
-            // Any newer user request meanwhile (a page, Messages closed or another section even if
-            // opened again, divider change, link tap: `SidePaneUIState.intents`), or any page asked
-            // of that tab (Codex r55), drops the stale card offer quietly.
-            guard let controller, self.sidePaneUI.intents.isCurrent(ticket), self.isMessagesOpen,
-                  self.currentTab === page, self.currentTab?.pageRequests == pageRequests,
-                  viewerPage?.pageRequests == viewerRequests else {
-                Signposts.signposter.emitEvent(Signposts.staleIntentDropped, "cardOffer")
-                return
-            }
-            self.messagesOpenPostInPlain(post, from: controller)
+            // Keep content guards about a newer page asked of the same tab (Codex r55, r58, r59);
+            // side-pane state never drops the post itself (only any pane change it makes is gated).
+            guard self.currentTab === page, self.currentTab?.pageRequests == pageRequests,
+                  viewerPage?.pageRequests == viewerRequests else { return }
+            self.messagesOpenPostInPlain(post, from: controller, ifCurrent: ticket, door: "cardOffer")
         }
     }
 
@@ -948,11 +1085,9 @@ extension BrowserViewController {
     }
     #endif
 
-    /// A newer user request arrived (a page, or input outside Messages while a card waits): bumps
-    /// the window's intent gate so deferred work started earlier drops quietly when it finishes.
-    func messagesNewerPageAsked() {
-        sidePaneUI.noteRequest()
-    }
+    /// Hook for callers that notify Messages of a newer page ask; does not touch the side-pane
+    /// intent gate (only side-pane state changes bump `SidePaneUIState.intents`).
+    func messagesNewerPageAsked() {}
 
     /// The window's input while a card's post waits on iOS (`BrowserWindow.sendEvent`): a
     /// finger put down outside Messages (the bar, its menus, the page, its edge, a pull to
@@ -978,18 +1113,33 @@ extension BrowserViewController {
     }
 
     /// A card's post opens in Plain: no app took its link.
-    private func messagesOpenPostInPlain(_ post: MessagesPost, from controller: MessagesViewController) {
+    private func messagesOpenPostInPlain(
+        _ post: MessagesPost, from controller: MessagesViewController?,
+        ifCurrent ticket: IntentGate.Ticket? = nil, door: StaticString = "cardOffer"
+    ) {
         let state = messagesUI
         guard state.zoom == nil, !isShowingGallery, presentedViewController == nil else { return }
         let url = Self.postAddress(for: post.card)
-        // The post opens in the viewer over the chat, never in a new tab (owner, 2026-12-07;
-        // docs/research/post-viewing.md). What follows is the post tab this replaced: kept for an
-        // address the viewer does not load.
-        if openPostViewer(post, from: controller) { return }
-        guard controller === state.surface, isMessagesSurfaceOpen else {
-            // Beside the page: the conversation stays where it is.
+        // The post opens in the viewer over the chat while Messages still shows the chat, never in
+        // a new tab (owner, 2026-12-07; docs/research/post-viewing.md). When Messages left while
+        // waiting, or for an address the viewer does not load, it opens as its page below.
+        let showsChat = isMessagesOpen && controller != nil && (
+            (messagesShowsInPane && controller === sidePaneUI.controller?.messages)
+            || (!messagesShowsInPane && controller === state.surface && isMessagesSurfaceOpen)
+        )
+        if showsChat, let controller, openPostViewer(post, from: controller, ifCurrent: ticket, door: door) { return }
+        // Do not run the surface-hiding zoom when a stale ticket would drop hiding Messages anyway:
+        // open the post as its page and let the gate drop the pane change.
+        let zoomAllowed = ticket.map { sidePaneUI.intents.isCurrent($0) } ?? true
+        guard let controller, controller === state.surface, isMessagesSurfaceOpen, zoomAllowed else {
+            // Beside the page (or Messages left while waiting): the post opens as its page; any
+            // pane change goes through the gate.
             Signposts.signposter.emitEvent(Signposts.messagesOpenPost, "pane")
-            givePageItsRoom(for: .chat)
+            if let ticket {
+                givePageItsRoom(for: .chat, ifCurrent: ticket, door: door)
+            } else {
+                givePageItsRoom(for: .chat)
+            }
             let tab = session.tabs.newTab(url: url)
             openPost(post.card, in: tab)
             show(tab)
@@ -1016,6 +1166,7 @@ extension BrowserViewController {
         setChromeGalleryProgress(1)
         state.zoomGeneration += 1
         let generation = state.zoomGeneration
+        state.zoomTicket = ticket ?? sidePaneUI.ticket()
         let source = MessagesZoomSource(controller)
         state.zoomSource = source
         let transition = TabGalleryTransition(
@@ -1041,13 +1192,20 @@ extension BrowserViewController {
         guard generation == state.zoomGeneration, let surface = state.surface else { return }
         state.zoom = nil
         state.zoomSource = nil
+        let ticket = state.zoomTicket ?? sidePaneUI.ticket()
+        state.zoomTicket = nil
         // The window may have changed sides while the zoom ran: where Messages shows follows.
         defer { messagesFollowLayout() }
         switch end {
         case .page:
-            // The tab is the screen; Messages waits under it, at the card.
-            setMessagesOpen(false, motion: .placed)
-            surface.view.isHidden = true
+            // The tab is the screen; Messages waits under it, at the card (gated against newer
+            // pane choices while the zoom ran).
+            if setMessagesOpen(false, motion: .placed, ifCurrent: ticket, door: "messagesOpenEnded") {
+                surface.view.isHidden = true
+            } else if isMessagesSurfaceOpen {
+                view.bringSubviewToFront(surface.view)
+                setChromeHiddenForGallery(true, animated: false)
+            }
             if let tab, tab === currentTab {
                 holdMessagesPostPicture(
                     messagesPostPicture(picture, for: tab, size: webContainer.bounds.size, top: session.pool.obscuredTop(for: tab)), over: tab
@@ -1056,8 +1214,9 @@ extension BrowserViewController {
         case .gallery:
             // Turned back to the card mid-way: the tab goes.
             if isShowingGallery {
-                setMessagesOpen(false, motion: .placed, request: false)
-                surface.view.isHidden = true
+                if setMessagesOpen(false, motion: .placed, ifCurrent: ticket, door: "messagesOpenEnded.gallery") {
+                    surface.view.isHidden = true
+                }
                 setChromeHiddenForGallery(false, animated: false)
             } else {
                 view.bringSubviewToFront(surface.view)
@@ -1195,6 +1354,7 @@ extension BrowserViewController {
         state.zoomGeneration += 1
         let generation = state.zoomGeneration
         state.backZoomGeneration = generation
+        state.zoomTicket = sidePaneUI.ticket()
         state.pageAskedDuringBack = nil
         let source = MessagesZoomSource(surface)
         state.zoomSource = source
@@ -1228,6 +1388,8 @@ extension BrowserViewController {
         guard generation == state.zoomGeneration, let surface = state.surface else { return }
         state.zoom = nil
         state.zoomSource = nil
+        let ticket = state.zoomTicket ?? sidePaneUI.ticket()
+        state.zoomTicket = nil
         let asked = state.pageAskedDuringBack
         state.pageAskedDuringBack = nil
         // `messagesBeginBack` took the keys from the page: whatever the end, once it is settled,
@@ -1240,13 +1402,18 @@ extension BrowserViewController {
         // A page asked for while the zoom ran (from outside, a link's menu) was the newer
         // intent: Messages does not come up over it (below), and the rest of its room (Full
         // Width, the post viewer) comes through the one door before the layout moves anything.
-        defer { if let asked { givePageItsRoom(for: asked.ask, animated: asked.animated) } }
+        defer {
+            if let asked {
+                givePageItsRoom(for: asked.ask, animated: asked.animated, ifCurrent: asked.ticket, door: "messagesBackEnded.pageAsked")
+            }
+        }
         switch end {
         case .gallery:
             // The switcher came up meanwhile: it is the screen; Messages steps aside.
             guard !isShowingGallery else {
-                surface.view.isHidden = true
-                setMessagesOpen(false, motion: .placed, request: false)
+                if setMessagesOpen(false, motion: .placed, ifCurrent: ticket, door: "messagesBackEnded.gallery") || !isMessagesSurfaceOpen {
+                    surface.view.isHidden = true
+                }
                 setChromeHiddenForGallery(false, animated: false)
                 return
             }
@@ -1260,24 +1427,35 @@ extension BrowserViewController {
                 if messagesShowsInPane {
                     // The window widened meanwhile: the full-window card has no place; it goes
                     // as a short swipe's does.
-                    surface.view.isHidden = true
-                    setMessagesOpen(false, motion: .placed, request: false)
+                    if setMessagesOpen(false, motion: .placed, ifCurrent: ticket, door: "messagesBackEnded.widened") || !isMessagesSurfaceOpen {
+                        surface.view.isHidden = true
+                    }
                     setChromeHiddenForGallery(false, animated: true)
-                } else {
+                } else if setMessagesOpen(true, motion: .placed, ifCurrent: ticket, door: "messagesBackEnded.leave") {
                     // Landed in the card, it leaves over the page at once, one move.
-                    setMessagesOpen(true, motion: .placed, request: false)
                     view.bringSubviewToFront(surface.view)
                     setChromeHiddenForGallery(true, animated: false)
-                    setMessagesOpen(false, motion: asked?.animated == false ? .instant : .animated, request: false)
+                    let leaveTicket = sidePaneUI.ticket()
+                    setMessagesOpen(
+                        false, motion: asked?.animated == false ? .instant : .animated,
+                        ifCurrent: leaveTicket, door: "messagesBackEnded.leave"
+                    )
+                } else if !isMessagesSurfaceOpen {
+                    surface.view.isHidden = true
+                    setChromeHiddenForGallery(false, animated: false)
                 }
                 return
             }
             // In the card: Messages is the screen now, and the tab goes, unless it changed
             // meanwhile (navigated, Reader): then it stays, under it.
-            setMessagesOpen(true, motion: .placed)
-            view.bringSubviewToFront(surface.view)
-            // The bar stays out: Messages is the screen.
-            setChromeHiddenForGallery(true, animated: false)
+            if setMessagesOpen(true, motion: .placed, ifCurrent: ticket, door: "messagesBackEnded") {
+                view.bringSubviewToFront(surface.view)
+                // The bar stays out: Messages is the screen.
+                setChromeHiddenForGallery(true, animated: false)
+            } else if !isMessagesSurfaceOpen {
+                surface.view.isHidden = true
+                setChromeHiddenForGallery(false, animated: false)
+            }
             if let tab, session.tabs.existingTab(tab.id) != nil, messagesMayCloseForBack(tab) {
                 MessagesEntry.openers[tab.id] = nil
                 saveMessagesOpeners()
@@ -1286,8 +1464,9 @@ extension BrowserViewController {
             }
         case .page:
             // Back on the page (the swipe let go short): Messages leaves and the bar returns.
-            surface.view.isHidden = true
-            setMessagesOpen(false, motion: .placed)
+            if setMessagesOpen(false, motion: .placed, ifCurrent: ticket, door: "messagesBackEnded.page") || !isMessagesSurfaceOpen {
+                surface.view.isHidden = true
+            }
             setChromeHiddenForGallery(false, animated: true)
         }
     }

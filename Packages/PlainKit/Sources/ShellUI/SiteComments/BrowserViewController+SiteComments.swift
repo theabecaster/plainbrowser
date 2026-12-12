@@ -250,10 +250,11 @@ extension BrowserViewController {
             guard let self else { return }
             // Reopening the thread starts at the comment the link was in.
             self.siteCommentsUI.cameFrom[host] = comment
+            let ticket = self.sidePaneUI.ticket()
             // The sheet closes as the tab opens: the app first where one claims the link, else a
             // new tab after the page, through the entry every tapped link uses.
             self.closeSheet { [weak self] in
-                Task { await self?.openLink(url, from: .comments) }
+                Task { await self?.openLink(url, from: .comments, ticket: ticket) }
             }
         }
         model.onNeedsPassport = { [weak self, weak hosting, weak model] intent in
@@ -287,7 +288,11 @@ extension BrowserViewController {
                 self?.siteCommentsUI.hooks.messages?.friends.first { $0.id.lowercased() == account.lowercased() }?.conversationID
             }
             model.onMessageFriend = { [weak self] conversation in
-                self?.closeSheet { [weak self] in self?.openMessages(conversationID: conversation) }
+                guard let self else { return }
+                let ticket = self.sidePaneUI.ticket()
+                self.closeSheet { [weak self] in
+                    _ = self?.openMessages(conversationID: conversation, ifCurrent: ticket, door: "siteComments.messageFriend")
+                }
             }
             model.makePerson = { comment in
                 guard let account = comment.authorID, let handle = comment.handle else { return nil }

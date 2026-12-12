@@ -58,7 +58,10 @@ extension BrowserViewController {
     /// with Messages in the side pane it takes the page area beside the chat, in a fade.
     /// - Returns: false when the card's address is not one the viewer loads.
     @discardableResult
-    func openPostViewer(_ post: MessagesPost, from controller: MessagesViewController) -> Bool {
+    func openPostViewer(
+        _ post: MessagesPost, from controller: MessagesViewController,
+        ifCurrent ticket: IntentGate.Ticket? = nil, door: StaticString = "cardOffer"
+    ) -> Bool {
         guard let content = PostViewerContent(post.card) else { return false }
         let state = messagesUI
         let viewer = viewerUI
@@ -153,7 +156,11 @@ extension BrowserViewController {
         switch placement {
         case .pageArea:
             // The pane gives the page area its room, as it did for a post's tab.
-            givePageItsRoom(for: .post)
+            if let ticket {
+                givePageItsRoom(for: .post, ifCurrent: ticket, door: door)
+            } else {
+                givePageItsRoom(for: .post)
+            }
             placePostViewer(viewerView, placement)
             // Beside the chat: nothing to zoom from across the divider. A fade (ui-motion §4.2).
             signposter.endInterval(Signposts.postViewerOpenFirstFrame, firstFrame)

@@ -298,5 +298,30 @@ struct DebugFadeCheckTests {
         #expect(check.issues.count == 1)
         #expect(check.issues.first?.hasPrefix("jump") == true)
     }
+
+    /// A flash across opacity animation-id changes (1.00 none -> 0.50 A -> 1.00 B -> 1.00 none;
+    /// second round 33) is caught by the boundary rule (`DebugOpacityEdges`).
+    @Test func aFlashAcrossAnimationChangesIsCaught() {
+        var edges = DebugOpacityEdges()
+        let first = edges.add(1.00, animation: nil, at: 10.0)
+        let drop = edges.add(0.50, animation: "opacity|A", at: 10.0 + 1.0 / 60)
+        let back = edges.add(1.00, animation: "opacity|B", at: 10.0 + 2.0 / 60)
+        let end = edges.add(1.00, animation: nil, at: 10.0 + 3.0 / 60)
+        #expect(!first)
+        #expect(drop)
+        #expect(back)
+        #expect(!end)
+    }
+
+    /// A fade starting where opacity already sits (1.00 none -> 0.98 A -> 0.95 A) is no edge pop.
+    @Test func aFadeStartingWhereItIsIsNoEdge() {
+        var edges = DebugOpacityEdges()
+        let first = edges.add(1.00, animation: nil, at: 10.0)
+        let start = edges.add(0.98, animation: "opacity|A", at: 10.0 + 1.0 / 60)
+        let next = edges.add(0.95, animation: "opacity|A", at: 10.0 + 2.0 / 60)
+        #expect(!first)
+        #expect(!start)
+        #expect(!next)
+    }
 }
 #endif

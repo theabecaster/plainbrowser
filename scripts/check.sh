@@ -78,6 +78,8 @@ if ! python3 scripts/lib/check_select.py --lint; then
 fi
 # Fixed sleeps in tests only go down: a sleep before a check fails on a loaded test Mac.
 python3 scripts/lib/test_sleeps.py || exit 2
+# Deferred work in ShellUI must change the side pane only through gated setters (ifCurrent:).
+python3 scripts/lib/pane_gate_lint.py || exit 2
 # Frameworks the app loads on first use, never at launch: an import in any app source links the
 # framework, and dyld then loads it before main on every launch (docs/decisions.md, "PassKit
 # loads on the first pass": 50 to 70 ms and 4 MB). They are called by name (`WalletPassKit`,

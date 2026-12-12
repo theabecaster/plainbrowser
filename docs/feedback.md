@@ -4,6 +4,12 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **Late answers outside the side pane (Codex r80, second round 33, 2026-12-12): follow-ups, not part of msg-button-taps.**
+  - A page link tap while an external link's app check waits can be overtaken when the external link finishes.
+  - A second card tap while the first card's app check waits is ignored until the first check answers.
+  - Leaving a conversation while its card's app check waits still opens that post over the next chat.
+  - A late external arrival still dismisses the tab switcher or address editing when it opens its tab.
+
 - **Show the page under Full Width or a covered split half (owner decision, 2026-12-10): open.**
   When Messages (or any side pane section) has the whole width, or a split's half is under the
   pane, and the user types an address, picks a tab, opens New Tab or uses Switch to Window, the

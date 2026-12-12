@@ -1,14 +1,15 @@
-/// One rule for every piece of work that finishes after a wait (iOS's app-link answer or its
-/// arrival timeout, a card's post opening, a page arriving from another app, a late link): it acts
-/// only if no newer user request came since it started; otherwise it is dropped quietly, with a
-/// signpost. What the window shows always equals the person's last request.
+/// One rule for every deferred side-pane change (a late app-link answer or arrival timeout, a
+/// card's post opening, a zoom ending, a notification open): it changes the side pane only if no
+/// newer pane change came since the work started; otherwise its pane effect is dropped quietly,
+/// with a signpost, while its content (tab, page, post) still opens. What the side pane shows
+/// always equals the person's last pane request.
 public struct IntentGate: Sendable {
-    /// Monotonic counter of user requests in one window.
+    /// Monotonic counter of side-pane changes in one window.
     public private(set) var generation: UInt64 = 0
 
     public init() {}
 
-    /// Records a newer user request, invalidating every ticket taken before this call.
+    /// Records a newer side-pane change, invalidating every ticket taken before this call.
     public mutating func request() {
         generation &+= 1
     }
@@ -23,7 +24,7 @@ public struct IntentGate: Sendable {
         Ticket(generation: generation)
     }
 
-    /// True while no newer user request has arrived since `ticket` was taken.
+    /// True while no newer side-pane change has arrived since `ticket` was taken.
     public func isCurrent(_ ticket: Ticket) -> Bool {
         ticket.generation == generation
     }

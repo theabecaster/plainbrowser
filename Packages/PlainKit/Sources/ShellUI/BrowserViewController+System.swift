@@ -18,7 +18,10 @@ extension BrowserViewController {
         Signposts.signposter.emitEvent(Signposts.systemCommand, "\(command.signpostName, privacy: .public)")
         // A later command supersedes a Show Tabs still waiting for the saved tabs: the gallery
         // must not pop up over what the user asked for next.
-        if command != .showTabs { showTabsAwaitingSession = false }
+        if command != .showTabs {
+            showTabsAwaitingSession = false
+            showTabsTicket = nil
+        }
         // A Passport link (a friend's code, an invite) opens the Passport, not a page.
         if case .open(let url, _) = command, PassportLinkCenter.shared.take(url) { return }
         // A comment's link (`plainbrowser.com/c#<host>/<id>`) opens its thread, not a page.
@@ -53,6 +56,7 @@ extension BrowserViewController {
             // for them, or for the restore to end without them (a failed read).
             guard session.tabs.isRestoreDone else {
                 showTabsAwaitingSession = true
+                showTabsTicket = sidePaneUI.ticket()
                 return
             }
             guard !isShowingGallery else { return }
@@ -68,8 +72,15 @@ extension BrowserViewController {
     /// The saved tabs are in: a Show Tabs that waited for them runs now.
     func sessionDidLoadForCommands() {
         guard showTabsAwaitingSession else { return }
+        let ticket = showTabsTicket ?? sidePaneUI.ticket()
         showTabsAwaitingSession = false
-        perform(.showTabs)
+        showTabsTicket = nil
+        let root = navigationController ?? self
+        if root.presentedViewController != nil { root.dismiss(animated: false) }
+        givePageItsRoom(for: .outside, animated: false, ifCurrent: ticket, door: "system.showTabs")
+        guard !isShowingGallery else { return }
+        endAddressEditing()
+        if presentGallery(source: "system") == nil { beginAddressEditing() }
     }
 }
 

@@ -1,0 +1,8 @@
+# Allowlist for scripts/lib/pane_gate_lint.py
+#
+# Format: <file>:<function> # <reason>
+# `<file>` is relative to Packages/PlainKit/Sources/ShellUI (or to the repo root).
+#
+# Only user-input paths that legitimately run inside a tracked closure belong here
+# (for example, a gesture completion that is the person's own drag). All deferred work
+# must use the `ifCurrent:` gated pane setters instead.

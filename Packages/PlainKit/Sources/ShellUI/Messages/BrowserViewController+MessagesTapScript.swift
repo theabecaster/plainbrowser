@@ -51,8 +51,12 @@ import WebEngine
 //           the run's first tap and the start of its settle wait, else 0.
 //   w:      1 when every `w` moved the divider and it was still settling when the next step
 //           began, 0 when not, `-` if the run has no `w`.
-//   full:   1 when the pane had the whole width at the end of `F`, 0 when not, `-` if the run
-//           has no `F`.
+//   full:   1 when the pane had the whole width at the report, 0 when not, `-` if the run has
+//           no `F`.
+//   section: the pane's section at the report (`reader`, `find`, `history`, `messages`), or `-`
+//           when closed.
+//   links:  `<started>/<answered>` link checks started and answered by `openWebLink` during the
+//           run (settle waits up to 10 s for started checks to answer).
 //   frames: the run's frames on the main thread, how many came later than one and a half frame
 //           times, and the longest wait in ms (the toggle's hitches, as the simulator shows them).
 extension BrowserViewController {
@@ -114,7 +118,7 @@ extension BrowserViewController {
                 view.bringSubviewToFront(report)
                 var mid = "ok"
                 var done = "-"
-                var full = "-"
+                var sawF = false
                 var frame = 0
                 var cut = 0
                 var sawW = false
@@ -122,6 +126,8 @@ extension BrowserViewController {
                 var awaitingDividerNext = false
                 var tapping = false
                 var startSize = view.bounds.size
+                let linksStartedBefore = messagesUI.debugLinkCheckStarts
+                let linksAnsweredBefore = messagesUI.debugLinkCheckAnswers
                 // Each of Messages' views, as drawn: never a jump, never in or out of sight in place.
                 let surfaceMotion = DebugDrawnMotion(name: "surface")
                 let paneMotion = DebugDrawnMotion(name: "pane")
@@ -177,7 +183,8 @@ extension BrowserViewController {
                         if !messagesShowsInPane { want = false }
                     } else if step.op == "c", let link {
                         // A link sent as Site Comments sends it: asks iOS first, then opens a tab.
-                        Task { await self.openLink(link, from: .comments) }
+                        let ticket = sidePaneUI.ticket()
+                        Task { await self.openLink(link, from: .comments, ticket: ticket) }
                     } else if step.op == "s" {
                         // A swipe that sends Messages away: the pane's divider flung to the edge,
                         // as a drag does, through the divider's own gate (refused while the pane
@@ -219,6 +226,7 @@ extension BrowserViewController {
                         // Beside the page, wait until the pane is at rest, then take the whole
                         // width (`toggleSidePaneTakeOver`) and wait for the settle to end. Does
                         // not change `want`. Nothing over the window.
+                        sawF = true
                         if messagesShowsInPane {
                             for _ in 0..<120 where sidePaneUI.isAnimating || !sidePaneUI.isRequested
                                 || sidePaneUI.controller?.view.isHidden != false || sidePaneUI.divider?.isActive == true {
@@ -228,9 +236,6 @@ extension BrowserViewController {
                             for _ in 0..<120 where !sidePaneUI.takesOver || sidePaneUI.divider?.isActive == true {
                                 try? await Task.sleep(for: .milliseconds(8))
                             }
-                            full = sidePaneUI.takesOver && sidePaneUI.divider?.isActive != true ? "1" : "0"
-                        } else {
-                            full = "0"
                         }
                     } else if step.op == "D" {
                         // Done tapped where it is drawn, while Messages still rises over the
@@ -287,6 +292,17 @@ extension BrowserViewController {
                 // Long enough for the slowest spring to settle, at the strips' slowed speed too.
                 let pace = max(SpringDriver.debugTimeScale, 0.05)
                 try? await Task.sleep(for: .seconds(2 / pace))
+                // Wait (up to 10 s) until every link check started in this run has answered.
+                let linksDeadline = ContinuousClock.now + .seconds(10)
+                var waitedForLinks = false
+                while (messagesUI.debugLinkCheckAnswers - linksAnsweredBefore) < (messagesUI.debugLinkCheckStarts - linksStartedBefore),
+                      ContinuousClock.now < linksDeadline {
+                    waitedForLinks = true
+                    try? await Task.sleep(for: .milliseconds(50))
+                }
+                if waitedForLinks {
+                    try? await Task.sleep(for: .milliseconds(250))
+                }
                 watch.stop()
                 let fades = messagesUI.debugFades?.issues ?? []
                 let unseen = messagesUI.debugFades?.unseen ?? 0
@@ -294,10 +310,14 @@ extension BrowserViewController {
                 let pops = surfaceMotion.pops + paneMotion.pops + fades.count
                 let popAt = surfaceMotion.first != "-" ? surfaceMotion.first : paneMotion.first != "-" ? paneMotion.first : fades.first.map { "fade:" + $0 } ?? "-"
                 let wide = surfaceMotion.wide + paneMotion.wide
+                let startedLinks = messagesUI.debugLinkCheckStarts - linksStartedBefore
+                let answeredLinks = messagesUI.debugLinkCheckAnswers - linksAnsweredBefore
+                let section = sidePaneUI.isRequested ? sidePaneUI.section.rawValue : "-"
+                let full = !sawF ? "-" : (messagesShowsInPane && sidePaneUI.isRequested && sidePaneUI.takesOver && sidePaneUI.divider?.isActive != true ? "1" : "0")
                 report.accessibilityLabel = "rest"
                 lines.append(
                     "\(run.name) want=\(want ? 1 : 0) button=\(debugMessagesButtonSelected ? 1 : 0) owner=\(isMessagesOpen ? 1 : 0) "
-                        + "shown=\(debugMessagesShown ? 1 : 0) page=\(debugPageTakesTouches ? 1 : 0) mid=\(mid) pops=\(pops) popAt=\(popAt) unseen=\(unseen) cut=\(cut) w=\(w) full=\(full) done=\(done) "
+                        + "shown=\(debugMessagesShown ? 1 : 0) page=\(debugPageTakesTouches ? 1 : 0) mid=\(mid) pops=\(pops) popAt=\(popAt) unseen=\(unseen) cut=\(cut) w=\(w) full=\(full) section=\(section) links=\(startedLinks)/\(answeredLinks) done=\(done) "
                         + "tabs=\(session.tabs.userTabCount(private: false)) form=\(messagesShowsInPane ? "pane" : "surface") chrome=\(debugChromeShown ? 1 : 0) gone=\(debugMessagesGone ? 1 : 0) "
                         + "frames=\(watch.frames),late\(watch.late),worst\(Int((watch.worst * 1000).rounded())),wide\(wide) view=\(debugMessagesViewState)"
                 )
@@ -669,6 +689,7 @@ private final class DebugDrawnMotion {
     private var opacityBackstop = DebugOpacityBackstop()
     private var steadyOpacity = DebugSteadyOpacity()
     private var opacityReversal = DebugOpacityReversal()
+    private var opacityEdges = DebugOpacityEdges()
     private static let omega = 2 * CGFloat.pi / 0.32
     private static let slack: CGFloat = 1.1
 
@@ -700,6 +721,7 @@ private final class DebugDrawnMotion {
             opacityBackstop.reset()
             steadyOpacity.reset()
             opacityReversal.reset()
+            opacityEdges.reset()
             return
         }
         // How far apart the two frames were made: at most `long`, at least `short`.
@@ -712,12 +734,14 @@ private final class DebugDrawnMotion {
             opacityBackstop.reset()
             steadyOpacity.reset()
             opacityReversal.reset()
+            opacityEdges.reset()
         case (nil, let now?):
             speed = nil
             speedFromRest = (pull * slack * long, long)
             opacityBackstop.reset()
             steadyOpacity.reset()
             opacityReversal.reset()
+            opacityEdges.reset()
             let reach = 0.5 * pull * long * long * slack + 2
             if now.depth > reach, now.opacity > 0.05 + 12 * long {
                 pop("in,f\(frame),d\(Int(now.depth)),max\(Int(reach)),o\(Self.text(now.opacity))")
@@ -728,6 +752,7 @@ private final class DebugDrawnMotion {
             opacityBackstop.reset()
             steadyOpacity.reset()
             opacityReversal.reset()
+            opacityEdges.reset()
             if before.depth > 0, before.opacity > 0.05 + 12 * long {
                 pop("out,f\(frame),d\(Int(before.depth)),o\(Self.text(before.opacity))")
             }
@@ -738,6 +763,7 @@ private final class DebugDrawnMotion {
                 opacityBackstop.reset()
                 steadyOpacity.reset()
                 opacityReversal.reset()
+                opacityEdges.reset()
                 return
             }
             if steadyOpacity.isEmpty { _ = steadyOpacity.add(before.opacity, animated: before.opacityAnimated, at: previous.time.read) }
@@ -755,6 +781,10 @@ private final class DebugDrawnMotion {
             if opacityReversal.isEmpty { _ = opacityReversal.add(before.opacity, animation: before.opacityAnimation) }
             if opacityReversal.add(now.opacity, animation: now.opacityAnimation) {
                 pop("reverse,f\(frame),\(Self.text(before.opacity))>\(Self.text(now.opacity))")
+            }
+            if opacityEdges.isEmpty { _ = opacityEdges.add(before.opacity, animation: before.opacityAnimation, at: previous.time.read) }
+            if opacityEdges.add(now.opacity, animation: now.opacityAnimation, at: time.read) {
+                pop("edge,f\(frame),\(Self.text(before.opacity))>\(Self.text(now.opacity))")
             }
             let moved = zip(now.edges, before.edges).map { $0 - $1 }
             if short < long / 2, moved.contains(where: { abs($0) > 2 }) { wide += 1 }
@@ -907,6 +937,28 @@ struct DebugOpacityReversal {
             }
             return false
         }
+    }
+}
+
+/// Opacity across an opacity-animation boundary (none->A, A->B, A->none) must stay continuous:
+/// whenever `opacityAnimation` changes between two samples, the new opacity must be within
+/// `12 * max(readInterval, 1/60) + 0.02` of the previous sample, else it pops (second round 33:
+/// catches a flash masked by back-to-back opacity animations).
+struct DebugOpacityEdges {
+    static let slack: CGFloat = 0.02
+    private var last: (opacity: CGFloat, animation: String?, time: CFTimeInterval)?
+
+    var isEmpty: Bool { last == nil }
+
+    mutating func reset() { last = nil }
+
+    /// Adds a frame's drawn opacity, opacity-animation id, and read time; true when an animation-id
+    /// boundary jumps past the allowed rate.
+    mutating func add(_ opacity: CGFloat, animation: String?, at time: CFTimeInterval) -> Bool {
+        defer { last = (opacity, animation, time) }
+        guard let last, animation != last.animation else { return false }
+        let interval = max(time - last.time, 1.0 / 60)
+        return abs(opacity - last.opacity) > DebugFadeCheck.limit * CGFloat(interval) + Self.slack
     }
 }
 

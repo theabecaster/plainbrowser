@@ -14,6 +14,18 @@ import WebEngine
 
 // MARK: - Links from other apps
 
+/// How an arriving link's side-pane effect (`givePageItsRoom`) is gated. Content (making the tab
+/// and loading the link) is never dropped.
+enum ArrivalPaneGate {
+    /// Synchronous arrival with no wait: applies immediately.
+    case immediate
+    /// Deferred arrival in its original window: applies only while `ticket` is still current.
+    case ifCurrent(IntentGate.Ticket, StaticString)
+    /// Fallback window (the arrival's ticket belongs to another window): skips the pane change
+    /// and emits the stale-intent signpost.
+    case drop(StaticString)
+}
+
 extension BrowserViewController {
     /// A web link Plain was asked to open from outside. `.otherApp` (another app or a
     /// notification, Plain being the default browser, docs/research/sign-in.md) is offered to the
@@ -42,11 +54,11 @@ extension BrowserViewController {
     /// load's redirect hops are offered to apps until the page commits (a tracker link that ends
     /// in an app), and the tab closes when one takes it.
     @discardableResult
-    func showArrival(_ link: URL, offersRedirects: Bool) -> Tab {
+    func showArrival(_ link: URL, offersRedirects: Bool, paneGate: ArrivalPaneGate = .immediate) -> Tab {
         // Without its click identifiers (`LinkTracking`), as Safari loads a link from Mail or
         // Messages. An app that claims the link got it as it was sent, before this.
         let url = LinkTracking.cleanedNoting(link, for: .navigation, at: "open")
-        let tab = arrivalTab()
+        let tab = arrivalTab(paneGate: paneGate)
         if offersRedirects {
             tab.loadFromOutside(url, closesTabOnHandoff: true)
         } else {
@@ -59,7 +71,7 @@ extension BrowserViewController {
 
     /// The tab arriving content lands in, on screen. Before the saved tabs are in, the tab joins
     /// them and stays on screen (`EngineTabs.restoreSession`).
-    func arrivalTab() -> Tab {
+    func arrivalTab(paneGate: ArrivalPaneGate = .immediate) -> Tab {
         // Sheets (Settings, History...) and the previous page's questions close so the new page
         // is what shows. A question closed unanswered gets its safe answer (cancel, deny): its
         // alert is released, and `PromptAnswer` answers with the fallback.
@@ -72,9 +84,16 @@ extension BrowserViewController {
         // (principle 1).
         let isPrivate = showsPrivateMode
         endAddressEditing()
-        // The arrival's intent ticket is still current (stale ones drop in `AppLinkCenter`):
-        // Messages over the page gives it back.
-        givePageItsRoom(for: .outside)
+        // Only the pane effect is gated: the arriving tab still opens even after a newer pane
+        // request.
+        switch paneGate {
+        case .immediate:
+            givePageItsRoom(for: .outside)
+        case .ifCurrent(let ticket, let door):
+            givePageItsRoom(for: .outside, ifCurrent: ticket, door: door)
+        case .drop(let door):
+            Signposts.signposter.emitEvent(Signposts.staleIntentDropped, "\(door, privacy: .public)")
+        }
         let previous = currentTab?.id
         let tab = tabForArrivingContent(private: isPrivate)
         AppLinkCenter.shared.notePrevious(previous, for: tab)
@@ -126,14 +145,13 @@ extension BrowserViewController {
     /// A custom scheme from a chat or a comment asks as a tapped page link does; from a post
     /// frame or a card it is refused.
     @discardableResult
-    public func openLink(_ url: URL, from source: LinkSource) async -> OpenedLink {
-        if source != .otherApp && source != .system { sidePaneUI.noteRequest() }
+    public func openLink(_ url: URL, from source: LinkSource, ticket: IntentGate.Ticket? = nil) async -> OpenedLink {
         switch AppLinkRules.tappedLink(url) {
         case .web:
-            return await openWebLink(url, from: source)
+            return await openWebLink(url, from: source, ticket: ticket)
         case .fallback(let page):
             guard source.allowsOtherSchemes else { return .nothing }
-            return await openWebLink(page, from: source)
+            return await openWebLink(page, from: source, ticket: ticket)
         case .open:
             return await openOtherScheme(url, from: source, asking: false)
         case .ask:
@@ -157,30 +175,29 @@ extension BrowserViewController {
         return result == .opened ? .app : .nothing
     }
 
-    private func openWebLink(_ url: URL, from source: LinkSource) async -> OpenedLink {
+    private func openWebLink(_ url: URL, from source: LinkSource, ticket: IntentGate.Ticket? = nil) async -> OpenedLink {
         if source == .otherApp || source == .system {
             open(externalURL: url, source: source)
             return .nothing
         }
-        let ticket = sidePaneUI.intents.ticket()
+        let ticket = ticket ?? sidePaneUI.ticket()
         // A post frame's tab may move on while iOS is asked (an address typed, Back): the link
         // then loads nothing over what the user chose.
         let frameTab: Tab? = if case .frameExit(let id) = source { session.tabs.existingTab(id) } else { nil }
         let navigations = frameTab?.navigationCount
-        // Asked again just before iOS is: a frame that navigated meanwhile, or a link superseded
-        // by a newer user request, opens no app either.
-        let isWanted = { [weak self, weak frameTab] in
-            guard let self, self.sidePaneUI.intents.isCurrent(ticket) else { return false }
-            return frameTab?.navigationCount == navigations
+        // Asked again just before iOS is: a frame that navigated meanwhile opens no app either.
+        let isWanted = { [weak frameTab] in
+            frameTab?.navigationCount == navigations
         }
-        if AppLinkRules.shouldCheck(source: source, url: url, searchEngine: data.searchEngine),
-           await AppLinkCenter.shared.check(url, source: source.signpostName, in: view.window?.windowScene, isWanted: isWanted) {
-            return .app
-        }
-        // A newer user request arrived while iOS answered: drop this late completion quietly.
-        guard sidePaneUI.intents.isCurrent(ticket) else {
-            Signposts.signposter.emitEvent(Signposts.staleIntentDropped, "openWebLink.\(source.signpostName, privacy: .public)")
-            return .nothing
+        if AppLinkRules.shouldCheck(source: source, url: url, searchEngine: data.searchEngine) {
+            #if DEBUG
+            messagesUI.debugLinkCheckStarts += 1
+            #endif
+            let opened = await AppLinkCenter.shared.check(url, source: source.signpostName, in: view.window?.windowScene, isWanted: isWanted)
+            #if DEBUG
+            messagesUI.debugLinkCheckAnswers += 1
+            #endif
+            if opened { return .app }
         }
         switch source {
         case .card:
@@ -193,8 +210,9 @@ extension BrowserViewController {
         case .chat, .comments, .otherApp, .system:
             if isShowingGallery { dismissGalleryFading() }
             endAddressEditing()
-            // The link's page is still the latest request: Messages over it gives it back.
-            givePageItsRoom(for: .outside)
+            // Only the pane effect is gated: the link's tab still opens even when a newer pane
+            // choice arrived while iOS answered.
+            givePageItsRoom(for: .outside, ifCurrent: ticket, door: "openWebLink")
             let previous = currentTab
             // After the tab on screen, in its mode and profile; with none (the start screen), a
             // tab of the window's mode.
@@ -254,7 +272,8 @@ extension BrowserViewController {
     /// A link tapped in a post frame's embed: iOS offers it to the app that claims it before
     /// it loads in the frame's tab (never suppressed, owner 2026-12-08).
     public func tab(_ tab: Tab, leavesPostFrameTo url: URL) {
-        Task { await openLink(url, from: .frameExit(tab: tab.id)) }
+        let ticket = sidePaneUI.ticket()
+        Task { await openLink(url, from: .frameExit(tab: tab.id), ticket: ticket) }
     }
 }
 #endif

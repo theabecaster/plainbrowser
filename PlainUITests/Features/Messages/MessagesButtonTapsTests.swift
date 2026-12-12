@@ -424,7 +424,8 @@ final class MessagesButtonTapsTests: XCTestCase {
 
     /// Two taps in one turn open and close Messages, a Site Comments link is sent at once, and the
     /// button opens Messages 150 ms later while iOS takes 1.5 s to answer no app (second round 31):
-    /// the newer Messages choice stands (Messages stays open), and the stale link is dropped.
+    /// the newer Messages choice stands (Messages stays open), while the late link still opens its
+    /// tab behind/beside Messages.
     func testALinkAnsweredLateLeavesMessagesAsLastAsked() throws {
         let script = "2@0c0t150"
         let app = launch([
@@ -441,16 +442,17 @@ final class MessagesButtonTapsTests: XCTestCase {
         XCTAssertEqual(value("want"), "1", "the last intent was Messages open (\(line))")
         XCTAssertEqual(value("owner"), "1", "Messages stays open after the late link answer (\(line))")
         XCTAssertEqual(value("shown"), "1", "Messages stays on screen (\(line))")
-        // One tab at the start; the stale link was dropped.
-        XCTAssertEqual(value("tabs"), "1", "the stale link was dropped (\(line))")
+        // One tab at the start; the late link still opened its tab while Messages stayed open.
+        XCTAssertEqual(value("tabs"), "2", "the late link opened its tab (\(line))")
+        XCTAssertEqual(value("links"), "1/1", "the link check ran and answered before the report (\(line))")
         app.terminate()
     }
 
     /// Two taps in one turn open and close Messages, a Site Comments link is sent at once, then
     /// Messages opens, takes Full Width once it rests, and switches to History before iOS takes
-    /// 3 s to answer no app (Codex r79): the later requests (Messages, Full Width, History) make
-    /// the link stale, so the late link is dropped and History stays as asked. Pane rows only.
-    func testALateLinkStillGetsItsRoomWhenMessagesLeft() throws {
+    /// 3 s to answer no app (Codex r79): the late link still opens its tab, while its pane effect
+    /// is skipped so History keeps Full Width as last asked. Pane rows only.
+    func testALateLinkOpensButLeavesThePaneAsLastAsked() throws {
         let script = "2@0c0t100F100h100"
         let app = launch([
             "-PlainAppLinkAnswer", "late:3000",
@@ -464,13 +466,15 @@ final class MessagesButtonTapsTests: XCTestCase {
             line.split(separator: " ").first { $0.hasPrefix(key + "=") }.map { String($0.dropFirst(key.count + 1)) }
         }
         try XCTSkipIf(value("form") == "surface", "needs the side pane: wide windows only (\(line))")
-        XCTAssertEqual(value("full"), "1", "the pane had the whole width before the answer (\(line))")
+        XCTAssertEqual(value("section"), "history", "the pane stayed on History after the late answer (\(line))")
+        XCTAssertEqual(value("full"), "1", "the pane kept Full Width after the late answer (\(line))")
         XCTAssertEqual(value("want"), "0", "History left Messages (\(line))")
         XCTAssertEqual(value("owner"), "0", "Messages is no longer open (\(line))")
         XCTAssertEqual(value("button"), "0", "the button shows Messages closed (\(line))")
         XCTAssertEqual(value("shown"), "0", "Messages is not shown (\(line))")
         XCTAssertEqual(value("mid"), "ok", "the button never differed from the state (\(line))")
-        XCTAssertEqual(value("tabs"), "1", "the stale link was dropped (\(line))")
+        XCTAssertEqual(value("tabs"), "2", "the late link still opened its tab (\(line))")
+        XCTAssertEqual(value("links"), "1/1", "the link check ran and answered before the report (\(line))")
         XCTAssertEqual(value("chrome"), "1", "the page's bar is on screen (\(line))")
         XCTAssertEqual(value("gone"), "1", "nothing of Messages is left or still moving (\(line))")
     }
@@ -478,10 +482,10 @@ final class MessagesButtonTapsTests: XCTestCase {
     /// A post card tapped in the side pane whose app check answers late (6 s) while the person
     /// switched the pane to History and back to Messages (second round 31): a control tap first
     /// proves the card opens the post viewer when nothing changes, then the race switches away and
-    /// back before iOS answers — leaving Messages ends the card offer even though Messages is open
-    /// again when iOS answers, so the stale post viewer does not open over the page. Wide windows
-    /// only (where Messages shows in the side pane).
-    func testAPostAnsweredLateDoesNotOpenAfterMessagesLeftAndCameBack() throws {
+    /// back before iOS answers — content is never dropped by the side-pane gate, so after the late
+    /// answer the post still opens in the viewer and Messages stays in the pane. Wide windows only
+    /// (where Messages shows in the side pane).
+    func testAPostAnsweredLateStillOpensAndMessagesStays() throws {
         let origin = "http://" + server.address("")
         let app = XCUIApplication.introSeen()
         app.launchArguments += [
@@ -536,8 +540,8 @@ final class MessagesButtonTapsTests: XCTestCase {
             waitUntil(timeout: 12) { (offers.value as? String)?.contains("answered=2") == true },
             "the second card offer answered (\(offers.value as? String ?? "nil"))"
         )
-        XCTAssertFalse(viewer.exists, "the stale post viewer did not open after Messages left and came back")
-        XCTAssertTrue(chat.exists, "Messages is back in the pane")
+        XCTAssertTrue(viewer.waitFor(timeout: 5), "the late card answer still opens the post viewer beside Messages")
+        XCTAssertTrue(chat.exists, "Messages is still in the pane")
     }
 
     /// A link's menu while Messages is open (the post viewer's page over a chat): Open in New Tab

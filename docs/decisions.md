@@ -15674,3 +15674,17 @@ plainly named set per test slot on each Mac instead.
   template clone = 4.0 s + 2.6 s; erase = 0.3 s + 19.4 s boot + 17.8 s to quiet the daemons again.
   A previous job's defaults key and appearance were gone after restore; the quiet daemon settings
   were kept.
+
+## iCloud tabs: other devices are hidden, never deleted (2026-12-12, fix-reinstall-devices)
+
+- **Chosen:** no phone deletes another phone's `Device` record from iCloud. Each phone deletes only
+  its own earlier record (a reinstall takeover or the one-time uppercase-to-lowercase move). Entries
+  past their lifetime are hidden from "On Other Devices" (pre-fix after 2 days, kept after 14, by
+  server date against a server-capped reference time) and pruned locally from `syncDevice` after 14
+  days so dead rows stop taking space on the phone.
+- **Pre-fix marker:** record-name case (`OtherDevice.isPreFixDeviceRecordName`: uppercase UUID from
+  shipped builds vs. lowercase UUID from fixed installs), so no CloudKit Production schema change
+  is needed.
+- **Why:** deleting other phones' records from iCloud could remove live devices after restarts,
+  clock skew or cache purges (found across review rounds on this lane).
+- **Cost:** dead `Device` records stay in iCloud, a few KB each, and are never shown.

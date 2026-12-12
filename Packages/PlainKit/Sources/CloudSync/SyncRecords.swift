@@ -163,7 +163,13 @@ enum SyncRecordCodec {
             case .mac: String(localized: "Mac")
             }
             let name = (secret["name"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? unnamed
-            return .device(OtherDevice(id: record.recordID.recordName, name: name, kind: kind, updatedAt: modifiedAt, tabs: tabs))
+            let id = record.recordID.recordName
+            // The server's clock first, so a sender whose local clock is off neither ages out
+            // early nor outlives its lifetime.
+            let updatedAt = record.modificationDate ?? record["modifiedAt"] as? Date ?? .distantPast
+            return .device(OtherDevice(
+                id: id, name: name, kind: kind, updatedAt: updatedAt, tabs: tabs,
+                isLegacy: OtherDevice.isPreFixDeviceRecordName(id)))
         default:
             return nil
         }

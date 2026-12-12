@@ -114,7 +114,8 @@ typeset -A allowed=(
   # AutoFill's store: `KeychainAutoFillStore.make` hands an isolated run the in-memory store. The
   # one launch that reaches the Keychain on purpose is the hardware probe (`AutoFillDeviceTests`,
   # test data only, removed afterwards).
-  'SecItem(Add|Update|Delete|CopyMatching)' 'MessagesCore/Keychain.swift|Storage/AutoFillStore.swift'
+  # iCloud sync's device id: `KeychainSyncInstallID.make` hands an isolated run none.
+  'SecItem(Add|Update|Delete|CopyMatching)' 'MessagesCore/Keychain.swift|Storage/AutoFillStore.swift|CloudSync/SyncInstallID.swift'
   # The system hooks (docs/development.md, "Test isolation"): an isolated run keeps its own App
   # Group folder and never indexes Spotlight, reloads widgets, offers Handoff or updates Shortcuts.
   'CSSearchableIndex|deleteAllSavedUserActivities' 'SystemSync/SpotlightIndex.swift'
@@ -151,6 +152,7 @@ done
 for file in Packages/PlainKit/Sources/SystemSync/SpotlightIndex.swift Packages/PlainKit/Sources/SystemSync/SystemSync.swift \
     Packages/PlainKit/Sources/PlainShared/SharedFavorites.swift Packages/PlainKit/Sources/ShellUI/BrowserViewController+System.swift \
     Packages/PlainKit/Sources/CloudSync/CloudKitSync.swift Packages/PlainKit/Sources/MessagesCore/Keychain.swift \
+    Packages/PlainKit/Sources/CloudSync/SyncInstallID.swift \
     Packages/PlainKit/Sources/Messages/Notifications/MessagesSharedEnvironment.swift \
     Packages/PlainKit/Sources/Messages/Notifications/MessagesNotifications.swift \
     Packages/PlainKit/Sources/Messages/Notifications/NotificationPresenter.swift; do

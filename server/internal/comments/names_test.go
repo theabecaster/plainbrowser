@@ -182,7 +182,7 @@ func TestNamesBannedSession(t *testing.T) {
 	e := newEnv(t)
 	ana, rob := e.old("ana"), e.old("robin")
 	e.mentionRow(e.seed(ana, "example.com", 1)[0], rob)
-	e.mustOps("ban", "@robin", "--rule", "3", "--reason", "test")
+	e.mustOps("ban", "@robin", "--rule", "3", "--reason", "account")
 	if got := nameIDs(e.want(e.names(rob, nil), 200, "")); len(got) != 1 {
 		t.Fatalf("banned: %v", got)
 	}

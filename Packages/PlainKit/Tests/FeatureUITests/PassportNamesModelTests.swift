@@ -455,8 +455,10 @@ import Testing
             #expect(model.value == nil, "no count it cannot vouch for (empty: \(empty))")
             for _ in 0..<20 { await Task.yield() }
             #expect(source.reads.count == 2, "no page asked on a failed read (empty: \(empty))")
-            // Try Again.
+            // Try Again; the list comes back on screen and its last row asks for the next page.
             await model.load()
+            #expect(model.phase == .loaded)
+            await model.loadMore()
             await until { model.rows.count == 2 }
             #expect(model.phase == .loaded)
             #expect(source.reads.map(\.cursor) == [nil, nil, nil, "c2"])

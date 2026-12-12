@@ -482,7 +482,7 @@ func TestMentionBlockAndBan(t *testing.T) {
 	body := "hi @robin"
 	id := idOf(e.want(e.postMentions(ana, host, body, mention(rob, body, "@robin", "R")), 201, ""))
 	// Ban: hidden, then back.
-	e.mustOps("ban", "@robin", "--rule", "3", "--reason", "test")
+	e.mustOps("ban", "@robin", "--rule", "3", "--reason", "account")
 	if got := e.shownMentions(host, id); len(got) != 0 {
 		t.Fatalf("banned shown: %v", got)
 	}
@@ -491,7 +491,7 @@ func TestMentionBlockAndBan(t *testing.T) {
 	body2 := "two @robin"
 	e.mustOps("unban", rob.id.String())
 	id2 := idOf(e.want(e.postMentions(ana, host, body2, mention(rob, body2, "@robin", "R")), 201, ""))
-	e.mustOps("ban", "@robin", "--rule", "3", "--reason", "test")
+	e.mustOps("ban", "@robin", "--rule", "3", "--reason", "account")
 	e.want(e.call("DELETE", "/v1/comments/"+id2.String()+"/mention", rob.token, nil), 204, "")
 	e.mustOps("unban", rob.id.String())
 	if got := e.shownMentions(host, id2); len(got) != 0 {
@@ -552,7 +552,7 @@ func TestRemoveMyName(t *testing.T) {
 	e.want(e.call("DELETE", "/v1/comments/"+ids.NewV7(e.clock.Now()).String()+"/mention", rob.token, nil), 204, "")
 	e.want(e.call("DELETE", path, "", nil), 401, "session_invalid")
 	// A banned account and a read-only mode: it still works.
-	e.mustOps("ban", "@cy", "--rule", "3", "--reason", "test")
+	e.mustOps("ban", "@cy", "--rule", "3", "--reason", "account")
 	e.want(e.call("DELETE", path, cy.token, nil), 204, "")
 	if e.count(`SELECT count(*) FROM comment_mentions WHERE comment_id = $1`, id) != 0 {
 		t.Fatal("banned removal failed")
@@ -691,7 +691,7 @@ func TestMentionsReadInOneMoment(t *testing.T) {
 		t.Fatal("restored comment: no mention")
 	}
 	// The author banned: the comment is hidden, so are its mentions.
-	e.mustOps("ban", "@ana", "--rule", "11", "--reason", "test")
+	e.mustOps("ban", "@ana", "--rule", "11", "--reason", "account")
 	if l := attach(); len(l) != 0 {
 		t.Fatalf("banned author's comment published %v", l)
 	}
@@ -736,7 +736,7 @@ func TestMine(t *testing.T) {
 		t.Fatal("unknown id reads as present")
 	}
 	kept := e.post(ana, host, "kept")
-	e.mustOps("ban", "@ana", "--rule", "11", "--reason", "test")
+	e.mustOps("ban", "@ana", "--rule", "11", "--reason", "account")
 	if !mine(ana, kept) {
 		t.Fatal("banned: no answer")
 	}

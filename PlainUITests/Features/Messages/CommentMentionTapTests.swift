@@ -25,7 +25,7 @@ final class CommentMentionTapTests: XCTestCase {
     /// - Parameter tintHold: seconds the opened-at comment keeps its tint (long, for still shots).
     /// - Parameter restoreFails: the saved tabs' first read fails (`-PlainTestTabSessionReadFails`).
     private func launch(
-        thread: String, comment: String = Self.comment, target: String? = nil, later: Bool = false, tintHold: String = "30",
+        thread: String, comment: String = CommentMentionTapTests.comment, target: String? = nil, later: Bool = false, tintHold: String = "30",
         restoreFails: Bool = false
     ) -> XCUIApplication {
         let app = XCUIApplication.introSeen()

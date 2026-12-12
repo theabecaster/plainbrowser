@@ -207,12 +207,16 @@ final class ChatGalleryUITests: XCTestCase {
             openInfo(app)
             pick(app, "Files")
         }
+        // Info opens with the tabs low; with Show All's row above the files the file's row is
+        // below the sheet's edge (tier1-m: the press missed it and no menu came).
+        raiseTabs(app)
         let row = app.descendants(matching: .any).matching(identifier: "chat.gallery.file")
             .matching(NSPredicate(format: "label CONTAINS %@", name)).firstMatch
         XCTAssertTrue(row.waitFor(timeout: 10), "the file is listed")
+        XCTAssertTrue(row.isHittable, "the file's row is on screen")
         row.press(forDuration: 0.8)
         let show = app.buttons["chat.gallery.showInChat"].firstMatch
-        XCTAssertTrue(show.waitFor(timeout: 5))
+        XCTAssertTrue(show.waitFor(timeout: 5), "the menu offers Show in Chat")
         show.tap()
         XCTAssertTrue(app.segmentedControls["chat.gallery.tabs"].waitForNonExistence(timeout: 5), "Info closes")
     }
@@ -222,17 +226,21 @@ final class ChatGalleryUITests: XCTestCase {
         let app = launch("media")
         openInfo(app)
         pick(app, "Files")
+        raiseTabs(app)
         let row = app.descendants(matching: .any).matching(identifier: "chat.gallery.file")
             .matching(NSPredicate(format: "label CONTAINS %@", "Trail map.pdf")).firstMatch
         XCTAssertTrue(row.waitFor(timeout: 10), "the file is listed")
         let title = app.navigationBars.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Trail map")).firstMatch
+        let quickLook = app.descendants(matching: .any)["QLPreviewControllerView"].firstMatch
         // The made-up document is written to disk just after launch: until it is there the row
-        // has no file to open, so a tap that opened nothing is tried again (three at most).
-        for _ in 0..<3 where !title.exists {
+        // has no file to open, so a tap that opened nothing is tried again (three at most). A
+        // Quick Look slow to come is waited for, never tapped through (tier1-m: the second tap
+        // looked for the row under Quick Look).
+        for _ in 0..<3 where !quickLook.exists {
             row.tap()
-            _ = title.waitFor(timeout: 5)
+            _ = quickLook.waitFor(timeout: 10)
         }
-        XCTAssertTrue(title.exists, "Quick Look shows the file")
+        XCTAssertTrue(title.waitFor(timeout: 10), "Quick Look shows the file")
         // iOS 27's Quick Look closes with a glyph button ("close"), not a "Done" word (tier 1 at
         // da39565f5): found by its identifier, or either label.
         app.navigationBars.buttons.matching(NSPredicate(
@@ -248,6 +256,9 @@ final class ChatGalleryUITests: XCTestCase {
         let app = launch()
         openInfo(app)
         pick(app, "Links")
+        // Info opens with the tabs low (the group's Add Photo): the rows are below the sheet's
+        // edge until the tabs are raised (tier1-m).
+        raiseTabs(app)
         let row = app.descendants(matching: .any).matching(identifier: "chat.gallery.link")
             .matching(NSPredicate(format: "label CONTAINS %@", "alltrails.com")).firstMatch
         XCTAssertTrue(row.waitFor(timeout: 10), "the chat's address is listed")

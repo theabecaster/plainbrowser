@@ -35,6 +35,8 @@ func (s *Service) RestoreStopDelivery(ctx context.Context, tx pgx.Tx, now time.T
 	for _, q := range []string{
 		`DELETE FROM queue_rows`, `DELETE FROM device_queues`, `DELETE FROM push_jobs`, `DELETE FROM push_rows`,
 		`DELETE FROM visible`, `DELETE FROM typing_marks`,
+		// A sealed key waiting in the relay belongs to a session that is gone.
+		`DELETE FROM device_joins`,
 	} {
 		if _, err := tx.Exec(ctx, q); err != nil {
 			return err

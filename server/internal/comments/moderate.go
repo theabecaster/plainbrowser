@@ -45,6 +45,9 @@ type Target struct {
 	// Unsilence, from what the move did. A move that changed nothing
 	// ("already held") writes none.
 	Moved func(ctx context.Context, tx pgx.Tx, res *Result) error
+	// Unmoved, when set, runs in the transaction of a move that changed
+	// nothing ("already held"), last.
+	Unmoved func(ctx context.Context, tx pgx.Tx, res *Result) error
 }
 
 func (t Target) log(ctx context.Context, tx pgx.Tx) error {
@@ -127,7 +130,13 @@ func (t Target) moved(ctx context.Context, pool db.Beginner, id ids.ID, res **Re
 		if err := fn(tx, c, root); err != nil {
 			return err
 		}
-		if t.Moved == nil || *res == nil || strings.HasPrefix((*res).Note, "already held") {
+		if *res != nil && strings.HasPrefix((*res).Note, "already held") {
+			if t.Unmoved == nil {
+				return nil
+			}
+			return t.Unmoved(ctx, tx, *res)
+		}
+		if t.Moved == nil || *res == nil {
 			return nil
 		}
 		return t.Moved(ctx, tx, *res)

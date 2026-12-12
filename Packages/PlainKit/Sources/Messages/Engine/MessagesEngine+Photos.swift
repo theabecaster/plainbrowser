@@ -117,7 +117,9 @@ extension MessagesEngine {
         if needsUpload {
             if !photoUploadQueue.contains(conversation) { photoUploadQueue.append(conversation) }
             if withMessage { photoUploadsWithMessage.insert(conversation) }
-            if !photoUploading { Task { await self.runPhotoUploads() } }
+            if !photoUploading {
+                MessagesEngine.$batchEpoch.withValue(nil) { _ = Task { await self.runPhotoUploads() } }
+            }
         }
         wakeOutbox()
     }
@@ -144,7 +146,10 @@ extension MessagesEngine {
     }
 
     private func uploadProfilePhoto(_ conversation: ID16, withMessage: Bool) async {
-        guard let store, let photo = photoForFriends() else {
+        let epoch = currentBatchEpoch
+        let startToken = token
+        guard let store else { return }
+        guard let photo = photoForFriends() else {
             // Removed meanwhile: the plain path says so.
             await sendProfileIfNeeded(conversation)
             return
@@ -153,6 +158,7 @@ extension MessagesEngine {
         let sent = try? await store.read { db in
             try db.int("SELECT profile_sent FROM conversation WHERE server_id = ?", [conversation.uuidString])
         }
+        guard currentBatchEpoch == epoch, self.store === store, self.token == startToken else { return }
         if sent == 1 { return }
         var uploaded: Uploaded?
         do {
@@ -162,6 +168,7 @@ extension MessagesEngine {
             // name goes now and the photo at the next try (`checkProfilePhotos`).
             Self.logFailure("messages.profilePhotoUpload", error)
         }
+        guard currentBatchEpoch == epoch, self.store === store, self.token == startToken else { return }
         // Changed while it went up: decide again with the new one.
         guard photoForFriends()?.hash == photo.hash, let session else {
             await sendProfileIfNeeded(conversation)
@@ -207,7 +214,7 @@ extension MessagesEngine {
                 try db.execute(sql: "UPDATE conversation SET profile_sent = 2 WHERE id = ?", arguments: [rowID])
             }
         }
-        wakeOutbox()
+        if currentBatchEpoch == epoch, self.store === store, self.token == startToken { wakeOutbox() }
     }
 
     /// At a connect, at most every `messagesProfilePhotoCheck`: photos owed to conversations (a

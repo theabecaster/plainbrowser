@@ -45,7 +45,7 @@ extension BrowserViewController {
                 let host = tab.url.host(percentEncoded: false).map { $0.hasPrefix("www.") ? String($0.dropFirst(4)) : $0 }
                 let title = tab.title.flatMap { $0.isEmpty ? nil : $0 } ?? host ?? tab.url.absoluteString
                 let action = UIAction(title: title, subtitle: host) { [weak self] _ in
-                    self?.openTabFromOtherDevice(tab.url)
+                    self?.openTabFromOtherDevice(tab.url, cause: .user)
                 }
                 action.accessibilityIdentifier = "otherDeviceTab"
                 return action
@@ -72,9 +72,9 @@ extension BrowserViewController {
 
     /// A page from another device opens here in a new tab of the window's profile, as a link
     /// from another app does (the new tab's own motion; no haptic of Plain's: the menu's own).
-    func openTabFromOtherDevice(_ url: URL) {
+    func openTabFromOtherDevice(_ url: URL, cause: PaneCause) {
         Signposts.signposter.emitEvent(Signposts.syncOpenRemoteTab)
-        openInThisWindow(url, isPrivate: false)
+        openInThisWindow(url, isPrivate: false, cause: cause)
     }
 
     /// iCloud is full, so Plain can't sync: said once per launch, the one sync state that needs

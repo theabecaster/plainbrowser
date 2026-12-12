@@ -16,12 +16,15 @@ struct PassportBannedView: View {
     var body: some View {
         BannedNoticeView(
             rule: coordinator.service.bannedRule, supportURL: coordinator.environment.supportURL,
-            leaving: leaving, line: home.leaveLine,
+            leaving: leaving, line: home.leaveLine, notices: coordinator.notices, environment: coordinator.environment,
             // Each asks from its own button (on a wide screen, a popover pointing at it).
             questions: .init(signOut: home.signOutMessage(device: deviceName), deleteAccount: PassportHomeModel.deleteMessage),
+            onOpenNotices: { coordinator.path = [.notices] },
             onSignOut: { Task { await home.signOut() } },
             onDeleteAccount: { Task { await home.deleteAccount() } }
         )
+        // The support page and the rules in a tab, the Passport closing (a server with Notices).
+        .environment(\.openURL, coordinator.notices == nil ? OpenURLAction { _ in .systemAction } : coordinator.noticesOpenURL)
         .sheetTitle("Passport", onDone: onDone)
         // The rule by name: a ban met on a call may not have said which yet.
         .task { await coordinator.service.refreshBan() }

@@ -1,11 +1,13 @@
 package notices_test
 
 import (
+	"context"
 	"strings"
 	"testing"
 	"time"
 
 	"plainbrowser.com/server/internal/ids"
+	"plainbrowser.com/server/internal/notices"
 )
 
 // The fixes after code reviews 63 and 64: each test failed before its fix.
@@ -27,6 +29,21 @@ func (e *env) toasts(u *user) map[string]bool {
 	return out
 }
 
+// currents is the list's current flag of each entry, by id.
+func (e *env) currents(u *user) map[string]bool {
+	e.t.Helper()
+	out := map[string]bool{}
+	for _, n := range e.notices(u).list("notices") {
+		id, _ := n["id"].(string)
+		c, ok := n["current"].(bool)
+		if !ok {
+			e.t.Fatalf("notice %s has no bool current: %v", id, n)
+		}
+		out[id] = c
+	}
+	return out
+}
+
 // Review 63-2: an unban the person has not seen yet asks for its toast
 // ("Your account is open again") only while that reversal is still the
 // account's ban state. Once the account is banned again it asks for none: not
@@ -44,7 +61,7 @@ func TestAnUnseenUnbanAsksNoToastOnceBannedAgain(t *testing.T) {
 		e.seen(u, ev.ID, ev.Rev)
 		e.mustOps("unban", "@"+u.handle, "--rev", itoa(ev.Rev))
 		ev = e.banEvent(u)
-		if n := e.one(u, ev.ID); n["state"] != "reversed" || n["toast"] != true {
+		if n := e.one(u, ev.ID); n["state"] != "reversed" || n["toast"] != true || n["current"] != true {
 			t.Fatalf("the unban asks for no toast: %v", n)
 		}
 		first[u.handle] = ev
@@ -56,16 +73,23 @@ func TestAnUnseenUnbanAsksNoToastOnceBannedAgain(t *testing.T) {
 	}
 	for _, u := range []*user{ana, ben} {
 		old := first[u.handle]
-		if l := e.toasts(u); l[old.ID] || !l[e.banEvent(u).ID] {
+		again := e.banEvent(u)
+		if l := e.toasts(u); l[old.ID] || !l[again.ID] {
 			t.Fatalf("while banned the list asks for toasts %v (the old unban %s)", l, old.ID)
 		}
-		if n := e.one(u, old.ID); n["toast"] != false || n["seen"] != false {
-			t.Fatalf("while banned the entry asks for a toast: %v", n)
+		if c := e.currents(u); c[old.ID] || !c[again.ID] {
+			t.Fatalf("while banned the list reads current %v (old unban %s, new ban %s)", c, old.ID, again.ID)
+		}
+		if n := e.one(u, old.ID); n["toast"] != false || n["seen"] != false || n["current"] != false {
+			t.Fatalf("while banned the entry asks for a toast or reads current: %v", n)
+		}
+		if n := e.one(u, again.ID); n["current"] != true {
+			t.Fatalf("while banned the new ban entry is not current: %v", n)
 		}
 	}
 	// An app that read the list before the ban acknowledges the old unban:
 	// seen, and no toast claimed.
-	if n := e.seen(ana, first["ana"].ID, first["ana"].Rev); n["seen"] != true || n["toast"] != false || n["claimed"] != false {
+	if n := e.seen(ana, first["ana"].ID, first["ana"].Rev); n["seen"] != true || n["toast"] != false || n["claimed"] != false || n["current"] != false {
 		t.Fatalf("the seen answer claims an \"open again\" while banned: %v", n)
 	}
 	// Ben sees his new ban, then is unbanned again: that unban's toast, and
@@ -76,11 +100,188 @@ func TestAnUnseenUnbanAsksNoToastOnceBannedAgain(t *testing.T) {
 	if l := e.toasts(ben); !l[cur.ID] || l[first["ben"].ID] {
 		t.Fatalf("after the second unban the list asks for toasts %v (newest %s, old %s)", l, cur.ID, first["ben"].ID)
 	}
-	if n := e.seen(ben, cur.ID, e.banEvent(ben).Rev); n["claimed"] != true {
+	if c := e.currents(ben); !c[cur.ID] || c[first["ben"].ID] {
+		t.Fatalf("after the second unban the list reads current %v (newest %s, old %s)", c, cur.ID, first["ben"].ID)
+	}
+	if n := e.seen(ben, cur.ID, e.banEvent(ben).Rev); n["claimed"] != true || n["current"] != true {
 		t.Fatalf("the newest unban's toast is not claimed: %v", n)
 	}
-	if n := e.seen(ben, first["ben"].ID, first["ben"].Rev); n["claimed"] != false {
+	if n := e.seen(ben, first["ben"].ID, first["ben"].Rev); n["claimed"] != false || n["current"] != false {
 		t.Fatalf("the old unban's toast is claimed too: %v", n)
+	}
+}
+
+// Codex 137-1: a reversed comment decision is current only while no newer
+// decision has acted on that comment. Once the restored comment is held or
+// removed again, the old entry reads current: false (in both the list and
+// the one-entry read), and the new entry reads current: true. A report
+// entry is always current: true.
+func TestARestoredCommentHiddenAgainIsNotCurrent(t *testing.T) {
+	e := newEnv(t)
+	ana, ben := e.user("ana"), e.user("ben")
+	c := e.post(ana, "restored, then hidden again")
+	e.mustOps("comments", "remove", c.String(), "--account", "@ana", "--rule", "6")
+	old := e.commentEvent(c)
+	e.seen(ana, old.ID, old.Rev)
+	e.mustOps("comments", "restore", c.String(), "--account", "@ana", "--rev", itoa(old.Rev))
+	old = e.commentEvent(c)
+	if n := e.one(ana, old.ID); n["state"] != "reversed" || n["restored"] != true || n["current"] != true {
+		t.Fatalf("restored comment before re-hide: %v", n)
+	}
+	if cur := e.currents(ana); !cur[old.ID] {
+		t.Fatalf("list before re-hide: %v", cur)
+	}
+	// The same comment is held again: a new decision takes over.
+	e.mustOps("comments", "hold", c.String(), "--account", "@ana", "--rev", e.commentRev(c))
+	again := e.commentEvent(c)
+	if again.ID == old.ID || again.State != "active" {
+		t.Fatalf("no new comment decision: %+v", again)
+	}
+	if cur := e.currents(ana); cur[old.ID] || !cur[again.ID] {
+		t.Fatalf("after re-hide the list reads current %v (old %s, new %s)", cur, old.ID, again.ID)
+	}
+	if n := e.one(ana, old.ID); n["state"] != "reversed" || n["restored"] != false || n["current"] != false {
+		t.Fatalf("old reversed entry after re-hide: %v", n)
+	}
+	if n := e.one(ana, again.ID); n["state"] != "active" || n["current"] != true {
+		t.Fatalf("new hold entry: %v", n)
+	}
+	// A held comment restored and then removed again follows the same rule.
+	d := e.post(ana, "held, restored, then removed")
+	e.mustOps("comments", "hold", d.String(), "--account", "@ana")
+	holdOld := e.commentEvent(d)
+	e.seen(ana, holdOld.ID, holdOld.Rev)
+	e.mustOps("comments", "restore", d.String(), "--account", "@ana", "--rev", itoa(holdOld.Rev))
+	holdOld = e.commentEvent(d)
+	e.mustOps("comments", "remove", d.String(), "--account", "@ana", "--rule", "2", "--rev", e.commentRev(d))
+	removedAgain := e.commentEvent(d)
+	if removedAgain.ID == holdOld.ID || removedAgain.State != "active" {
+		t.Fatalf("no new removal decision: %+v", removedAgain)
+	}
+	if cur := e.currents(ana); cur[holdOld.ID] || !cur[removedAgain.ID] {
+		t.Fatalf("after re-removal the list reads current %v (old %s, new %s)", cur, holdOld.ID, removedAgain.ID)
+	}
+	if n := e.one(ana, holdOld.ID); n["current"] != false {
+		t.Fatalf("old restored hold after re-removal: %v", n)
+	}
+	if n := e.one(ana, removedAgain.ID); n["current"] != true {
+		t.Fatalf("new removal entry: %v", n)
+	}
+	// A report entry is always current: true.
+	repComment := e.post(ana, "reported, no action")
+	cr := e.report(ben, repComment)
+	e.mustOps("reports", "close", cr.String(), "--outcome", "no_action", "--rev", itoa(e.crev(cr)))
+	repList := e.notices(ben).list("notices")
+	if len(repList) != 1 || repList[0]["kind"] != "report" || repList[0]["current"] != true {
+		t.Fatalf("report entry in list: %v", repList)
+	}
+	repID := repList[0]["id"].(string)
+	if n := e.one(ben, repID); n["kind"] != "report" || n["current"] != true {
+		t.Fatalf("report entry one-read: %v", n)
+	}
+	if n := e.seen(ben, repID, 1); n["kind"] != "report" || n["current"] != true {
+		t.Fatalf("report entry seen: %v", n)
+	}
+}
+
+// Codex 138-2 / 139-2: a reversed comment reads restored: true only while
+// its comment row still exists in a visible state. Deleting a restored reply
+// (row deleted) or a restored top-level comment with replies (state 'deleted')
+// makes the reversal read restored: false in both the list and one-entry read,
+// while another still-visible restored comment on the same page keeps
+// restored: true.
+func TestARestoredCommentDeletedLaterIsNotBack(t *testing.T) {
+	e := newEnv(t)
+	ana, ben := e.user("ana"), e.user("ben")
+	reply := func(u *user, parent ids.ID, body string) ids.ID {
+		t.Helper()
+		e.clock.Advance(time.Second)
+		id := ids.NewV7(e.clock.Now())
+		e.want(e.call("POST", "/v1/comments", u.token, map[string]any{
+			"id": id, "host": host, "parent_id": parent, "body": body,
+		}), 201, "")
+		return id
+	}
+	listByID := func(u *user) map[string]map[string]any {
+		t.Helper()
+		out := map[string]map[string]any{}
+		for _, n := range e.notices(u).list("notices") {
+			id, _ := n["id"].(string)
+			out[id] = n
+		}
+		return out
+	}
+
+	// Case 1: a removed reply is restored, then deleted by its author (row deleted).
+	root := e.post(ben, "thread root")
+	r := reply(ana, root, "a reply restored then deleted")
+	e.mustOps("comments", "remove", r.String(), "--account", "@ana", "--rule", "6")
+	replyEv := e.commentEvent(r)
+	e.seen(ana, replyEv.ID, replyEv.Rev)
+	e.mustOps("comments", "restore", r.String(), "--account", "@ana", "--rev", itoa(replyEv.Rev))
+	replyEv = e.commentEvent(r)
+	if n := e.one(ana, replyEv.ID); n["state"] != "reversed" || n["restored"] != true || n["current"] != true {
+		t.Fatalf("restored reply before delete (one): %v", n)
+	}
+	if n := listByID(ana)[replyEv.ID]; n["state"] != "reversed" || n["restored"] != true || n["current"] != true {
+		t.Fatalf("restored reply before delete (list): %v", n)
+	}
+
+	e.want(e.call("DELETE", "/v1/comments/"+r.String(), ana.token, nil), 204, "")
+	if st := e.state(r); st != "gone" {
+		t.Fatalf("deleted reply state %q, want gone", st)
+	}
+	if n := e.one(ana, replyEv.ID); n["state"] != "reversed" || n["restored"] != false || n["current"] != true {
+		t.Fatalf("restored reply after delete (one): %v", n)
+	}
+	if n := listByID(ana)[replyEv.ID]; n["state"] != "reversed" || n["restored"] != false || n["current"] != true {
+		t.Fatalf("restored reply after delete (list): %v", n)
+	}
+	if n := e.seen(ana, replyEv.ID, replyEv.Rev); n["state"] != "reversed" || n["restored"] != false || n["current"] != true {
+		t.Fatalf("restored reply after delete (seen): %v", n)
+	}
+
+	// Case 2: a removed top-level comment with replies is restored, then
+	// deleted by its author (stays as a row with state 'deleted').
+	top := e.post(ana, "top-level restored then deleted")
+	_ = reply(ben, top, "a reply keeping the parent row")
+	e.mustOps("comments", "remove", top.String(), "--account", "@ana", "--rule", "6")
+	topEv := e.commentEvent(top)
+	e.seen(ana, topEv.ID, topEv.Rev)
+	e.mustOps("comments", "restore", top.String(), "--account", "@ana", "--rev", itoa(topEv.Rev))
+	topEv = e.commentEvent(top)
+	if n := e.one(ana, topEv.ID); n["state"] != "reversed" || n["restored"] != true {
+		t.Fatalf("restored top-level before delete (one): %v", n)
+	}
+	if n := listByID(ana)[topEv.ID]; n["state"] != "reversed" || n["restored"] != true {
+		t.Fatalf("restored top-level before delete (list): %v", n)
+	}
+
+	// A third restored comment left visible checks that the batched page query
+	// keeps restored: true for live comments alongside deleted ones.
+	live := e.post(ana, "still visible after restore")
+	e.mustOps("comments", "remove", live.String(), "--account", "@ana", "--rule", "6")
+	liveEv := e.commentEvent(live)
+	e.seen(ana, liveEv.ID, liveEv.Rev)
+	e.mustOps("comments", "restore", live.String(), "--account", "@ana", "--rev", itoa(liveEv.Rev))
+	liveEv = e.commentEvent(live)
+
+	e.want(e.call("DELETE", "/v1/comments/"+top.String(), ana.token, nil), 204, "")
+	if st := e.state(top); st != "deleted" {
+		t.Fatalf("deleted top-level with replies state %q, want deleted", st)
+	}
+	if n := e.one(ana, topEv.ID); n["state"] != "reversed" || n["restored"] != false {
+		t.Fatalf("restored top-level after delete (one): %v", n)
+	}
+	list := listByID(ana)
+	if n := list[topEv.ID]; n["state"] != "reversed" || n["restored"] != false {
+		t.Fatalf("restored top-level after delete (list): %v", n)
+	}
+	if n := list[replyEv.ID]; n["state"] != "reversed" || n["restored"] != false {
+		t.Fatalf("restored reply after second delete (list): %v", n)
+	}
+	if n := list[liveEv.ID]; n["state"] != "reversed" || n["restored"] != true {
+		t.Fatalf("still-visible restored comment on the same page (list): %v", n)
 	}
 }
 
@@ -179,6 +380,18 @@ func TestAnAppealOfAReplacedBanWaitsForTheBackfill(t *testing.T) {
 	if cur.ID == old.ID || cur.State != "active" {
 		t.Fatalf("the backfill made no decision of the new ban: %+v", cur)
 	}
+	// Codex 142-1: the reversed old ban and the replacement ban share the same
+	// target change count; while the account is banned, only the replacement
+	// ban reads current.
+	if c := e.currents(ana); c[old.ID] || !c[cur.ID] {
+		t.Fatalf("after backfill the list reads current %v (old %s, new %s)", c, old.ID, cur.ID)
+	}
+	if n := e.one(ana, old.ID); n["state"] != "reversed" || n["current"] != false || n["toast"] != false {
+		t.Fatalf("after backfill the old reversed ban reads current or asks for a toast: %v", n)
+	}
+	if n := e.one(ana, cur.ID); n["state"] != "active" || n["current"] != true {
+		t.Fatalf("after backfill the replacement ban is not current: %v", n)
+	}
 	e.seen(ana, cur.ID, cur.Rev)
 	e.want(e.appeal(ana, cur.ID, "ban", cur.Rev, "I never sent spam to anyone."), 200, "")
 }
@@ -263,5 +476,153 @@ func TestALateReleaseOutlivesTheKeep(t *testing.T) {
 	e.oldPurge()
 	if e.count(`SELECT count(*) FROM comment_reports WHERE id = $1`, cr) != 0 {
 		t.Fatal("the report outlived its release's 7 days")
+	}
+}
+
+// Codex 143-1: HandleList and HandleOne read events, currency, comment
+// visibility, appeals and the unseen count from one REPEATABLE READ read-only
+// snapshot. Concurrent writes committing after the events query never tear the
+// page or single-entry answer.
+func TestListAndOneReadFromOneSnapshot(t *testing.T) {
+	e := newEnv(t)
+	ana, ben := e.user("ana"), e.user("ben")
+
+	// Entry 1: removed comment with a waiting appeal (rev 1, active, seen).
+	c1 := e.post(ana, "appealed comment")
+	e.mustOps("comments", "remove", c1.String(), "--account", "@ana", "--rule", "6")
+	ev1 := e.commentEvent(c1)
+	e.seen(ana, ev1.ID, ev1.Rev)
+	e.want(e.appeal(ana, ev1.ID, "removed", ev1.Rev, "This was not spam at all."), 200, "")
+
+	// Entry 2: removed comment restored and still visible (rev 2, reversed, seen, restored: true).
+	c2 := e.post(ana, "restored comment")
+	e.mustOps("comments", "remove", c2.String(), "--account", "@ana", "--rule", "6")
+	ev2 := e.commentEvent(c2)
+	e.seen(ana, ev2.ID, ev2.Rev)
+	e.mustOps("comments", "restore", c2.String(), "--account", "@ana", "--rev", itoa(ev2.Rev))
+	ev2 = e.commentEvent(c2)
+	e.seen(ana, ev2.ID, ev2.Rev)
+
+	// Entry 3: reversed ban (rev 2, reversed, seen, current: true).
+	e.mustOps("ban", "@ana", "--rule", "2", "--reason", "account")
+	evBan := e.banEvent(ana)
+	e.seen(ana, evBan.ID, evBan.Rev)
+	e.mustOps("unban", "@ana", "--rev", itoa(evBan.Rev))
+	evBan = e.banEvent(ana)
+	e.seen(ana, evBan.ID, evBan.Rev)
+
+	// Entry 4: unseen removed comment so unseen == 1 before the concurrent writes.
+	c4 := e.post(ana, "unseen comment")
+	e.mustOps("comments", "remove", c4.String(), "--account", "@ana", "--rule", "6")
+
+	var hookErr error
+	fired := false
+	notices.SetAfterReadEvents(e.app.Notes, func() {
+		if fired {
+			return
+		}
+		fired = true
+		if _, err := e.ops("appeals", "reverse", ev1.ID, "--account", "@ana", "--rev", itoa(ev1.Rev)); err != nil {
+			hookErr = err
+			return
+		}
+		if _, err := e.app.Pool.Exec(context.Background(), `DELETE FROM comments WHERE id = $1`, c2); err != nil {
+			hookErr = err
+			return
+		}
+		if _, err := e.ops("ban", "@ana", "--rule", "3", "--reason", "account", "--rev", itoa(evBan.Rev)); err != nil {
+			hookErr = err
+		}
+	})
+	defer notices.SetAfterReadEvents(e.app.Notes, nil)
+
+	r := e.notices(ana)
+	notices.SetAfterReadEvents(e.app.Notes, nil)
+	if !fired {
+		t.Fatal("afterReadEvents hook did not run for HandleList")
+	}
+	if hookErr != nil {
+		t.Fatalf("concurrent write in HandleList hook failed: %v", hookErr)
+	}
+	if r.Body["unseen"] != float64(1) {
+		t.Fatalf("HandleList unseen = %v, want 1 from snapshot", r.Body["unseen"])
+	}
+	byID := map[string]map[string]any{}
+	for _, n := range r.list("notices") {
+		id, _ := n["id"].(string)
+		byID[id] = n
+	}
+	if n := byID[ev1.ID]; n == nil || n["state"] != "active" || n["rev"] != float64(1) || n["current"] != true {
+		t.Fatalf("HandleList snapshot ev1 = %v", n)
+	} else if ap, _ := n["appeal"].(map[string]any); ap == nil || ap["state"] != "waiting" {
+		t.Fatalf("HandleList snapshot ev1 appeal = %v, want waiting", n["appeal"])
+	}
+	if n := byID[ev2.ID]; n == nil || n["state"] != "reversed" || n["restored"] != true || n["current"] != true {
+		t.Fatalf("HandleList snapshot ev2 = %v, want restored true and current true", n)
+	}
+	if n := byID[evBan.ID]; n == nil || n["state"] != "reversed" || n["current"] != true {
+		t.Fatalf("HandleList snapshot evBan = %v, want current true", n)
+	}
+
+	// Next HandleList read sees all committed writes consistently.
+	rAfter := e.notices(ana)
+	if rAfter.Body["unseen"] != float64(3) {
+		t.Fatalf("HandleList after commit unseen = %v, want 3", rAfter.Body["unseen"])
+	}
+	byIDAfter := map[string]map[string]any{}
+	for _, n := range rAfter.list("notices") {
+		id, _ := n["id"].(string)
+		byIDAfter[id] = n
+	}
+	if n := byIDAfter[ev1.ID]; n == nil || n["state"] != "reversed" || n["rev"] != float64(2) {
+		t.Fatalf("HandleList after commit ev1 = %v", n)
+	} else if ap, _ := n["appeal"].(map[string]any); ap == nil || ap["state"] != "reversed" {
+		t.Fatalf("HandleList after commit ev1 appeal = %v, want reversed", n["appeal"])
+	}
+	if n := byIDAfter[ev2.ID]; n == nil || n["restored"] != false {
+		t.Fatalf("HandleList after commit ev2 = %v, want restored false", n)
+	}
+	if n := byIDAfter[evBan.ID]; n == nil || n["current"] != false {
+		t.Fatalf("HandleList after commit evBan = %v, want current false", n)
+	}
+
+	// HandleOne: concurrent appeal reversal after own() never tears state and appeal.
+	c5 := e.post(ben, "one-entry snapshot comment")
+	e.mustOps("comments", "remove", c5.String(), "--account", "@ben", "--rule", "6")
+	ev5 := e.commentEvent(c5)
+	e.seen(ben, ev5.ID, ev5.Rev)
+	e.want(e.appeal(ben, ev5.ID, "removed", ev5.Rev, "Please review this one too."), 200, "")
+
+	hookErr = nil
+	fired = false
+	notices.SetAfterReadEvents(e.app.Notes, func() {
+		if fired {
+			return
+		}
+		fired = true
+		if _, err := e.ops("appeals", "reverse", ev5.ID, "--account", "@ben", "--rev", itoa(ev5.Rev)); err != nil {
+			hookErr = err
+		}
+	})
+	nOne := e.one(ben, ev5.ID)
+	notices.SetAfterReadEvents(e.app.Notes, nil)
+	if !fired {
+		t.Fatal("afterReadEvents hook did not run for HandleOne")
+	}
+	if hookErr != nil {
+		t.Fatalf("concurrent write in HandleOne hook failed: %v", hookErr)
+	}
+	if nOne["state"] != "active" || nOne["rev"] != float64(1) || nOne["current"] != true {
+		t.Fatalf("HandleOne snapshot ev5 = %v", nOne)
+	}
+	if ap, _ := nOne["appeal"].(map[string]any); ap == nil || ap["state"] != "waiting" {
+		t.Fatalf("HandleOne snapshot ev5 appeal = %v, want waiting", nOne["appeal"])
+	}
+	nOneAfter := e.one(ben, ev5.ID)
+	if nOneAfter["state"] != "reversed" || nOneAfter["rev"] != float64(2) {
+		t.Fatalf("HandleOne after commit ev5 = %v", nOneAfter)
+	}
+	if ap, _ := nOneAfter["appeal"].(map[string]any); ap == nil || ap["state"] != "reversed" {
+		t.Fatalf("HandleOne after commit ev5 appeal = %v, want reversed", nOneAfter["appeal"])
 	}
 }

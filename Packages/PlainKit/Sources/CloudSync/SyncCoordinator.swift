@@ -57,6 +57,8 @@ public actor SyncCoordinator {
     private weak var host: (any SyncHost)?
     private weak var transport: (any SyncTransport)?
     private let device: SyncDeviceInfo
+    /// This phone's device id outside the app (the Keychain); nil: none is kept.
+    private let installID: (any SyncInstallIDStore)?
     private let now: @Sendable () -> Date
     private var deviceID: String?
     /// What each record carried when it was built for sending (or queued for deletion): the
@@ -75,6 +77,18 @@ public actor SyncCoordinator {
     /// zone back; one deleted on another device (its record's deletion came in that fetch) does not.
     private var missingZones: Set<CKRecordZone.ID> = []
     private var lastDeviceSend: Date?
+    /// The server time of this device's last saved Device record, used to keep the stored server
+    /// time monotonic (`noteServerTime`).
+    private var serverTime: Date?
+    /// This device's record goes even if its tabs are what iCloud holds (a refresh).
+    private var deviceRefreshDue = false
+    /// In-memory twin of the purge marker, suppressing daily refresh, early-deletion resends and
+    /// failed-save re-marks until a device save succeeds or sync stops.
+    private var devicePurged = false
+    /// In the fetch under way: the Plain zone, which holds every device's record, came in whole.
+    /// Only then (and when no fetched change failed to store, `!mustRefetch`) does this device
+    /// know the others well enough to prune stale local rows (`pruneOtherDevices`).
+    private var plainZoneFetched = false
     private var deviceSendScheduled: Task<Void, Never>?
     private var pushScheduled: Task<Void, Never>?
     private var observers: [ProfileID: Task<Void, Never>] = [:]
@@ -84,11 +98,31 @@ public actor SyncCoordinator {
     private var previouslySeen: Set<String> = []
     /// Databases started for `account` in this launch; only those send.
     private var initialized: Set<ProfileID> = []
+    /// Serializes `start(account:)` calls so two starts never race on the Keychain and database.
+    private var startChain: Task<Void, Never>?
+    /// Bumped by `stop()`; a start whose generation is stale after an await returns without
+    /// changing state.
+    private var stopGeneration: UInt64 = 0
+    /// This phone's own earlier Device record names waiting to be deleted in iCloud.
+    private var retiredDeviceIDs: Set<String> = []
+    /// Device record names whose deletion arrived before this phone knew its own id, checked once
+    /// `deviceID` is set so an early deletion of this phone's own record is sent again.
+    private var earlyDeviceDeletions: Set<String> = []
+    /// Wait between `applyRetrying` attempts; overridden in tests for deterministic timing.
+    private var retryWait: @Sendable () async -> Void = { try? await Task.sleep(for: .milliseconds(200)) }
 
-    public init(main: AppDatabase, host: any SyncHost, device: SyncDeviceInfo, now: @escaping @Sendable () -> Date = { Date() }) {
+    func setRetryWait(_ wait: @escaping @Sendable () async -> Void) {
+        retryWait = wait
+    }
+
+    public init(
+        main: AppDatabase, host: any SyncHost, device: SyncDeviceInfo, installID: (any SyncInstallIDStore)? = nil,
+        now: @escaping @Sendable () -> Date = { Date() }
+    ) {
         self.main = main
         self.host = host
         self.device = device
+        self.installID = installID
         self.now = now
     }
 
@@ -103,6 +137,21 @@ public actor SyncCoordinator {
     /// iCloud; for a different account, only changes from now on go (this device's data is never
     /// copied into someone else's account).
     public func start(account: String) async {
+        if startChain == nil, isRunning, self.account == account { return }
+        let previous = startChain
+        let generation = stopGeneration
+        let task = Task {
+            if let previous { await previous.value }
+            await self.runStart(account: account, generation: generation)
+        }
+        startChain = task
+        await task.value
+        if startChain == task { startChain = nil }
+    }
+
+    private func runStart(account: String, generation: UInt64) async {
+        guard generation == stopGeneration else { return }
+        if isRunning, self.account == account { return }
         let signposter = Signposts.signposter
         let interval = signposter.beginInterval(Signposts.syncInitialUpload, id: signposter.makeSignpostID())
         var marked = 0
@@ -112,39 +161,101 @@ public actor SyncCoordinator {
         // starts: a database that opens later decides by it. Seeded with the account the main
         // database last started with.
         var seen: Set<String>
+        let id: String
+        let storedServerTime: Date?
+        let retired: [String]
+        let resetting: Bool
         do {
+            // The id this phone kept wins, so a reinstall takes over its earlier record; the one
+            // this install made goes to the Keychain for the next. A Keychain read failure ends
+            // the start so nothing is replaced while the Keychain is unavailable.
+            let kept = try installID?.read()
             let data = try await main.syncState(AppDatabase.syncAccountsSeenKey)
+            guard generation == stopGeneration else { return }
             seen = Set(data.flatMap { try? JSONDecoder().decode([String].self, from: $0) } ?? [])
-            if let last = try await main.syncState(AppDatabase.syncAccountKey).flatMap({ String(data: $0, encoding: .utf8) }) {
-                seen.insert(last)
+            let last = try await main.syncState(AppDatabase.syncAccountKey).flatMap { String(data: $0, encoding: .utf8) }
+            guard generation == stopGeneration else { return }
+            if let last { seen.insert(last) }
+            resetting = last != account && (last != nil || main.isSyncTracking)
+            if last != nil && last != account {
+                try await main.forgetOtherDevices()
+                guard generation == stopGeneration else { return }
             }
+            storedServerTime = try await main.syncServerTime()
+            guard generation == stopGeneration else { return }
             try await main.setSyncState(
                 AppDatabase.syncAccountsSeenKey, try JSONEncoder().encode(Array(seen.union([account])).sorted()))
-            deviceID = try await main.syncDeviceID()
+            guard generation == stopGeneration else { return }
+            id = try await main.syncDeviceID(kept: kept, keychainAvailable: installID != nil).id
+            guard generation == stopGeneration else { return }
+            if let installID, kept != id {
+                do {
+                    try installID.write(id)
+                    do { try await main.markSyncDeviceIDBound() } catch { WriteFailures.note("sync.deviceIDBound", error) }
+                    guard generation == stopGeneration else { return }
+                } catch {
+                    WriteFailures.note("sync.installID", error)
+                }
+            }
+            retired = resetting ? [] : try await main.retiredDeviceIDs()
+            guard generation == stopGeneration else { return }
         } catch {
             return
+        }
+        deviceID = id
+        serverTime = resetting ? nil : storedServerTime
+        retiredDeviceIDs = Set(retired)
+        if resetting { devicePurged = false }
+        // Reconcile any Device fetches or deletions that arrived before this phone knew its own id.
+        let earlyDeletions = earlyDeviceDeletions
+        earlyDeviceDeletions = []
+        for name in [id] + retired {
+            await applyRetrying(generation: generation) { try await self.main.removeOtherDevice(id: name) }
+            guard generation == stopGeneration else { return }
+        }
+        var ownDeviceDeleted = false
+        if !devicePurged, earlyDeletions.contains(id) {
+            if await applyRetryingResult(generation: generation, { try await self.main.resendOwnDevice(recordName: id, at: self.now()) }) == true {
+                ownDeviceDeleted = true
+            }
+            guard generation == stopGeneration else { return }
+        }
+        if !retired.isEmpty {
+            let ids = retired.map { CKRecord.ID(recordName: $0, zoneID: SyncZone.plain) }
+            transport?.removePending(saves: ids)
+            transport?.addPending(saves: [], deletes: ids)
         }
         self.account = account
         previouslySeen = seen
         initialized = []
         isRunning = true
+        main.releaseOtherDevices()
         transport?.addPending(zoneSaves: [SyncZone.plain, SyncZone.profile(Profile.defaultID)], zoneDeletes: [])
         // The main database first: without it (the profile list, other devices' tabs) nothing syncs.
         guard let mainMarked = await initialize(main, profile: Profile.defaultID) else {
-            isRunning = false
+            if generation == stopGeneration { isRunning = false }
             return
         }
+        guard generation == stopGeneration else { return }
         marked += mainMarked
         for (profile, database) in await databases() where profile != Profile.defaultID {
+            guard generation == stopGeneration else { return }
             marked += await initialize(database, profile: profile) ?? 0
+            guard generation == stopGeneration else { return }
         }
         // History deletes and page records past their time.
         for (profile, database) in await databases() where initialized.contains(profile) {
+            guard generation == stopGeneration else { return }
             guard let names = try? await database.expireSyncHistory(now: now()) else { continue }
+            guard generation == stopGeneration else { return }
             transport?.addPending(saves: [], deletes: names.map { CKRecord.ID(recordName: $0, zoneID: SyncZone.profile(profile)) })
         }
+        guard generation == stopGeneration else { return }
         await host?.syncRunning(true)
-        await pushOutbox()
+        guard generation == stopGeneration else { return }
+        await refreshDeviceIfDue()
+        guard generation == stopGeneration else { return }
+        await pushOutbox(deviceNow: ownDeviceDeleted)
     }
 
     /// Starts `database` for the current account, once per launch; nil when it can't be told or
@@ -157,12 +268,14 @@ public actor SyncCoordinator {
     private func initialize(_ database: AppDatabase, profile: ProfileID) async -> Int? {
         guard let account else { return nil }
         if initialized.contains(profile) { return 0 }
+        let generation = stopGeneration
         let started: String?
         do {
             started = try await database.syncState(AppDatabase.syncAccountKey).flatMap { String(data: $0, encoding: .utf8) }
         } catch {
             return nil
         }
+        guard generation == stopGeneration, self.account == account else { return nil }
         var marked = 0
         if started != account || !database.isSyncTracking {
             let marking = started == account || (started == nil && previouslySeen.isSubset(of: [account]))
@@ -172,6 +285,7 @@ public actor SyncCoordinator {
             } catch {
                 return nil
             }
+            guard generation == stopGeneration, self.account == account else { return nil }
             transport?.addPending(zoneSaves: [SyncZone.profile(profile)], zoneDeletes: [])
         }
         initialized.insert(profile)
@@ -188,6 +302,8 @@ public actor SyncCoordinator {
     /// The account signed out or changed: sync stops, and everything it kept goes (record names,
     /// other devices' tabs). Favorites, history and the reading list stay: they are the user's.
     public func stop() async {
+        main.holdOtherDevices()
+        stopGeneration &+= 1
         isRunning = false
         account = nil
         initialized = []
@@ -197,6 +313,12 @@ public actor SyncCoordinator {
         deviceSendScheduled?.cancel()
         inflight = [:]
         lastDeviceSend = nil
+        serverTime = nil
+        deviceRefreshDue = false
+        devicePurged = false
+        plainZoneFetched = false
+        retiredDeviceIDs = []
+        earlyDeviceDeletions = []
         for (_, database) in await databases() {
             do { try await database.stopSyncTracking() } catch { WriteFailures.note("sync.stopTracking", error) }
         }
@@ -298,7 +420,7 @@ public actor SyncCoordinator {
                 guard let name = try? await database.syncRecordName(for: entity, creating: true, proposed: proposed) else { continue }
                 let id = CKRecord.ID(recordName: name, zoneID: zone)
                 // The same value as last sent or applied: nothing to send (an echo of a fetched change).
-                if snapshot.lastHash == payload.fingerprint, snapshot.systemFields != nil {
+                if snapshot.lastHash == payload.fingerprint, snapshot.systemFields != nil, !(entity.kind == .device && deviceRefreshDue) {
                     do { try await database.markSyncSent(entity, revision: change.revision) } catch { WriteFailures.note("sync.markSent", error) }
                     // iCloud holds this value already: records merged into it can go.
                     let losers = (try? await database.takeSyncLosers(winner: name)) ?? []
@@ -310,6 +432,53 @@ public actor SyncCoordinator {
             transport.addPending(saves: saves, deletes: deletes)
             if !zoneDeletes.isEmpty { transport.addPending(zoneSaves: [], zoneDeletes: zoneDeletes) }
         }
+    }
+
+    /// This device's record goes again once `FixedChoices.otherDeviceRefreshInterval` has passed
+    /// since it last reached iCloud, even with no tab changed: a device in use never ages out on
+    /// the others. A `sentAt` in the future (saved while the clock was ahead and later set back)
+    /// counts as due so refresh is never suppressed. The purge marker is checked first, regardless
+    /// of `sentAt` (and read errors skip rather than force a refresh), so after any purge nothing
+    /// goes until a tab change sends this device's record again.
+    private func refreshDeviceIfDue() async {
+        guard isRunning, !devicePurged else { return }
+        let purged: Bool
+        do { purged = try await main.syncState(AppDatabase.syncDevicePurgedKey) != nil } catch { return }
+        guard isRunning, !devicePurged, !purged else { return }
+        let sentAt: Date?
+        do { sentAt = try await main.syncDeviceSentAt() } catch { return }
+        guard isRunning, !devicePurged else { return }
+        let current = now()
+        if let sentAt, sentAt <= current, current.timeIntervalSince(sentAt) < FixedChoices.otherDeviceRefreshInterval { return }
+        deviceRefreshDue = true
+        do { try await main.markForSync(SyncEntity(.device, ""), at: current) } catch { WriteFailures.note("sync.markForSync", error) }
+    }
+
+    /// Records the server time of this device's last saved Device record, so a fast local clock
+    /// cannot hide or prune other devices early. Internal so tests can supply a server time when
+    /// fake `CKRecord`s carry no `modificationDate`.
+    func noteServerTime(_ date: Date) async {
+        if let current = serverTime, current >= date { return }
+        serverTime = date
+        do { try await main.recordSyncServerTime(date) } catch { WriteFailures.note("sync.serverTime", error) }
+    }
+
+    /// Removes local `syncDevice` rows past `FixedChoices.otherDeviceLifetime` so dead entries
+    /// stop taking space here. Local only: no phone ever deletes another phone's Device record
+    /// from iCloud. Runs only right after a fetch of the Plain zone, when what this device knows
+    /// of the others is current.
+    private func pruneOtherDevices() async {
+        guard isRunning else { return }
+        let generation = stopGeneration
+        let pruned: Int
+        do {
+            pruned = try await main.pruneOtherDevices(now: now())
+        } catch {
+            WriteFailures.note("sync.pruneOtherDevices", error)
+            return
+        }
+        guard isRunning, generation == stopGeneration, pruned > 0 else { return }
+        await host?.otherDevicesChanged()
     }
 
     private func deviceIsDue() -> Bool {
@@ -343,6 +512,10 @@ public actor SyncCoordinator {
         // The value, its change and the server's fields from one read: the send acknowledges
         // exactly the change it carries.
         guard let snapshot = try? await database.syncSnapshot(for: entity, recordName: id.recordName, now: now()) else { return nil }
+        if snapshot.devicePurgeHeld {
+            transport?.removePending(saves: [id])
+            return nil
+        }
         let payload: SyncPayload
         switch snapshot.value {
         case .value(let value): payload = value
@@ -378,7 +551,13 @@ public actor SyncCoordinator {
             }
             if let entity = try? await database.syncEntity(forRecordName: id.recordName) {
                 if let revision = sent?.revision { do { try await database.markSyncSent(entity, revision: revision) } catch { WriteFailures.note("sync.markSent", error) } }
-                if entity.kind == .device { lastDeviceSend = now() }
+                if entity.kind == .device {
+                    lastDeviceSend = now()
+                    deviceRefreshDue = false
+                    devicePurged = false
+                    do { try await main.setSyncState(AppDatabase.syncDevicePurgedKey, nil) } catch { WriteFailures.note("sync.devicePurged", error) }
+                    if let modified = record.modificationDate { await noteServerTime(modified) }
+                }
             }
         }
         for id in deleted {
@@ -399,16 +578,39 @@ public actor SyncCoordinator {
             do { try await database.forgetSyncRecord(id.recordName) } catch { WriteFailures.note("sync.forgetRecord", error) }
             if let revision = sent?.revision { do { try await database.markSyncSent(entity, revision: revision) } catch { WriteFailures.note("sync.markSent", error) } }
         }
+        if id.zoneID == SyncZone.plain {
+            do {
+                try await main.deviceDeleteDone(id.recordName)
+                retiredDeviceIDs.remove(id.recordName)
+            } catch {
+                WriteFailures.note("sync.deviceDeleteDone", error)
+            }
+        }
     }
 
     private func failedSave(_ record: CKRecord, _ error: CKError) async {
         let id = record.recordID
         switch error.code {
         case .serverRecordChanged:
-            // Another device saved it first: merge its value by the rules, then ours goes again on
-            // its change tag.
-            if let server = error.serverRecord { await fetched(modifications: [server], deletions: []) }
-            transport?.addPending(saves: [id], deletes: [])
+            if let server = error.serverRecord, server.recordType == SyncRecordType.device {
+                // This device's own record, which only it writes: an earlier install on this
+                // phone saved it (a reinstall takes it over). Ours replaces it, on its change tag,
+                // only once the server's fields are stored (otherwise the outbox entry stays for
+                // the next push).
+                if let (_, database) = await database(for: id.zoneID) {
+                    do {
+                        _ = try await database.saveSyncSystemFields(SyncRecordCodec.encodeSystemFields(server), recordName: id.recordName)
+                        transport?.addPending(saves: [id], deletes: [])
+                    } catch { WriteFailures.note("sync.systemFields", error) }
+                }
+            } else {
+                if let server = error.serverRecord {
+                    // Another device saved it first: merge its value by the rules, then ours goes
+                    // again on its change tag.
+                    await fetched(modifications: [server], deletions: [])
+                }
+                transport?.addPending(saves: [id], deletes: [])
+            }
         case .zoneNotFound, .userDeletedZone:
             if let profile = SyncZone.profileID(of: id.zoneID), profile != Profile.defaultID {
                 // Deleted with its profile on another device, or lost (a reset): the next fetch
@@ -431,7 +633,9 @@ public actor SyncCoordinator {
             inflight[id] = nil
             transport?.removePending(saves: [id])
             do { try await database.forgetSyncRecord(id.recordName) } catch { WriteFailures.note("sync.forgetRecord", error) }
-            do { try await database.markForSync(entity, at: now()) } catch { WriteFailures.note("sync.markForSync", error) }
+            if !(entity.kind == .device && devicePurged) {
+                do { try await database.markForSync(entity, at: now()) } catch { WriteFailures.note("sync.markForSync", error) }
+            }
             await pushOutbox()
         case .quotaExceeded:
             await host?.iCloudFull()
@@ -460,81 +664,149 @@ public actor SyncCoordinator {
         let signposter = Signposts.signposter
         let interval = signposter.beginInterval(Signposts.syncApply, id: signposter.makeSignpostID())
         defer { signposter.endInterval(Signposts.syncApply, interval, "\(modifications.count + deletions.count)") }
+        let fetchGeneration = stopGeneration
         var profiles: [RemoteProfile] = []
         var devicesChanged = false
+        var ownDeviceDeleted = false
         let ordered = modifications.sorted { a, b in
             (a.recordType == SyncRecordType.profile ? 0 : 1) < (b.recordType == SyncRecordType.profile ? 0 : 1)
         }
         for record in ordered {
+            if !isSameRun(generation: fetchGeneration) { return }
             guard let decoded = SyncRecordCodec.decode(record) else { continue }
             switch decoded {
             case .device(let other):
                 guard other.id != deviceID else { continue }
-                try? await main.saveOtherDevice(other)
-                devicesChanged = true
-            case .payload(let payload, let modifiedAt):
-                guard let (_, database) = await startedDatabase(for: record.recordID.zoneID) else {
-                    await unavailable(record.recordID.zoneID)
+                if retiredDeviceIDs.contains(other.id) {
+                    // This phone's own earlier record, waiting to be deleted in iCloud: ignore it
+                    // and keep its delete queued.
+                    transport?.addPending(saves: [], deletes: [record.recordID])
                     continue
                 }
+                if await applyRetrying(generation: fetchGeneration, { try await self.main.saveOtherDevice(other) }) {
+                    devicesChanged = true
+                }
+            case .payload(let payload, let modifiedAt):
+                guard let (_, database) = await startedDatabase(for: record.recordID.zoneID) else {
+                    if isSameRun(generation: fetchGeneration) {
+                        await unavailable(record.recordID.zoneID)
+                    }
+                    continue
+                }
+                if !isSameRun(generation: fetchGeneration) { return }
                 if case .profile(let id, let name, let position) = payload {
                     let entity = SyncEntity(.profile, id.uuidString)
                     let localWins = (try? await database.syncLocalWins(entity, over: payload, modifiedAt: modifiedAt)) ?? false
+                    if !isSameRun(generation: fetchGeneration) { return }
                     if !localWins { profiles.append(RemoteProfile(id: id, name: name, position: position)) }
                 }
-                await applyRetrying {
+                await applyRetrying(generation: fetchGeneration) {
                     try await database.applySyncRecord(
                         recordName: record.recordID.recordName, payload: payload, modifiedAt: modifiedAt,
                         systemFields: SyncRecordCodec.encodeSystemFields(record), now: self.now())
                 }
             }
         }
-        if !profiles.isEmpty, await host?.applyRemoteProfiles(profiles) == false { mustRefetch = true }
+        if !isSameRun(generation: fetchGeneration) { return }
+        if !profiles.isEmpty, await host?.applyRemoteProfiles(profiles) == false {
+            if isSameRun(generation: fetchGeneration) { mustRefetch = true }
+        }
         for (id, type) in deletions {
+            if !isSameRun(generation: fetchGeneration) { return }
             switch type {
+            case SyncRecordType.device where id.recordName == deviceID:
+                // This device's own record was deleted in iCloud (for example by an earlier build
+                // whose view was stale): forget its fields and send it again as a new record.
+                let recordName = id.recordName
+                if await applyRetryingResult(generation: fetchGeneration, { try await self.main.resendOwnDevice(recordName: recordName, at: self.now()) }) == true {
+                    ownDeviceDeleted = true
+                }
             case SyncRecordType.device:
-                try? await main.removeOtherDevice(id: id.recordName)
-                devicesChanged = true
+                if deviceID == nil { earlyDeviceDeletions.insert(id.recordName) }
+                let recordName = id.recordName
+                if let own = await applyRetryingResult(generation: fetchGeneration, {
+                    try await self.main.removeFetchedDevice(id: recordName, at: self.now())
+                }) {
+                    if own {
+                        ownDeviceDeleted = true
+                    } else {
+                        devicesChanged = true
+                    }
+                }
             case SyncRecordType.profile:
                 // Only a profile this account knows (its record was sent or fetched here since the
                 // account started): never one kept from another account.
                 let known: SyncEntity?
                 do { known = try await main.syncEntity(forRecordName: id.recordName) } catch {
-                    mustRefetch = true
+                    if isSameRun(generation: fetchGeneration) { mustRefetch = true }
                     continue
                 }
+                if !isSameRun(generation: fetchGeneration) { return }
                 guard known != nil else { continue }
                 // The record's name is forgotten only once the profile is gone here, so a deletion
                 // that failed is fetched and done again.
                 if let profile = UUID(uuidString: id.recordName), profile != Profile.defaultID,
                    await host?.deleteRemoteProfile(profile) == false {
-                    mustRefetch = true
+                    if isSameRun(generation: fetchGeneration) { mustRefetch = true }
                     continue
                 }
-                await applyRetrying { try await self.main.applySyncDeletion(recordName: id.recordName) }
+                await applyRetrying(generation: fetchGeneration) { try await self.main.applySyncDeletion(recordName: id.recordName) }
             default:
                 guard let (_, database) = await startedDatabase(for: id.zoneID) else {
-                    await unavailable(id.zoneID)
+                    if isSameRun(generation: fetchGeneration) {
+                        await unavailable(id.zoneID)
+                    }
                     continue
                 }
-                await applyRetrying { try await database.applySyncDeletion(recordName: id.recordName) }
+                await applyRetrying(generation: fetchGeneration) { try await database.applySyncDeletion(recordName: id.recordName) }
             }
         }
+        if !isSameRun(generation: fetchGeneration) { return }
         if devicesChanged { await host?.otherDevicesChanged() }
+        if ownDeviceDeleted { await pushOutbox(deviceNow: true) }
+    }
+
+    private func isSameRun(generation: UInt64) -> Bool {
+        stopGeneration == generation
     }
 
     /// Writes a fetched change, trying twice more; when it still fails, the engine's state stops
     /// being saved (`mustRefetch`), so the change is fetched again next launch, never skipped.
-    private func applyRetrying(_ write: @Sendable () async throws -> Void) async {
+    /// Returns `false` without writing or setting `mustRefetch` once `stop()` ran, since the fetch
+    /// belonged to a stopped account.
+    @discardableResult
+    private func applyRetrying(
+        generation: UInt64? = nil, _ write: @Sendable () async throws -> Void
+    ) async -> Bool {
+        await applyRetryingResult(generation: generation) {
+            try await write()
+            return true
+        } ?? false
+    }
+
+    /// Writes a fetched change returning a result, trying twice more; returns `nil` when it still
+    /// fails (setting `mustRefetch`) or without writing or setting `mustRefetch` once `stop()` ran.
+    private func applyRetryingResult<T: Sendable>(
+        generation: UInt64? = nil, _ write: @Sendable () async throws -> T
+    ) async -> T? {
+        let startGeneration = generation ?? stopGeneration
         for attempt in 0..<3 {
+            guard isSameRun(generation: startGeneration) else { return nil }
             do {
-                try await write()
-                return
+                return try await write()
             } catch {
-                if attempt < 2 { try? await Task.sleep(for: .milliseconds(200)) } else { WriteFailures.note("sync.applyFetched", error) }
+                guard isSameRun(generation: startGeneration) else { return nil }
+                if attempt < 2 {
+                    await retryWait()
+                    guard isSameRun(generation: startGeneration) else { return nil }
+                } else {
+                    WriteFailures.note("sync.applyFetched", error)
+                }
             }
         }
+        guard isSameRun(generation: startGeneration) else { return nil }
         mustRefetch = true
+        return nil
     }
 
     /// A change for `zone` whose database didn't open: lost unless fetched again, so the engine's
@@ -547,8 +819,22 @@ public actor SyncCoordinator {
         if await host?.profileIDs().contains(profile) == true { mustRefetch = true }
     }
 
-    /// A fetch ended: zones iCloud said were missing come back for profiles still here.
+    /// A fetch begins.
+    public func willFetch() {
+        plainZoneFetched = false
+    }
+
+    /// A zone's changes finished coming in; `failed`: the zone's fetch ended in an error.
+    public func fetchedZone(_ zone: CKRecordZone.ID, failed: Bool) {
+        if zone == SyncZone.plain, !failed { plainZoneFetched = true }
+    }
+
+    /// A fetch ended: stale local `syncDevice` rows are pruned, when the Plain zone came in whole
+    /// (after a failed fetch this device's view of the others may be old); zones iCloud said were
+    /// missing come back for profiles still here.
     public func didFetch() async {
+        if plainZoneFetched, !mustRefetch { await pruneOtherDevices() }
+        plainZoneFetched = false
         guard !missingZones.isEmpty else { return }
         let zones = missingZones
         missingZones = []
@@ -596,13 +882,47 @@ public actor SyncCoordinator {
     }
 
     /// The user deleted Plain's data in iCloud (Settings > Apple Account > iCloud): it stays
-    /// deleted there. This device keeps its data and syncs only what changes from now on.
+    /// deleted there. This device keeps its data and syncs only what changes from now on. Recording
+    /// the purge marker drops any pending device outbox entry in the same write and drops any
+    /// queued transport save, falling back to `stopSyncTracking()` on failure with `mustRefetch`.
     public func purged() async {
-        guard isRunning else { return }
-        for (_, database) in await databases() { do { try await database.stopSyncTracking() } catch { WriteFailures.note("sync.stopTracking", error) } }
+        let generation = stopGeneration
+        devicePurged = true
+        deviceRefreshDue = false
+        if let deviceID {
+            transport?.removePending(saves: [CKRecord.ID(recordName: deviceID, zoneID: SyncZone.plain)])
+        }
+        guard isRunning else {
+            do {
+                try await main.recordDevicePurge()
+            } catch {
+                WriteFailures.note("sync.devicePurged", error)
+                if isSameRun(generation: generation) { mustRefetch = true }
+            }
+            return
+        }
+        do {
+            try await main.stopSyncTrackingAfterPurge()
+        } catch {
+            WriteFailures.note("sync.purge", error)
+            guard isRunning, isSameRun(generation: generation) else { return }
+            mustRefetch = true
+            do {
+                try await main.stopSyncTracking()
+            } catch {
+                WriteFailures.note("sync.stopTracking", error)
+            }
+        }
+        guard isRunning, isSameRun(generation: generation) else { return }
+        for (profile, database) in await databases() where profile != Profile.defaultID {
+            do { try await database.stopSyncTracking() } catch { WriteFailures.note("sync.stopTracking", error) }
+        }
+        guard isRunning, isSameRun(generation: generation) else { return }
         for task in observers.values { task.cancel() }
         observers = [:]
         inflight = [:]
+        serverTime = nil
+        retiredDeviceIDs = []
         transport?.addPending(zoneSaves: [SyncZone.plain, SyncZone.profile(Profile.defaultID)], zoneDeletes: [])
         // This device's data stays out of the emptied account, as for another account.
         initialized = []
@@ -625,6 +945,7 @@ public actor SyncCoordinator {
     /// Leaving for the background: this device's tabs go now, whatever the interval.
     public func willEnterBackground() async {
         guard isRunning else { return }
+        await refreshDeviceIfDue()
         deviceSendScheduled?.cancel()
         deviceSendScheduled = nil
         await pushOutbox(deviceNow: true)

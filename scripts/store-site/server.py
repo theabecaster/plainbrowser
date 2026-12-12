@@ -3,9 +3,10 @@
 
 An HTTP CONNECT proxy on this Mac's loopback that serves the sites in scripts/store-site/sites/
 (one folder per host, all under the reserved .example domain) over TLS, with a certificate made
-by scripts/store-shots.sh and trusted only by its plain-store-* simulator. Plain points its web
-views here in Debug isolated runs with `-PlainDemoProxy <port>` (WebEngine/DemoProxy.swift).
-Every other host is refused: the screenshots never reach the real web.
+by scripts/store-shots.sh and trusted only by the claimed set's simulator (where it stays in
+that device's data until the next reset wipes it). Plain points its web views here in Debug
+isolated runs with `-PlainDemoProxy <port>` (WebEngine/DemoProxy.swift). Every other host is
+refused: the screenshots never reach the real web.
 
     python3 -I scripts/store-site/server.py <port> <cert.pem> <key.pem>
 """

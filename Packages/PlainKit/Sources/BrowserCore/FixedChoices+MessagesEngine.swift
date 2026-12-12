@@ -219,6 +219,9 @@ extension FixedChoices {
     /// name), waiting at most this long: the erase never hangs on a slow network, and what did
     /// not go is kept with the pending sign-out and sent later. A few round trips fit.
     public static let messagesSignOutFlushWait: TimeInterval = 3
+    /// A server's "try again after" is believed up to a day: no limit of Plain's is longer, and a
+    /// value past it (or below zero, or not a number) is not a wait anyone meant.
+    public static let messagesRetryAfterRange: ClosedRange<TimeInterval> = 0...86_400
 }
 
 // Photos, videos and files in Messages (media-send, owner 2026-12-07).

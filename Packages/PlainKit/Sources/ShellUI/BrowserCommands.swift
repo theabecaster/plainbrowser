@@ -139,12 +139,33 @@ extension BrowserViewController {
 /// own browser, so it acts in the window it was sent to.
 public final class BrowserWindow: UIWindow {
     private var browser: BrowserViewController? { BrowserCommands.browser(in: self) }
+    private var noticeCheckScheduled = false
+
+    /// Every modal presentation in this window (sheets, alerts, popovers, system pickers, the
+    /// Passport) removes its transition view from the window when dismissal finishes, interactive
+    /// swipes included. O(1) when no notice toast retry is owed.
+    override public func willRemoveSubview(_ subview: UIView) {
+        super.willRemoveSubview(subview)
+        guard let browser, browser.isNoticeRetryOwed, !noticeCheckScheduled else { return }
+        noticeCheckScheduled = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.noticeCheckScheduled = false
+            self.browser?.noticePageMayBeFree()
+        }
+    }
 
     #if DEBUG
     /// Isolated Debug test runs only (set by the app's test marker): called for each key event that
     /// reaches a browser window, so a UI test can tell a key the simulator never delivered from a
     /// key Plain got and ignored (docs/decisions.md, "⌘-key UI tests on the Duo simulator").
     public static var keyEventReached: (@MainActor () -> Void)?
+    /// Isolated Debug test runs only (set by the app's test marker): called when a tab switch
+    /// (a swipe, or Next Tab / Previous Tab and the presses queued behind it) starts or ends.
+    public static var tabSwitchChanged: (@MainActor (Bool) -> Void)?
+    /// Isolated Debug test runs only: called when a Next Tab / Previous Tab press waits its turn
+    /// behind a running switch.
+    public static var tabSwitchQueued: (@MainActor () -> Void)?
     #endif
 
     // MARK: The launch's touches and keys (docs/research/update-intro.md §3.1)

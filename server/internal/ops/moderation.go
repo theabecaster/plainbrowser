@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"sort"
 	"strconv"
 	"time"
@@ -554,7 +553,8 @@ func (e *Env) commentsHeld(ctx context.Context) error {
 }
 
 // modLog is `log [--limit n] [--before <id>] [--json]`: the moderation
-// log, newest first.
+// log, newest first. A row of an op that changed nothing (and an ops
+// cancel row) says so: "(no change)".
 func (e *Env) modLog(ctx context.Context, flags map[string]string) error {
 	limit := 50
 	if v := flags["limit"]; v != "" {
@@ -572,29 +572,12 @@ func (e *Env) modLog(ctx context.Context, flags map[string]string) error {
 		}
 		before = n
 	}
-	rows, err := e.Pool.Query(ctx, `SELECT id, at, command, account_id, report_id, rule, note FROM ops_log
+	rows, err := e.Pool.Query(ctx, `SELECT `+logColumns+` FROM ops_log
 		WHERE id < $1 ORDER BY id DESC LIMIT $2`, before, limit+1)
 	if err != nil {
 		return err
 	}
-	type entry struct {
-		ID       int64   `json:"id"`
-		At       jtime   `json:"at"`
-		Command  string  `json:"command"`
-		Account  *acct   `json:"account"`
-		ReportID *ids.ID `json:"report_id"`
-		Rule     *int    `json:"rule"`
-		Note     *string `json:"note"`
-		account  *ids.ID
-		at       time.Time
-	}
-	list, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (*entry, error) {
-		var x entry
-		var note *string
-		err := row.Scan(&x.ID, &x.at, &x.Command, &x.account, &x.ReportID, &x.Rule, &note)
-		x.At, x.Note = jt(x.at), safep(note)
-		return &x, err
-	})
+	list, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (*logEntry, error) { return scanLogEntry(row) })
 	if err != nil {
 		return err
 	}
@@ -609,29 +592,12 @@ func (e *Env) modLog(ctx context.Context, flags map[string]string) error {
 	}
 	if e.JSON {
 		if list == nil {
-			list = []*entry{}
+			list = []*logEntry{}
 		}
 		return e.printJSON(map[string]any{"entries": list, "next_before": next})
 	}
 	for _, x := range list {
-		line := fmt.Sprintf("%6d  %s  %s", x.ID, x.at.UTC().Format(time.RFC3339), x.Command)
-		if x.Account != nil {
-			h := "deleted account"
-			if x.Account.Handle != nil {
-				h = "@" + *x.Account.Handle
-			}
-			line += "  " + h
-		}
-		if x.ReportID != nil {
-			line += "  report " + x.ReportID.String()
-		}
-		if x.Rule != nil {
-			line += "  rule " + strconv.Itoa(*x.Rule)
-		}
-		if x.Note != nil {
-			line += "  " + *x.Note
-		}
-		e.printf("%s\n", line)
+		e.printf("%s\n", x.line())
 	}
 	if next != nil {
 		e.printf("more: log --before %d\n", *next)

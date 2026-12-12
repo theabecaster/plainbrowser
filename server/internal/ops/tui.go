@@ -32,23 +32,14 @@ import (
 //	history  account history, and the repeat marker
 //	report_rev  a report's "rev", and --rev on reports close (needed)
 //	report_kind --kind on reports show, close and hold (needed when an id names two kinds)
-var Capabilities = []string{"b64", "sites", "guards", "targets", "appeals", "silent", "mistake", "history", "report_rev", "report_kind", "target_rev", "incarnation", "generation"}
+//	write_json  --json --op on reports close, comments hold|remove|restore, ban, unban and
+//	            appeals uphold|reverse; log --op; ops cancel
+var Capabilities = []string{"b64", "sites", "guards", "targets", "appeals", "silent", "mistake", "history", "report_rev", "report_kind", "target_rev", "incarnation", "generation", "write_json", "dry_run"}
 
-// capabilities is `capabilities [--json]`. "notices" is added while the
-// app's routes are on (PLAIN_MOD_NOTICES): only then is a person told in
-// the app; "tells" names the channels.
+// capabilities is `capabilities [--json]`. "notices" is always listed
+// (the app's routes are always on); "tells" names the channels.
 func (e *Env) capabilities() error {
-	caps := append([]string(nil), Capabilities...)
-	tells := []string{}
-	switch e.Notices {
-	case "routes":
-		tells = []string{"app"}
-	case "all":
-		tells = []string{"app", "push", "email"}
-	}
-	if len(tells) > 0 {
-		caps = append(caps, "notices")
-	}
+	caps := append(append([]string(nil), Capabilities...), "notices")
 	if e.JSON {
 		return e.printJSON(map[string]any{"version": e.Version, "env": e.ServerEnv, "capabilities": caps, "tells": tells})
 	}

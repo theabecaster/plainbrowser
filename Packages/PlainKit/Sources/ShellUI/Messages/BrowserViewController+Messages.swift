@@ -540,11 +540,8 @@ extension BrowserViewController {
             layer.add(fade, forKey: "opacity")
             #if DEBUG
             state.debugFades?.requested(
-                .init(
-                    start: layer.convertTime(CACurrentMediaTime(), from: nil), from: CGFloat(from), to: target,
-                    duration: fade.duration, timing: DebugFadeCheck.points(fade.timingFunction)
-                ),
-                wanted: wanted
+                .init(start: nil, from: CGFloat(from), to: target, duration: fade.duration, timing: DebugFadeCheck.points(fade.timingFunction)),
+                at: layer.convertTime(CACurrentMediaTime(), from: nil), wanted: wanted
             )
             #endif
             UIView.animate(

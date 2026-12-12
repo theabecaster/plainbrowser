@@ -9,16 +9,22 @@ import Testing
 struct DebugFadeCheckTests {
     private let ease = DebugFadeCheck.points(CAMediaTimingFunction(name: .easeInEaseOut))
 
-    private func fade(at start: CFTimeInterval, from: CGFloat, to: CGFloat, duration: CFTimeInterval = 0.2) -> DebugFadeCheck.Fade {
-        .init(start: start, from: from, to: to, duration: duration, timing: ease)
+    private func fade(from: CGFloat, to: CGFloat, duration: CFTimeInterval = 0.2) -> DebugFadeCheck.Fade {
+        .init(start: nil, from: from, to: to, duration: duration, timing: ease)
+    }
+
+    /// A fade asked for at `now`, begun by Core Animation at `begin`.
+    private func ask(_ check: inout DebugFadeCheck, _ fade: DebugFadeCheck.Fade, at now: CFTimeInterval, begin: CFTimeInterval? = nil, wanted: Bool) {
+        check.rendered()
+        check.requested(fade, at: now, wanted: wanted)
+        if let begin { check.began(at: begin) }
     }
 
     /// The 17-motion probe's run (testProbeHeld2, 2026-12-11): one fade in, asked as the state
     /// wants, at 8.6 a second at its steepest. Clean, whatever a frame's sample read.
     @Test func theProbesFadeIsClean() {
         var check = DebugFadeCheck()
-        check.rendered()
-        check.requested(fade(at: 10, from: 0, to: 1), wanted: true)
+        ask(&check, fade(from: 0, to: 1), at: 10, begin: 10, wanted: true)
         for _ in 0..<12 { check.frame(wanted: true) }
         #expect(check.issues.isEmpty)
     }
@@ -27,8 +33,7 @@ struct DebugFadeCheckTests {
     /// gone, no fade asked for): caught on the second frame.
     @Test func aFadeHeldAcrossAReversalIsCaught() {
         var check = DebugFadeCheck()
-        check.rendered()
-        check.requested(fade(at: 10, from: 0, to: 1), wanted: true)
+        ask(&check, fade(from: 0, to: 1), at: 10, begin: 10, wanted: true)
         check.frame(wanted: true)
         check.frame(wanted: false)
         #expect(check.issues.isEmpty, "one frame is the turn's own")
@@ -40,44 +45,56 @@ struct DebugFadeCheckTests {
     /// A fade asked for toward what the state does not want.
     @Test func aFadeAgainstTheStateIsCaught() {
         var check = DebugFadeCheck()
-        check.rendered()
-        check.requested(fade(at: 10, from: 1, to: 0), wanted: true)
+        ask(&check, fade(from: 1, to: 0), at: 10, wanted: true)
         #expect(check.issues.first?.hasPrefix("against") == true)
     }
 
     /// Too short a fade for the limit: 1 over 0.05 s, ease in and out, peaks near 34 a second.
     @Test func aFastFadeIsCaught() {
         var check = DebugFadeCheck()
-        check.rendered()
-        check.requested(fade(at: 10, from: 0, to: 1, duration: 0.05), wanted: true)
+        ask(&check, fade(from: 0, to: 1, duration: 0.05), at: 10, wanted: true)
         #expect(check.issues.first?.hasPrefix("fast") == true)
     }
 
-    /// A turn mid-fade starts where the fade before had it: clean. From anywhere else: a jump.
-    @Test func aTurnStartsWhereTheFadeWas() {
-        let first = fade(at: 10, from: 0, to: 1)
-        let midway = DebugFadeCheck.value(of: first, at: 10.1)
-        #expect(abs(midway - 0.5) < 0.01)
+    /// A turn mid-fade starts where the fade before had it, timed from when Core Animation began
+    /// it (here 30 ms after it was asked for: Codex r75): clean. From anywhere else: a jump.
+    @Test func aTurnStartsWhereTheFadeWasFromItsBegin() {
+        let first = fade(from: 0, to: 1)
+        var begun = first
+        begun.start = 10.03
+        let there = DebugFadeCheck.value(of: begun, at: 10.1)
+        #expect(abs(there - 0.5) > 0.2, "a delayed begin is well short of half way at 100 ms")
         var clean = DebugFadeCheck()
-        clean.rendered()
-        clean.requested(first, wanted: true)
-        clean.rendered()
-        clean.requested(fade(at: 10.1, from: midway, to: 0), wanted: false)
+        ask(&clean, first, at: 10, begin: 10.03, wanted: true)
+        ask(&clean, fade(from: there, to: 0), at: 10.1, wanted: false)
         #expect(clean.issues.isEmpty)
         var jumped = DebugFadeCheck()
-        jumped.rendered()
-        jumped.requested(first, wanted: true)
-        jumped.rendered()
-        jumped.requested(fade(at: 10.1, from: 0, to: 0), wanted: false)
+        ask(&jumped, first, at: 10, begin: 10.03, wanted: true)
+        ask(&jumped, fade(from: 0.5, to: 0), at: 10.1, wanted: false)
         #expect(jumped.issues.first?.hasPrefix("jump") == true)
     }
 
-    /// The drawn backstop: a late sample and its catch-up pass; a flash does not.
-    @Test func theBackstopLetsALateSampleThroughButNotAFlash() {
+    /// A fade replaced before Core Animation began it never moved: the turn starts at its start.
+    @Test func aFadeReplacedBeforeItBeganStaysWhereItStarted() {
+        var check = DebugFadeCheck()
+        ask(&check, fade(from: 0, to: 1), at: 10, wanted: true)
+        ask(&check, fade(from: 0, to: 0), at: 10.005, wanted: false)
+        #expect(check.issues.isEmpty)
+    }
+
+    /// The drawn backstop: a late sample and its catch-up pass, and so does a fade sampled 50 ms
+    /// apart (Codex r75); a flash within a frame does not.
+    @Test func theBackstopJudgesByTime() {
         var late = DebugOpacityBackstop()
-        #expect([0.48, 0.63, 0.64, 0.86].filter { late.add($0) }.isEmpty)
+        #expect(zip([0.48, 0.63, 0.64, 0.86], [0.0, 0.017, 0.034, 0.051]).filter { late.add($0, at: $1) }.isEmpty)
+        let curve = fade(from: 0, to: 1)
+        var begun = curve
+        begun.start = 0
+        var slow = DebugOpacityBackstop()
+        let times: [CFTimeInterval] = [0, 0.05, 0.1, 0.15, 0.2]
+        #expect(times.filter { slow.add(DebugFadeCheck.value(of: begun, at: $0), at: $0) }.isEmpty)
         var flash = DebugOpacityBackstop()
-        #expect([0, 0, 1].filter { flash.add($0) }.count == 1)
+        #expect(zip([0.0, 0.0, 1.0], [0.0, 0.017, 0.034]).filter { flash.add($0, at: $1) }.count == 1)
     }
 }
 #endif

@@ -702,6 +702,12 @@ actor FakeServer: MessagesTransport {
             failures[key] = left - 1
             throw URLError(.notConnectedToInternet)
         }
+        // A refusal answers the stream with its status and no events (a busy server's 503).
+        for (key, r) in refusals where r.count > 0 && "GET \(path)".contains(key) {
+            refusals[key] = (r.count - 1, r.status, r.code)
+            let (data, response) = respond(request, r.status, ["error": r.code, "message": r.code])
+            return (response, AsyncThrowingStream { $0.yield(data); $0.finish() })
+        }
         guard let session = session(request), let device = session.device else {
             let (data, response) = respond(request, 401, ["error": "session_invalid", "message": ""])
             return (response, AsyncThrowingStream { $0.yield(data); $0.finish() })

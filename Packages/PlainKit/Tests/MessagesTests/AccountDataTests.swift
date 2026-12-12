@@ -989,12 +989,12 @@ import Testing
             return texts == ["first words"] && !reading
         }
 
-        // ana1's upload lands; its notice reaches only open streams, not ana2's.
-        let logged = await server.historyCount("ana")
+        // ana1's upload of "hello" lands; its notice reaches only open streams, not ana2's.
+        let keys = try #require(await ana1.engine.accountDataKeys())
         await server.release("POST /v1/history/records")
-        try await eventually("ana1's upload landed") {
-            let count = await server.historyCount("ana"), waiting = await server.waitingCount("POST /v1/history/records")
-            return count > logged && waiting == 0
+        try await eventually("ana1's uploads landed, hello's too") {
+            let landed = await logHolds("hello", of: "ana", keys: keys), left = await unsent(ana1)
+            return landed && left == 0
         }
 
         await server.release("GET /v1/events")
@@ -1014,7 +1014,7 @@ import Testing
         await stop(ana1, ana2, ben)
     }
 
-    /// A phone whose event stream the server refuses (busy, an error) still reads the history
+    /// A phone whose event stream the server refuses (busy: 503) still reads the history
     /// log at each queue catch-up: what only the log has (here, past its expired queue) comes.
     @Test func aPhoneWhoseStreamIsRefusedStillReadsTheLog() async throws {
         let ana1 = try await signUp("ana")
@@ -1034,11 +1034,11 @@ import Testing
         try await eventually("uploaded") { await unsent(ana1) == 0 }
         await server.expireQueue(of: away)
 
-        await server.fail("/v1/events", times: 1_000_000)
+        await server.refuse("GET /v1/events", times: 1_000_000, status: 503, code: "unavailable")
         await ana2.engine.setActive(true)
         try await eventually("ana2 has it from the log", seconds: 10) { await ana2.texts(in: chat) == ["first words", "hello"] }
         #expect(await ana2.probe.connection != .connected)
-        await server.fail("/v1/events", times: 0)
+        await server.refuse("GET /v1/events", times: 0, status: 503, code: "unavailable")
         await stop(ana1, ana2, ben)
     }
 

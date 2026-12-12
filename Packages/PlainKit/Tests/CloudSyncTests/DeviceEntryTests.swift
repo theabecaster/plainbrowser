@@ -1242,15 +1242,77 @@ import Testing
         #expect(deviceRecords.isEmpty)
     }
 
+    @Test func anEarlyPurgeOnAnUpgradeSendsNoDeviceRecord() async throws {
+        let clock = FakeClock()
+        let database = try AppDatabase.inMemory()
+        let oldID = "A1B2C3D4-E5F6-4789-ABCD-EF0123456789"
+        let oldRecordID = CKRecord.ID(recordName: oldID, zoneID: SyncZone.plain)
+        try await database.insertTestTab(url: url("page"), title: "Page")
+        try await database.startSyncTracking(account: "account-1", now: clock.now)
+        try await database.setSyncState(AppDatabase.syncAccountsSeenKey, try JSONEncoder().encode(["account-1"]))
+        try await database.setSyncState(SyncSchema.deviceIDKey, Data(oldID.utf8))
+        let payload = try #require(try await database.syncPayload(for: SyncEntity(.device, ""), now: clock.now))
+        let oldRecord = SyncRecordCodec.record(
+            for: payload, id: oldRecordID, type: SyncRecordType.device, modifiedAt: clock.now, systemFields: nil,
+            device: SyncDeviceInfo(name: "A", kind: .phone))
+        server.save(oldRecord, from: "A")
+        _ = try await database.syncRecordName(for: SyncEntity(.device, ""), creating: true, proposed: oldID)
+        try await database.saveSyncSystemFields(
+            SyncRecordCodec.encodeSystemFields(oldRecord), recordName: oldID, hash: payload.fingerprint, modifiedAt: clock.now)
+        try await database.markSyncSent(SyncEntity(.device, ""), revision: nil)
+
+        // The user deletes Plain's iCloud data and CKSyncEngine delivers `.purged` before start.
+        server.deleteZone(SyncZone.plain, from: "elsewhere")
+        let keychain = FakeInstallID()
+        let updated = try FakeDevice("A", server: server, installID: keychain, database: database, now: { clock.now })
+        await updated.coordinator.purged()
+        #expect(try await updated.database.syncState(AppDatabase.syncDevicePurgedKey) != nil)
+
+        await updated.start()
+        let keptID = try #require(try keychain.read())
+        let newRecordID = CKRecord.ID(recordName: keptID, zoneID: SyncZone.plain)
+        #expect(!OtherDevice.isPreFixDeviceRecordName(keptID))
+        #expect(updated.transport.pendingSaves.isEmpty)
+        #expect(updated.transport.pendingDeletes == [oldRecordID])
+        #expect(try await updated.database.pendingSyncChange(SyncEntity(.device, "")) == nil)
+
+        await updated.send(to: server)
+        clock.advance(FixedChoices.otherDeviceRefreshInterval + 3600)
+        await updated.coordinator.willEnterBackground()
+        await updated.transport.send(updated.coordinator, to: server, as: updated.name)
+        #expect(server.saveCount(for: oldRecordID) == 1)
+        #expect(server.saveCount(for: newRecordID) == 0)
+        #expect(deviceRecords.isEmpty)
+
+        // A real tab change sends the new lowercase device record and clears the purge marker.
+        try await updated.database.insertTestTab(url: url("after"), title: "After")
+        await updated.send(to: server)
+        #expect(server.saveCount(for: newRecordID) == 1)
+        #expect(deviceRecords.map(\.recordID) == [newRecordID])
+        #expect(try await updated.database.syncState(AppDatabase.syncDevicePurgedKey) == nil)
+    }
+
     @Test func aPurgeWhoseResetCannotBeStoredIsFetchedAgain() async throws {
         let clock = FakeClock()
         let keychain = FakeInstallID()
         let b = try FakeDevice("B", server: server, installID: keychain, now: { clock.now })
+        let work = UUID()
+        b.host.addProfile(work)
+        let workDatabase = try #require(await b.host.database(for: work))
         await b.start()
         try await b.database.insertTestTab(url: url("before"), title: "Before")
+        try await workDatabase.addFavorite(url: url("work-before"), title: "Work Before")
         await b.sync(server)
         let id = try #require(deviceRecords.first?.recordID)
         let savesBefore = server.saveCount(for: id)
+        let workEntity = SyncEntity(.favorite, url("work-before").absoluteString)
+        #expect(try await workDatabase.syncRecordName(for: workEntity, creating: false) != nil)
+
+        // Queue a daily refresh before the purge arrives, holding the send.
+        clock.advance(FixedChoices.otherDeviceRefreshInterval + 3600)
+        await b.coordinator.willEnterBackground()
+        #expect(b.transport.pendingSaves.contains(id))
+        #expect(try await b.database.pendingSyncChange(SyncEntity(.device, "")) != nil)
 
         try await b.database.writer.write { db in
             try db.execute(sql: """
@@ -1260,22 +1322,39 @@ import Testing
         }
 
         server.deleteZone(SyncZone.plain, from: "elsewhere")
+        server.deleteZone(SyncZone.profile(work), from: "elsewhere")
         await b.coordinator.purged()
 
         #expect(await b.coordinator.mustRefetch)
-        #expect(try await b.database.syncDeviceSentAt() != nil)
+        // Main's purge write failed, so it fell back to stopSyncTracking() and dropped the queued save.
+        #expect(try await b.database.syncDeviceSentAt() == nil)
         #expect(try await b.database.syncState(AppDatabase.syncDevicePurgedKey) == nil)
+        #expect(!b.transport.pendingSaves.contains(id))
+        // The secondary profile database was still reset and excludes its pre-purge data.
+        #expect(try await workDatabase.syncRecordName(for: workEntity, creating: false) == nil)
+        #expect(try await workDatabase.syncOutbox().isEmpty)
+        let workSnapshot = try await workDatabase.syncSnapshot(for: workEntity, recordName: nil, now: clock.now)
+        if case .excluded = workSnapshot.value {} else {
+            Issue.record("expected secondary profile item to be excluded after purge")
+        }
 
+        await b.transport.send(b.coordinator, to: server, as: b.name)
         clock.advance(FixedChoices.otherDeviceRefreshInterval + 3600)
         await b.coordinator.willEnterBackground()
         await b.transport.send(b.coordinator, to: server, as: b.name)
         #expect(try await b.database.pendingSyncChange(SyncEntity(.device, "")) == nil)
         #expect(b.transport.pendingSaves.isEmpty)
         #expect(server.saveCount(for: id) == savesBefore)
+        #expect(deviceRecords.isEmpty)
 
         try await b.database.writer.write { db in
             try db.execute(sql: "DROP TRIGGER fail_syncState_insert")
         }
+        await b.coordinator.willEnterBackground()
+        await b.transport.send(b.coordinator, to: server, as: b.name)
+        #expect(try await b.database.pendingSyncChange(SyncEntity(.device, "")) == nil)
+        #expect(server.saveCount(for: id) == savesBefore)
+        #expect(deviceRecords.isEmpty)
     }
 
     @Test func modelNames() {

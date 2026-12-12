@@ -408,7 +408,8 @@ extension AppDatabase {
     /// a different lowercase id was restored onto another phone (or its Keychain was wiped): the
     /// phone uses its own kept id or makes a new lowercase one, and forgets the local device record
     /// row without returning the old name as `replaced`, because the original phone still owns that
-    /// record in iCloud.
+    /// record in iCloud. Neither branch queues a device outbox entry while the purge marker
+    /// (`SyncSchema.devicePurgedKey`) is set.
     public func syncDeviceID(kept: String?, keychainAvailable: Bool = false) async throws -> (id: String, replaced: String?) {
         try await writer.write { db in
             let stored = try Data.fetchOne(
@@ -444,6 +445,9 @@ extension AppDatabase {
                 try db.execute(
                     sql: "DELETE FROM \(Schema.syncState) WHERE key = ?", arguments: [SyncSchema.deviceIDBoundKey])
             }
+            let isPurged = try Data.fetchOne(
+                db, sql: "SELECT value FROM \(Schema.syncState) WHERE key = ?", arguments: [SyncSchema.devicePurgedKey]
+            ) != nil
             let device = SyncEntity(.device, "")
             let replaced: String?
             if restored {
@@ -452,9 +456,11 @@ extension AppDatabase {
                 try db.execute(
                     sql: "DELETE FROM \(Schema.syncRecord) WHERE kind = ? AND key = ?",
                     arguments: [device.kind.rawValue, device.key])
-                try db.execute(
-                    sql: "INSERT OR IGNORE INTO \(Schema.syncOutbox) (kind, key, changedAt) VALUES (?, ?, ?)",
-                    arguments: [device.kind.rawValue, device.key, Date()])
+                if !isPurged {
+                    try db.execute(
+                        sql: "INSERT OR IGNORE INTO \(Schema.syncOutbox) (kind, key, changedAt) VALUES (?, ?, ?)",
+                        arguments: [device.kind.rawValue, device.key, Date()])
+                }
                 replaced = nil
             } else {
                 replaced = try String.fetchOne(
@@ -462,9 +468,11 @@ extension AppDatabase {
                     arguments: [device.kind.rawValue, device.key, id])
                 if let replaced {
                     try db.execute(sql: "DELETE FROM \(Schema.syncRecord) WHERE recordName = ?", arguments: [replaced])
-                    try db.execute(
-                        sql: "INSERT OR IGNORE INTO \(Schema.syncOutbox) (kind, key, changedAt) VALUES (?, ?, ?)",
-                        arguments: [device.kind.rawValue, device.key, Date()])
+                    if !isPurged {
+                        try db.execute(
+                            sql: "INSERT OR IGNORE INTO \(Schema.syncOutbox) (kind, key, changedAt) VALUES (?, ?, ?)",
+                            arguments: [device.kind.rawValue, device.key, Date()])
+                    }
                     try Self.addSyncStateNames([replaced], to: SyncSchema.retiredDeviceIDsKey, in: db)
                 }
             }

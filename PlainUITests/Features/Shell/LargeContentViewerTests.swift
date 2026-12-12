@@ -95,6 +95,37 @@ final class LargeContentViewerTests: XCTestCase {
         mark("end")
     }
 
+    /// The viewer on the bar's buttons that have no menu, each with its own interaction: Back in a
+    /// tab opened from a link (it goes back to its opener and has no history list) and Messages.
+    /// XCUITest cannot read the screen during a hold, so the proof run captures it from outside at
+    /// each mark. Sliding off after the hold acts on nothing.
+    func testCaptureTheViewerOnBackWithoutHistoryAndMessages() throws {
+        let app = try launch()
+        app.submit(server.address("/opener"))
+        app.waitForPage("Opener Page")
+        app.webViews.links["Open B in a new tab"].tap()
+        app.waitForPage("Page B")
+        pause(1)
+        let away = app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4))
+
+        let back = app.buttons["back"].firstMatch
+        XCTAssertTrue(back.waitFor(timeout: 3) && back.isEnabled, "Back goes to the opener")
+        mark("back-no-history")
+        back.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            .press(forDuration: 2.0, thenDragTo: away, withVelocity: .slow, thenHoldForDuration: 0.3)
+        pause(1)
+        XCTAssertTrue(app.webViews.staticTexts["Page B"].exists, "sliding off Back did not go back")
+
+        let messages = app.buttons["bar.messages"].firstMatch
+        XCTAssertTrue(messages.waitFor(timeout: 3))
+        mark("messages")
+        messages.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            .press(forDuration: 2.0, thenDragTo: away, withVelocity: .slow, thenHoldForDuration: 0.3)
+        pause(1)
+        XCTAssertTrue(app.webViews.staticTexts["Page B"].exists, "sliding off Messages does nothing")
+        mark("end")
+    }
+
     /// A hold of an ordinary length (a second) on a bar button with a menu opens the menu at the
     /// largest text size, as at every other size: the viewer never takes it (fix-page-sheet-landscape,
     /// 2026-12-11; another lane found the tabs menu out of reach by touch there). Back's history

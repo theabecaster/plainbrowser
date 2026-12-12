@@ -126,14 +126,13 @@ final class ButtonBar: UIView {
             button.accessibilityLabel = kind.title
             button.accessibilityIdentifier = kind.identifier
             button.isEnabled = false
-            // The glyphs keep their size at every text size: a long press shows them large.
-            LargeContent.show(button, title: kind.title, image: UIImage(systemName: kind.symbol), interaction: false)
+            // The glyphs keep their size at every text size: a long press shows them large, each
+            // with its own viewer while it has no menu (`BarButton.menu`).
+            LargeContent.show(button, title: kind.title, image: UIImage(systemName: kind.symbol))
             Pointer.highlight(button)
             buttons[kind] = button
             stack.addArrangedSubview(button)
         }
-        // A long press shows a button large at the biggest text sizes, as a toolbar does.
-        addInteraction(UILargeContentViewerInteraction())
         stackLeading = stack.leadingAnchor.constraint(equalTo: glass.contentView.leadingAnchor, constant: Spacing.s)
         stackTrailing = stack.trailingAnchor.constraint(equalTo: glass.contentView.trailingAnchor, constant: -Spacing.s)
         besideWidth = widthAnchor.constraint(equalToConstant: ChromeGeometry.barHeight)
@@ -565,14 +564,24 @@ final class BarButton: MenuReportingButton {
     /// Messages is on screen: the glyph in the accent (`ButtonBar.setMessages`).
     var isActive = false
 
-    /// A button whose hold opens a menu (Back, Forward, Tabs, New Tab) shows no large-content
-    /// viewer: at the accessibility sizes the viewer took the hold and the menu came only about a
-    /// second in, so an ordinary hold never reached it (fix-page-sheet-landscape, 2026-12-11). The
-    /// menu's own words grow with the text size. Without a menu (More, Messages) the viewer stays.
+    /// A button whose hold opens a menu (Back with history, Forward, Tabs, New Tab) has no
+    /// large-content viewer, neither its own nor one on the bar: at the accessibility
+    /// sizes any viewer interaction on it or above it held the menu back until about 1.5 s into the
+    /// hold, even one that found no item there, so an ordinary hold never reached it. Without it
+    /// the menu opens at a second, as at every size (fix-page-sheet-landscape, 2026-12-11). The
+    /// menu's own words grow with the text size. Without a menu the button carries its own viewer.
     override var menu: UIMenu? {
-        didSet {
-            let shows = menu == nil
-            if showsLargeContentViewer != shows { showsLargeContentViewer = shows }
+        didSet { updateViewer() }
+    }
+
+    private func updateViewer() {
+        let shows = menu == nil
+        if showsLargeContentViewer != shows { showsLargeContentViewer = shows }
+        let viewer = interactions.first { $0 is UILargeContentViewerInteraction }
+        if shows, viewer == nil {
+            addInteraction(UILargeContentViewerInteraction())
+        } else if !shows, let viewer {
+            removeInteraction(viewer)
         }
     }
 

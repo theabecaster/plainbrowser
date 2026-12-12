@@ -13940,23 +13940,33 @@ research it and use the same method." The research, with dated sources and what 
   six buttons and the sidebar toggle (Show Sidebar, Hide Sidebar or Tabs, as it reads); the pill's
   Reload or Stop, Page Appearance (its moon, sun or slashed circle), Messages and Site Comments;
   the field's Copy Link (Copied while it says so), Dictate or Stop Dictation, and Browse; the side
-  pane's Hide Side Pane and Show Page or Full Width. The bar keeps its one interaction on the row;
-  each other control carries its own. UIKit turns the viewer on only at the accessibility sizes.
+  pane's Hide Side Pane and Show Page or Full Width. Each control carries its own interaction
+  (the bar's buttons too since 2026-12-11, below). UIKit turns the viewer on only at the
+  accessibility sizes.
 - **Apple's behavior, unchanged:** lifting on the glyph acts as a tap (More opens), sliding off
   lets go without acting (Messages).
-- **Superseded for the bar's buttons (2026-12-11, fix-page-sheet-landscape): a bar button with a
-  hold menu (Back, Forward, Tabs, New Tab) shows no viewer** (`BarButton.menu`). Another lane found
-  the tabs menu out of reach by touch at the accessibility sizes: the viewer took an ordinary hold
-  and the menu came only about a second in. The menu's own words grow with the text size, so it
-  is the large view of that control. More and Messages, which have no menu, keep the viewer.
-  `LargeContentViewerTests.testAOneSecondHoldOpensTheBarButtonsMenus` holds Back and Tabs for a
-  second. The pill's Reload, Page Appearance and Listen still show the viewer first (below);
-  they are the pill's, not the bar's, and are left for a follow-up.
+- **Superseded for the bar's buttons (2026-12-11, fix-page-sheet-landscape): each bar button has
+  its own viewer, and only while it has no hold menu** (`BarButton.menu`). Back with a history
+  list, Forward, Tabs and New Tab have none; More, Messages, and Back with no list (a tab opened
+  from a link) keep it. Another lane found the tabs menu out of reach by touch at the accessibility
+  sizes. Measured on the iPhone 17 simulator at the largest size (a throwaway diagnostic, holds of
+  1.0, 1.6 and 2.5 s on Back with history, each on a fresh launch): with the bar's one interaction
+  on the row, a 1.0 s hold opened no menu and 1.6 s did, also when the button showed no viewer and
+  also when the interaction's delegate gave no item for it. With no viewer interaction on the
+  button or above it, 1.0 s opened the menu, as at the default size. So the interaction itself
+  holds a menu back, and a menu button must have none above it. The menu's own words grow with the
+  text size, so it is the large view of that control.
+  - **The trade (lead, 2026-12-11):** no sliding from one glyph to the next while the viewer is up,
+    as a toolbar's row allows; in return every bar menu opens at a one-second hold at every size.
+  - `LargeContentViewerTests` (UI) holds Back and Tabs for a second and captures the viewer on
+    Messages and on Back with no list; the unit test checks a menu button has no interaction on it
+    or above it. The pill's Reload, Page Appearance and Listen still show the viewer first (below);
+    they are the pill's, not the bar's, and are left for a follow-up (docs/polish-backlog.md).
 - **Where a glyph also has a long-press menu (Back, Forward, Tabs, New Tab, Reload): the viewer
   first, then the menu** (the bar's buttons: superseded above). The `UILargeContentViewerInteraction` header asks for this ("so that a
   user can read text in the large content viewer first"). UIKit already orders it so for a
   button's menu: on the iPhone 17 simulator at the largest size, the viewer shows at once and the
-  menu opens about a second into the hold, with the viewer gone (screen captures every half
+  menu opens about 1.5 s into the hold (measured 2026-12-11, above), with the viewer gone (screen captures every half
   second, `build/shell-fixes-proof/large-content/`). Nothing in Plain changes that timing.
   `LargeContentViewerTests` (UI) holds each one and checks the menu opens and nothing acts by
   mistake.

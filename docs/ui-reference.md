@@ -424,9 +424,11 @@ Every text field's Return says what it does and does it, as iOS users expect:
 - The chrome's glyphs keep their size at every text size (the bars, the pill's glyphs, the
   field's Copy Link, Dictate and Browse, the side pane's close and expand), so at the
   accessibility sizes a long press shows each one large with its name (the Large Content
-  Viewer), as a tab bar's items do. Lifting on the glyph acts as a tap; sliding off cancels. A
-  glyph with a long-press menu (Back, Forward, Tabs, New Tab, Reload) shows the viewer first and
-  opens its menu if the hold goes on. A card's or the strip's close button has no viewer: a hold
+  Viewer). Lifting on the glyph acts as a tap; sliding off cancels. Each glyph has its own
+  viewer, so the finger does not slide from one to the next. A bar button with a long-press menu
+  (Back with a history list, Forward, Tabs, New Tab) has no viewer: its menu opens at a
+  one-second hold, as at every size. The pill's Reload, Page Appearance and Listen still show the
+  viewer first and open their menu if the hold goes on (docs/polish-backlog.md). A card's or the strip's close button has no viewer: a hold
   there is the tab's, whose menu has Close Tab at the text size (docs/decisions.md, "Large
   Content Viewer").
 - Corner radii of 6–10 pt for controls and chips. Grouped paper rows in sheets are exempt: they keep the system's inset-grouped radius (about 26 pt), the iOS look (lead's call, 2026-11-27). Liquid Glass only on floating controls, built with one shared helper.

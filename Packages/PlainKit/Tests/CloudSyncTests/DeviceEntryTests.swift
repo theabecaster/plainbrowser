@@ -22,6 +22,35 @@ import Testing
         }
     }
 
+    private final class Signal: Sendable {
+        private struct State {
+            var fired = false
+            var waiters: [CheckedContinuation<Void, Never>] = []
+        }
+        private let state = Mutex(State())
+
+        func fire() {
+            let waiters = state.withLock { state -> [CheckedContinuation<Void, Never>] in
+                guard !state.fired else { return [] }
+                state.fired = true
+                defer { state.waiters = [] }
+                return state.waiters
+            }
+            for waiter in waiters { waiter.resume() }
+        }
+
+        func wait() async {
+            await withCheckedContinuation { continuation in
+                let resumeNow = state.withLock { state -> Bool in
+                    if state.fired { return true }
+                    state.waiters.append(continuation)
+                    return false
+                }
+                if resumeNow { continuation.resume() }
+            }
+        }
+    }
+
     let server = FakeServer()
 
     private func url(_ path: String) -> URL { URL(string: "https://example.com/\(path)")! }
@@ -322,9 +351,8 @@ import Testing
             }
         }
         #expect(try await b.database.otherDevices(now: clock.now).map(\.id) == ["one-day"])
-        // Mark the one-time pre-fix cache drop done so these rows stay to test legacy lifetimes.
-        try await b.database.setSyncState(SyncSchema.deviceTimesFromServerKey, Data([1]))
         await b.start()
+        await b.coordinator.noteServerTime(clock.now)
         await b.endFetch()
         #expect(b.transport.pendingDeletes.isEmpty)
         #expect(try await b.database.otherDevices(now: clock.now).map(\.id) == ["one-day"])
@@ -658,44 +686,110 @@ import Testing
         #expect(deviceRecords.map(\.recordID.recordName) == [kept])
     }
 
-    @Test func cachedTimesFromAnEarlierBuildAreDroppedOnce() async throws {
+    @Test func aRetryAfterSignOutWritesNothing() async throws {
         let clock = FakeClock()
         let b = try FakeDevice("B", server: server, now: { clock.now })
-        let tabs = try JSONEncoder().encode([DeviceTab(url: url("old"), title: "Old", profileID: Profile.defaultID, lastActiveAt: clock.now)])
+        await b.start(account: "account-1")
+        let id = CKRecord.ID(recordName: UUID().uuidString.lowercased(), zoneID: SyncZone.plain)
+        let record = CKRecord(recordType: SyncRecordType.device, recordID: id)
+        record["modifiedAt"] = clock.now as NSDate
+        record["kind"] = "phone"
+        record.encryptedValues["name"] = "A"
+        record.encryptedValues["tabs"] = try JSONEncoder().encode([
+            DeviceTab(url: url("a"), title: "A", profileID: Profile.defaultID, lastActiveAt: clock.now),
+        ])
+
         try await b.database.writer.write { db in
-            try db.execute(
-                sql: "INSERT INTO syncDevice (id, name, kind, updatedAt, tabs) VALUES (?, 'Old Phone', 'phone', ?, ?)",
-                arguments: ["A2B2C3D4-E5F6-4789-ABCD-EF0123456789", clock.now.addingTimeInterval(-20 * 24 * 3600), tabs])
+            try db.execute(sql: """
+                CREATE TRIGGER fail_syncDevice_insert BEFORE INSERT ON syncDevice
+                BEGIN SELECT RAISE(ABORT, 'disk error'); END
+                """)
         }
 
+        let enteredRetry = Signal()
+        let allowRetry = Signal()
+        await b.coordinator.setRetryWait {
+            enteredRetry.fire()
+            await allowRetry.wait()
+        }
+
+        let coordinator = b.coordinator
+        let task = Task {
+            await coordinator.fetched(modifications: [record], deletions: [])
+        }
+        await enteredRetry.wait()
+        await b.coordinator.stop()
+        try await b.database.writer.write { db in
+            try db.execute(sql: "DROP TRIGGER fail_syncDevice_insert")
+        }
+        allowRetry.fire()
+        await task.value
+
+        let rows = try await b.database.writer.read { db in
+            try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM syncDevice WHERE id = ?", arguments: [id.recordName])
+        }
+        #expect(rows == 0)
+        #expect(await b.coordinator.mustRefetch == false)
+    }
+
+    @Test func aFetchBeforeStartFinishesIsStillStored() async throws {
+        let clock = FakeClock()
+        let b = try FakeDevice("B", server: server, now: { clock.now })
+        let id = CKRecord.ID(recordName: UUID().uuidString.lowercased(), zoneID: SyncZone.plain)
+        let record = CKRecord(recordType: SyncRecordType.device, recordID: id)
+        record["modifiedAt"] = clock.now as NSDate
+        record["kind"] = "phone"
+        record.encryptedValues["name"] = "A"
+        record.encryptedValues["tabs"] = try JSONEncoder().encode([
+            DeviceTab(url: url("a"), title: "A", profileID: Profile.defaultID, lastActiveAt: clock.now),
+        ])
+
+        await b.coordinator.fetched(modifications: [record], deletions: [])
+
+        let rows = try await b.database.writer.read { db in
+            try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM syncDevice WHERE id = ?", arguments: [id.recordName])
+        }
+        #expect(rows == 1)
+        #expect(try await b.database.otherDevices(now: clock.now).map(\.name) == ["A"])
+    }
+
+    @Test func pruningWaitsForConfirmedServerTime() async throws {
+        let clock = FakeClock()
+        let realNow = clock.now
+        let day: TimeInterval = 24 * 3600
+        clock.advance(20 * day)
+        let b = try FakeDevice("B", server: server, now: { clock.now })
         await b.start()
-        let remaining = try await b.database.writer.read { db in
-            try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM syncDevice")
-        }
-        #expect(remaining == 0)
+
+        let id = CKRecord.ID(recordName: UUID().uuidString.lowercased(), zoneID: SyncZone.plain)
+        let modifiedAt = realNow.addingTimeInterval(-13 * day)
+        let record = CKRecord(recordType: SyncRecordType.device, recordID: id)
+        record["modifiedAt"] = modifiedAt as NSDate
+        record["kind"] = "phone"
+        record.encryptedValues["name"] = "A"
+        record.encryptedValues["tabs"] = try JSONEncoder().encode([
+            DeviceTab(url: url("a"), title: "A", profileID: Profile.defaultID, lastActiveAt: modifiedAt),
+        ])
+
+        await b.coordinator.willFetch()
+        await b.coordinator.fetched(modifications: [record], deletions: [])
         await b.endFetch()
+        #expect(try await b.database.writer.read {
+            try Int.fetchOne($0, sql: "SELECT COUNT(*) FROM syncDevice WHERE id = ?", arguments: [id.recordName])
+        } == 1)
+
+        await b.coordinator.noteServerTime(realNow)
+        await b.endFetch()
+        #expect(try await b.database.writer.read {
+            try Int.fetchOne($0, sql: "SELECT COUNT(*) FROM syncDevice WHERE id = ?", arguments: [id.recordName])
+        } == 1)
+
+        await b.coordinator.noteServerTime(realNow.addingTimeInterval(2 * day))
+        await b.endFetch()
+        #expect(try await b.database.writer.read {
+            try Int.fetchOne($0, sql: "SELECT COUNT(*) FROM syncDevice WHERE id = ?", arguments: [id.recordName])
+        } == 0)
         #expect(b.transport.pendingDeletes.isEmpty)
-
-        // The flag ran once: a later row survives another launch, and the flag also survives stop.
-        let keptRow = UUID().uuidString.lowercased()
-        try await b.database.writer.write { db in
-            try db.execute(
-                sql: "INSERT INTO syncDevice (id, name, kind, updatedAt, tabs) VALUES (?, 'Phone', 'phone', ?, ?)",
-                arguments: [keptRow, clock.now.addingTimeInterval(-24 * 3600), tabs])
-        }
-        let relaunched = try FakeDevice("B", server: server, database: b.database, now: { clock.now })
-        await relaunched.start()
-        #expect(try await relaunched.database.otherDevices(now: clock.now).map(\.id) == [keptRow])
-
-        await relaunched.coordinator.stop()
-        let afterStopRow = UUID().uuidString.lowercased()
-        try await relaunched.database.writer.write { db in
-            try db.execute(
-                sql: "INSERT INTO syncDevice (id, name, kind, updatedAt, tabs) VALUES (?, 'Phone', 'phone', ?, ?)",
-                arguments: [afterStopRow, clock.now.addingTimeInterval(-24 * 3600), tabs])
-        }
-        await relaunched.start()
-        #expect(try await relaunched.database.otherDevices(now: clock.now).map(\.id) == [afterStopRow])
     }
 
     @Test func aClockSetBackStillRefreshesDaily() async throws {

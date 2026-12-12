@@ -491,23 +491,6 @@ extension AppDatabase {
         }
     }
 
-    /// Drops cached `syncDevice` rows once per database so no entry from an earlier build remains.
-    /// Rows stored by earlier builds carry the sender's own clock; dead entries leave the menu at
-    /// once, and live devices return on their next send.
-    public func adoptServerDeviceTimes() async throws {
-        try await writer.write { db in
-            let done = try Data.fetchOne(
-                db, sql: "SELECT value FROM \(Schema.syncState) WHERE key = ?",
-                arguments: [SyncSchema.deviceTimesFromServerKey]
-            ) != nil
-            guard !done else { return }
-            try db.execute(sql: "DELETE FROM \(Schema.syncDevice)")
-            try db.execute(
-                sql: "INSERT OR REPLACE INTO \(Schema.syncState) (key, value) VALUES (?, ?)",
-                arguments: [SyncSchema.deviceTimesFromServerKey, Data([1])])
-        }
-    }
-
     /// This phone's own earlier Device record names whose delete in iCloud has not been
     /// acknowledged yet.
     public func retiredDeviceIDs() async throws -> [String] {
@@ -1220,15 +1203,19 @@ extension AppDatabase {
         }
     }
 
-    /// The reference time used to hide and prune other devices: capped two refresh intervals past
-    /// the stored server time (or, before one is recorded, past the newest cached `syncDevice` row)
-    /// so a phone whose local clock runs fast never hides or prunes what it cannot prove old.
-    /// Returns `.distantPast` when neither a server time nor a cached row exists.
-    private static func otherDevicesReference(now: Date, in db: Database) throws -> Date {
-        let margin = 2 * FixedChoices.otherDeviceRefreshInterval
-        if let serverTime = try Data.fetchOne(
+    private static func storedServerTime(in db: Database) throws -> Date? {
+        try Data.fetchOne(
             db, sql: "SELECT value FROM \(Schema.syncState) WHERE key = ?", arguments: [SyncSchema.serverTimeKey]
-        ).flatMap({ String(data: $0, encoding: .utf8) }).flatMap(Double.init).map(Date.init(timeIntervalSince1970:)) {
+        ).flatMap { String(data: $0, encoding: .utf8) }.flatMap(Double.init).map(Date.init(timeIntervalSince1970:))
+    }
+
+    /// The reference time used to hide other devices: capped `FixedChoices.otherDeviceClockMargin`
+    /// past the stored server time (or, before one is recorded, past the newest cached `syncDevice`
+    /// row) so a phone whose local clock runs fast never hides what it cannot prove old. Returns
+    /// `.distantPast` when neither a server time nor a cached row exists.
+    private static func otherDevicesReference(now: Date, in db: Database) throws -> Date {
+        let margin = FixedChoices.otherDeviceClockMargin
+        if let serverTime = try storedServerTime(in: db) {
             return min(now, serverTime.addingTimeInterval(margin))
         }
         if let newest = try Date.fetchOne(
@@ -1239,12 +1226,13 @@ extension AppDatabase {
     }
 
     /// Deletes local `syncDevice` rows older than `FixedChoices.otherDeviceLifetime` before the
-    /// reference date so dead entries stop taking space locally. Local only: never touches iCloud.
+    /// last confirmed server time so dead entries stop taking space locally. Local only: never
+    /// touches iCloud, and prunes nothing before a server time is recorded.
     @discardableResult
-    public func pruneOtherDevices(now: Date = Date()) async throws -> Int {
+    public func pruneOtherDevices() async throws -> Int {
         try await writer.write { db in
-            let reference = try Self.otherDevicesReference(now: now, in: db)
-            let cutoff = reference == .distantPast ? Date.distantPast : reference.addingTimeInterval(-FixedChoices.otherDeviceLifetime)
+            guard let serverTime = try Self.storedServerTime(in: db) else { return 0 }
+            let cutoff = serverTime.addingTimeInterval(-FixedChoices.otherDeviceLifetime)
             try db.execute(
                 sql: "DELETE FROM \(Schema.syncDevice) WHERE updatedAt < ?",
                 arguments: [cutoff]

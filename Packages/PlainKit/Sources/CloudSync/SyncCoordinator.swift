@@ -102,6 +102,12 @@ public actor SyncCoordinator {
     private var stopGeneration: UInt64 = 0
     /// This phone's own earlier Device record names waiting to be deleted in iCloud.
     private var retiredDeviceIDs: Set<String> = []
+    /// Wait between `applyRetrying` attempts; overridden in tests for deterministic timing.
+    private var retryWait: @Sendable () async -> Void = { try? await Task.sleep(for: .milliseconds(200)) }
+
+    func setRetryWait(_ wait: @escaping @Sendable () async -> Void) {
+        retryWait = wait
+    }
 
     public init(
         main: AppDatabase, host: any SyncHost, device: SyncDeviceInfo, installID: (any SyncInstallIDStore)? = nil,
@@ -166,8 +172,6 @@ public actor SyncCoordinator {
             if let last { seen.insert(last) }
             resetting = last != account && (last != nil || main.isSyncTracking)
             storedServerTime = try await main.syncServerTime()
-            guard generation == stopGeneration else { return }
-            try await main.adoptServerDeviceTimes()
             guard generation == stopGeneration else { return }
             try await main.setSyncState(
                 AppDatabase.syncAccountsSeenKey, try JSONEncoder().encode(Array(seen.union([account])).sorted()))
@@ -434,7 +438,7 @@ public actor SyncCoordinator {
         let generation = stopGeneration
         let pruned: Int
         do {
-            pruned = try await main.pruneOtherDevices(now: now())
+            pruned = try await main.pruneOtherDevices()
         } catch {
             WriteFailures.note("sync.pruneOtherDevices", error)
             return
@@ -618,6 +622,7 @@ public actor SyncCoordinator {
         let signposter = Signposts.signposter
         let interval = signposter.beginInterval(Signposts.syncApply, id: signposter.makeSignpostID())
         defer { signposter.endInterval(Signposts.syncApply, interval, "\(modifications.count + deletions.count)") }
+        let fetchGeneration = stopGeneration
         var profiles: [RemoteProfile] = []
         var devicesChanged = false
         var ownDeviceDeleted = false
@@ -625,6 +630,7 @@ public actor SyncCoordinator {
             (a.recordType == SyncRecordType.profile ? 0 : 1) < (b.recordType == SyncRecordType.profile ? 0 : 1)
         }
         for record in ordered {
+            if !isSameRun(generation: fetchGeneration) { return }
             guard let decoded = SyncRecordCodec.decode(record) else { continue }
             switch decoded {
             case .device(let other):
@@ -635,79 +641,110 @@ public actor SyncCoordinator {
                     transport?.addPending(saves: [], deletes: [record.recordID])
                     continue
                 }
-                await applyRetrying { try await self.main.saveOtherDevice(other) }
-                devicesChanged = true
+                if await applyRetrying(generation: fetchGeneration, { try await self.main.saveOtherDevice(other) }) {
+                    devicesChanged = true
+                }
             case .payload(let payload, let modifiedAt):
                 guard let (_, database) = await startedDatabase(for: record.recordID.zoneID) else {
-                    await unavailable(record.recordID.zoneID)
+                    if isSameRun(generation: fetchGeneration) {
+                        await unavailable(record.recordID.zoneID)
+                    }
                     continue
                 }
+                if !isSameRun(generation: fetchGeneration) { return }
                 if case .profile(let id, let name, let position) = payload {
                     let entity = SyncEntity(.profile, id.uuidString)
                     let localWins = (try? await database.syncLocalWins(entity, over: payload, modifiedAt: modifiedAt)) ?? false
+                    if !isSameRun(generation: fetchGeneration) { return }
                     if !localWins { profiles.append(RemoteProfile(id: id, name: name, position: position)) }
                 }
-                await applyRetrying {
+                await applyRetrying(generation: fetchGeneration) {
                     try await database.applySyncRecord(
                         recordName: record.recordID.recordName, payload: payload, modifiedAt: modifiedAt,
                         systemFields: SyncRecordCodec.encodeSystemFields(record), now: self.now())
                 }
             }
         }
-        if !profiles.isEmpty, await host?.applyRemoteProfiles(profiles) == false { mustRefetch = true }
+        if !isSameRun(generation: fetchGeneration) { return }
+        if !profiles.isEmpty, await host?.applyRemoteProfiles(profiles) == false {
+            if isSameRun(generation: fetchGeneration) { mustRefetch = true }
+        }
         for (id, type) in deletions {
+            if !isSameRun(generation: fetchGeneration) { return }
             switch type {
             case SyncRecordType.device where id.recordName == deviceID:
                 // This device's own record was deleted in iCloud (for example by an earlier build
                 // whose view was stale): forget its fields and send it again as a new record.
                 let recordName = id.recordName
-                if await applyRetrying({ try await self.main.resendOwnDevice(recordName: recordName, at: self.now()) }) {
+                if await applyRetrying(generation: fetchGeneration, { try await self.main.resendOwnDevice(recordName: recordName, at: self.now()) }) {
                     ownDeviceDeleted = true
                 }
             case SyncRecordType.device:
-                await applyRetrying { try await self.main.removeOtherDevice(id: id.recordName) }
-                devicesChanged = true
+                if await applyRetrying(generation: fetchGeneration, { try await self.main.removeOtherDevice(id: id.recordName) }) {
+                    devicesChanged = true
+                }
             case SyncRecordType.profile:
                 // Only a profile this account knows (its record was sent or fetched here since the
                 // account started): never one kept from another account.
                 let known: SyncEntity?
                 do { known = try await main.syncEntity(forRecordName: id.recordName) } catch {
-                    mustRefetch = true
+                    if isSameRun(generation: fetchGeneration) { mustRefetch = true }
                     continue
                 }
+                if !isSameRun(generation: fetchGeneration) { return }
                 guard known != nil else { continue }
                 // The record's name is forgotten only once the profile is gone here, so a deletion
                 // that failed is fetched and done again.
                 if let profile = UUID(uuidString: id.recordName), profile != Profile.defaultID,
                    await host?.deleteRemoteProfile(profile) == false {
-                    mustRefetch = true
+                    if isSameRun(generation: fetchGeneration) { mustRefetch = true }
                     continue
                 }
-                await applyRetrying { try await self.main.applySyncDeletion(recordName: id.recordName) }
+                await applyRetrying(generation: fetchGeneration) { try await self.main.applySyncDeletion(recordName: id.recordName) }
             default:
                 guard let (_, database) = await startedDatabase(for: id.zoneID) else {
-                    await unavailable(id.zoneID)
+                    if isSameRun(generation: fetchGeneration) {
+                        await unavailable(id.zoneID)
+                    }
                     continue
                 }
-                await applyRetrying { try await database.applySyncDeletion(recordName: id.recordName) }
+                await applyRetrying(generation: fetchGeneration) { try await database.applySyncDeletion(recordName: id.recordName) }
             }
         }
+        if !isSameRun(generation: fetchGeneration) { return }
         if devicesChanged { await host?.otherDevicesChanged() }
         if ownDeviceDeleted { await pushOutbox(deviceNow: true) }
     }
 
+    private func isSameRun(generation: UInt64) -> Bool {
+        stopGeneration == generation
+    }
+
     /// Writes a fetched change, trying twice more; when it still fails, the engine's state stops
     /// being saved (`mustRefetch`), so the change is fetched again next launch, never skipped.
+    /// Returns `false` without writing or setting `mustRefetch` once `stop()` ran, since the fetch
+    /// belonged to a stopped account.
     @discardableResult
-    private func applyRetrying(_ write: @Sendable () async throws -> Void) async -> Bool {
+    private func applyRetrying(
+        generation: UInt64? = nil, _ write: @Sendable () async throws -> Void
+    ) async -> Bool {
+        let startGeneration = generation ?? stopGeneration
         for attempt in 0..<3 {
+            guard isSameRun(generation: startGeneration) else { return false }
             do {
                 try await write()
                 return true
             } catch {
-                if attempt < 2 { try? await Task.sleep(for: .milliseconds(200)) } else { WriteFailures.note("sync.applyFetched", error) }
+                guard isSameRun(generation: startGeneration) else { return false }
+                if attempt < 2 {
+                    await retryWait()
+                    guard isSameRun(generation: startGeneration) else { return false }
+                } else {
+                    WriteFailures.note("sync.applyFetched", error)
+                }
             }
         }
+        guard isSameRun(generation: startGeneration) else { return false }
         mustRefetch = true
         return false
     }

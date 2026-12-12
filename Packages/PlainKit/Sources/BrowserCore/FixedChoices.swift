@@ -1986,6 +1986,10 @@ public enum FixedChoices {
     /// `otherDeviceLifetime` only ever hides a device that is gone (an install deleted from its
     /// phone never sends again). Daily: one small save per day of use.
     public static let otherDeviceRefreshInterval: TimeInterval = 24 * 3600
+    /// Caps how far past the last confirmed server time this phone's clock may count when hiding
+    /// other devices, so a fast clock hides nothing early. Two days covers a day of use between
+    /// refreshes plus clock drift.
+    public static let otherDeviceClockMargin: TimeInterval = 2 * 24 * 3600
     /// A record from a build before each install kept its record across reinstalls (every
     /// reinstall added a device) is hidden after this: those builds never refresh it, so most
     /// such entries are deleted installs, and a device still on such a build shows again when it

@@ -91,23 +91,29 @@ final class GestureTests: XCTestCase {
         XCTAssertTrue(gallery.waitFor(timeout: 3), "⌘⇧\\ shows all tabs")
         try app.typeKeyReachingPlain("\\", modifierFlags: [.command, .shift])
         wait({ !gallery.exists || !gallery.isHittable }, "⌘⇧\\ again goes back to the page")
-
-        // Two quick ⌃Tab presses move two tabs, as in Safari: the second waits for the first's
-        // slide instead of being dropped. A third tab after C (⌘T opens it next to the current
-        // one): B, C, A. From B, two presses land on A; a dropped one would stop at C.
-        try app.typeKeyReachingPlain("t", modifierFlags: .command)
-        wait({ field.exists && field.hasKeyboardFocus }, "⌘T opens the field")
-        field.typeText(server.address("/a") + "\n")
-        app.waitForPage("Page A")
-        try app.typeKeyReachingPlain("1", modifierFlags: .command)
-        app.waitForPage("Page B")
-        XCTAssertTrue(app.waitForTabSwitchEnd(), "⌘1 left no switch running")
-        try app.typeKeyReachingPlain(XCUIKeyboardKey.tab.rawValue, modifierFlags: .control)
-        try app.typeKeyReachingPlain(XCUIKeyboardKey.tab.rawValue, modifierFlags: .control)
-        XCTAssertTrue(app.waitForTabSwitchEnd(), "both slides end")
-        app.waitForPage("Page A")
         // Escape (the overview's and the field's) isn't checked here: the simulator's typed Escape
         // never reaches a key command or a field; check it with a keyboard on the device.
+    }
+
+    /// Two quick ⌃Tab presses move two tabs, as in Safari: the second waits for the first's
+    /// slide instead of being dropped. Slides take 3 s here (`-PlainUITestSlowTabSwitch`), so the
+    /// second press surely comes during the first, and the marker counts it as queued.
+    func testTwoQuickNextTabPressesMoveTwoTabs() throws {
+        let app = try launch(["-PlainUITestSlowTabSwitch"])
+        app.go(to: server.address("/a"), heading: "Page A")
+        try newTabWithKeys(app, to: "/b", heading: "Page B")
+        try newTabWithKeys(app, to: "/c", heading: "Page C")
+        settleForKeys(app)
+        // ⌘1: A, B, C in that order (each new tab opened next to the one before it).
+        try app.typeKeyReachingPlain("1", modifierFlags: .command)
+        app.waitForPage("Page A")
+        XCTAssertTrue(app.waitForTabSwitchEnd(), "no switch runs")
+        let queued = try XCTUnwrap(app.tabSwitchPressesQueued, "the marker counts queued presses")
+        try app.typeKeyReachingPlain(XCUIKeyboardKey.tab.rawValue, modifierFlags: .control)
+        try app.typeKeyReachingPlain(XCUIKeyboardKey.tab.rawValue, modifierFlags: .control)
+        XCTAssertEqual(app.tabSwitchPressesQueued, queued + 1, "the second press waited behind the first slide")
+        XCTAssertTrue(app.waitForTabSwitchEnd(timeout: 20), "both slides end")
+        app.waitForPage("Page C")
     }
 
     func testCommandRReloads() throws {

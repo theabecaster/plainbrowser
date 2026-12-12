@@ -148,6 +148,9 @@ public final class BrowserWindow: UIWindow {
     /// Isolated Debug test runs only (set by the app's test marker): called when a tab switch
     /// (a swipe, or Next Tab / Previous Tab and the presses queued behind it) starts or ends.
     public static var tabSwitchChanged: (@MainActor (Bool) -> Void)?
+    /// Isolated Debug test runs only: called when a Next Tab / Previous Tab press waits its turn
+    /// behind a running switch.
+    public static var tabSwitchQueued: (@MainActor () -> Void)?
     #endif
 
     // MARK: The launch's touches and keys (docs/research/update-intro.md §3.1)

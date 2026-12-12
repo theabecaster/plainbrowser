@@ -558,7 +558,8 @@ extension BrowserViewController {
             #if DEBUG
             state.debugFades?.requested(
                 .init(start: nil, from: CGFloat(from), to: target, duration: fade.duration, timing: DebugFadeCheck.points(fade.timingFunction)),
-                at: layer.convertTime(CACurrentMediaTime(), from: nil), wanted: wanted
+                at: layer.convertTime(CACurrentMediaTime(), from: nil), wanted: wanted,
+                seen: surface.view.window?.windowScene?.activationState != .background
             )
             #endif
             UIView.animate(

@@ -224,6 +224,7 @@ extension BrowserViewController {
                 try? await Task.sleep(for: .seconds(2 / pace))
                 watch.stop()
                 let fades = messagesUI.debugFades?.issues ?? []
+                let unseen = messagesUI.debugFades?.unseen ?? 0
                 messagesUI.debugFades = nil
                 let pops = surfaceMotion.pops + paneMotion.pops + fades.count
                 let popAt = surfaceMotion.first != "-" ? surfaceMotion.first : paneMotion.first != "-" ? paneMotion.first : fades.first.map { "fade:" + $0 } ?? "-"
@@ -231,7 +232,7 @@ extension BrowserViewController {
                 report.accessibilityLabel = "rest"
                 lines.append(
                     "\(run.name) want=\(want ? 1 : 0) button=\(debugMessagesButtonSelected ? 1 : 0) owner=\(isMessagesOpen ? 1 : 0) "
-                        + "shown=\(debugMessagesShown ? 1 : 0) page=\(debugPageTakesTouches ? 1 : 0) mid=\(mid) pops=\(pops) popAt=\(popAt) done=\(done) "
+                        + "shown=\(debugMessagesShown ? 1 : 0) page=\(debugPageTakesTouches ? 1 : 0) mid=\(mid) pops=\(pops) popAt=\(popAt) unseen=\(unseen) done=\(done) "
                         + "tabs=\(session.tabs.userTabCount(private: false)) form=\(messagesShowsInPane ? "pane" : "surface") chrome=\(debugChromeShown ? 1 : 0) gone=\(debugMessagesGone ? 1 : 0) "
                         + "frames=\(watch.frames),late\(watch.late),worst\(Int((watch.worst * 1000).rounded())),wide\(wide) view=\(debugMessagesViewState)"
                 )
@@ -578,7 +579,7 @@ private final class DebugDrawnMotion {
             speed = nil
             speedFromRest = nil
             opacityBackstop.reset()
-            if let sample { _ = opacityBackstop.add(sample.opacity, at: time.model) }
+            if let sample { _ = opacityBackstop.add(sample.opacity, at: time.read) }
             return
         }
         // How far apart the two frames were made: at most `long`, at least `short`.
@@ -593,7 +594,7 @@ private final class DebugDrawnMotion {
             speed = nil
             speedFromRest = (pull * slack * long, long)
             opacityBackstop.reset()
-            _ = opacityBackstop.add(now.opacity, at: time.model)
+            _ = opacityBackstop.add(now.opacity, at: time.read)
             let reach = 0.5 * pull * long * long * slack + 2
             if now.depth > reach, now.opacity > 0.05 + 12 * long {
                 pop("in,f\(frame),d\(Int(now.depth)),max\(Int(reach)),o\(Self.text(now.opacity))")
@@ -610,11 +611,11 @@ private final class DebugDrawnMotion {
                 speed = nil
                 speedFromRest = nil
                 opacityBackstop.reset()
-                _ = opacityBackstop.add(now.opacity, at: time.model)
+                _ = opacityBackstop.add(now.opacity, at: time.read)
                 return
             }
-            if opacityBackstop.isEmpty { _ = opacityBackstop.add(before.opacity, at: previous.time.model) }
-            if opacityBackstop.add(now.opacity, at: time.model) {
+            if opacityBackstop.isEmpty { _ = opacityBackstop.add(before.opacity, at: previous.time.read) }
+            if opacityBackstop.add(now.opacity, at: time.read) {
                 pop("opacity,f\(frame),\(Self.text(before.opacity))>\(Self.text(now.opacity))")
             }
             let moved = zip(now.edges, before.edges).map { $0 - $1 }
@@ -670,6 +671,8 @@ private final class DebugDrawnMotion {
 /// Reduce Motion's 0.43). Samples further apart are not compared: a slow or dropped update is no
 /// pop (Codex r75). What the app asks of the opacity is checked as asked (`DebugFadeCheck`); a
 /// sample read a frame late is no pop here (17-motion probe, 2026-12-11: .63, .64, .86).
+/// Samples are dated by when they were read (a frame read late shows the opacity at its read,
+/// 17-motion 2026-12-12: 0.28 then 0.96 read 100 ms later).
 struct DebugOpacityBackstop {
     static let most: CGFloat = 0.75
     static let window: CFTimeInterval = 0.05
@@ -697,6 +700,9 @@ struct DebugOpacityBackstop {
 ///   Core Animation began it (its `beginTime` once committed, read the next frame: Codex r75). One
 ///   replaced before it began never moved: it is where it started. A limit: a fade replaced after
 ///   it began but before a frame read its begin is taken as never begun (Codex r76, non-blocking).
+/// A fade asked while the app is in the background (`seen` false) is not judged for `jump` and
+/// starts no timeline: what is drawn once the app is back is judged frame by frame
+/// (testLeavingTheAppMidWay on 17-motion, 2026-12-12: four `jump,from1.00,was0.00`).
 struct DebugFadeCheck {
     struct Fade {
         /// When Core Animation began it, in the layer's time (a slowed window keeps its pace);
@@ -711,6 +717,7 @@ struct DebugFadeCheck {
 
     static let limit: CGFloat = 12
     private(set) var issues: [String] = []
+    private(set) var unseen = 0
     private var last: Fade?
     /// The last fade is the surface's last move (no draw without a fade came after it).
     private var current = false
@@ -724,11 +731,19 @@ struct DebugFadeCheck {
     }
 
     /// A fade asked for at `now` (the layer's time), its `start` nil until it begins.
-    mutating func requested(_ fade: Fade, at now: CFTimeInterval, wanted: Bool) {
+    mutating func requested(_ fade: Fade, at now: CFTimeInterval, wanted: Bool, seen: Bool) {
         let end: CGFloat = wanted ? 1 : 0
         if fade.to != end { issues.append("against,to\(Self.text(fade.to)),want\(wanted ? 1 : 0)") }
         let rate = fade.duration > 0 ? abs(fade.to - fade.from) / CGFloat(fade.duration) * Self.steepest(fade.timing) : .infinity
         if rate > Self.limit { issues.append("fast,\(Self.text(rate))") }
+        guard seen else {
+            unseen += 1
+            last = nil
+            current = false
+            previousCurrent = false
+            againstFrames = 0
+            return
+        }
         if let last, previousCurrent {
             let expected = Self.value(of: last, at: now)
             if abs(fade.from - expected) > Self.limit / 60 {

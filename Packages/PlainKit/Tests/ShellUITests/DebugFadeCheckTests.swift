@@ -14,9 +14,9 @@ struct DebugFadeCheckTests {
     }
 
     /// A fade asked for at `now`, begun by Core Animation at `begin`.
-    private func ask(_ check: inout DebugFadeCheck, _ fade: DebugFadeCheck.Fade, at now: CFTimeInterval, begin: CFTimeInterval? = nil, wanted: Bool) {
+    private func ask(_ check: inout DebugFadeCheck, _ fade: DebugFadeCheck.Fade, at now: CFTimeInterval, begin: CFTimeInterval? = nil, wanted: Bool, seen: Bool = true) {
         check.rendered()
-        check.requested(fade, at: now, wanted: wanted)
+        check.requested(fade, at: now, wanted: wanted, seen: seen)
         if let begin { check.began(at: begin) }
     }
 
@@ -80,6 +80,26 @@ struct DebugFadeCheckTests {
         ask(&check, fade(from: 0, to: 1), at: 10, wanted: true)
         ask(&check, fade(from: 0, to: 0), at: 10.005, wanted: false)
         #expect(check.issues.isEmpty)
+    }
+
+    /// A fade asked while the app is in the background is not judged for `jump` and starts no
+    /// timeline for the first fade asked once the app is back.
+    @Test func aFadeAskedInTheBackgroundIsNotJudgedForItsStart() {
+        var check = DebugFadeCheck()
+        ask(&check, fade(from: 0, to: 1), at: 10, begin: 10, wanted: true)
+        ask(&check, fade(from: 1, to: 0), at: 10.05, wanted: false, seen: false)
+        #expect(check.issues.isEmpty)
+        #expect(check.unseen == 1)
+        ask(&check, fade(from: 0.2, to: 1), at: 12, wanted: true, seen: true)
+        #expect(check.issues.isEmpty)
+    }
+
+    /// A fade asked in the background toward what the state does not want is still caught.
+    @Test func aFadeAskedInTheBackgroundAgainstTheStateIsStillCaught() {
+        var check = DebugFadeCheck()
+        ask(&check, fade(from: 1, to: 1), at: 10, wanted: false, seen: false)
+        #expect(check.issues.count == 1)
+        #expect(check.issues.first?.hasPrefix("against") == true)
     }
 
     /// The drawn backstop: a late sample and its catch-up pass, and so does a fade sampled 50 ms

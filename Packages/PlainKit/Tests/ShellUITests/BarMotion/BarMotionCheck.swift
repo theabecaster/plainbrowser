@@ -38,16 +38,16 @@ struct BarMotionCheck {
         // set fail it there, so neither a bar that lags nor one drawn off its own places passes
         // after a missed tick.
         let tick = Self.tick(frames)
-        let (drawnSteps, unsampledFrames, _) = drawnAsSet(frames)
+        let (drawnSteps, unsampledFrames, _) = drawnAsSet(frames, tick: tick)
         var lateFrames: Set<Int> = []
         var steps = drawnSteps
         if Self.moves(frames) {
-            let (laggedSteps, _, _) = drawnAsSet(Self.laggingAFrame(frames))
+            let (laggedSteps, _, _) = drawnAsSet(Self.laggingAFrame(frames), tick: tick)
             if laggedSteps.isEmpty { steps.append("the check passed the bar drawn a frame late") }
         }
         let (offCurve, mutated) = Self.offCurveInAGap(frames, tick: tick)
         if !mutated.isEmpty {
-            let (_, _, failing) = drawnAsSet(offCurve)
+            let (_, _, failing) = drawnAsSet(offCurve, tick: tick)
             let passed = mutated.filter { !failing.contains($0) }
             if !passed.isEmpty { steps.append("the check passed the bar drawn 2 pt off its places after a missed tick (frames \(passed))") }
         }
@@ -147,15 +147,19 @@ struct BarMotionCheck {
     }
 
     /// The frames not drawn as set (`drawnAsSet`): what the live test's reveal checks read for
-    /// the reveal's frame and the one after, with the frame before them first.
-    func failingFrames(_ frames: [Sample]) -> Set<Int> {
-        drawnAsSet(frames).failing
+    /// the reveal's frame and the one after, with the frame before them first. Takes the
+    /// recording's `tick` from the caller: a short window spanning a main-thread hold would
+    /// inflate its own median tick and hide the missed tick.
+    func failingFrames(_ frames: [Sample], tick: Double) -> Set<Int> {
+        drawnAsSet(frames, tick: tick).failing
     }
 
     /// Whether the glass drawn after a one-step reveal is shown on screen: not still hidden below
     /// its resting place (the hidden bar sinks under the screen's edge, and the morph only lifts
     /// the glass toward the field), and inside the screen with 1.5 pt slack on every edge (so a
-    /// glass drawn off screen above the window fails too).
+    /// glass drawn off screen above the window fails too). The glass's own opacity is not judged
+    /// here: the probe's `barAlpha` is the button bar's, which the search sheet's morph fades out
+    /// by design right after the reveal.
     static func shownAfterReveal(_ drawn: CGRect, resting: CGRect, screen: CGRect) -> Bool {
         !drawn.isEmpty
             && drawn.minY <= resting.minY + 1.5
@@ -175,16 +179,17 @@ struct BarMotionCheck {
     /// and if every match was set before the one the frame before drew it fails (a place already
     /// replaced on screen, drawn again, is a stutter). And no held frame while moving: the screen
     /// shows the newest commit each frame; a place already on screen shown again while the bar
-    /// moved is a dropped frame, then the next frame jumps two steps. So drawing the same set place
-    /// as the frame before fails when the model moved more than 1.5 pt on this frame and on the one
-    /// before it (the first frame after rest legitimately still shows the resting commit a frame
-    /// behind) and no tick was missed (at most 1.5 ticks); a frame on the same place while the
-    /// model did not move (rest, a hold of the finger) still passes. A sample's model is the last
-    /// place set before it. Returns the frames that fail (described, and their indices), and the
-    /// frames drawn on a set place no sample showed as a model.
-    private func drawnAsSet(_ frames: [Sample]) -> (steps: [String], unsampled: Set<Int>, failing: Set<Int>) {
+    /// moved is a dropped frame, then the next frame jumps two steps. Held is geometric, not by set
+    /// index: a repeated or near set must neither hide a hold nor make a moving glass look held. So
+    /// a drawn glass within 0.5 pt (above a 3x screen's pixel rounding) of the frame before's drawn
+    /// glass fails when the model moved more than 1.5 pt on this frame and on the one before it
+    /// (the first frame after rest legitimately still shows the resting commit a frame behind) and
+    /// no tick was missed (at most 1.5 ticks, using the caller's `tick`); a frame on the same place
+    /// while the model did not move (rest, a hold of the finger) still passes. A sample's model is
+    /// the last place set before it. Returns the frames that fail (described, and their indices),
+    /// and the frames drawn on a set place no sample showed as a model.
+    private func drawnAsSet(_ frames: [Sample], tick: Double) -> (steps: [String], unsampled: Set<Int>, failing: Set<Int>) {
         var steps: [String] = [], unsampled: Set<Int> = [], failing: Set<Int> = []
-        let tick = Self.tick(frames)
         // Every place set, in order; `ends[i]`: how many were set up to sample `i`.
         var places: [CGRect] = [], ends: [Int] = []
         for s in frames {
@@ -213,7 +218,8 @@ struct BarMotionCheck {
                 steps.append("frame \(index): \(describe), a place set before the one the frame before drew")
                 continue
             }
-            if index > 1, place >= 0, place == lastDrawn,
+            if index > 1,
+               Self.distance(s.drawn, previous.drawn) <= 0.5,
                Self.distance(s.model, previous.model) > 1.5,
                Self.distance(previous.model, frames[index - 2].model) > 1.5,
                s.time - previous.time <= 1.5 * tick {

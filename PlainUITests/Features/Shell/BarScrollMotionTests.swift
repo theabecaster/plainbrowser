@@ -147,7 +147,7 @@ final class BarScrollMotionTests: XCTestCase {
             }
             // The frame before the reveal's (the hidden bar's), the reveal's, and the one after.
             let window = (before.map { [$0] } ?? []) + reveal[first...].prefix(2)
-            let failing = motion.failingFrames(window)
+            let failing = motion.failingFrames(window, tick: tick)
             let revealIndex = before == nil ? 0 : 1
             XCTAssertFalse(failing.contains(revealIndex), "one-step reveal, the reveal's frame: \(drawn(revealFrame))")
             let m = revealFrame.model

@@ -217,13 +217,61 @@ struct BarMotionCheckTests {
         #expect(heldResult.steps.isEmpty, "\(heldResult.steps)")
     }
 
-    /// After a one-step reveal, a glass drawn off screen above the window or still hidden below its
-    /// resting place fails.
+    /// A moving glass whose drawing is still within 1.5 pt of a set place drawn the frame before
+    /// (Codex round 8's two false-failure sequences) passes: held is geometric (within 0.5 pt of
+    /// the frame before's drawn glass), not by set index.
+    @Test func aMovingGlassNearASetPlaceIsNotHeld() {
+        let nearOne = [Self.frame(0, 0, drawn: 0, model: 0, sets: [0]),
+                       Self.frame(1, 0.1, drawn: 9, model: 10, sets: [9, 10]),
+                       Self.frame(2, 0.2, drawn: 10, model: 20, sets: [20])]
+        let nearOneResult = Self.judged(nearOne)
+        #expect(nearOneResult.steps.isEmpty, "\(nearOneResult.steps)")
+
+        let nearFour = [Self.frame(0, 0, drawn: 0, model: 0, sets: [0]),
+                        Self.frame(1, 0.1, drawn: 3, model: 3, sets: [3]),
+                        Self.frame(2, 0.2, drawn: 4, model: 5, sets: [4, 5]),
+                        Self.frame(3, 0.3, drawn: 6, model: 7, sets: [6, 7])]
+        let nearFourResult = Self.judged(nearFour)
+        #expect(nearFourResult.steps.isEmpty, "\(nearFourResult.steps)")
+    }
+
+    /// Codex round 8's missed-hold sequence: repeated sets give each held drawing a new index
+    /// once the earlier set falls out of the window, so an index check passes it. Frame 1 is the
+    /// first frame after rest (legitimately still showing frame 0's commit) and frame 2 moves to
+    /// 10; frame 3 (and frame 5) hold the glass within 0.5 pt while the model moved on this frame
+    /// and the one before, so the geometric check fails them as held.
+    @Test func aHoldBehindRepeatedSetsFails() {
+        let models: [CGFloat] = [0, 10, 20, 30, 40, 50, 60]
+        let sets: [[CGFloat]] = [[0], [10], [10, 20], [30], [30, 40], [50], [50, 60]]
+        let drawn: [CGFloat] = [0, 0, 10, 10, 30, 30, 50]
+        let frames = models.indices.map { index in
+            Self.frame(Double(index), 0.1 * Double(index), drawn: drawn[index], model: models[index], sets: sets[index])
+        }
+        let result = Self.judged(frames)
+        #expect(result.steps.contains { $0.hasPrefix("frame 3: drawn") && $0.contains("held a frame") }, "\(result.steps)")
+        #expect(result.steps.contains { $0.hasPrefix("frame 5: drawn") && $0.contains("held a frame") }, "\(result.steps)")
+    }
+
+    /// A short reveal window spanning a 0.2 s main-thread hold (`[before, reveal, next]`, where
+    /// `next` still draws where the reveal drew while the model moved) passes when given the
+    /// recording's 1/60 s tick: the 0.2 s gap counts as a missed tick instead of inflating the
+    /// window's own median tick and failing `next` as held.
+    @Test func aLongHoldWindowUsesTheRecordingsTick() {
+        let window = [Self.frame(0, 2, drawn: 0, model: 0),
+                      Self.frame(1, 0, drawn: 20, model: 20),
+                      Self.frame(13, 0, drawn: 20, model: 40)]
+        let check = BarMotionCheck()
+        #expect(check.failingFrames(window, tick: BarMotionCheck.tick(window)).contains(2))
+        #expect(check.failingFrames(window, tick: Self.tick).isEmpty)
+    }
+
+    /// After a one-step reveal, a glass drawn off screen above the window, or still hidden below
+    /// its resting place inside the window, fails.
     @Test func aRevealOffScreenFails() {
         let screen = CGRect(x: 0, y: 0, width: 402, height: 874)
         let resting = CGRect(x: 62, y: 780, width: 190, height: 48)
         let above = CGRect(x: 62, y: -100, width: 190, height: 48)
-        let hidden = CGRect(x: 62, y: 840, width: 190, height: 48)
+        let hidden = CGRect(x: 62, y: 800, width: 190, height: 48)
         #expect(!BarMotionCheck.shownAfterReveal(above, resting: resting, screen: screen))
         #expect(!BarMotionCheck.shownAfterReveal(hidden, resting: resting, screen: screen))
     }

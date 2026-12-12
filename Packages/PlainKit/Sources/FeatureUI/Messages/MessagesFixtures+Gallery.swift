@@ -1,4 +1,5 @@
 import BrowserCore
+import CryptoKit
 import Foundation
 import MessagesCore
 
@@ -38,22 +39,24 @@ extension MessagesFixtureModel {
     }
 
     public func galleryItem(_ id: String, in conversation: UUID) async -> ChatGalleryItem? {
-        if holdsGalleryReads { await withCheckedContinuation { heldGalleryReads.append($0) } }
+        galleryItemReads += 1
+        if holdsGalleryReads {
+            await withCheckedContinuation {
+                heldGalleryReads.append($0)
+                itemReadHeld?()
+            }
+        }
         let pinned = (galleryPins[conversation] ?? []).contains(id)
-        // Trail Crew's own (its 3,000) are searched off the main thread, as the store reads one
-        // message off it (review code-11).
-        if let own = galleryOnly[conversation], var item = await Self.find(id, in: own) {
+        // Trail Crew's own (its 3,000): by its place, as the store finds one message by its key
+        // (review code-13): the read's cost does not grow with the gallery.
+        if let own = galleryOnly[conversation], let at = galleryOnlyPlaces[conversation]?[id], own.indices.contains(at) {
+            var item = own[at]
             item.isPinned = pinned
             return item
         }
-        // A history's item: its message, then that message's items alone, off the main thread
-        // too (review code-12).
+        // A history's item: its message (a chat's few here), then that message's items alone, off
+        // the main thread (review code-12).
         return await Self.find(id, in: history[conversation] ?? [], pins: pinned ? [id] : Set())
-    }
-
-    @concurrent
-    private nonisolated static func find(_ id: String, in items: [ChatGalleryItem]) async -> ChatGalleryItem? {
-        items.first { $0.id == id }
     }
 
     @concurrent
@@ -151,6 +154,13 @@ extension MessagesFixtureModel {
         return pins.reversed().compactMap { byID[$0] }.filter { includeHidden || !$0.isHidden }
     }
 
+    /// An address's item name, as the store names it (MessagesEngine.galleryKey): its message and
+    /// a digest of the address, so an edit that swaps one address for another makes a new item
+    /// (its pin and anything open for the old one do not pass to it; review code-13).
+    nonisolated static func linkKey(_ message: String, _ url: URL) -> String {
+        message + "/l" + SHA256.hash(data: Data(url.absoluteString.utf8)).prefix(4).map { String(format: "%02x", $0) }.joined()
+    }
+
     /// A chat's items of a tab, newest first: its history's, then (Trail Crew) its own.
     nonisolated static func galleryItems(_ tab: ChatGalleryTab, history: [ChatMessage], only: [ChatGalleryItem], pins: Set<String>) -> [ChatGalleryItem] {
         var items = galleryItems(tab, of: history.reversed(), pins: pins)
@@ -188,12 +198,12 @@ extension MessagesFixtureModel {
             case .links:
                 var seen = Set<String>()
                 if let card = message.card, seen.insert(card.url.absoluteString).inserted {
-                    items.append(base("\(messageID)/l0", 0, .link(ChatGalleryLink(
+                    items.append(base(linkKey(messageID, card.url), 0, .link(ChatGalleryLink(
                         url: card.url, title: card.caption ?? card.title, isCard: true, thumb: message.cardThumb, imageFile: message.cardImageFile
                     ))))
                 }
-                for (i, link) in MessageMentions.links(in: message.text).enumerated() where seen.insert(link.url.absoluteString).inserted {
-                    items.append(base("\(messageID)/l\(i + 1)", 0, .link(ChatGalleryLink(url: link.url))))
+                for link in MessageMentions.links(in: message.text) where seen.insert(link.url.absoluteString).inserted {
+                    items.append(base(linkKey(messageID, link.url), 0, .link(ChatGalleryLink(url: link.url))))
                 }
             }
         }
@@ -257,7 +267,7 @@ extension MessagesFixtureModel {
                 return data
             }() : nil
             only.append(ChatGalleryItem(
-                id: "\(message.uuidString.lowercased())/l0", message: message, sender: people[i % 5], isOwn: false, date: when(i, of: 400),
+                id: Self.linkKey(message.uuidString.lowercased(), url), message: message, sender: people[i % 5], isOwn: false, date: when(i, of: 400),
                 content: .link(ChatGalleryLink(url: url, title: isCard ? "Trail notes, part \(i)" : nil, isCard: isCard, thumb: thumb))
             ))
         }
@@ -271,6 +281,8 @@ extension MessagesFixtureModel {
         }
         only.sort { $0.date > $1.date }
         galleryOnly[crew] = only
+        // Their places, fixed from here (later changes replace items in place).
+        galleryOnlyPlaces[crew] = Dictionary(uniqueKeysWithValues: only.enumerated().map { ($0.element.id, $0.offset) })
         let mediaIDs = only.filter { $0.media != nil }.map(\.id)
         let linkIDs = only.filter { $0.link != nil }.map(\.id)
         galleryPins[crew] = [mediaIDs[40], linkIDs[3], mediaIDs[12], mediaIDs[2]]

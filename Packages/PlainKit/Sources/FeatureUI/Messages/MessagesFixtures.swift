@@ -96,6 +96,10 @@ public final class MessagesFixtureModel: MessagesUIModel {
     var galleryRevisions: [UUID: Int] = [:]
     /// Pages and pins read, for a test: a covered gallery reads none.
     @ObservationIgnored public internal(set) var galleryReads = 0
+    /// One-item reads (the gallery's gate), for tests.
+    @ObservationIgnored public internal(set) var galleryItemReads = 0
+    /// Tests: told when a one-item read is held (`holdsGalleryReads`).
+    @ObservationIgnored var itemReadHeld: (() -> Void)?
     /// Tests: while true, each gallery read waits before it answers (a read under way a test can
     /// see); false lets every waiting one go.
     @ObservationIgnored public var holdsGalleryReads = false {
@@ -109,6 +113,8 @@ public final class MessagesFixtureModel: MessagesUIModel {
     @ObservationIgnored var heldGalleryReads: [CheckedContinuation<Void, Never>] = []
     /// Trail Crew's items, which live in its gallery only.
     @ObservationIgnored var galleryOnly: [UUID: [ChatGalleryItem]] = [:]
+    /// Each of Trail Crew's own items' place in `galleryOnly`, by id.
+    @ObservationIgnored var galleryOnlyPlaces: [UUID: [String: Int]] = [:]
     @ObservationIgnored var galleryPhotoFiles: [URL] = []
     @ObservationIgnored var galleryFilesTask: Task<Void, Never>?
     /// Uploads and downloads in progress, by message.

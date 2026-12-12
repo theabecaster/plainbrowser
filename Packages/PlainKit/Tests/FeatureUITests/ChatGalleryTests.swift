@@ -613,6 +613,75 @@ import UIKit
         #expect(await !opened.stillThere(), "edited out: nothing opens")
     }
 
+    /// An edit that takes the address out while the link's check is reading opens nothing: the
+    /// check reads again when the model changed under it, as the gate does (independent review
+    /// 10).
+    @MainActor @Test func aLinkEditedOutDuringItsCheckDoesNotOpen() async throws {
+        let model = MessagesFixtureModel(.gallery)
+        let chat = MessagesFixtureModel.GalleryConversation.crew
+        let host = StubHost()
+        host.hidesMedia = false
+        let (controller, window) = try await openInfo(model, chat, host: host)
+        defer { window.isHidden = true }
+        controller.pickForTest(.links)
+        let address = "https://alltrails.com/trail/tam"
+        try await until(controller, "the chat's own link is listed", each: { controller.view.layoutIfNeeded() }) {
+            controller.selectedTab == .links && !controller.readingForTest
+                && controller.listedForTest.contains { $0.link?.url.absoluteString == address }
+        }
+        let item = try #require(controller.listedForTest.first { $0.link?.url.absoluteString == address })
+        controller.tapForTest(item.id)
+        let opened = try #require(host.opened, "the tap hands the link to the chat")
+        // The check's first read is held; the edit lands while it waits.
+        model.holdsGalleryReads = true
+        var checking: Task<Bool, Never>?
+        try await bounded("the check's read is under way") { done in
+            model.itemReadHeld = done
+            checking = Task { @MainActor in await opened.stillThere() }
+        }
+        model.itemReadHeld = nil
+        #expect(await model.edit(item.message, text: "Bringing the map", mentions: [], in: chat))
+        model.holdsGalleryReads = false
+        let check = try #require(checking)
+        try await bounded("the check answers") { done in
+            Task { @MainActor in
+                _ = await check.value
+                done()
+            }
+        }
+        #expect(await check.value == false, "edited out during the check: nothing opens")
+    }
+
+    /// Share open for one address closes when an edit takes that address out, though its message
+    /// stays listed with another (independent review 10: what is open follows its item, not its
+    /// message).
+    @MainActor @Test func shareClosesWhenItsAddressIsEditedOut() async throws {
+        let model = MessagesFixtureModel(.gallery)
+        let chat = MessagesFixtureModel.GalleryConversation.crew
+        let host = StubHost()
+        host.hidesMedia = false
+        let (controller, window) = try await openInfo(model, chat, host: host)
+        defer { window.isHidden = true }
+        let first = "https://alltrails.com/trail/tam", second = "https://example.org/route"
+        controller.pickForTest(.links)
+        try await until(controller, "the chat's own link is listed", each: { controller.view.layoutIfNeeded() }) {
+            controller.selectedTab == .links && !controller.readingForTest
+                && controller.listedForTest.contains { $0.link?.url.absoluteString == first }
+        }
+        let message = try #require(controller.listedForTest.first { $0.link?.url.absoluteString == first }?.message)
+        #expect(await model.edit(message, text: "Map \(first) and \(second)", mentions: [], in: chat))
+        try await until(controller, "both addresses are listed", each: { controller.view.layoutIfNeeded() }) {
+            !controller.readingForTest && controller.listedForTest.filter { $0.message == message && $0.link != nil }.count == 2
+        }
+        let shared = try #require(controller.listedForTest.first { $0.link?.url.absoluteString == first })
+        controller.shareForTest(shared.id)
+        try await until(controller, "Share opens") { controller.presentedViewController is UIActivityViewController }
+        #expect(await model.edit(message, text: "Map \(second)", mentions: [], in: chat))
+        try await until(controller, "Share closes with its address") { controller.presentedViewController == nil }
+        #expect(controller.listedForTest.contains { $0.message == message && $0.link?.url.absoluteString == second }, "the message stays, with its other address")
+        #expect(!controller.listedForTest.contains { $0.id == shared.id })
+    }
+
     /// A tile scrolled away before its stand-in was decoded (the decode cancelled) asks for it
     /// again when it comes back, never staying blank (review indep-8).
     @MainActor @Test func aTileBackOnScreenGetsItsStandIn() async throws {
@@ -689,8 +758,14 @@ import UIKit
         model.holdsGalleryReads = true
         let other = try #require(controller.listedForTest.first { $0.id != link.id })
         model.setGalleryPinned(true, item: other, in: chat)
-        controller.pinForTest(link.id, true)
+        let gateReads = controller.gateReadsEndedForTest
+        try await bounded("the held Pin's item read is under way") { done in
+            model.itemReadHeld = done
+            controller.pinForTest(link.id, true)
+        }
+        model.itemReadHeld = nil
         #expect(controller.heldForTest == 1)
+        let itemReads = model.galleryItemReads
         let noted = host.noted.count
 
         model.delete(chat)
@@ -710,6 +785,9 @@ import UIKit
         try await until(controller, "every decode came to its end") { controller.linkDecodesEndedForTest == started }
         #expect(!controller.hasLinkPictureForTest(link))
         #expect(controller.listedForTest.isEmpty, "a read that lands after is dropped")
+        // The refused Pin's read, let go into a changed model, reads nothing more (review code-13).
+        try await until(controller, "the held Pin's read ends") { controller.gateReadsEndedForTest > gateReads }
+        #expect(model.galleryItemReads == itemReads, "no read after the chat went")
     }
 
     /// Every item of every tab is reachable: scrolling to the end reads page after page until
@@ -874,11 +952,14 @@ import UIKit
         list.contentOffset.y = max(0, list.contentSize.height - list.bounds.height)
         controller.view.layoutIfNeeded()
         #expect(controller.pageReadsForTest == 0, "no page joins a list being read again")
+        #expect(controller.moreAskedForTest, "the ask is kept for the landing")
         model.holdsGalleryReads = false
         try await until(controller, "the asked page joins") {
             // A page of 120, less any of its items that show among the pins instead.
             controller.listedForTest.count > before + MessagesFixtureModel.galleryPageSize / 2
         }
+        #expect(controller.pagesReadOnLandingForTest == 1, "the landing read the page it was asked for")
+        #expect(!controller.moreAskedForTest)
     }
 
     /// A link picture still being decoded for an item that is covered stops with it: none is

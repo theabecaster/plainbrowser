@@ -122,8 +122,9 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     private var quickLookFile: URL?
     /// What is open over Info (Quick Look, Share) and the tab it came from: it closes when its
     /// item no longer shows in the tab (covered by the visit, an Undo Send, a delete, a Hide from
-    /// another phone). The viewer is asked for the photo it shows.
-    private var openedMessage: UUID?
+    /// another phone, an edit that took the address out). Quick Look and Share hold one item; the
+    /// viewer is asked for the photos it can show (a message's media leave only with it).
+    private var openedItem: String?
     private var openedTab: ChatGalleryTab?
     /// The page being read for each tab; the viewer waits for it.
     private var pageTasks: [ChatGalleryTab: Task<Bool, Never>] = [:]
@@ -215,7 +216,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             let before = byID.count
             Motion.crossfade(collectionView) { self.apply(animated: false) }
             if byID.count > before || !listsCover { showAllFade = false }
-        } else if listKey() != appliedKey {
+        } else if !listKey().showsTheSame(as: appliedKey) {
             // Only when what the list is made of changed (the visit, the marks, the structure,
             // the tab's data): a new message alone changes nothing until its read lands.
             apply(animated: false)
@@ -287,7 +288,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
                 self.refresh(tab)
             } else {
                 self.tabs[tab]?.stale = changedMeanwhile
-                self.readOnIfNothingShows(tab, before: 0)
+                self.readOnIfNothingShows(tab, brought: p + first.items)
             }
         }
     }
@@ -306,17 +307,16 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         data.loading = true
         tabs[tab] = data
         let generation = data.generation
-        let before = shown(tab).count
         let task = Task { [weak self] () -> Bool in
             guard let self else { return false }
-            defer {
-                self.pageTasks[tab] = nil
-                self.readOnIfNothingShows(tab, before: before)
-            }
             let interval = Signposts.signposter.beginInterval(Signposts.messagesGalleryPage)
             let page = await self.model.galleryPage(tab, in: self.conversation, after: cursor, includeHidden: true)
             Signposts.signposter.endInterval(Signposts.messagesGalleryPage, interval)
-            guard var data = self.tabs[tab], data.generation == generation else { return false }
+            guard var data = self.tabs[tab], data.generation == generation else {
+                self.pageTasks[tab] = nil
+                return false
+            }
+            self.pageTasks[tab] = nil
             data.items += page.items
             data.next = page.next
             data.loading = false
@@ -329,6 +329,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             }
             // The visit's notes and the list's plan off the main thread, as a read again's.
             if tab == self.selectedTab { self.applyOffMain(animated: false) } else { self.noteItems() }
+            self.readOnIfNothingShows(tab, brought: page.items)
             return true
         }
         pageTasks[tab] = task
@@ -338,9 +339,11 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     /// A page that brought nothing that shows (every item covered) leaves nothing on screen to
     /// ask for the next: the next is read at once, up to
     /// `FixedChoices.messagesGalleryCoveredReads` in a row. Past that the cover waits for a scroll.
-    private func readOnIfNothingShows(_ tab: ChatGalleryTab, before: Int) {
+    /// Only the page's own items are judged, never the whole loaded list (review code-13).
+    private func readOnIfNothingShows(_ tab: ChatGalleryTab, brought: [ChatGalleryItem]) {
         guard tab == selectedTab, var data = tabs[tab], data.loaded, data.next != nil else { return }
-        if shown(tab).count > before {
+        let cover = coverNow()
+        if brought.contains(where: { !cover.covers($0) }) {
             data.emptyReads = 0
             tabs[tab] = data
             return
@@ -414,6 +417,9 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             if changedMeanwhile, tab == self.selectedTab {
                 self.refresh(tab)
             } else if readOn {
+                #if DEBUG
+                self.pagesReadOnLandingForTest += 1
+                #endif
                 self.loadMore(tab)
             }
         }
@@ -565,27 +571,34 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         #endif
         let model = model, conversation = conversation
         Task { [weak self] in
-            // A change the model published while the item was read (an edit, an Undo Send, a
-            // delete after the read began) reads it again, so the answer is never older than the
-            // model (review code-11). Bounded: past the tries, the action is refused.
-            var now: ChatGalleryItem?
-            var settled = false
-            for _ in 0..<FixedChoices.messagesGalleryGateReads {
-                let before = model.galleryRevision(of: conversation)
-                now = await model.galleryItem(id, in: conversation)
-                if model.galleryRevision(of: conversation) == before {
-                    settled = true
-                    break
-                }
+            #if DEBUG
+            defer {
+                self?.gateReadsEndedForTest += 1
+                self?.changedForTest()
             }
+            #endif
+            // Refused meanwhile (Info closed, the chat gone): no further read (review code-13).
+            let now = await Self.itemNow(id, in: conversation, model: model) { self?.held[turn] != nil }
             // Ended meanwhile (Info closed, the chat gone): already refused.
             guard let self, let action = self.held.removeValue(forKey: turn) else { return }
-            if !settled { now = nil }
             self.finish(action, now.flatMap(self.uncovered))
-            #if DEBUG
-            self.changedForTest()
-            #endif
         }
+    }
+
+    /// The item as the model has it now: a change the model published while it was read (an
+    /// edit, an Undo Send, a delete after the read began) reads it again, so the answer is never
+    /// older than the model (review code-11). Bounded: past the tries, or once `going` says
+    /// stop, nil.
+    static func itemNow(
+        _ id: String, in conversation: UUID, model: any MessagesUIModel, while going: () -> Bool = { true }
+    ) async -> ChatGalleryItem? {
+        for _ in 0..<FixedChoices.messagesGalleryGateReads {
+            guard going() else { return nil }
+            let before = model.galleryRevision(of: conversation)
+            let now = await model.galleryItem(id, in: conversation)
+            if model.galleryRevision(of: conversation) == before { return now }
+        }
+        return nil
     }
 
     /// The gate for a caller that waits (Save's permission, the viewer): the item once the gate
@@ -684,6 +697,19 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         var generation, pinned, items: Int
         var loaded, loading, stale: Bool
         var cover: Cover
+
+        /// What the list shows from these, leaving out the read's own bookkeeping (a read again
+        /// starting bumps the generation and marks the tab loading, and shows nothing new): the
+        /// lists of two keys equal here differ only once a read lands, which applies itself, off
+        /// the main thread (independent review 10).
+        func showsTheSame(as other: ListKey?) -> Bool {
+            guard let other else { return false }
+            return structure == other.structure && tab == other.tab && pinned == other.pinned && items == other.items && loaded == other.loaded
+                && waitsForRead == other.waitsForRead && cover == other.cover
+        }
+
+        /// The tab shows its loading row (`plan`): never read, or changed while another tab showed.
+        var waitsForRead: Bool { !loaded || (stale && !loading) }
     }
 
     private func listKey() -> ListKey {
@@ -918,7 +944,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         #if DEBUG
         listAppliesForTest.append((ContinuousClock.now - listStarted, steps != nil))
         #endif
-        if openedTab == key.tab { closeIfGone(shownMessages: plan.shownMessages) } else { closeIfGone() }
+        if openedTab == key.tab { closeIfGone(shown: (plan.shownIDs, plan.shownMessages)) } else { closeIfGone() }
         #if DEBUG
         changedForTest()
         #endif
@@ -1502,7 +1528,12 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
 
     func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
         collectionView.deselectItem(at: indexPath, animated: true)
-        guard case .gallery(let id)? = dataSource.itemIdentifier(for: indexPath), byID[id] != nil else { return }
+        guard case .gallery(let id)? = dataSource.itemIdentifier(for: indexPath) else { return }
+        tapped(id)
+    }
+
+    /// A tap on an item's tile or row, through the gate (which refuses an item no longer listed).
+    private func tapped(_ id: String) {
         gate(id) { controller, item in
             guard let indexPath = controller.dataSource.indexPath(for: .gallery(id)) else { return }
             controller.open(item, at: indexPath)
@@ -1529,7 +1560,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             handingOff = true
             // The item read again (its message alone, off the main thread) once Info has closed.
             let model = model, conversation = conversation, id = item.id
-            host?.galleryOpen(link, item: liveQuery(item), stillThere: { await model.galleryItem(id, in: conversation) != nil })
+            host?.galleryOpen(link, item: liveQuery(item), stillThere: { await Self.itemNow(id, in: conversation, model: model) != nil })
         case .file(let file):
             switch file.state {
             case .ready:
@@ -1562,7 +1593,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         Signposts.signposter.emitEvent(Signposts.messagesGalleryOpenItem, "viewer")
         noteOpened(item)
         // The viewer names its own photo: any of the tab's may show there.
-        openedMessage = nil
+        openedItem = nil
         viewerPictures.cancelAll()
         let viewer = MediaViewerController(items: items, index: start, source: self, pictures: viewerPictures)
         // Save and Share go through the gallery's gate, as every action on an item does.
@@ -1635,7 +1666,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
 
     /// Something of `item`'s opens over Info.
     private func noteOpened(_ item: ChatGalleryItem) {
-        openedMessage = item.message
+        openedItem = item.id
         openedTab = selectedTab
     }
 
@@ -1644,7 +1675,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
 
     private func closeOpened() {
         viewerPictures.cancelAll()
-        openedMessage = nil
+        openedItem = nil
         openedTab = nil
         guard let presented = presentedViewController, !presented.isBeingDismissed else { return }
         if let viewer = presented as? MediaViewerController {
@@ -1664,16 +1695,21 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
 
     /// What is open over Info closes once its item no longer shows in its tab: covered by the
     /// visit (in the same frame as the tiles leave), unsent, deleted, hidden from another phone.
-    private func closeIfGone(shownMessages: Set<UUID>? = nil) {
+    private func closeIfGone(shown planned: (ids: Set<String>, messages: Set<UUID>)? = nil) {
         guard let tab = openedTab, let presented = presentedViewController, !presented.isBeingDismissed else { return }
-        // The viewer holds every photo it can page to: any of them covered or gone closes it.
-        let held = (presented as? MediaViewerController)?.messages ?? openedMessage.map { [$0] } ?? []
-        guard !held.isEmpty else { return }
-        let shown = shownMessages ?? {
+        let shown = planned ?? {
             let shown = shown(tab)
-            return Set((shown.pinned + shown.items).map(\.message))
+            let all = shown.pinned + shown.items
+            return (Set(all.map(\.id)), Set(all.map(\.message)))
         }()
-        if !held.isSubset(of: shown) { closeOpened() }
+        if let viewer = presented as? MediaViewerController {
+            // The viewer holds every photo it can page to: any of them covered or gone closes it.
+            if !viewer.messages.isSubset(of: shown.messages) { closeOpened() }
+        } else if let openedItem, !shown.ids.contains(openedItem) {
+            // Quick Look or Share: their one item, not its message (an edit can take one address
+            // out of a message that keeps another; independent review 10).
+            closeOpened()
+        }
     }
 
     private func showAll() {
@@ -1973,11 +2009,9 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     var listedForTest: [ChatGalleryItem] { Array(byID.values) }
     /// A read again is under way (or due once a page lands).
     var readingForTest: Bool { reading }
-    /// A tap on an item's tile or row.
-    func tapForTest(_ id: String) {
-        guard let indexPath = dataSource.indexPath(for: .gallery(id)) else { return }
-        collectionView(collectionView, didSelectItemAt: indexPath)
-    }
+    /// A tap on an item's tile or row, as the cell's selection makes it (an item gone since the
+    /// tap is refused by the gate, and the trace says so).
+    func tapForTest(_ id: String) { tapped(id) }
     /// The menu's Share.
     func shareForTest(_ id: String) {
         gate(id) { $0.share($1) }
@@ -2018,6 +2052,12 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
 
     /// Actions held at the gate now.
     var heldForTest: Int { held.count }
+    /// A page was asked for while the tab on show is read again, and waits for its landing.
+    var moreAskedForTest: Bool { tabs[selectedTab]?.moreAsked == true }
+    /// Pages read as a read again landed, for the ask that came during it.
+    private(set) var pagesReadOnLandingForTest = 0
+    /// The gate's item reads that came to their end (answered, refused, or stopped).
+    private(set) var gateReadsEndedForTest = 0
     /// How long each held action waited at the gate, in order.
     private(set) var holdsForTest: [Duration] = []
     /// How long each read again's landing held the main thread, in order.

@@ -1044,6 +1044,23 @@ struct ResetProofTests {
         #expect(try old.secrets.resetProofNames().isEmpty)
     }
 
+    /// A token kept under no account takes the account the server names, in its place, once
+    /// (inventory row T9); a later answer naming yet another account changes nothing.
+    @Test func aTokenUnderNoAccountTakesTheAccountTheServerNames() throws {
+        let store = InMemorySecretStore()
+        let vault = ResetProofVault(store)
+        let token = Crypto.random32(), account = ID16.random(), other = ID16.random()
+        try vault.record(token, .unknown(ResetProofVault.unknownAccount), nowMs: 1_000)
+        let before = try #require(try store.resetProofNames().first)
+        try vault.record(token, .unknown(account), nowMs: 5_000)
+        let names = try store.resetProofNames()
+        #expect(names.count == 1)
+        #expect(names.first?.kind == .toAsk && names.first?.account == account && names.first?.keptAtMs == before.keptAtMs)
+        try vault.record(token, .unknown(other), nowMs: 9_000)
+        #expect(try store.resetProofNames().map(\.account) == [account])
+        #expect(try vault.startFreshTokens(account, nowMs: 9_000) == [token])
+    }
+
     @Test func deleteAccountForgetsTheProofs() async throws {
         let store = InMemorySecretStore()
         let vault = ResetProofVault(store)

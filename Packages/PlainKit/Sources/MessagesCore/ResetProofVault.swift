@@ -50,8 +50,17 @@ public struct ResetProofVault: Sendable {
                 try add(token, ResetProofName(.proof, account: account, keptAtMs: place, id: id), among: names)
             }
         case .unknown(let account):
-            // A token the server already named a proof needs no asking.
-            if names.contains(where: { $0.id == id }) { return }
+            // A token the server already named a proof needs no asking. One kept under no account
+            // takes the account the server names, in its place in the order: written under it
+            // first, then the old name goes (inventory row T9: until the server names it).
+            if let kept = names.first(where: { $0.id == id }) {
+                if kept.kind == .toAsk, kept.account == Self.unknownAccount, account != Self.unknownAccount {
+                    let named = ResetProofName(.toAsk, account: account, keptAtMs: kept.keptAtMs, id: id)
+                    try add(token, named, among: names.filter { $0.itemName != kept.itemName })
+                    try? secrets.delete(.resetProof(kept))
+                }
+                return
+            }
             try add(token, ResetProofName(.toAsk, account: account, keptAtMs: Self.next(after: names, nowMs: nowMs), id: id), among: names)
         }
         // Answered now: nothing is left to ask about it. The server's no ends a proof kept

@@ -938,7 +938,21 @@ public struct SiteCommentPerson: Identifiable {
     public func toggleReplies(of id: UUID) {
         guard let index = threads.firstIndex(where: { $0.id == id }) else { return }
         let opens = !threads[index].isExpanded
-        withAnimation(SiteCommentsMotion.reflow) { threads[index].isExpanded = opens }
+        withAnimation(SiteCommentsMotion.reflow) {
+            threads[index].isExpanded = opens
+            // Re-attach kept own replies when re-expanding an already-loaded sub-thread (tier 1, ea8127d8d).
+            if opens, threads[index].didLoadReplies {
+                let ctx = pageContext(for: threads[index].replies)
+                var seen = Set(threads[index].replies.map(\.id))
+                for post in ctx.ownPosts where post.parentID == id && !ctx.deleting.contains(post.comment.id)
+                    && !SiteCommentsWindow.isHidden(post.comment, ctx.blocked) && seen.insert(post.comment.id).inserted
+                {
+                    let row = ownComment(post.comment)
+                    threads[index].replies.append(row)
+                    threads[index].posted.insert(row.id)
+                }
+            }
+        }
         if opens, !threads[index].didLoadReplies, threads[index].earlierReplies == 0 { loadReplies(of: id) }
     }
 
@@ -1896,7 +1910,19 @@ public struct SiteCommentPerson: Identifiable {
 
     private func makeWindowPlan() -> SiteCommentsWindow.Plan {
         var replyPlans: [UUID: SiteCommentsWindow.ReplyPlan] = [:]
-        for thread in threads where thread.didLoadReplies || (thread.isExpanded && thread.earlierReplies == 0) {
+        var allowedSnapshotParents: Set<UUID> = []
+        for thread in threads {
+            let isCardOnly = !thread.didLoadReplies && !loadingReplies.contains(thread.id) && thread.posted.isEmpty
+                && cardPin.replyID.map { id in thread.replies.contains { $0.id == id } } == true
+            // Only keep a parent snapshot if it was already showing replies before leaving the window (tier 1, ea8127d8d).
+            if (thread.didLoadReplies && thread.isExpanded)
+                || (snapshotParentIDs.contains(thread.id) && thread.isExpanded)
+                || (thread.isExpanded && !thread.posted.isEmpty)
+            {
+                allowedSnapshotParents.insert(thread.id)
+            }
+            // A card-pinned reply alone under a single-reply parent has not loaded its replies list (tier 1, ea8127d8d).
+            guard thread.didLoadReplies || (!isCardOnly && thread.isExpanded && thread.earlierReplies == 0) else { continue }
             replyPlans[thread.id] = .init(pages: max(1, loadedReplyPages[thread.id] ?? 1), exhausted: thread.didLoadReplies && !thread.hasMoreReplies)
         }
         if let failedThread = failedPost?.thread {
@@ -1905,6 +1931,7 @@ public struct SiteCommentPerson: Identifiable {
         return .init(
             host: host, topPages: max(1, loadedTopPages), topExhausted: loadedTopPages > 0 && !hasMore,
             replyPlans: replyPlans, expandedIDs: Set(threads.filter(\.isExpanded).map(\.id)),
+            allowedSnapshotParents: allowedSnapshotParents,
             cardTarget: cardTarget, account: account, ownAccountID: ownAccountID()?.lowercased(),
             blockedFriends: blockedFriendIDs
         )
@@ -1915,7 +1942,9 @@ public struct SiteCommentPerson: Identifiable {
         if wasLoading { spinner?.cancel() }
         // Drop local own posts once a window read contains their id or shows their parent gone (Codex round 55, items 1–3).
         ownPosts = ownPosts.filter { !built.dropsOwnPost($0.value) }
-        let (updated, present, snapshots) = SiteCommentsWindow.finalizeWindow(built, current: threads, context: pageContext())
+        let (updated, present, snapshots) = SiteCommentsWindow.finalizeWindow(
+            built, current: threads, currentSnapshotParents: snapshotParentIDs, context: pageContext()
+        )
         for (id, post) in ownPosts {
             if let parentID = post.parentID, built.readRootIDs.contains(parentID), !isPendingDelete(parentID),
                let freshParent = updated.first(where: { $0.id == parentID })?.root { ownPosts[id]?.parent = freshParent }
@@ -2083,6 +2112,9 @@ public struct SiteCommentPerson: Identifiable {
 
     private func update(_ id: UUID, _ change: (inout SiteComment) -> Void) {
         if ownPosts[id] != nil { change(&ownPosts[id]!.comment) }
+        for key in ownPosts.keys where ownPosts[key]?.parentID == id {
+            if var parent = ownPosts[key]?.parent { change(&parent); ownPosts[key]?.parent = parent }
+        }
         guard let (thread, reply) = position(of: id) else { return }
         if let reply { change(&threads[thread].replies[reply]) } else { change(&threads[thread].root) }
     }

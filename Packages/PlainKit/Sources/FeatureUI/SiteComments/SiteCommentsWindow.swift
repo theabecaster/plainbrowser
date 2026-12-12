@@ -41,6 +41,7 @@ nonisolated enum SiteCommentsWindow {
         var topExhausted: Bool
         var replyPlans: [UUID: ReplyPlan]
         var expandedIDs: Set<UUID>
+        var allowedSnapshotParents: Set<UUID> = []
         var cardTarget: CardTarget?
         var account: SiteCommentsAccount
         var ownAccountID: String?
@@ -303,7 +304,7 @@ nonisolated enum SiteCommentsWindow {
         insertOwnPosts(
             into: &threads, seenIDs: &seenIDs, hiddenByDelete: &hiddenByDelete, forceExpanded: &forceExpanded,
             snapshotParentIDs: &snapshotParentIDs, goneParents: raw.goneParents, topExhausted: raw.topNext == nil,
-            readRootIDs: readRootIDs, context: context
+            readRootIDs: readRootIDs, cardPin: cardPin, allowedSnapshotParents: plan.allowedSnapshotParents, context: context
         )
         return Built(
             threads: threads, changed: threads != previous, topPages: raw.topPages, topNext: raw.topNext,
@@ -319,7 +320,7 @@ nonisolated enum SiteCommentsWindow {
     /// Preserves the sheet's current expand/collapse choices and any local own posts when applying
     /// a freshly built window onto the main actor.
     static func finalizeWindow(
-        _ built: Built, current: [SiteCommentThread], context: PageContext
+        _ built: Built, current: [SiteCommentThread], currentSnapshotParents: Set<UUID> = [], context: PageContext
     ) -> (threads: [SiteCommentThread], present: Set<UUID>, snapshotParents: Set<UUID>) {
         let currentExpanded = Dictionary(current.map { ($0.id, $0.isExpanded) }, uniquingKeysWith: { first, _ in first })
         var updated = built.threads
@@ -327,10 +328,17 @@ nonisolated enum SiteCommentsWindow {
             if let expanded = currentExpanded[updated[i].id] { updated[i].isExpanded = expanded }
         }
         var (present, hidden, forceExpanded, snapshots) = (built.presentIDs, Set<UUID>(), Set<UUID>(), built.snapshotParentIDs)
+        let allowedSnapshots = Set(
+            current.filter {
+                ($0.didLoadReplies && $0.isExpanded)
+                    || (currentSnapshotParents.contains($0.id) && $0.isExpanded)
+                    || ($0.isExpanded && !$0.posted.isEmpty)
+            }.map(\.id)
+        ).union(snapshots)
         insertOwnPosts(
             into: &updated, seenIDs: &present, hiddenByDelete: &hidden, forceExpanded: &forceExpanded,
             snapshotParentIDs: &snapshots, goneParents: built.goneParents, topExhausted: built.topNext == nil,
-            readRootIDs: built.readRootIDs, context: context
+            readRootIDs: built.readRootIDs, cardPin: built.cardPin, allowedSnapshotParents: allowedSnapshots, context: context
         )
         return (updated, present, snapshots)
     }
@@ -394,12 +402,15 @@ nonisolated enum SiteCommentsWindow {
         replies.insert(comment, at: at)
     }
 
-    /// Inserts local own posts (pending or confirmed) absent from the read, placing replies under
-    /// their parent or appending a parent snapshot after loaded rows (Codex round 55, items 1–3).
+    /// Inserts local own posts (pending or confirmed) absent from the read. Own replies show only
+    /// under a parent thread the sheet has loaded and expanded (or the card-pinned reply's parent),
+    /// and append a parent snapshot only when that parent was already showing replies before leaving
+    /// the loaded top-level window (Codex round 55, items 1–3; tier 1, ea8127d8d).
     static func insertOwnPosts(
         into threads: inout [SiteCommentThread], seenIDs: inout Set<UUID>,
         hiddenByDelete: inout Set<UUID>, forceExpanded: inout Set<UUID>, snapshotParentIDs: inout Set<UUID>,
-        goneParents: Set<UUID>, topExhausted: Bool, readRootIDs: Set<UUID>, context: PageContext
+        goneParents: Set<UUID>, topExhausted: Bool, readRootIDs: Set<UUID>,
+        cardPin: CardPin = .init(), allowedSnapshotParents: Set<UUID> = [], context: PageContext
     ) {
         for post in context.ownPosts where !context.deleting.contains(post.comment.id)
             && !isHidden(post.comment, context.blocked) && !seenIDs.contains(post.comment.id)
@@ -412,6 +423,15 @@ nonisolated enum SiteCommentsWindow {
             }
             if goneParents.contains(parent.id) || (topExhausted && !readRootIDs.contains(parent.id)) { continue }
             if let index = threads.firstIndex(where: { $0.id == parent.id }) {
+                let isCardPinnedParent = cardPin.replyID.map { replyID in
+                    threads[index].replies.contains { $0.id == replyID }
+                } == true
+                // Never add replies to an unloaded or collapsed parent; keep the local copy until a
+                // read contains it or shows its parent gone (tier 1, ea8127d8d).
+                guard (threads[index].didLoadReplies && threads[index].isExpanded)
+                    || isCardPinnedParent
+                    || snapshotParentIDs.contains(parent.id)
+                else { continue }
                 seenIDs.insert(row.id)
                 threads[index].replies.append(row)
                 threads[index].posted.insert(row.id)
@@ -424,7 +444,7 @@ nonisolated enum SiteCommentsWindow {
                     threads[index].earlierReplies = max(0, threads[index].root.replyCount - threads[index].replies.count)
                 }
                 threads[index].isExpanded = true
-            } else if !isHidden(parent, context.blocked) {
+            } else if allowedSnapshotParents.contains(parent.id), !isHidden(parent, context.blocked) {
                 var thread = SiteCommentThread(root: rootRow(parent, context: context, hidden: &hiddenByDelete))
                 thread.replies = [row]; thread.posted = [row.id]; thread.isExpanded = true
                 thread.root.replyCount = max(thread.root.replyCount, 1)

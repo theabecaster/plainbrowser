@@ -662,6 +662,24 @@ import Testing
         let field = model.field
         var log: [String] = []
         var postNumber = 0
+        // Track own posts confirmed in this sheet and parents that were expanded/loaded so the
+        // oracle allows only what the binding design keeps beyond the loaded cursor (tier 1, ea8127d8d).
+        var sheetTopPosts: Set<UUID> = []
+        var sheetReplies: [UUID: Set<UUID>] = [:]
+        var loadedParents: Set<UUID> = []
+        var postedReplyParents: Set<UUID> = []
+
+        func deliverCall(_ call: Call) {
+            if case .post(_, let parent, _, _, let account, _) = call.kind,
+               let result = call.processed as? Result<SiteComment, SiteCommentsPostFailure>,
+               case .success(let stored) = result,
+               account?.lowercased() == server.viewerID?.lowercased()
+            {
+                if let parent { sheetReplies[parent, default: []].insert(stored.id) }
+                else { sheetTopPosts.insert(stored.id) }
+            }
+            server.deliver(call)
+        }
 
         func yieldTurns() async { for _ in 0..<20 { await Task.yield() } }
 
@@ -672,7 +690,7 @@ import Testing
                 guard !server.calls.isEmpty else { continue }
                 let call = randomly ? server.calls[random.below(server.calls.count)] : server.calls[0]
                 if call.processed == nil { server.process(call) }
-                server.deliver(call)
+                deliverCall(call)
             }
             return server.calls.isEmpty && model.isIdleForTesting
         }
@@ -682,6 +700,7 @@ import Testing
         guard await drainCalls(randomly: false) else { model.close(); return "seed \(seed): initial load never settled" }
         await initialLoad.value
         if let first = model.threads.first {
+            loadedParents.insert(first.id)
             model.toggleReplies(of: first.id)
             guard await drainCalls(randomly: false) else { model.close(); return "seed \(seed): initial replies never settled" }
         }
@@ -701,13 +720,16 @@ import Testing
                     let postModeRoll = random.below(100)
                     server.nextPostMode = postModeRoll < 60 ? .succeeds : (postModeRoll < 80 ? .failsNotStored : .failsAfterStored)
                     log.append("retryPost(\(server.nextPostMode))")
+                    if let targetThread = model.replyTarget?.thread { postedReplyParents.insert(targetThread) }
                     model.post()
                     break
                 }
                 model.cancelReply()
                 let visibleRoots = model.threads.map(\.root).filter { $0.state == .visible && !$0.isPending && $0.handle != nil }
                 if !visibleRoots.isEmpty, random.chance(45) {
-                    model.reply(to: visibleRoots[random.below(visibleRoots.count)])
+                    let chosen = visibleRoots[random.below(visibleRoots.count)]
+                    model.reply(to: chosen)
+                    postedReplyParents.insert(chosen.id)
                 }
                 postNumber += 1
                 let unblockedFriends = server.friends().filter { !$0.isBlocked }
@@ -742,6 +764,11 @@ import Testing
                 let mode = modes[random.below(modes.count)]
                 server.nextDeleteMode = mode
                 log.append("delete \(short(target.id)) \(mode)")
+                if let parentThread = model.threads.first(where: { $0.replies.contains { $0.id == target.id } }),
+                   !loadedParents.contains(parentThread.id), parentThread.replies.count <= 1
+                {
+                    postedReplyParents.remove(parentThread.id)
+                }
                 model.delete(target)
 
             case ..<27:
@@ -787,6 +814,7 @@ import Testing
                 server.pendingDeletes = []
                 server.pendingRefusalEvents = []
                 log.append("account(\(nextViewer.flatMap { Self.handles[$0] } ?? "signedOut"))")
+                (sheetTopPosts, sheetReplies, loadedParents, postedReplyParents) = ([], [:], [], [])
                 model.deletingChanged([])
                 model.accountChanged(server.viewerAccount)
 
@@ -828,6 +856,9 @@ import Testing
                 guard !friendIDs.isEmpty else { continue }
                 let friendID = friendIDs[random.below(friendIDs.count)]
                 if !server.blocked.contains(friendID) {
+                    let hiddenRoots = Set(server.roots.filter { $0.state != .deleted && $0.authorID?.lowercased() == friendID }.map(\.id))
+                    loadedParents.subtract(hiddenRoots)
+                    postedReplyParents.subtract(hiddenRoots)
                     let byFriend = model.phase == .thread
                         ? allLoaded().filter { $0.state == .visible && !$0.isPending && $0.authorID?.lowercased() == friendID }
                         : []
@@ -894,19 +925,23 @@ import Testing
                     if !withMore.isEmpty {
                         let target = withMore[random.below(withMore.count)]
                         log.append("moreReplies \(short(target.id))")
+                        loadedParents.insert(target.id)
                         model.moreReplies(of: target.id)
                     } else if let collapsed = model.threads.first(where: { !$0.isExpanded }) {
                         log.append("toggleReplies \(short(collapsed.id))")
+                        loadedParents.insert(collapsed.id)
                         model.toggleReplies(of: collapsed.id)
                     }
                 } else if pageRoll < 85, !model.threads.isEmpty {
                     let thread = model.threads[random.below(model.threads.count)]
                     if !thread.isExpanded {
                         log.append("toggleReplies \(short(thread.id))")
+                        loadedParents.insert(thread.id)
                         model.toggleReplies(of: thread.id)
                     }
                 } else if server.offlineReadsRemaining == 0 {
                     log.append("load")
+                    (sheetTopPosts, sheetReplies, loadedParents, postedReplyParents) = ([], [:], [], [])
                     Task { await model.load() }
                 }
 
@@ -918,11 +953,11 @@ import Testing
                     server.process(call)
                     log.append("process \(describe(call))")
                     if random.chance(35) {
-                        server.deliver(call)
+                        deliverCall(call)
                         log.append("  deliver")
                     }
                 } else {
-                    server.deliver(call)
+                    deliverCall(call)
                     log.append("deliver \(describe(call))")
                 }
             }
@@ -952,6 +987,7 @@ import Testing
         if allowUnannouncedRemote, server.unannouncedChange {
             server.unannouncedChange = false
             log.append("settle overlapping load")
+            (sheetTopPosts, sheetReplies, loadedParents, postedReplyParents) = ([], [:], [], [])
             Task { await model.load() }
             await yieldTurns()
         }
@@ -987,7 +1023,7 @@ import Testing
                 server.offlineReadsRemaining = 0
                 server.process(call)
             }
-            server.deliver(call)
+            deliverCall(call)
             log.append("settle \(describe(call))")
         }
         await yieldTurns()
@@ -997,8 +1033,11 @@ import Testing
         }
 
         // Invariant: after settling, the sheet equals a window read of truth with the same loaded
-        // cursors, and all ids are unique.
-        if let mismatch = compare(model: model, server: server) {
+        // cursors plus only locally kept own posts allowed by the design, and all ids are unique.
+        if let mismatch = compare(
+            model: model, server: server, sheetTopPosts: sheetTopPosts, sheetReplies: sheetReplies,
+            eligibleSnapshotParents: loadedParents.union(postedReplyParents)
+        ) {
             return "seed \(seed): \(mismatch)\nsteps: \(log.joined(separator: "; "))"
         }
         return nil
@@ -1220,14 +1259,23 @@ import Testing
     }
 
     /// Oracle: compares the settled sheet against a window read of server truth using the sheet's
-    /// exact loaded top-level and reply cursors.
-    private func compare(model: SiteCommentsModel, server: Server) -> String? {
+    /// exact loaded top-level and reply cursors, allowing only locally kept own posts beyond the
+    /// loaded cursor (and snapshot parents that were already showing replies) as required by the
+    /// binding design (tier 1, ea8127d8d).
+    private func compare(
+        model: SiteCommentsModel, server: Server,
+        sheetTopPosts: Set<UUID>, sheetReplies: [UUID: Set<UUID>], eligibleSnapshotParents: Set<UUID>
+    ) -> String? {
         guard model.phase == .thread else { return "phase is \(model.phase), expected .thread" }
         let topCursor = model.loadedTopCursorForTesting
         if model.hasMore != (topCursor != nil) {
             return "hasMore (\(model.hasMore)) disagrees with topCursor (\(String(describing: topCursor)))"
         }
         let expectedRoots = server.windowSlice(of: server.roots, loadedCursor: topCursor, size: server.pageSize)
+        let expectedRootIDs = Set(expectedRoots.map(\.id))
+        let allVisibleRootsByID = Dictionary(
+            uniqueKeysWithValues: server.roots.filter { !server.isHidden($0) }.map { ($0.id, server.forViewer($0)) }
+        )
         let actualRootIDs = model.threads.map(\.id)
         var allIDs: Set<UUID> = []
         for thread in model.threads {
@@ -1236,10 +1284,45 @@ import Testing
                 if !allIDs.insert(reply.id).inserted { return "duplicate id across threads: \(short(reply.id))" }
             }
         }
-        if actualRootIDs != expectedRoots.map(\.id) {
+        var leading = 0
+        if topCursor != nil {
+            while leading < model.threads.count {
+                let thread = model.threads[leading]
+                guard sheetTopPosts.contains(thread.id), !expectedRootIDs.contains(thread.id),
+                      let expected = allVisibleRootsByID[thread.id] else { break }
+                if let diff = compareComment(thread.root, expected, label: "kept root \(short(thread.id))") { return diff }
+                if thread.didLoadReplies || !thread.replies.isEmpty {
+                    return "kept top-level own post \(short(thread.id)) has unexpected replies"
+                }
+                leading += 1
+            }
+        }
+        var trailing = model.threads.count
+        if topCursor != nil {
+            while trailing > leading {
+                let thread = model.threads[trailing - 1]
+                guard eligibleSnapshotParents.contains(thread.id), !expectedRootIDs.contains(thread.id),
+                      allVisibleRootsByID[thread.id] != nil,
+                      !thread.didLoadReplies, thread.isExpanded, !thread.replies.isEmpty,
+                      let allowedReplies = sheetReplies[thread.id], !allowedReplies.isEmpty else { break }
+                let serverRepliesByID = Dictionary(
+                    uniqueKeysWithValues: (server.replies[thread.id] ?? []).filter { !server.isHidden($0) }.map { ($0.id, server.forViewer($0)) }
+                )
+                guard thread.replies.allSatisfy({ allowedReplies.contains($0.id) && serverRepliesByID[$0.id] != nil }) else { break }
+                if thread.root.isPending { return "snapshot root \(short(thread.id)) still pending" }
+                for reply in thread.replies {
+                    if let diff = compareComment(reply, serverRepliesByID[reply.id]!, label: "snapshot reply \(short(reply.id)) under \(short(thread.id))") {
+                        return diff
+                    }
+                }
+                trailing -= 1
+            }
+        }
+        let windowThreads = Array(model.threads[leading..<trailing])
+        if windowThreads.map(\.id) != expectedRoots.map(\.id) {
             return "window roots mismatch (cursor=\(String(describing: topCursor))): sheet=\(actualRootIDs.map(short)) truth=\(expectedRoots.map(\.id).map(short))"
         }
-        for (thread, expected) in zip(model.threads, expectedRoots) {
+        for (thread, expected) in zip(windowThreads, expectedRoots) {
             if let diff = compareComment(thread.root, expected, label: "root \(short(thread.id))") { return diff }
             if thread.didLoadReplies {
                 if thread.hasMoreReplies != (thread.cursor != nil) {
@@ -1248,11 +1331,26 @@ import Testing
                 let expectedReplies = server.windowSlice(
                     of: server.replies[thread.id] ?? [], loadedCursor: thread.cursor, size: server.replyPageSize
                 )
-                if thread.replies.map(\.id) != expectedReplies.map(\.id) {
+                let expectedReplyIDs = Set(expectedReplies.map(\.id))
+                let prefixCount = min(thread.replies.count, expectedReplies.count)
+                let extraReplies = Array(thread.replies.dropFirst(expectedReplies.count))
+                let allowedExtra = (thread.isExpanded && thread.cursor != nil) ? (sheetReplies[thread.id] ?? []) : []
+                let serverRepliesByID = Dictionary(
+                    uniqueKeysWithValues: (server.replies[thread.id] ?? []).filter { !server.isHidden($0) }.map { ($0.id, server.forViewer($0)) }
+                )
+                let extraValid = extraReplies.allSatisfy {
+                    allowedExtra.contains($0.id) && !expectedReplyIDs.contains($0.id) && serverRepliesByID[$0.id] != nil
+                }
+                if thread.replies.prefix(prefixCount).map(\.id) != expectedReplies.map(\.id) || !extraValid {
                     return "replies under \(short(thread.id)) mismatch (cursor=\(String(describing: thread.cursor))): sheet=\(thread.replies.map(\.id).map(short)) truth=\(expectedReplies.map(\.id).map(short))"
                 }
                 for (reply, expectedReply) in zip(thread.replies, expectedReplies) {
                     if let diff = compareComment(reply, expectedReply, label: "reply \(short(reply.id)) under \(short(thread.id))") {
+                        return diff
+                    }
+                }
+                for reply in extraReplies {
+                    if let diff = compareComment(reply, serverRepliesByID[reply.id]!, label: "kept reply \(short(reply.id)) under \(short(thread.id))") {
                         return diff
                     }
                 }
@@ -1289,6 +1387,25 @@ import Testing
         case .deleteOutside(let id, _, let fails): "delOut(\(short(id)), fails:\(fails))"
         case .removeMyName(let id, _): "removeName(\(short(id)))"
         }
+    }
+
+    /// Fixed regression seeds from tier 1 on ea8127d8d (stray replies in unloaded threads and an
+    /// unexpanded parent resurrected as a snapshot root).
+    @Test func ea8127d8dRegressionSeedsConverge() async {
+        let localOnlySeeds: [UInt64] = [34, 66, 210]
+        let remoteSeeds: [UInt64] = [1145, 1193]
+        var failures: [String] = []
+        for seed in localOnlySeeds {
+            if let failure = await run(seed: seed, steps: 45, allowUnannouncedRemote: false) {
+                failures.append(failure)
+            }
+        }
+        for seed in remoteSeeds {
+            if let failure = await run(seed: seed, steps: 45, allowUnannouncedRemote: true) {
+                failures.append(failure)
+            }
+        }
+        #expect(failures.isEmpty, "\(failures.joined(separator: "\n\n"))")
     }
 
     @Test func localAndNotifiedEventsConvergeWithoutRefresh() async {

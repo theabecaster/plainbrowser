@@ -510,6 +510,8 @@ import Testing
         client.postFailure = .changed(.readOnly)
         let model = model(client)
         await model.load()
+        // The server paused the thread, so its pages say read-only too.
+        client.pages = [nil: SiteCommentsPage(comments: [ana], isReadOnly: true)]
         model.draft = "hello"
         model.post()
         await until { model.isReadOnly }

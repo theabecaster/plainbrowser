@@ -353,6 +353,7 @@ final class AddressPill: UIView {
         addSubview(rim)
         resolveColors()
         registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (pill: AddressPill, _) in pill.resolveColors() }
+        registerForTraitChanges([UITraitDisplayScale.self]) { (pill: AddressPill, _) in pill.displayScaleChanged() }
 
         let radius = ChromeGeometry.pillHeight / 2
         hostLeading = hostLabel.leadingAnchor.constraint(greaterThanOrEqualTo: glass.contentView.leadingAnchor, constant: Spacing.l)
@@ -514,6 +515,18 @@ final class AddressPill: UIView {
     private func hostDrawingChanged() {
         guard collapseOutset > 0 || wideHostShown else { return }
         contentLayoutPending = true
+        setNeedsLayout()
+    }
+
+    /// The display's scale changed (a window moved to another screen): drop the cached crossover
+    /// geometry, share and wide-host fit and lay the pill and its glass content out on the new
+    /// pixel grid (`layoutSubviews` then re-applies any active widening).
+    private func displayScaleChanged() {
+        crossoverGeometry = nil
+        hostShareKey = nil
+        wideHostKey = nil
+        hostLabel.invalidateIntrinsicContentSize()
+        glass.contentView.setNeedsLayout()
         setNeedsLayout()
     }
 
@@ -823,6 +836,7 @@ final class AddressPill: UIView {
             let restGlassWidth: CGFloat
             let restLeft: CGFloat
             let restRight: CGFloat
+            let displayScale: CGFloat
             let share: HostShare?
 
             func matches(_ other: Key) -> Bool {
@@ -835,6 +849,7 @@ final class AddressPill: UIView {
                     && restGlassWidth == other.restGlassWidth
                     && restLeft == other.restLeft
                     && restRight == other.restRight
+                    && displayScale == other.displayScale
                     && share == other.share
             }
         }
@@ -873,6 +888,7 @@ final class AddressPill: UIView {
             restGlassWidth: restGlassWidth,
             restLeft: restLeft,
             restRight: restRight,
+            displayScale: traitCollection.displayScale,
             share: share
         )
         if let cached = crossoverGeometry, cached.key.matches(key) { return cached }
@@ -2900,7 +2916,10 @@ final class HostLabel: UILabel {
         ]
         registerForTraitChanges(traits) { (label: HostLabel, _) in
             let scale = label.traitCollection.displayScale
-            if scale > 0, label.contentScaleFactor != scale { label.contentScaleFactor = scale }
+            if scale > 0, label.contentScaleFactor != scale {
+                label.contentScaleFactor = scale
+                label.invalidateIntrinsicContentSize()
+            }
             label.lastFit = nil
             label.lastShape = nil
             label.partText = nil

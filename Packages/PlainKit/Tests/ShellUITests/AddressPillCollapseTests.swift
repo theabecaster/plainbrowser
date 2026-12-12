@@ -1621,6 +1621,9 @@ struct AddressPillCollapseTests {
     @Test func aColdStartAtFullCollapseLoadsTheHostOnce() throws {
         let url = try #require(URL(string: "https://www.registrable-domain-a-bit-long.com/page"))
         let reference = pill(width: 226, url: url)
+        reference.setCollapse(0.5)
+        reference.setCollapseOutset(1, widening: 0, wideWidth: 560)
+        reference.layoutIfNeeded()
         let referenceHost = try #require(reference.hostLabelView as? HostLabel)
         let scale = max(referenceHost.contentScaleFactor, 1)
         let expectedRest = try Self.restingOrigin(
@@ -1637,22 +1640,25 @@ struct AddressPillCollapseTests {
         pill.setCollapseOutset(161, widening: 1, wideWidth: 560)
         pill.layoutIfNeeded()
         try #require(pill.wideHostView == nil, "a whole host starts no crossover at full collapse")
-        let loadsBefore = pill.hostRevealLoadsForTest
         // Narrow the resting width while collapsed so the host now fades at rest and needs crossover.
         pill.frame.size.width = 226
         pill.setNeedsLayout()
         pill.layoutIfNeeded()
+        window.updateTraitsIfNeeded()
+        pill.layoutIfNeeded()
         try #require(pill.restingHostFades, "the narrowed rest fades the host")
         try #require(pill.wideHostView != nil, "narrowing under full collapse starts the crossover")
+        var loadsBefore = 0
         var failing: [String] = []
         for step in stride(from: 49, through: 0, by: -1) {
             let e = CGFloat(step) / 50
-            pill.setCollapseOutset(step == 0 ? 0 : 1 + e * 160, widening: e, wideWidth: 560)
+            pill.setCollapseOutset(step == 0 ? 1 : 1 + e * 160, widening: e, wideWidth: 560)
             if step == 0 {
                 pill.layoutIfNeeded()
                 continue
             }
             let frame = renderer.render(scale: scale)
+            if step == 49 { loadsBefore = pill.hostRevealLoadsForTest }
             guard let check = HostCheck(pill: pill, renderer: renderer, frame: frame, widening: e, restingOrigin: expectedRest, scale: scale) else {
                 failing.append("e \(e): HostCheck nil")
                 continue
@@ -1664,9 +1670,9 @@ struct AddressPillCollapseTests {
         }
         let measuredRest = try Self.restingOrigin(of: host, in: renderer, scale: scale)
         #expect(abs(measuredRest - expectedRest) <= 1 / scale, "measured rest \(measuredRest) vs \(expectedRest)")
-        #expect(pill.hostRevealLoadsForTest > loadsBefore, "the host reveal never loaded")
-        #expect(pill.hostRevealLoadsForTest - loadsBefore <= 1,
-                "hostReveal reloaded during expansion: \(pill.hostRevealLoadsForTest - loadsBefore) loads")
+        #expect(loadsBefore > 0, "the host reveal never loaded")
+        #expect(pill.hostRevealLoadsForTest == loadsBefore,
+                "hostReveal reloaded during expansion: \(pill.hostRevealLoadsForTest - loadsBefore) extra loads (from \(loadsBefore) to \(pill.hostRevealLoadsForTest))")
         #expect(failing.isEmpty, "interior frames failed HostCheck on cold-start expansion: \(failing)")
     }
 

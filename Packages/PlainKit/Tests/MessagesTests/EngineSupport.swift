@@ -112,17 +112,13 @@ func within<T: Sendable>(
         }
         box.result.withLock { $0 = outcome }
     }
-    let deadline = ContinuousClock.now + .seconds(seconds)
-    while ContinuousClock.now < deadline {
-        if let outcome = box.result.withLock({ $0 }) {
-            return try outcome.get()
-        }
-        try await Task.sleep(for: .milliseconds(20))
+    try await eventually(what, seconds: seconds) {
+        box.result.withLock { $0 != nil }
     }
-    if let outcome = box.result.withLock({ $0 }) {
-        return try outcome.get()
+    guard let outcome = box.result.withLock({ $0 }) else {
+        throw TimedOut(what: what)
     }
-    throw TimedOut(what: what)
+    return try outcome.get()
 }
 
 extension MessagesEngine {

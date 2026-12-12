@@ -512,6 +512,9 @@ extension MessagesEngine {
                         await self.inSession(sessionKey) {
                             await self.emitTransfer(conversation: conversation.uuidString, message: messageID, base + fraction / count)
                         }
+                        if let hook = await self.uploadProgressHandledForTest {
+                            await hook(fraction)
+                        }
                     }
                 }
                 refs.append(done)

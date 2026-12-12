@@ -1263,8 +1263,14 @@ import UniformTypeIdentifiers
         await recorder.clear()
 
         // Fire Ana's delayed upload progress callback after the switch.
+        await device.engine.setUploadProgressHandledForTest { fraction in
+            await transport.recordProgressHandled(fraction)
+        }
         try await within("fire delayed progress") { await transport.fireProgress(0.5) }
-        try await Task.sleep(for: .milliseconds(50))
+        try await eventually("delayed progress callback handled") {
+            await transport.handledProgress.contains { $0 >= 0.5 }
+        }
+        await device.engine.setUploadProgressHandledForTest(nil)
         try await within("ben publishAll after progress") { await device.engine.publishAll() }
 
         #expect(!(await recorder.leakedTransfer(anaMsgID)))
@@ -1599,6 +1605,7 @@ private actor DelayedProgressUploadTransport: MessagesTransport {
     private var heldProgress: (@Sendable (Double) -> Void)?
     private var continuation: CheckedContinuation<Void, Never>?
     private(set) var uploadHeld = false
+    private(set) var handledProgress: [Double] = []
     private var released = false
 
     init(_ inner: FakeServer) { self.inner = inner }
@@ -1626,6 +1633,10 @@ private actor DelayedProgressUploadTransport: MessagesTransport {
 
     func fireProgress(_ fraction: Double) {
         heldProgress?(fraction)
+    }
+
+    func recordProgressHandled(_ fraction: Double) {
+        handledProgress.append(fraction)
     }
 
     func release() {

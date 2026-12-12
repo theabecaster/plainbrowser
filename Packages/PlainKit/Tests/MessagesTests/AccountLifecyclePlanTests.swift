@@ -32,6 +32,7 @@ import Testing
             .init(.sweep(ending: true), onFailure: .abort),
             .init(.ensureHeld(Self.t1), onFailure: .abort),
             .init(.ensureHeld(Self.t2), onFailure: .abort),
+            .init(.checkJoinedKeyNotes(account: Self.a), onFailure: .abort),
             .init(.writeSession(account: Self.a, tokenID: Self.t4, expectedEpoch: 4), onFailure: .abort),
             .init(.releaseCheck(expectedTokenID: Self.t2, expectedEpoch: 5), onFailure: .continueAndOwe),
             .init(.forget(except: Self.a, expectedEpoch: 5), onFailure: .continueAndOwe),
@@ -75,6 +76,7 @@ import Testing
             .init(.ensureHeld(Self.t1), onFailure: .abort),
             .init(.ensureHeld(Self.t2), onFailure: .abort),
             .init(.erase(deleteAccountKey: false, expected: expectedErase), onFailure: .abort),
+            .init(.checkJoinedKeyNotes(account: Self.b), onFailure: .abort),
             .init(.writeSession(account: Self.b, tokenID: Self.t4, expectedEpoch: 3), onFailure: .abort),
             .init(.releaseCheck(expectedTokenID: Self.t2, expectedEpoch: 4), onFailure: .continueAndOwe),
             .init(.forget(except: Self.b, expectedEpoch: 4), onFailure: .continueAndOwe),
@@ -718,6 +720,7 @@ import Testing
             .init(.ensureHeld(Self.t1), onFailure: .abort),
             .init(.ensureHeld(Self.t2), onFailure: .abort),
             .init(.erase(deleteAccountKey: false, expected: expectedErase), onFailure: .abort),
+            .init(.checkJoinedKeyNotes(account: Self.a), onFailure: .abort),
             .init(.writeSession(account: Self.a, tokenID: Self.t4, expectedEpoch: 4), onFailure: .abort),
             .init(.releaseCheck(expectedTokenID: Self.t2, expectedEpoch: 5), onFailure: .continueAndOwe),
             .init(.forget(except: Self.a, expectedEpoch: 5), onFailure: .continueAndOwe),
@@ -731,6 +734,7 @@ import Testing
             .init(.ensureHeld(Self.t1), onFailure: .abort),
             .init(.ensureHeld(Self.t2), onFailure: .abort),
             .init(.erase(deleteAccountKey: false, expected: expectedErase), onFailure: .abort),
+            .init(.checkJoinedKeyNotes(account: Self.b), onFailure: .abort),
             .init(.writeSession(account: Self.b, tokenID: Self.t4, expectedEpoch: 4), onFailure: .abort),
             .init(.releaseCheck(expectedTokenID: Self.t2, expectedEpoch: 5), onFailure: .continueAndOwe),
             .init(.forget(except: Self.b, expectedEpoch: 5), onFailure: .continueAndOwe),
@@ -754,9 +758,58 @@ import Testing
             .init(.sweep(ending: true), onFailure: .abort),
             .init(.ensureHeld(Self.t1), onFailure: .abort),
             .init(.erase(deleteAccountKey: false, expected: orphanErase), onFailure: .abort),
+            .init(.checkJoinedKeyNotes(account: Self.a), onFailure: .abort),
             .init(.writeSession(account: Self.a, tokenID: Self.t4, expectedEpoch: 3), onFailure: .abort),
             .init(.forget(except: Self.a, expectedEpoch: 4), onFailure: .continueAndOwe),
         ])
+
+        // Same incoming and existing token ID during an interrupted Sign Out still requires
+        // `.ensureHeld(Self.t1)` before `.erase`, with `.abort` throughout adoption.
+        let sameTokenSteps = AccountLifecycle.plan(orphanInterrupted, .signIn(account: Self.a, tokenID: Self.t1))
+        #expect(sameTokenSteps == [
+            .init(.sweep(ending: true), onFailure: .abort),
+            .init(.ensureHeld(Self.t1), onFailure: .abort),
+            .init(.erase(deleteAccountKey: false, expected: orphanErase), onFailure: .abort),
+            .init(.checkJoinedKeyNotes(account: Self.a), onFailure: .abort),
+            .init(.writeSession(account: Self.a, tokenID: Self.t1, expectedEpoch: 3), onFailure: .abort),
+            .init(.forget(except: Self.a, expectedEpoch: 4), onFailure: .continueAndOwe),
+        ])
+        let ensureIdx = sameTokenSteps.firstIndex { $0 == .init(.ensureHeld(Self.t1), onFailure: .abort) }
+        let eraseIdx = sameTokenSteps.firstIndex { $0 == .init(.erase(deleteAccountKey: false, expected: orphanErase), onFailure: .abort) }
+        let writeIdx = sameTokenSteps.firstIndex { $0 == .init(.writeSession(account: Self.a, tokenID: Self.t1, expectedEpoch: 3), onFailure: .abort) }
+        #expect(ensureIdx != nil && eraseIdx != nil && writeIdx != nil)
+        if let ensureIdx, let eraseIdx, let writeIdx {
+            #expect(ensureIdx < eraseIdx)
+            #expect(sameTokenSteps[...writeIdx].allSatisfy { $0.policy == .abort })
+        }
+    }
+
+    @Test func sessionAdoptionChecksJoinedKeyNotesAfterEraseAndBeforeWriteSession() {
+        let interrupted = AccountLifecycle.State(
+            session: .init(account: Self.a, tokenID: Self.t1, invalid: true, fileNamesSessionItem: true),
+            sessionItemTokenID: Self.t1,
+            pendingList: [Self.t1],
+            pendingItems: [Self.t1],
+            sessionEpoch: 3
+        )
+        let steps = AccountLifecycle.plan(interrupted, .signIn(account: Self.a, tokenID: Self.t4))
+        let eraseIdx = steps.firstIndex { if case .erase = $0.step { true } else { false } }
+        let checkIdx = steps.firstIndex { $0 == .init(.checkJoinedKeyNotes(account: Self.a), onFailure: .abort) }
+        let writeIdx = steps.firstIndex { $0 == .init(.writeSession(account: Self.a, tokenID: Self.t4, expectedEpoch: 4), onFailure: .abort) }
+        #expect(eraseIdx != nil && checkIdx != nil && writeIdx != nil)
+        if let eraseIdx, let checkIdx, let writeIdx {
+            #expect(eraseIdx < checkIdx)
+            #expect(checkIdx + 1 == writeIdx)
+        }
+
+        // Even without an erase, adoption checks joined-key notes immediately before `.writeSession`.
+        let signedOutSteps = AccountLifecycle.plan(AccountLifecycle.State(sessionEpoch: 1), .signIn(account: Self.a, tokenID: Self.t4))
+        let cleanCheckIdx = signedOutSteps.firstIndex { $0 == .init(.checkJoinedKeyNotes(account: Self.a), onFailure: .abort) }
+        let cleanWriteIdx = signedOutSteps.firstIndex { $0 == .init(.writeSession(account: Self.a, tokenID: Self.t4, expectedEpoch: 1), onFailure: .abort) }
+        #expect(cleanCheckIdx != nil && cleanWriteIdx != nil)
+        if let cleanCheckIdx, let cleanWriteIdx {
+            #expect(cleanCheckIdx + 1 == cleanWriteIdx)
+        }
     }
 
     @Test func signOutConfirmedRecordsWordWithAbortBeforeDropPending() {
@@ -2211,6 +2264,9 @@ private actor ModelHarness {
                 processDead = true
                 throw ModelCrashError.crashed
             }
+
+        case .checkJoinedKeyNotes:
+            break
 
         case .writeSession(let account, let tokenID, let expectedEpoch):
             guard sessionEpoch == expectedEpoch else { throw AccountLifecycle.StaleError.sessionChanged }

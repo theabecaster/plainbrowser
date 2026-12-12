@@ -243,8 +243,8 @@ struct ResetProofModelTests {
         }
         func start(_ engine: MessagesEngine) async {
             await engine.boot()
-            await engine.checkEndedAccount()
             await engine.retryPendingSignOut()
+            await engine.checkEndedAccount()
         }
 
         /// Where the phone will look for the token: read past any fault.

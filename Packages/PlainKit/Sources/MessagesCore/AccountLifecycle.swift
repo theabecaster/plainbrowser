@@ -218,6 +218,9 @@ public enum AccountLifecycle {
         case scopePendingDeletes
         /// Durably record `account` as a `.wholeVault` pending deletion before erasing local state.
         case recordPendingDelete(account: ID16, expectedEpoch: Int)
+        /// Revalidate that `account` has no remaining joined-key deletion note (and that the notes
+        /// are readable) immediately before writing a new session.
+        case checkJoinedKeyNotes(account: ID16)
         /// Write the new session token (`.session`) and session file for `account` / `tokenID`.
         case writeSession(account: ID16, tokenID: ID16, expectedEpoch: Int)
         /// Keep `tokenID` as the "Sign in again" check credential (`.endedSession`).
@@ -834,6 +837,7 @@ public enum AccountLifecycle {
             ))
             epoch += 1
         }
+        steps.append(PlannedStep(.checkJoinedKeyNotes(account: account), onFailure: .abort))
         steps.append(PlannedStep(.writeSession(account: account, tokenID: tokenID, expectedEpoch: epoch), onFailure: .abort))
         epoch += 1
         if let check = state.checkTokenID {

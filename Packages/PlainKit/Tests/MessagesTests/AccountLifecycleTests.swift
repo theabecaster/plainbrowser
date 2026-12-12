@@ -560,6 +560,68 @@ import Testing
         try await recovered.engine.closeForTest()
     }
 
+    /// Same-account sign-in after failed boot recovery when deletion of `.localAccountKey` is
+    /// refused during adoption's erase (review round 29): `.erase` notes the joined key and fails
+    /// to delete it, so `.checkJoinedKeyNotes` aborts before `.writeSession` with the keychain
+    /// error and leaves no session written; once the refusal clears, sign-in succeeds.
+    @Test func sameAccountSignInAfterFailedBootRecoveryAbortsWhenJoinedKeyDeletionIsRefused() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "plain-lifecycle-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let secrets = InMemorySecretStore()
+        let cloud = InMemorySecretStore()
+        let before = await TestDevice.make(transport: server, baseURL: Self.base, secret: "x", secrets: secrets, directory: directory, cloud: cloud)
+        try await before.signUp(name: "ana", handle: "ana")
+        let account = try #require(ID16(uuidString: await before.accountID))
+        let key = try #require(try cloud.accountKey(account))
+        try secrets.storeJoined(key, account: account)
+        #expect(try secrets.localAccountKey(account)?.provenance == .joined)
+        let sessionFile = directory.appending(path: "session.json")
+        #expect(FileManager.default.fileExists(atPath: sessionFile.path))
+
+        // Crash right after `.keepPending`: pending sign-out is persisted, local session remains.
+        let raw = try #require(try secrets.read(.session))
+        let id = try #require(PendingSignOuts.id(of: raw))
+        try secrets.write(.signOutToken(id), raw)
+        try PendingSignOuts.write([id], in: directory)
+        try await before.engine.closeForTest()
+
+        // Restart with an unreadable vault so boot recovery fails and leaves the session invalid.
+        let refuseVaultListing: @Sendable () -> Bool = { true }
+        secrets.refusesListing = refuseVaultListing
+        let recovered = await TestDevice.make(transport: server, baseURL: Self.base, secret: "x", secrets: secrets, directory: directory, cloud: cloud)
+        await recovered.engine.boot()
+        #expect(FileManager.default.fileExists(atPath: sessionFile.path))
+
+        // Vault becomes readable, but deleting the joined `.localAccountKey` is refused during
+        // adoption's erase: sign-in must fail with the keychain error and write no session.
+        secrets.refusesListing = nil
+        let refuseJoinedKeyDelete: @Sendable (SecretItem) -> Bool = { item in
+            if case .localAccountKey(let target) = item {
+                return target == account
+            }
+            return false
+        }
+        secrets.refusesDelete = refuseJoinedKeyDelete
+        await #expect(throws: MessagesError.server(code: "keychain")) {
+            try await recovered.engine.signInForDevelopment(name: "ana")
+        }
+        #expect(await recovered.engine.session == nil, "failed adoption must not write a session")
+        #expect(!FileManager.default.fileExists(atPath: sessionFile.path), "failed adoption must not leave session.json")
+        #expect(try secrets.read(.session) == nil, "failed adoption must not write Keychain .session")
+        #expect(try secrets.localAccountKey(account)?.provenance == .joined)
+
+        // Once the refusal clears, sign-in deletes the noted joined key and succeeds.
+        secrets.refusesDelete = nil
+        try await recovered.engine.signInForDevelopment(name: "ana")
+        try await eventually("ready") { await recovered.probe.account.isReady }
+        #expect(await recovered.engine.session != nil)
+        #expect(FileManager.default.fileExists(atPath: sessionFile.path))
+        #expect(try secrets.read(.session) != nil)
+        #expect(try secrets.localAccountKey(account)?.provenance != .joined)
+        #expect(!FileManager.default.fileExists(atPath: directory.appending(path: "forget-joined-key").path))
+        try await recovered.engine.closeForTest()
+    }
+
     /// An interrupted Sign Out recovered offline by `checkEndedAccount()` after failed boot
     /// recovery (review round 28): the erase is a Sign Out erase (`deleteAccountKey: false`), not
     /// an account deletion, so the phone transitions to `.signedOut` with a nil session-end notice

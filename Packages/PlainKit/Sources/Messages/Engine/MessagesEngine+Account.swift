@@ -2186,6 +2186,11 @@ extension MessagesEngine {
             current[account] = .wholeVault
             try savePendingDeletes(current)
 
+        case .checkJoinedKeyNotes(let account):
+            if forgetNotedJoinedKeys()?.contains(account) != false {
+                throw MessagesError.server(code: "keychain")
+            }
+
         case .writeSession(let account, let tokenID, let expectedEpoch):
             guard sessionEpoch == expectedEpoch else {
                 throw AccountLifecycle.StaleError.sessionChanged

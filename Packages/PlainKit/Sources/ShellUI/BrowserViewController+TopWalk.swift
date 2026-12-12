@@ -68,7 +68,7 @@ extension BrowserViewController {
             scrollView?.setContentOffset(CGPoint(x: 0, y: top), animated: false)
             revealChrome(.pageTop)
         case "find":
-            findOnPage()
+            findOnPage(cause: .user)
         case "reader":
             openReader()
         case "readerclose":
@@ -82,7 +82,7 @@ extension BrowserViewController {
             // page, frame by frame (the page's own frame counter reads the cost).
             if let scrollView { TopWalkScroller.run(scrollView, by: 4000, duration: 2) }
         case "split":
-            if let current = currentTab { openInOtherPane(current) }
+            if let current = currentTab { openInOtherPane(current, cause: .user) }
         case "switcher":
             // The switcher, as the Tabs button opens it (split cards in captures).
             _ = presentGallery(source: "walk")

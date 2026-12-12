@@ -160,7 +160,7 @@ final class OwnPageProofViewController: UIViewController, UIGestureRecognizerDel
             tab.load(link.url)
         } else {
             stale = nil
-            browser.openInThisWindow(link.url, isPrivate: false)
+            browser.openInThisWindow(link.url, isPrivate: false, cause: .user)
             tabID = browser.currentTab?.id
         }
         shownAt = ContinuousClock.now

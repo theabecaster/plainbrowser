@@ -1457,8 +1457,9 @@ import Testing
         }
         await server.releaseNext("GET /v1/account/status")
         try await eventually("stream and revocation retry after unreachable status") {
-            let retried = await server.waitingCount("GET /v1/queue") > 0
-                && await server.waitingCount("GET /v1/account/status") == 1
+            let queued = await server.waitingCount("GET /v1/queue") > 0
+            let asking = await server.waitingCount("GET /v1/account/status") == 1
+            let retried = queued && asking
             let stopped = await joined.engine.streamTask == nil
             return retried || stopped
         }
@@ -1614,8 +1615,9 @@ import Testing
         }
         await server.releaseNext("GET /v1/account/status")
         try await eventually("retry reaches queue after unreachable status") {
-            let retried = await server.waitingCount("GET /v1/queue") > 0
-                && await server.waitingCount("GET /v1/account/status") == 1
+            let queued = await server.waitingCount("GET /v1/queue") > 0
+            let asking = await server.waitingCount("GET /v1/account/status") == 1
+            let retried = queued && asking
             let stopped = await joined.engine.streamTask == nil
             return retried || stopped
         }

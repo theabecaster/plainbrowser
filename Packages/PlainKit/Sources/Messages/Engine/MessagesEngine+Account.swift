@@ -1970,6 +1970,12 @@ extension MessagesEngine {
         let generation = vaultGeneration
         for raw in tokens {
             let encoded = Base64URL.encode(raw)
+            let wasPending: Bool
+            do {
+                wasPending = try PendingSignOuts.id(of: raw).flatMap { try config.secrets.read(.signOutToken($0)) } != nil
+            } catch {
+                wasPending = true
+            }
             let error: APIError?
             do {
                 let _: AuthWire.Status = try await api.call("GET", "/v1/account/status", token: encoded)
@@ -1981,8 +1987,10 @@ extension MessagesEngine {
                 // A live token in the vault is a sign-out that did not finish: sign it out unless
                 // it is this phone's current session, so checking it never extends its expiry.
                 // A pending sign-out's own retry signs it out, so the check leaves it alone.
+                // The pending state is read before and after the status call, since the pending
+                // retry may confirm and delete it meanwhile.
                 // It stays in the vault and the next start hears `session_invalid`.
-                if token != encoded {
+                if token != encoded, !wasPending {
                     do {
                         let isPending = try PendingSignOuts.id(of: raw).flatMap { try config.secrets.read(.signOutToken($0)) } != nil
                         if !isPending, try config.secrets.read(.session) != raw {

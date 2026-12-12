@@ -688,7 +688,8 @@ struct DebugOpacityBackstop {
 /// - `jump`: a fade that turns another around starts away from where the one before had the
 ///   opacity at that time (more than one frame at the limit), in the layer's own time, from when
 ///   Core Animation began it (its `beginTime` once committed, read the next frame: Codex r75). One
-///   replaced before it began never moved: it is where it started.
+///   replaced before it began never moved: it is where it started. A limit: a fade replaced after
+///   it began but before a frame read its begin is taken as never begun (Codex r76, non-blocking).
 struct DebugFadeCheck {
     struct Fade {
         /// When Core Animation began it, in the layer's time (a slowed window keeps its pace);

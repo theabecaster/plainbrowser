@@ -5496,18 +5496,34 @@ The cure covers every such state, not one keyboard path. XCTest's counter is
 wrappers of the two `UIViewAnimationState` callbacks. In Debug builds under test isolation,
 `Plain/TestAnimationIdle.swift` keeps a small `Ledger` on every state that starts, counting
 `open` starts (once XCTest's start wrapper is in the chain) separately from `uncounted` starts
-(before it). When UIKit frees a state with `open` starts left, `reportStops` balances them on
-the next main-queue turn.
-- **Unmatched-stop deficit (2026-12-12, `fix-dev-flakes-c`).** `isAnimationInProgress` only
-  proves some animation is open, not that XCTest still holds the freed state's count. If A
-  starts before XCTest wraps, B starts after, A stops while B is open (XCTest drops B's count),
-  C starts, and B frees, reporting B's stop would consume C's count and let XCUITest act while
-  C still moves. So a stop consumes `open` first; when it instead matches an `uncounted` start
-  — or arrives with no ledger or no open start left (either a start before our install or a
-  stop with no start; when XCTest wrapped after us it could not have counted the start, and
-  when XCTest wrapped before us it is uncertain) — while XCTest's stop wrapper is in the chain,
-  a global `xctestDeficit` grows by 1. `reportStops` pays down `xctestDeficit` first (skipping
-  that many synthetic stops) and reports only the remainder under `isAnimationInProgress`.
+(before it). When UIKit frees a state, its remaining `uncounted` and `open` starts are settled
+on the next main-queue turn.
+- **Uncounted-start deficit and reservation (2026-12-12, `fix-dev-flakes-c`).**
+  `isAnimationInProgress` only proves some animation is open, not that XCTest still holds a
+  freed state's count. Three orders around XCTest's wrapping can otherwise let a synthetic stop
+  end a live animation's wait: (1) A starts before wrapping, B starts after, A stops while B is
+  open (XCTest drops B's count), C starts, and B frees; (2) one state A has both an uncounted
+  start and a counted start, its uncounted animation stops first, and another counted state B
+  frees while A's counted animation still moves; (3) the reverse of (1): A starts before
+  wrapping, B and C start after, B frees and reports a synthetic stop (`2 -> 1`), then A stops
+  (`1 -> 0`) while C still moves. One rule closes the whole class:
+  - A global `uncountedOutstanding` counts uncounted starts not yet stopped and whose state has
+    not yet freed.
+  - A stop on a ledger consumes `uncounted` first when it has any (decrementing
+    `uncountedOutstanding` and, while XCTest's stop wrapper is in the chain, growing global
+    `xctestDeficit` by 1); otherwise it consumes `open`. A stop with no ledger or neither count
+    left (either a start before our install or a stop with no start; when XCTest wrapped after us
+    it could not have counted the start, and when XCTest wrapped before us it is uncertain) also
+    grows `xctestDeficit` by 1 while wrapped.
+  - A freed ledger releases its remaining `uncounted` starts from `uncountedOutstanding` (XCTest
+    never counted them and never will see their stop) and feeds its `open` starts into
+    `reportStops`, on a later main-queue turn.
+  - `reportStops` adds newly freed `open` starts to carried `pendingSynthetic`, first pays down
+    `xctestDeficit`, then holds back up to `uncountedOutstanding` in `pendingSynthetic` (those
+    unmatched stops may still arrive at XCTest), and reports only the remainder under
+    `isAnimationInProgress`. Whenever `uncountedOutstanding` drops (on a stop or a free), carried
+    `pendingSynthetic` is re-evaluated on a later main-queue turn, still after paying any deficit
+    and under `isAnimationInProgress`.
   Over-reporting hides live motion and is never acceptable; under-reporting can only cost a
   60 s wait.
 - Release builds don't contain it.

@@ -21,19 +21,54 @@ import UIKit
 /// callback fires (XCTest last, as in practice: its session starts after launch). Once seen, it
 /// stays: XCTest never unwraps.
 ///
-/// A stop on a state first consumes its `open` count. If none are open and it instead consumes an
-/// `uncounted` start (or arrives with no open start at all) while XCTest's stop wrapper is in the
-/// chain, XCTest received a stop whose start it never counted, so global `xctestDeficit` grows by
-/// 1. When a state is freed with `open` starts left, `reportStops(_:)` first pays down
-/// `xctestDeficit` (skipping that many synthetic stops), and only reports the remainder to
-/// `+[XCTAnimationsIdleNotifier animationDidStop]` under `isAnimationInProgress`.
+/// One rule closes the whole uncounted-start class (no order of starts, stops and frees around
+/// XCTest's wrapping may let a synthetic stop end a live animation's wait):
+/// - Global `uncountedOutstanding` tracks uncounted starts not yet stopped and whose state is not
+///   yet freed.
+/// - A stop on a ledger consumes `uncounted` first when it has any (decrementing
+///   `uncountedOutstanding` and, if XCTest's stop wrapper is in the chain, adding 1 to global
+///   `xctestDeficit`); otherwise it consumes `open`. A stop with no ledger or neither count left
+///   also adds 1 to `xctestDeficit` when XCTest's stop wrapper is in the chain.
+/// - A freed ledger releases its remaining `uncounted` starts from `uncountedOutstanding` (XCTest
+///   never counted them and will never see their stop) and feeds its `open` starts into
+///   `reportStops(_:)`, always on a later turn of the main queue.
+/// - `reportStops(_:)` adds any newly freed `open` starts to carried `pendingSynthetic`, first
+///   pays down `xctestDeficit`, then holds back as many as `uncountedOutstanding` in
+///   `pendingSynthetic` (those stops may still arrive at XCTest unmatched), and reports only the
+///   remainder to `+[XCTAnimationsIdleNotifier animationDidStop]` under `isAnimationInProgress`.
+///   Whenever `uncountedOutstanding` drops (on a stop or a free), carried `pendingSynthetic` is
+///   re-evaluated on a later main-queue turn, still after paying any deficit and under
+///   `isAnimationInProgress`.
+/// Over-reporting hides live motion and is never acceptable; under-reporting can only cost a 60 s
+/// wait.
 ///
-/// Why the deficit matters: `isAnimationInProgress` only proves some animation is open, not that
-/// XCTest still holds the freed state's count. If A starts before XCTest wraps (`A.uncounted = 1`),
-/// B starts after (`B.open = 1`, XCTest = 1), A stops while B is open (XCTest = 0, `deficit = 1`),
-/// C starts (`C.open = 1`, XCTest = 1), and B is freed while C still moves, B's freed start pays
-/// the deficit (`deficit = 0`) and reports 0 stops, leaving XCTest at 1 until C stops. Over-
-/// reporting hides live motion and is never acceptable; under-reporting can only cost a 60 s wait.
+/// Walk-throughs (showing no synthetic stop takes XCTest's count to zero while an animation moves):
+/// 1. Round 1 (unmatched stop before free — A, B, C):
+///    A starts before wrapping (`A.uncounted = 1`, `uncountedOutstanding = 1`, XCTest = 0). XCTest
+///    wraps; B starts (`B.open = 1`, XCTest = 1). A stops while B is open: consumes `A.uncounted`
+///    (`uncountedOutstanding = 0`, `xctestDeficit = 1`); XCTest's own stop wrapper drops XCTest
+///    1 -> 0 (no synthetic stop). C starts (`C.open = 1`, XCTest = 1). B frees without stopping:
+///    next turn `reportStops(1)` pays `xctestDeficit` (1 -> 0) and reports 0 stops, leaving XCTest
+///    at 1 until C stops (1 -> 0).
+/// 2. Round 2, finding 1 (mixed state with both uncounted and counted starts):
+///    A starts before wrapping (`A.uncounted = 1`, `uncountedOutstanding = 1`, XCTest = 0). XCTest
+///    wraps; A gets a counted start (`A.open = 1`, `A.uncounted = 1`, XCTest = 1) and B starts
+///    (`B.open = 1`, XCTest = 2). A's uncounted animation stops first: consuming `uncounted` first
+///    leaves `A.open = 1`, drops `uncountedOutstanding` 1 -> 0, sets `xctestDeficit = 1`, and
+///    XCTest drops 2 -> 1. B frees without stopping: next turn `reportStops(1)` pays
+///    `xctestDeficit` (1 -> 0) and reports 0 stops, leaving XCTest at 1 while A's counted animation
+///    still moves; XCTest reaches 0 only when A's counted animation stops (consumes `A.open`).
+/// 3. Round 2, finding 2 (reversed order — free before unmatched stop):
+///    A starts before wrapping (`A.uncounted = 1`, `uncountedOutstanding = 1`, XCTest = 0). XCTest
+///    wraps; B and C start (`B.open = 1`, `C.open = 1`, XCTest = 2). B frees without stopping: next
+///    turn `reportStops(1)` has `xctestDeficit = 0` and holds 1 in `pendingSynthetic` against
+///    `uncountedOutstanding = 1`, reporting 0 stops (XCTest stays 2). A stops: consumes
+///    `A.uncounted` (`uncountedOutstanding = 0`, `xctestDeficit = 1`), schedules a next-turn flush,
+///    and XCTest drops 2 -> 1 while C still moves. Next turn `reportStops(0)` pays `xctestDeficit`
+///    (1 -> 0) with `pendingSynthetic` (1 -> 0) and reports 0 stops; XCTest stays 1 until C stops
+///    (1 -> 0). (Had A instead been freed without stopping, `uncountedOutstanding` would drop to 0
+///    with `xctestDeficit = 0`, and `pendingSynthetic = 1` would report 1 stop: XCTest 2 -> 1 until
+///    C stops.)
 @MainActor
 enum TestAnimationIdle {
     private static let notifierName = "XCTAnimationsIdleNotifier"
@@ -44,9 +79,17 @@ enum TestAnimationIdle {
     private static var xctestCounts = false
     /// XCTest's wrapper of `animationDidStop:finished:` is in the chain, around ours or inside it.
     private static var xctestStops = false
+    /// Uncounted starts not yet stopped and whose state has not yet finished freeing; synthetic
+    /// stops are reserved up to this count because their stops may still arrive at XCTest
+    /// unmatched.
+    private static var uncountedOutstanding = 0
     /// Unmatched stops XCTest already received without a counted start; paid by freed `open`
     /// starts before any synthetic `animationDidStop` is emitted.
     private static var xctestDeficit = 0
+    /// Synthetic stops from freed `open` starts held back against `uncountedOutstanding`, reported
+    /// on a later main-queue turn once `uncountedOutstanding` drops (after paying any deficit).
+    private static var pendingSynthetic = 0
+    private static var flushScheduled = false
     private static var installed = false
 
     /// The open starts of one animation state; freed with it.
@@ -57,11 +100,12 @@ enum TestAnimationIdle {
         var uncounted = 0
         deinit {
             let open = open
-            guard open > 0 else { return }
+            let uncounted = uncounted
+            guard open > 0 || uncounted > 0 else { return }
             // Always on a later turn of the main queue, never inside this free: a state released
             // inside a wrapped `animationDidStart:` would otherwise report its stop before
             // XCTest's wrapper, which counts after it calls through, has counted the start.
-            DispatchQueue.main.async { TestAnimationIdle.reportStops(open) }
+            DispatchQueue.main.async { TestAnimationIdle.didFree(open: open, uncounted: uncounted) }
         }
     }
 
@@ -140,6 +184,7 @@ enum TestAnimationIdle {
             ledger.open += 1
         } else {
             ledger.uncounted += 1
+            uncountedOutstanding += 1
         }
     }
 
@@ -151,20 +196,25 @@ enum TestAnimationIdle {
         }
         let ledger = objc_getAssociatedObject(state, &ledgerKey) as? Ledger
         if let ledger {
+            if ledger.uncounted > 0 {
+                // Consume `uncounted` before `open` when a state has both: we cannot tell which
+                // animation on the state stopped, and charging the deficit conservatively keeps a
+                // later freed state's synthetic stop from consuming this state's counted start.
+                ledger.uncounted -= 1
+                uncountedOutstanding -= 1
+                if xctestStops {
+                    xctestDeficit += 1
+                    IdleProbe.note("ledger: unmatched stop for uncounted start; deficit now \(xctestDeficit), uncounted outstanding \(uncountedOutstanding)")
+                }
+                schedulePendingFlush()
+                return
+            }
             if ledger.open > 0 {
                 ledger.open -= 1
                 return
             }
-            if ledger.uncounted > 0 {
-                ledger.uncounted -= 1
-                if xctestStops {
-                    xctestDeficit += 1
-                    IdleProbe.note("ledger: unmatched stop for uncounted start; deficit now \(xctestDeficit)")
-                }
-                return
-            }
         }
-        // No ledger, or a ledger with neither `open` nor `uncounted` starts left. If XCTest's stop
+        // No ledger, or a ledger with neither `uncounted` nor `open` starts left. If XCTest's stop
         // wrapper is not in the chain yet, XCTest did not receive this stop. If it is, XCTest
         // received a stop for which we recorded no start: either UIKit stopped a state without ever
         // starting it, or the start ran before `balanceFreedStatesIfTesting()` installed. When
@@ -175,22 +225,65 @@ enum TestAnimationIdle {
         // such wrapped stop adds to the deficit.
         if xctestStops {
             xctestDeficit += 1
-            let reason = ledger == nil ? "no ledger" : "no open start"
+            let reason = ledger == nil ? "no ledger" : "no recorded start"
             IdleProbe.note("ledger: unmatched stop (\(reason)); deficit now \(xctestDeficit)")
         }
     }
 
-    /// Reports `count` stops to XCTest's counter, first paying any `xctestDeficit` from unmatched
-    /// stops XCTest already received, and never past the starts it has open.
+    /// Runs on a later main-queue turn when a state's `Ledger` is freed: releases any remaining
+    /// `uncounted` starts from `uncountedOutstanding` (XCTest never counted them and never will
+    /// see their stop) and reports any remaining `open` starts (plus any carried `pendingSynthetic`
+    /// that is now unblocked).
+    private static func didFree(open: Int, uncounted: Int) {
+        if uncounted > 0 {
+            uncountedOutstanding -= uncounted
+            IdleProbe.note("ledger: freed state released \(uncounted) uncounted (outstanding now \(uncountedOutstanding))")
+        }
+        guard open > 0 || pendingSynthetic > 0 else { return }
+        reportStops(open)
+    }
+
+    /// Re-evaluates carried `pendingSynthetic` on a later turn of the main queue after
+    /// `uncountedOutstanding` drops in `didStop`, never inside the stop callback itself (whose
+    /// XCTest stop wrapper may not have decremented its counter yet).
+    private static func schedulePendingFlush() {
+        guard !flushScheduled, pendingSynthetic > 0 else { return }
+        flushScheduled = true
+        DispatchQueue.main.async { TestAnimationIdle.flushPending() }
+    }
+
+    private static func flushPending() {
+        flushScheduled = false
+        reportStops(0)
+    }
+
+    /// Reports synthetic stops to XCTest's counter: adds `count` newly freed `open` starts to
+    /// carried `pendingSynthetic`, first pays any `xctestDeficit` from unmatched stops XCTest
+    /// already received, then holds back up to `uncountedOutstanding` in `pendingSynthetic` (those
+    /// stops may still arrive at XCTest unmatched), and reports only the remainder under
+    /// `isAnimationInProgress`.
     private static func reportStops(_ count: Int) {
-        let paid = min(count, xctestDeficit)
+        pendingSynthetic += count
+        guard pendingSynthetic > 0 else { return }
+
+        let paid = min(pendingSynthetic, xctestDeficit)
         if paid > 0 {
             xctestDeficit -= paid
-            let skipped = count == paid ? "; skipped all stops" : ""
-            IdleProbe.note("ledger: paid \(paid) of deficit (now \(xctestDeficit)) from freed state with \(count) open\(skipped)")
+            pendingSynthetic -= paid
+            let source = count > 0 ? "\(count) freed" : "carried"
+            let skipped = pendingSynthetic == 0 ? "; skipped all stops" : ""
+            IdleProbe.note("ledger: paid \(paid) of deficit (now \(xctestDeficit)) using \(source) (pending now \(pendingSynthetic))\(skipped)")
         }
-        let remaining = count - paid
-        guard remaining > 0 else { return }
+
+        let releasable = max(0, pendingSynthetic - uncountedOutstanding)
+        guard releasable > 0 else {
+            if pendingSynthetic > 0 {
+                IdleProbe.note("ledger: held \(pendingSynthetic) synthetic stop(s) against \(uncountedOutstanding) uncounted outstanding")
+            }
+            return
+        }
+        pendingSynthetic -= releasable
+
         guard let notifier = NSClassFromString(notifierName), let meta = object_getClass(notifier) else { return }
         let inProgress = NSSelectorFromString("isAnimationInProgress")
         let stop = NSSelectorFromString("animationDidStop")
@@ -203,12 +296,16 @@ enum TestAnimationIdle {
         let tell = unsafeBitCast(stopIMP, to: Tell.self)
         let before = ask(notifier, inProgress)
         var told = 0
-        while told < remaining, ask(notifier, inProgress) {
+        while told < releasable, ask(notifier, inProgress) {
             tell(notifier, stop)
             told += 1
         }
-        let detail = paid > 0 ? " (\(remaining) after deficit)" : ""
-        IdleProbe.note("ledger: a freed state had \(count) open\(detail); reported \(told) stops, xctest busy \(before) then \(ask(notifier, inProgress))")
+        let origin = count > 0 ? "a freed state had \(count) open" : "released pending synthetic"
+        var details: [String] = []
+        if paid > 0 { details.append("paid \(paid) deficit") }
+        if pendingSynthetic > 0 { details.append("held \(pendingSynthetic) against \(uncountedOutstanding) uncounted") }
+        let detail = details.isEmpty ? "" : " (\(details.joined(separator: ", ")))"
+        IdleProbe.note("ledger: \(origin)\(detail); reported \(told) stops, xctest busy \(before) then \(ask(notifier, inProgress))")
     }
 }
 #endif

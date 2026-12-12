@@ -183,24 +183,18 @@ run_tests() {
     return
   fi
   read p f s secs <<<"$(python3 $results xcresult-count $bundle)"
-  if (( rc == 0 )); then
-    note "PASS $label: $p passed, $s skipped, ${secs}s ($bundle)"
-    return
-  fi
-  fails=(${(f)"$(python3 $results xcresult-failed $bundle)"})
-  if (( ! retry )); then
+  # A run that asked for tests and ran none passes nothing: an id or a plan that selects no test
+  # ends cleanly with 0 tests.
+  if (( p + f + s == 0 )); then
     failed=1
-    if (( ${#fails} )); then
-      note "FAIL $label: $f failed, $p passed ($bundle)"
-      print -l -- ${fails/#/  } | tee -a $summary
-    else
-      note "FAIL $label: $p passed, but the run failed without a failed test (crash or timeout?) ($log)"
-      grep -E 'error:|failed|encountered an error' $log | sort -u | head -15 || true
-    fi
+    note "FAIL $label: no test ran (the tests asked for were not found, or the runner stopped first) ($log)"
     return
   fi
+  fails=()
+  (( rc == 0 )) || fails=(${(f)"$(python3 $results xcresult-failed $bundle)"})
   # The tests the run should have reached, to name the ones it never did (a crash or a stopped
-  # runner took them): by id, never by count (a test reported twice hid one never run).
+  # runner took them): by id, never by count (a test reported twice hid one never run). A run
+  # that ended cleanly is checked too: fewer tests than asked is never a pass.
   local listargs=() missing=() a
   for a in "$@"; do [[ $a == test ]] && listargs+=test-without-building || listargs+=$a; done
   # xcodebuild will not write over an earlier run's list: it fails, and every run then looked
@@ -214,11 +208,30 @@ run_tests() {
   local out=
   if (( listed == 0 )) || ! out=$(python3 $results xcresult-missing $bundle ${bundle:r}-list.json); then
     failed=1
-    note "FAIL $label: $f failed, and the run's test list could not be read, so the tests it never reached cannot be named ($bundle)"
-    print -l -- ${fails/#/  } | tee -a $summary
+    if (( rc == 0 )); then
+      note "FAIL $label: $p passed, but the run's test list could not be read, so it is not known that every test asked ran ($bundle)"
+    else
+      note "FAIL $label: $f failed, and the run's test list could not be read, so the tests it never reached cannot be named ($bundle)"
+      print -l -- ${fails/#/  } | tee -a $summary
+    fi
     return
   fi
   missing=(${(f)out})
+  if (( rc == 0 && ! ${#missing} )); then
+    note "PASS $label: $p passed, $s skipped, ${secs}s ($bundle)"
+    return
+  fi
+  if (( ! retry )); then
+    failed=1
+    if (( ${#fails} || ${#missing} )); then
+      note "FAIL $label: $f failed${missing:+, ${#missing} not reached}, $p passed ($bundle)"
+      print -l -- ${fails/#/  } ${missing/#/  } | tee -a $summary
+    else
+      note "FAIL $label: $p passed, but the run failed without a failed test (crash or timeout?) ($log)"
+      grep -E 'error:|failed|encountered an error' $log | sort -u | head -15 || true
+    fi
+    return
+  fi
   if (( ! ${#fails} && ! ${#missing} )); then
     failed=1
     note "FAIL $label: $p passed, but the run failed without a failed test (crash or timeout?) ($log)"

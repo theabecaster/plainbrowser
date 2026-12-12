@@ -212,6 +212,10 @@ import WebKit
         await blocker.waitForPendingSaves()
         #expect(await allowList.sites.isEmpty, "the cleared allow-list is saved")
         #expect(await allowList.openedPages.isEmpty, "the cleared Open Anyway set is saved")
+        // Nothing is left to read: a retry asks the store nothing.
+        let reads = await allowList.reads
+        await blocker.allowListReadFinished()
+        #expect(await allowList.reads == reads, "no read after the clear")
         await allowList.heal()
         await blocker.allowListReadFinished()
         #expect(blocker.isBlockingEnabled(for: URL(string: "https://kept.example/")), "the read does not bring a cleared choice back")

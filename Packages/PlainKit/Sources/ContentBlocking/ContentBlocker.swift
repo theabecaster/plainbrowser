@@ -647,6 +647,8 @@ public final class ContentBlocker {
     /// The stored allow-list, with the edits made meanwhile on top. A failed read throws before
     /// anything is taken, and nothing is saved over the stored list until it is in.
     private func readAllowedSites() async throws {
+        // A clear came first: nothing left to read (and no retry after a failure).
+        guard !allowListLoaded else { return }
         let allowed = try await allowListStore.loadAllowedSites()
         guard !allowListLoaded else { return }
         allowedSites = allowed
@@ -661,6 +663,7 @@ public final class ContentBlocker {
 
     /// The stored Open Anyway set, the same way (`readAllowedSites`).
     private func readOpenedSites() async throws {
+        guard !openedLoaded else { return }
         let opened = try await allowListStore.loadOpenedPages()
         guard !openedLoaded else { return }
         openedSites = opened

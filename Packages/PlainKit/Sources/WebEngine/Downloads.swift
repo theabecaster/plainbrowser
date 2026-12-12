@@ -215,6 +215,9 @@ public final class DownloadCoordinator: NSObject, WKDownloadDelegate {
         // waits for its retry empties the list too, even if the clear's own delete failed and
         // the rows are still there to read.
         let clearsAtStart = clearsAtFirstListRead ?? clears
+        // Cleared since the load began: whatever the read brings is gone, so it ends here (and a
+        // failed read is not tried again).
+        guard clears == clearsAtStart else { return }
         // After every write queued before it (a clear among them), so it never reads rows a
         // clear already asked to remove.
         await persisting?.value

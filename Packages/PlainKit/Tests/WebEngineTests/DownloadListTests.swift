@@ -32,8 +32,13 @@ import UIKit
         }
         struct ReadFailed: Error {}
 
+        /// Reads asked of the store, failed or not.
+        private var _reads = 0
+        var reads: Int { lock.withLock { _reads } }
+
         func entries() async throws -> [DownloadEntry] {
             try lock.withLock {
+                _reads += 1
                 if _failingReads > 0 {
                     _failingReads -= 1
                     throw ReadFailed()
@@ -177,9 +182,11 @@ import UIKit
         let coordinator = harness.pool.downloads
         await coordinator.load()
         coordinator.forgetEnded()
+        let reads = store.reads
         store.failingReads = 0
         await coordinator.listReadFinished()
         #expect(coordinator.downloads.isEmpty, "the cleared list stays empty after the retry")
+        #expect(store.reads == reads, "nothing left to read after the clear")
         #expect(store.all.count == 1, "the clear's delete failed: the row is still there to read")
     }
 

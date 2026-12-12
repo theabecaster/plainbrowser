@@ -47,7 +47,11 @@ actor UnreadableAllowListStore: SiteAllowListStore {
         failsOpened = false
     }
 
+    /// Reads asked of the store, failed or not.
+    private(set) var reads = 0
+
     func loadAllowedSites() async throws -> Set<String> {
+        reads += 1
         if failsAllowed { throw ReadFailed() }
         return sites
     }
@@ -55,6 +59,7 @@ actor UnreadableAllowListStore: SiteAllowListStore {
     func saveAllowedSites(_ sites: Set<String>) async throws { self.sites = sites }
 
     func loadOpenedPages() async throws -> Set<String> {
+        reads += 1
         if failsOpened { throw ReadFailed() }
         return openedPages
     }

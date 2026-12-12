@@ -35,6 +35,8 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
     /// (such as `service.conversationID(forPushThread:)`), returning the delivery closure (F1).
     private let prepareOpen: (@MainActor () -> (@MainActor (_ conversationID: String) -> Void))?
     private let prepareOpenRequests: (@MainActor () -> (@MainActor () -> Void))?
+    /// Resolves a push thread ref to its conversation id; injectable in tests for suspended lookup (B2).
+    private let resolveThread: @MainActor (String) async -> String?
     private var center: UNUserNotificationCenter { .current() }
     /// The badge and the delivered rows (`NotificationBadge`); a fake in the tests.
     private let badgeCenter: any BadgeCenter
@@ -105,6 +107,7 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
         openRequests: @escaping @MainActor () -> Void = {},
         prepareOpen: (@MainActor () -> (@MainActor (_ conversationID: String) -> Void))? = nil,
         prepareOpenRequests: (@MainActor () -> (@MainActor () -> Void))? = nil,
+        resolveThread: (@MainActor (String) async -> String?)? = nil,
         badgeCenter: any BadgeCenter = SystemBadgeCenter()
     ) {
         self.badgeCenter = badgeCenter
@@ -118,6 +121,7 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
         self.openRequests = openRequests
         self.prepareOpen = prepareOpen
         self.prepareOpenRequests = prepareOpenRequests
+        self.resolveThread = resolveThread ?? { [service] thread in await service.conversationID(forPushThread: thread) }
         super.init()
     }
 
@@ -451,6 +455,14 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
             action = response.actionIdentifier
             text = (response as? UNTextInputNotificationResponse)?.userText
         }
+
+        init(category: String, conversation: String? = nil, thread: String = "", action: String, text: String? = nil) {
+            self.category = category
+            self.conversation = conversation
+            self.thread = thread
+            self.action = action
+            self.text = text
+        }
     }
 
     /// Acts on a response; the caller then tells the system it is done.
@@ -492,7 +504,7 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
             let deliver = prepareOpen?() ?? open
             // A generic row carries no conversation id: its ref names it, found once the engine
             // is up. None found: Plain opens where it was.
-            let found: String? = if let direct { direct } else { await service.conversationID(forPushThread: thread) }
+            let found: String? = if let direct { direct } else { await resolveThread(thread) }
             if let found { deliver(found) }
         default:
             break

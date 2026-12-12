@@ -188,6 +188,7 @@ extension BrowserViewController {
         switch NewTabRule.newTab(isPrivate: isPrivate, fallbackOnScreenIsPrivate: fallback?.isPrivate) {
         case .takeFallback:
             guard let fallback else { return }
+            notePageAsked()
             session.tabs.store.endFallback(fallback.id)
             updateButtons()
             beginAddressEditing()

@@ -2,10 +2,12 @@
 import BrowserCore
 @testable import FeatureUI
 import Foundation
+@testable import Messages
 @testable import ShellUI
 @testable import Storage
 import Testing
 import UIKit
+import UserNotifications
 import WebEngine
 
 /// `SidePaneUIState`'s side-pane gate, width / Full Width choices (F6), and card-vs-arrival
@@ -278,15 +280,507 @@ import WebEngine
         #expect(browser.sidePaneUI.widthChoice.takesOver)
     }
 
+    // MARK: B1 — Deferred popup fallback carries ticket and drops only the pane effect
+
+    @Test func stalePopupFallbackOpensTabWithoutChangingPane() throws {
+        let browser = try Self.makeBrowser()
+        let initialURL = URL(string: "https://example.com/initial")!
+        let initialTab = browser.session.tabs.newTab(url: initialURL)
+        browser.show(initialTab)
+
+        browser.sidePaneUI.set(requested: true, section: .messages, takesOver: true, cause: .user)
+        let popupTicket = browser.sidePaneUI.ticket()
+
+        // User changes pane section before the held-popup JS fallback fires.
+        browser.sidePaneUI.set(requested: true, section: .history, takesOver: true, cause: .user)
+
+        let popupURL = URL(string: "https://example.com/popup-fallback")!
+        browser.tab(initialTab, openPopupFallback: popupURL, ticket: popupTicket)
+
+        #expect(browser.currentTab?.url == popupURL)
+        #expect(browser.sidePaneUI.isRequested)
+        #expect(browser.sidePaneUI.section == .history)
+        #expect(browser.sidePaneUI.takesOver)
+    }
+
+    // MARK: B4 — Timed-out arrival taken by an app does not suppress a newer card
+
+    @Test func olderArrivalTimedOutThenTakenByAppDoesNotSuppressNewerCardPost() async throws {
+        let opener = ControlledAppLinkOpener()
+        let previousOpener = AppLinkCenter.shared.opener
+        let previousConnected = AppLinkCenter.shared.isBrowserConnected
+        AppLinkCenter.shared.opener = opener
+        AppLinkCenter.shared.isBrowserConnected = { _ in true }
+        defer {
+            opener.answerAll(false)
+            AppLinkCenter.shared.opener = previousOpener
+            AppLinkCenter.shared.isBrowserConnected = previousConnected
+        }
+
+        let browser = try Self.makeBrowser()
+        let initialURL = URL(string: "https://example.com/initial")!
+        let initialTab = browser.session.tabs.newTab(url: initialURL)
+        browser.show(initialTab)
+
+        // 1. An older external arrival arrives and times out to a held tab.
+        let arrivalURL = URL(string: "https://example.com/older-arrival")!
+        AppLinkCenter.shared.arrive(arrivalURL, in: browser, cause: .user)
+        await opener.waitForRequestCount(1)
+        AppLinkCenter.shared.timeOutPendingArrivals()
+        let heldTab = try #require(browser.currentTab)
+        #expect(heldTab !== initialTab)
+        #expect(heldTab.isHeldForApp)
+
+        // 2. A newer card is tapped while the older arrival's check is still in flight.
+        let postURL = URL(string: "https://example.com/card-post")!
+        let post = Self.makePost(url: postURL)
+        let controller = MessagesViewController(model: MessagesFixtureModel(.standard), style: .pane)
+        let askedAtCardTap = browser.messagesUI.pageAskedGeneration
+        browser.messagesOpenPost(post, from: controller)
+        await opener.waitForRequestCount(2)
+        #expect(browser.messagesUI.isOfferingCardToApp)
+
+        // 3. The older arrival answers true (an app took it), closing the held tab and restoring
+        //    the neighbor without advancing `pageAskedGeneration`.
+        opener.answerNext(true)
+        await Self.waitUntil { browser.currentTab === initialTab }
+        #expect(browser.currentTab === initialTab)
+        #expect(browser.messagesUI.pageAskedGeneration == askedAtCardTap)
+
+        // 4. The card answers false: its post must open.
+        opener.answerNext(false)
+        await Self.waitUntil { !browser.messagesUI.isOfferingCardToApp }
+        #expect(browser.currentTab?.url == postURL)
+    }
+
+    @Test func olderArrivalLoneTabTakenByAppFallbackDoesNotSuppressNewerCardPost() async throws {
+        let opener = ControlledAppLinkOpener()
+        let previousOpener = AppLinkCenter.shared.opener
+        let previousConnected = AppLinkCenter.shared.isBrowserConnected
+        AppLinkCenter.shared.opener = opener
+        AppLinkCenter.shared.isBrowserConnected = { _ in true }
+        defer {
+            opener.answerAll(false)
+            AppLinkCenter.shared.opener = previousOpener
+            AppLinkCenter.shared.isBrowserConnected = previousConnected
+        }
+
+        let browser = try Self.makeBrowser()
+
+        // 1. Arrival becomes the lone tab in the list after timing out.
+        let arrivalURL = URL(string: "https://example.com/lone-arrival")!
+        AppLinkCenter.shared.arrive(arrivalURL, in: browser, cause: .user)
+        await opener.waitForRequestCount(1)
+        AppLinkCenter.shared.timeOutPendingArrivals()
+        let heldTab = try #require(browser.currentTab)
+        #expect(heldTab.isHeldForApp)
+
+        // 2. A newer card is tapped while the older arrival's check is still in flight.
+        let postURL = URL(string: "https://example.com/lone-card-post")!
+        let post = Self.makePost(url: postURL)
+        let controller = MessagesViewController(model: MessagesFixtureModel(.standard), style: .pane)
+        let askedAtCardTap = browser.messagesUI.pageAskedGeneration
+        browser.messagesOpenPost(post, from: controller)
+        await opener.waitForRequestCount(2)
+
+        // 3. Older arrival answers true: closing the lone tab shows a fallback tab with
+        //    `countsAsPageAsk: false`, keeping `pageAskedGeneration` unchanged.
+        opener.answerNext(true)
+        await Self.waitUntil { browser.currentTab !== heldTab && browser.currentTab != nil }
+        #expect(browser.currentTab.map { browser.session.tabs.isFallback($0.id) } == true)
+        #expect(browser.messagesUI.pageAskedGeneration == askedAtCardTap)
+
+        // 4. Card answers false: its post opens.
+        opener.answerNext(false)
+        await Self.waitUntil { !browser.messagesUI.isOfferingCardToApp }
+        #expect(browser.currentTab?.url == postURL)
+    }
+
+    // MARK: B5 — Raw input does not cancel a pending card; address submit does
+
+    @Test func pendingCardSurvivesPageScrollModifierKeyAndPaneOnlyInteraction() async throws {
+        let opener = ControlledAppLinkOpener()
+        let previousOpener = AppLinkCenter.shared.opener
+        AppLinkCenter.shared.opener = opener
+        defer {
+            opener.answerAll(false)
+            AppLinkCenter.shared.opener = previousOpener
+        }
+
+        let browser = try Self.makeBrowser()
+        let window = BrowserWindow(frame: CGRect(x: 0, y: 0, width: 951, height: 669))
+        window.rootViewController = browser
+        window.isHidden = false
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+
+        let initialURL = URL(string: "https://example.com/initial")!
+        let initialTab = browser.session.tabs.newTab(url: initialURL)
+        browser.show(initialTab)
+        let controller = MessagesViewController(model: MessagesFixtureModel(.standard), style: .pane)
+
+        // 1. Page scroll touch while a card is pending: post still opens.
+        let scrollPostURL = URL(string: "https://example.com/post-after-scroll")!
+        let askedBeforeScroll = browser.messagesUI.pageAskedGeneration
+        browser.messagesOpenPost(Self.makePost(url: scrollPostURL), from: controller)
+        await opener.waitForRequestCount(1)
+        window.sendEvent(UIEvent())
+        if let scrollView = browser.pageScrollView {
+            browser.scrollViewWillBeginDragging(scrollView)
+            scrollView.contentOffset.y = 120
+            browser.scrollViewDidScroll(scrollView)
+        }
+        #expect(browser.messagesUI.pageAskedGeneration == askedBeforeScroll)
+        opener.answerNext(false)
+        await Self.waitUntil { !browser.messagesUI.isOfferingCardToApp }
+        #expect(browser.currentTab?.url == scrollPostURL)
+
+        // 2. Modifier key press while a card is pending: post still opens.
+        let keyPostURL = URL(string: "https://example.com/post-after-modifier")!
+        let askedBeforeKey = browser.messagesUI.pageAskedGeneration
+        browser.messagesOpenPost(Self.makePost(url: keyPostURL), from: controller)
+        await opener.waitForRequestCount(2)
+        let modifierEvent = UIPressesEvent()
+        window.sendEvent(modifierEvent)
+        browser.pressesBegan([], with: modifierEvent)
+        #expect(browser.messagesUI.pageAskedGeneration == askedBeforeKey)
+        opener.answerNext(false)
+        await Self.waitUntil { !browser.messagesUI.isOfferingCardToApp }
+        #expect(browser.currentTab?.url == keyPostURL)
+
+        // 3. Pane-only interaction while a card is pending: post still opens, pane choice stays.
+        let panePostURL = URL(string: "https://example.com/post-after-pane-only")!
+        browser.sidePaneUI.set(requested: true, section: .messages, cause: .user)
+        let askedBeforePane = browser.messagesUI.pageAskedGeneration
+        browser.messagesOpenPost(Self.makePost(url: panePostURL), from: controller)
+        await opener.waitForRequestCount(3)
+        browser.sidePaneUI.set(requested: true, section: .history, cause: .user)
+        browser.sidePaneUI.chooseWidth(restWidth: .half, takesOver: false, cause: .user)
+        #expect(browser.messagesUI.pageAskedGeneration == askedBeforePane)
+        opener.answerNext(false)
+        await Self.waitUntil { !browser.messagesUI.isOfferingCardToApp }
+        #expect(browser.currentTab?.url == panePostURL)
+        #expect(browser.sidePaneUI.section == .history)
+    }
+
+    @Test func pendingCardSuppressedByAddressSubmit() async throws {
+        let opener = ControlledAppLinkOpener()
+        let previousOpener = AppLinkCenter.shared.opener
+        AppLinkCenter.shared.opener = opener
+        defer {
+            opener.answerAll(false)
+            AppLinkCenter.shared.opener = previousOpener
+        }
+
+        let browser = try Self.makeBrowser()
+        let initialURL = URL(string: "https://example.com/initial")!
+        let initialTab = browser.session.tabs.newTab(url: initialURL)
+        browser.show(initialTab)
+
+        let postURL = URL(string: "https://example.com/suppressed-by-address")!
+        let controller = MessagesViewController(model: MessagesFixtureModel(.standard), style: .pane)
+        let askedAtCardTap = browser.messagesUI.pageAskedGeneration
+        browser.messagesOpenPost(Self.makePost(url: postURL), from: controller)
+        await opener.waitForRequestCount(1)
+
+        // Submit an address in the pill while the card offer awaits iOS.
+        let submittedURL = URL(string: "https://example.com/submitted-address")!
+        browser.pill.textField.text = submittedURL.absoluteString
+        _ = browser.textFieldShouldReturn(browser.pill.textField)
+        #expect(browser.messagesUI.pageAskedGeneration > askedAtCardTap)
+
+        opener.answerNext(false)
+        await Self.waitUntil { !browser.messagesUI.isOfferingCardToApp }
+        #expect(browser.currentTab?.url == submittedURL)
+        #expect(browser.currentTab?.url != postURL)
+        #expect(!browser.isShowingPostViewer)
+    }
+
+    // MARK: B7 — Cancelled divider settle reconciles widthChoice
+
+    @Test func cancelledFullWidthSettleReconcilesWidthChoiceSoRepeatBumpsGateAndRefusesLate() throws {
+        let browser = try Self.makeBrowser()
+        let window = BrowserWindow(frame: CGRect(x: 0, y: 0, width: 951, height: 669))
+        browser.traitOverrides.horizontalSizeClass = .regular
+        browser.traitOverrides.verticalSizeClass = .regular
+        window.rootViewController = browser
+        window.isHidden = false
+        defer {
+            browser.sidePaneUI.divider?.cancel(relayout: false)
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+
+        browser.sidePaneUI.set(requested: true, section: .messages, cause: .user)
+        _ = browser.makeSidePaneIfNeeded()
+        browser.updateDuoLayout()
+        browser.view.layoutIfNeeded()
+        let divider = try #require(browser.sidePaneUI.divider)
+
+        // 1. Start settling to Full Width, then cancel before it commits.
+        #expect(divider.move(to: .takeOver, cause: .user))
+        #expect(divider.isSettlingToTakeOver)
+        #expect(browser.sidePaneUI.widthChoice.takesOver)
+        #expect(!browser.sidePaneUI.takesOver)
+
+        divider.cancel(relayout: false)
+        #expect(!divider.isActive)
+        #expect(!browser.sidePaneUI.takesOver)
+        #expect(!browser.sidePaneUI.widthChoice.takesOver)
+
+        // 2. Capture a ticket, then repeat Full Width: must bump the gate.
+        let ticket = browser.sidePaneUI.ticket()
+        let generationBeforeRepeat = browser.sidePaneUI.intents.generation
+        #expect(divider.move(to: .takeOver, cause: .user))
+        #expect(browser.sidePaneUI.widthChoice.takesOver)
+        #expect(browser.sidePaneUI.intents.generation > generationBeforeRepeat)
+        #expect(!browser.sidePaneUI.intents.isCurrent(ticket))
+
+        // 3. A late completion carrying the pre-repeat ticket must be refused.
+        #expect(!browser.sidePaneUI.set(takesOver: false, cause: .late(ticket, door: "test")))
+        #expect(!divider.move(to: .rest(.narrow), cause: .late(ticket, door: "test")))
+        #expect(browser.sidePaneUI.widthChoice.takesOver)
+    }
+
+    // MARK: B2 — Notification target binds at receipt / initial browser registration, never after lookup
+
+    @Test func coldLaunchNotificationBindsToFirstBrowserInitialTicketBeforeLookupCompletes() async throws {
+        let binder = NotificationTargetBinder()
+        var frontBrowser: BrowserViewController?
+        var capturedTarget: NotificationTargetBinder.PendingTarget?
+        var resolveContinuation: CheckedContinuation<String?, Never>?
+        var deliveredConversation: String?
+        var appliedPane: Bool?
+
+        let notifications = MessagesNotifications(
+            service: .preview(), secrets: nil, environment: nil, outbox: nil, registerForRemote: {}, keepAlive: { {} },
+            open: { _ in },
+            prepareOpen: {
+                let target = binder.begin(frontBrowser: frontBrowser)
+                capturedTarget = target
+                return { conversationID in
+                    deliveredConversation = conversationID
+                    guard let browser = frontBrowser else { return }
+                    switch target.delivery(
+                        for: browser, unboundDoor: "notification.unbound", otherWindowDoor: "notification.otherWindow"
+                    ) {
+                    case .dropPane:
+                        appliedPane = false
+                    case .open(let ticket):
+                        appliedPane = browser.sidePaneUI.set(
+                            requested: true, section: .messages, cause: .late(ticket, door: "notification")
+                        )
+                    }
+                }
+            },
+            resolveThread: { _ in
+                await withCheckedContinuation { resolveContinuation = $0 }
+            }
+        )
+
+        // 1. Generic notification arrives on cold launch with no browser yet; lookup suspends.
+        let response = MessagesNotifications.ReceivedResponse(
+            category: NotificationChoices.category, conversation: nil, thread: "push-ref",
+            action: UNNotificationDefaultActionIdentifier
+        )
+        let task = Task { await notifications.respond(to: response) }
+        await Self.waitUntil { resolveContinuation != nil }
+
+        let target = try #require(capturedTarget)
+        #expect(!target.hadBrowserAtReceipt)
+        #expect(!target.wasBound)
+        #expect(target.ticket == nil)
+
+        // 2. First browser registers before user input: binds immediately to its initial ticket.
+        let browser = try Self.makeBrowser()
+        frontBrowser = browser
+        binder.registerBrowser(browser)
+        #expect(target.wasBound)
+        #expect(target.browser === browser)
+        let initialTicket = try #require(target.ticket)
+        #expect(browser.sidePaneUI.intents.isCurrent(initialTicket))
+
+        // 3. User opens History while push-thread lookup is still suspended.
+        browser.sidePaneUI.set(requested: true, section: .history, cause: .user)
+        #expect(!browser.sidePaneUI.intents.isCurrent(initialTicket))
+
+        // 4. Push-thread lookup now resolves: History stays open (never takes a fresh ticket).
+        resolveContinuation?.resume(returning: "conv-123")
+        await task.value
+        #expect(deliveredConversation == "conv-123")
+        #expect(appliedPane == false)
+        #expect(browser.sidePaneUI.isRequested)
+        #expect(browser.sidePaneUI.section == .history)
+    }
+
+    @Test func notificationTargetStoresHadBrowserAtReceiptByValueAndDropsUnboundOrReleasedBrowser() throws {
+        let binder = NotificationTargetBinder()
+        let browserB = try Self.makeBrowser()
+
+        // 1. Browser existed at receipt, then is released before delivery: `hadBrowserAtReceipt`
+        //    stays true by value and a newer browser does not inherit its target.
+        let target: NotificationTargetBinder.PendingTarget = try autoreleasepool {
+            let browserA = try Self.makeUnloadedBrowser()
+            let pending = binder.begin(frontBrowser: browserA)
+            #expect(pending.hadBrowserAtReceipt)
+            #expect(pending.wasBound)
+            return pending
+        }
+        binder.registerBrowser(browserB)
+        #expect(target.hadBrowserAtReceipt)
+        #expect(target.browser == nil)
+        if case .dropPane(let door, let contentBrowser) = target.delivery(
+            for: browserB, unboundDoor: "notification.unbound", otherWindowDoor: "notification.otherWindow"
+        ) {
+            #expect("\(door)" == "notification.otherWindow")
+            #expect(contentBrowser == nil)
+        } else {
+            Issue.record("Expected notification for released browser to drop pane effect")
+        }
+
+        // 2. Unbound cold-launch target never mints a fresh ticket at delivery.
+        let unbound = binder.begin(frontBrowser: nil)
+        #expect(!unbound.hadBrowserAtReceipt)
+        #expect(!unbound.wasBound)
+        if case .dropPane(let door, let contentBrowser) = unbound.delivery(
+            for: browserB, unboundDoor: "notification.unbound", otherWindowDoor: "notification.otherWindow"
+        ) {
+            #expect("\(door)" == "notification.unbound")
+            #expect(contentBrowser === browserB)
+        } else {
+            Issue.record("Expected unbound notification target to drop pane effect rather than mint a fresh ticket")
+        }
+
+        // 3. Another browser exists and is still alive when a different window is in front:
+        //    drops pane effect and keeps content on the originating browser.
+        let browserC = try Self.makeBrowser()
+        let otherWindowTarget = binder.begin(frontBrowser: browserC)
+        if case .dropPane(let door, let contentBrowser) = otherWindowTarget.delivery(
+            for: browserB, unboundDoor: "notification.unbound", otherWindowDoor: "notification.otherWindow"
+        ) {
+            #expect("\(door)" == "notification.otherWindow")
+            #expect(contentBrowser === browserC)
+        } else {
+            Issue.record("Expected notification for another window to drop pane effect")
+        }
+    }
+
+    // MARK: B3 — Passport captures originating browser and ticket before async acceptance
+
+    @Test func passportScanAcceptCapturesOriginatingBrowserAndTicketBeforeAwait() async throws {
+        let browserA = try Self.makeBrowser()
+        let browserB = try Self.makeBrowser()
+        var frontBrowser: BrowserViewController = browserA
+
+        let service = PassportFixtureService.signedIn()
+        var acceptContinuation: CheckedContinuation<Void, Never>?
+        service.onStep = { step in
+            guard step.hasPrefix("accept:") else { return }
+            await withCheckedContinuation { acceptContinuation = $0 }
+        }
+
+        let coordinator = PassportCoordinator(service: service, authorizer: StubPassportAuthorizer())
+        var preparedCount = 0
+        var dismissedBeforeDelivery = false
+        var delivered: (origin: BrowserViewController?, id: String, appliedPane: Bool, otherWindow: Bool)?
+
+        coordinator.prepareOpenConversation = {
+            preparedCount += 1
+            let origin = frontBrowser
+            let ticket = origin.sidePaneTicket()
+            return { [weak origin] id in
+                guard let origin else { return }
+                guard frontBrowser === origin else {
+                    delivered = (origin, id, false, true)
+                    return
+                }
+                let applied = origin.sidePaneUI.set(
+                    requested: true, section: .messages, cause: .late(ticket, door: "passport")
+                )
+                delivered = (origin, id, applied, false)
+            }
+        }
+        coordinator.onDeliverPreparedConversation = { id, deliver in
+            dismissedBeforeDelivery = true
+            deliver(id)
+        }
+
+        coordinator.home.codeAppeared()
+        defer { coordinator.home.codeDisappeared() }
+        await Self.waitUntil { coordinator.home.code != nil }
+
+        // 1. Scan arrives; user accepts. Prepared delivery must be captured BEFORE `accept` awaits.
+        service.simulateScan(by: "ana", accepted: false)
+        await Self.waitUntil { coordinator.home.scan != nil }
+        let acceptTask1 = Task { await coordinator.home.answerScan() }
+        await Self.waitUntil { acceptContinuation != nil }
+        #expect(preparedCount == 1)
+
+        // While acceptance awaits, another window comes to front and browserA opens History.
+        browserA.sidePaneUI.set(requested: true, section: .history, cause: .user)
+        frontBrowser = browserB
+
+        acceptContinuation?.resume()
+        acceptContinuation = nil
+        await acceptTask1.value
+
+        let result1 = try #require(delivered)
+        #expect(dismissedBeforeDelivery)
+        #expect(result1.origin === browserA)
+        #expect(result1.id == "request-ana")
+        #expect(result1.otherWindow)
+        #expect(!result1.appliedPane)
+        #expect(browserA.sidePaneUI.section == .history)
+        #expect(!browserB.sidePaneUI.isRequested)
+
+        // 2. Same originating window stays in front, but user switches pane section mid-accept:
+        //    the pre-await ticket is stale, so the newer section stays.
+        delivered = nil
+        dismissedBeforeDelivery = false
+        frontBrowser = browserA
+        service.simulateScan(by: "ben", accepted: false)
+        await Self.waitUntil { coordinator.home.scan != nil }
+        let acceptTask2 = Task { await coordinator.home.answerScan() }
+        await Self.waitUntil { acceptContinuation != nil }
+        #expect(preparedCount == 2)
+
+        browserA.sidePaneUI.set(requested: true, section: .reader, cause: .user)
+        acceptContinuation?.resume()
+        acceptContinuation = nil
+        await acceptTask2.value
+
+        let result2 = try #require(delivered)
+        #expect(dismissedBeforeDelivery)
+        #expect(result2.origin === browserA)
+        #expect(result2.id == "request-ben")
+        #expect(!result2.otherWindow)
+        #expect(!result2.appliedPane)
+        #expect(browserA.sidePaneUI.section == .reader)
+    }
+
     // MARK: Helpers
 
-    private static func makeBrowser() throws -> BrowserViewController {
+    private static func makePost(url: URL, title: String = "Card Post") -> MessagesPost {
+        let card = PostCard(
+            url: url, platform: nil, authorName: nil, handle: nil,
+            caption: nil, title: title, imageAspect: nil, isVideo: false, durationSeconds: nil
+        )
+        return MessagesPost(conversation: UUID(), message: UUID(), card: card)
+    }
+
+    private static func makeUnloadedBrowser() throws -> BrowserViewController {
         let database = try AppDatabase.inMemory()
         let stores = AppStores(database: { database }, profileData: ProfileDataLocation(directory: nil))
         let session = BrowserSession(database: { database }, stores: stores, tabStates: nil)
         let data = LiveAddressBarData()
         let sheets = FeatureSheets(addressBar: data)
-        let browser = BrowserViewController(session: session, data: data, sheets: sheets, launch: .search, onLaunchReady: {})
+        return BrowserViewController(session: session, data: data, sheets: sheets, launch: .search, onLaunchReady: {})
+    }
+
+    private static func makeBrowser() throws -> BrowserViewController {
+        let browser = try makeUnloadedBrowser()
         browser.loadViewIfNeeded()
         return browser
     }
@@ -334,6 +828,13 @@ import WebEngine
             let all = pending
             pending.removeAll()
             for item in all { item.continuation.resume(returning: opened) }
+        }
+    }
+
+    @MainActor
+    private final class StubPassportAuthorizer: PassportAuthorizing {
+        func apple(nonce: String) async throws -> AppleCredential {
+            throw PassportFailure.cancelled
         }
     }
 }

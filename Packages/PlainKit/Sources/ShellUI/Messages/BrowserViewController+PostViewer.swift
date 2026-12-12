@@ -741,9 +741,10 @@ extension BrowserViewController {
         // over Messages (`layoutPostViewer`).
         if let surface = state.surface, isMessagesSurfaceOpen {
             // The tab is the screen; Messages leaves, and the bar comes back.
-            setMessagesOpen(false, motion: .placed, cause: cause)
-            surface.view.isHidden = true
-            setChromeHiddenForGallery(false, animated: true)
+            if setMessagesOpen(false, motion: .placed, cause: cause) {
+                surface.view.isHidden = true
+                setChromeHiddenForGallery(false, animated: true)
+            }
         } else if isMessagesInPane {
             givePageItsRoom(for: .post, cause: cause)
         }

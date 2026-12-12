@@ -288,6 +288,15 @@ extension BrowserViewController {
             model.friendConversation = { [weak self] account in
                 self?.siteCommentsUI.hooks.messages?.friends.first { $0.id.lowercased() == account.lowercased() }?.conversationID
             }
+            model.prepareMessageFriend = { [weak self] in
+                let ticket = self?.sidePaneUI.ticket()
+                return { [weak self] conversation in
+                    guard let self, let ticket else { return }
+                    self.closeSheet { [weak self] in
+                        _ = self?.openMessages(conversationID: conversation, cause: .late(ticket, door: "siteComments.messageFriend"))
+                    }
+                }
+            }
             model.onMessageFriend = { [weak self] conversation in
                 guard let self else { return }
                 let ticket = self.sidePaneUI.ticket()

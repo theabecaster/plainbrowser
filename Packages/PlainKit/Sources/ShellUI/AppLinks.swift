@@ -55,6 +55,8 @@ public final class AppLinkCenter {
 
     /// Injected in tests.
     var opener: any AppLinkOpening
+    /// Injected in tests so an off-window test browser can be treated as connected.
+    var isBrowserConnected: (BrowserViewController) -> Bool = AppLinkCenter.defaultIsConnected
 
     private var returnList = AppLinkReturnList()
     private var queue = ArrivalQueue<UUID>()
@@ -77,6 +79,7 @@ public final class AppLinkCenter {
         weak var tab: Tab?
         weak var tabBrowser: BrowserViewController?
         var isLate = false
+        var timeoutTask: Task<Void, Never>?
         #if DEBUG
         /// How many times this arrival actually loaded its tab, and whether a newer pane request
         /// landed while pending so this arrival's pane effect was dropped (M2).
@@ -181,16 +184,17 @@ public final class AppLinkCenter {
         // Record the arrival synchronously at receipt (never at completion) when this arrival is
         // fresh; queued commands already bumped `pageAskedGeneration` when received (F4).
         if cause.isUser { browser.notePageAsked() }
-        arrivals[id] = Arrival(url: url, browser: browser, work: LateWork(ticket: ticket), door: door)
+        let timeoutTask = Task { [weak self] in
+            try? await Task.sleep(for: EngineChoices.appLinkArrivalWait)
+            guard !Task.isCancelled else { return }
+            self?.run(self?.queue.timeOut(id) ?? [])
+        }
+        arrivals[id] = Arrival(url: url, browser: browser, work: LateWork(ticket: ticket), door: door, timeoutTask: timeoutTask)
         #if DEBUG
         browser.updateDebugArrivals(state: "pending", loads: 0, timedOut: false)
         #endif
         queue.add(id)
         let scene = browser.viewIfLoaded?.window?.windowScene
-        Task {
-            try? await Task.sleep(for: EngineChoices.appLinkArrivalWait)
-            self.run(self.queue.timeOut(id))
-        }
         Task {
             let opened = await self.check(
                 url, source: LinkSource.otherApp.signpostName, in: scene, isLate: { self.arrivals[id]?.isLate == true },
@@ -205,6 +209,7 @@ public final class AppLinkCenter {
             // tab is made (it may still be waiting behind an earlier link).
             if opened {
                 if var arrival = self.arrivals.removeValue(forKey: id) {
+                    arrival.timeoutTask?.cancel()
                     arrival.work.cancelForAppHandoff()
                     #if DEBUG
                     arrival.browser?.updateDebugArrivals(state: "answered", loads: arrival.loads, timedOut: arrival.isLate)
@@ -214,11 +219,22 @@ public final class AppLinkCenter {
         }
     }
 
+    /// Forces every pending arrival past its wait immediately (used by tests to avoid sleeps).
+    func timeOutPendingArrivals() {
+        for id in Array(arrivals.keys) {
+            arrivals[id]?.timeoutTask?.cancel()
+            arrivals[id]?.timeoutTask = nil
+            run(queue.timeOut(id))
+        }
+    }
+
     private func run(_ actions: [ArrivalQueue<UUID>.Action]) {
         for action in actions {
             switch action {
             case .show(let id):
-                guard var arrival = arrivals.removeValue(forKey: id), let browser = browser(for: arrival) else { continue }
+                guard var arrival = arrivals.removeValue(forKey: id) else { continue }
+                arrival.timeoutTask?.cancel()
+                guard let browser = browser(for: arrival) else { continue }
                 let url = arrival.url
                 let ticket = arrival.work.ticket
                 let door = arrival.door
@@ -290,7 +306,9 @@ public final class AppLinkCenter {
                 )
                 #endif
             case .load(let id):
-                guard var arrival = arrivals.removeValue(forKey: id), let tab = arrival.tab else { continue }
+                guard var arrival = arrivals.removeValue(forKey: id) else { continue }
+                arrival.timeoutTask?.cancel()
+                guard let tab = arrival.tab else { continue }
                 let url = arrival.url
                 let made = arrival.tabBrowser
                 let fallback = browser(for: arrival)
@@ -320,7 +338,9 @@ public final class AppLinkCenter {
                 _ = (reportBrowser, didLoad)
                 #endif
             case .close(let id):
-                guard var arrival = arrivals.removeValue(forKey: id), let tab = arrival.tab else { continue }
+                guard var arrival = arrivals.removeValue(forKey: id) else { continue }
+                arrival.timeoutTask?.cancel()
+                guard let tab = arrival.tab else { continue }
                 let made = arrival.tabBrowser
                 arrival.work.finishLateAnswer {
                     guard tab.resolveAppHold(opened: true) == .closes else { return }
@@ -343,9 +363,13 @@ public final class AppLinkCenter {
         [arrival.browser, activeBrowser].compactMap { $0 }.first(where: isConnected)
     }
 
-    private func isConnected(_ browser: BrowserViewController) -> Bool {
+    private static func defaultIsConnected(_ browser: BrowserViewController) -> Bool {
         guard let scene = browser.viewIfLoaded?.window?.windowScene else { return false }
         return scene.activationState != .unattached
+    }
+
+    private func isConnected(_ browser: BrowserViewController) -> Bool {
+        isBrowserConnected(browser)
     }
 
     // MARK: The tab before

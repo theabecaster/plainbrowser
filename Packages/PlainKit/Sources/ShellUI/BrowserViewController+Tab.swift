@@ -557,8 +557,8 @@ extension BrowserViewController {
     ///   exactly that batch, and `offer` says how the close offers it besides.
     /// - The last tab of its list leaves the list's fallback, an empty tab of the same mode, with
     ///   the search field: a private window stays private (docs/state-rules.md, principle 1).
-    func closeTab(_ tab: Tab, offer: CloseOffer) {
-        closeTabs([tab], offer: offer)
+    func closeTab(_ tab: Tab, offer: CloseOffer, countsAsPageAsk: Bool = true) {
+        closeTabs([tab], offer: offer, countsAsPageAsk: countsAsPageAsk)
     }
 
     /// Closes a split entry, both tabs as one close (the switcher's split card, docs/research/
@@ -571,7 +571,7 @@ extension BrowserViewController {
     }
 
     /// `closeTab` for one tab or a split's two, as one close.
-    private func closeTabs(_ closing: [Tab], offer: CloseOffer) {
+    private func closeTabs(_ closing: [Tab], offer: CloseOffer, countsAsPageAsk: Bool = true) {
         guard let tab = closing.first(where: { $0 === self.currentTab }) ?? closing.first else { return }
         let collapse = beginPaneCollapse()
         let wasShown = closing.contains { $0 === self.currentTab }
@@ -613,7 +613,7 @@ extension BrowserViewController {
         }
         guard wasShown else { return updateButtons() }
         if let next = session.tabs.selected {
-            show(next)
+            show(next, countsAsPageAsk: countsAsPageAsk)
         } else {
             // A window always shows a tab (principle 1): the list's fallback takes the screen,
             // and it rests there: the start screen with no tabs, keyboard down, in both modes
@@ -621,7 +621,7 @@ extension BrowserViewController {
             // which read as a new tab). The last private tab's is private, in a fresh private
             // session (the old one ended with it): the window stays private until the user
             // leaves (owner D3 = A).
-            showFallbackTab(private: tab.isPrivate, profile: tab.profileID)
+            showFallbackTab(private: tab.isPrivate, profile: tab.profileID, countsAsPageAsk: countsAsPageAsk)
         }
     }
 

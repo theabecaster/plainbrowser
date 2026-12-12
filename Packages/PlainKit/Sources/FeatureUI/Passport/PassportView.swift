@@ -783,7 +783,10 @@ private struct ScanRow: View {
             .accessibilityElement(children: .combine)
             HStack(spacing: 0) {
                 RowButton(title: scan.requestID != nil ? AddFriendsWording.accept : AddFriendsWording.message,
-                          style: scan.requestID != nil ? .filled : .plain) { Task { await home.answerScan() } }
+                          style: scan.requestID != nil ? .filled : .plain) {
+                    let deliver = home.prepareOpenConversation?()
+                    Task { await home.answerScan(preparedDelivery: deliver) }
+                }
                     .accessibilityIdentifier("passportScanAdd")
                 if scan.requestID != nil {
                     Button { home.dismissScan() } label: {
@@ -881,6 +884,9 @@ struct MyCodeView: View {
 /// request's ••• has them.
 struct FoundCardOutside {
     var openConversation: (String) -> Void
+    /// Optional synchronous capture hook run BEFORE `model.act` awaits, returning the delivery
+    /// closure invoked once a conversation id is ready (B3).
+    var prepareOpenConversation: (() -> (@MainActor (String) -> Void))? = nil
     /// Report… for what the person was met through (their comment); nil leaves it out.
     var report: (() -> Void)?
     /// Block @ana; nil leaves it out.
@@ -957,9 +963,19 @@ struct FoundCardView: View {
                 case .tryAgain?:
                     Task { await model.check() }
                 default:
+                    // Capture originating browser and ticket synchronously at the tap, BEFORE
+                    // `model.act` awaits network work (B3).
+                    let preparedOutside = outside?.prepareOpenConversation?()
+                    let preparedCoordinator = outside == nil ? coordinator?.prepareConversationDelivery() : nil
                     Task {
                         guard let conversation = await model.act(n: n) else { return }
-                        if let outside { outside.openConversation(conversation) } else { coordinator?.open(conversation: conversation) }
+                        if let preparedOutside {
+                            preparedOutside(conversation)
+                        } else if let outside {
+                            outside.openConversation(conversation)
+                        } else {
+                            coordinator?.open(conversation: conversation, deliver: preparedCoordinator)
+                        }
                     }
                 }
             } label: {

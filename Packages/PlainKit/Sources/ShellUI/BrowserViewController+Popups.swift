@@ -34,9 +34,27 @@ extension BrowserViewController {
         ) { [weak self, weak tab] in
             // The notice outlived its page on screen (another tab, a pane changed): nothing opens.
             guard let self, let tab, tab === self.currentTab || self.isShownInOtherPane(tab.id) else { return }
-            self.session.pool.openHeldPopup(in: tab)
+            let ticket = self.sidePaneUI.ticket()
+            self.session.pool.openHeldPopup(in: tab, ticket: ticket)
         }
         return true
+    }
+
+    public func popupPaneTicket(for tab: Tab) -> IntentGate.Ticket? {
+        sidePaneUI.ticket()
+    }
+
+    /// Fallback when a held-back pop-up's replay script failed: the tab still opens, and only the
+    /// side-pane effect is gated through `LateWork` using the ticket captured at the request (B1).
+    public func tab(_ tab: Tab, openPopupFallback url: URL, ticket: IntentGate.Ticket?) {
+        let resolved = ticket ?? sidePaneUI.ticket()
+        sidePaneUI.finish(LateWork(ticket: resolved), door: "popup.fallback", content: {
+            let new = self.session.tabs.newTab(opener: tab)
+            new.load(url)
+            self.show(new, countsAsPageAsk: false)
+        }, pane: {
+            self.givePageItsRoom(for: .outside, cause: .late(resolved, door: "popup.fallback"))
+        })
     }
 
     /// The notice's Allow Pop-ups: remembers the site and opens the pop-up the notice spoke for.
@@ -48,7 +66,8 @@ extension BrowserViewController {
             guard let self, let tab, tab === self.currentTab || self.isShownInOtherPane(tab.id),
                   self.session.pool.setPopupsAllowed(true, in: tab, shown: shown) else { return }
             Haptic.selection.play(in: self.view)
-            self.session.pool.openHeldPopup(in: tab)
+            let ticket = self.sidePaneUI.ticket()
+            self.session.pool.openHeldPopup(in: tab, ticket: ticket)
         }
         allow.accessibilityIdentifier = "toast.allowPopups"
         return allow

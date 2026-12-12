@@ -153,6 +153,13 @@ final class SidePaneUIState {
         widthChoice = WidthChoice(restWidth: self.restWidth, takesOver: self.takesOver)
     }
 
+    /// Reconciles `widthChoice` with the committed `restWidth` and `takesOver` when a divider
+    /// settle is cancelled before committing, so a repeated choice (such as Full Width) bumps
+    /// `intents` instead of looking unchanged.
+    func reconcileWidthChoice() {
+        widthChoice = WidthChoice(restWidth: restWidth, takesOver: takesOver)
+    }
+
     /// Restores saved scene state once at launch (`restoreSidePaneIfNeeded`), before interactive
     /// commands run. Does not bump `intents` so a cold-launch link's ticket stays valid.
     func restore(

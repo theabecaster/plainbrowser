@@ -435,6 +435,8 @@ public final class PassportFixtureService: PassportService {
     public var allowsDevelopmentSignIn = true
     /// The calls made, in order, for the tests.
     public private(set) var calls: [String] = []
+    /// Optional async hook run at the start of each step (used by tests to suspend acceptance/add).
+    @ObservationIgnored public var onStep: (@MainActor (String) async -> Void)?
 
     @ObservationIgnored private var scanContinuations: [AsyncStream<PassportScan>.Continuation] = []
     @ObservationIgnored private var acceptContinuations: [AsyncStream<String>.Continuation] = []
@@ -515,6 +517,7 @@ public final class PassportFixtureService: PassportService {
 
     private func step(_ name: String) async throws {
         calls.append(name)
+        if let onStep { await onStep(name) }
         if script.delay > .zero { try? await Task.sleep(for: script.delay) }
         if let key = script.delayOn.keys.sorted().first(where: { name.hasPrefix($0) }), let delay = script.delayOn[key] {
             try? await Task.sleep(for: delay)

@@ -10,6 +10,7 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   - Leaving a conversation while its card's app check waits still opens that post over the next chat.
   - A late external arrival still dismisses the tab switcher or address editing when it opens its tab.
   - Undo under Full Width restores the page behind the pane (BrowserViewController+KeyCommands.swift:338, `messagesOwnsTheKeys` excludes Full Width); add a Full Width undo test.
+  - Pane gate lint: escaping closures with unknown callback names and whole-function allowlist entries are not checked (Codex r82 MINOR 2).
 
 - **Show the page under Full Width or a covered split half (owner decision, 2026-12-10): open.**
   When Messages (or any side pane section) has the whole width, or a split's half is under the

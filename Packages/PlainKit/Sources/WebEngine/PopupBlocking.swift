@@ -60,10 +60,22 @@ public protocol PopupPresenter: AnyObject {
     /// the page, and returns whether it did: the engine asks again on this page load only after
     /// the user taps the page. Default: says nothing, returns false.
     func tab(_ tab: Tab, heldBackPopups count: Int) -> Bool
+    /// Captures the shell's side-pane ticket synchronously when a pop-up request starts (e.g. a
+    /// site-allowed pop-up or a child-window open), so deferred replay/fallback/child callbacks
+    /// carry that ticket instead of claiming `.user` (B1). Default: nil.
+    func popupPaneTicket(for tab: Tab) -> IntentGate.Ticket?
+    /// Opens a held-back pop-up's URL in a new tab when the originating main frame could not run
+    /// its replay script (`WebViewPool.openNext` completion fallback), carrying `ticket` from the
+    /// user's Open tap so any side-pane effect runs as `.late` while the tab still opens (B1).
+    func tab(_ tab: Tab, openPopupFallback url: URL, ticket: IntentGate.Ticket?)
 }
 
 extension PopupPresenter {
     public func tab(_ tab: Tab, heldBackPopups count: Int) -> Bool { false }
+    public func popupPaneTicket(for tab: Tab) -> IntentGate.Ticket? { nil }
+    public func tab(_ tab: Tab, openPopupFallback url: URL, ticket: IntentGate.Ticket?) {
+        tab.load(url)
+    }
 }
 
 /// The page-world watch over `window.open`.
@@ -189,14 +201,17 @@ struct SlotPopups {
     var waiting: HeldPopup?
     /// Bumped when a new document commits: an open queued for the old one never runs.
     var document = 0
-    /// Held-back pop-ups Plain will open, one at a time, with the document they belong to and
-    /// whether a new tab stands in when their frame is gone.
-    var queue: [(popup: HeldPopup, document: Int, fallBack: Bool)] = []
+    /// Held-back pop-ups Plain will open, one at a time, with the document they belong to,
+    /// whether a new tab stands in when their frame is gone, and the side-pane ticket captured
+    /// when the pop-up was requested (B1).
+    var queue: [(popup: HeldPopup, document: Int, fallBack: Bool, ticket: IntentGate.Ticket?)] = []
     /// The open running now: until its script returns, one child tab may open from this tab, and
     /// no other (`WebViewPool.mayOpenChild`).
     var opening: Int?
     /// The running open is one an allowed site made by itself (not the user's Open).
     var openingByItself: Int?
+    /// The side-pane ticket captured when the running open was requested (B1).
+    var openingTicket: IntentGate.Ticket?
     var openedWhileOpening = false
     var nextOpen = 0
     /// The page that committed last: whose site the refusals are judged by.

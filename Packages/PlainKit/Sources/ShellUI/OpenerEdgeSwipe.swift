@@ -143,6 +143,7 @@ final class OpenerEdgeSwipe: NSObject, UIGestureRecognizerDelegate {
                 })
                 return
             }
+            browser.notePageAsked()
             if underlay == nil { Signposts.signposter.emitEvent(Signposts.navBack, "closes child tab") }
             // The leaving page clears the edge with its shadow, as Back's pop does.
             Motion.animate(underlay == nil ? Motion.tabSwitch : Motion.backToOpener, changes: {

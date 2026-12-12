@@ -1082,29 +1082,6 @@ extension BrowserViewController {
         notePageAsked()
     }
 
-    /// The window's input while a card's post waits on iOS (`BrowserWindow.sendEvent`): a
-    /// finger put down outside Messages (the bar, its menus, the page, its edge, a pull to
-    /// reload) or a key is the person's newer intent, whatever it goes on to do, so the post
-    /// does not open over it. Each door that changes the page had been found one at a time
-    /// (second round 16, Codex r52 and r53), and each also says so itself (VoiceOver, a key
-    /// held from before). Inside Messages (its surface, the side pane, its divider) a touch is
-    /// the chat's own; Messages closed or another section meanwhile ends the wait too
-    /// (`messagesOpenPost`, Codex r54).
-    func messagesNoteInput(_ event: UIEvent) {
-        guard messagesUI.isOfferingCardToApp else { return }
-        if let presses = event as? UIPressesEvent {
-            if presses.allPresses.contains(where: { $0.phase == .began }) { messagesNewerPageAsked() }
-            return
-        }
-        guard event.type == .touches, let touches = event.allTouches else { return }
-        let messagesViews = [messagesUI.surface?.view, sidePaneUI.controller?.view].compactMap { $0 }
-        for touch in touches where touch.phase == .began {
-            if let hit = touch.view, messagesViews.contains(where: { hit.isDescendant(of: $0) }) { continue }
-            if sidePaneUI.divider?.takesTouch(at: touch.location(in: view)) == true { continue }
-            return messagesNewerPageAsked()
-        }
-    }
-
     /// A card's post opens in Plain: no app took its link.
     private func messagesOpenPostInPlain(
         _ post: MessagesPost, from controller: MessagesViewController?, cause: PaneCause
@@ -1223,7 +1200,7 @@ extension BrowserViewController {
             if let tab {
                 MessagesEntry.openers[tab.id] = nil
                 saveMessagesOpeners()
-                if session.tabs.existingTab(tab.id) != nil { closeTab(tab, offer: .undoOnly) }
+                if session.tabs.existingTab(tab.id) != nil { closeTab(tab, offer: .undoOnly, countsAsPageAsk: false) }
             }
         }
     }
@@ -1458,7 +1435,7 @@ extension BrowserViewController {
                 MessagesEntry.openers[tab.id] = nil
                 saveMessagesOpeners()
                 dropLaunchCover(animated: false)
-                closeTab(tab, offer: .undoOnly)
+                closeTab(tab, offer: .undoOnly, countsAsPageAsk: false)
             }
         case .page:
             // Back on the page (the swipe let go short): Messages leaves and the bar returns.
@@ -1640,9 +1617,9 @@ extension BrowserViewController {
         if MessagesEntry.find == nil { MessagesEntry.find = { _, handle in _ = PassportHost.shared.present(route: .find(handle)) } }
         if MessagesEntry.showRequests == nil { MessagesEntry.showRequests = { _ in _ = PassportHost.shared.present(route: .addFriends) } }
         if PassportHost.shared.prepareOpenConversation == nil && PassportHost.shared.onOpenConversation == nil {
-            PassportHost.shared.prepareOpenConversation = { [weak self] id in
+            PassportHost.shared.prepareOpenConversation = { [weak self] in
                 let ticket = self?.sidePaneTicket()
-                return { [weak self] in
+                return { [weak self] id in
                     guard let self, let ticket else { return }
                     self.openMessages(conversationID: id, cause: .late(ticket, door: "passport"))
                 }
@@ -1952,6 +1929,97 @@ final class MessagesSurfaceShield: UIView {
             if let found = find(identifier, in: child) { return found }
         }
         return nil
+    }
+}
+
+/// Tracks the receiving window and side-pane ticket for a notification tap from receipt
+/// (synchronously before any async push-thread lookup or cold-launch window creation; B2).
+///
+/// - When a browser already exists at receipt (`frontBrowser != nil`), the pending target binds
+///   immediately to that browser and its current ticket, storing `hadBrowserAtReceipt = true` by
+///   value so later deallocation of that browser never flips the flag to false.
+/// - When no browser exists at receipt (`frontBrowser == nil`), `hadBrowserAtReceipt = false` is
+///   stored by value and the target is registered as unbound. The first browser that calls
+///   `registerBrowser(_:)` binds every waiting unbound target to `(browser,
+///   browser.sidePaneTicket())` immediately (its initial ticket, before any user input),
+///   independently of whether push-thread lookup has finished.
+/// - Delivery never captures a fresh ticket after lookup.
+@MainActor
+public final class NotificationTargetBinder {
+    @MainActor
+    public final class PendingTarget {
+        /// Whether a browser window already existed when the notification arrived (stored by value).
+        public let hadBrowserAtReceipt: Bool
+        public private(set) weak var browser: BrowserViewController?
+        public private(set) var ticket: IntentGate.Ticket?
+        public private(set) var wasBound: Bool
+
+        fileprivate init(browser: BrowserViewController?, ticket: IntentGate.Ticket?) {
+            hadBrowserAtReceipt = browser != nil
+            self.browser = browser
+            self.ticket = ticket
+            wasBound = browser != nil
+        }
+
+        fileprivate func bindIfUnbound(to browser: BrowserViewController, ticket: IntentGate.Ticket) {
+            guard !wasBound else { return }
+            self.browser = browser
+            self.ticket = ticket
+            wasBound = true
+        }
+
+        public enum Delivery {
+            /// Target bound to `frontBrowser`: open with the captured ticket (never a fresh one).
+            case open(ticket: IntentGate.Ticket)
+            /// Target never bound to a browser, or bound to another/released browser: drop only the
+            /// pane effect and keep content on `contentBrowser` if any.
+            case dropPane(door: StaticString, contentBrowser: BrowserViewController?)
+        }
+
+        /// Resolves how to deliver to `frontBrowser`, never minting a fresh ticket after lookup (B2).
+        public func delivery(
+            for frontBrowser: BrowserViewController,
+            unboundDoor: StaticString,
+            otherWindowDoor: StaticString
+        ) -> Delivery {
+            guard wasBound, let ticket else {
+                return .dropPane(door: unboundDoor, contentBrowser: frontBrowser)
+            }
+            guard frontBrowser === browser else {
+                return .dropPane(door: otherWindowDoor, contentBrowser: browser)
+            }
+            return .open(ticket: ticket)
+        }
+    }
+
+    private struct WeakTarget {
+        weak var value: PendingTarget?
+    }
+
+    private var unbound: [WeakTarget] = []
+
+    public init() {}
+
+    /// Registers a pending notification target synchronously at receipt.
+    public func begin(frontBrowser: BrowserViewController?) -> PendingTarget {
+        let target = PendingTarget(browser: frontBrowser, ticket: frontBrowser?.sidePaneTicket())
+        if !target.wasBound {
+            unbound.removeAll { $0.value == nil }
+            unbound.append(WeakTarget(value: target))
+        }
+        return target
+    }
+
+    /// Binds every waiting unbound cold-launch notification target to `browser`'s initial ticket
+    /// when that browser registers, before any user input arrives (B2).
+    public func registerBrowser(_ browser: BrowserViewController) {
+        guard !unbound.isEmpty else { return }
+        let ticket = browser.sidePaneTicket()
+        let waiting = unbound
+        unbound.removeAll()
+        for entry in waiting {
+            entry.value?.bindIfUnbound(to: browser, ticket: ticket)
+        }
     }
 }
 #endif

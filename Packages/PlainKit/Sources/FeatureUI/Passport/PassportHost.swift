@@ -80,10 +80,11 @@ public final class PassportHost {
     /// A conversation to open (Add, Message, Accept). The
     /// Passport has closed by the time this runs.
     public var onOpenConversation: ((String) -> Void)?
-    /// Synchronous capture hook run BEFORE the Passport dismisses asynchronously, returning the
-    /// delivery closure invoked after dismissal (used to capture the originating browser and its
-    /// side-pane ticket; F5). Takes precedence over `onOpenConversation` when set.
-    public var prepareOpenConversation: ((String) -> (@MainActor () -> Void))?
+    /// Synchronous capture hook run at the person's action, BEFORE any async work (such as
+    /// accepting a request or creating a conversation) and BEFORE Passport dismissal, returning
+    /// the delivery closure invoked after dismissal with the conversation ID (captures originating
+    /// browser and its side-pane ticket; F5, B3). Takes precedence over `onOpenConversation` when set.
+    public var prepareOpenConversation: (() -> (@MainActor (_ conversationID: String) -> Void))?
     /// A new account finished its print. When set, the Passport closes first (the host lands
     /// in Messages); otherwise it stays on the card.
     public var onSignedUp: (() -> Void)?
@@ -199,10 +200,17 @@ public final class PassportHost {
     private func show(_ coordinator: PassportCoordinator, over top: UIViewController, onClosed: (@MainActor () -> Void)?) {
         let interval = Signposts.signposter.beginInterval(Signposts.passportOpen)
         self.coordinator = coordinator
+        coordinator.prepareOpenConversation = { [weak self] in
+            if let prepare = self?.prepareOpenConversation { return prepare() }
+            return { [weak self] id in self?.onOpenConversation?(id) }
+        }
+        coordinator.onDeliverPreparedConversation = { [weak self] id, deliver in
+            self?.dismiss { deliver(id) }
+        }
         coordinator.onOpenConversation = { [weak self] id in
             guard let self else { return }
-            let deliver = self.prepareOpenConversation?(id) ?? { [weak self] in self?.onOpenConversation?(id) }
-            self.dismiss { deliver() }
+            let deliver = self.prepareOpenConversation?() ?? { [weak self] id in self?.onOpenConversation?(id) }
+            self.dismiss { deliver(id) }
         }
         coordinator.onSignedUp = { [weak self] in
             guard let self else { return }

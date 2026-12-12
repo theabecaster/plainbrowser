@@ -26,12 +26,6 @@ final class SidePaneDividerController: NSObject, UIGestureRecognizerDelegate, UI
     private weak var pane: SidePaneController?
     /// The strip the divider takes touches and the pointer in, and the handle on the seam.
     private let stripView = SidePaneDividerStrip()
-    /// Whether a touch starts where the divider takes it (its strip, the same test as its
-    /// recognizer's): part of Messages' side for a card still waiting on iOS
-    /// (`messagesNoteInput`).
-    func takesTouch(at point: CGPoint) -> Bool {
-        !strip.isNull && strip.contains(point)
-    }
     private let handle = SidePaneDividerHandle()
     /// The page's own background past its frame while the page grows under the finger.
     private let fill = UIView()
@@ -221,6 +215,7 @@ final class SidePaneDividerController: NSObject, UIGestureRecognizerDelegate, UI
             if let settleInterval { Signposts.signposter.endInterval(Signposts.sidePaneSettle, settleInterval, "caught") }
             settleInterval = nil
             pending = nil
+            browser.sidePaneUI.reconcileWidthChoice()
         } else {
             guard let column = layout.sidePaneColumn, let divider = layout.sidePaneDivider else { return false }
             geometry = divider
@@ -599,6 +594,7 @@ final class SidePaneDividerController: NSObject, UIGestureRecognizerDelegate, UI
         if let settleInterval { Signposts.signposter.endInterval(Signposts.sidePaneSettle, settleInterval, "cancelled") }
         settleInterval = nil
         pending = nil
+        browser?.sidePaneUI.reconcileWidthChoice()
         #if DEBUG
         meter = nil
         #endif
@@ -634,6 +630,7 @@ final class SidePaneDividerController: NSObject, UIGestureRecognizerDelegate, UI
         if driver.isRunning {
             driver.stop()
             pending = nil
+            browser.sidePaneUI.reconcileWidthChoice()
         } else {
             geometry = nil
         }

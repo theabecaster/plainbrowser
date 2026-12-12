@@ -703,6 +703,7 @@ extension BrowserViewController {
         guard isSplit else { return openInOtherPane(session.tabs.tab(id), cause: .user) }
         // Already in the other pane: the two trade places, as Swap Panes (both pages change slots).
         if session.tabs.panes.contains(id) { return swapPanes() }
+        notePageAsked()
         let signposter = Signposts.signposter
         let interval = signposter.beginInterval(Signposts.splitOpen, id: signposter.makeSignpostID(), "drop")
         defer { signposter.endInterval(Signposts.splitOpen, interval) }

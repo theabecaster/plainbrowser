@@ -204,6 +204,12 @@ public final class PassportCoordinator {
 
     /// A conversation to open: the host closes the Passport and shows it.
     @ObservationIgnored public var onOpenConversation: ((String) -> Void)?
+    /// Captures originating browser and side-pane ticket synchronously at the person's action,
+    /// BEFORE any async work (`service.accept`, `service.add`) or dismissal (B3).
+    @ObservationIgnored public var prepareOpenConversation: (() -> (@MainActor (_ conversationID: String) -> Void))?
+    /// Delivers a conversation with a prepared closure after dismissing the Passport (wired by
+    /// `PassportHost`; B3).
+    @ObservationIgnored var onDeliverPreparedConversation: ((_ id: String, _ deliver: @escaping @MainActor (String) -> Void) -> Void)?
     /// A new account finished its print.
     @ObservationIgnored public var onSignedUp: (() -> Void)?
     /// An existing account signed in.
@@ -236,7 +242,13 @@ public final class PassportCoordinator {
             guard let self else { return }
             if !self.resumePendingAdd(), !self.resumePendingRoute() { self.onSignedUp?() }
         }
-        home.onOpenConversation = { [weak self] id in self?.onOpenConversation?(id) }
+        home.prepareOpenConversation = { [weak self] in
+            self?.prepareConversationDelivery() ?? { [weak self] id in self?.onOpenConversation?(id) }
+        }
+        home.onDeliverPreparedConversation = { [weak self] id, deliver in
+            self?.open(conversation: id, deliver: deliver)
+        }
+        home.onOpenConversation = { [weak self] id in self?.open(conversation: id) }
     }
 
     // MARK: Routes
@@ -414,11 +426,26 @@ public final class PassportCoordinator {
         await PassportNotificationsAsk.shared.refresh()
     }
 
-    /// A found card or the scanner's row led to a conversation.
-    func open(conversation id: String) {
+    /// Captures a prepared conversation delivery closure synchronously at the person's action,
+    /// BEFORE any async acceptance, lookup, or dismissal (B3).
+    public func prepareConversationDelivery() -> (@MainActor (String) -> Void)? {
+        prepareOpenConversation?()
+    }
+
+    /// A found card, Add Friends, or the scanner's row led to a conversation. When `deliver` was
+    /// captured before async work, it is carried through dismissal without recapturing a ticket (B3).
+    func open(conversation id: String, deliver: (@MainActor (String) -> Void)? = nil) {
         found = nil
         showsScanner = false
         showsMyCode = false
+        if let deliver {
+            if let onDeliverPreparedConversation {
+                onDeliverPreparedConversation(id, deliver)
+            } else {
+                deliver(id)
+            }
+            return
+        }
         onOpenConversation?(id)
     }
 }

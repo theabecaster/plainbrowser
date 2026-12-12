@@ -61,6 +61,9 @@ final class AppServices {
     var messages: MessagesService?
     /// A notification's tap waiting for the window and the account (`openFromNotification`).
     var notificationOpen: Task<Void, Never>?
+    /// Tracks pending notification taps from receipt and binds cold-launch taps to the first
+    /// browser's initial side-pane ticket when it registers (B2).
+    let notificationTargets = NotificationTargetBinder()
     /// The windows Messages has met (`connectMessages`), once each.
     let messagesWindows = NSHashTable<BrowserViewController>.weakObjects()
     private lazy var syncHost = AppSyncHost(services: self)
@@ -90,6 +93,13 @@ final class AppServices {
     /// A window's address bar data, to keep its settings in step with the others'.
     func register(_ data: LiveAddressBarData) {
         addressBars.add(data)
+    }
+
+    /// Registers a newly created browser window and immediately binds any pending cold-launch
+    /// notification targets to its initial side-pane ticket before any user input arrives (B2).
+    func register(_ browser: BrowserViewController) {
+        browsers.add(browser)
+        notificationTargets.registerBrowser(browser)
     }
 
     /// A window saved `settings`: every other window's address bar uses them too.
@@ -415,7 +425,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         TestIsolationMarker.install(in: window)
         self.window = window
         self.browser = browser
-        services.browsers.add(browser)
+        services.register(browser)
         browser.onProfileDatabaseChange = { [services] database in services.followFavorites(of: database) }
         LaunchFirstFrame.endAtNextFrame()
         attachDatabase(to: browser)

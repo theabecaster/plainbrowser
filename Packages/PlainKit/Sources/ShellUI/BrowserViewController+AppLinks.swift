@@ -107,7 +107,7 @@ extension BrowserViewController {
         Signposts.signposter.emitEvent(Signposts.appLinkTabClosed)
         let wasShown = tab === currentTab
         let previous = AppLinkCenter.shared.takePrevious(for: tab)
-        closeTab(tab, offer: .undoOnly)
+        closeTab(tab, offer: .undoOnly, countsAsPageAsk: false)
         guard wasShown, let previous, session.tabs.entry(previous) != nil else { return }
         let before = session.tabs.tab(previous)
         if before !== currentTab { show(before, countsAsPageAsk: false) }

@@ -28,39 +28,29 @@ extension AppServices {
         MessagesPushWiring.install(
             service: service,
             open: { [weak self] conversation in
-                let startBrowser = self?.frontBrowser
-                self?.openFromNotification(
-                    conversation, service: service, initialBrowser: startBrowser, initialTicket: startBrowser?.sidePaneTicket(),
-                    hadBrowserAtTap: startBrowser != nil
-                )
+                guard let self else { return }
+                let target = self.notificationTargets.begin(frontBrowser: self.frontBrowser)
+                self.openFromNotification(conversation, service: service, target: target)
             },
             openRequests: { [weak self] in
-                let startBrowser = self?.frontBrowser
-                self?.openRequestsFromNotification(
-                    service: service, initialBrowser: startBrowser, initialTicket: startBrowser?.sidePaneTicket(),
-                    hadBrowserAtTap: startBrowser != nil
-                )
+                guard let self else { return }
+                let target = self.notificationTargets.begin(frontBrowser: self.frontBrowser)
+                self.openRequestsFromNotification(service: service, target: target)
             },
             prepareOpen: { [weak self] in
-                // Capture receiving browser (even while not yet ready, e.g. mid-zoom) and its
-                // side-pane ticket synchronously BEFORE any async push-thread resolution (F1).
-                let startBrowser = self?.frontBrowser
-                let startTicket = startBrowser?.sidePaneTicket()
-                return { [weak self, weak startBrowser] conversation in
-                    self?.openFromNotification(
-                        conversation, service: service, initialBrowser: startBrowser, initialTicket: startTicket,
-                        hadBrowserAtTap: startBrowser != nil
-                    )
+                // Register the pending notification target synchronously at receipt (before any
+                // async push-thread resolution or cold-launch window creation; F1, B2).
+                let target = self?.notificationTargets.begin(frontBrowser: self?.frontBrowser)
+                return { [weak self] conversation in
+                    guard let self, let target else { return }
+                    self.openFromNotification(conversation, service: service, target: target)
                 }
             },
             prepareOpenRequests: { [weak self] in
-                let startBrowser = self?.frontBrowser
-                let startTicket = startBrowser?.sidePaneTicket()
-                return { [weak self, weak startBrowser] in
-                    self?.openRequestsFromNotification(
-                        service: service, initialBrowser: startBrowser, initialTicket: startTicket,
-                        hadBrowserAtTap: startBrowser != nil
-                    )
+                let target = self?.notificationTargets.begin(frontBrowser: self?.frontBrowser)
+                return { [weak self] in
+                    guard let self, let target else { return }
+                    self.openRequestsFromNotification(service: service, target: target)
                 }
             }
         )
@@ -95,12 +85,13 @@ extension AppServices {
             }
         }
         // A conversation the Passport opens: capture originating browser and ticket synchronously
-        // before dismissal; if another window is in front afterward, drop only the pane effect
-        // (signpost) and still open the conversation in the originating window's model (F5).
-        PassportHost.shared.prepareOpenConversation = { [weak self] id in
+        // at the person's action BEFORE any async acceptance or dismissal; if another window is in
+        // front afterward, drop only the pane effect (signpost) and still open the conversation in
+        // the originating window's model (F5, B3).
+        PassportHost.shared.prepareOpenConversation = { [weak self] in
             let origin = self?.frontBrowser
             let ticket = origin?.sidePaneTicket()
-            return { [weak self, weak origin] in
+            return { [weak self, weak origin] id in
                 guard let origin, let ticket else { return }
                 guard self?.frontBrowser === origin else {
                     origin.dropStalePaneIntent(door: "passport.otherWindow")
@@ -165,24 +156,13 @@ extension AppServices {
     /// yet takes the first window that appears. The conversation still loads in Messages' model
     /// even when the pane effect is dropped.
     private func openFromNotification(
-        _ conversation: String, service: MessagesService,
-        initialBrowser: BrowserViewController?, initialTicket: IntentGate.Ticket?, hadBrowserAtTap: Bool
+        _ conversation: String, service: MessagesService, target: NotificationTargetBinder.PendingTarget
     ) {
         notificationOpen?.cancel()
-        notificationOpen = Task { @MainActor [weak self, weak initialBrowser] in
-            weak var trackedBrowser = initialBrowser
-            var trackedTicket = initialTicket
-            var hasTrackedBrowser = hadBrowserAtTap
+        notificationOpen = Task { @MainActor [weak self] in
             let deadline = ContinuousClock.now + .seconds(NotificationChoices.openWait)
             @MainActor func waiting() -> Bool {
-                guard let browser = self?.frontBrowser else { return true }
-                // Cold launch with no browser at tap: bind to the first window that appears,
-                // before waiting for readiness (`canOpenMessages`).
-                if !hasTrackedBrowser {
-                    trackedBrowser = browser
-                    trackedTicket = browser.sidePaneTicket()
-                    hasTrackedBrowser = true
-                }
+                guard let browser = self?.frontBrowser, target.wasBound else { return true }
                 guard browser.canOpenMessages else { return true }
                 switch service.account {
                 case .loading, .settingUp: return true
@@ -197,15 +177,19 @@ extension AppServices {
             guard let browser = self?.frontBrowser else { return }
             // Not signed in (or the session ended): Messages' chip takes the person to the Passport.
             let known = service.account.isReady && service.conversations.contains { $0.id == conversation }
-            if hasTrackedBrowser, browser !== trackedBrowser {
-                browser.dropStalePaneIntent(door: "notification.otherWindow")
-                if known { trackedBrowser?.selectMessagesConversation(conversation) }
-                return
+            // Never capture a fresh ticket after lookup (B2): require the ticket captured at
+            // receipt or on the first browser's registration before user input.
+            switch target.delivery(
+                for: browser, unboundDoor: "notification.unbound", otherWindowDoor: "notification.otherWindow"
+            ) {
+            case .dropPane(let door, let contentBrowser):
+                browser.dropStalePaneIntent(door: door)
+                if known { contentBrowser?.selectMessagesConversation(conversation) }
+            case .open(let ticket):
+                browser.openMessagesFromNotification(
+                    conversationID: known ? conversation : nil, cause: .late(ticket, door: "notification")
+                )
             }
-            let ticket = trackedTicket ?? browser.sidePaneTicket()
-            browser.openMessagesFromNotification(
-                conversationID: known ? conversation : nil, cause: .late(ticket, door: "notification")
-            )
         }
     }
 
@@ -213,22 +197,13 @@ extension AppServices {
     /// answered. On a cold launch it waits for the window and the account, as a chat's tap does;
     /// signed out, Messages' chip takes the person to the Passport.
     private func openRequestsFromNotification(
-        service: MessagesService,
-        initialBrowser: BrowserViewController?, initialTicket: IntentGate.Ticket?, hadBrowserAtTap: Bool
+        service: MessagesService, target: NotificationTargetBinder.PendingTarget
     ) {
         notificationOpen?.cancel()
-        notificationOpen = Task { @MainActor [weak self, weak initialBrowser] in
-            weak var trackedBrowser = initialBrowser
-            var trackedTicket = initialTicket
-            var hasTrackedBrowser = hadBrowserAtTap
+        notificationOpen = Task { @MainActor [weak self] in
             let deadline = ContinuousClock.now + .seconds(NotificationChoices.openWait)
             @MainActor func waiting() -> Bool {
-                guard let browser = self?.frontBrowser else { return true }
-                if !hasTrackedBrowser {
-                    trackedBrowser = browser
-                    trackedTicket = browser.sidePaneTicket()
-                    hasTrackedBrowser = true
-                }
+                guard let browser = self?.frontBrowser, target.wasBound else { return true }
                 guard browser.canOpenMessages else { return true }
                 switch service.account {
                 case .loading, .settingUp: return true
@@ -240,14 +215,17 @@ extension AppServices {
                 if Task.isCancelled { return }
             }
             guard let browser = self?.frontBrowser else { return }
-            if hasTrackedBrowser, browser !== trackedBrowser {
-                return browser.dropStalePaneIntent(door: "notification.requests.otherWindow")
-            }
-            let ticket = trackedTicket ?? browser.sidePaneTicket()
-            if service.account.isReady {
-                browser.showMessagesRequests(cause: .late(ticket, door: "notification.requests"))
-            } else {
-                browser.openMessagesFromNotification(conversationID: nil, cause: .late(ticket, door: "notification.requests"))
+            switch target.delivery(
+                for: browser, unboundDoor: "notification.requests.unbound", otherWindowDoor: "notification.requests.otherWindow"
+            ) {
+            case .dropPane(let door, _):
+                browser.dropStalePaneIntent(door: door)
+            case .open(let ticket):
+                if service.account.isReady {
+                    browser.showMessagesRequests(cause: .late(ticket, door: "notification.requests"))
+                } else {
+                    browser.openMessagesFromNotification(conversationID: nil, cause: .late(ticket, door: "notification.requests"))
+                }
             }
         }
     }

@@ -173,18 +173,22 @@ struct BarMotionCheck {
     /// (`Sample.sets`). Around a missed tick a commit can carry a place set between two samples
     /// (touches held up by the stall arrive together): the probe noted it as set, so it is read,
     /// not guessed. A place set longer ago (a stale model replayed, a frame of lag) is in none of
-    /// these and fails. And in the order set: a frame is assigned the earliest matching place at or
-    /// after the one the frame before drew (so on a turn back through an earlier position, such as
-    /// `[10, 20, 10]`, drawing `10` takes the earlier `10` and the next frame drawing `20` passes),
-    /// and if every match was set before the one the frame before drew it fails (a place already
-    /// replaced on screen, drawn again, is a stutter). And no held frame while moving: the screen
-    /// shows the newest commit each frame; a place already on screen shown again while the bar
-    /// moved is a dropped frame, then the next frame jumps two steps. Held is geometric, not by set
-    /// index: a repeated or near set must neither hide a hold nor make a moving glass look held. So
-    /// a drawn glass within 0.5 pt (above a 3x screen's pixel rounding) of the frame before's drawn
-    /// glass fails when the model moved more than 1.5 pt on this frame and on the one before it
-    /// (the first frame after rest legitimately still shows the resting commit a frame behind) and
-    /// no tick was missed (at most 1.5 ticks, using the caller's `tick`); a frame on the same place
+    /// these and fails. And in the order set: among matching places at or after the one the frame
+    /// before drew, a frame is assigned the nearest one to the drawn glass, ties to the earliest
+    /// index (picking the nearest keeps overlapping 1.5 pt tolerances from assigning a drawn glass
+    /// to an earlier nearby set and letting a stale replay pass; breaking ties to the earliest
+    /// still handles a turn back through an earlier position, such as `[10, 20, 10]`, so drawing
+    /// `10` takes the earlier `10` and the next frame drawing `20` passes), and if every match was
+    /// set before the one the frame before drew it fails (a place already replaced on screen, drawn
+    /// again, is a stutter). And no held frame while moving: the screen shows the newest commit
+    /// each frame; a place already on screen shown again while the bar moved is a dropped frame,
+    /// then the next frame jumps two steps. Held is geometric, not by set index: a repeated or near
+    /// set must neither hide a hold nor make a moving glass look held. A held frame shows the same
+    /// commit, so its drawn rect is the same to the pixel; a real one-pixel step on a 3x screen is
+    /// 0.33 pt. So a drawn glass within 0.1 pt (below a 3x pixel) of the frame before's drawn glass
+    /// fails when the model moved more than 1.5 pt on this frame and on the one before it (the
+    /// first frame after rest legitimately still shows the resting commit a frame behind) and no
+    /// tick was missed (at most 1.5 ticks, using the caller's `tick`); a frame on the same place
     /// while the model did not move (rest, a hold of the finger) still passes. A sample's model is
     /// the last place set before it. Returns the frames that fail (described, and their indices),
     /// and the frames drawn on a set place no sample showed as a model.
@@ -200,11 +204,16 @@ struct BarMotionCheck {
         for (index, s) in frames.enumerated() {
             let previous = index > 0 ? frames[index - 1] : s
             let from = index > 1 ? ends[index - 2] : 0
-            var candidates = (from..<ends[index]).filter { Self.distance(s.drawn, places[$0]) <= 1.5 }
-            let onModel = Self.distance(s.drawn, s.model) <= 1.5
-            let onPreviousModel = Self.distance(s.drawn, previous.model) <= 1.5
-            if onModel { candidates.append(ends[index] - 1) }
-            if onPreviousModel { candidates.append(index > 0 ? ends[index - 1] - 1 : ends[index] - 1) }
+            var candidates: [(place: Int, distance: CGFloat)] = (from..<ends[index]).compactMap { i -> (place: Int, distance: CGFloat)? in
+                let d = Self.distance(s.drawn, places[i])
+                return d <= 1.5 ? (place: i, distance: d) : nil
+            }
+            let modelDistance = Self.distance(s.drawn, s.model)
+            let previousModelDistance = Self.distance(s.drawn, previous.model)
+            let onModel = modelDistance <= 1.5
+            let onPreviousModel = previousModelDistance <= 1.5
+            if onModel { candidates.append((place: ends[index] - 1, distance: modelDistance)) }
+            if onPreviousModel { candidates.append((place: index > 0 ? ends[index - 1] - 1 : ends[index] - 1, distance: previousModelDistance)) }
             let describe = String(format: "drawn %.1f,%.1f %.1fx%.1f, set %.1f,%.1f %.1fx%.1f",
                                   s.drawn.minX, s.drawn.minY, s.drawn.width, s.drawn.height,
                                   s.model.minX, s.model.minY, s.model.width, s.model.height)
@@ -213,13 +222,16 @@ struct BarMotionCheck {
                 steps.append("frame \(index): \(describe)")
                 continue
             }
-            guard let place = candidates.filter({ $0 >= lastDrawn }).min() else {
+            guard let place = candidates
+                .filter({ $0.place >= lastDrawn })
+                .min(by: { $0.distance != $1.distance ? $0.distance < $1.distance : $0.place < $1.place })?
+                .place else {
                 failing.insert(index)
                 steps.append("frame \(index): \(describe), a place set before the one the frame before drew")
                 continue
             }
             if index > 1,
-               Self.distance(s.drawn, previous.drawn) <= 0.5,
+               Self.distance(s.drawn, previous.drawn) <= 0.1,
                Self.distance(s.model, previous.model) > 1.5,
                Self.distance(previous.model, frames[index - 2].model) > 1.5,
                s.time - previous.time <= 1.5 * tick {

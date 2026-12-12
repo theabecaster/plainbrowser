@@ -161,9 +161,10 @@ struct BarMotionCheckTests {
         #expect(result.steps.contains { $0.hasPrefix("frame 3: drawn") }, "\(result.steps)")
     }
 
-    /// A turn back through an earlier position (`[10, 20, 10]`): drawing `10` is assigned the
-    /// earliest matching set place at or after the frame before, so the next frame drawing `20`
-    /// (set between the two `10`s) passes instead of failing as out of order.
+    /// A turn back through an earlier position (`[10, 20, 10]`): the two `10`s are at equal
+    /// distance from the drawn glass, so ties go to the earliest matching set place at or after
+    /// the frame before, and the next frame drawing `20` (set between the two `10`s) passes
+    /// instead of failing as out of order.
     @Test func aTurnBackToAnEarlierPlacePasses() {
         let turn = [Self.frame(0, 0, drawn: 0, model: 0), Self.frame(1, 0.1, drawn: 0, model: 10),
                     Self.frame(2, 0.1, drawn: 10, model: 10, sets: [20, 10]),
@@ -218,8 +219,9 @@ struct BarMotionCheckTests {
     }
 
     /// A moving glass whose drawing is still within 1.5 pt of a set place drawn the frame before
-    /// (Codex round 8's two false-failure sequences) passes: held is geometric (within 0.5 pt of
-    /// the frame before's drawn glass), not by set index.
+    /// (Codex round 8's two false-failure sequences), or that advances by one 3x pixel (0.33 pt),
+    /// passes: held is geometric (within 0.1 pt of the frame before's drawn glass, below a 3x
+    /// pixel), not by set index.
     @Test func aMovingGlassNearASetPlaceIsNotHeld() {
         let nearOne = [Self.frame(0, 0, drawn: 0, model: 0, sets: [0]),
                        Self.frame(1, 0.1, drawn: 9, model: 10, sets: [9, 10]),
@@ -233,12 +235,18 @@ struct BarMotionCheckTests {
                         Self.frame(3, 0.3, drawn: 6, model: 7, sets: [6, 7])]
         let nearFourResult = Self.judged(nearFour)
         #expect(nearFourResult.steps.isEmpty, "\(nearFourResult.steps)")
+
+        let onePixel = [Self.frame(0, 0, drawn: 0, model: 0, sets: [0]),
+                        Self.frame(1, 0.1, drawn: 9.67, model: 10, sets: [9.67, 10]),
+                        Self.frame(2, 0.2, drawn: 10, model: 20, sets: [20])]
+        let onePixelResult = Self.judged(onePixel)
+        #expect(onePixelResult.steps.isEmpty, "\(onePixelResult.steps)")
     }
 
     /// Codex round 8's missed-hold sequence: repeated sets give each held drawing a new index
     /// once the earlier set falls out of the window, so an index check passes it. Frame 1 is the
     /// first frame after rest (legitimately still showing frame 0's commit) and frame 2 moves to
-    /// 10; frame 3 (and frame 5) hold the glass within 0.5 pt while the model moved on this frame
+    /// 10; frame 3 (and frame 5) hold the glass within 0.1 pt while the model moved on this frame
     /// and the one before, so the geometric check fails them as held.
     @Test func aHoldBehindRepeatedSetsFails() {
         let models: [CGFloat] = [0, 10, 20, 30, 40, 50, 60]
@@ -250,6 +258,20 @@ struct BarMotionCheckTests {
         let result = Self.judged(frames)
         #expect(result.steps.contains { $0.hasPrefix("frame 3: drawn") && $0.contains("held a frame") }, "\(result.steps)")
         #expect(result.steps.contains { $0.hasPrefix("frame 5: drawn") && $0.contains("held a frame") }, "\(result.steps)")
+    }
+
+    /// Codex round 9's sequence: frame 1 sets `[7, 8.5, 10]` and draws `10`, and frame 2 replays
+    /// `7` (a place already replaced on screen). Picking the nearest matching set place assigns
+    /// frame 1 to `10` instead of `8.5` (which is also within 1.5 pt of both `10` and `7`), so
+    /// frame 2's `7` can match only places set before frame 1's `10` and fails by the order rule.
+    @Test func aStaleReplayInsideOverlappingTolerancesFails() {
+        let frames = [Self.frame(0, 0, drawn: 0, model: 0),
+                      Self.frame(1, 0.1, drawn: 10, model: 10, sets: [7, 8.5, 10]),
+                      Self.frame(2, 0.2, drawn: 7, model: 20),
+                      Self.frame(3, 0.3, drawn: 30, model: 30),
+                      Self.frame(4, 0.4, drawn: 40, model: 40)]
+        let result = Self.judged(frames)
+        #expect(result.steps.contains { $0.hasPrefix("frame 2: drawn") && $0.contains("before the one") }, "\(result.steps)")
     }
 
     /// A short reveal window spanning a 0.2 s main-thread hold (`[before, reveal, next]`, where

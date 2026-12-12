@@ -509,10 +509,34 @@ sim_set_name() {
   fi
 }
 
-# Tries each other configured set once without waiting; if free, reconciles it and releases at once.
+# Tries each other configured or pinned set once without waiting; if free, reconciles it and releases at once.
 _sim_set_reconcile_idle() {
-  local sets=$1 other f mfd fd rc
-  for (( other = 1; other <= sets; other++ )); do
+  local sets=$1 other f mfd fd rc pin_json pinned_sets p
+  local -a targets=()
+  local -A seen=()
+  for (( other = 1; other <= sets && other <= SIM_SET_MAX; other++ )); do
+    targets+=($other)
+    seen[$other]=1
+  done
+  if pin_json=$(_sim_set_pin_read); then
+    if [[ -n $pin_json ]]; then
+      pinned_sets=$(jq -r '
+        [keys[] | select(. != "sets" and test("\\A[1-8]\\z")) | tonumber] | sort[]
+      ' <<<"$pin_json") || {
+        print -u2 "sim-set: idle reconcile: failed to read pinned sets from $SIM_SET_PIN"
+        pinned_sets=""
+      }
+      for p in ${(f)pinned_sets}; do
+        [[ $p =~ '^[1-9][0-9]*$' ]] && (( p <= SIM_SET_MAX )) || continue
+        (( ${+seen[$p]} )) && continue
+        targets+=($p)
+        seen[$p]=1
+      done
+    fi
+  else
+    print -u2 "sim-set: idle reconcile: could not read pin file; trying configured sets only"
+  fi
+  for other in $targets; do
     [[ $other == ${SIM_SET:-} || -n ${SIM_SET_EXTRA_FDS[$other]:-} ]] && continue
     if ! { : >>"$SIM_SET_MAINT_LOCK"; } 2>/dev/null; then
       print -u2 "sim-set: idle reconcile: cannot create $SIM_SET_MAINT_LOCK"

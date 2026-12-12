@@ -323,9 +323,21 @@ trap 'exit 130' INT; trap 'exit 143' TERM; trap 'exit 129' HUP
 sim_set_claim
 
 close_duo() {
-  local row_id=$1 sim_name=$2 log=$3
-  if scripts/duo-fold.sh "$sim_name" Closed >>"$log" 2>&1 \
-     || scripts/duo-fold.sh "$sim_name" Closed >>"$log" 2>&1; then
+  local row_id=$1 sim_name=$2 log=$3 was_opened=${4:-1}
+  local rc1=0 rc2=0
+  scripts/duo-fold.sh "$sim_name" Closed >>"$log" 2>&1 || rc1=$?
+  if (( rc1 == 0 )); then
+    duo_open=""
+    duo_open_udid=""
+    return 0
+  fi
+  scripts/duo-fold.sh "$sim_name" Closed >>"$log" 2>&1 || rc2=$?
+  if (( rc2 == 0 )); then
+    duo_open=""
+    duo_open_udid=""
+    return 0
+  fi
+  if (( ! was_opened && rc1 == 3 && rc2 == 3 )); then
     duo_open=""
     duo_open_udid=""
     return 0
@@ -414,15 +426,25 @@ for row in $rows; do
           break
         fi
         if [[ $step != Closed ]]; then
-          duo_opened=1
           duo_open=$name
           duo_open_udid=$udid
         fi
-        if ! scripts/duo-fold.sh "$name" "$step" >>$dir/duo-fold.log 2>&1; then
+        fold_rc=0
+        scripts/duo-fold.sh "$name" "$step" >>$dir/duo-fold.log 2>&1 || fold_rc=$?
+        if (( fold_rc != 0 )); then
+          if (( fold_rc == 3 )) && [[ $step == Open ]] && (( ! duo_opened )); then
+            # Open failed before pressing any button: nothing changed.
+            duo_open=""
+            duo_open_udid=""
+          elif [[ $step != Closed ]]; then
+            duo_opened=1
+          fi
           how=""
           break
         fi
-        if [[ $step == Closed && $duo_open == "$name" ]]; then
+        if [[ $step != Closed ]]; then
+          duo_opened=1
+        elif [[ $duo_open == "$name" ]]; then
           duo_open=""
           duo_open_udid=""
         fi

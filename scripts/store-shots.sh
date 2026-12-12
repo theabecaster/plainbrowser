@@ -85,9 +85,20 @@ server=$!
 
 failed=0
 close_duo() {
-  local sim_name=$1
-  if scripts/duo-fold.sh "$sim_name" Closed >> "$out/raw/duo-fold.log" 2>&1 \
-     || scripts/duo-fold.sh "$sim_name" Closed >> "$out/raw/duo-fold.log" 2>&1; then
+  local sim_name=$1 was_opened=${2:-1} rc1=0 rc2=0
+  scripts/duo-fold.sh "$sim_name" Closed >> "$out/raw/duo-fold.log" 2>&1 || rc1=$?
+  if (( rc1 == 0 )); then
+    duo_open=""
+    duo_open_udid=""
+    return 0
+  fi
+  scripts/duo-fold.sh "$sim_name" Closed >> "$out/raw/duo-fold.log" 2>&1 || rc2=$?
+  if (( rc2 == 0 )); then
+    duo_open=""
+    duo_open_udid=""
+    return 0
+  fi
+  if (( ! was_opened && rc1 == 3 && rc2 == 3 )); then
     duo_open=""
     duo_open_udid=""
     return 0
@@ -113,10 +124,18 @@ for key in ${(s:,:)only}; do
   if [[ $key == duo ]]; then
     duo_open=$name
     duo_open_udid=$udid
-    if ! scripts/duo-fold.sh "$name" Open > $out/raw/duo-fold.log 2>&1; then
+    open_rc=0
+    scripts/duo-fold.sh "$name" Open > $out/raw/duo-fold.log 2>&1 || open_rc=$?
+    if (( open_rc != 0 )); then
       print -u2 "duo: Device Hub could not open the fold (see $out/raw/duo-fold.log); skipped"
       failed=1
-      close_duo "$name" || exit 1
+      if (( open_rc == 3 )); then
+        # Open failed before pressing any button: nothing changed.
+        duo_open=""
+        duo_open_udid=""
+      else
+        close_duo "$name" 1 || exit 1
+      fi
       with_timeout 60 xcrun simctl status_bar "$udid" clear 2>/dev/null || true
       _sim_set_shutdown "$udid" || {
         print -u2 "store-shots: failed to shut down $name ($udid)"

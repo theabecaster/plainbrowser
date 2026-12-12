@@ -157,10 +157,15 @@ simulator SDK $(xcrun --sdk iphonesimulator --show-sdk-build-version)"
   max_load=$(jq -e -r --argjson n "$ncpu" '.simAb.maxLoadPerCore * $n' "$B") && [[ -n $max_load ]] || { print -u2 "perf-ab: failed to read simAb.maxLoadPerCore from $B"; exit 2; }
   load_wait=$(ab loadWaitSeconds) && [[ $load_wait =~ '^[0-9]+$' ]] || { print -u2 "perf-ab: failed to read simAb.loadWaitSeconds from $B"; exit 2; }
   quiet() {  # waits for the 1-minute load to drop under max_load; refuses past load_wait
-    local i load
+    local i load_raw load
     for (( i = 0; i <= load_wait / 15; i++ )); do
-      load=$(sysctl -n vm.loadavg | awk '{ print $2 }')
-      if (( load < max_load )); then print -r -- $load >>$D/out/loads.txt; return 0; fi
+      load_raw=$(sysctl -n vm.loadavg) || { print -u2 "perf-ab: failed to read vm.loadavg"; exit 2; }
+      load=$(awk '{ print $2 }' <<<"$load_raw") || { print -u2 "perf-ab: failed to parse vm.loadavg"; exit 2; }
+      [[ $load =~ '^[0-9]+([.][0-9]+)?$' ]] || { print -u2 "perf-ab: invalid vm.loadavg value: '$load'"; exit 2; }
+      if (( load < max_load )); then
+        { print -r -- "$load" >>"$D/out/loads.txt"; } || { print -u2 "perf-ab: failed to write $D/out/loads.txt"; exit 2; }
+        return 0
+      fi
       (( i == 0 )) && echo "   load $load, waiting for under $max_load"
       sleep 15
     done
@@ -169,6 +174,8 @@ simulator SDK $(xcrun --sdk iphonesimulator --show-sdk-build-version)"
   }
 
   [[ -n ${AB_METRICS:-} && -n ${AB_TESTS:-} ]] || { print -u2 "perf-ab: AB_METRICS or AB_TESTS is empty"; exit 2; }
+  [[ ${AB_ROUNDS:-} =~ '^[1-9][0-9]*$' ]] || { print -u2 "perf-ab: AB_ROUNDS must be a positive integer (got '${AB_ROUNDS:-}')"; exit 2; }
+  [[ ${AB_MAX_ROUNDS:-} =~ '^[1-9][0-9]*$' ]] || { print -u2 "perf-ab: AB_MAX_ROUNDS must be a positive integer (got '${AB_MAX_ROUNDS:-}')"; exit 2; }
   typeset -A test_of filter_of scale_of
   for m in ${(f)AB_METRICS}; do
     test_of[$m]=$(jq -e -r --arg m "$m" '.metrics[$m].test' "$B") || { print -u2 "perf-ab: failed to read test for metric $m from $B"; exit 2; }

@@ -36,12 +36,12 @@ final class AppLinkTests: XCTestCase {
     /// Hands Plain a web link as another app does. The simulator's default browser is Safari, so
     /// a web link opened through the system never reaches Plain; a Debug build's Plain link with
     /// `from=app` takes the same path as one that does (`PlainLink.command(from:)`).
-    private func openFromAnotherApp(_ address: String) {
+    private func openFromAnotherApp(_ address: String, confirmTimeout: TimeInterval = 3) {
         var components = URLComponents(string: "\(Self.scheme)://open")!
         components.queryItems = [URLQueryItem(name: "url", value: address), URLQueryItem(name: "from", value: "app")]
         XCUIDevice.shared.system.open(components.url!)
         let confirm = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons["Open"]
-        if confirm.waitFor(timeout: 3) { confirm.tap() }
+        if confirm.waitFor(timeout: confirmTimeout) { confirm.tap() }
     }
 
     private func page(_ path: String) -> String { "http://" + server.address(path) }
@@ -169,6 +169,14 @@ final class AppLinkTests: XCTestCase {
         expectTabCount(app, 2)
     }
 
+    private func messagesOnScreen(_ app: XCUIApplication) -> Bool {
+        let window = app.windows.firstMatch.frame
+        let messages = app.descendants(matching: .any)["messages"].firstMatch
+        guard messages.exists else { return false }
+        let seen = messages.frame.intersection(window)
+        return !seen.isNull && seen.width > messages.frame.width - 1 && seen.height > messages.frame.height - 1
+    }
+
     // MARK: The late answer
 
     func testALinkWithNoAnswerShowsItsTabUnloaded() {
@@ -181,6 +189,46 @@ final class AppLinkTests: XCTestCase {
         XCTAssertEqual(fastWait(for: [XCTNSPredicateExpectation(predicate: held, object: nil)], timeout: 10), .completed)
         XCTAssertFalse(app.webViews.staticTexts["Page B"].exists)
         XCTAssertFalse(app.webViews.staticTexts["Page A"].exists)
+        expectTabCount(app, 2)
+    }
+
+    func testALinkFromAnotherAppAnsweredLateLeavesMessagesOpenedAfterIt() {
+        let app = launch(["-PlainMessagesDesign", "standard", "-PlainAppLinkAnswer", "late:2500"])
+        app.go(to: server.address("/a"), heading: "Page A", timeout: 15)
+        let messagesButton = app.buttons["bar.messages"].firstMatch
+        XCTAssertTrue(messagesButton.waitFor(timeout: 10), "the bar has Messages")
+        openFromAnotherApp(page("/b"), confirmTimeout: 0.7)
+        let start = Date()
+        messagesButton.tap()
+        let elapsed = Date().timeIntervalSince(start)
+        XCTAssertLessThan(elapsed, 2, "Messages opened before iOS answered (\(elapsed) s)")
+        pause(4)
+        XCTAssertTrue(messagesOnScreen(app), "Messages opened after the link stays on screen once iOS answers")
+        let done = app.buttons["messages.done"].firstMatch
+        if done.exists {
+            done.tap()
+            XCTAssertTrue(done.waitForNonExistence(timeout: 3))
+        }
+        expectTabCount(app, 2)
+    }
+
+    func testALinkFromAnotherAppTimedOutLeavesMessagesOpenedAfterIt() {
+        let app = launch(["-PlainMessagesDesign", "standard", "-PlainAppLinkAnswer", "late:6000"])
+        app.go(to: server.address("/a"), heading: "Page A", timeout: 15)
+        let messagesButton = app.buttons["bar.messages"].firstMatch
+        XCTAssertTrue(messagesButton.waitFor(timeout: 10), "the bar has Messages")
+        openFromAnotherApp(page("/b"), confirmTimeout: 1.5)
+        let start = Date()
+        messagesButton.tap()
+        let elapsed = Date().timeIntervalSince(start)
+        XCTAssertLessThan(elapsed, 2.5, "Messages opened before iOS answered (\(elapsed) s)")
+        pause(5)
+        XCTAssertTrue(messagesOnScreen(app), "Messages opened after the link stays on screen after the 3 s unloaded-tab timeout")
+        let done = app.buttons["messages.done"].firstMatch
+        if done.exists {
+            done.tap()
+            XCTAssertTrue(done.waitForNonExistence(timeout: 3))
+        }
         expectTabCount(app, 2)
     }
 

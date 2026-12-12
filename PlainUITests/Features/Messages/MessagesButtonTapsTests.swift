@@ -435,6 +435,36 @@ final class MessagesButtonTapsTests: XCTestCase {
         app.terminate()
     }
 
+    /// Two taps in one turn open and close Messages, a Site Comments link is sent at once, then
+    /// Messages opens, takes Full Width once it rests, and switches to History before iOS takes
+    /// 3 s to answer no app (Codex r79): Messages was left, so the late link still gives the page
+    /// its room (ending Full Width on the non-Messages pane). Pane rows only.
+    func testALateLinkStillGetsItsRoomWhenMessagesLeft() throws {
+        let script = "2@0c0t100F100h100"
+        let app = launch([
+            "-PlainAppLinkAnswer", "late:3000",
+            "-PlainMessagesTaps", script,
+            "-PlainMessagesTapsLink", "http://" + server.address("/a"),
+        ])
+        defer { app.terminate() }
+        let text = finish(app, runs: script)
+        let line = try XCTUnwrap(text.split(separator: "\n").first { $0 != "done" })
+        func value(_ key: String) -> String? {
+            line.split(separator: " ").first { $0.hasPrefix(key + "=") }.map { String($0.dropFirst(key.count + 1)) }
+        }
+        try XCTSkipIf(value("form") == "surface", "needs the side pane: wide windows only (\(line))")
+        XCTAssertEqual(value("full"), "1", "the pane had the whole width before the answer (\(line))")
+        XCTAssertEqual(value("want"), "0", "History left Messages (\(line))")
+        XCTAssertEqual(value("owner"), "0", "Messages is no longer open (\(line))")
+        XCTAssertEqual(value("button"), "0", "the button shows Messages closed (\(line))")
+        XCTAssertEqual(value("shown"), "0", "Messages is not shown (\(line))")
+        XCTAssertEqual(value("mid"), "ok", "the button never differed from the state (\(line))")
+        XCTAssertEqual(value("tabs"), "2", "the link's tab opened (\(line))")
+        XCTAssertEqual(value("page"), "1", "the link's page is on screen and takes touches (\(line))")
+        XCTAssertEqual(value("chrome"), "1", "the page's bar is on screen (\(line))")
+        XCTAssertEqual(value("gone"), "1", "nothing of Messages is left or still moving (\(line))")
+    }
+
     /// A post card tapped in the side pane whose app check answers late (6 s) while the person
     /// switched the pane to History and back to Messages (second round 31): a control tap first
     /// proves the card opens the post viewer when nothing changes, then the race switches away and

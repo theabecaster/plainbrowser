@@ -14,7 +14,10 @@ import WebEngine
 // `n<ms>` and `b<ms>` open that address from a link's menu, in a new tab or in the background;
 // `s<ms>` swipes Messages away (the pane's divider to the edge; Done over the window).
 // `t<ms>` taps the button once more. `w<ms>` steps the pane's divider one width (wider, or
-// narrower at the widest), a settle no finger holds. `D<ms>` taps Done where it is drawn (the surface still
+// narrower at the widest), a settle no finger holds. `h<ms>` switches the side pane to History,
+// as its section picker does (leaving Messages). `F<ms>` (beside the page only) waits until the
+// pane is at rest, toggles Full Width (`toggleSidePaneTakeOver`), and waits for the settle to end
+// (does not change `want`). `D<ms>` taps Done where it is drawn (the surface still
 // rising: through its shield, as a finger's touch is routed). `H<ms>` puts that finger down on
 // Done and holds it; `U<ms>` lifts it (across Messages coming to rest).
 // XCUITest waits for the app to be idle before every tap, so it cannot tap inside a running
@@ -45,6 +48,8 @@ import WebEngine
 //           before the run's first tap. `popAt`: the first one.
 //   cut:    1 when the scene entered the background or the window's bounds size changed between
 //           the run's first tap and the start of its settle wait, else 0.
+//   full:   1 when the pane had the whole width at the end of `F`, 0 when not, `-` if the run
+//           has no `F`.
 //   frames: the run's frames on the main thread, how many came later than one and a half frame
 //           times, and the longest wait in ms (the toggle's hitches, as the simulator shows them).
 extension BrowserViewController {
@@ -106,6 +111,7 @@ extension BrowserViewController {
                 view.bringSubviewToFront(report)
                 var mid = "ok"
                 var done = "-"
+                var full = "-"
                 var frame = 0
                 var cut = 0
                 var tapping = false
@@ -188,6 +194,30 @@ extension BrowserViewController {
                         if messagesShowsInPane, let divider = sidePaneUI.divider, !divider.step(wider: true) {
                             _ = divider.step(wider: false)
                         }
+                    } else if step.op == "h" {
+                        // Beside the page, the pane switches to History, as its section picker does
+                        // (`showSidePaneSection` -> `SidePaneUIState.set`). Nothing over the window.
+                        if messagesShowsInPane, sidePaneUI.isRequested {
+                            showSidePaneSection(.history)
+                            want = false
+                        }
+                    } else if step.op == "F" {
+                        // Beside the page, wait until the pane is at rest, then take the whole
+                        // width (`toggleSidePaneTakeOver`) and wait for the settle to end. Does
+                        // not change `want`. Nothing over the window.
+                        if messagesShowsInPane {
+                            for _ in 0..<120 where sidePaneUI.isAnimating || !sidePaneUI.isRequested
+                                || sidePaneUI.controller?.view.isHidden != false || sidePaneUI.divider?.isActive == true {
+                                try? await Task.sleep(for: .milliseconds(8))
+                            }
+                            if !sidePaneUI.takesOver { toggleSidePaneTakeOver() }
+                            for _ in 0..<120 where !sidePaneUI.takesOver || sidePaneUI.divider?.isActive == true {
+                                try? await Task.sleep(for: .milliseconds(8))
+                            }
+                            full = sidePaneUI.takesOver && sidePaneUI.divider?.isActive != true ? "1" : "0"
+                        } else {
+                            full = "0"
+                        }
                     } else if step.op == "D" {
                         // Done tapped where it is drawn, while Messages still rises over the
                         // window: through the shield's own hit, as a finger's touch goes. At
@@ -251,7 +281,7 @@ extension BrowserViewController {
                 report.accessibilityLabel = "rest"
                 lines.append(
                     "\(run.name) want=\(want ? 1 : 0) button=\(debugMessagesButtonSelected ? 1 : 0) owner=\(isMessagesOpen ? 1 : 0) "
-                        + "shown=\(debugMessagesShown ? 1 : 0) page=\(debugPageTakesTouches ? 1 : 0) mid=\(mid) pops=\(pops) popAt=\(popAt) unseen=\(unseen) cut=\(cut) done=\(done) "
+                        + "shown=\(debugMessagesShown ? 1 : 0) page=\(debugPageTakesTouches ? 1 : 0) mid=\(mid) pops=\(pops) popAt=\(popAt) unseen=\(unseen) cut=\(cut) full=\(full) done=\(done) "
                         + "tabs=\(session.tabs.userTabCount(private: false)) form=\(messagesShowsInPane ? "pane" : "surface") chrome=\(debugChromeShown ? 1 : 0) gone=\(debugMessagesGone ? 1 : 0) "
                         + "frames=\(watch.frames),late\(watch.late),worst\(Int((watch.worst * 1000).rounded())),wide\(wide) view=\(debugMessagesViewState)"
                 )

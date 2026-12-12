@@ -42,11 +42,11 @@ extension BrowserViewController {
     /// load's redirect hops are offered to apps until the page commits (a tracker link that ends
     /// in an app), and the tab closes when one takes it.
     @discardableResult
-    func showArrival(_ link: URL, offersRedirects: Bool) -> Tab {
+    func showArrival(_ link: URL, offersRedirects: Bool, askedAt generation: Int? = nil) -> Tab {
         // Without its click identifiers (`LinkTracking`), as Safari loads a link from Mail or
         // Messages. An app that claims the link got it as it was sent, before this.
         let url = LinkTracking.cleanedNoting(link, for: .navigation, at: "open")
-        let tab = arrivalTab()
+        let tab = arrivalTab(askedAt: generation)
         if offersRedirects {
             tab.loadFromOutside(url, closesTabOnHandoff: true)
         } else {
@@ -59,7 +59,7 @@ extension BrowserViewController {
 
     /// The tab arriving content lands in, on screen. Before the saved tabs are in, the tab joins
     /// them and stays on screen (`EngineTabs.restoreSession`).
-    func arrivalTab() -> Tab {
+    func arrivalTab(askedAt generation: Int? = nil) -> Tab {
         // Sheets (Settings, History...) and the previous page's questions close so the new page
         // is what shows. A question closed unanswered gets its safe answer (cancel, deny): its
         // alert is released, and `PromptAnswer` answers with the fallback.
@@ -72,8 +72,9 @@ extension BrowserViewController {
         // (principle 1).
         let isPrivate = showsPrivateMode
         endAddressEditing()
-        // The page is what was asked for: Messages over it gives it back.
-        givePageItsRoom(for: .outside)
+        // The page is what was asked for: Messages over it gives it back, unless Messages was
+        // opened after the request and is still open.
+        givePageItsRoom(for: .outside, askedAt: generation)
         let previous = currentTab?.id
         let tab = tabForArrivingContent(private: isPrivate)
         AppLinkCenter.shared.notePrevious(previous, for: tab)
@@ -183,8 +184,9 @@ extension BrowserViewController {
             if isShowingGallery { dismissGalleryFading() }
             endAddressEditing()
             // The link's page takes the screen: Messages over it gives it back.
-            // If Messages was opened or closed while iOS answered, that newer choice stands (second round 31).
-            if sidePaneUI.messagesGeneration == messagesGeneration { givePageItsRoom(for: .outside) }
+            // If Messages was opened after the request and is still open, that newer choice stands
+            // (second round 31); otherwise the page gets its room, including when Messages was left.
+            givePageItsRoom(for: .outside, askedAt: messagesGeneration)
             let previous = currentTab
             // After the tab on screen, in its mode and profile; with none (the start screen), a
             // tab of the window's mode.

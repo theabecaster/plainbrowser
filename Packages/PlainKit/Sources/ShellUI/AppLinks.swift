@@ -68,6 +68,9 @@ public final class AppLinkCenter {
     private struct Arrival {
         let url: URL
         weak var browser: BrowserViewController?
+        /// The receiving window's `SidePaneUIState.messagesGeneration` when the link arrived, so
+        /// Messages opened after the link stays when iOS answers or the wait times out.
+        var messagesGeneration: Int?
         /// The unloaded tab shown when the answer was late, and the window that made it.
         weak var tab: Tab?
         weak var tabBrowser: BrowserViewController?
@@ -165,7 +168,7 @@ public final class AppLinkCenter {
     /// the scene is active, as a late answer.
     func arrive(_ url: URL, in browser: BrowserViewController) {
         let id = UUID()
-        arrivals[id] = Arrival(url: url, browser: browser)
+        arrivals[id] = Arrival(url: url, browser: browser, messagesGeneration: browser.sidePaneUI.messagesGeneration)
         queue.add(id)
         let scene = browser.viewIfLoaded?.window?.windowScene
         Task {
@@ -190,13 +193,15 @@ public final class AppLinkCenter {
             switch action {
             case .show(let id):
                 guard let arrival = arrivals.removeValue(forKey: id), let browser = browser(for: arrival) else { continue }
-                browser.showArrival(arrival.url, offersRedirects: true)
+                let generation = browser === arrival.browser ? arrival.messagesGeneration : nil
+                browser.showArrival(arrival.url, offersRedirects: true, askedAt: generation)
             case .showUnloaded(let id):
                 guard let arrival = arrivals[id], let browser = browser(for: arrival) else {
                     arrivals[id] = nil
                     continue
                 }
-                let tab = browser.arrivalTab()
+                let generation = browser === arrival.browser ? arrival.messagesGeneration : nil
+                let tab = browser.arrivalTab(askedAt: generation)
                 tab.holdForApp(arrival.url)
                 arrivals[id]?.tab = tab
                 arrivals[id]?.tabBrowser = browser

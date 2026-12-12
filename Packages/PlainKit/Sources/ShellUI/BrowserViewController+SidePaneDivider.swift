@@ -832,6 +832,16 @@ extension BrowserViewController {
         pageArrivesFromPane()
     }
 
+    /// A page asked for before a wait (iOS checking whether an app claims the link): when Messages
+    /// was opened after the request (`generation` is non-nil and differs from
+    /// `sidePaneUI.messagesGeneration`) and Messages is open now, that newer choice stands and
+    /// Messages stays; in every other case the page gets its room as usual, including the side
+    /// pane's page-width rules when Messages is no longer open.
+    func givePageItsRoom(for ask: PageAsk, askedAt generation: Int?) {
+        if let generation, sidePaneUI.messagesGeneration != generation, isMessagesOpen { return }
+        givePageItsRoom(for: ask)
+    }
+
     /// Full Width (or the step to Narrow for a chat's page) ends: see `givePageItsRoom`. True
     /// when the pane steps down to Narrow for it.
     @discardableResult

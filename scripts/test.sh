@@ -234,12 +234,18 @@ run_tests() {
   for a in "$@"; do [[ $a == -only-testing:* || $a == -skip-testing:* ]] || args+=$a; done
   args=(${args:/test/test-without-building})
   local rerun_rc=0
-  local asked=(${(u)fails} ${(u)missing})
+  # One id per test: a failure and a not-reached entry can name the same test in its two spellings.
+  local asked=() seen=() id k
+  for id in $fails $missing; do
+    k=${id%\(\)}
+    (( ${seen[(Ie)$k]} )) && continue
+    seen+=$k; asked+=$id
+  done
   "${args[@]}" ${^asked/#/-only-testing:} -resultBundlePath ${bundle:r}-rerun.xcresult > ${log:r}-rerun.log 2>&1 || rerun_rc=$?
   # Every asked test, as it ended on the second try: failed again, skipped, or not run at all (a
   # retry by id that selects nothing ends cleanly with 0 tests, 2026-12-11).
   local unpassed=() notrun=()
-  if [[ -d ${bundle:r}-rerun.xcresult ]] && out=$(python3 $results xcresult-unpassed ${bundle:r}-rerun.xcresult --list ${bundle:r}-list.json $asked); then
+  if [[ -d ${bundle:r}-rerun.xcresult ]] && out=$(python3 $results xcresult-unpassed ${bundle:r}-rerun.xcresult $asked); then
     unpassed=(${(f)out})
   else
     # No results, or results that cannot be read: nothing asked is known to have passed.

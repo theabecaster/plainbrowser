@@ -17,6 +17,13 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   - Passport's Debug-only Fill Test Code button takes its pane ticket after the code lookup, not at the tap (Codex r86 #4).
   - Some PaneGateTests phase waits use a bare continuation and can hang on a regression instead of failing (Codex r88 note); give them a timeout.
 
+- **The Messages pane can jump while it opens under load (lead, msg-button-taps final runs, 2026-12-12): follow-up, not part of msg-button-taps.**
+  - MessagesButtonTapsTests' frame probe counted a pop (`pops=2`, `popAt=pane:fast,f11`) in testFastTapsWhileTheWindowTurns, run `10@300`, on the Duo inner simulator at 375ebf5cc: the pane's x went 951, 950, 950, 950, then 778 at frame f11 (the window stayed 951 wide; the run ended closed, want=owner=0).
+  - Reading: the pane's opening animation stalled (frame f9 took 81 ms while another lane's simulator job ran on the same Mac), then caught up 172 pt in one frame. A frame stall, not the pane moving against its state.
+  - Rare: 1 run line of 8 at 375ebf5cc, 0 of 12 at 70a2ab92a; ipad-mini showed one pop (`testLeavingTheAppMidWay`, 756 to 506) that passed on rerun; matrix-pops failed the same way on ipad-mini on 2026-12-10, before the pane gate rounds. None of rounds 83-88 touched the button's open animation.
+  - Logs: build/msg-button-taps-proof/matrix-rerun9a/duo-inner/xcodebuild.log, matrix-final9a/ipad-mini/xcodebuild.log, runs/bisect-duo-70a2ab92a.log, matrix-pops/ipad-mini/xcodebuild.log.
+  - Next: rerun on a quiet host; if it shows there, find why the pane's open animation can skip ahead after a stalled frame.
+
 - **Show the page under Full Width or a covered split half (owner decision, 2026-12-10): open.**
   When Messages (or any side pane section) has the whole width, or a split's half is under the
   pane, and the user types an address, picks a tab, opens New Tab or uses Switch to Window, the

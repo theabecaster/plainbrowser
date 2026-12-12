@@ -97,7 +97,7 @@
 2 Packages/PlainKit/Tests/WebEngineTests/DownloadListTests.swift
 2 Packages/PlainKit/Tests/WebEngineTests/EdgeCaseTests.swift
 3 Packages/PlainKit/Tests/WebEngineTests/FaviconServiceTests.swift
-10 Packages/PlainKit/Tests/WebEngineTests/HiddenItemsTests.swift
+8 Packages/PlainKit/Tests/WebEngineTests/HiddenItemsTests.swift
 4 Packages/PlainKit/Tests/WebEngineTests/PoolTests.swift
 1 Packages/PlainKit/Tests/WebEngineTests/PopupTests.swift
 4 Packages/PlainKit/Tests/WebEngineTests/PrivacySeamTests.swift

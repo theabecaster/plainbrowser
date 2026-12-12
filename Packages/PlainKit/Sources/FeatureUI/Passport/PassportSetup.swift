@@ -30,30 +30,47 @@ import SwiftUI
 /// the title, and the line under it.
 struct PassportSetupStatus: View {
     let setup: ChatSetup
+    /// Why setup is not moving: its line replaces the step's (key-recovery-design §2).
+    var problem: SetupProblem?
     /// Centered, for the intro's step; leading, for a list row.
     var centered = false
+    @Environment(\.dynamicTypeSize) private var typeSize
+    /// The Start Fresh alert is up: the mark loses its color too (`passportQuiet`).
+    @Environment(\.passportQuiet) private var quiet
 
     var body: some View {
+        // At the accessibility sizes the mark goes above the words: beside them it left the title
+        // too narrow for one word, and "Messages" broke as "Mes-sages" (matrix-o, 17 at AX5).
         let layout = centered
             ? AnyLayout(VStackLayout(alignment: .center, spacing: Spacing.s))
+            : typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: Spacing.s))
             : AnyLayout(HStackLayout(alignment: .top, spacing: Spacing.m))
         layout {
             Group {
-                if setup.isBusy {
+                if problem == .offline {
+                    Image(systemName: Glyph.offline.rawValue).foregroundStyle(Style.inkSecondary).font(.title3)
+                } else if setup.isBusy {
                     ProgressView()
                 } else {
-                    Image(systemName: "exclamationmark.icloud").foregroundStyle(Style.accent).font(.title3)
+                    Image(systemName: "exclamationmark.icloud").foregroundStyle(quiet ? Style.inkSecondary : Style.accent).font(.title3)
+                        .animation(Motion.crossfadeAnimation, value: quiet)
                 }
             }
             .frame(minWidth: 24, minHeight: 24)
             VStack(alignment: centered ? .center : .leading, spacing: Spacing.xs) {
                 Text(MessagesWording.setupTitle(setup)).font(.body.weight(.semibold)).foregroundStyle(Style.ink)
-                Text(MessagesWording.setupDetail(setup)).font(.footnote).foregroundStyle(Style.inkSecondary)
+                if let detail = problem.map(JoinWording.setupProblem) ?? MessagesWording.setupDetail(setup) {
+                    Text(detail).font(.footnote).foregroundStyle(Style.inkSecondary)
+                        .contentTransition(.opacity)
+                }
             }
             .multilineTextAlignment(centered ? .center : .leading)
             .fixedSize(horizontal: false, vertical: true)
         }
         .accessibilityElement(children: .combine)
+        // The Messages list's setup title is a header too: heading navigation finds both.
+        .accessibilityAddTraits(.isHeader)
         .accessibilityIdentifier("passportSetupStatus")
     }
 }

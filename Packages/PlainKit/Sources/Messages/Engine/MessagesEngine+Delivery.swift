@@ -11,6 +11,12 @@ extension MessagesEngine {
     /// run's first connect, whose account data `resume` already started.
     func didConnect(reconnect: Bool = true) async {
         if reconnect { syncAccountData() }
+        // A code another device showed before the stream was up (a first connect too) or while it
+        // was down: its `join` event is gone (never stored, api §6).
+        Task { await self.refreshLiveJoins() }
+        // A block list sync that could not finish (offline, a failed read or write) goes again,
+        // off the connect's path.
+        if blocksSyncOwed, let token { Task { await self.syncBlocks(token: token) } }
         // The last batch's acknowledgement, if its answer was lost: no new row would repeat it.
         await ackCommitted()
         await requeueUnanswered()

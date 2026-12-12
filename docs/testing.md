@@ -111,8 +111,19 @@ does not exist.
 - A failed test runs once more, alone. If it passes, it is **FLAKY**: the summary says so, and it
   goes into `build/flaky.log` (time, lane, commit, test). The run counts as passed, never silently.
   The macOS `swift test` run and the simulator runs do the same: every failure of a run that
-  reached all its tests is collected first, then the failed ones run once more, together. Only a
-  run cut short (a crash) fails without the second try.
+  reached all its tests is collected first, then the failed ones run once more, together. A
+  `swift test` run cut short (a crash) fails without the second try. On the simulator, tests a
+  crash or a stopped runner kept the first run from reaching are named and join the second try.
+  The second try asks each test by its own id (a Swift Testing function keeps its parentheses,
+  even one named `test...()`). Every test it did not pass is named, failed or not run; one it
+  did not run is never counted as passed. The retry checks test by test, so a plan has one
+  configuration: a test listed twice fails the run instead of a retry. A bundle the list names
+  whole (Swift Testing bundles, whose tests xcodebuild does not list one by one) counts as reached
+  when every test of it the run reports ended without failing; otherwise the whole bundle goes to
+  the second try.
+- A run that ended cleanly but where every test asked skipped itself (a test for another kind of
+  screen) reads **SKIPPED**, never PASS, and names them; it does not fail the run. A run that
+  asked for tests and ran none, or fewer than its list holds, is never a pass.
 - A test that flakes twice in a week goes into `PlainUITests/quarantine.txt` with a date, a reason
   and the lane that fixes it. Tiers 1 and 2 skip it; tier 3 still runs it.
 - A test that fails twice is a failure.

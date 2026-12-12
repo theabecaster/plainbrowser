@@ -188,6 +188,13 @@ public final class PassportCoordinator {
     var found: PassportFoundModel?
     var showsScanner = false
     var showsMyCode = false
+    /// Use Another Device (key-recovery-design §4.2): the new device's code, and the old
+    /// device's question after a scan.
+    var showsJoinCode = false
+    var joinAllow: JoinAllowSheet?
+    @ObservationIgnored private var pendingJoinText: String?
+    /// Scan Again was tapped: the scanner opens once the question's sheet has gone.
+    @ObservationIgnored private var scansAfterJoinAllow = false
     var entry: PassportEntry?
     var toast: PassportToast?
     var notifications = PassportNotifications.State.on
@@ -244,6 +251,56 @@ public final class PassportCoordinator {
         home.askStartFresh()
     }
 
+    /// Use Another Device from outside the Passport (the Messages list, the intro): the code.
+    public func showJoinCode() {
+        root = .home
+        path = []
+        showsMyCode = false
+        scansAfterJoinAllow = false
+        joinAllow = nil
+        showsJoinCode = true
+    }
+
+    /// The Scan Code row (the list's, or the Passport's): the scanner.
+    public func scanJoinCode() {
+        root = .home
+        path = []
+        scanTapped()
+    }
+
+    /// A join code came to the scanner: the scanner closes, and once it has, the question opens
+    /// (it checks the code itself, with the sheet up). Later frames of the same code do nothing.
+    func scannedJoin(_ text: String) {
+        guard pendingJoinText == nil, joinAllow == nil else { return }
+        Signposts.signposter.emitEvent(Signposts.joinScanned)
+        pendingJoinText = text
+        showsScanner = false
+    }
+
+    /// The scanner went away: a code it read opens its question now (a sheet asked for while
+    /// the scanner is still leaving would be dropped).
+    func scannerDismissed() {
+        guard let text = pendingJoinText else { return }
+        pendingJoinText = nil
+        joinAllow = JoinAllowSheet(phase: .checking(text))
+    }
+
+    /// Scan Again under a failed join (a spent code, the wrong one, or one that did not finish):
+    /// the question closes, then the scanner opens for the new code.
+    func scanAgain() {
+        guard joinAllow != nil else { return }
+        scansAfterJoinAllow = true
+        joinAllow = nil
+    }
+
+    /// The question's sheet went away: Scan Again's scanner opens now (a cover asked for while
+    /// the sheet is still leaving would be dropped).
+    func joinAllowDismissed() {
+        guard scansAfterJoinAllow else { return }
+        scansAfterJoinAllow = false
+        scanTapped()
+    }
+
     public func open(_ route: PassportRoute) {
         guard service.account.account?.handle != nil else {
             pendingRoute = route
@@ -274,6 +331,11 @@ public final class PassportCoordinator {
         showsScanner = false
         showsMyCode = false
         entry = nil
+        // A join question, or one a scan was about to open, never covers the notice (review
+        // final33).
+        pendingJoinText = nil
+        scansAfterJoinAllow = false
+        joinAllow = nil
     }
 
     // MARK: Links

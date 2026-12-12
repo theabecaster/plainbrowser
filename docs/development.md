@@ -470,7 +470,7 @@ A UI test that waits 60 s per step ("App animations complete notification not re
 XCUITest calls the app idle only when UIKit's animation states have stopped as often as they
 started (it counts `UIViewAnimationState`'s `animationDidStart:` and `animationDidStop:finished:`;
 plain Core Animation such as the caret's blink is not in that count). Run the test with
-`TEST_RUNNER_PLAIN_MATRIX_ARGS=-PlainIdleProbe` (Debug builds): once a second the app writes
+`TEST_RUNNER_PLAIN_MATRIX_ARGS=-PlainIdleProbe`, or `scripts/matrix.sh --app-arg -PlainIdleProbe`, which also brings the log back as `<out>/<row>/plain-idle-probe.log` (Debug builds): once a second the app writes
 `tmp/plain-idle-probe.log` in its data container (`xcrun simctl get_app_container <udid>
 dev.abrahamgonzalez.plainbrowser data`) with each UIKit animation state still open after 2 s (its
 animations' key paths, layers and the stacks that added them), each property animator still

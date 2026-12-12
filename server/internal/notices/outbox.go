@@ -351,7 +351,9 @@ func (s *Service) push(ctx context.Context, tx pgx.Tx, account ids.ID, done []id
 	if len(devs) == 0 {
 		return "no_device", nil, nil, nil
 	}
-	payload, _ := json.Marshal(map[string]any{"aps": map[string]any{"alert": map[string]any{"loc-key": PushKey}}})
+	// mutable-content: the app's notification extension sees it, so a phone signed out since
+	// shows Plain's quiet signed-out row instead (review 117-2, app NotificationPresenter).
+	payload, _ := json.Marshal(map[string]any{"aps": map[string]any{"alert": map[string]any{"loc-key": PushKey}, "mutable-content": 1}})
 	var tokensGone []gone
 	var took []ids.ID
 	retry := false

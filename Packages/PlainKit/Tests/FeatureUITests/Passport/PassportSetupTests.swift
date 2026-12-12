@@ -41,17 +41,41 @@ struct PassportSetupTests {
         #expect(flow.setup == nil)
     }
 
-    /// Start Fresh in the intro behind a stale sign-in, an emailed-code account: the code is the
-    /// Passport's to ask for, so the line sends the person on; the choice stays.
-    @Test func theIntrosStartFreshSendsAnEmailAccountOn() async throws {
+    /// Start Fresh in the intro behind a stale sign-in, an emailed-code account: the intro asks
+    /// for the emailed code in place (key-recovery-design §8.1 f), then starts fresh.
+    @Test func theIntrosStartFreshAsksTheEmailedCodeInPlace() async throws {
         let service = PassportFixtureService.signedIn()
         let account = try #require(service.account.account)
         service.show(.settingUp(account), setup: .keyMissing, method: .email)
         service.script.setUpNeedsReauth = true
         let flow = flow(service)
-        await flow.startFresh()
-        #expect(flow.startFreshFailed && flow.startFreshNeedsPassport)
+        let starting = Task { await flow.startFresh() }
+        // The flow waits on the code alert: it answers here, as the person would.
+        for _ in 0..<10_000 where !flow.introAsksCode { await Task.yield() }
+        #expect(flow.introAsksCode, "no code asked")
+        #expect(service.calls.contains("emailReauthStart"))
+        flow.answerIntroCode(service.script.emailCode)
+        await starting.value
+        #expect(!flow.introAsksCode)
+        #expect(!flow.startFreshFailed && !flow.startFreshNeedsPassport)
+        #expect(flow.setup == nil)
+    }
+
+    /// Cancel on that code: nothing failed, and the choice stays.
+    @Test func cancellingTheIntrosEmailedCodeKeepsTheChoice() async throws {
+        let service = PassportFixtureService.signedIn()
+        let account = try #require(service.account.account)
+        service.show(.settingUp(account), setup: .keyMissing, method: .email)
+        service.script.setUpNeedsReauth = true
+        let flow = flow(service)
+        let starting = Task { await flow.startFresh() }
+        for _ in 0..<10_000 where !flow.introAsksCode { await Task.yield() }
+        #expect(flow.introAsksCode, "no code asked")
+        flow.answerIntroCode(nil)
+        await starting.value
+        #expect(!flow.startFreshFailed)
         #expect(flow.setup == .keyMissing)
+        #expect(!service.calls.contains(where: { $0.hasPrefix("emailReauthFinish") }))
     }
 
     /// The same with Sign in with Apple: Apple's sheet proves it there, and Start Fresh goes on.
@@ -124,8 +148,10 @@ struct PassportSetupTests {
         #expect(ChatSetup.keyMissing.isBusy && !ChatSetup.keyMissing.waits)
         #expect(ChatSetup.publishing.isBusy && ChatSetup.waitingForKey.isBusy)
         #expect(!ChatSetup.tooManyDevices.isBusy)
-        #expect(MessagesWording.startFreshWarning(isPad: false).contains("iPhone"))
-        #expect(MessagesWording.startFreshWarning(isPad: true).contains("iPad"))
+        // The tightened line (key-recovery-design §0.1): what stays, who is signed out, what friends see.
+        #expect(MessagesWording.startFreshWarning(isPad: false)
+            == "Earlier messages stay on your other devices, which are signed out. Friends see a new key.")
+        #expect(MessagesWording.startFreshTitle(isPad: true) == "Start fresh on this iPad?")
     }
 
     /// "Update Plain to use Messages." comes with its button.

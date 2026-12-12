@@ -212,11 +212,19 @@ extension MessagesEngine {
             await eraseLocal(deleteAccountKey: false)
         }
         pendingSwitch = nil
+        // A joined key an earlier sign-out or removal here could not delete goes before a new
+        // session starts; while it cannot (a locked phone), no session of its account starts,
+        // which could use it again (review final26), nor while the notes cannot be read (final29).
+        // The sign-in can be tried again.
+        if let account = ID16(uuidString: accountID), forgetNotedJoinedKeys()?.contains(account) != false {
+            throw MessagesError.server(code: "keychain")
+        }
         do { try config.secrets.write(.session, raw) } catch { throw MessagesError.server(code: "keychain") }
         // Signed in again: the old session's check credential (review N15) has done its work.
         try? config.secrets.delete(.endedSession)
         // Whatever ran under the session before (an enrollment, a late answer) stops here.
         sessionEpoch += 1
+        forgetOwedBlocksSync()
         endSetupWatches()
         endNotice = nil
         setSetupStep(.publishing)
@@ -383,6 +391,12 @@ extension MessagesEngine {
         // The device's keys: kept from an attempt whose answer never came, else new.
         let previousDevice = session.enrolled ? nil : session.deviceID.flatMap(ID16.init(uuidString:))
         let serverHead = try current.list.map { try $0.parsed() }
+        // Nothing below builds on a list this phone cannot check: signed by the key it names, for
+        // this account. A server showing anything else is refused before any key signs a
+        // successor to it, whichever key that would be.
+        if let serverHead, !serverHead.isSignedByOwnKey || serverHead.list.accountID != account {
+            throw MessagesError.server(code: "list_unverified")
+        }
         var deviceID = ID16.random()
         var key = DeviceKey()
         var idempotency = Identifiers.makeClientID(nowMs: nowMs).uuidString
@@ -408,31 +422,85 @@ extension MessagesEngine {
         self.session = stored
         saveSession()
 
-        var accountKey = try config.secrets.accountKey(account)
-        let pendingKey = try config.secrets.read(.pendingAccountKey(account)).map { try AccountKey(seed: $0) }
+        // The key iCloud Keychain holds that signs the server's list (it may hold others: keys
+        // retired since, or one newer than this read); with no list yet, the one it holds.
+        var accountKey = try serverHead.map { try config.secrets.accountKey(account, signing: $0.list.accountKey) }
+            ?? config.secrets.accountKeys(account).first
+        // This device's own copy (a key a scan brought, or one it made by Start Fresh) serves when
+        // it is the one the server's list is signed by (key-recovery-design §7.3).
+        let local = try? config.secrets.localAccountKey(account)
+        if let local, let serverHead, local.key.publicKey == serverHead.list.accountKey,
+           accountKey?.publicKey != serverHead.list.accountKey, !(replaceKey && local.provenance == .joined)
+        {
+            // A key a scan brought serves with the checkpoint it came with, checked below before
+            // it signs anything; one without (an orphan from an earlier sign-in) goes.
+            if local.provenance != .joined || joinCheckpoint(for: local.key.publicKey) != nil {
+                accountKey = local.key
+            } else {
+                try? config.secrets.deleteLocalAccountKey(account)
+            }
+        }
+        // Signed out while the list was read: nothing below may write a key for this session.
+        try stillCurrent(epoch, token)
+        let pending = try config.secrets.pendingAccountKey(account)
+        let pendingKey = pending?.key
+        // A Start Fresh of this phone that the server took and that never settled (its answer
+        // lost; a sign-out that could not ask kept it): its key serves when it signs the list,
+        // whether or not this device is in it, and no second replacement is needed.
+        var replacing = replaceKey
+        if let pendingKey, let serverHead, serverHead.isSignedByOwnKey, pendingKey.publicKey == serverHead.list.accountKey,
+           accountKey?.publicKey != pendingKey.publicKey
+        {
+            let held = try? config.secrets.localAccountKey(account)
+            if held?.key.publicKey != pendingKey.publicKey {
+                try keepAsideBeforeReplacing(account, with: pendingKey)
+                try config.secrets.storeMade(pendingKey, replacing: pending?.replaces ?? held?.key.publicKey ?? pendingKey.publicKey, account: account)
+            }
+            accountKey = pendingKey
+            replacing = false
+        } else if let serverHead, serverHead.isSignedByOwnKey, accountKey?.publicKey != serverHead.list.accountKey,
+                  let kept = try? config.secrets.keptAccountKey(account, signing: serverHead.list.accountKey)
+        {
+            // A key kept apart (one the server may hold) signs the list: it serves again, as
+            // this device's own copy.
+            try keepAsideBeforeReplacing(account, with: kept)
+            try config.secrets.storeMade(kept, replacing: kept.publicKey, account: account)
+            accountKey = kept
+            replacing = false
+        }
         let signed: SignedDeviceList
         var prekeys: [SignedPrekey]
         let now = nowMs
         if let serverHead, serverHead.list.device(deviceID)?.deviceKey == key.publicKey {
             // The earlier attempt was accepted: the session is bound (or binds now with a repeat).
-            // Its prekeys are the ones it sent, which the server holds (review M13).
+            // Its prekeys are the ones it sent, which the server holds (review M13). Only a list
+            // this phone can vouch for counts: signed by a key it holds, and past the checkpoint
+            // a scan brought with that key. Anything else is a server making up an answer.
+            guard serverHead.isSignedByOwnKey, let vouching = accountKey, vouching.publicKey == serverHead.list.accountKey,
+                  try await headPassesJoinCheckpoint(serverHead, key: vouching, account: account, token: token, epoch: epoch)
+            else { throw MessagesError.server(code: "list_unverified") }
             signed = serverHead
             prekeys = (session.enrollmentPrekeys ?? []).compactMap { try? SignedPrekey(pk: $0.pk, sig: $0.sig) }
-            // A replacement the server took while its answer was lost: its key syncs now.
-            if let pendingKey, pendingKey.publicKey == serverHead.list.accountKey {
-                try promoteAccountKey(pendingKey, account: account)
-                accountKey = pendingKey
+            // A replacement the server took while its answer was lost (taken up above): its key
+            // syncs now.
+            if let pendingKey, accountKey?.publicKey == pendingKey.publicKey {
+                try promoteAccountKey(pendingKey, account: account, retiring: pending?.replaces)
             }
-            if accountKey?.publicKey != serverHead.list.accountKey { accountKey = nil }
         } else if let serverHead {
-            if accountKey?.publicKey != serverHead.list.accountKey, !replaceKey {
+            if accountKey?.publicKey != serverHead.list.accountKey, !replacing {
                 // The key is on the person's other device: iCloud Keychain brings it, usually in
                 // seconds. A first-time user sees "Waiting for iCloud Keychain", never a dead end.
                 keyWanted = (account, serverHead.list.accountKey)
                 accountKey = try await waitForAccountKey(account, serverHead.list.accountKey, asked: asked, epoch: epoch, token: token)
             }
-            if let accountKey, accountKey.publicKey == serverHead.list.accountKey {
-                // The key is here: the ask, if it was up, gives way to the work.
+            if let key = accountKey, key.publicKey == serverHead.list.accountKey, !replacing,
+               try await headPassesJoinCheckpoint(serverHead, key: key, account: account, token: token, epoch: epoch) == false
+            {
+                accountKey = nil
+            }
+            if let accountKey, accountKey.publicKey == serverHead.list.accountKey, !replacing {
+                // The key is here: the ask, if it was up, gives way to the work. (Start Fresh at
+                // the device cap makes a new key all the same: its one-device list is never full.)
                 setSetupStep(.publishing)
                 let list = try enrollmentList(
                     serverHead: serverHead, devices: current.devices ?? [], newDevice: (deviceID, key.publicKey),
@@ -449,7 +517,7 @@ extension MessagesEngine {
                     )
                 }
             } else {
-                guard replaceKey else {
+                guard replacing else {
                     // The wait ran out: the person decides (Start Fresh), and the phone keeps
                     // looking for the key meanwhile.
                     try stillCurrent(epoch, token)
@@ -464,29 +532,135 @@ extension MessagesEngine {
                 // Set Up Again (protocol §6): a new account key, held on this device only until
                 // the server takes it. Contacts see "identity changed"; the other devices of
                 // the old list are signed out and told why (auth §7.6).
+                // A pending key that does not sign the list was never taken, is still on its way,
+                // or was taken and retired since by another phone's Start Fresh. It is sent again
+                // until the server says which: a new key now could cost the one a late request
+                // makes the account's. Refused as retired, a new key is made (below); it stays here meanwhile.
                 let newKey = pendingKey ?? AccountKey()
-                try config.secrets.write(.pendingAccountKey(account), newKey.signing.seed)
+                // Sent before on a list another key signed: which send lands is unknown, so no
+                // key is named as the one it replaced (a list it signed, replayed later, would
+                // otherwise retire a newer key in iCloud Keychain). It names itself: nothing. A
+                // pending key from an older build names no earlier list at all, which is the same:
+                // unknown (review adv15).
+                let replaces: Bytes32 = if newKey == pendingKey, pending?.replaces != serverHead.list.accountKey {
+                    newKey.publicKey
+                } else { serverHead.list.accountKey }
+                try config.secrets.storePending(newKey, replacing: replaces, account: account)
+                // This device's own copy, with the key it replaces, before anything is sent: a
+                // lost answer, a crash or a late iCloud copy of the old key never leaves the new
+                // key only in iCloud Keychain (key-recovery-design §7.3). Unused until the server
+                // takes it (enrollment uses a local key only when it signs the server's list).
+                // A copy of its own that still signs the server's list (a key a scan brought)
+                // stays until the server says yes: a refused Start Fresh never costs this phone
+                // the key it set up with. The pending item holds the new key meanwhile.
+                let held = try? config.secrets.localAccountKey(account)
+                let heldServes = held?.key.publicKey == serverHead.list.accountKey
+                // A key this phone made that nothing has settled (iCloud Keychain does not hold
+                // it: an earlier Start Fresh the server may have taken, or one it refused since as
+                // retired) stays too, until this one lands (below): the server's word alone never
+                // costs the account a key it may still use.
+                let heldUnsettled = held.map {
+                    guard case .made = $0.provenance, $0.key != newKey else { return false }
+                    // A read that fails counts as not held: kept.
+                    return (try? config.secrets.accountKey(account, signing: $0.key.publicKey)) == nil
+                } ?? false
+                if !heldServes, !heldUnsettled {
+                    try config.secrets.storeMade(newKey, replacing: replaces, account: account)
+                }
                 let list = try DeviceListBuilder.replacement(
                     after: serverHead, newAccountKey: newKey.publicKey, newDevice: (deviceID, key.publicKey), nowMs: now
                 )
                 signed = try SignedDeviceList(signing: list, with: newKey)
                 prekeys = try makePrekeys(account: account, device: deviceID, listVersion: list.version, key: key, existing: [])
                 try saveEnrollmentPrekeys(prekeys, epoch: epoch, token: token)
-                try await sendEnrollment(token: token) { () async throws(APIError) in
-                    try await self.api.run(
-                        "POST", "/v1/account/identity/replace", token: token,
-                        body: Wire.IdentityRequest(
-                            deviceID: deviceID, accountKey: newKey.publicKey, list: Wire.SignedList(signed),
-                            prekeys: prekeys.map(Wire.SignedPK.init)
-                        ),
-                        idempotencyKey: idempotency
-                    )
+                // From here the server may take it, whatever this phone hears back (a refusal is
+                // its word too): the key stays on this phone, pending or kept apart, until it
+                // signs a list read here (`setAsideIfUnsynced`).
+                do {
+                    try await sendEnrollment(token: token) { () async throws(APIError) in
+                        try await self.api.run(
+                            "POST", "/v1/account/identity/replace", token: token,
+                            body: Wire.IdentityRequest(
+                                deviceID: deviceID, accountKey: newKey.publicKey, list: Wire.SignedList(signed),
+                                prekeys: prekeys.map(Wire.SignedPK.init)
+                            ),
+                            idempotencyKey: idempotency
+                        )
+                    }
+                } catch let error as APIError where error.code == "bad_signature" && newKey == pendingKey {
+                    // The list is this device's own, signed as it should be: the server refuses
+                    // only the key, which it retired (devices.go), for good. An error answer is
+                    // not signed, and the key may be the account's only copy (taken, its answer
+                    // lost): this Start Fresh runs again with a new one only when the lists show
+                    // it retired (a list it signed, then a newer one signed by another key); else
+                    // it stays pending and the next look settles it. Even then the lists are the
+                    // server's (a head signed by a key it made could claim it), so the key is
+                    // never deleted here: it moves to this phone's own copy, which stays until the
+                    // new key lands (`heldUnsettled`), read as signing the list. The copy it takes
+                    // the place of is one only this phone holds (an earlier Start Fresh's, iCloud
+                    // Keychain without it) only when the lists show that one retired too; a key a
+                    // scan brought, or one iCloud Keychain holds, is still on another device. The
+                    // refusal already cleared the request's device and idempotency key.
+                    try stillCurrent(epoch, token)
+                    guard try await accountKeyWasRetired(newKey.publicKey, account: account, token: token) else {
+                        throw MessagesError.server(code: "key_unconfirmed")
+                    }
+                    if let held = try config.secrets.localAccountKey(account), held.key != newKey, case .made = held.provenance,
+                       try config.secrets.accountKey(account, signing: held.key.publicKey) == nil
+                    {
+                        guard try await accountKeyWasRetired(held.key.publicKey, account: account, token: token) else {
+                            throw MessagesError.server(code: "key_unconfirmed")
+                        }
+                    }
+                    try stillCurrent(epoch, token)
+                    if (try config.secrets.localAccountKey(account))?.key != newKey {
+                        try keepAsideBeforeReplacing(account, with: newKey)
+                        try config.secrets.storeMade(newKey, replacing: pending?.replaces ?? serverHead.list.accountKey, account: account)
+                    }
+                    try? config.secrets.deletePendingAccountKey(account)
+                    return try await enroll(replaceKey: true)
                 }
-                // Only now, with the server's yes, does the key reach iCloud Keychain.
-                try promoteAccountKey(newKey, account: account)
+                // Signed out while the answer was on its way: this session writes nothing more.
+                // The new key stays pending, unresolved; the sign-out's pass settles it with its
+                // token while that still works (`settleUnresolvedKeys`).
+                try stillCurrent(epoch, token)
+                // The server's yes is a moment old, and another phone may have started fresh
+                // since: the key reaches iCloud Keychain only once a list read now is signed by
+                // it, as every key that goes there (a lost answer, a sign-out's pass). No answer:
+                // it stays pending, and the next try reads the list first.
+                // A list read now that this key does not sign (another phone's Start Fresh, or a
+                // server showing an older or a broken list) proves nothing about the key the
+                // server just took: it stays pending too, and the next look settles it by the
+                // list then (a key that turns out replaced is kept until the next sign-in).
+                let now: Wire.DevicesResponse = try await api.call("GET", "/v1/accounts/\(account.uuidString)/devices", token: token)
+                try stillCurrent(epoch, token)
+                guard let head = try now.list?.parsed(), head.isSignedByOwnKey, head.list.accountKey == newKey.publicKey else {
+                    throw MessagesError.server(code: "replaced_since")
+                }
+                // This device keeps its own copy too, with the key it replaced (§7.3), and a joined
+                // key is forgotten. The new key gets its own item in iCloud Keychain, which nothing
+                // writes over; the replaced key, retired by the server's yes, leaves it. A resend
+                // on a list another key signed names none (`replaces` names the key itself): its
+                // yes may answer a replay of the first send's list, so no key leaves iCloud
+                // Keychain on it (review final21).
+                let retired: Bytes32? = replaces == newKey.publicKey ? nil : replaces
+                try keepAsideBeforeReplacing(account, with: newKey)
+                try config.secrets.storeMade(newKey, replacing: replaces, account: account)
+                try promoteAccountKey(newKey, account: account, retiring: retired)
                 accountKey = newKey
             }
         } else {
+            // A scan proved the account has a list (its checkpoint): a server showing none is
+            // refused, and no first list is ever signed under it (protocol §6A step 4).
+            if self.session?.joinCheckpointVersion != nil { throw MessagesError.server(code: "join_checkpoint") }
+            // So is one shown to a phone holding a key only it has (a Start Fresh still pending; a
+            // key it made that iCloud Keychain does not hold): replacing needed a list, and that
+            // key may sign it. A first key now would see it deleted once the server says yes.
+            let unsettledHere = (try? config.secrets.localAccountKey(account)).map {
+                guard case .made = $0.provenance, $0.key != accountKey else { return false }
+                return (try? config.secrets.accountKey(account, signing: $0.key.publicKey)) == nil
+            } ?? false
+            if (pendingKey != nil && pendingKey != accountKey) || unsettledHere { throw MessagesError.server(code: "list_missing") }
             let first = accountKey ?? AccountKey()
             try config.secrets.store(first, account: account)
             accountKey = first
@@ -520,6 +694,9 @@ extension MessagesEngine {
         let head = signed
         let ownPrekeys = prekeys
         let reseedFrom = Int64(now) - Int64(FixedChoices.messagesHistoryReseedWindow * 1000)
+        // History stays with its key (§4.4 rule 5): under a key a scan brought, this phone's
+        // earlier messages stay its own and none go up to the account's log.
+        let joinedKey = local.map { $0.provenance == .joined && $0.key == accountKey } ?? false
         try await store.write { db in
             let contact = try db.contactID(account, nowMs: now)
             try db.execute(
@@ -552,13 +729,17 @@ extension MessagesEngine {
             try db.setEngineValue("history.resend-deletions", Data([1]))
             // The restored log has its own trim point: it is learned again from 0.
             try db.setEngineValue("history.floor", nil)
-            try db.execute(
-                sql: """
-                    INSERT OR IGNORE INTO history_seed (message_id)
-                    SELECT id FROM message WHERE seq IS NOT NULL AND kind IN (0, 2, 5) AND server_at >= ?
-                    """,
-                arguments: [reseedFrom]
-            )
+            if joinedKey {
+                try db.execute(sql: "DELETE FROM history_seed")
+            } else {
+                try db.execute(
+                    sql: """
+                        INSERT OR IGNORE INTO history_seed (message_id)
+                        SELECT id FROM message WHERE seq IS NOT NULL AND kind IN (0, 2, 5) AND server_at >= ?
+                        """,
+                    arguments: [reseedFrom]
+                )
+            }
             for p in ownPrekeys {
                 try db.execute(
                     sql: "INSERT OR REPLACE INTO own_prekey (prekey_id, public_key, not_before, not_after, state, delete_by) VALUES (?, ?, ?, ?, 0, ?)",
@@ -610,6 +791,24 @@ extension MessagesEngine {
         keyWanted = nil
         self.session = latest
         saveSession()
+        // A Start Fresh that never became the account's key (refused, or the key came another way
+        // meanwhile) leaves no copy of its key in a slot that could pass for the account's: it is
+        // kept apart (below) until promoted or the account is deleted; a copy of a key the list
+        // left goes.
+        let signer = signed.list.accountKey
+        // A key made here that iCloud Keychain lacks (sent by Start Fresh or not) is kept apart
+        // first, whatever this enrollment's list: that list and the yes to it are the server's word (a replayed list, a made-up
+        // yes, a made-up refusal). It never stays in a slot where it could pass for the account's.
+        if let pendingKey {
+            // The key this enrollment signed with is a Start Fresh's that never settled (kept
+            // from an earlier sign-in): it signs the list now, so it syncs.
+            if pendingKey.publicKey == signer { try? promoteAccountKey(pendingKey, account: account, retiring: pending?.replaces) }
+            else if setAsideIfUnsynced(pendingKey, account: account) { try? config.secrets.deletePendingAccountKey(account) }
+        }
+        if let held = try? config.secrets.localAccountKey(account), held.key.publicKey != signer {
+            let free: Bool = if case .made = held.provenance { setAsideIfUnsynced(held.key, account: account) } else { true }
+            if free { try? config.secrets.deleteLocalAccountKey(account) }
+        }
         setSetupStep(.publishing)
         emitAccount()
         emit(.codeFingerprint(SafetyNumber.codeFingerprint(accountKey: head.list.accountKey)))
@@ -651,7 +850,7 @@ extension MessagesEngine {
         let deadline = nowMs + UInt64(asked ? 0 : max(0, config.accountKeyWait) * 1000)
         if !asked { setSetupStep(.waitingForKey) }
         while true {
-            if let key = try config.secrets.accountKey(account), key.publicKey == wanted {
+            if let key = try config.secrets.accountKey(account, signing: wanted) {
                 setSetupStep(.publishing)
                 return key
             }
@@ -669,7 +868,7 @@ extension MessagesEngine {
         guard sessionEpoch == epoch, let session, session.keyAsked == true, !session.enrolled, !session.invalid, !session.banned else { return }
         if setupStep == .publishing || setupStep == .waitingForKey { setSetupStep(.keyMissing) }
         guard setupStep == .keyMissing, let wanted = keyWanted else { return }
-        if let key = try? config.secrets.accountKey(wanted.account), key.publicKey == wanted.key { return }
+        if (try? config.secrets.accountKey(wanted.account, signing: wanted.key)) != nil { return }
         watchForAccountKey()
     }
 
@@ -709,16 +908,28 @@ extension MessagesEngine {
         }
         // Start Fresh is under way: its answer decides.
         guard enrollTask == nil else { return true }
-        guard let key = try? config.secrets.accountKey(account), key.publicKey == wanted else { return true }
+        guard (try? config.secrets.accountKey(account, signing: wanted)) != nil else { return true }
         keyWatch = nil
         await resume()
         return false
     }
 
-    /// The new account key, accepted by the server, becomes the account key and syncs.
-    private func promoteAccountKey(_ key: AccountKey, account: ID16) throws {
-        try config.secrets.store(key, account: account)
-        try? config.secrets.delete(.pendingAccountKey(account))
+    /// A new account key, read as signing the server's list, syncs: its own item in iCloud
+    /// Keychain, beside any other key there (a newer one another phone wrote meanwhile stays, and
+    /// the list says which serves). Then the pending copy goes. `retiring`: the key it replaced,
+    /// when known (for older builds' single item).
+    /// A pending Start Fresh key goes only when it is the key promoted: another one may still
+    /// be on its way to the server, and nothing here proves it never lands.
+    /// `retiring`: the key `key` replaced, which its signing the list proves the server retired:
+    /// the older builds' item moves off it, and its own item leaves iCloud Keychain.
+    func promoteAccountKey(_ key: AccountKey, account: ID16, retiring: Bytes32? = nil) throws {
+        try config.secrets.store(key, account: account, retiring: retiring)
+        // In iCloud Keychain now: no copy kept apart is needed.
+        try? config.secrets.delete(.keptAccountKey(account, key.publicKey))
+        if let retiring, retiring != key.publicKey { try? config.secrets.forgetRetiredAccountKey(retiring, account: account) }
+        if (try? config.secrets.pendingAccountKey(account))??.key.publicKey == key.publicKey {
+            try? config.secrets.deletePendingAccountKey(account)
+        }
     }
 
     /// The enrollment's prekeys are kept with the session before they are sent: a lost answer
@@ -761,12 +972,77 @@ extension MessagesEngine {
     /// it holds and the server lacks was lost in the restore, and goes back up. Against an older
     /// server (no `restores`) the union stays, as before.
     func syncBlocks(token: String) async {
-        // A block or unblock made here, or a `block` row, while the list was on its way would
-        // be undone by that older list: the list is read again (at most three times).
-        for _ in 0..<3 {
-            let changes = blockChanges
-            guard await syncBlocksOnce(token: token, unless: changes) else { return }
+        // One at a time. A caller while one runs waits for it, and for the pass it runs again
+        // for that caller, so an enrollment still goes online only once the list was taken.
+        if let running = blocksSync {
+            blocksSyncAgain = true
+            await running.value
+            return
         }
+        let sync = Task { await self.runBlocksSyncs(token: token) }
+        blocksSync = sync
+        await sync.value
+    }
+
+    private func runBlocksSyncs(token: String) async {
+        var token = token
+        while true {
+            blocksSyncAgain = false
+            // A block or unblock made here, or a `block` row, while the list was on its way would
+            // be undone by that older list: the list is read again (at most three times).
+            for _ in 0..<3 {
+                let changes = blockChanges
+                guard await syncBlocksOnce(token: token, unless: changes) else { break }
+            }
+            // Asked for while this one ran: again, under the session there is now. Ended with no
+            // suspension after the check, so no caller is left waiting on a sync that is over.
+            guard blocksSyncAgain, let current = self.token else {
+                blocksSync = nil
+                return
+            }
+            token = current
+        }
+    }
+
+    /// This phone's storage failed under a block sync: it goes again after a rest.
+    private func retryBlocksSyncLater() {
+        blocksSyncOwed = true
+        scheduleBlocksRetry()
+    }
+
+    /// One retry waits at a time.
+    func scheduleBlocksRetry() {
+        guard blocksRetry == nil else { return }
+        let epoch = sessionEpoch, sleep = config.sleep
+        blocksRetry = Task { [weak self] in
+            await sleep(FixedChoices.messagesWriteRetryDelay)
+            await self?.retryBlocksSync(epoch: epoch)
+        }
+    }
+
+    private func retryBlocksSync(epoch: Int) async {
+        // Another session's retry, or one called off: it ends, and leaves the current one's alone.
+        guard sessionEpoch == epoch, !Task.isCancelled else { return }
+        blocksRetry = nil
+        guard blocksSyncOwed else { return }
+        // The session file does not hold the owed sync yet: written again, and again after a
+        // rest until it holds, so a relaunch still sends it.
+        if !blocksOwedSaved {
+            blocksOwedSaved = saveSession()
+            if !blocksOwedSaved { scheduleBlocksRetry() }
+        }
+        // Away from Plain, the owed sync itself waits for the next connect (`didConnect`). While
+        // a sync runs, it is left alone: its own failure owes the next one, so retries never
+        // wait on it or pile up behind a slow network.
+        guard active, blocksSync == nil, let token else { return }
+        await syncBlocks(token: token)
+    }
+
+    /// The block sync owed and its retry belong to the session that ends.
+    func forgetOwedBlocksSync() {
+        blocksSyncOwed = false
+        blocksRetry?.cancel()
+        blocksRetry = nil
     }
 
     /// No Block or Unblock of this phone is under way, and none finished since `changes`.
@@ -780,14 +1056,30 @@ extension MessagesEngine {
         let answer: Wire.BlocksResponse
         do { answer = try await api.call("GET", "/v1/blocks", token: token) } catch {
             handleSessionError(error, token: token)
+            if self.token == token { blocksSyncOwed = true }
             return false
         }
         guard self.token == token else { return false }
         guard blocksSettled(since: changes) else { return true }
         let server = Set(answer.accounts.map(\.uuidString))
-        let local = Set((try? await store.read { db in try String.fetchAll(db, sql: "SELECT account_id FROM block") }) ?? [])
-        let seen = ((try? await store.read { db in try db.engineValue("blocks.restores") }) ?? nil)
-            .flatMap { UInt64(String(decoding: $0, as: UTF8.self)) }
+        // This phone's blocks and the last restore it saw, in one read. A read that fails ends
+        // this sync's block step: nothing is pushed, deleted or marked, and it goes again after a
+        // rest. Read as empty, a restore's lost blocks would not go back up, the restore would be
+        // marked seen, and the next sync would delete them here: a blocked person unblocked.
+        let held: (local: Set<String>, seen: UInt64?)
+        do {
+            held = try await store.read { db in
+                let local = Set(try String.fetchAll(db, sql: "SELECT account_id FROM block"))
+                let seen = try db.engineValue("blocks.restores").flatMap { UInt64(String(decoding: $0, as: UTF8.self)) }
+                return (local, seen)
+            }
+        } catch {
+            Self.logFailure("messages.syncBlocksRead", error)
+            // A late failure of a session that ended owes the new one nothing.
+            if self.token == token { retryBlocksSyncLater() }
+            return false
+        }
+        let local = held.local, seen = held.seen
         let restored = answer.restores.map { now in seen.map { now > $0 } ?? (now > 0) } ?? true
         var pushed = Set<String>()
         if restored {
@@ -800,7 +1092,10 @@ extension MessagesEngine {
                 } catch {
                     handleSessionError(error, token: token)
                     // Kept here: the next read of the list tries again.
-                    if error.isUnknownOutcome { return false }
+                    if error.isUnknownOutcome {
+                        if self.token == token { blocksSyncOwed = true }
+                        return false
+                    }
                 }
             }
         }
@@ -818,12 +1113,10 @@ extension MessagesEngine {
                 for account in gone { try db.execute(sql: "DELETE FROM block WHERE account_id = ?", arguments: [account]) }
             if let restores = answer.restores { try db.setEngineValue("blocks.restores", Data(String(restores).utf8)) }
         }) != nil else {
-            Task { [weak self, sleep = config.sleep] in
-                await sleep(FixedChoices.messagesWriteRetryDelay)
-                await self?.syncBlocks(token: token)
-            }
+            if self.token == token { retryBlocksSyncLater() }
             return false
         }
+        if self.token == token { blocksSyncOwed = false }
         for account in missing.compactMap(ID16.init(uuidString:)) { await typingEnded(byBlocked: account) }
         if !missing.isEmpty || !gone.isEmpty || !pushed.isEmpty { await publishAll() }
         return false
@@ -1003,6 +1296,9 @@ extension MessagesEngine {
             throw surfacedError
         }
         startLoops()
+        // Ready by Start Fresh: this phone scans codes at once, as after any enrollment (a
+        // second phone signing in meanwhile is not told to update this one).
+        await reportJoinCapable()
     }
 
     /// Try Again (too many devices): setup runs once more.
@@ -1054,32 +1350,68 @@ extension MessagesEngine {
     func signOut() async {
         await boot()
         let held = token
+        // A key a scan brought leaves the Keychain with Sign Out, not after it (§7.3: the phone
+        // may be borrowed, and put away the moment it says signed out). What still needs it (the
+        // settings, sealed under it as they go; the removal from the list, signed with it) gets a
+        // copy in memory, for this launch only: quit before it went, and it is dropped with the
+        // key. What is sealed already waits on disk with the sign-out, as any phone's.
+        let joinedKey = holdsJoinedKey() ? session.flatMap { ID16(uuidString: $0.accountID) }.flatMap(ownAccountKey) : nil
         var leftovers: SignOutLeftovers?
         if held != nil {
             await flushBeforeSignOut()
             leftovers = await accountDataLeftovers()
         }
-        let removal = leftovers == nil ? deviceRemoval() : nil
+        let removal = leftovers == nil ? deviceRemoval(key: joinedKey) : nil
         let kept = held.map(keepPendingSignOut) ?? true
+        var unsaved: SignOutLeftovers?
         if kept, let leftovers, let raw = held.flatMap(Base64URL.decode), let id = PendingSignOuts.id(of: raw) {
-            saveLeftovers(leftovers, id: id)
+            if joinedKey == nil {
+                saveLeftovers(leftovers, id: id)
+            } else {
+                // What is sealed already (history records, forgets, the saved name) needs no key
+                // to send: it waits with the sign-out on disk, as any phone's, and is never lost
+                // with the key. The settings are sealed only as they go: they go once, now, with
+                // the copy of the key in memory.
+                var sealed = leftovers
+                sealed.settings = []
+                sealed.settingsKnown = nil
+                saveLeftovers(sealed, id: id)
+                var settings = SignOutLeftovers(account: leftovers.account)
+                settings.settings = leftovers.settings
+                settings.settingsKnown = leftovers.settingsKnown
+                settings.accountKey = leftovers.accountKey
+                settings.listVersion = leftovers.listVersion
+                unsaved = settings.isEmpty ? nil : settings
+            }
         }
         await eraseLocal(deleteAccountKey: false)
         let unkept = kept ? nil : held
-        leavingTask = Task { await self.retryPendingSignOut(removing: removal, alsoSigningOut: unkept) }
+        var joined: JoinedLeftovers?
+        if let joinedKey, let unsaved, let held { joined = JoinedLeftovers(left: unsaved, token: held, key: joinedKey) }
+        leavingTask = Task { await self.retryPendingSignOut(removing: removal, sending: joined, alsoSigningOut: unkept) }
+    }
+
+    /// A joined key's settings left over, sent once by the Sign Out that made them with the copy of
+    /// the key it holds in memory (`signOut`), before its sign-out completes.
+    struct JoinedLeftovers: Sendable {
+        let left: SignOutLeftovers
+        let token: String
+        let key: AccountKey
     }
 
     /// What removing this device from the list at Sign Out needs, read before the erase: the
     /// session, the account and this device. Nil when this device is not enrolled.
-    func deviceRemoval() -> DeviceRemoval? {
+    func deviceRemoval(key: AccountKey? = nil) -> DeviceRemoval? {
         guard let token, session?.enrolled == true, let own else { return nil }
-        return DeviceRemoval(token: token, account: own.account, device: own.device)
+        return DeviceRemoval(token: token, account: own.account, device: own.device, key: key)
     }
 
     struct DeviceRemoval: Sendable {
         let token: String
         let account: ID16
         let device: ID16
+        /// A joined key's copy in memory (the Keychain's went with the erase).
+        var key: AccountKey?
     }
 
     /// Keeps a session token as a pending sign-out (its Keychain item and its id in the list).
@@ -1140,6 +1472,13 @@ extension MessagesEngine {
         var forget: [Data] = []
         /// A saved name and photo, sealed: written on top of the account's (protocol §9A).
         var profile: Data?
+        /// The account key they were made under (its public key): every write of them uses that
+        /// key alone, and only while it is still the account's. Nil in older builds' files.
+        var accountKey: Data?
+        /// The version of the account's list this phone last trusted under that key. A list signed
+        /// by another key shows the key replaced only when it is newer: an older one is a replay
+        /// (review adv14). Nil in files from before it was kept.
+        var listVersion: UInt64?
 
         struct SealedRecord: Codable, Sendable, Equatable {
             var id: Data
@@ -1151,8 +1490,10 @@ extension MessagesEngine {
 
     /// The leftovers of this phone's account data, sealed; nil when everything went up.
     func accountDataLeftovers() async -> SignOutLeftovers? {
-        guard let store, let own, let keys = accountDataKeys() else { return nil }
+        guard let store, let own, let keys = accountDataKeys(), let key = ownAccountKey(own.account) else { return nil }
         var left = SignOutLeftovers(account: own.account.uuidString)
+        left.accountKey = key.publicKey.raw
+        left.listVersion = trust[own.account]?.head.list.version
         left.settings = await pendingSettings()
         if !left.settings.isEmpty, let known = await knownSettings() { left.settingsKnown = Self.settingsData(known) }
         let waiting = (try? await store.read { db in
@@ -1201,10 +1542,65 @@ extension MessagesEngine {
     /// Sends a sign-out's leftovers with its token, forgets first. True when nothing is left to
     /// try (sent, or refused for good); false when an answer was missing, with what went taken
     /// off `left`.
-    func flushLeftovers(_ left: inout SignOutLeftovers, token: String) async -> Bool {
-        guard let account = ID16(uuidString: left.account), let key = (try? config.secrets.accountKey(account)).flatMap({ $0 }) else { return true }
-        let keys = AccountData.Keys(key, account: account)
-        func later(_ error: APIError) -> Bool { error.isUnknownOutcome || error.status == 429 }
+    func flushLeftovers(_ left: inout SignOutLeftovers, token: String, key held: AccountKey? = nil) async -> Bool {
+        guard let account = ID16(uuidString: left.account) else { return true }
+        // Only a final refusal lets anything go: a 4xx other than a timeout (408), an update this
+        // build needs (426) or a rate limit (429). No answer, a 5xx, or an answer that could not
+        // be read or sent (status 0) is no verdict, and everything waits for the next try
+        // (reviews final20, final24: one error class at a time had dropped the records).
+        func later(_ error: APIError) -> Bool {
+            guard let status = error.status, (400..<500).contains(status) else { return true }
+            return status == 408 || status == 426 || status == 429
+        }
+        // The key they were made under, and no other: with the pin gone, a guess among the keys
+        // iCloud Keychain holds could be a retired one.
+        let key: AccountKey?
+        if let held {
+            key = held
+        } else if let made = left.accountKey.flatMap(Bytes32.init) {
+            // Gone from this phone: the account replaced it, or it was a key a scan brought,
+            // which left with Sign Out. What is sealed already may still go (below).
+            do { key = try accountKeyMatching(made, account: account) } catch { return false } // locked: the next try
+        } else {
+            guard let own = ownAccountKey(account) else { return true }
+            key = own
+        }
+        guard let made = key?.publicKey ?? left.accountKey.flatMap(Bytes32.init) else { return true }
+        // Settings are sealed as they go: without the key they cannot be.
+        if key == nil {
+            left.settings = []
+            left.settingsKnown = nil
+        }
+        // Settings and the profile are written over the account's: only while this key is still
+        // the account's. Under a key replaced since, they would hide the newer key's record from
+        // every device that holds it; they go instead. The records and forgets need no such
+        // check: sealed under this key, a device under another skips them (`.otherKey`), so they
+        // go whatever the list says. No list the server shows can make this phone drop them
+        // (reviews adv14, adv19: a replayed or a made-up list).
+        if key != nil, !left.settings.isEmpty || left.profile != nil {
+            do {
+                let answer: Wire.DevicesResponse = try await api.call("GET", "/v1/accounts/\(account.uuidString)/devices", token: token)
+                let head = try? answer.list?.parsed()
+                // A list signed by another key, older than the one this phone last trusted under
+                // this key, is a replay: it proves nothing, so everything waits for the next try
+                // (review adv14). Files from before the version was kept compare nothing.
+                if let head, head.isSignedByOwnKey, head.list.accountID == account, head.list.accountKey != made,
+                   let seen = left.listVersion, head.list.version <= seen
+                {
+                    return false
+                }
+                if head.map({ !$0.isSignedByOwnKey || $0.list.accountID != account || $0.list.accountKey != made }) ?? true {
+                    left.settings = []
+                    left.settingsKnown = nil
+                    left.profile = nil
+                }
+            } catch {
+                if later(error) { return false }
+                left.settings = []
+                left.settingsKnown = nil
+                left.profile = nil
+            }
+        }
         while !left.forget.isEmpty {
             let chunk = Array(left.forget.prefix(200))
             do {
@@ -1230,7 +1626,8 @@ extension MessagesEngine {
         }
         // Settings and the profile: three conflicts in a row (other phones writing) keep them for
         // the next try; only a write, or a refusal that will not change, lets them go.
-        if !left.settings.isEmpty {
+        if !left.settings.isEmpty, let key {
+            let keys = AccountData.Keys(key, account: account)
             let known = left.settingsKnown.map { Self.settingsJSON($0) }
             var settled = false
             rounds: for _ in 0..<3 {
@@ -1306,13 +1703,19 @@ extension MessagesEngine {
     /// Sign-outs the server has not confirmed: each tried again; only a confirmed one is dropped.
     /// Passes run one after another. `removal` (a Sign Out just now) takes this device out of the
     /// list before its session ends; `unkept` is a token the Keychain could not keep, tried once.
-    func retryPendingSignOut(removing removal: DeviceRemoval? = nil, alsoSigningOut unkept: String? = nil) async {
+    func retryPendingSignOut(
+        removing removal: DeviceRemoval? = nil, sending joined: JoinedLeftovers? = nil, alsoSigningOut unkept: String? = nil
+    ) async {
         while let running = signOutTask {
             await running.value
             if signOutTask == running { signOutTask = nil }
         }
         let task = Task {
             if let removal { await self.removeOwnDevice(removal) }
+            if let joined {
+                var left = joined.left
+                _ = await self.flushLeftovers(&left, token: joined.token, key: joined.key)
+            }
             if let unkept { _ = await self.finishSignOut(token: unkept) }
             await self.signOutPendingTokens()
         }
@@ -1322,8 +1725,18 @@ extension MessagesEngine {
     }
 
     private func signOutPendingTokens() async {
+        // A Start Fresh of a signed-out session still on its way finishes first: its answer
+        // decides what is unresolved.
+        let unresolved = accountsWaitingForSignOut().contains { (try? config.secrets.read(.pendingAccountKey($0))).flatMap { $0 } != nil }
+        while unresolved, let running = enrollTask {
+            _ = try? await running.value
+            if enrollTask == running { break }
+        }
         for id in pendingSignOutIDs() {
             let raw = (try? config.secrets.read(.signOutToken(id))).flatMap { $0 }
+            // A key only this phone may hold is settled while the token still works; without an
+            // answer the sign-out waits for the next try (its token is the way to ask).
+            if let raw, !(await settleUnresolvedKeys(token: Base64URL.encode(raw))) { continue }
             // What the phone changed and could not send before it signed out goes first, with
             // the session it was made under (sync minors).
             if let raw, var left = loadLeftovers(id) {
@@ -1338,18 +1751,22 @@ extension MessagesEngine {
             saveLeftovers(nil, id: id)
             try? savePendingSignOutIDs(pendingSignOutIDs().filter { $0 != id })
         }
+        forgetLocalKeyAfterSignOut()
     }
 
     /// Removes this device from the account's list before signing out, when it can: it holds the
     /// account key and is not the only device (a list is never empty). Best effort: offline,
     /// the entry stays and the account's next enrollment drops it as signed out.
     private func removeOwnDevice(_ removal: DeviceRemoval) async {
-        guard let key = try? config.secrets.accountKey(removal.account) else { return }
         do {
             let answer: Wire.DevicesResponse = try await api.call(
                 "GET", "/v1/accounts/\(removal.account.uuidString)/devices", token: removal.token
             )
-            guard let head = try answer.list?.parsed(), head.list.accountKey == key.publicKey, head.isSignedByOwnKey,
+            guard let fetched = try answer.list?.parsed(),
+                  let key = try removal.key.flatMap({ $0.publicKey == fetched.list.accountKey ? $0 : nil })
+                    ?? accountKeyMatching(fetched.list.accountKey, account: removal.account)
+            else { return }
+            guard let head = Optional(fetched), head.list.accountKey == key.publicKey, head.isSignedByOwnKey,
                   head.list.device(removal.device) != nil, head.list.devices.count > 1
             else { return }
             let list = try DeviceListBuilder.next(after: head, removing: [removal.device], nowMs: nowMs)
@@ -1416,12 +1833,83 @@ extension MessagesEngine {
         eraseLocalNow(deleteAccountKey: deleteAccountKey, notice: notice)
     }
 
+    /// The checkpoint a scan brought with `key`, if this session has one for it. A session
+    /// from before the key was kept with it holds it for the joined copy's key.
+    func joinCheckpoint(for key: Bytes32) -> DeviceJoin.Checkpoint? {
+        guard let session, let version = session.joinCheckpointVersion,
+              let hash = session.joinCheckpointHash.flatMap(Hex.decode).flatMap(Bytes32.init)
+        else { return nil }
+        let owner: Bytes32? = if let hex = session.joinCheckpointKey {
+            Hex.decode(hex).flatMap(Bytes32.init)
+        } else if let account = ID16(uuidString: session.accountID),
+                  let local = try? config.secrets.localAccountKey(account), local.provenance == .joined {
+            local.key.publicKey
+        } else {
+            nil
+        }
+        guard owner == key else { return nil }
+        return .init(version: version, listHash: hash)
+    }
+
+    /// The one check before `key` signs a list on `head` at enrollment, wherever the key came
+    /// from (a scan, iCloud Keychain, a wait for it): a head signed by a key a scan brought must
+    /// be the list sealed with it or chain from it, so a server replaying an older list, or one
+    /// it made up, is refused (protocol §6A step 4). True: no checkpoint, or it holds. False:
+    /// it fails and this phone's copy was all there was: setup asks again (a scan, or Start
+    /// Fresh), and the copy stays, since a replay proves nothing against a key the scan brought
+    /// sealed: a later look at the real list sets the phone up with it, with no new scan. Throws
+    /// when iCloud Keychain holds the key too: the server is refused and tried again later. The
+    /// checkpoint stays either way.
+    private func headPassesJoinCheckpoint(
+        _ head: SignedDeviceList, key: AccountKey, account: ID16, token: String, epoch: Int
+    ) async throws -> Bool {
+        guard let checkpoint = joinCheckpoint(for: key.publicKey) else { return true }
+        do {
+            guard head.isSignedByOwnKey else { throw JoinRefusal.failed }
+            try await verifyJoinCheckpoint(account: account, key: key.publicKey, checkpoint: checkpoint, token: token, head: head)
+            try stillCurrent(epoch, token)
+            return true
+        } catch is JoinRefusal {
+            try stillCurrent(epoch, token)
+            if (try? config.secrets.accountKey(account, signing: key.publicKey)) != nil {
+                throw MessagesError.server(code: "join_checkpoint")
+            }
+            return false
+        }
+    }
+
+    /// Whether the lists prove `key` retired: the server's history holds a list `key` signed, for
+    /// this account, and its head, newer than that list, is signed by another key. An error
+    /// answer alone (`bad_signature`) is not signed and proves nothing. Throws when the lists
+    /// could not be read: nothing is decided then.
+    func accountKeyWasRetired(_ key: Bytes32, account: ID16, token: String) async throws -> Bool {
+        let current: Wire.DevicesResponse = try await api.call("GET", "/v1/accounts/\(account.uuidString)/devices", token: token)
+        guard let head = try current.list?.parsed(), head.isSignedByOwnKey, head.list.accountID == account,
+              head.list.accountKey != key
+        else { return false }
+        var after: UInt64 = 0
+        while after < head.list.version {
+            let page: Wire.ListHistoryResponse = try await api.call(
+                "GET", "/v1/accounts/\(account.uuidString)/devices/history?after=\(after)&limit=100", token: token
+            )
+            guard !page.lists.isEmpty else { return false }
+            for item in page.lists {
+                let list = try item.parsed()
+                guard list.list.version > after, list.list.version < head.list.version else { return false }
+                after = list.list.version
+                if list.list.accountKey == key, list.list.accountID == account, list.isSignedByOwnKey { return true }
+            }
+        }
+        return false
+    }
+
     /// `eraseLocal` without a suspension point, for callers that must erase exactly the account
     /// they just checked (an `account_deleted` answer).
     func eraseLocalNow(deleteAccountKey: Bool, notice: MessagesSessionEnd? = nil) {
         stopLoops()
         // Work begun under the session (an enrollment waiting for a key) stops before it writes.
         sessionEpoch += 1
+        forgetOwedBlocksSync()
         endSetupWatches()
         groupChangesRefused = []
         groupChangesWaiting = []
@@ -1433,9 +1921,41 @@ extension MessagesEngine {
         if deleteAccountKey, let account {
             try? config.secrets.deleteEverything(account: account)
         } else {
+            // A joined key goes first, before the session's token it is recognized by: noted on
+            // disk, then deleted, so a stop or a locked phone between the two never leaves it on
+            // the phone with nothing to finish the erase (the note is tried again at the next
+            // start and sign-in, `forgetNotedJoinedKeys`). With no room for the note, the
+            // delete is tried here alone.
+            if let account {
+                do { try forgetJoinedKey(of: account) } catch {
+                    if (try? config.secrets.localAccountKey(account))?.provenance == .joined {
+                        try? config.secrets.deleteLocalAccountKey(account)
+                    }
+                }
+            }
             try? config.secrets.deleteDeviceItems()
-            if let account { try? config.secrets.delete(.pendingAccountKey(account)) }
+            if let account {
+                // This device's own copy goes with it (a key a scan brought leaves a borrowed
+                // phone with nothing; a key made here stays in iCloud Keychain), §7.3. A key
+                // this device made stays while a sign-out still has to reach the server (its
+                // leftovers are sealed under it, and its removal from the list is signed with
+                // it), until that is done; a joined key went first, whatever is still to send.
+                // A key nothing has settled (a Start Fresh's pending key, a made key iCloud
+                // Keychain does not hold) never goes here, whatever ended the session or failed
+                // on the way: the sign-out's pass settles it with the session's token
+                // (`settleUnresolvedKeys`), else this account's next enrollment here does.
+                let waiting = !pendingSignOutIDs().isEmpty
+                if waiting { keepLocalKeyUntilSignedOut(account) } else { dropSettledCopies(account) }
+            }
         }
+        joins.task?.cancel()
+        joins.pendingExpiry?.cancel()
+        joins = JoinEngineState()
+        emit(.joinedKey(false))
+        emit(.joinAvailability(.none))
+        emit(.joinCode(.idle))
+        emit(.pendingJoins([]))
+        emit(.setupProblem(nil))
         try? config.secrets.delete(.endedSession)
         session = nil
         storePhoto(nil)

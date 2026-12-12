@@ -29,6 +29,8 @@ final class PassportDialogAnchorTests: XCTestCase {
 
     private static let signOutTitle = "Messages on this"
     private static let deleteTitle = "Your Passport, username and messages are deleted."
+    /// Start Fresh's warning, its own words under the title (MessagesWording.startFreshWarning).
+    static let startFreshWarning = "Earlier messages stay on your other devices"
 
     /// Asked, cancelled, asked again (nothing left stuck), then answered: the account signs out.
     func testSignOutAsksFromItsRow() {
@@ -68,8 +70,19 @@ final class PassportDialogAnchorTests: XCTestCase {
         for round in 0..<2 {
             button.tap()
             assertDialog(in: app, title: "Start fresh on this", confirm: "Start Fresh", comesFrom: button,
-                         shot: round == 0 ? "passport-startfresh-confirm" : nil, alertAtLargeText: true)
+                         shot: round == 0 ? "passport-startfresh-confirm" : nil, message: Self.startFreshWarning, alertAtLargeText: true)
         }
+        XCTAssertTrue(button.isHittable, "Start Fresh went away after Cancel")
+    }
+
+    /// The plain Start Fresh under Try Again asks the same way, and is answered the same way.
+    func testThePlainStartFreshAsksFromItsButton() {
+        let app = launch("setup-many", ready: "passportStartFresh")
+        let button = app.buttons["passportStartFresh"]
+        XCTAssertTrue(button.isHittable, "Start Fresh can't be reached")
+        button.tap()
+        assertDialog(in: app, title: "Start fresh on this", confirm: "Start Fresh", comesFrom: button,
+                     shot: "passport-startfresh-plain-confirm", message: Self.startFreshWarning, alertAtLargeText: true)
         XCTAssertTrue(button.isHittable, "Start Fresh went away after Cancel")
     }
 
@@ -77,12 +90,17 @@ final class PassportDialogAnchorTests: XCTestCase {
     func testBannedSignOutAndDeleteAskFromTheirButtons() {
         let app = launch("banned", ready: "banned.signOut")
         let signOut = app.buttons["banned.signOut"]
+        scrollUntilHittable(app, signOut)
         signOut.tap()
         assertDialog(in: app, title: Self.signOutTitle, confirm: "Sign Out", comesFrom: signOut, shot: "passport-banned-signout-confirm")
         let delete = app.buttons["banned.deleteAccount"]
+        // Below the fold at the largest text on a short screen (the Duo's inner, matrix-t3): the
+        // notice scrolls to it, as a person would.
+        scrollUntilHittable(app, delete)
         XCTAssertTrue(delete.isHittable, "the banned Delete Account can't be reached")
         delete.tap()
         assertDialog(in: app, title: Self.deleteTitle, confirm: "Delete Account", comesFrom: delete, shot: "passport-banned-delete-confirm")
+        scrollUntilHittable(app, signOut)
         signOut.tap()
         assertDialog(in: app, title: Self.signOutTitle, confirm: "Sign Out", comesFrom: signOut, answer: true)
         XCTAssertTrue(app.descendants(matching: .any)["bannedNotice"].firstMatch.waitForNonExistence(timeout: 10),
@@ -116,23 +134,63 @@ extension XCTestCase {
     /// a dismissal (Cancel, or a tap outside a popover) closes it and leaves `source` usable.
     @MainActor
     func assertDialog(in app: XCUIApplication, title: String, confirm: String, comesFrom source: XCUIElement, shot name: String? = nil,
-                      answer: Bool = false, alertAtLargeText: Bool = false, file: StaticString = #filePath, line: UInt = #line) {
+                      message: String? = nil, answer: Bool = false, alertAtLargeText: Bool = true,
+                      file: StaticString = #filePath, line: UInt = #line) {
         let titleText = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", title)).firstMatch
         XCTAssertTrue(titleText.waitFor(timeout: 5), "no confirmation \"\(title)…\"", file: file, line: line)
-        // A question too tall to sit beside its control at the accessibility text sizes (Start
-        // Fresh's) is a centered alert there; anywhere else an alert is the bug.
+        // At the accessibility text sizes every question (Start Fresh, Sign Out, Delete Account)
+        // is Plain's own question sheet: a popover there is a narrow column over its own control,
+        // and the system's alert cut its Cancel at the largest size on the Duo's inner screen
+        // (`AccessibleQuestion`). At other sizes that sheet is the bug. The row's text size comes
+        // from the matrix (`PLAIN_MATRIX_TEXT_SIZE`); without it the simulator's default, Large.
+        // Not the title's height: on the Duo's inner screen the sheet is wide and the title one
+        // line, as short as two lines at Large (matrix-t3, duo-inner-ax3). The system's alert is
+        // never the form for these questions.
+        let textSize = ProcessInfo.processInfo.environment["PLAIN_MATRIX_TEXT_SIZE"] ?? "large"
+        let isAccessibilitySize = textSize.hasPrefix("accessibility")
+        let question = app.descendants(matching: .any)["plainQuestion"].firstMatch
         let alert = app.alerts.firstMatch
-        if alert.exists, alert.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", title)).firstMatch.exists {
-            XCTAssertTrue(alertAtLargeText, "an alert, not a question from its control", file: file, line: line)
-            XCTAssertGreaterThanOrEqual(titleText.frame.height, 80, "an alert where the text is small enough for the popover", file: file, line: line)
+        XCTAssertFalse(alert.exists && alert.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", title)).firstMatch.exists,
+                       "the system's alert, not Plain's question", file: file, line: line)
+        if question.exists, question.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", title)).firstMatch.exists {
+            XCTAssertTrue(alertAtLargeText, "Plain's question sheet, not a question from its control", file: file, line: line)
+            XCTAssertTrue(isAccessibilitySize, "Plain's question sheet at \(textSize), where the question comes from its control", file: file, line: line)
+            let answerButton = question.buttons[confirm].firstMatch
+            let cancelButton = question.buttons["Cancel"].firstMatch
+            // Settled: read and shot once the sheet has stopped sliding in (duo-inner-ax5 once
+            // caught an alert part way).
+            var last = CGRect.null
+            for _ in 0..<20 {
+                let now = question.frame.union(answerButton.frame).union(cancelButton.frame)
+                if now == last { break }
+                last = now
+                pause(0.15)
+            }
             if let name { attachScreens(name) }
-            let answerButton = alert.buttons[confirm].firstMatch
-            XCTAssertTrue(answerButton.exists && answerButton.isEnabled && answerButton.isHittable, "the alert's \(confirm) is dead", file: file, line: line)
-            alert.buttons[answer ? confirm : "Cancel"].firstMatch.tap()
-            XCTAssertTrue(titleText.waitForNonExistence(timeout: 5), "the alert stayed after its answer", file: file, line: line)
-            if !answer { XCTAssertTrue(source.exists && source.isEnabled, "the control did not come back usable", file: file, line: line) }
+            // The whole warning readable: its start in sight above the answers, and its end
+            // scrolled there where it does not fit (ship-gaps' condition, every text size).
+            assertWordsReadable(in: app, question: question, answers: [answerButton, cancelButton], message: message, file: file, line: line)
+            // Both answers whole inside the question, on the screen: the words may scroll, never them.
+            let window = app.windows.firstMatch.frame
+            for button in [answerButton, cancelButton] {
+                let report = "\(button.label) \(button.frame), question \(question.frame), window \(window)"
+                XCTAssertTrue(question.frame.insetBy(dx: -1, dy: -1).contains(button.frame), "an answer cut by the question's edge: \(report)", file: file, line: line)
+                XCTAssertTrue(window.contains(button.frame), "an answer off the screen: \(report)", file: file, line: line)
+                XCTAssertTrue(button.exists && button.isEnabled && button.isHittable, "the question's \(button.label) is dead: \(report)", file: file, line: line)
+            }
+            // The answers apart: neither lies over the other.
+            XCTAssertFalse(answerButton.frame.intersects(cancelButton.frame), "the answers overlap", file: file, line: line)
+            (answer ? answerButton : cancelButton).tap()
+            XCTAssertTrue(titleText.waitForNonExistence(timeout: 5), "the question stayed after its answer", file: file, line: line)
+            if !answer { assertUsable(app, source, file: file, line: line) }
             return
         }
+        if let message {
+            XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", message)).firstMatch.exists,
+                          "the confirmation lacks its warning \"\(message)…\"", file: file, line: line)
+        }
+        XCTAssertFalse(alertAtLargeText && isAccessibilitySize, "the question from its control at \(textSize), where Plain's question sheet is the form",
+                       file: file, line: line)
         // The dialog's own answer: the one that can be tapped. Another screen's button with the
         // same words (the Messages list's Start Fresh, under the Passport) is not it.
         let answers = app.buttons.matching(NSPredicate(format: "label == %@ AND identifier != %@", confirm, source.identifier))
@@ -209,10 +267,61 @@ extension XCTestCase {
                 XCTFail("no point to tap away from the popover: \(report)", file: file, line: line)
                 return
             }
-            app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: screen.midX, dy: y)).tap()
+            // From the window itself: the app's own frame on a phone with two screens (the Duo held
+            // open lists both) need not start where the window does (matrix-t, duo-inner).
+            app.windows.firstMatch.coordinate(withNormalizedOffset: .zero)
+                .withOffset(CGVector(dx: screen.width / 2, dy: y - screen.minY)).tap()
         }
         XCTAssertTrue(titleText.waitForNonExistence(timeout: 5), "the confirmation stayed after its dismissal", file: file, line: line)
+        assertUsable(app, source, file: file, line: line)
+    }
+
+    /// After Cancel the control is there, enabled, and can be tapped again (scrolled to only when
+    /// it cannot: at the largest text on the Duo's inner screen the plain Start Fresh sits whole
+    /// in sight at the list's foot, its tap area past the window's edge, and scrolling for a wholly
+    /// visible frame swiped the Passport away; matrix-t4).
+    @MainActor
+    func assertUsable(_ app: XCUIApplication, _ source: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
         XCTAssertTrue(source.exists && source.isEnabled, "the control did not come back usable", file: file, line: line)
+        if !source.isHittable { scrollUntilHittable(app, source) }
+        XCTAssertTrue(source.isHittable, "the control can't be tapped after Cancel: \(source.frame)", file: file, line: line)
+    }
+
+    /// Plain's question sheet: the title and words start in sight above the answers, and their end
+    /// comes into sight there once the words are dragged (they scroll under the pinned answers
+    /// where they do not fit). `message`, when given, is a separate warning that must be there.
+    /// Dragged in window space, held at the end: on the Duo's inner screen a swipe's direction
+    /// follows the device, and a swipe down would dismiss the sheet.
+    @MainActor
+    func assertWordsReadable(in app: XCUIApplication, question: XCUIElement, answers: [XCUIElement], message: String?,
+                             file: StaticString = #filePath, line: UInt = #line) {
+        let texts = question.staticTexts.allElementsBoundByIndex.filter { text in
+            // By label, not frame: words scrolled under the pinned answers are still the words.
+            text.exists && !text.label.isEmpty && !answers.contains { $0.label == text.label }
+        }
+        XCTAssertFalse(texts.isEmpty, "the question shows no words", file: file, line: line)
+        if let message {
+            XCTAssertTrue(texts.contains { $0.label.hasPrefix(message) }, "the question lacks its warning \"\(message)…\"", file: file, line: line)
+        }
+        func answersTop() -> CGFloat { answers.map(\.frame.minY).min() ?? question.frame.maxY }
+        guard let first = texts.min(by: { $0.frame.minY < $1.frame.minY }),
+              let last = texts.max(by: { $0.frame.maxY < $1.frame.maxY }) else { return }
+        let report = { "words \(texts.map(\.frame)), question \(question.frame), answers' top \(answersTop())" }
+        XCTAssertGreaterThanOrEqual(first.frame.minY, question.frame.minY - 1, "the words start above the question: \(report())", file: file, line: line)
+        XCTAssertLessThan(first.frame.minY + 20, answersTop(), "the words start under the answers: \(report())", file: file, line: line)
+        let window = app.windows.firstMatch
+        func point(_ x: CGFloat, _ y: CGFloat) -> XCUICoordinate {
+            window.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: x - window.frame.minX, dy: y - window.frame.minY))
+        }
+        var drags = 0
+        while last.frame.maxY > answersTop() + 1, drags < 10 {
+            let top = max(question.frame.minY, window.frame.minY) + 24, bottom = answersTop() - 12
+            guard bottom - top > 24 else { break }
+            point(question.frame.midX, bottom).press(forDuration: 0.05, thenDragTo: point(question.frame.midX, top),
+                                                     withVelocity: .slow, thenHoldForDuration: 0.2)
+            drags += 1
+        }
+        XCTAssertLessThanOrEqual(last.frame.maxY, answersTop() + 1, "the warning's end can't be brought into sight: \(report())", file: file, line: line)
     }
 
     /// Swipes the Passport's list until `element` can be tapped (across the screen: a swipe within
@@ -227,8 +336,11 @@ extension XCTestCase {
         // Wholly on the screen, not just its middle at the bottom edge, where a tap asked nothing.
         let window = app.windows.firstMatch
         func inView() -> Bool { element.exists && element.isHittable && window.frame.contains(element.frame) }
+        // Swiped on the window, not the app: on a phone with two screens (the Duo held open) the
+        // app's frame spans both, so its middle is off the list and a swipe there moved nothing
+        // (matrix-t, duo-inner).
         while !inView(), let swipe = tries.popFirst() {
-            swipe(app)
+            swipe(window)
         }
         // Settled: a tap on a list still coasting only stops it.
         var last = CGRect.null

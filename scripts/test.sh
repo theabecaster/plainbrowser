@@ -128,8 +128,11 @@ if [[ $swift != none ]]; then
     read run bad <<<"$(python3 $results swift-count build/test/swift.log build/test/swift*.xml(N))"
     # A clean exit is a pass only when every test the filter selects was reached: a filter that
     # matches nothing, or a run cut short, ends cleanly too.
-    skipped=(${(f)"$(python3 $results swift-skipped build/test/swift.log build/test/swift*.xml(N) || true)"})
-    if (( ${run:-0} == 0 )); then
+    skipped=() out=
+    if ! out=$(python3 $results swift-skipped build/test/swift.log build/test/swift*.xml(N)); then
+      failed=1
+      note "FAIL $label: $run tests ended, but which of them skipped could not be read (build/test/swift.log)"
+    elif skipped=(${(f)out}); (( ${run:-0} == 0 )); then
       failed=1
       note "FAIL $label: no test ran (build/test/swift.log)"
     elif ! counts=$(swift_complete); then
@@ -143,7 +146,7 @@ if [[ $swift != none ]]; then
       note "PASS $label: $(( run - ${#skipped} )) tests${skipped:+, ${#skipped} skipped}"
     fi
   else
-    fails=(${(f)"$(python3 $results swift-failed build/test/swift.log build/test/swift*.xml(N))"})
+    fails=(${(f)"$(python3 $results swift-failed build/test/swift.log build/test/swift*.xml(N) || true)"})
     if (( ! ${#fails} )); then
       failed=1
       note "FAIL $label: no test failed, so the build or the runner did (build/test/swift.log)"

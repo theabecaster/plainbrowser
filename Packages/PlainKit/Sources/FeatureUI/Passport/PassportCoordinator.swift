@@ -212,8 +212,18 @@ public final class PassportCoordinator {
     @ObservationIgnored var onDeliverPreparedConversation: ((_ id: String, _ deliver: @escaping @MainActor (String) -> Void) -> Void)?
     /// A new account finished its print.
     @ObservationIgnored public var onSignedUp: (() -> Void)?
+    /// Captures originating browser and side-pane ticket synchronously when sign-up starts,
+    /// BEFORE async handle save, print hold, notification permission, or dismissal.
+    @ObservationIgnored public var prepareSignedUp: (() -> (@MainActor () -> Void)?)?
+    /// Delivers a prepared sign-up closure after dismissing the Passport (wired by `PassportHost`).
+    @ObservationIgnored var onDeliverPreparedSignedUp: ((@escaping @MainActor () -> Void) -> Void)?
     /// An existing account signed in.
     @ObservationIgnored public var onSignedIn: (() -> Void)?
+    /// Captures originating browser and side-pane ticket synchronously when sign-in starts,
+    /// BEFORE async authentication, readiness wait, notification permission, or dismissal.
+    @ObservationIgnored public var prepareSignedIn: (() -> (@MainActor () -> Void)?)?
+    /// Delivers a prepared sign-in closure after dismissing the Passport (wired by `PassportHost`).
+    @ObservationIgnored var onDeliverPreparedSignedIn: ((@escaping @MainActor () -> Void) -> Void)?
     /// Report… and Block on a request, without accepting it (review M17): the host shows
     /// safety's sheet or confirmation over the Passport. Nil: the request's menu leaves it out.
     @ObservationIgnored public var onReportRequest: ((FriendRequest) -> Void)?
@@ -233,6 +243,21 @@ public final class PassportCoordinator {
         self.entries = entries
         flow = PassportFlow(service: service, authorizer: authorizer, environment: environment, music: music)
         home = PassportHomeModel(service: service, authorizer: authorizer, environment: environment)
+        flow.prepareSignedIn = { [weak self] in self?.prepareSignedIn?() }
+        flow.onDeliverPreparedSignedIn = { [weak self] deliver in
+            guard let self else { return }
+            // A link or Add Friends that waited for the sign-in comes first; else the host takes over.
+            if !self.resumePendingAdd(), !self.resumePendingRoute() {
+                if let handle = self.onDeliverPreparedSignedIn { handle(deliver) } else { deliver() }
+            }
+        }
+        flow.prepareSignedUp = { [weak self] in self?.prepareSignedUp?() }
+        flow.onDeliverPreparedSignedUp = { [weak self] deliver in
+            guard let self else { return }
+            if !self.resumePendingAdd(), !self.resumePendingRoute() {
+                if let handle = self.onDeliverPreparedSignedUp { handle(deliver) } else { deliver() }
+            }
+        }
         flow.onSignedIn = { [weak self] in
             guard let self else { return }
             // A link or Add Friends that waited for the sign-in comes first; else the host takes over.

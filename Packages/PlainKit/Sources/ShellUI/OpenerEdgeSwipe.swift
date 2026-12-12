@@ -143,7 +143,6 @@ final class OpenerEdgeSwipe: NSObject, UIGestureRecognizerDelegate {
                 })
                 return
             }
-            browser.notePageAsked()
             if underlay == nil { Signposts.signposter.emitEvent(Signposts.navBack, "closes child tab") }
             // The leaving page clears the edge with its shadow, as Back's pop does.
             Motion.animate(underlay == nil ? Motion.tabSwitch : Motion.backToOpener, changes: {
@@ -189,7 +188,7 @@ final class OpenerEdgeSwipe: NSObject, UIGestureRecognizerDelegate {
             closing = tab
             proofBack = browser.postBeginBack(tab)
             // The zoom could not start (another one runs): Back's own path.
-            if proofBack == nil { browser.postBackToConversation(tab) }
+            if proofBack == nil { browser.postBackToConversation(tab, cause: .user) }
             return true
         }
         guard isProofSwipe else { return false }
@@ -279,9 +278,6 @@ final class OpenerEdgeSwipe: NSObject, UIGestureRecognizerDelegate {
                 return true
             }
             Signposts.signposter.emitEvent(Signposts.navBack, "closes reader")
-            // The page comes back for the person: a card's post still waiting on iOS does not
-            // open over it (Codex r57).
-            browser.messagesNewerPageAsked()
             Motion.animate(Motion.backToOpener, changes: { move(width + 24) }, completion: { [weak self, weak browser, weak webView] in
                 defer { self?.endReader() }
                 guard let browser, let webView else { return }

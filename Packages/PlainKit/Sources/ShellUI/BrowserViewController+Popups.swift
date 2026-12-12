@@ -35,9 +35,7 @@ extension BrowserViewController {
             // The notice outlived its page on screen (another tab, a pane changed): nothing opens.
             guard let self, let tab, tab === self.currentTab || self.isShownInOtherPane(tab.id) else { return }
             let ticket = self.sidePaneUI.ticket()
-            if self.session.pool.openHeldPopup(in: tab, ticket: ticket) {
-                self.notePageAsked()
-            }
+            _ = self.session.pool.openHeldPopup(in: tab, ticket: ticket)
         }
         return true
     }
@@ -53,7 +51,7 @@ extension BrowserViewController {
         sidePaneUI.finish(LateWork(ticket: resolved), door: "popup.fallback", content: {
             let new = self.session.tabs.newTab(opener: tab)
             new.load(url)
-            self.show(new, countsAsPageAsk: false)
+            self.show(new)
         }, pane: {
             self.givePageItsRoom(for: .outside, cause: .late(resolved, door: "popup.fallback"))
         })
@@ -69,9 +67,7 @@ extension BrowserViewController {
                   self.session.pool.setPopupsAllowed(true, in: tab, shown: shown) else { return }
             Haptic.selection.play(in: self.view)
             let ticket = self.sidePaneUI.ticket()
-            if self.session.pool.openHeldPopup(in: tab, ticket: ticket) {
-                self.notePageAsked()
-            }
+            _ = self.session.pool.openHeldPopup(in: tab, ticket: ticket)
         }
         allow.accessibilityIdentifier = "toast.allowPopups"
         return allow

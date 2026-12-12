@@ -59,32 +59,24 @@ extension AppServices {
         // a sign-up and the conversation's line decide from it.
         PassportNotificationsAsk.shared.start()
         // Signed in or up from the chip's Passport: capture the originating browser and its
-        // side-pane ticket synchronously before async dismissal (F5); delivery targets `frontBrowser`
-        // as on dev, dropping only the pane change if the window changed or closed.
-        PassportHost.shared.prepareSignedIn = { [weak self] in
+        // side-pane ticket synchronously when the action starts (before authentication, readiness,
+        // notification permission, and dismissal); delivery opens Messages in the originating
+        // browser if it still exists (with `.late`), else in dev's `frontBrowser` dropping only
+        // the pane step.
+        let prepareMessagesAfterSign: () -> (@MainActor () -> Void) = { [weak self] in
             let origin = self?.frontBrowser
             let ticket = origin?.sidePaneTicket()
             return { [weak self, weak origin] in
                 UpdateIntroGate.markSeen(.messages)
-                guard let browser = self?.frontBrowser else { return }
-                guard browser === origin, let ticket else {
-                    return browser.dropStalePaneIntent(door: "passport.otherWindow")
+                if let origin, let ticket {
+                    _ = origin.openMessages(cause: .late(ticket, door: "passport"))
+                    return
                 }
-                _ = browser.openMessages(cause: .late(ticket, door: "passport"))
+                self?.frontBrowser?.openMessagesDroppingPane(door: "passport.otherWindow")
             }
         }
-        PassportHost.shared.prepareSignedUp = { [weak self] in
-            let origin = self?.frontBrowser
-            let ticket = origin?.sidePaneTicket()
-            return { [weak self, weak origin] in
-                UpdateIntroGate.markSeen(.messages)
-                guard let browser = self?.frontBrowser else { return }
-                guard browser === origin, let ticket else {
-                    return browser.dropStalePaneIntent(door: "passport.otherWindow")
-                }
-                _ = browser.openMessages(cause: .late(ticket, door: "passport"))
-            }
-        }
+        PassportHost.shared.prepareSignedIn = prepareMessagesAfterSign
+        PassportHost.shared.prepareSignedUp = prepareMessagesAfterSign
         // A conversation the Passport opens: capture originating browser and ticket synchronously
         // at the person's action BEFORE any async acceptance or dismissal; delivery targets
         // `frontBrowser` as on dev, dropping only the pane effect (signpost) if another window is

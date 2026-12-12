@@ -26,14 +26,12 @@ extension BrowserViewController {
         Signposts.signposter.emitEvent(Signposts.linkFromOtherApp)
         let center = AppLinkCenter.shared
         guard source == .otherApp, AppLinkRules.shouldCheck(source: source, url: url, searchEngine: data.searchEngine) else {
-            if cause.isUser { notePageAsked() }
             showArrival(url, offersRedirects: false, cause: cause)
             return
         }
         // Sent back by the app Plain handed it to ("open in browser"): it stays, redirects too.
         if center.isReturning(url) {
             Signposts.signposter.emitEvent(Signposts.appLinkReturn)
-            if cause.isUser { notePageAsked() }
             showArrival(url, offersRedirects: false, cause: cause)
             return
         }
@@ -49,10 +47,10 @@ extension BrowserViewController {
         switch cause {
         case .user:
             givePageItsRoom(for: .outside, cause: .user)
-            opened = showArrivalContent(link, offersRedirects: offersRedirects, countsAsPageAsk: true)
+            opened = showArrivalContent(link, offersRedirects: offersRedirects)
         case .late(let ticket, let door):
             sidePaneUI.finish(LateWork(ticket: ticket), door: door, content: {
-                opened = self.showArrivalContent(link, offersRedirects: offersRedirects, countsAsPageAsk: false)
+                opened = self.showArrivalContent(link, offersRedirects: offersRedirects)
             }, pane: {
                 self.givePageItsRoom(for: .outside, cause: .late(ticket, door: door))
             })
@@ -64,11 +62,11 @@ extension BrowserViewController {
     /// starts the load without touching side-pane state (callers gate the pane via `LateWork` /
     /// `givePageItsRoom(cause:)`).
     @discardableResult
-    func showArrivalContent(_ link: URL, offersRedirects: Bool, countsAsPageAsk: Bool) -> Tab {
+    func showArrivalContent(_ link: URL, offersRedirects: Bool) -> Tab {
         // Without its click identifiers (`LinkTracking`), as Safari loads a link from Mail or
         // Messages. An app that claims the link got it as it was sent, before this.
         let url = LinkTracking.cleanedNoting(link, for: .navigation, at: "open")
-        let tab = arrivalTabContent(countsAsPageAsk: countsAsPageAsk)
+        let tab = arrivalTabContent()
         if offersRedirects {
             tab.loadFromOutside(url, closesTabOnHandoff: true)
         } else {
@@ -81,7 +79,7 @@ extension BrowserViewController {
 
     /// The tab arriving content lands in, on screen, without changing side-pane state. Before the
     /// saved tabs are in, the tab joins them and stays on screen (`EngineTabs.restoreSession`).
-    func arrivalTabContent(countsAsPageAsk: Bool) -> Tab {
+    func arrivalTabContent() -> Tab {
         // Sheets (Settings, History...) and the previous page's questions close so the new page
         // is what shows. A question closed unanswered gets its safe answer (cancel, deny): its
         // alert is released, and `PromptAnswer` answers with the fallback.
@@ -95,7 +93,7 @@ extension BrowserViewController {
         let isPrivate = showsPrivateMode
         endAddressEditing()
         let previous = currentTab?.id
-        let tab = tabForArrivingContent(private: isPrivate, countsAsPageAsk: countsAsPageAsk)
+        let tab = tabForArrivingContent(private: isPrivate)
         AppLinkCenter.shared.notePrevious(previous, for: tab)
         return tab
     }
@@ -107,10 +105,10 @@ extension BrowserViewController {
         Signposts.signposter.emitEvent(Signposts.appLinkTabClosed)
         let wasShown = tab === currentTab
         let previous = AppLinkCenter.shared.takePrevious(for: tab)
-        closeTab(tab, offer: .undoOnly, countsAsPageAsk: false)
+        closeTab(tab, offer: .undoOnly)
         guard wasShown, let previous, session.tabs.entry(previous) != nil else { return }
         let before = session.tabs.tab(previous)
-        if before !== currentTab { show(before, countsAsPageAsk: false) }
+        if before !== currentTab { show(before) }
     }
 
     /// The window the user is in takes the pending links of a window that closed.
@@ -173,7 +171,6 @@ extension BrowserViewController {
     /// frame or a card it is refused.
     @discardableResult
     public func openLink(_ url: URL, from source: LinkSource, cause: PaneCause) async -> OpenedLink {
-        if cause.isUser { notePageAsked() }
         switch AppLinkRules.tappedLink(url) {
         case .web:
             return await openWebLink(url, from: source, cause: cause)
@@ -249,7 +246,7 @@ extension BrowserViewController {
                 let tab = previous.map { self.session.tabs.newTab(opener: $0) } ?? self.session.tabs.newTab(isPrivate: self.showsPrivateMode)
                 AppLinkCenter.shared.notePrevious(previous?.id, for: tab)
                 tab.loadFromOutside(url, closesTabOnHandoff: true)
-                self.show(tab, countsAsPageAsk: false)
+                self.show(tab)
                 openedTab = tab
             }, pane: {
                 self.givePageItsRoom(for: .outside, cause: .late(ticket, door: door))
@@ -306,7 +303,6 @@ extension BrowserViewController {
     /// A link tapped in a post frame's embed: iOS offers it to the app that claims it before
     /// it loads in the frame's tab (never suppressed, owner 2026-12-08).
     public func tab(_ tab: Tab, leavesPostFrameTo url: URL) {
-        notePageAsked()
         let ticket = sidePaneUI.ticket()
         Task { await openLink(url, from: .frameExit(tab: tab.id), cause: .late(ticket, door: "postFrame.exit")) }
     }

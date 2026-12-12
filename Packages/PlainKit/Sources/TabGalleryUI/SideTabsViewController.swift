@@ -644,7 +644,6 @@ public final class SideTabsViewController: UIViewController, UICollectionViewDel
         guard TabDrag.isLinkDrop(coordinator.session, ownTab: { [diffable] in diffable?.indexPath(for: $0) != nil }) else { return }
         let isPrivate = dataSource.dropsOpenPrivate
         let ticket = dataSource.paneTicket()
-        dataSource.notePageAskedForDrop()
         TabDrag.loadLinks(coordinator.session) { [weak self] urls in
             self?.dataSource.openDropped(urls, private: isPrivate, ticket: ticket)
         }

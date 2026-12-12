@@ -54,11 +54,6 @@ extension WebViewPool {
     /// held back are let go. Returns whether there was one to open.
     @discardableResult
     public func openHeldPopup(in tab: Tab, ticket: IntentGate.Ticket? = nil) -> Bool {
-        #if DEBUG
-        if let override = debugOpenHeldPopupOverride {
-            return override(tab, ticket)
-        }
-        #endif
         guard let slot = slot(for: tab), let popup = slot.popups.waiting else { return false }
         slot.popups.waiting = nil
         Signposts.signposter.emitEvent(Signposts.popupOpen)

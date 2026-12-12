@@ -19,6 +19,10 @@ final class PostViewerShellState {
     var post: MessagesPost?
     var content: PostViewerContent?
     var placement = PostViewerPlacement.overMessages
+    /// True when the viewer opened beside Messages in the side pane (or was carried there on
+    /// unfold), so it leaves when Messages leaves the pane. False when a late card answer opened
+    /// the viewer in `.pageArea` after Messages had already left the pane.
+    var leavesWithMessages = false
     weak var source: MessagesViewController?
     var observation: TabObservation?
     /// Watches for the page having something to show (the cover drops, the ready interval ends).
@@ -107,6 +111,7 @@ extension BrowserViewController {
         viewer.post = post
         viewer.content = content
         viewer.placement = placement
+        viewer.leavesWithMessages = placement == .pageArea && isMessagesInPane
         viewer.source = controller
         #if DEBUG
         viewer.promotedNavigations = nil
@@ -249,8 +254,6 @@ extension BrowserViewController {
         viewerView.onClose = { [weak self] in self?.closePostViewer() }
         viewerView.onOpenAsTab = { [weak self] in self?.promotePostViewer(cause: .user) }
         viewerView.onBack = { [weak self] in
-            // Another page in the viewer: a card's post still waiting on iOS does not replace it.
-            self?.messagesNewerPageAsked()
             // The full site's first page goes back to the post frame it came from.
             guard let tab = self?.messagesUI.viewer.tab, !tab.returnToPostFrame() else { return }
             tab.goBack()
@@ -328,6 +331,7 @@ extension BrowserViewController {
     func carryPostViewerBesidePane() -> Bool {
         guard postViewerCanMoveBesidePane, isMessagesInPane, let viewerView = viewerUI.view else { return false }
         viewerUI.placement = .pageArea
+        viewerUI.leavesWithMessages = true
         // Beside the pane the chat and the bar stay in reach, for VoiceOver too.
         viewerView.accessibilityViewIsModal = false
         updateDuoLayout()
@@ -364,7 +368,7 @@ extension BrowserViewController {
     /// or still fading in, it fades as its Close does; already closing, it runs on.
     func postViewerLeavesWithMessages() {
         let viewer = viewerUI
-        guard viewer.placement == .pageArea else { return }
+        guard viewer.placement == .pageArea, viewer.leavesWithMessages else { return }
         switch viewer.rules.phase {
         case .closed, .closing: return
         case .shown: closePostViewer()
@@ -384,7 +388,7 @@ extension BrowserViewController {
         updatePostViewerAccessibility()
         let viewer = viewerUI
         guard let viewerView = viewer.view, viewerView.superview === view, messagesUI.zoom == nil else { return }
-        if viewer.placement == .pageArea, !isMessagesInPane {
+        if viewer.placement == .pageArea, viewer.leavesWithMessages, !isMessagesInPane {
             guard isMessagesSurfaceOpen else {
                 // Messages left the screen beside the page (the pane shows another section, or
                 // closed): the post goes with it (`postViewerLeavesWithMessages`). Before, it
@@ -393,6 +397,7 @@ extension BrowserViewController {
             }
             // A fold: Messages is over the window now, and the post with it is the screen again.
             viewer.placement = .overMessages
+            viewer.leavesWithMessages = false
             viewerView.accessibilityViewIsModal = true
             stackPostViewer(viewerView, .overMessages)
         }
@@ -480,6 +485,7 @@ extension BrowserViewController {
         viewer.tab = nil
         viewer.post = nil
         viewer.content = nil
+        viewer.leavesWithMessages = false
         viewer.closing = nil
         viewer.view?.setCover(nil)
         viewer.view?.removeFromSuperview()
@@ -732,7 +738,7 @@ extension BrowserViewController {
         tab.onProgress = nil
         PostFrames.detached.remove(tab.id)
         session.tabs.adoptDetached(tab)
-        show(tab, countsAsPageAsk: cause.isUser)
+        show(tab)
         PostFrames.note(tab)
         // The viewer kept the page out of History; a tab's page belongs in it. A load still
         // running reports itself when it ends (`Tab.onVisit`, set by `show`).

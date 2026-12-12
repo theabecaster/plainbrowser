@@ -808,8 +808,7 @@ extension BrowserViewController {
     /// Edit menu), and the post viewer goes with any other tab (`show`) or address (`load`).
     /// The newest intent owns the screen: a page asked for before Messages opened that ends after
     /// it (a slow load, Reader still reading, a popup's Open, a post's link waiting on iOS) comes
-    /// in under Messages, as any load does; opening Messages was the later ask (as a card tapped
-    /// before a page was asked for does not open over it, `messagesOpenPost`).
+    /// in under Messages, as any load does; opening Messages was the later ask.
     /// A tab picked or an address typed under Full Width stays out of sight, as the state rules
     /// say ("The page with the pane over the whole width"): that rule is not this function's.
     ///
@@ -833,9 +832,6 @@ extension BrowserViewController {
             return true
         }
         if ask != .post {
-            // Only a fresh user ask bumps the page-asked counter; deferred work (`.late`) already
-            // bumped it when the work was received, never at its completion (F4).
-            if cause.isUser { messagesNewerPageAsked() }
             dismissPostViewer()
             if isMessagesSurfaceOpen {
                 hideMessagesSurface(animated: animated, cause: cause)
@@ -923,7 +919,7 @@ extension BrowserViewController {
     /// beside the pane if the pane had the whole width.
     func openFromSidePane(_ url: URL, cause: PaneCause) {
         givePageItsRoom(for: .pane, cause: cause)
-        load(url, countsAsPageAsk: cause.isUser)
+        load(url)
     }
 
     /// What shows past the page's edge while it grows under the divider: its own background (what

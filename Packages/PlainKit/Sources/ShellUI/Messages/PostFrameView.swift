@@ -317,7 +317,6 @@ final class PostFrameView: UIView, PostFrameSurface {
         var responder: UIResponder? = next
         while let current = responder, !(current is BrowserViewController) { responder = current.next }
         let browser = responder as? BrowserViewController
-        browser?.notePageAsked()
         guard browser?.postFrameWillShowWebsite(tab, cause: .user) ?? true else { return }
         tab.showWebsite()
     }

@@ -88,14 +88,16 @@ public final class PassportHost {
     /// A new account finished its print. When set, the Passport closes first (the host lands
     /// in Messages); otherwise it stays on the card.
     public var onSignedUp: (() -> Void)?
-    /// Synchronous capture hook run BEFORE the Passport dismisses on sign-up (F5). Takes
-    /// precedence over `onSignedUp` when set; return nil to leave the Passport on the card.
+    /// Synchronous capture hook run when sign-up starts (BEFORE async handle save, print hold,
+    /// notification permission, and Passport dismissal). Takes precedence over `onSignedUp` when
+    /// set; return nil to leave the Passport on the card.
     public var prepareSignedUp: (() -> (@MainActor () -> Void)?)?
     /// An existing account signed in: the Passport has closed, and the host shows its
     /// conversations.
     public var onSignedIn: (() -> Void)?
-    /// Synchronous capture hook run BEFORE the Passport dismisses on sign-in (F5). Takes
-    /// precedence over `onSignedIn` when set.
+    /// Synchronous capture hook run when sign-in starts (BEFORE async authentication, readiness
+    /// wait, notification permission, and Passport dismissal). Takes precedence over `onSignedIn`
+    /// when set.
     public var prepareSignedIn: (() -> (@MainActor () -> Void)?)?
     /// Messages' privacy rows (blocked people, who can add me, read receipts), read each time
     /// the Passport opens.
@@ -211,6 +213,26 @@ public final class PassportHost {
             guard let self else { return }
             let deliver = self.prepareOpenConversation?() ?? { [weak self] id in self?.onOpenConversation?(id) }
             self.dismiss { deliver(id) }
+        }
+        if onClosed == nil {
+            coordinator.prepareSignedUp = { [weak self] in
+                guard let self else { return nil }
+                if let prepare = self.prepareSignedUp { return prepare() }
+                guard self.onSignedUp != nil else { return nil }
+                return { [weak self] in self?.onSignedUp?() }
+            }
+            coordinator.onDeliverPreparedSignedUp = { [weak self] deliver in
+                self?.dismiss { deliver() }
+            }
+            coordinator.prepareSignedIn = { [weak self] in
+                guard let self else { return nil }
+                if let prepare = self.prepareSignedIn { return prepare() }
+                guard self.onSignedIn != nil else { return nil }
+                return { [weak self] in self?.onSignedIn?() }
+            }
+            coordinator.onDeliverPreparedSignedIn = { [weak self] deliver in
+                self?.dismiss { deliver() }
+            }
         }
         coordinator.onSignedUp = { [weak self] in
             guard let self else { return }

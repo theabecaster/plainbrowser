@@ -139,6 +139,14 @@ public final class PassportFlow {
     /// in calls `onSignedIn`.
     @ObservationIgnored public var onSignedUp: (() -> Void)?
     @ObservationIgnored public var onSignedIn: (() -> Void)?
+    /// Synchronous capture hooks run when the person's sign-in or sign-up action starts, BEFORE
+    /// any async authentication, readiness wait, notification permission, or Passport dismissal.
+    /// The returned delivery closure is carried through those waits and delivered via
+    /// `onDeliverPreparedSignedIn` / `onDeliverPreparedSignedUp` (or called directly when unset).
+    @ObservationIgnored public var prepareSignedUp: (() -> (@MainActor () -> Void)?)?
+    @ObservationIgnored public var prepareSignedIn: (() -> (@MainActor () -> Void)?)?
+    @ObservationIgnored public var onDeliverPreparedSignedUp: ((@escaping @MainActor () -> Void) -> Void)?
+    @ObservationIgnored public var onDeliverPreparedSignedIn: ((@escaping @MainActor () -> Void) -> Void)?
 
     @ObservationIgnored let service: any PassportService
     @ObservationIgnored let authorizer: any PassportAuthorizing
@@ -149,8 +157,13 @@ public final class PassportFlow {
     @ObservationIgnored private let isOnline: @Sendable () -> Bool
     /// The account whose print is showing; nil when none is.
     @ObservationIgnored private var printingAccount: String?
-    /// The Turn On card's account and what its answer leads to; nil when the card is not showing.
-    @ObservationIgnored private var askingNotifications: (account: String, then: NotificationsNext)?
+    /// The Turn On card's account, what its answer leads to, and any pre-captured delivery;
+    /// nil when the card is not showing.
+    @ObservationIgnored private var askingNotifications: (account: String, then: NotificationsNext, delivery: (@MainActor () -> Void)?)?
+    /// Pre-captured sign-in / sign-up deliveries held from the person's starting action across
+    /// authentication, readiness, name/print steps, and notification permission.
+    @ObservationIgnored private var pendingSignInDelivery: (@MainActor () -> Void)?
+    @ObservationIgnored private var pendingSignUpDelivery: (@MainActor () -> Void)?
     @ObservationIgnored private let notifications: any PassportNotificationsAsking
     /// Turn On was tapped and iOS's question is up: the card's buttons wait.
     public private(set) var isAskingNotifications = false
@@ -281,6 +294,10 @@ public final class PassportFlow {
         if service.account.account == nil {
             printingAccount = nil
             askingNotifications = nil
+            if busy == nil {
+                pendingSignInDelivery = nil
+                pendingSignUpDelivery = nil
+            }
         }
         // Signed in, however late the event: the email part is done (signed out later, the
         // start shows, not an old code).
@@ -305,14 +322,17 @@ public final class PassportFlow {
             // Ready first: until then the profile may still turn out to need the name.
             guard service.account.isReady else { return }
             awaitingSignIn = false
+            let delivery = pendingSignInDelivery
+            pendingSignInDelivery = nil
             guard !isClosed else { return }
             // A sign-in makes Messages real on this device too: the Turn On card first, once.
-            offerNotifications(then: .signedIn) { [weak self] in
+            offerNotifications(then: .signedIn, delivery: delivery) { [weak self] in
                 guard let self, !self.isClosed, self.service.account.account != nil else { return }
-                self.onSignedIn?()
+                self.deliverSignedIn(delivery)
             }
         case .handle, .print, .notifications, .stopped:
             awaitingSignIn = false
+            pendingSignInDelivery = nil
         case .home, .name, .loading, .offer, .email:
             // Not here yet (an event past the wait): it finishes when it lands.
             return
@@ -532,6 +552,8 @@ public final class PassportFlow {
             }
         }
         handleCheck?.cancel()
+        pendingSignInDelivery = nil
+        pendingSignUpDelivery = nil
         // Closed on the Turn On card: no answer is counted, and nothing more is asked here.
         // The conversation's line is the second chance.
         if stage == .notifications {
@@ -607,13 +629,17 @@ public final class PassportFlow {
         codeText = digits
         codeResent = false
         if failure == .codeWrong || failure == .codeExpired { failure = nil }
-        if digits.count == 6, busy == nil { Task { await submitCode() } }
+        if digits.count == 6, busy == nil {
+            if sentTo != nil, pendingSignInDelivery == nil { pendingSignInDelivery = prepareSignedIn?() }
+            Task { await submitCode() }
+        }
     }
 
     // MARK: Sign in
 
     private func signIn(_ kind: Busy, _ name: String, _ work: () async throws -> Void) async {
         guard busy == nil else { return }
+        if pendingSignInDelivery == nil { pendingSignInDelivery = prepareSignedIn?() }
         busy = kind
         failure = nil
         let interval = Signposts.signposter.beginInterval(Signposts.passportSignIn, "\(name, privacy: .public)")
@@ -629,6 +655,7 @@ public final class PassportFlow {
         do {
             try await work()
             awaitingSignIn = wasNew
+            if !wasNew { pendingSignInDelivery = nil }
             // The engine has Apple's name now, with the session (a new account's profile):
             // nothing waits for it here any more.
             if let appleUser { AppleNameMemory.forget(user: appleUser, defaults: defaults) }
@@ -638,6 +665,7 @@ public final class PassportFlow {
             if service.account.account?.handle != nil { await accountArrived { $0.isReady || $0.account == nil } }
             Signposts.signposter.endInterval(Signposts.passportSignIn, interval, "ok")
         } catch {
+            pendingSignInDelivery = nil
             Signposts.signposter.endInterval(Signposts.passportSignIn, interval, "failed")
             fail(error)
         }
@@ -870,6 +898,7 @@ public final class PassportFlow {
         handleCheck?.cancel()
         endHandleCheckInterval()
         continuesWhenChecked = false
+        pendingSignUpDelivery = nil
         failure = nil
         let handle = handleText
         guard !handle.isEmpty else {
@@ -915,9 +944,11 @@ public final class PassportFlow {
         case .available:
             await setHandle()
         case .checking:
+            if pendingSignUpDelivery == nil { pendingSignUpDelivery = prepareSignedUp?() }
             continuesWhenChecked = true
         case .failed:
             retryHandleCheck()
+            if pendingSignUpDelivery == nil { pendingSignUpDelivery = prepareSignedUp?() }
             continuesWhenChecked = true
         case .empty, .problem:
             Haptic.nothingThere.play()
@@ -931,6 +962,7 @@ public final class PassportFlow {
 
     public func setHandle() async {
         guard canSetHandle else { return }
+        if pendingSignUpDelivery == nil { pendingSignUpDelivery = prepareSignedUp?() }
         let handle = handleText
         busy = .handle
         failure = nil
@@ -957,6 +989,7 @@ public final class PassportFlow {
             }
         } catch {
             printingAccount = nil
+            pendingSignUpDelivery = nil
             let failure = PassportFailure(error, isOnline: isOnline())
             if case .handle(let problem) = failure {
                 handleStatus = .problem(problem)
@@ -986,6 +1019,7 @@ public final class PassportFlow {
     /// profile, and the account goes on to its conversations.
     public func saveName() async {
         guard stage == .name, canSaveName else { return }
+        if pendingSignInDelivery == nil { pendingSignInDelivery = prepareSignedIn?() }
         busy = .name
         failure = nil
         let interval = Signposts.signposter.beginInterval(Signposts.passportProfileSave, "name")
@@ -1009,12 +1043,30 @@ public final class PassportFlow {
     public func finishPrint() {
         guard printingAccount != nil else { return }
         printingAccount = nil
+        let delivery = pendingSignUpDelivery ?? prepareSignedUp?()
+        pendingSignUpDelivery = nil
         music?.resolve()
         musicStage = .home
         // Messages is real now: the Turn On card first, once, while iOS has never asked.
-        offerNotifications(then: .signedUp) { [weak self] in
+        offerNotifications(then: .signedUp, delivery: delivery) { [weak self] in
             self?.sync()
-            self?.onSignedUp?()
+            self?.deliverSignedUp(delivery)
+        }
+    }
+
+    private func deliverSignedIn(_ delivery: (@MainActor () -> Void)?) {
+        if let delivery {
+            if let deliver = onDeliverPreparedSignedIn { deliver(delivery) } else { delivery() }
+        } else {
+            onSignedIn?()
+        }
+    }
+
+    private func deliverSignedUp(_ delivery: (@MainActor () -> Void)?) {
+        if let delivery {
+            if let deliver = onDeliverPreparedSignedUp { deliver(delivery) } else { delivery() }
+        } else {
+            onSignedUp?()
         }
     }
 
@@ -1031,23 +1083,25 @@ public final class PassportFlow {
 
     /// Shows the Turn On card when the rules allow it, else runs `otherwise`. iOS's answer not
     /// read yet (the read started as the flow opened is still out): read first, then decide.
-    private func offerNotifications(then next: NotificationsNext, otherwise: @escaping () -> Void) {
+    private func offerNotifications(
+        then next: NotificationsNext, delivery: (@MainActor () -> Void)?, otherwise: @escaping @MainActor () -> Void
+    ) {
         guard notifications.hasStatus else {
             let notifications = notifications
             Task { [weak self] in
                 await notifications.refresh()
                 guard let self else { return }
-                if !self.showNotificationsCard(then: next) { otherwise() }
+                if !self.showNotificationsCard(then: next, delivery: delivery) { otherwise() }
             }
             return
         }
-        if !showNotificationsCard(then: next) { otherwise() }
+        if !showNotificationsCard(then: next, delivery: delivery) { otherwise() }
     }
 
     /// The card, when the rules allow it: true when it shows.
-    private func showNotificationsCard(then next: NotificationsNext) -> Bool {
+    private func showNotificationsCard(then next: NotificationsNext, delivery: (@MainActor () -> Void)?) -> Bool {
         guard !isClosed, notifications.offersStep, let account = service.account.account?.id else { return false }
-        askingNotifications = (account, next)
+        askingNotifications = (account, next, delivery)
         sync()
         return stage == .notifications
     }
@@ -1073,8 +1127,8 @@ public final class PassportFlow {
         askingNotifications = nil
         sync()
         switch asked.then {
-        case .signedUp: onSignedUp?()
-        case .signedIn: if !isClosed { onSignedIn?() }
+        case .signedUp: deliverSignedUp(asked.delivery)
+        case .signedIn: if !isClosed { deliverSignedIn(asked.delivery) }
         }
     }
 }

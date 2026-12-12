@@ -210,12 +210,6 @@ public final class Tab: Identifiable {
     /// main-frame page navigation (a tapped link, a script's, a redirect). Work that waited on
     /// something compares it to tell the tab moved on meanwhile.
     @ObservationIgnored public internal(set) var navigationCount = 0
-    /// Counts the pages asked of this tab by the person or by Plain for them: a load, Back,
-    /// Forward, a history pick, a reload of any kind, Desktop Site, leaving a failed load, and a
-    /// link or form tapped in the page (VoiceOver's activation too). Not a script's or a
-    /// redirect's navigation. Work that waited on the person compares it to tell they asked for
-    /// another page meanwhile (a card's post waiting on iOS, Codex r55).
-    @ObservationIgnored public internal(set) var pageRequests = 0
     /// The tab is in no list (the post viewer's page, `WebViewPool.makeDetachedTab`): nothing of
     /// it is written to disk (no state file, no thumbnail) until `WebViewPool.adoptDetached`.
     @ObservationIgnored public internal(set) var isDetached = false
@@ -246,7 +240,6 @@ public final class Tab: Identifiable {
     // MARK: Commands
 
     public func load(_ url: URL) {
-        pageRequests &+= 1
         pool?.load(url, in: self)
     }
 
@@ -258,7 +251,6 @@ public final class Tab: Identifiable {
     }
 
     public func goBack() {
-        pageRequests &+= 1
         // Post View over the page its link was tapped on: that page, as it was.
         if postViewCoversPage { return pool?.leavePostView(in: self) ?? () }
         pool?.userNavigated(in: self)
@@ -266,7 +258,6 @@ public final class Tab: Identifiable {
     }
 
     public func goForward() {
-        pageRequests &+= 1
         pool?.userNavigated(in: self)
         pool?.performUserLoad(in: self) { $0.goForward() != nil }
     }
@@ -288,7 +279,6 @@ public final class Tab: Identifiable {
     /// was read (a navigation or `pushState` moved the pages): the row named one page, and a
     /// different one must never open.
     public func go(to step: HistoryStep) {
-        pageRequests &+= 1
         pool?.userNavigated(in: self)
         pool?.performUserLoad(in: self) { webView in
             guard let item = webView.backForwardList.item(at: step.offset), ObjectIdentifier(item) == step.entry,
@@ -299,7 +289,6 @@ public final class Tab: Identifiable {
 
     /// Reloads, restoring a discarded tab first.
     public func reload() {
-        pageRequests &+= 1
         pool?.endAppLinkWait(of: self)
         pool?.reload(self)
     }
@@ -309,7 +298,6 @@ public final class Tab: Identifiable {
     /// part way down is that place, not the top (docs/decisions.md, "A pull to refresh lands at
     /// the top").
     public func reloadAtTop() {
-        pageRequests &+= 1
         pool?.endAppLinkWait(of: self)
         pool?.reloadAtTop(self)
     }
@@ -318,7 +306,6 @@ public final class Tab: Identifiable {
     /// origin, which asks the server again for the page and everything on it (`no-cache`) instead
     /// of revalidating what it keeps. A discarded tab is restored first.
     public func reloadFromOrigin() {
-        pageRequests &+= 1
         pool?.endAppLinkWait(of: self)
         pool?.reloadFromOrigin(self)
     }
@@ -335,7 +322,6 @@ public final class Tab: Identifiable {
     /// content rules were set for the failed destination when it started, so they are set for
     /// the page shown again (an Open Anyway site keeps its pages list off, and the other way round).
     public func leaveFailedLoad() {
-        pageRequests &+= 1
         guard let url = pageUnderFailedLoad else { return }
         pool?.reapplyContentRules(for: self, mainFrameURL: url)
         set(\.url, url)
@@ -353,7 +339,6 @@ public final class Tab: Identifiable {
     /// The page menu's "Request Desktop/Mobile Site". Remembered for the site and applied by
     /// reloading. Nil returns the site to the automatic choice.
     public func setContentModeOverride(_ mode: ContentMode?) {
-        pageRequests &+= 1
         pool?.setContentModeOverride(mode, for: self)
     }
 

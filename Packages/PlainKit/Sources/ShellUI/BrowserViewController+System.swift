@@ -16,7 +16,6 @@ extension BrowserViewController {
     /// would reach: a new tab with the search field, a page, or the tab switcher.
     public func perform(_ command: PlainCommand, cause: PaneCause) {
         Signposts.signposter.emitEvent(Signposts.systemCommand, "\(command.signpostName, privacy: .public)")
-        if cause.isUser, command != .showTabs { notePageAsked() }
         // A later command supersedes a Show Tabs still waiting for the saved tabs: the gallery
         // must not pop up over what the user asked for next.
         if command != .showTabs {
@@ -32,10 +31,10 @@ extension BrowserViewController {
             switch cause {
             case .user:
                 givePageItsRoom(for: .outside, animated: false, cause: .user)
-                openSiteComments(host: target.host, comment: target.comment, countsAsPageAsk: true)
+                openSiteComments(host: target.host, comment: target.comment)
             case .late(let ticket, let door):
                 sidePaneUI.finish(LateWork(ticket: ticket), door: door, content: {
-                    self.openSiteComments(host: target.host, comment: target.comment, countsAsPageAsk: false)
+                    self.openSiteComments(host: target.host, comment: target.comment)
                 }, pane: {
                     self.givePageItsRoom(for: .outside, animated: false, cause: .late(ticket, door: door))
                 })
@@ -56,8 +55,8 @@ extension BrowserViewController {
                 guard let url = self.data.searchEngine.resultsURL(for: query) else { return }
                 // A tab of the window's mode, as a link from another app (owner D11 = B): the
                 // window's fallback on screen takes the results (principle 1); otherwise a new tab.
-                _ = self.tabForArrivingContent(private: self.showsPrivateMode, countsAsPageAsk: cause.isUser)
-                self.load(url, kind: .typed, countsAsPageAsk: cause.isUser)
+                _ = self.tabForArrivingContent(private: self.showsPrivateMode)
+                self.load(url, kind: .typed)
             case .showTabs:
                 // On a cold launch the saved tabs come in after the first frame; the switcher waits
                 // for them, or for the restore to end without them (a failed read).
@@ -70,7 +69,9 @@ extension BrowserViewController {
                 self.endAddressEditing()
                 // With nothing to switch to, the gallery has no cards and stays shut: the search
                 // field, where Plain starts, is what shows.
-                if self.presentGallery(source: "system") == nil { self.beginAddressEditing() }
+                if self.presentGallery(source: "system", allowsOverMessagesSurface: !cause.isUser) == nil, !self.isShowingGallery {
+                    self.beginAddressEditing()
+                }
             case .open:
                 break
             }
@@ -110,7 +111,9 @@ extension BrowserViewController {
         sidePaneUI.finish(LateWork(ticket: ticket), door: "system.showTabs", content: {
             guard !self.isShowingGallery else { return }
             self.endAddressEditing()
-            if self.presentGallery(source: "system") == nil { self.beginAddressEditing() }
+            if self.presentGallery(source: "system", allowsOverMessagesSurface: true) == nil, !self.isShowingGallery {
+                self.beginAddressEditing()
+            }
         }, pane: {
             self.givePageItsRoom(for: .outside, animated: false, cause: .late(ticket, door: "system.showTabs"))
         })

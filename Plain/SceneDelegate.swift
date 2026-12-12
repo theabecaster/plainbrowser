@@ -586,7 +586,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 
     /// Does `commands` in the browser; while the intro is up it gives way, unseen, so the page
     /// shows now and the intro comes back on the next launch. Captures the window's side-pane
-    /// ticket (and records the page ask; F4) synchronously when each command is received (F3).
+    /// ticket synchronously when each command is received (F3).
     private func receive(_ commands: [PlainCommand], in scene: UIScene) {
         guard !commands.isEmpty else { return }
         // A link always wins: an update intro and the splash give way at once.
@@ -594,7 +594,6 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         launchSplash?.end()
         let ticket = browser?.sidePaneTicket()
         for command in commands {
-            if command != .showTabs { browser?.notePageAsked() }
             pendingCommands.append(PendingCommand(command: command, ticket: ticket))
         }
         if browser?.viewIfLoaded?.window != nil {

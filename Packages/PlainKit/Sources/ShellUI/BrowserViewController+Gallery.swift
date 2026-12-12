@@ -94,11 +94,16 @@ extension BrowserViewController: GalleryHost {
     /// (`update(progress:)`, `finish(at:)`); nil when there is no page to zoom (the gallery fades
     /// in instead) or the gallery is already up.
     @discardableResult
-    func presentGallery(source: StaticString, interactive: Bool = false) -> TabGalleryTransition? {
+    func presentGallery(
+        source: StaticString, interactive: Bool = false, allowsOverMessagesSurface: Bool = false
+    ) -> TabGalleryTransition? {
         guard !isShowingGallery, presentedViewController == nil else { return nil }
-        // Messages over the whole window is the screen (arriving too): no switcher from under it.
-        // Its Done, or the Messages button, goes back to the page first.
-        guard !isMessagesSurfaceOpen else { return nil }
+        // On direct user input (bar tap, swipe up, key command), Messages over the whole window is
+        // the screen (arriving too): no switcher from under it; Done or the Messages button goes
+        // back to the page first. A deferred Show Tabs (`allowsOverMessagesSurface == true`) whose
+        // pane step was dropped still presents the gallery as dev does instead of falling back to
+        // address editing.
+        guard allowsOverMessagesSurface || !isMessagesSurfaceOpen else { return nil }
         // The post viewer over Messages is the screen: no switcher from under it. Beside the
         // chat (the page area) the bar is still there, and the switcher takes the viewer's place.
         if isShowingPostViewer {
@@ -172,7 +177,8 @@ extension BrowserViewController: GalleryHost {
         let splitFrame = currentTab.flatMap { splitPageFrame(for: $0.id, in: gallery) }
         // A fallback alone in its list has no card to zoom into: the gallery fades in on that
         // list's empty state.
-        guard let tab = currentTab, !(duo.layout?.sidePaneTakesOver ?? false), tab.isPrivate == tabs.isShowingPrivateTabs,
+        guard let tab = currentTab, !(duo.layout?.sidePaneTakesOver ?? false), !isMessagesSurfaceOpen,
+              tab.isPrivate == tabs.isShowingPrivateTabs,
               session.tabs.loneFallback(private: tab.isPrivate, profile: tab.isPrivate ? nil : tab.profileID) != tab.id,
               tab.isPrivate || tab.profileID == tabs.shownProfile,
               let snapshot = splitFrame.flatMap({ splitSnapshot($0) }) ?? (isStart && wasEditing
@@ -366,7 +372,7 @@ extension BrowserViewController: GalleryHost {
     }
 
     /// Takes the gallery off screen at once; the page under it is already the selected tab.
-    func removeGallery() {
+    private func removeGallery() {
         guard let gallery = tabsUI.gallery else { return }
         dropGalleryTransition()
         // Kept, hidden, as the next opening's gallery: its cards and decoded pictures stay.
@@ -387,7 +393,6 @@ extension BrowserViewController: GalleryHost {
         // The browser held the keys under the switcher (or Back's zoom gave them to it): the
         // page back on screen gets them (Codex r63).
         claimKeyFocusIfFree()
-        openPendingCardPostIfStillWanted()
     }
 
     /// Ends a running transition where it was heading, without running its end (the caller
@@ -407,7 +412,6 @@ extension BrowserViewController: GalleryHost {
         // back may have gone with the last private card).
         if currentTab == nil { setPrivateChrome(showsPrivateMode) }
         setChromeHiddenForGallery(false, animated: true)
-        guard view.window != nil else { return removeGallery() }
         Motion.animate(Motion.quick, changes: { gallery.view.alpha = 0 }) { [weak self] in
             self?.removeGallery()
         }
@@ -561,7 +565,6 @@ extension BrowserViewController: GalleryHost {
         let fallback = currentTab.flatMap { session.tabs.isFallback($0.id) ? $0 : nil }
         if let current = fallback, current.isPrivate == isPrivate, isPrivate || current.profileID == profile {
             session.tabs.store.endFallback(current.id)
-            notePageAsked()
             dismissGalleryFading()
             beginAddressEditing()
             return current.id

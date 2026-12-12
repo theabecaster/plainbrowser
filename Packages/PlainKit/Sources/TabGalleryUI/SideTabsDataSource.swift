@@ -71,9 +71,6 @@ public protocol SideTabsDataSource: AnyObject {
     /// Captures the window's side-pane ticket synchronously when a drop is accepted, before its
     /// item providers load asynchronously (F2).
     func paneTicket() -> IntentGate.Ticket
-    /// Records synchronously that a drop was accepted (bumps the window's page-asked counter at
-    /// drop acceptance, never when async item-provider loading completes; F4).
-    func notePageAskedForDrop()
     /// Links dropped on the list from another app or another window: each opens in a new tab here,
     /// private as `dropsOpenPrivate` said when the drop landed, with `ticket` gating only any
     /// side-pane change (F2).
@@ -95,7 +92,6 @@ public extension SideTabsDataSource {
     func newWindowActivity(for id: UUID) -> NSUserActivity? { nil }
     var dropsOpenPrivate: Bool { false }
     func paneTicket() -> IntentGate.Ticket { IntentGate().ticket() }
-    func notePageAskedForDrop() {}
     func openDropped(_ urls: [URL], private isPrivate: Bool, ticket: IntentGate.Ticket) {}
 }
 #endif

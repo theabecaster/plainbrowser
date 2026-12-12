@@ -121,10 +121,6 @@ final class SideTabs: SideTabsDataSource {
         host?.sidePaneTicket() ?? IntentGate().ticket()
     }
 
-    func notePageAskedForDrop() {
-        host?.notePageAsked()
-    }
-
     func openDropped(_ urls: [URL], private isPrivate: Bool, ticket: IntentGate.Ticket) {
         host?.openDroppedLinks(urls, private: isPrivate, cause: .late(ticket, door: "drop"))
     }

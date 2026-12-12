@@ -1376,12 +1376,11 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     /// then weighs more in ranking. `typed` is the text the person typed or pasted when it was an
     /// address: if its site can't be found, Plain corrects it, offers sites or searches
     /// (`+DidYouMean`).
-    func load(_ url: URL, kind: VisitKind = .link, typed: String? = nil, countsAsPageAsk: Bool = true) {
+    func load(_ url: URL, kind: VisitKind = .link, typed: String? = nil) {
         // A post beside the chat sits in the page area under the bar: a new address for the
         // page replaces it, as another tab does (`show`; Codex round 38). Full Width stays: the
         // bar acts on the page the pane serves (state rules).
         dismissPostViewer()
-        if countsAsPageAsk { messagesNewerPageAsked() }
         // A new address replaces the page the launch picture shows.
         dropLaunchCover(animated: true)
         let tab = tabForSubmittedAddress()
@@ -2051,7 +2050,6 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
 
     private func refresh() {
         Signposts.signposter.emitEvent(Signposts.pullToRefresh)
-        messagesNewerPageAsked()
         // It spins in its one color until the load ends (`+Tab`, `tabChanged`).
         pullIndicator.beginRefreshing()
         // A pull starts at the page's top, so the page comes back there (`Tab.reloadAtTop`); the
@@ -2072,7 +2070,6 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     func goForward() {
         guard let tab = currentTab, !isShowingReader, tab.canGoForward else { return Haptic.nothingThere.play() }
         Signposts.signposter.emitEvent(Signposts.navForward)
-        messagesNewerPageAsked()
         dropLaunchCover(animated: true)
         tab.goForward()
     }

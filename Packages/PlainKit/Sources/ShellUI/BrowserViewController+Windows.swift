@@ -52,7 +52,7 @@ extension BrowserViewController {
         Haptic.threshold.play()
         let openAll = {
             for url in urls {
-                self.openContentInThisWindow(url, isPrivate: isPrivate, countsAsPageAsk: cause.isUser)
+                self.openContentInThisWindow(url, isPrivate: isPrivate)
             }
         }
         switch cause {
@@ -68,25 +68,24 @@ extension BrowserViewController {
 
     /// The page a new window was made for, in a tab of its own here (a private one when asked).
     public func openInThisWindow(_ url: URL, isPrivate: Bool, cause: PaneCause) {
-        if cause.isUser { notePageAsked() }
         switch cause {
         case .user:
             givePageItsRoom(for: .outside, cause: .user)
-            openContentInThisWindow(url, isPrivate: isPrivate, countsAsPageAsk: true)
+            openContentInThisWindow(url, isPrivate: isPrivate)
         case .late(let ticket, let door):
             sidePaneUI.finish(LateWork(ticket: ticket), door: door, content: {
-                self.openContentInThisWindow(url, isPrivate: isPrivate, countsAsPageAsk: false)
+                self.openContentInThisWindow(url, isPrivate: isPrivate)
             }, pane: {
                 self.givePageItsRoom(for: .outside, cause: .late(ticket, door: door))
             })
         }
     }
 
-    private func openContentInThisWindow(_ url: URL, isPrivate: Bool, countsAsPageAsk: Bool) {
+    private func openContentInThisWindow(_ url: URL, isPrivate: Bool) {
         if isShowingGallery { dismissGalleryFading() }
         endAddressEditing()
         // The window's fallback of that mode takes it when it is on screen (principle 1).
-        let tab = tabForArrivingContent(private: isPrivate, countsAsPageAsk: countsAsPageAsk)
+        let tab = tabForArrivingContent(private: isPrivate)
         tab.load(url)
     }
 

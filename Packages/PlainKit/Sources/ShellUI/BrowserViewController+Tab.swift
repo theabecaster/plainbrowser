@@ -137,9 +137,6 @@ extension BrowserViewController {
 
     func performBack() {
         guard let tab = currentTab else { return }
-        // Another page is on its way: a card's post still waiting on iOS does not open over it
-        // (Codex r52).
-        messagesNewerPageAsked()
         dropLaunchCover(animated: true)
         // A post tab on its first page zooms back into its card (after Reader, the page's own
         // history and a summary's source, as the chain below orders them).
@@ -320,7 +317,7 @@ extension BrowserViewController {
         Task { [weak self, session] in
             let restored = await session.start()
             guard let self else { return }
-            if let restored, self.currentTab == nil { self.show(restored, countsAsPageAsk: false) }
+            if let restored, self.currentTab == nil { self.show(restored) }
             // A window always shows a tab (principle 1), never a start screen over restored tabs.
             let landed = self.currentTab == nil ? self.showTabAfterRestore() : nil
             self.markLoneEmptyTabAsFallback()
@@ -353,10 +350,10 @@ extension BrowserViewController {
     private func showTabAfterRestore() -> Tab? {
         if let id = session.tabs.mostRecent(private: false) {
             let tab = session.tabs.tab(id)
-            show(tab, countsAsPageAsk: false)
+            show(tab)
             return tab
         }
-        showFallbackTab(private: false, profile: session.tabs.activeProfile, countsAsPageAsk: false)
+        showFallbackTab(private: false, profile: session.tabs.activeProfile)
         return nil
     }
 
@@ -384,16 +381,12 @@ extension BrowserViewController {
     ///   profile changes only by an explicit pick").
     /// - Parameter keepingPostViewer: the layout changed the focused pane (`focusPane`), so a
     ///   post open beside the chat stays.
-    /// - Parameter countsAsPageAsk: true for a fresh user tab pick, false for a deferred
-    ///   completion (`showArrival`, `openWebLink`, `openDroppedLinks`, `messagesOpenPostInPlain`,
-    ///   session restore) so finishing older work never bumps `pageAskedGeneration` (F4).
-    func show(_ tab: Tab, pickingProfile: Bool = false, keepingPostViewer: Bool = false, countsAsPageAsk: Bool = true) {
+    func show(_ tab: Tab, pickingProfile: Bool = false, keepingPostViewer: Bool = false) {
         guard self.currentTab !== tab else { return }
         // Another tab takes the screen (a link from outside, a tab picked beside the chat): the
         // post viewer does not stay over it. "Open as Tab" has already let go of its page here.
         if !keepingPostViewer {
             dismissPostViewer()
-            if countsAsPageAsk { messagesNewerPageAsked() }
         }
         guard pickingProfile || !session.tabs.isOfOtherProfile(tab) else {
             Signposts.signposter.emitEvent(Signposts.profileKept)
@@ -557,8 +550,8 @@ extension BrowserViewController {
     ///   exactly that batch, and `offer` says how the close offers it besides.
     /// - The last tab of its list leaves the list's fallback, an empty tab of the same mode, with
     ///   the search field: a private window stays private (docs/state-rules.md, principle 1).
-    func closeTab(_ tab: Tab, offer: CloseOffer, countsAsPageAsk: Bool = true) {
-        closeTabs([tab], offer: offer, countsAsPageAsk: countsAsPageAsk)
+    func closeTab(_ tab: Tab, offer: CloseOffer) {
+        closeTabs([tab], offer: offer)
     }
 
     /// Closes a split entry, both tabs as one close (the switcher's split card, docs/research/
@@ -571,7 +564,7 @@ extension BrowserViewController {
     }
 
     /// `closeTab` for one tab or a split's two, as one close.
-    private func closeTabs(_ closing: [Tab], offer: CloseOffer, countsAsPageAsk: Bool = true) {
+    private func closeTabs(_ closing: [Tab], offer: CloseOffer) {
         guard let tab = closing.first(where: { $0 === self.currentTab }) ?? closing.first else { return }
         let collapse = beginPaneCollapse()
         let wasShown = closing.contains { $0 === self.currentTab }
@@ -613,7 +606,7 @@ extension BrowserViewController {
         }
         guard wasShown else { return updateButtons() }
         if let next = session.tabs.selected {
-            show(next, countsAsPageAsk: countsAsPageAsk)
+            show(next)
         } else {
             // A window always shows a tab (principle 1): the list's fallback takes the screen,
             // and it rests there: the start screen with no tabs, keyboard down, in both modes
@@ -621,7 +614,7 @@ extension BrowserViewController {
             // which read as a new tab). The last private tab's is private, in a fresh private
             // session (the old one ended with it): the window stays private until the user
             // leaves (owner D3 = A).
-            showFallbackTab(private: tab.isPrivate, profile: tab.profileID, countsAsPageAsk: countsAsPageAsk)
+            showFallbackTab(private: tab.isPrivate, profile: tab.profileID)
         }
     }
 
@@ -684,9 +677,9 @@ extension BrowserViewController {
     /// principle 1). Alone, it shows the start screen "with nothing open"
     /// (`ControlRules.standsForNoTab`).
     @discardableResult
-    func showFallbackTab(private isPrivate: Bool, profile: ProfileID?, countsAsPageAsk: Bool = true) -> Tab {
+    func showFallbackTab(private isPrivate: Bool, profile: ProfileID?) -> Tab {
         let tab = session.tabs.newFallbackTab(isPrivate: isPrivate, profile: isPrivate ? nil : profile)
-        show(tab, countsAsPageAsk: countsAsPageAsk)
+        show(tab)
         return tab
     }
 
@@ -696,18 +689,18 @@ extension BrowserViewController {
     /// empty tab the user opened is never filled.
     /// The fallback it fills is the user's tab from then on: content is on its way, so its list
     /// has a tab even before the load commits (a lone fallback counts as no tabs).
-    func tabForArrivingContent(private isPrivate: Bool, countsAsPageAsk: Bool = true) -> Tab {
+    func tabForArrivingContent(private isPrivate: Bool) -> Tab {
         if let current = currentTab, current.isPrivate == isPrivate, session.tabs.isFallback(current.id) {
             session.tabs.store.endFallback(current.id)
             return current
         }
         if let fallback = offscreenLoneFallback(private: isPrivate, profile: nil) {
             session.tabs.store.endFallback(fallback.id)
-            show(fallback, countsAsPageAsk: countsAsPageAsk)
+            show(fallback)
             return fallback
         }
         let tab = session.tabs.newTab(isPrivate: isPrivate)
-        show(tab, countsAsPageAsk: countsAsPageAsk)
+        show(tab)
         return tab
     }
 
@@ -925,16 +918,14 @@ extension BrowserViewController {
         }
         if engineUI.crashedTabs.contains(tab.id) {
             hideDidYouMean()
-            state.show(.init(message: "This page stopped working.", button: "Reload") { [weak self, weak tab] in
+            state.show(.init(message: "This page stopped working.", button: "Reload") { [weak tab] in
                 Signposts.signposter.emitEvent(Signposts.pageStateAction, "reload after crash")
-                self?.notePageAsked()
                 tab?.reload()
             })
         } else if tab.isAwaitingResubmit {
             hideDidYouMean()
-            state.show(.init(message: "Reload to send the form again.", button: "Reload") { [weak self, weak tab] in
+            state.show(.init(message: "Reload to send the form again.", button: "Reload") { [weak tab] in
                 Signposts.signposter.emitEvent(Signposts.pageStateAction, "resend form")
-                self?.notePageAsked()
                 tab?.reload()
             })
         } else if let error = tab.loadError, !tab.isLoading, showsAddressCorrection(for: tab, error: error) {
@@ -945,7 +936,6 @@ extension BrowserViewController {
             let tryAgain = { [weak self, weak tab] in
                 Signposts.signposter.emitEvent(Signposts.pageStateAction, "try again")
                 guard let tab else { return }
-                self?.notePageAsked()
                 self?.engineUI.retry.begin(tab.id, address: retry, failures: tab.loadFailures)
                 self?.reloadFailedPage(tab, address: retry)
             }
@@ -969,7 +959,6 @@ extension BrowserViewController {
                 let isPrivate = tab.isPrivate
                 let openAnyway = { [weak self, weak tab] in
                     Signposts.signposter.emitEvent(Signposts.pageStateAction, "open anyway")
-                    self?.notePageAsked()
                     self?.session.blocker.openPageAnyway(host: host, isPrivate: isPrivate)
                     tab?.load(retry)
                 }
@@ -982,7 +971,6 @@ extension BrowserViewController {
                             Signposts.signposter.emitEvent(Signposts.pageStateAction, "go back")
                             guard let tab else { return }
                             if tab.pageUnderFailedLoad != nil {
-                                self?.messagesNewerPageAsked()
                                 tab.leaveFailedLoad()
                             } else {
                                 self?.performBack()
@@ -1085,7 +1073,6 @@ extension BrowserViewController {
     // MARK: Page commands
 
     func reloadPage() {
-        messagesNewerPageAsked()
         dropLaunchCover(animated: true)
         if isShowingReader {
             engineUI.reader.webView?.reload()
@@ -1100,7 +1087,6 @@ extension BrowserViewController {
         guard currentRules().reloadFromOrigin else { return Haptic.nothingThere.play() }
         // On screen it looks like any reload, so `tap` says the stronger one was taken.
         Haptic.tap.play()
-        messagesNewerPageAsked()
         dropLaunchCover(animated: true)
         currentTab?.reloadFromOrigin()
     }
@@ -1192,7 +1178,6 @@ extension BrowserViewController {
             // A tick: the state flipped, and the menu is gone before the reload shows (haptics
             // plan, §4.2). Content Blocking and Cookie Banner Blocking tick the same way.
             Haptic.selection.play(in: self?.view)
-            self?.notePageAsked()
             tab?.setContentModeOverride(isDesktop ? .mobile : .desktop)
         }
         desktop.accessibilityIdentifier = "menu.desktopSite"
@@ -1206,7 +1191,6 @@ extension BrowserViewController {
             title: "Content Blocking", image: UIImage(glyph: .contentBlocking), state: blocking ? .on : .off
         ) { [weak self, weak tab] _ in
             Haptic.selection.play(in: self?.view)
-            self?.notePageAsked()
             self?.session.blocker.setBlockingEnabled(!blocking, forHost: host, isPrivate: isPrivate)
             tab?.reload()
         }
@@ -1226,7 +1210,6 @@ extension BrowserViewController {
             title: "Open Blocked Pages", image: UIImage(glyph: .openBlockedPages), state: .on
         ) { [weak self, weak tab] _ in
             Haptic.selection.play(in: self?.view)
-            self?.notePageAsked()
             self?.session.blocker.forgetOpenedPage(host: host, isPrivate: isPrivate)
             tab?.reload()
         }
@@ -1273,7 +1256,6 @@ extension BrowserViewController {
         ) { [weak self, weak tab] _ in
             guard let self, let tab else { return }
             Haptic.selection.play(in: self.view)
-            self.notePageAsked()
             self.session.cookieBanners.setOff(!isOff, for: url, isPrivate: tab.isPrivate)
             tab.reload()
         }
@@ -1289,7 +1271,6 @@ extension BrowserViewController {
         case .hide:
             let hide = UIAction(title: "Hide Reader", image: UIImage(systemName: "doc.plaintext")) { [weak self] _ in
                 Signposts.signposter.emitEvent(Signposts.readerToggle, "hide")
-                self?.messagesNewerPageAsked()
                 self?.closeReader(animated: true)
             }
             hide.accessibilityIdentifier = "menu.reader"
@@ -1301,7 +1282,6 @@ extension BrowserViewController {
         }
         let show = UIAction(title: "Show Reader", image: UIImage(systemName: "doc.plaintext")) { [weak self] _ in
             Signposts.signposter.emitEvent(Signposts.readerToggle, "show")
-            self?.messagesNewerPageAsked()
             self?.openReader()
         }
         show.accessibilityIdentifier = "menu.reader"
@@ -1353,7 +1333,6 @@ extension BrowserViewController {
                     self?.tabsUI.toast.show(String(localized: "Showing your saved copy."), button: "Try Again") {
                         guard let self, let tab, self.currentTab === tab else { return }
                         Signposts.signposter.emitEvent(Signposts.pageStateAction, "try again from saved copy")
-                        self.notePageAsked()
                         self.closeReader(animated: true)
                         tab.load(url)
                     }
@@ -1373,7 +1352,6 @@ extension BrowserViewController {
         let reader = engineUI.reader
         reader.onOpenLink = { [weak self] url in
             guard let self, let tab = self.currentTab else { return }
-            self.notePageAsked()
             self.closeReader(animated: true)
             tab.load(url)
         }

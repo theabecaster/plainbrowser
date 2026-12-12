@@ -89,7 +89,6 @@ extension BrowserViewController {
     // MARK: Starting
 
     func browseForMe(_ query: String) {
-        notePageAsked()
         Haptic.tap.play()
         let isPrivate = currentTab?.isPrivate ?? false
         // Read before the field closes: closing it ends the fresh search.

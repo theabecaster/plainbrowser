@@ -67,11 +67,7 @@ final class TabWebViewHandler: NSObject, WKNavigationDelegate, WKUIDelegate {
             return
         case .inPage:
             // A main-frame `blob:` or `about:` document is a navigation too (`navigationCount`).
-            if isMainFrame {
-                tab.navigationCount &+= 1
-                // A link or form tapped to it is a page asked for too (`Tab.pageRequests`).
-                pool.noteTappedNavigation(tab, action)
-            }
+            if isMainFrame { tab.navigationCount &+= 1 }
             decisionHandler(.allow, preferences)
             return
         case .web:

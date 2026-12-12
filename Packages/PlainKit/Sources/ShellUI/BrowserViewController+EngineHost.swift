@@ -37,13 +37,13 @@ extension BrowserViewController: EngineHost {
         guard opener === currentTab || session.pool.isOnScreen(opener) else { return }
         // The popup takes the screen; Back (or the page's window.close()) returns to the opener.
         if isShowingGallery { dismissGalleryFading() }
-        show(child, countsAsPageAsk: false)
+        show(child)
     }
 
     public func pool(_ pool: WebViewPool, tabRequestsClose tab: Tab) {
         // The post viewer's page is in no list: its `window.close()` closes the viewer.
         if isPostViewerTab(tab) { return dismissPostViewer() }
-        closeTab(tab, offer: .undoOnly, countsAsPageAsk: false)
+        closeTab(tab, offer: .undoOnly)
     }
 
     public func pool(_ pool: WebViewPool, tabKeepsCrashing tab: Tab) {

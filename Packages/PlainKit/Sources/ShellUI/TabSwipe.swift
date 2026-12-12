@@ -385,7 +385,6 @@ final class TabSwipe: NSObject, UIGestureRecognizerDelegate {
         // armed and committing is already announced; a flick that commits without arming ticks
         // (a new tab: taps); armed and springing back crosses back out with a tick.
         let commits = target != 0
-        if commits { browser.notePageAsked() }
         if commits != swipe.latch.isArmed {
             (commits && swipe.isNewTabCard ? Haptic.tap : Haptic.selection).play(in: browser.view)
         } else if !commits, swipe.side != 0, swipe.neighbour == nil, !swipe.isNewTabCard {
@@ -479,7 +478,6 @@ final class TabSwipe: NSObject, UIGestureRecognizerDelegate {
             finish(at: 0)
             return
         }
-        browser.notePageAsked()
         apply(swipe, browser: browser)
         settle(to: -CGFloat(side) * browser.webContainer.bounds.width, velocity: 0)
     }

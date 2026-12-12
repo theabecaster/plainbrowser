@@ -55,10 +55,6 @@ public final class AppLinkCenter {
 
     /// Injected in tests.
     var opener: any AppLinkOpening
-    #if DEBUG
-    /// Injected in tests so an off-window test browser can be treated as connected.
-    var isBrowserConnected: (BrowserViewController) -> Bool = AppLinkCenter.defaultIsConnected
-    #endif
 
     private var returnList = AppLinkReturnList()
     private var queue = ArrivalQueue<UUID>()
@@ -183,9 +179,6 @@ public final class AppLinkCenter {
         let id = UUID()
         let ticket = cause.ticket ?? browser.sidePaneUI.ticket()
         let door: StaticString = if case .late(_, let d) = cause { d } else { "arrival" }
-        // Record the arrival synchronously at receipt (never at completion) when this arrival is
-        // fresh; queued commands already bumped `pageAskedGeneration` when received (F4).
-        if cause.isUser { browser.notePageAsked() }
         let timeoutTask = Task { [weak self] in
             try? await Task.sleep(for: EngineChoices.appLinkArrivalWait)
             guard !Task.isCancelled else { return }
@@ -221,17 +214,6 @@ public final class AppLinkCenter {
         }
     }
 
-    #if DEBUG
-    /// Forces every pending arrival past its wait immediately (used by tests to avoid sleeps).
-    func timeOutPendingArrivals() {
-        for id in Array(arrivals.keys) {
-            arrivals[id]?.timeoutTask?.cancel()
-            arrivals[id]?.timeoutTask = nil
-            run(queue.timeOut(id))
-        }
-    }
-    #endif
-
     private func run(_ actions: [ArrivalQueue<UUID>.Action]) {
         for action in actions {
             switch action {
@@ -245,14 +227,14 @@ public final class AppLinkCenter {
                 let applied: Bool
                 if browser === arrival.browser {
                     applied = browser.sidePaneUI.finish(work: &arrival.work, door: door, content: {
-                        _ = browser.showArrivalContent(url, offersRedirects: true, countsAsPageAsk: false)
+                        _ = browser.showArrivalContent(url, offersRedirects: true)
                     }, pane: {
                         browser.givePageItsRoom(for: .outside, cause: .late(ticket, door: door))
                     })
                 } else {
                     arrival.work.cancelForAppHandoff()
                     browser.dropStalePaneIntent(door: "arrival.otherWindow")
-                    _ = browser.showArrivalContent(url, offersRedirects: true, countsAsPageAsk: false)
+                    _ = browser.showArrivalContent(url, offersRedirects: true)
                     applied = false
                 }
                 #if DEBUG
@@ -276,7 +258,7 @@ public final class AppLinkCenter {
                 let applied: Bool
                 if browser === arrival.browser {
                     applied = browser.sidePaneUI.timeOut(work: &arrival.work, door: door, content: {
-                        let tab = browser.arrivalTabContent(countsAsPageAsk: false)
+                        let tab = browser.arrivalTabContent()
                         tab.holdForApp(url)
                         heldTab = tab
                     }, pane: {
@@ -285,7 +267,7 @@ public final class AppLinkCenter {
                 } else {
                     // Fallback window: drop pane effect with signpost, still open held tab content.
                     _ = arrival.work.timeOut(gate: IntentGate(), content: {
-                        let tab = browser.arrivalTabContent(countsAsPageAsk: false)
+                        let tab = browser.arrivalTabContent()
                         tab.holdForApp(url)
                         heldTab = tab
                     }, pane: {
@@ -329,7 +311,7 @@ public final class AppLinkCenter {
                         reportBrowser = browser
                         tab.endAppHandoff()
                         browser.dropStalePaneIntent(door: "arrival.otherWindow")
-                        _ = browser.showArrivalContent(url, offersRedirects: true, countsAsPageAsk: false)
+                        _ = browser.showArrivalContent(url, offersRedirects: true)
                         didLoad = true
                     }
                 }
@@ -367,17 +349,9 @@ public final class AppLinkCenter {
         [arrival.browser, activeBrowser].compactMap { $0 }.first(where: isConnected)
     }
 
-    private static func defaultIsConnected(_ browser: BrowserViewController) -> Bool {
+    private func isConnected(_ browser: BrowserViewController) -> Bool {
         guard let scene = browser.viewIfLoaded?.window?.windowScene else { return false }
         return scene.activationState != .unattached
-    }
-
-    private func isConnected(_ browser: BrowserViewController) -> Bool {
-        #if DEBUG
-        isBrowserConnected(browser)
-        #else
-        Self.defaultIsConnected(browser)
-        #endif
     }
 
     // MARK: The tab before

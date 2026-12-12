@@ -131,7 +131,7 @@ if [[ $swift != none ]]; then
     if (( ${run:-0} == 0 )); then
       failed=1
       note "FAIL $label: no test ran (build/test/swift.log)"
-    elif (( retry )) && ! counts=$(swift_complete); then
+    elif ! counts=$(swift_complete); then
       failed=1
       note "FAIL $label: $run tests passed, but not every test the filter selects was reached (${counts:-no list}; build/test/swift.log)"
     else
@@ -147,7 +147,7 @@ if [[ $swift != none ]]; then
       failed=1
       note "FAIL $label: ${#fails} failed, and a test process crashed (build/test/swift.log)"
       print -l -- ${fails/#/  } | sed 's/\\//g' | tee -a $summary
-    elif (( retry )) && ! counts=$(swift_complete); then
+    elif ! counts=$(swift_complete); then
       failed=1
       note "FAIL $label: ${#fails} failed, and the run stopped before every test ran (${counts:-no list}; build/test/swift.log)"
       print -l -- ${fails/#/  } | sed 's/\\//g' | tee -a $summary

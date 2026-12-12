@@ -34,7 +34,16 @@ private let modelSeeds: [UInt64] = Array(1...32)
         await second.run()
         #expect(!first.trace.isEmpty && first.trace == second.trace)
         // And the same requests, in the same order, with the same answers.
-        #expect(!first.requests.isEmpty && first.requests == second.requests)
+        #expect(!first.requests.isEmpty && first.requests == second.requests, "\(Self.firstDifference(first.requests, second.requests))")
+    }
+
+    /// Where two runs' requests part, with the lines around it, so a failure says what moved.
+    private static func firstDifference(_ first: [String], _ second: [String]) -> String {
+        guard let at = zip(first, second).enumerated().first(where: { $0.element.0 != $0.element.1 })?.offset
+            ?? (first.count == second.count ? nil : min(first.count, second.count)) else { return "same" }
+        let around = max(0, at - 3)..<(at + 4)
+        let side = { (lines: [String]) in lines.indices.filter(around.contains).map { "\($0): \(lines[$0])" }.joined(separator: "\n") }
+        return "requests part at \(at) of \(first.count)/\(second.count)\nfirst:\n\(side(first))\nsecond:\n\(side(second))"
     }
 
     @Test func randomSchedulesKeepTheInvariants() async {

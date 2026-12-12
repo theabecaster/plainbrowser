@@ -1,4 +1,5 @@
 #if canImport(UIKit)
+import BrowserCore
 import Foundation
 import WebEngine
 
@@ -67,9 +68,16 @@ public protocol SideTabsDataSource: AnyObject {
     /// Whether links dropped now open private: read when the drop lands, before its links load,
     /// so a switch of tab meanwhile never moves them out of (or into) private browsing.
     var dropsOpenPrivate: Bool { get }
+    /// Captures the window's side-pane ticket synchronously when a drop is accepted, before its
+    /// item providers load asynchronously (F2).
+    func paneTicket() -> IntentGate.Ticket
+    /// Records synchronously that a drop was accepted (bumps the window's page-asked counter at
+    /// drop acceptance, never when async item-provider loading completes; F4).
+    func notePageAskedForDrop()
     /// Links dropped on the list from another app or another window: each opens in a new tab here,
-    /// private as `dropsOpenPrivate` said when the drop landed.
-    func openDropped(_ urls: [URL], private isPrivate: Bool)
+    /// private as `dropsOpenPrivate` said when the drop landed, with `ticket` gating only any
+    /// side-pane change (F2).
+    func openDropped(_ urls: [URL], private isPrivate: Bool, ticket: IntentGate.Ticket)
 }
 
 public extension SideTabsDataSource {
@@ -86,6 +94,8 @@ public extension SideTabsDataSource {
     var entries: [TabListEntry] { TabListEntries.make(tabs: tabs, splits: splits) }
     func newWindowActivity(for id: UUID) -> NSUserActivity? { nil }
     var dropsOpenPrivate: Bool { false }
-    func openDropped(_ urls: [URL], private isPrivate: Bool) {}
+    func paneTicket() -> IntentGate.Ticket { IntentGate().ticket() }
+    func notePageAskedForDrop() {}
+    func openDropped(_ urls: [URL], private isPrivate: Bool, ticket: IntentGate.Ticket) {}
 }
 #endif

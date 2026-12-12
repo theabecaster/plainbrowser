@@ -173,7 +173,7 @@ extension BrowserViewController {
                     }
                     if step.op == "d" {
                         want = false
-                        if messagesShowsInPane { closeSidePane(animated: true) } else { hideMessagesSurface(animated: true) }
+                        if messagesShowsInPane { closeSidePane(animated: true, cause: .user) } else { hideMessagesSurface(animated: true, cause: .user) }
                     } else if step.op == "l", let link {
                         // A link tapped in the chat on screen, as its bubble sends it. Messages
                         // closed, there is no chat to tap in.
@@ -184,7 +184,7 @@ extension BrowserViewController {
                     } else if step.op == "c", let link {
                         // A link sent as Site Comments sends it: asks iOS first, then opens a tab.
                         let ticket = sidePaneUI.ticket()
-                        Task { await self.openLink(link, from: .comments, ticket: ticket) }
+                        Task { await self.openLink(link, from: .comments, cause: .late(ticket, door: "debug.commentsLink")) }
                     } else if step.op == "s" {
                         // A swipe that sends Messages away: the pane's divider flung to the edge,
                         // as a drag does, through the divider's own gate (refused while the pane
@@ -192,12 +192,12 @@ extension BrowserViewController {
                         // swipe of its own: Done.
                         if messagesShowsInPane {
                             if sidePaneDividerMayAct, isMessagesOpen, let divider = sidePaneUI.divider {
-                                divider.move(to: .close)
+                                divider.move(to: .close, cause: .user)
                                 want = false
                             }
                         } else {
                             want = false
-                            hideMessagesSurface(animated: true)
+                            hideMessagesSurface(animated: true, cause: .user)
                         }
                     } else if step.op == "n" || step.op == "b", let link, let tab = currentTab {
                         // A link's menu (in the post viewer over a chat): Open in New Tab gives
@@ -209,7 +209,7 @@ extension BrowserViewController {
                         // Beside the page, the divider one width wider, as a key or VoiceOver
                         // steps it (a settle no finger holds). Nothing over the window.
                         sawW = true
-                        let moved = messagesShowsInPane && (sidePaneUI.divider.map { $0.step(wider: true) || $0.step(wider: false) } ?? false)
+                        let moved = messagesShowsInPane && (sidePaneUI.divider.map { $0.step(wider: true, cause: .user) || $0.step(wider: false, cause: .user) } ?? false)
                         if moved {
                             awaitingDividerNext = true
                         } else {
@@ -219,7 +219,7 @@ extension BrowserViewController {
                         // Beside the page, the pane switches to History, as its section picker does
                         // (`showSidePaneSection` -> `SidePaneUIState.set`). Nothing over the window.
                         if messagesShowsInPane, sidePaneUI.isRequested {
-                            showSidePaneSection(.history)
+                            showSidePaneSection(.history, cause: .user)
                             want = false
                         }
                     } else if step.op == "F" {
@@ -232,7 +232,7 @@ extension BrowserViewController {
                                 || sidePaneUI.controller?.view.isHidden != false || sidePaneUI.divider?.isActive == true {
                                 try? await Task.sleep(for: .milliseconds(8))
                             }
-                            if !sidePaneUI.takesOver { toggleSidePaneTakeOver() }
+                            if !sidePaneUI.takesOver { toggleSidePaneTakeOver(cause: .user) }
                             for _ in 0..<120 where !sidePaneUI.takesOver || sidePaneUI.divider?.isActive == true {
                                 try? await Task.sleep(for: .milliseconds(8))
                             }
@@ -252,7 +252,7 @@ extension BrowserViewController {
                             done = messagesUI.surfaceShield.debugTapDone()
                         } else {
                             done = isMessagesOpen ? "rest" : "closed"
-                            if messagesShowsInPane { closeSidePane(animated: true) } else { hideMessagesSurface(animated: true) }
+                            if messagesShowsInPane { closeSidePane(animated: true, cause: .user) } else { hideMessagesSurface(animated: true, cause: .user) }
                         }
                         want = isMessagesOpen
                     } else if step.op == "H" {
@@ -271,7 +271,7 @@ extension BrowserViewController {
                         }
                         if messagesShowsInPane {
                             done = isMessagesOpen ? "rest" : "closed"
-                            closeSidePane(animated: true)
+                            closeSidePane(animated: true, cause: .user)
                         } else {
                             done = messagesUI.surfaceShield.debugLiftDone()
                         }

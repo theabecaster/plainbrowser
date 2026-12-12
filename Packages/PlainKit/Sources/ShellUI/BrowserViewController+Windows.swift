@@ -44,20 +44,49 @@ extension BrowserViewController {
 
     /// Links dropped on the strip or the sidebar (from another app, or a tab of another window):
     /// each opens in a tab of its own here, the last one on screen, private as the window was when
-    /// the drop landed.
-    func openDroppedLinks(_ urls: [URL], private isPrivate: Bool) {
+    /// the drop landed. Because item providers load asynchronously, only the side-pane effect is
+    /// gated through `LateWork`; every delivered URL opens (F2).
+    func openDroppedLinks(_ urls: [URL], private isPrivate: Bool, cause: PaneCause) {
+        guard !urls.isEmpty else { return }
         // The drop lands: one firm tick (haptics plan: a drop, `.threshold` for now).
         Haptic.threshold.play()
-        for url in urls { openInThisWindow(url, isPrivate: isPrivate) }
+        let openAll = {
+            for url in urls {
+                self.openContentInThisWindow(url, isPrivate: isPrivate, countsAsPageAsk: cause.isUser)
+            }
+        }
+        switch cause {
+        case .user:
+            givePageItsRoom(for: .outside, cause: .user)
+            openAll()
+        case .late(let ticket, let door):
+            sidePaneUI.finish(LateWork(ticket: ticket), door: door, content: openAll, pane: {
+                self.givePageItsRoom(for: .outside, cause: .late(ticket, door: door))
+            })
+        }
     }
 
     /// The page a new window was made for, in a tab of its own here (a private one when asked).
-    public func openInThisWindow(_ url: URL, isPrivate: Bool) {
+    public func openInThisWindow(_ url: URL, isPrivate: Bool, cause: PaneCause) {
+        if cause.isUser { notePageAsked() }
+        switch cause {
+        case .user:
+            givePageItsRoom(for: .outside, cause: .user)
+            openContentInThisWindow(url, isPrivate: isPrivate, countsAsPageAsk: true)
+        case .late(let ticket, let door):
+            sidePaneUI.finish(LateWork(ticket: ticket), door: door, content: {
+                self.openContentInThisWindow(url, isPrivate: isPrivate, countsAsPageAsk: false)
+            }, pane: {
+                self.givePageItsRoom(for: .outside, cause: .late(ticket, door: door))
+            })
+        }
+    }
+
+    private func openContentInThisWindow(_ url: URL, isPrivate: Bool, countsAsPageAsk: Bool) {
         if isShowingGallery { dismissGalleryFading() }
         endAddressEditing()
-        givePageItsRoom(for: .outside)
         // The window's fallback of that mode takes it when it is on screen (principle 1).
-        let tab = tabForArrivingContent(private: isPrivate)
+        let tab = tabForArrivingContent(private: isPrivate, countsAsPageAsk: countsAsPageAsk)
         tab.load(url)
     }
 

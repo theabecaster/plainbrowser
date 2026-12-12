@@ -112,7 +112,7 @@ final class SidePaneController: UIViewController {
         // (clarity audit 26); the picker moves on one spring (`SidePanePicker`).
         picker.onSelect = { [weak self] index in
             guard let self, picker.sections.indices.contains(index) else { return }
-            browser?.showSidePaneSection(picker.sections[index])
+            browser?.showSidePaneSection(picker.sections[index], cause: .user)
         }
         picker.setUnread(MessagesUnreadWatch.unread)
         closeButton.setImage(UIImage(systemName: "xmark", withConfiguration: UIImage.SymbolConfiguration(weight: .semibold)), for: .normal)
@@ -127,11 +127,11 @@ final class SidePaneController: UIViewController {
         LargeContent.show(expandButton, title: nil, image: nil)
         closeButton.accessibilityIdentifier = "sidePane.close"
         Pointer.highlight(closeButton, .circle)
-        closeButton.addAction(UIAction { [weak self] _ in self?.browser?.closeSidePane(animated: true) }, for: .primaryActionTriggered)
+        closeButton.addAction(UIAction { [weak self] _ in self?.browser?.closeSidePane(animated: true, cause: .user) }, for: .primaryActionTriggered)
         separator.backgroundColor = .separator
         expandButton.tintColor = .secondaryLabel
         expandButton.accessibilityIdentifier = "sidePane.expand"
-        expandButton.addAction(UIAction { [weak self] _ in self?.browser?.toggleSidePaneTakeOver() }, for: .primaryActionTriggered)
+        expandButton.addAction(UIAction { [weak self] _ in self?.browser?.toggleSidePaneTakeOver(cause: .user) }, for: .primaryActionTriggered)
         expandButton.isHidden = true
         setExpandLook(takesOver: false)
 
@@ -500,7 +500,7 @@ final class SidePaneReader: UIViewController, SidePaneContent, UIScrollViewDeleg
             message.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: Spacing.l),
             message.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -Spacing.l),
         ])
-        presenter.onOpenLink = { [weak self] url in self?.browser?.openFromSidePane(url) }
+        presenter.onOpenLink = { [weak self] url in self?.browser?.openFromSidePane(url, cause: .user) }
         // The message stays until the article is on screen, so the pane is never blank paper.
         presenter.onShown = { [weak self] in self?.message.isHidden = true }
     }
@@ -790,7 +790,7 @@ final class SidePaneFind: UIViewController, SidePaneContent, UITableViewDataSour
     private func reveal(_ index: Int) {
         guard let page = searchedPage else { return }
         // A match is on the page: with the whole width, the page comes back beside the pane.
-        browser?.givePageItsRoom(for: .pane)
+        browser?.givePageItsRoom(for: .pane, cause: .user)
         current = index
         table.selectRow(at: IndexPath(row: index, section: 0), animated: true, scrollPosition: .middle)
         Task { [weak self] in
@@ -869,7 +869,7 @@ final class SidePaneHistory: UIViewController, SidePaneContent {
         guard let browser else { return }
         let profile = browser.session.tabs.activeProfile
         guard host == nil || shownProfile != profile else { return }
-        guard let history = browser.sheets.historyPane(onOpen: { [weak browser] url in browser?.openFromSidePane(url) }) else { return }
+        guard let history = browser.sheets.historyPane(onOpen: { [weak browser] url in browser?.openFromSidePane(url, cause: .user) }) else { return }
         if let host {
             host.willMove(toParent: nil)
             host.view.removeFromSuperview()

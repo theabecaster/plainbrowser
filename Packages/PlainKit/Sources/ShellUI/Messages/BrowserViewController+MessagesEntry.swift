@@ -75,14 +75,14 @@ extension BrowserViewController {
     /// the button's face or a copy of the rules, and asks for the other. The button, the pane and
     /// the surface then draw themselves from the state, so the last tap of a fast run always
     /// wins and the button cannot show what is not there (owner, 2026-12-09).
-    func messagesEntryTapped(source: String) {
+    func messagesEntryTapped(source: String, cause: PaneCause) {
         Signposts.signposter.emitEvent(Signposts.messagesEntry, "\(source, privacy: .public)")
         if source == "bar", isMessagesOpen {
-            if messagesShowsInPane { closeSidePane(animated: true) } else { hideMessagesSurface(animated: true) }
+            if messagesShowsInPane { closeSidePane(animated: true, cause: cause) } else { hideMessagesSurface(animated: true, cause: cause) }
             return
         }
         if messagesModel == nil { MessagesEntry.makeService?() }
-        showMessages()
+        showMessages(cause: cause)
     }
 
     /// Draws the entry points' faces from the state: the bar's Messages button (selected while

@@ -542,7 +542,7 @@ extension BrowserViewController {
     // MARK: Split
 
     /// Opens `tab` in the other pane: the split opens when it isn't, else the other pane shows it.
-    func openInOtherPane(_ tab: Tab) {
+    func openInOtherPane(_ tab: Tab, cause: PaneCause) {
         guard canSplit else { return }
         // A split shows one mode: a tab of the other kind takes the focused pane instead (and
         // ends the split), never the pane beside a page of this one.
@@ -553,7 +553,7 @@ extension BrowserViewController {
             Signposts.signposter.emitEvent(Signposts.profileKept)
             return Haptic.nothingThere.play(in: view)
         }
-        givePageItsRoom(for: .otherPane)
+        givePageItsRoom(for: .otherPane, cause: cause)
         let signposter = Signposts.signposter
         let interval = signposter.beginInterval(Signposts.splitOpen, id: signposter.makeSignpostID(), "tab")
         defer { signposter.endInterval(Signposts.splitOpen, interval) }
@@ -568,9 +568,9 @@ extension BrowserViewController {
 
     /// Opens `url` in a new tab in the other pane (link menu). The tab is attached before it loads,
     /// so desktop or mobile is chosen from the pane it lands in.
-    func openInOtherPane(_ url: URL, opener: Tab) {
+    func openInOtherPane(_ url: URL, opener: Tab, cause: PaneCause) {
         guard canSplit else { return }
-        givePageItsRoom(for: .otherPane)
+        givePageItsRoom(for: .otherPane, cause: cause)
         let signposter = Signposts.signposter
         let interval = signposter.beginInterval(Signposts.splitOpen, id: signposter.makeSignpostID(), "link")
         defer { signposter.endInterval(Signposts.splitOpen, interval) }
@@ -700,7 +700,7 @@ extension BrowserViewController {
     func dropTab(_ id: TabID, inPane pane: Int) {
         guard paneDropDestination(for: id, at: CGPoint(x: pane == 0 ? 0 : panes.view.bounds.maxX, y: 0))?.pane == pane else { return }
         Haptic.drop.play(in: panes.view)
-        guard isSplit else { return openInOtherPane(session.tabs.tab(id)) }
+        guard isSplit else { return openInOtherPane(session.tabs.tab(id), cause: .user) }
         // Already in the other pane: the two trade places, as Swap Panes (both pages change slots).
         if session.tabs.panes.contains(id) { return swapPanes() }
         let signposter = Signposts.signposter
@@ -728,7 +728,7 @@ extension BrowserViewController {
         guard rules.openInOtherPane, let tab else { return [] }
         let open = UIAction(title: "Open in Other Pane", image: UIImage(systemName: "rectangle.split.2x1")) { [weak self, weak tab] _ in
             guard let self, let tab else { return }
-            openInOtherPane(tab)
+            openInOtherPane(tab, cause: .user)
         }
         open.accessibilityIdentifier = "menu.otherPane"
         return [open]

@@ -185,7 +185,7 @@ extension BrowserViewController {
 
     /// A comment card in Messages was tapped (`SiteCommentLink`): a tab after the one on screen
     /// loads the site, and the thread opens over it at that comment.
-    public func openSiteComments(host: String, comment: UUID?) {
+    public func openSiteComments(host: String, comment: UUID?, countsAsPageAsk: Bool = true) {
         guard CommentHost.isKey(host), siteCommentsUI.hooks.messages != nil, let url = URL(string: "https://\(host)/") else { return }
         let open = { [weak self] in
             guard let self else { return }
@@ -193,7 +193,7 @@ extension BrowserViewController {
             self.endAddressEditing()
             let previous = self.currentTab
             let tab = previous.map { self.session.tabs.newTab(url: url, opener: $0) } ?? self.session.tabs.newTab(url: url)
-            self.show(tab)
+            self.show(tab, countsAsPageAsk: countsAsPageAsk)
             self.showSiteComments(host: host, openAt: comment)
         }
         if presentedViewController != nil { closeSheet(then: open) } else { open() }
@@ -250,11 +250,12 @@ extension BrowserViewController {
             guard let self else { return }
             // Reopening the thread starts at the comment the link was in.
             self.siteCommentsUI.cameFrom[host] = comment
+            self.notePageAsked()
             let ticket = self.sidePaneUI.ticket()
             // The sheet closes as the tab opens: the app first where one claims the link, else a
             // new tab after the page, through the entry every tapped link uses.
             self.closeSheet { [weak self] in
-                Task { await self?.openLink(url, from: .comments, ticket: ticket) }
+                Task { await self?.openLink(url, from: .comments, cause: .late(ticket, door: "siteComments.link")) }
             }
         }
         model.onNeedsPassport = { [weak self, weak hosting, weak model] intent in
@@ -291,7 +292,7 @@ extension BrowserViewController {
                 guard let self else { return }
                 let ticket = self.sidePaneUI.ticket()
                 self.closeSheet { [weak self] in
-                    _ = self?.openMessages(conversationID: conversation, ifCurrent: ticket, door: "siteComments.messageFriend")
+                    _ = self?.openMessages(conversationID: conversation, cause: .late(ticket, door: "siteComments.messageFriend"))
                 }
             }
             model.makePerson = { comment in

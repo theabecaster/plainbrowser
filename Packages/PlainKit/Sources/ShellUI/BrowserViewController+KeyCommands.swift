@@ -162,7 +162,7 @@ extension BrowserViewController {
     /// Does what the control the shortcut stands for does, through the same path.
     func perform(_ shortcut: KeyShortcut) {
         // ⌘Z gives way only if its undo brings a page (`browserUndoDidAct`).
-        if messagesOwnsTheKeys, shortcut.asksForAPage, shortcut != .undoCloseTab { givePageItsRoom(for: .outside) }
+        if messagesOwnsTheKeys, shortcut.asksForAPage, shortcut != .undoCloseTab { givePageItsRoom(for: .outside, cause: .user) }
         switch shortcut {
         case .newTab, .newPrivateTab:
             if isShowingGallery, let shown = tabsUI.galleryTabs {
@@ -206,7 +206,7 @@ extension BrowserViewController {
             if isShowingGallery {
                 tabsUI.gallery?.searchTabs(source: "key")
             } else {
-                findOnPage()
+                findOnPage(cause: .user)
             }
         case .findNext, .findPrevious:
             let delta = shortcut == .findNext ? 1 : -1
@@ -243,7 +243,7 @@ extension BrowserViewController {
         case .actualSize:
             currentTab?.resetZoom()
         case .history:
-            showHistory()
+            showHistory(cause: .user)
         case .dismiss:
             // The open search sheet's Escape is its own (`searchKeyCommands`); here the overview.
             if isShowingGallery { tabsButtonTapped() }
@@ -335,7 +335,7 @@ extension BrowserViewController {
     @objc func browserUndoDidAct() {
         guard let before = gestureUI.pageBeforeUndo else { return }
         gestureUI.pageBeforeUndo = nil
-        if messagesOwnsTheKeys, currentTab?.id != before { givePageItsRoom(for: .outside) }
+        if messagesOwnsTheKeys, currentTab?.id != before { givePageItsRoom(for: .outside, cause: .user) }
     }
 
     /// A shake while a web view holds the keys: its own undo manager (empty outside a form) is

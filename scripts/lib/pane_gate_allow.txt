@@ -1,8 +1,16 @@
 # Allowlist for scripts/lib/pane_gate_lint.py
 #
 # Format: <file>:<function> # <reason>
-# `<file>` is relative to Packages/PlainKit/Sources/ShellUI (or to the repo root).
+# `<file>` is relative to the repo root (or to Packages/PlainKit/Sources/ShellUI).
 #
-# Only user-input paths that legitimately run inside a tracked closure belong here
-# (for example, a gesture completion that is the person's own drag). All deferred work
-# must use the `ifCurrent:` gated pane setters instead.
+# Only direct user-input callbacks assigned to `on... = {` view hooks (and Debug-only capture/tap
+# harnesses) belong here. All deferred work must capture a ticket before the wait and pass
+# `cause: .late(ticket, door:)`.
+
+Packages/PlainKit/Sources/ShellUI/BrowserViewController.swift:viewDidLoad # pill.onMessages (direct bar tap) and session.tabs.onShowRequest (Switch to Tab from user's tap in another window)
+Packages/PlainKit/Sources/ShellUI/BrowserViewController+SidePaneDivider.swift:init # handle.onAdjust / onHide / onToggleFullWidth (direct VoiceOver actions on divider handle)
+Packages/PlainKit/Sources/ShellUI/SidePane.swift:viewDidLoad # picker.onSelect (segmented picker tap) and presenter.onOpenLink (link tap in side-pane Reader)
+Packages/PlainKit/Sources/ShellUI/Messages/BrowserViewController+Messages.swift:makeMessagesController # controller.onDone (Done button tap) and controller.onOpenLink (chat link tap)
+Packages/PlainKit/Sources/ShellUI/Messages/BrowserViewController+PostViewer.swift:makePostViewerView # viewerView.onOpenAsTab (Open as Tab button tap)
+Packages/PlainKit/Sources/ShellUI/BrowserViewController+SidePane.swift:debugSidePane # DEBUG-only capture harness (-PlainSidePane) simulating user opening and widening the side pane
+Packages/PlainKit/Sources/ShellUI/Messages/BrowserViewController+MessagesTapScript.swift:debugMessagesTaps # DEBUG-only rapid-tap script simulating user taps, swipes, section picks, and Full Width

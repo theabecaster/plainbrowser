@@ -31,6 +31,10 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
     private let keepAlive: @MainActor () -> (@MainActor () -> Void)
     private let open: @MainActor (_ conversationID: String) -> Void
     private let openRequests: @MainActor () -> Void
+    /// Synchronous capture hooks run when a notification tap is handled, BEFORE any async lookup
+    /// (such as `service.conversationID(forPushThread:)`), returning the delivery closure (F1).
+    private let prepareOpen: (@MainActor () -> (@MainActor (_ conversationID: String) -> Void))?
+    private let prepareOpenRequests: (@MainActor () -> (@MainActor () -> Void))?
     private var center: UNUserNotificationCenter { .current() }
     /// The badge and the delivered rows (`NotificationBadge`); a fake in the tests.
     private let badgeCenter: any BadgeCenter
@@ -65,11 +69,14 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
         registerForRemote: @escaping @MainActor () -> Void,
         keepAlive: @escaping @MainActor () -> (@MainActor () -> Void) = { {} },
         open: @escaping @MainActor (_ conversationID: String) -> Void,
-        openRequests: @escaping @MainActor () -> Void = {}
+        openRequests: @escaping @MainActor () -> Void = {},
+        prepareOpen: (@MainActor () -> (@MainActor (_ conversationID: String) -> Void))? = nil,
+        prepareOpenRequests: (@MainActor () -> (@MainActor () -> Void))? = nil
     ) -> MessagesNotifications {
         let n = MessagesNotifications(
             service: service, secrets: secrets, environment: environment, outbox: outbox, registerForRemote: registerForRemote,
-            keepAlive: keepAlive, open: open, openRequests: openRequests
+            keepAlive: keepAlive, open: open, openRequests: openRequests,
+            prepareOpen: prepareOpen, prepareOpenRequests: prepareOpenRequests
         )
         current = n
         // An isolated test run never asks for permission, registers a token, or touches the
@@ -95,7 +102,10 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
         service: MessagesService, secrets: (any SecretStore)?, environment: MessagesSharedEnvironment?,
         outbox: (any HandoffOutbox)?, registerForRemote: @escaping @MainActor () -> Void,
         keepAlive: @escaping @MainActor () -> (@MainActor () -> Void), open: @escaping @MainActor (String) -> Void,
-        openRequests: @escaping @MainActor () -> Void = {}, badgeCenter: any BadgeCenter = SystemBadgeCenter()
+        openRequests: @escaping @MainActor () -> Void = {},
+        prepareOpen: (@MainActor () -> (@MainActor (_ conversationID: String) -> Void))? = nil,
+        prepareOpenRequests: (@MainActor () -> (@MainActor () -> Void))? = nil,
+        badgeCenter: any BadgeCenter = SystemBadgeCenter()
     ) {
         self.badgeCenter = badgeCenter
         self.service = service
@@ -106,6 +116,8 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
         self.keepAlive = keepAlive
         self.open = open
         self.openRequests = openRequests
+        self.prepareOpen = prepareOpen
+        self.prepareOpenRequests = prepareOpenRequests
         super.init()
     }
 
@@ -447,7 +459,8 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
             // A friend request's row: Add Friends, where the requests are answered.
             guard response.action == UNNotificationDefaultActionIdentifier else { return }
             Signposts.signposter.emitEvent(Signposts.messagesNotificationOpen)
-            openRequests()
+            let deliver = prepareOpenRequests?() ?? openRequests
+            deliver()
             return
         }
         guard response.category == NotificationChoices.category else { return }
@@ -474,10 +487,13 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
             await tellNotSent(outcome, text: text)
         case UNNotificationDefaultActionIdentifier:
             Signposts.signposter.emitEvent(Signposts.messagesNotificationOpen)
+            // Capture the receiving window and its side-pane ticket synchronously BEFORE any await
+            // (including `service.conversationID(forPushThread:)`, which may drain a network queue; F1).
+            let deliver = prepareOpen?() ?? open
             // A generic row carries no conversation id: its ref names it, found once the engine
             // is up. None found: Plain opens where it was.
             let found: String? = if let direct { direct } else { await service.conversationID(forPushThread: thread) }
-            if let found { open(found) }
+            if let found { deliver(found) }
         default:
             break
         }

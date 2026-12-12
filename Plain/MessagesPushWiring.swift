@@ -12,7 +12,9 @@ enum MessagesPushWiring {
     ///   - openRequests: shows the friend requests (a tap on a request's notification).
     static func install(
         service: MessagesService, open: @escaping @MainActor (_ conversationID: String) -> Void,
-        openRequests: @escaping @MainActor () -> Void
+        openRequests: @escaping @MainActor () -> Void,
+        prepareOpen: (@MainActor () -> (@MainActor (_ conversationID: String) -> Void))? = nil,
+        prepareOpenRequests: (@MainActor () -> (@MainActor () -> Void))? = nil
     ) {
         // The fixtures service has no account on a server: nothing shared, nothing registered.
         let environment = MessagesService.wantsFixtures ? nil : MessagesSharedEnvironment.current(
@@ -29,7 +31,9 @@ enum MessagesPushWiring {
                 return { task.end() }
             },
             open: open,
-            openRequests: openRequests
+            openRequests: openRequests,
+            prepareOpen: prepareOpen,
+            prepareOpenRequests: prepareOpenRequests
         )
     }
 }

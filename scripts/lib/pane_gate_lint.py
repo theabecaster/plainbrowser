@@ -1,32 +1,48 @@
 #!/usr/bin/env python3
-"""Audit that deferred code in ShellUI only changes side-pane state through gated setters.
+"""Audit that deferred code only changes side-pane state with `cause: .late(...)`.
 
-    pane_gate_lint.py    exit 1 when an ungated side-pane setter sits in a deferred context
+    pane_gate_lint.py    exit 1 when `cause: .user` (or `.user)` to a pane mutator) sits in a
+                         deferred context or after `await`
 
-Scans Packages/PlainKit/Sources/ShellUI/**/*.swift for calls of the ungated pane setters:
-  - sidePaneUI.set(         without ifCurrent:
-  - setSidePane(open:       without ifCurrent:
-  - setMessagesOpen(        without ifCurrent:
-  - givePageItsRoom(for:    without ifCurrent:
+Scans Packages/PlainKit/Sources/**/*.swift and Plain/**/*.swift.
 
-that sit inside a closure body opened by:
-  - `Task {` / `Task { [` / `Task(...) {` / `Task.detached {`
-  - `afterSheetsClose {`
-  - `DispatchQueue.main.async` / `DispatchQueue.main.asyncAfter`
-  - `setCompletionBlock {`
-  - `completion:` trailing closures of animations (and trailing completion after `changes:`/`animations:`)
-or after an `await` in the same function/closure.
+Rule:
+  - `cause: .user` / `cause: PaneCause.user` / `PaneCause.user`, or `.user)` passed to a pane
+    mutator, must not appear inside a deferred/escaping closure body or after an `await` in the
+    same function/closure.
+
+Deferred closure openers recognized:
+  - `Task`, `Task(...)`, `Task.detached`, `Task.detached(...)`
+  - `.async`, `async(...)`, `asyncAfter(...)` (including `execute:` closure arguments)
+  - `afterSheetsClose`, `closeSheet`, `dismiss(animated:...)`
+  - `completion:` (and trailing completion closure of `UIView`/`Motion` `animate`/`crossfade`)
+  - `completionHandler`, `setCompletionBlock`
+  - `loadObject`, `loadItem`
+  - `sink` (including `receiveValue:` / `receiveCompletion:`)
+  - `addObserver(forName:...` (trailing or `using:`)
+  - `onOpen...` / `on...` property assignments (`= {`)
+  - trailing or labeled closure arguments of functions/parameters ending in
+    `Completion`, `Handler`, `Ended`, `Finished`
+
+User-input closures explicitly allowed (reset enclosing deferred/await state because the closure
+fires on a fresh user tap; an `await` or deferred opener *inside* them is still flagged):
+  - `UIAction`, `UIAction(...)`, `handler:` of `UIAction(...)`
+  - `addAction(...)`
+  - `primaryAction`
 
 Allowlist: scripts/lib/pane_gate_allow.txt (`<file>:<function> # reason`, one per line).
 `<file>` may be relative to the repo root or to Packages/PlainKit/Sources/ShellUI.
 
 Limits:
-  - Deterministic brace/paren counting over comment- and string-stripped Swift source, not a full
-    Swift parser.
-  - Does not trace indirect calls into separate synchronous helper functions called from a
-    deferred closure.
+  - Deterministic brace/paren/token scanner over comment- and string-stripped Swift source, not a
+    full Swift syntax parser.
+  - Does not trace indirect calls into separate synchronous helper functions or local nested
+    functions called from a deferred closure or after `await`.
   - Strips string literal contents (including string interpolations) before scanning.
   - Scans `#if DEBUG` code the same as release code unless allowlisted.
+  - Unlabeled `.user)` without `cause:` or `PaneCause.` is checked only when the enclosing call
+    matches a known pane mutator name, to avoid false positives on unrelated Swift enums.
+  - `addAction(` is treated as a user-input opener even on non-UIControl APIs (e.g. UIUpdateLink).
 """
 import bisect
 import os
@@ -34,13 +50,42 @@ import re
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+SCAN_DIRS = (
+    os.path.join(ROOT, "Packages", "PlainKit", "Sources"),
+    os.path.join(ROOT, "Plain"),
+)
 SHELL_UI = os.path.join(ROOT, "Packages", "PlainKit", "Sources", "ShellUI")
 ALLOWLIST = os.path.join(ROOT, "scripts", "lib", "pane_gate_allow.txt")
 
+PANE_MUTATORS = frozenset({
+    "set", "chooseWidth", "beginUserWidthDrag", "allows",
+    "setSidePane", "setMessagesOpen", "givePageItsRoom",
+    "openSidePane", "closeSidePane", "toggleSidePane", "showSidePaneSection",
+    "showMessages", "openMessages", "openMessagesFromNotification",
+    "showMessagesRequests", "showMessagesSurface", "hideMessagesSurface",
+    "messagesEntryTapped", "messagesOpenLink", "messagesOpenSiteComment",
+    "messagesOpenPostInPlain", "messagesBackToConversation", "postBackToConversation",
+    "openPostViewer", "postFrameWillShowWebsite", "promotePostViewer",
+    "toggleSidePaneTakeOver", "sidePaneWillCloseFromDivider",
+    "openFromSidePane", "sidePaneGivesPageItsWidth",
+    "move", "step", "begin", "settle", "closeWhileSettling",
+    "open", "showArrival", "openLink", "openWebLink", "arrive",
+    "perform", "openDroppedLinks", "openInThisWindow",
+    "showHistory", "showRequestedTab", "openInOtherPane",
+    "openInOtherPaneFromMenu", "openTabFromOtherDevice", "findOnPage",
+})
+
+# Order matters: match `cause: .user` / `cause: PaneCause.user` before bare `PaneCause.user`
+# before `.user)` (positive lookahead so `)` is still processed for paren_depth).
 TOKEN = re.compile(
-    r"\b(?:func|await|init|struct|class|enum|extension|protocol|var|let"
-    r"|sidePaneUI|setSidePane|setMessagesOpen|givePageItsRoom)\b|[{}();]"
+    r"\bcause\s*:\s*(?:PaneCause\s*)?\.\s*user\b"
+    r"|\bPaneCause\s*\.\s*user\b"
+    r"|\.\s*user\b(?=\s*\))"
+    r"|\b(?:func|init|await|struct|class|enum|extension|protocol|var|let)\b"
+    r"|[{}();]"
 )
+
+DEFERRED_SUFFIXES = ("Completion", "Handler", "Ended", "Finished")
 
 
 def _skip_string(src: str, i: int, out: list, hashes: int, multiline: bool) -> int:
@@ -90,7 +135,6 @@ def _skip_string(src: str, i: int, out: list, hashes: int, multiline: bool) -> i
                         out.append("\n" if ch == "\n" else " ")
                         i += 1
                 continue
-            # Regular escape sequence
             end = min(k + 1, n)
             for c in src[i:end]:
                 out.append("\n" if c == "\n" else " ")
@@ -179,38 +223,85 @@ def find_matching_open_paren(text: str, close_pos: int) -> int:
     return -1
 
 
-def find_matching_close_paren(text: str, open_pos: int) -> int:
-    depth = 0
-    i = open_pos
-    n = len(text)
-    while i < n:
-        ch = text[i]
-        if ch == "(":
-            depth += 1
-        elif ch == ")":
-            depth -= 1
-            if depth == 0:
-                return i
-        i += 1
-    return -1
+def enclosing_call(clean: str, pos: int):
+    """Return `(callee, open_paren_pos)` for the immediately enclosing `callee(...)` call, or None."""
+    p = b = c = 0
+    i = pos - 1
+    while i >= 0:
+        ch = clean[i]
+        if ch == ")":
+            p += 1
+        elif ch == "(":
+            if p == 0 and b == 0 and c == 0:
+                before = clean[:i].rstrip()
+                m = re.search(
+                    r"([A-Za-z_][A-Za-z0-9_]*(?:[?!]?\s*\.\s*[A-Za-z_][A-Za-z0-9_]*)*)$",
+                    before,
+                )
+                if not m:
+                    return None
+                callee = re.sub(r"[?!\s]+", "", m.group(1))
+                return (callee, i)
+            if p > 0:
+                p -= 1
+            else:
+                return None
+        elif ch == "]":
+            b += 1
+        elif ch == "[":
+            if b > 0:
+                b -= 1
+            else:
+                return None
+        elif ch == "}":
+            c += 1
+        elif ch == "{":
+            if c > 0:
+                c -= 1
+            else:
+                return None
+        elif ch == ";" and p == 0 and b == 0 and c == 0:
+            return None
+        i -= 1
+    return None
 
 
-def has_top_level_arg(args: str, label: str) -> bool:
-    depth = 0
-    i = 0
-    n = len(args)
-    while i < n:
-        ch = args[i]
-        if ch in "([{":
-            depth += 1
-        elif ch in ")]}":
-            depth = max(0, depth - 1)
-        elif depth == 0 and args.startswith(label, i):
-            before_ok = i == 0 or not (args[i - 1].isalnum() or args[i - 1] == "_")
-            if before_ok and re.match(r"\s*:", args[i + len(label):]):
-                return True
-        i += 1
-    return False
+def user_input_opener(clean: str, brace_pos: int):
+    """Return the user-input closure label if `{` at `brace_pos` opens an allowed user-input closure."""
+    prefix = clean[:brace_pos].rstrip()
+    if not prefix:
+        return None
+    if re.search(r"\bUIAction$", prefix):
+        return "UIAction"
+    if re.search(r"\baddAction$", prefix):
+        return "addAction"
+    if re.search(r"\bprimaryAction(?:\s*:)?$", prefix):
+        return "primaryAction"
+    if re.search(r"\bhandler\s*:$", prefix):
+        call = enclosing_call(clean, brace_pos)
+        if call is not None:
+            tail = call[0].split(".")[-1]
+            if tail == "UIAction":
+                return "UIAction(handler:)"
+            if tail == "addAction":
+                return "addAction("
+    if prefix.endswith(")"):
+        open_p = find_matching_open_paren(prefix, len(prefix) - 1)
+        if open_p >= 0:
+            before = prefix[:open_p].rstrip()
+            if re.search(r"\bUIAction$", before):
+                return "UIAction("
+            if re.search(r"\baddAction$", before):
+                return "addAction("
+            if re.search(r"\bprimaryAction$", before):
+                return "primaryAction"
+    if prefix.endswith(("(", ",")):
+        call = enclosing_call(clean, brace_pos)
+        if call is not None:
+            tail = call[0].split(".")[-1]
+            if tail in ("UIAction", "addAction"):
+                return f"{tail}("
+    return None
 
 
 def deferred_opener(clean: str, brace_pos: int):
@@ -218,45 +309,129 @@ def deferred_opener(clean: str, brace_pos: int):
     prefix = clean[:brace_pos].rstrip()
     if not prefix:
         return None
-    if re.search(r"\bcompletion\s*:$", prefix):
-        return "completion:"
-    if re.search(r"\bTask(?:\.detached)?$", prefix):
+
+    # 1. `onOpen...` / `on...` property assignments (`= {`) or typed `var`/`let` declarations.
+    m = re.search(r"\b(on[A-Z][A-Za-z0-9_]*)\s*(?<![=!<>])=$", prefix)
+    if not m:
+        m = re.search(r"\b(?:var|let)\s+(on[A-Z][A-Za-z0-9_]*)\s*:[^={;\n]+(?<![=!<>])=$", prefix)
+    if m:
+        return f"{m.group(1)} ="
+
+    # 2. Labeled closure parameters (`completion:`, `completionHandler:`, `execute:`, `using:`, ...).
+    m = re.search(r"\b([A-Za-z_][A-Za-z0-9_]*)\s*:$", prefix)
+    if m:
+        label = m.group(1)
+        if label == "completion":
+            return "completion:"
+        if label == "completionHandler":
+            return "completionHandler"
+        if label in ("receiveValue", "receiveCompletion"):
+            return "sink"
+        if label.endswith(DEFERRED_SUFFIXES):
+            return f"{label}:"
+        if label == "execute":
+            call = enclosing_call(clean, brace_pos)
+            if call is not None:
+                tail = call[0].split(".")[-1]
+                if tail in ("async", "asyncAfter"):
+                    return tail
+        if label == "using":
+            call = enclosing_call(clean, brace_pos)
+            if call is not None and call[0].split(".")[-1] == "addObserver":
+                if re.search(r"\bforName\s*:", clean[call[1] + 1:brace_pos]):
+                    return "addObserver(forName:"
+        if label == "operation":
+            call = enclosing_call(clean, brace_pos)
+            if call is not None:
+                if call[0].endswith("Task.detached"):
+                    return "Task.detached"
+                if call[0].split(".")[-1] == "Task":
+                    return "Task"
+
+    # 3. Direct trailing closure without `(...)`.
+    if re.search(r"\bTask\.detached$", prefix):
+        return "Task.detached"
+    if re.search(r"\bTask$", prefix):
         return "Task"
+    if re.search(r"\.\s*async$", prefix):
+        return "async"
+    if re.search(r"\basync$", prefix) and not re.search(r"(?:\)|\bget)\s+async$", prefix):
+        return "async"
     if re.search(r"\bafterSheetsClose$", prefix):
         return "afterSheetsClose"
-    if re.search(r"\bDispatchQueue\.main\.async(?:After)?$", prefix):
-        return "DispatchQueue.main.async"
+    if re.search(r"\bcloseSheet$", prefix):
+        return "closeSheet"
     if re.search(r"\bsetCompletionBlock$", prefix):
         return "setCompletionBlock"
-    if re.search(r"\bexecute\s*:$", prefix):
-        depth = 0
-        j = len(prefix) - 1
-        while j >= 0:
-            if prefix[j] == ")":
-                depth += 1
-            elif prefix[j] == "(":
-                if depth == 0:
-                    before = prefix[:j].rstrip()
-                    if re.search(r"\bDispatchQueue\.main\.async(?:After)?$", before):
-                        return "DispatchQueue.main.async"
-                    break
-                depth -= 1
-            j -= 1
+    if re.search(r"\bsink$", prefix):
+        return "sink"
+    if re.search(r"\bcompletionHandler$", prefix):
+        return "completionHandler"
+    m = re.search(r"\b([A-Za-z_][A-Za-z0-9_]*(?:Completion|Handler|Ended|Finished))$", prefix)
+    if m:
+        return m.group(1)
+
+    # 4. Trailing closure after `(...)`.
     if prefix.endswith(")"):
         open_p = find_matching_open_paren(prefix, len(prefix) - 1)
         if open_p >= 0:
             before = prefix[:open_p].rstrip()
-            if re.search(r"\bTask(?:\.detached)?$", before):
+            args = prefix[open_p + 1:-1]
+            if re.search(r"\bTask\.detached$", before):
+                return "Task.detached"
+            if re.search(r"\bTask$", before):
                 return "Task"
+            if re.search(r"\.\s*async$", before) or re.search(r"\basync$", before):
+                return "async"
+            if re.search(r"\basyncAfter$", before):
+                return "asyncAfter"
             if re.search(r"\bafterSheetsClose$", before):
                 return "afterSheetsClose"
-            if re.search(r"\bDispatchQueue\.main\.async(?:After)?$", before):
-                return "DispatchQueue.main.async"
+            if re.search(r"\bcloseSheet$", before):
+                return "closeSheet"
+            if re.search(r"\bdismiss$", before) and re.search(r"\banimated\s*:", args):
+                return "dismiss(animated:)"
             if re.search(r"\bsetCompletionBlock$", before):
                 return "setCompletionBlock"
+            if re.search(r"\bloadObject$", before):
+                return "loadObject"
+            if re.search(r"\bloadItem$", before):
+                return "loadItem"
+            if re.search(r"\bsink$", before):
+                return "sink"
+            if re.search(r"\baddObserver$", before) and re.search(r"\bforName\s*:", args):
+                return "addObserver(forName:"
+            if re.search(r"\bcompletionHandler$", before):
+                return "completionHandler"
             if re.search(r"\b(?:UIView|Motion)\.(?:animate|crossfade)$", before):
-                if re.search(r"\b(?:animations|changes)\s*:", prefix[open_p + 1:-1]):
+                if re.search(r"\b(?:animations|changes)\s*:", args):
                     return "completion:"
+            m = re.search(r"\b([A-Za-z_][A-Za-z0-9_]*(?:Completion|Handler|Ended|Finished))$", before)
+            if m:
+                return m.group(1)
+
+    # 5. Positional closure argument directly inside `(...)`.
+    if prefix.endswith(("(", ",")):
+        call = enclosing_call(clean, brace_pos)
+        if call is not None:
+            callee, open_p = call
+            tail = callee.split(".")[-1]
+            if callee.endswith("Task.detached"):
+                return "Task.detached"
+            if tail == "Task":
+                return "Task"
+            if tail in (
+                "async", "asyncAfter", "afterSheetsClose", "closeSheet",
+                "setCompletionBlock", "loadObject", "loadItem", "sink", "completionHandler",
+            ):
+                return tail
+            if tail == "dismiss" and re.search(r"\banimated\s*:", clean[open_p + 1:brace_pos]):
+                return "dismiss(animated:)"
+            if tail == "addObserver" and re.search(r"\bforName\s*:", clean[open_p + 1:brace_pos]):
+                return "addObserver(forName:"
+            if tail.endswith(DEFERRED_SUFFIXES):
+                return tail
+
     return None
 
 
@@ -302,64 +477,61 @@ def has_closure_header(clean: str, brace_pos: int) -> bool:
     return False
 
 
-def load_allowlist() -> set:
+def deferred_context(stack: list):
+    """Return the deferred/post-await reason for `stack`, or None when synchronous / user-input."""
+    deferred_reason = None
+    saw_await = False
+    for frame in reversed(stack):
+        kind = frame["kind"]
+        if kind == "user_input":
+            if frame["saw_await"]:
+                saw_await = True
+            break
+        if kind == "deferred":
+            if deferred_reason is None:
+                deferred_reason = f"inside {frame['reason']}"
+            if frame["saw_await"]:
+                saw_await = True
+        elif kind == "func":
+            if frame["saw_await"]:
+                saw_await = True
+            break
+        elif kind == "closure":
+            if frame["saw_await"]:
+                saw_await = True
+    if deferred_reason is not None:
+        return deferred_reason
+    if saw_await:
+        return "after await"
+    return None
+
+
+def load_allowlist(path: str = ALLOWLIST) -> set:
     allowed = set()
-    if not os.path.exists(ALLOWLIST):
+    if not os.path.exists(path):
         return allowed
-    with open(ALLOWLIST, encoding="utf-8") as f:
+    with open(path, encoding="utf-8") as f:
         for raw in f:
             line = raw.split("#", 1)[0].strip()
             if not line or ":" not in line:
                 continue
-            path, _, fn = line.partition(":")
-            path = path.strip()
+            file_part, _, fn = line.partition(":")
+            file_part = file_part.strip()
             fn = fn.strip()
-            if path and fn:
-                allowed.add((path, fn))
+            if file_part and fn:
+                allowed.add((file_part, fn))
     return allowed
 
 
-def match_pane_call(clean: str, tok: str, start: int, end: int):
-    """If the token starts one of the four audited pane-setter calls, return `(label, open_paren)`."""
-    if tok == "sidePaneUI":
-        m = re.match(r"\s*\.\s*set\s*\(", clean[end:])
-        if m:
-            return ("sidePaneUI.set(", end + m.end() - 1)
-        return None
-    # Skip `func setSidePane(...)` / `func setMessagesOpen(...)` / `func givePageItsRoom(...)`
-    if re.search(r"\bfunc\s+$", clean[max(0, start - 20):start]):
-        return None
-    if tok == "setSidePane":
-        m = re.match(r"\s*\(\s*open\s*:", clean[end:])
-        if m:
-            return ("setSidePane(open:", clean.find("(", end))
-        return None
-    if tok == "setMessagesOpen":
-        m = re.match(r"\s*\(", clean[end:])
-        if m:
-            return ("setMessagesOpen(", end + m.end() - 1)
-        return None
-    if tok == "givePageItsRoom":
-        m = re.match(r"\s*\(\s*for\s*:", clean[end:])
-        if m:
-            return ("givePageItsRoom(for:", clean.find("(", end))
-        return None
-    return None
-
-
-def scan_file(path: str, allowed: set) -> list:
-    with open(path, encoding="utf-8", errors="replace") as f:
-        src = f.read()
+def scan_source(src: str, rel_repo: str = "<snippet>", rel_shell=None, allowed: set = frozenset()) -> list:
+    """Scan Swift source text and return `(rel_repo, line, token, reason, fn_name)` violations."""
     clean = strip_comments_and_strings(src)
     line_starts = [0]
     for idx, ch in enumerate(clean):
         if ch == "\n":
             line_starts.append(idx + 1)
 
-    rel_repo = os.path.relpath(path, ROOT)
-    rel_shell = os.path.relpath(path, SHELL_UI)
     violations = []
-
     stack = []
     paren_depth = 0
     pending_func = None  # (name, saw_parens)
@@ -380,7 +552,13 @@ def scan_file(path: str, allowed: set) -> list:
             if paren_depth == 0:
                 nm = re.match(r"\s+([A-Za-z_][A-Za-z0-9_]*)", clean[m.end():])
                 pending_func = (nm.group(1), False) if nm else None
-        elif tok in ("init", "struct", "class", "enum", "extension", "protocol", "var", "let"):
+        elif tok == "init":
+            if paren_depth == 0:
+                if (pos == 0 or clean[pos - 1] != ".") and re.match(r"\s*[?!]?\s*(?:<[^>]+>\s*)?\(", clean[m.end():]):
+                    pending_func = ("init", False)
+                elif pending_func is not None and pending_func[1]:
+                    pending_func = None
+        elif tok in ("struct", "class", "enum", "extension", "protocol", "var", "let"):
             if paren_depth == 0 and pending_func is not None and pending_func[1]:
                 pending_func = None
         elif tok == "{":
@@ -388,13 +566,17 @@ def scan_file(path: str, allowed: set) -> list:
                 stack.append({"kind": "func", "name": pending_func[0], "reason": None, "saw_await": False})
                 pending_func = None
             else:
-                reason = deferred_opener(clean, pos)
-                if reason is not None:
-                    stack.append({"kind": "deferred", "name": None, "reason": reason, "saw_await": False})
-                elif has_closure_header(clean, pos):
-                    stack.append({"kind": "closure", "name": None, "reason": None, "saw_await": False})
+                ui = user_input_opener(clean, pos)
+                if ui is not None:
+                    stack.append({"kind": "user_input", "name": None, "reason": ui, "saw_await": False})
                 else:
-                    stack.append({"kind": "block", "name": None, "reason": None, "saw_await": False})
+                    reason = deferred_opener(clean, pos)
+                    if reason is not None:
+                        stack.append({"kind": "deferred", "name": None, "reason": reason, "saw_await": False})
+                    elif has_closure_header(clean, pos):
+                        stack.append({"kind": "closure", "name": None, "reason": None, "saw_await": False})
+                    else:
+                        stack.append({"kind": "block", "name": None, "reason": None, "saw_await": False})
         elif tok == "}":
             if stack:
                 stack.pop()
@@ -403,33 +585,26 @@ def scan_file(path: str, allowed: set) -> list:
         elif tok == "await":
             if pos > 0 and clean[pos - 1] == ".":
                 continue
+            if re.match(r"\s*:", clean[m.end():]):
+                continue
             for frame in reversed(stack):
-                if frame["kind"] in ("func", "deferred", "closure"):
+                if frame["kind"] in ("func", "deferred", "user_input", "closure"):
                     frame["saw_await"] = True
                     break
         else:
-            matched = match_pane_call(clean, tok, pos, m.end())
-            if matched is None:
-                continue
-            call_label, open_p = matched
-            close_p = find_matching_close_paren(clean, open_p)
-            if close_p < 0:
-                continue
-            if has_top_level_arg(clean[open_p + 1:close_p], "ifCurrent"):
-                continue
+            # One of the `.user` cause forms.
+            tok_compact = re.sub(r"\s+", " ", tok).strip()
+            if tok_compact.startswith("."):
+                # Bare `.user)` without `cause:` or `PaneCause.`: only flag inside a pane mutator call.
+                call = enclosing_call(clean, pos)
+                if call is None or call[0].split(".")[-1] not in PANE_MUTATORS:
+                    continue
+                label = f"{call[0]}(... .user)"
+            else:
+                label = tok_compact
 
-            deferred_reason = None
-            for frame in reversed(stack):
-                if frame["kind"] == "deferred":
-                    deferred_reason = f"inside {frame['reason']}"
-                    break
-            if deferred_reason is None:
-                for frame in reversed(stack):
-                    if frame["kind"] in ("func", "deferred", "closure"):
-                        if frame["saw_await"]:
-                            deferred_reason = "after await"
-                        break
-            if deferred_reason is None:
+            reason = deferred_context(stack)
+            if reason is None:
                 continue
 
             fn_name = "<top-level>"
@@ -437,27 +612,41 @@ def scan_file(path: str, allowed: set) -> list:
                 if frame["kind"] == "func" and frame["name"]:
                     fn_name = frame["name"]
                     break
-            if (rel_repo, fn_name) in allowed or (rel_shell, fn_name) in allowed:
+            if (rel_repo, fn_name) in allowed or (rel_shell is not None and (rel_shell, fn_name) in allowed):
                 continue
             line = bisect.bisect_right(line_starts, pos)
-            violations.append((rel_repo, line, call_label, deferred_reason, fn_name))
+            violations.append((rel_repo, line, label, reason, fn_name))
 
     return violations
+
+
+def scan_file(path: str, allowed: set) -> list:
+    with open(path, encoding="utf-8", errors="replace") as f:
+        src = f.read()
+    rel_repo = os.path.relpath(path, ROOT)
+    rel_shell = None
+    if os.path.commonpath([path, SHELL_UI]) == SHELL_UI:
+        rel_shell = os.path.relpath(path, SHELL_UI)
+    return scan_source(src, rel_repo=rel_repo, rel_shell=rel_shell, allowed=allowed)
 
 
 def main() -> None:
     allowed = load_allowlist()
     violations = []
-    for folder, _, files in os.walk(SHELL_UI):
-        for name in sorted(files):
-            if not name.endswith(".swift"):
-                continue
-            violations.extend(scan_file(os.path.join(folder, name), allowed))
+    for root_dir in SCAN_DIRS:
+        if not os.path.isdir(root_dir):
+            continue
+        for folder, _, files in os.walk(root_dir):
+            for name in sorted(files):
+                if not name.endswith(".swift"):
+                    continue
+                violations.extend(scan_file(os.path.join(folder, name), allowed))
     violations.sort()
     for rel, line, call, reason, fn in violations:
         print(
-            f"{rel}:{line}: ungated {call} {reason} (in {fn}); "
-            f"use the ifCurrent: gated form or allowlist in scripts/lib/pane_gate_allow.txt",
+            f"{rel}:{line}: {call} {reason} (in {fn}); "
+            f"capture a ticket before the wait and pass cause: .late(ticket, door:) "
+            f"or allowlist in scripts/lib/pane_gate_allow.txt",
             file=sys.stderr,
         )
     sys.exit(1 if violations else 0)

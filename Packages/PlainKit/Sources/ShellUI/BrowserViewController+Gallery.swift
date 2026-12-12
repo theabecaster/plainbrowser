@@ -879,7 +879,7 @@ extension BrowserViewController: GalleryHost {
                 id: StartShortcutIDs.messages, title: String(localized: "Messages"), symbol: Glyph.messages.rawValue,
                 badge: MessagesUnreadWatch.unread.badge, accessibilityValue: MessagesUnreadWatch.unread.spoken
             ) {
-                [weak self] in self?.messagesEntryTapped(source: "start")
+                [weak self] in self?.messagesEntryTapped(source: "start", cause: .user)
             }
         case .importData:
             EmptyTabView.Shortcut(
@@ -946,7 +946,7 @@ extension BrowserViewController: GalleryHost {
     /// The gallery's Open in Other Pane: the gallery fades and the tab shows beside the page.
     func galleryOpenInOtherPane(_ id: TabID) {
         dismissGalleryFading()
-        openInOtherPaneFromMenu(id)
+        openInOtherPaneFromMenu(id, cause: .user)
     }
 }
 #endif

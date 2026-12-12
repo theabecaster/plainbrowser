@@ -218,17 +218,23 @@ final class AppLinkTests: XCTestCase {
     }
 
     /// A link from another app whose app check answers late after Messages opened still opens its
-    /// tab, while Messages stays on screen.
+    /// tab once, while Messages stays on screen.
     func testALinkFromAnotherAppAnsweredLateLeavesMessagesOpenedAfterIt() {
         let app = launch(["-PlainMessagesDesign", "standard", "-PlainAppLinkAnswer", "late:2500"])
         app.go(to: server.address("/a"), heading: "Page A", timeout: 15)
         let messagesButton = app.buttons["bar.messages"].firstMatch
         XCTAssertTrue(messagesButton.waitFor(timeout: 10), "the bar has Messages")
+        let arrivals = app.descendants(matching: .any)["debug.arrivals"].firstMatch
         openFromAnotherApp(page("/b"), confirmTimeout: 0.7)
+        XCTAssertTrue(
+            waitUntil(timeout: 5) { (arrivals.value as? String)?.contains("arrival=pending") == true },
+            "arrival must be pending before tapping Messages (\(arrivals.value as? String ?? "nil"))"
+        )
         let start = Date()
         messagesButton.tap()
         let elapsed = Date().timeIntervalSince(start)
-        XCTAssertLessThan(elapsed, 2, "Messages opened before iOS answered (\(elapsed) s)")
+        XCTAssertLessThan(elapsed, 2, "Messages opened while arrival was pending (\(elapsed) s)")
+        XCTAssertTrue(waitUntil(timeout: 3) { self.messagesOnScreen(app) }, "Messages opened")
         pause(4)
         XCTAssertTrue(messagesOnScreen(app), "Messages opened after the link stays on screen once iOS answers")
         let done = app.buttons["messages.done"].firstMatch
@@ -236,28 +242,59 @@ final class AppLinkTests: XCTestCase {
             done.tap()
             XCTAssertTrue(done.waitForNonExistence(timeout: 3))
         }
+        XCTAssertTrue(
+            waitUntil(timeout: 10) {
+                let value = arrivals.value as? String ?? ""
+                return value.contains("arrival=answered loads=1") && value.contains("droppedPane=1")
+            },
+            "arrival resolved after Messages tap with exactly one tab load and dropped pane effect (\(arrivals.value as? String ?? "nil"))"
+        )
+        app.waitForPage("Page B", timeout: 10)
+        let pill = app.buttons["addressPill"]
+        XCTAssertTrue(
+            waitUntil(timeout: 5) { (pill.value as? String) == self.page("/b") },
+            "final URL is Page B (got \(pill.value as? String ?? "nil"))"
+        )
         expectTabCount(app, 2)
     }
 
     /// A link from another app whose 3 s arrival wait times out after Messages opened still opens
-    /// its unloaded tab, while Messages stays on screen.
+    /// its unloaded tab and loads it once on the late answer, while Messages stays on screen.
     func testALinkFromAnotherAppTimedOutLeavesMessagesOpenedAfterIt() {
         let app = launch(["-PlainMessagesDesign", "standard", "-PlainAppLinkAnswer", "late:6000"])
         app.go(to: server.address("/a"), heading: "Page A", timeout: 15)
         let messagesButton = app.buttons["bar.messages"].firstMatch
         XCTAssertTrue(messagesButton.waitFor(timeout: 10), "the bar has Messages")
+        let arrivals = app.descendants(matching: .any)["debug.arrivals"].firstMatch
         openFromAnotherApp(page("/b"), confirmTimeout: 1.5)
+        XCTAssertTrue(
+            waitUntil(timeout: 5) { (arrivals.value as? String)?.contains("arrival=pending") == true },
+            "arrival must be pending before tapping Messages (\(arrivals.value as? String ?? "nil"))"
+        )
         let start = Date()
         messagesButton.tap()
         let elapsed = Date().timeIntervalSince(start)
-        XCTAssertLessThan(elapsed, 2.5, "Messages opened before iOS answered (\(elapsed) s)")
-        pause(5)
-        XCTAssertTrue(messagesOnScreen(app), "Messages opened after the link stays on screen after the 3 s unloaded-tab timeout")
+        XCTAssertLessThan(elapsed, 2.5, "Messages opened while arrival was pending (\(elapsed) s)")
+        XCTAssertTrue(waitUntil(timeout: 3) { self.messagesOnScreen(app) }, "Messages opened")
+        pause(7)
+        XCTAssertTrue(messagesOnScreen(app), "Messages opened after the link stays on screen after the 3 s unloaded-tab timeout and late answer")
         let done = app.buttons["messages.done"].firstMatch
         if done.exists {
             done.tap()
             XCTAssertTrue(done.waitForNonExistence(timeout: 3))
         }
+        XCTAssertTrue(
+            waitUntil(timeout: 10) {
+                (arrivals.value as? String) == "arrival=answered loads=1 timedout=1 droppedPane=1"
+            },
+            "timed-out arrival resolved after Messages tap with exactly one held-tab load and dropped pane effect (\(arrivals.value as? String ?? "nil"))"
+        )
+        app.waitForPage("Page B", timeout: 10)
+        let pill = app.buttons["addressPill"]
+        XCTAssertTrue(
+            waitUntil(timeout: 5) { (pill.value as? String) == self.page("/b") },
+            "final URL is Page B (got \(pill.value as? String ?? "nil"))"
+        )
         expectTabCount(app, 2)
     }
 

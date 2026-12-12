@@ -106,7 +106,7 @@ final class SideTabs: SideTabsDataSource {
 
     /// The row's or the strip tab's menu: undoable when it starts a split.
     func openInOtherPane(_ id: UUID) {
-        host?.openInOtherPaneFromMenu(id)
+        host?.openInOtherPaneFromMenu(id, cause: .user)
     }
 
     /// A regular tab dropped at an iPad's screen edge opens its page in a new window.
@@ -117,8 +117,16 @@ final class SideTabs: SideTabsDataSource {
 
     var dropsOpenPrivate: Bool { host?.currentTab?.isPrivate ?? false }
 
-    func openDropped(_ urls: [URL], private isPrivate: Bool) {
-        host?.openDroppedLinks(urls, private: isPrivate)
+    func paneTicket() -> IntentGate.Ticket {
+        host?.sidePaneTicket() ?? IntentGate().ticket()
+    }
+
+    func notePageAskedForDrop() {
+        host?.notePageAsked()
+    }
+
+    func openDropped(_ urls: [URL], private isPrivate: Bool, ticket: IntentGate.Ticket) {
+        host?.openDroppedLinks(urls, private: isPrivate, cause: .late(ticket, door: "drop"))
     }
 }
 

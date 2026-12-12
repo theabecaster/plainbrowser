@@ -18,7 +18,7 @@ extension BrowserViewController: EngineHost {
         // A page in the post viewer opened a window: the viewer's page becomes a tab first, so
         // the new one has an opener in the list to sit beside and go back to.
         // While the viewer is still opening or closing it cannot: the window is refused.
-        if isPostViewerTab(opener), !(opener === messagesUI.viewer.tab && promotePostViewer()) {
+        if isPostViewerTab(opener), !(opener === messagesUI.viewer.tab && promotePostViewer(cause: .user)) {
             pool.close(child)
             return
         }

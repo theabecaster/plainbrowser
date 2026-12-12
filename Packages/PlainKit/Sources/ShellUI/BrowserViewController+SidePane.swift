@@ -6,27 +6,60 @@ import PerfSignposts
 import UIKit
 import WebEngine
 
-/// The side pane's state in one window: whether the user opened it, what it shows, its
-/// constraints and the edge swipe. One stored property on `BrowserViewController`.
+/// Why a call is changing side-pane state (is the pane / Messages open, which section, width or
+/// Full Width).
+///
+/// Every mutator that can change side-pane state requires a `PaneCause` with no default so the
+/// compiler forces every caller to choose: immediate user input (`.user`), or deferred work
+/// carrying the ticket captured when it started (`.late`).
+public enum PaneCause: Sendable {
+    /// Immediate user input (a tap, gesture, menu action, or keyboard shortcut). Applies and bumps
+    /// the side-pane intent gate.
+    case user
+    /// Deferred work completing after a wait (an app-link check, sheet dismissal, async drop load,
+    /// queued launch command, notification wait, or animation end). Applies only if `ticket` is
+    /// still current; otherwise leaves pane state unchanged and signposts `door`.
+    case late(IntentGate.Ticket, door: StaticString)
+
+    var isUser: Bool {
+        if case .user = self { return true }
+        return false
+    }
+
+    var ticket: IntentGate.Ticket? {
+        if case .late(let ticket, _) = self { return ticket }
+        return nil
+    }
+}
+
+/// The side pane's state in one window: whether the user opened it, what it shows, its width / Full
+/// Width choice, its constraints and the edge swipe. One stored property on `BrowserViewController`.
 ///
 /// `isRequested` and `section` are the window's one answer to "what is open at the side", and
 /// so to "is Messages open" (`BrowserViewController.isMessagesOpen`): the bar's Messages button,
 /// the pane and Messages' full-screen surface are all drawn from them, and nothing else stores
 /// it (docs/state-rules.md, principle 9; docs/decisions.md, "A control never stores the state it
-/// shows"). They change only through `set(requested:section:)` (or its gated form
-/// `set(requested:section:ifCurrent:door:)`), which bumps `intents` on every real change and
-/// tells the window at once.
+/// shows"). They and the user width / Full Width choice (`restWidth`, `takesOver`, `widthChoice`)
+/// change only through `SidePaneUIState` mutators taking `PaneCause`, which bump `intents` on
+/// every real change and tell the window at once.
 final class SidePaneUIState {
+    /// The window's user-chosen width and Full Width record, owned here so a divider drag start,
+    /// width preset, or Full Width choice bumps `intents` through the owner (F6).
+    struct WidthChoice: Equatable, Sendable {
+        var restWidth: SidePaneWidth = .narrow
+        var takesOver = false
+    }
+
     var controller: SidePaneController?
     /// The user opened it (More, the edge swipe, History, Find on Page, the Messages button). It
     /// shows where the layout allows (`DuoLayout.sidePaneColumn`), and comes back there after a
     /// fold. On Messages, where the pane cannot show, Messages fills the window instead.
     private(set) var isRequested = false
     private(set) var section: SidePaneSection = .reader
-    /// The window's monotonic side-pane intent gate, bumped inside `set(requested:section:)` on
-    /// every real change of `isRequested` or `section`. Deferred work captures a ticket when it
-    /// starts and changes the pane only through `set(requested:section:ifCurrent:door:)`, so a
-    /// late completion never undoes a newer pane choice (its content still opens).
+    /// The window's monotonic side-pane intent gate, bumped inside `SidePaneUIState`'s mutators on
+    /// every real change of `isRequested`, `section`, or width / Full Width choice. Deferred work
+    /// captures a ticket when it starts and passes `.late(ticket, door:)`, so a late completion
+    /// never undoes a newer pane choice (its content still opens).
     private(set) var intents = IntentGate()
     /// The window draws what follows from the state (the bar, Messages' surface), in the same
     /// turn as the change. Set by the window.
@@ -46,27 +79,154 @@ final class SidePaneUIState {
         return false
     }
 
-    /// The one way the state changes for user-input paths: both values at once, so nothing ever
-    /// sees half a change (a pane asked for on Reader never passes through "open on Messages").
-    /// Every real change bumps `intents`, invalidating tickets captured before it.
-    func set(requested: Bool? = nil, section: SidePaneSection? = nil) {
-        let requested = requested ?? isRequested
-        let section = section ?? self.section
-        guard requested != isRequested || section != self.section else { return }
-        isRequested = requested
-        self.section = section
-        intents.request()
-        onChange()
+    /// True when `cause` may mutate side-pane state now. For `.late`, checks the ticket and emits
+    /// the stale-intent signpost if it has been superseded.
+    @discardableResult
+    func allows(_ cause: PaneCause) -> Bool {
+        switch cause {
+        case .user: return true
+        case .late(let ticket, let door): return checkCurrent(ticket, door: door)
+        }
     }
 
-    /// The gated form for deferred work: applies (and bumps `intents` on a real change) only if
-    /// `ticket` is still current. Otherwise leaves the pane and `intents` unchanged, signposts
-    /// the drop, and returns false.
+    /// The one way `isRequested`, `section`, `restWidth`, and `takesOver` change together, so
+    /// nothing ever sees half a change (a pane asked for on Reader never passes through "open on
+    /// Messages"). `.user` applies and bumps `intents` on any real change. `.late` applies and
+    /// bumps only if its ticket is still current; otherwise leaves pane state and `intents`
+    /// unchanged, signposts `door`, and returns false.
     @discardableResult
-    func set(requested: Bool? = nil, section: SidePaneSection? = nil, ifCurrent ticket: IntentGate.Ticket, door: StaticString) -> Bool {
-        guard checkCurrent(ticket, door: door) else { return false }
-        set(requested: requested, section: section)
+    func set(
+        requested: Bool? = nil, section: SidePaneSection? = nil,
+        restWidth: SidePaneWidth? = nil, takesOver: Bool? = nil,
+        cause: PaneCause
+    ) -> Bool {
+        guard allows(cause) else { return false }
+        let requested = requested ?? isRequested
+        let section = section ?? self.section
+        let restWidth = restWidth ?? self.restWidth
+        let takesOver = takesOver ?? self.takesOver
+        let requestChanged = requested != isRequested || section != self.section
+        let widthChanged = restWidth != self.restWidth || takesOver != self.takesOver
+        let choiceChanged = restWidth != widthChoice.restWidth || takesOver != widthChoice.takesOver
+        guard requestChanged || widthChanged || choiceChanged else { return true }
+        isRequested = requested
+        self.section = section
+        self.restWidth = restWidth
+        self.takesOver = takesOver
+        widthChoice = WidthChoice(restWidth: restWidth, takesOver: takesOver)
+        intents.request()
+        if requestChanged { onChange() }
         return true
+    }
+
+    /// Records a width or Full Width choice synchronously when a move or settle begins (before the
+    /// spring commits `restWidth`/`takesOver`), bumping `intents` through the owner so late work
+    /// answering mid-spring cannot undo the choice (F6).
+    @discardableResult
+    func chooseWidth(restWidth: SidePaneWidth? = nil, takesOver: Bool? = nil, cause: PaneCause) -> Bool {
+        guard allows(cause) else { return false }
+        let next = WidthChoice(
+            restWidth: restWidth ?? widthChoice.restWidth,
+            takesOver: takesOver ?? widthChoice.takesOver
+        )
+        guard next != widthChoice else { return true }
+        widthChoice = next
+        intents.request()
+        return true
+    }
+
+    /// Marks the start of a user divider drag (called once on `.began`, never on live `.changed`
+    /// frames), bumping `intents` through the owner so late work answering mid-drag cannot alter
+    /// the pane (F6).
+    @discardableResult
+    func beginUserWidthDrag(cause: PaneCause) -> Bool {
+        guard allows(cause) else { return false }
+        intents.request()
+        return true
+    }
+
+    /// Commits `restWidth` and `takesOver` at the end of a divider settle whose choice was already
+    /// authorized and recorded through `chooseWidth` or `beginUserWidthDrag`.
+    func commitSettledWidth(restWidth: SidePaneWidth? = nil, takesOver: Bool? = nil) {
+        if let restWidth { self.restWidth = restWidth }
+        if let takesOver { self.takesOver = takesOver }
+        widthChoice = WidthChoice(restWidth: self.restWidth, takesOver: self.takesOver)
+    }
+
+    /// Restores saved scene state once at launch (`restoreSidePaneIfNeeded`), before interactive
+    /// commands run. Does not bump `intents` so a cold-launch link's ticket stays valid.
+    func restore(
+        requested: Bool? = nil, section: SidePaneSection? = nil,
+        restWidth: SidePaneWidth? = nil, takesOver: Bool? = nil
+    ) {
+        if let restWidth { self.restWidth = restWidth }
+        if let takesOver { self.takesOver = takesOver }
+        widthChoice = WidthChoice(restWidth: self.restWidth, takesOver: self.takesOver)
+        let newRequested = requested ?? isRequested
+        let newSection = section ?? self.section
+        let requestChanged = newRequested != isRequested || newSection != self.section
+        isRequested = newRequested
+        self.section = newSection
+        if requestChanged { onChange() }
+    }
+
+    /// Layout-only reconciliation (`messagesFollowLayout`, where a narrow window cannot show
+    /// Messages over the gallery/sheet or an unfolded post viewer needs the page area back): does
+    /// not take a `PaneCause` because it reconciles presentation constraints to the current layout,
+    /// never deferred work.
+    func reconcileForLayout(requested: Bool? = nil, takesOver: Bool? = nil) {
+        var requestChanged = false
+        if let requested, requested != isRequested {
+            isRequested = requested
+            requestChanged = true
+        }
+        if let takesOver {
+            self.takesOver = takesOver
+            widthChoice.takesOver = takesOver
+        }
+        if requestChanged { onChange() }
+    }
+
+    /// Runs one-shot deferred work through `LateWork`: always runs `content`, and runs `pane` only
+    /// if `work.ticket` is still current on `intents` (otherwise signposts `door`).
+    @discardableResult
+    func finish(
+        _ work: LateWork,
+        door: StaticString,
+        content: () -> Void,
+        pane: () -> Void
+    ) -> Bool {
+        var mutable = work
+        return mutable.finish(gate: intents, content: content, pane: pane, door: door) { dropped in
+            Signposts.signposter.emitEvent(Signposts.staleIntentDropped, "\(dropped, privacy: .public)")
+        }
+    }
+
+    /// Runs stateful deferred work (`inout LateWork`, such as an arrival that may time out) through
+    /// `LateWork.finish`.
+    @discardableResult
+    func finish(
+        work: inout LateWork,
+        door: StaticString,
+        content: () -> Void,
+        pane: () -> Void
+    ) -> Bool {
+        work.finish(gate: intents, content: content, pane: pane, door: door) { dropped in
+            Signposts.signposter.emitEvent(Signposts.staleIntentDropped, "\(dropped, privacy: .public)")
+        }
+    }
+
+    /// Runs a timeout fallback through `LateWork.timeOut`.
+    @discardableResult
+    func timeOut(
+        work: inout LateWork,
+        door: StaticString,
+        content: () -> Void,
+        pane: () -> Void
+    ) -> Bool {
+        work.timeOut(gate: intents, content: content, pane: pane, door: door) { dropped in
+            Signposts.signposter.emitEvent(Signposts.staleIntentDropped, "\(dropped, privacy: .public)")
+        }
     }
 
     /// The newest open or close of the pane: an older run's end does nothing (`setSidePane`).
@@ -84,10 +244,13 @@ final class SidePaneUIState {
     /// The state was read from the scene once.
     var didRestore = false
     /// The width the divider rests at in this window, and whether the pane has the whole width.
-    /// What the layout is decided from: a drag changes them when it commits
-    /// (`SidePaneDividerController`), and they come back with the scene.
-    var restWidth: SidePaneWidth = .narrow
-    var takesOver = false
+    /// What the layout is decided from: mutated only through `SidePaneUIState` methods (F6), and
+    /// they come back with the scene.
+    private(set) var restWidth: SidePaneWidth = .narrow
+    private(set) var takesOver = false
+    /// The latest width/Full Width choice the person asked for (updated synchronously before a
+    /// spring commits `restWidth`/`takesOver`).
+    private(set) var widthChoice = WidthChoice()
     /// The page shows although the layout has the pane take over: a drag or a settle is giving
     /// the width back.
     var revealsPage = false
@@ -147,23 +310,11 @@ extension BrowserViewController {
     }
 
     /// Opens the pane on `section` (or what it showed last), animated.
-    func openSidePane(_ section: SidePaneSection? = nil, focus: Bool = false) {
-        applyOpenSidePane(section, focus: focus, gate: nil)
-    }
-
-    /// Gated form of `openSidePane` for deferred work: opens only while `ticket` is still current.
     @discardableResult
-    func openSidePane(_ section: SidePaneSection? = nil, focus: Bool = false, ifCurrent ticket: IntentGate.Ticket, door: StaticString) -> Bool {
-        applyOpenSidePane(section, focus: focus, gate: (ticket, door))
-    }
-
-    @discardableResult
-    private func applyOpenSidePane(
-        _ section: SidePaneSection?, focus: Bool, gate: (ticket: IntentGate.Ticket, door: StaticString)?
-    ) -> Bool {
-        if let gate, !sidePaneUI.checkCurrent(gate.ticket, door: gate.door) { return false }
+    func openSidePane(_ section: SidePaneSection? = nil, focus: Bool = false, cause: PaneCause) -> Bool {
+        guard sidePaneUI.allows(cause) else { return false }
         guard duo.layout?.sidePaneAvailable == true else {
-            if gate == nil { Haptic.nothingThere.play() }
+            if cause.isUser { Haptic.nothingThere.play() }
             return false
         }
         let controller = makeSidePaneIfNeeded()
@@ -171,13 +322,8 @@ extension BrowserViewController {
         // own spring: the state says open, then the spring heads back to the rest.
         if !sidePaneUI.isRequested, let divider = sidePaneUI.divider, divider.isSettlingToClose {
             let section = section ?? sidePaneUI.section
-            sidePaneUI.takesOver = false
             controller.show(section)
-            if let gate {
-                guard sidePaneUI.set(requested: true, section: section, ifCurrent: gate.ticket, door: gate.door) else { return false }
-            } else {
-                sidePaneUI.set(requested: true, section: section)
-            }
+            guard sidePaneUI.set(requested: true, section: section, takesOver: false, cause: cause) else { return false }
             saveSidePaneState()
             divider.reopen()
             if isSplit, session.tabs.focusedPane != 0 { focusPane(0) }
@@ -187,19 +333,11 @@ extension BrowserViewController {
         // Anything else the divider is doing (a finger on it) ends now, and the pane opens from there.
         sidePaneUI.divider?.cancel()
         if sidePaneUI.isRequested {
-            let shown: Bool
-            if let gate {
-                shown = showSidePaneSection(section ?? sidePaneUI.section, ifCurrent: gate.ticket, door: gate.door)
-            } else {
-                showSidePaneSection(section ?? sidePaneUI.section)
-                shown = true
-            }
+            let shown = showSidePaneSection(section ?? sidePaneUI.section, cause: cause)
             if shown, focus { controller.focusSection() }
             return shown
         }
         let section = section ?? sidePaneUI.section
-        // The pane opens beside the page at the window's width, never over it.
-        sidePaneUI.takesOver = false
         let signposter = Signposts.signposter
         if let interval = sidePaneUI.openInterval { signposter.endInterval(Signposts.sidePaneOpen, interval) }
         sidePaneUI.openInterval = signposter.beginInterval(
@@ -208,73 +346,38 @@ extension BrowserViewController {
         controller.show(section)
         // In a split the pane takes the second pane's place: the first is the page it serves.
         if isSplit, session.tabs.focusedPane != 0 { focusPane(0) }
-        let opened: Bool
-        if let gate {
-            opened = setSidePane(open: true, section: section, flicked: false, ifCurrent: gate.ticket, door: gate.door)
-        } else {
-            setSidePane(open: true, section: section, flicked: false)
-            opened = true
-        }
+        // The pane opens beside the page at the window's width, never over it.
+        let opened = setSidePane(open: true, section: section, takesOver: false, flicked: false, cause: cause)
         if opened, focus { controller.focusSection() }
         return opened
     }
 
     /// Closes the pane; the page gets its width back inside the same spring.
-    func closeSidePane(animated: Bool, flicked: Bool = false) {
-        applyCloseSidePane(animated: animated, flicked: flicked, gate: nil)
-    }
-
-    /// Gated form of `closeSidePane` for deferred work: closes only while `ticket` is still current.
     @discardableResult
-    func closeSidePane(animated: Bool, flicked: Bool = false, ifCurrent ticket: IntentGate.Ticket, door: StaticString) -> Bool {
-        applyCloseSidePane(animated: animated, flicked: flicked, gate: (ticket, door))
-    }
-
-    @discardableResult
-    private func applyCloseSidePane(
-        animated: Bool, flicked: Bool, gate: (ticket: IntentGate.Ticket, door: StaticString)?
-    ) -> Bool {
-        if let gate, !sidePaneUI.checkCurrent(gate.ticket, door: gate.door) { return false }
+    func closeSidePane(animated: Bool, flicked: Bool = false, cause: PaneCause) -> Bool {
+        guard sidePaneUI.allows(cause) else { return false }
         guard sidePaneUI.isRequested else { return true }
         // A width change by the divider still settling turns toward the edge where the pane is.
-        if animated, let divider = sidePaneUI.divider, divider.closeWhileSettling() { return true }
+        if animated, let divider = sidePaneUI.divider, divider.closeWhileSettling(cause: cause) { return true }
         let signposter = Signposts.signposter
         let interval = signposter.beginInterval(Signposts.sidePaneClose, id: signposter.makeSignpostID())
         sidePaneUI.divider?.cancel()
         sidePaneUI.controller?.paneWillHide()
         // Closing gives the page back; the next open is beside it again.
-        sidePaneUI.takesOver = false
-        if let gate {
-            return setSidePane(open: false, flicked: flicked, animated: animated, ifCurrent: gate.ticket, door: gate.door) {
-                signposter.endInterval(Signposts.sidePaneClose, interval)
-            }
-        }
-        setSidePane(open: false, flicked: flicked, animated: animated) {
+        return setSidePane(open: false, takesOver: false, flicked: flicked, animated: animated, cause: cause) {
             signposter.endInterval(Signposts.sidePaneClose, interval)
         }
-        return true
     }
 
-    func toggleSidePane() {
-        sidePaneUI.isRequested ? closeSidePane(animated: true) : openSidePane()
+    @discardableResult
+    func toggleSidePane(cause: PaneCause) -> Bool {
+        sidePaneUI.isRequested ? closeSidePane(animated: true, cause: cause) : openSidePane(cause: cause)
     }
 
     /// The segmented control (or History, Find on Page) picked `section`.
-    func showSidePaneSection(_ section: SidePaneSection) {
-        applyShowSidePaneSection(section, gate: nil)
-    }
-
-    /// Gated form of `showSidePaneSection` for deferred work.
     @discardableResult
-    func showSidePaneSection(_ section: SidePaneSection, ifCurrent ticket: IntentGate.Ticket, door: StaticString) -> Bool {
-        applyShowSidePaneSection(section, gate: (ticket, door))
-    }
-
-    @discardableResult
-    private func applyShowSidePaneSection(
-        _ section: SidePaneSection, gate: (ticket: IntentGate.Ticket, door: StaticString)?
-    ) -> Bool {
-        if let gate, !sidePaneUI.checkCurrent(gate.ticket, door: gate.door) { return false }
+    func showSidePaneSection(_ section: SidePaneSection, cause: PaneCause) -> Bool {
+        guard sidePaneUI.allows(cause) else { return false }
         let changed = sidePaneUI.section != section
         if changed {
             Signposts.signposter.emitEvent(Signposts.sidePaneSection, "\(section.rawValue)")
@@ -283,11 +386,7 @@ extension BrowserViewController {
         // Messages picked in the moment before its service exists: made now, as the pill's tap does.
         if section == .messages, messagesModel == nil { MessagesEntry.makeService?() }
         // The bar follows the state by itself (`sideRequestDidChange`).
-        if let gate {
-            guard sidePaneUI.set(section: section, ifCurrent: gate.ticket, door: gate.door) else { return false }
-        } else {
-            sidePaneUI.set(section: section)
-        }
+        guard sidePaneUI.set(section: section, cause: cause) else { return false }
         sidePaneUI.controller?.show(section)
         saveSidePaneState()
         return true
@@ -306,13 +405,13 @@ extension BrowserViewController {
             return []
         case .show:
             let show = UIAction(title: "Show Side Pane", image: UIImage(systemName: "sidebar.trailing")) { [weak self] _ in
-                self?.openSidePane()
+                self?.openSidePane(cause: .user)
             }
             show.accessibilityIdentifier = "menu.sidePane"
             return [show]
         case .hide:
             let hide = UIAction(title: "Hide Side Pane", image: UIImage(systemName: "sidebar.trailing")) { [weak self] _ in
-                self?.closeSidePane(animated: true)
+                self?.closeSidePane(animated: true, cause: .user)
             }
             hide.accessibilityIdentifier = "menu.sidePane"
             // On: the page sheet's Side Pane chip shows in the accent while the pane is open.
@@ -480,25 +579,12 @@ extension BrowserViewController {
     /// retargets from the place on screen, and only the newest run's end does the rest work,
     /// reading the state as it is then, never what its own call asked for. (Before 2026-12-09
     /// every run's end acted on its own `open`, and a reopen first threw the pane back off screen.)
-    func setSidePane(open: Bool, section: SidePaneSection? = nil, flicked: Bool, animated: Bool = true, completion: (() -> Void)? = nil) {
-        applySidePane(open: open, section: section, flicked: flicked, animated: animated, gate: nil, completion: completion)
-    }
-
-    /// Gated form of `setSidePane` for deferred work: applies only while `ticket` is still current.
     @discardableResult
     func setSidePane(
-        open: Bool, section: SidePaneSection? = nil, flicked: Bool, animated: Bool = true,
-        ifCurrent ticket: IntentGate.Ticket, door: StaticString, completion: (() -> Void)? = nil
+        open: Bool, section: SidePaneSection? = nil, takesOver: Bool? = nil, flicked: Bool, animated: Bool = true,
+        cause: PaneCause, completion: (() -> Void)? = nil
     ) -> Bool {
-        applySidePane(open: open, section: section, flicked: flicked, animated: animated, gate: (ticket, door), completion: completion)
-    }
-
-    @discardableResult
-    private func applySidePane(
-        open: Bool, section: SidePaneSection?, flicked: Bool, animated: Bool,
-        gate: (ticket: IntentGate.Ticket, door: StaticString)?, completion: (() -> Void)?
-    ) -> Bool {
-        if let gate, !sidePaneUI.checkCurrent(gate.ticket, door: gate.door) {
+        guard sidePaneUI.allows(cause) else {
             completion?()
             return false
         }
@@ -506,27 +592,37 @@ extension BrowserViewController {
             // No pane was ever made here: only the state changes (never left open with nothing
             // to close).
             if !open {
-                if let gate {
-                    sidePaneUI.set(requested: false, ifCurrent: gate.ticket, door: gate.door)
-                } else {
-                    sidePaneUI.set(requested: false)
-                }
+                sidePaneUI.set(requested: false, takesOver: takesOver, cause: cause)
                 saveSidePaneState()
             }
             completion?()
             return true
         }
+        guard sidePaneUI.set(requested: open, section: section, takesOver: takesOver, cause: cause) else {
+            completion?()
+            return false
+        }
+        saveSidePaneState()
+        animateSidePanePresentation(controller: controller, open: open, flicked: flicked, animated: animated, completion: completion)
+        return true
+    }
+
+    /// Reconciles the side pane's visible presentation to the CURRENT `sidePaneUI.isRequested`
+    /// without changing `isRequested`, `section`, or `intents`. Called only by
+    /// `messagesFollowLayout` when a window resize moves Messages between surface and side pane.
+    func reconcileSidePanePresentation(open: Bool, animated: Bool = false) {
+        guard let controller = sidePaneUI.controller else { return }
+        animateSidePanePresentation(controller: controller, open: open, flicked: false, animated: animated, completion: nil)
+    }
+
+    private func animateSidePanePresentation(
+        controller: SidePaneController, open: Bool, flicked: Bool, animated: Bool, completion: (() -> Void)?
+    ) {
         // Still on its way out (or in) from an earlier call: it turns around from there.
         let inFlight = sidePaneUI.isAnimating && !controller.view.isHidden
         sidePaneUI.motionGeneration += 1
         let generation = sidePaneUI.motionGeneration
         sidePaneUI.isAnimating = true
-        if let gate {
-            sidePaneUI.set(requested: open, section: section, ifCurrent: gate.ticket, door: gate.door)
-        } else {
-            sidePaneUI.set(requested: open, section: section)
-        }
-        saveSidePaneState()
         // The column it opens into (the divider may have left the constraint at another width).
         let offset = (open ? sidePaneColumnIfOpened().map { sidePaneTravel($0) } : nil) ?? (sidePaneUI.width?.constant ?? 0) + Spacing.s
         if open {
@@ -578,12 +674,11 @@ extension BrowserViewController {
             controller.view.layer.removeAllAnimations()
             changes()
             done()
-            return true
+            return
         }
         // Reduce Motion: a 0.2 s crossfade of the window's content, as the side tabs do; the
         // pane never cuts in or out (docs/ui-motion.md, rule 5).
         Motion.animate(Motion.sidebarSettle(flicked: flicked), crossfading: view, changes: changes, completion: done)
-        return true
     }
 
     #if DEBUG
@@ -602,11 +697,11 @@ extension BrowserViewController {
                 try? await Task.sleep(for: .milliseconds(100))
             }
             guard let self else { return }
-            if let width, let rest = SidePaneWidth(rawValue: width) { sidePaneUI.restWidth = rest }
-            openSidePane(section)
+            if let width, let rest = SidePaneWidth(rawValue: width) { sidePaneUI.set(restWidth: rest, cause: .user) }
+            openSidePane(section, cause: .user)
             if width == "full" {
                 for _ in 0..<50 where !sidePaneDividerMayAct { try? await Task.sleep(for: .milliseconds(100)) }
-                toggleSidePaneTakeOver()
+                toggleSidePaneTakeOver(cause: .user)
             }
             if let find, section == .find {
                 try? await Task.sleep(for: .seconds(0.6))
@@ -631,13 +726,15 @@ extension BrowserViewController {
         // has none and opens Narrow).
         let parts = raw.split(separator: ":").map(String.init)
         let section = parts.count > 1 ? SidePaneSection(rawValue: parts[1]) : nil
-        if parts.count > 2, let width = SidePaneWidth(rawValue: parts[2]) { sidePaneUI.restWidth = width }
+        let restWidth = parts.count > 2 ? SidePaneWidth(rawValue: parts[2]) : nil
         // A launch never opens Messages over the whole window by itself: where no pane can show
         // (a phone, the Duo closed), a pane left open on Messages comes back closed.
         let opensMessagesOverWindow = (section ?? sidePaneUI.section) == .messages && !DuoLayout(layoutInput()).sidePaneAvailable
-        guard parts.first == "open", !opensMessagesOverWindow else { return sidePaneUI.set(section: section) }
-        sidePaneUI.takesOver = parts.count > 3 && parts[3] == "full"
-        sidePaneUI.set(requested: true, section: section)
+        guard parts.first == "open", !opensMessagesOverWindow else {
+            return sidePaneUI.restore(section: section, restWidth: restWidth)
+        }
+        let takesOver = parts.count > 3 && parts[3] == "full"
+        sidePaneUI.restore(requested: true, section: section, restWidth: restWidth, takesOver: takesOver)
         makeSidePaneIfNeeded().show(sidePaneUI.section)
     }
 
@@ -694,7 +791,7 @@ extension BrowserViewController {
         switch pan.state {
         case .began:
             sidePaneUI.divider?.cancel()
-            sidePaneUI.takesOver = false
+            sidePaneUI.set(takesOver: false, cause: .user)
             guard let column = sidePaneColumnIfOpened() else { return }
             let controller = makeSidePaneIfNeeded()
             controller.show(sidePaneUI.section)
@@ -720,7 +817,7 @@ extension BrowserViewController {
                     Signposts.sidePaneOpen, id: signposter.makeSignpostID(), "swipe \(self.sidePaneUI.section.rawValue)"
                 )
                 if isSplit, session.tabs.focusedPane != 0 { focusPane(0) }
-                setSidePane(open: true, flicked: velocity > flick)
+                setSidePane(open: true, takesOver: false, flicked: velocity > flick, cause: .user)
             } else {
                 sidePaneUI.isAnimating = true
                 sidePaneUI.motionGeneration += 1
@@ -763,7 +860,7 @@ final class SidePaneGestures: NSObject, UIGestureRecognizerDelegate {
 
     @objc func paneSwiped(_ swipe: UISwipeGestureRecognizer) {
         guard swipe.state == .ended else { return }
-        browser?.closeSidePane(animated: true, flicked: true)
+        browser?.closeSidePane(animated: true, flicked: true, cause: .user)
     }
 
     func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {

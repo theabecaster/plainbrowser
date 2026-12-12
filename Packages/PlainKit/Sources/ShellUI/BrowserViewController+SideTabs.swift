@@ -633,7 +633,7 @@ extension BrowserViewController {
             for _ in 0..<300 where !canSplit {
                 try? await Task.sleep(for: .milliseconds(100))
             }
-            if let current = currentTab { openInOtherPane(current) }
+            if let current = currentTab { openInOtherPane(current, cause: .late(sidePaneUI.ticket(), door: "debug.split")) }
         }
     }
 

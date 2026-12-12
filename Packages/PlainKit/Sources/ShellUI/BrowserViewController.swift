@@ -286,7 +286,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
             self?.currentTab?.stopLoading()
         }
         // Messages, opposite Reload (owner, 2026-12-07; docs/decisions.md, "Messages, easy to find").
-        pill.onMessages = { [weak self] in self?.messagesEntryTapped(source: "pill") }
+        pill.onMessages = { [weak self] in self?.messagesEntryTapped(source: "pill", cause: .user) }
         pill.onComments = { [weak self] in self?.siteCommentsPillTapped() }
         pill.onReloadFromOrigin = { [weak self] in
             Signposts.signposter.emitEvent(Signposts.reload, "pill from origin")
@@ -343,7 +343,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         tabsUI.sidebarSwipe.install(on: view, browser: self)
         session.tabs.onChange = { [weak self] in self?.tabsDidChange() }
         // Another window's "Switch to Tab" picked one of this window's tabs.
-        session.tabs.onShowRequest = { [weak self] id in self?.showRequestedTab(id) ?? false }
+        session.tabs.onShowRequest = { [weak self] id in self?.showRequestedTab(id, cause: .user) ?? false }
         // Another window's tab loaded a page or got its title: this window's search follows.
         session.tabs.onPagesChangedElsewhere = { [weak self] in self?.openTabsChanged() }
         // A site's icon arrived: the lists that show it read their tabs again (once per turn).
@@ -587,7 +587,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
                 // Messages, beside the page where the side pane can show, full screen elsewhere
                 // (the Passport signed out); while it is on screen, back to the page.
                 let action = UIAction(title: kind.title, image: UIImage(systemName: kind.symbol)) { [weak self] _ in
-                    self?.messagesEntryTapped(source: "bar")
+                    self?.messagesEntryTapped(source: "bar", cause: .user)
                 }
                 button.addAction(action, for: .primaryActionTriggered)
                 item = UIBarButtonItem(primaryAction: action)
@@ -1376,12 +1376,12 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     /// then weighs more in ranking. `typed` is the text the person typed or pasted when it was an
     /// address: if its site can't be found, Plain corrects it, offers sites or searches
     /// (`+DidYouMean`).
-    func load(_ url: URL, kind: VisitKind = .link, typed: String? = nil) {
+    func load(_ url: URL, kind: VisitKind = .link, typed: String? = nil, countsAsPageAsk: Bool = true) {
         // A post beside the chat sits in the page area under the bar: a new address for the
         // page replaces it, as another tab does (`show`; Codex round 38). Full Width stays: the
         // bar acts on the page the pane serves (state rules).
         dismissPostViewer()
-        messagesNewerPageAsked()
+        if countsAsPageAsk { messagesNewerPageAsked() }
         // A new address replaces the page the launch picture shows.
         dropLaunchCover(animated: true)
         let tab = tabForSubmittedAddress()
@@ -2272,7 +2272,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         var tiles: [UIAction] = []
         if rules.findOnPage {
             let find = UIAction(title: "Find on Page", image: UIImage(systemName: "doc.text.magnifyingglass")) { [weak self] _ in
-                self?.findOnPage()
+                self?.findOnPage(cause: .user)
             }
             find.accessibilityIdentifier = "menu.find"
             tiles.append(find)
@@ -2335,7 +2335,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     /// every screen. They dim only while the database opens (the first moments after launch).
     private func placesForMore() -> [UIAction] {
         let history = UIAction(title: "History", image: UIImage(systemName: "clock")) { [weak self] _ in
-            self?.showHistory()
+            self?.showHistory(cause: .user)
         }
         history.accessibilityIdentifier = "menu.history"
         let readingList = readingListMenuItem()
@@ -2435,9 +2435,12 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         })
     }
 
-    func showHistory() {
+    func showHistory(cause: PaneCause) {
         // Beside the page where the side pane can show; a sheet elsewhere.
-        if currentRules().historyInSidePane { return openSidePane(.history) }
+        if currentRules().historyInSidePane {
+            openSidePane(.history, cause: cause)
+            return
+        }
         let history = sheets.history(
             onOpen: { [weak self] url in
                 self?.closeSheet { self?.load(url) }

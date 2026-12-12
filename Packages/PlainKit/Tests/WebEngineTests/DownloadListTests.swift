@@ -192,12 +192,10 @@ import UIKit
         let harness = try await Harness(downloadStore: store, directory: directory)
         defer { harness.cleanUp() }
         let coordinator = harness.pool.downloads
-        // The load starts and goes off the main thread to empty the staging folder; the clear
-        // comes then.
-        let loading = Task { await coordinator.load() }
-        await Task.yield()
-        coordinator.forgetEnded()
-        await loading.value
+        // The clear comes after the load began and before its read: once the staging folder is
+        // emptied.
+        coordinator.afterStagingForTests = { coordinator.forgetEnded() }
+        await coordinator.load()
         #expect(coordinator.downloads.isEmpty, "the cleared list stays empty")
         #expect(store.all.count == 1, "the clear's delete failed: the row is still there to read")
     }

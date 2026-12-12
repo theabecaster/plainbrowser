@@ -169,6 +169,8 @@ public final class DownloadCoordinator: NSObject, WKDownloadDelegate {
     @ObservationIgnored private var clears = 0
     /// `clears` when the kept list's load began: every try compares with it (`readList`).
     @ObservationIgnored private var clearsAtFirstListRead: Int?
+    /// Tests: runs once the staging folder is emptied, before the list is read (a clear there).
+    @ObservationIgnored var afterStagingForTests: (@MainActor () async -> Void)?
     /// Bumped when the app's last private tab closes: private rows of an earlier session go.
     @ObservationIgnored private(set) var privateSession = 0
 
@@ -197,6 +199,7 @@ public final class DownloadCoordinator: NSObject, WKDownloadDelegate {
         let task = Task { [store, stagingDirectory] in
             let running = Set(downloads.map(\.id.uuidString))
             await Self.removeStaging(in: stagingDirectory, keeping: running)
+            await afterStagingForTests?()
             guard let store else { return }
             await listRead.run { [weak self] in try await self?.readList(from: store) }
         }

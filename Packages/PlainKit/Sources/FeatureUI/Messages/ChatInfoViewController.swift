@@ -242,7 +242,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         #if DEBUG
         wholeListPassesForTest += 1
         #endif
-        Self.shown(tabs[tab] ?? TabData(), cover: coverNow())
+        return Self.shown(tabs[tab] ?? TabData(), cover: coverNow())
     }
 
     /// What covers an item now, as a value: the visit's rule, the chat's marks as the list of

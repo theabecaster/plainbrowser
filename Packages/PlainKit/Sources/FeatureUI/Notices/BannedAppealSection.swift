@@ -18,9 +18,10 @@ struct BannedAppealSection: View {
     var onOpenNotices: (() -> Void)?
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    /// This window's state: on an iPad, another window can keep Plain active while this one is
-    /// in the background (review 125-1).
-    @Environment(\.scenePhase) private var scenePhase
+    /// This window is in front: on an iPad, another window can keep Plain active while this one is
+    /// in the background (review 125-1). Read from this window's scene: presented hosting
+    /// controllers do not get a dependable `scenePhase`.
+    @State private var front = false
     @State private var asked = false
     /// The last acknowledgment of the ban's entry failed; `retries` asks again.
     @State private var ackFailed = false
@@ -89,6 +90,7 @@ struct BannedAppealSection: View {
             "\(String(describing: notices.banShown?.notice.key))|\(String(describing: notices.banShown.map { notices.appeals[$0.notice.id] }))|\(listed)"
         )
         .onScrollVisibilityChange(threshold: 0.5) { inView = $0 }
+        .readsSceneFront($front)
         // The ban's entry counts as on screen only while the section is in view (an appeal's
         // answer acknowledges through it); another ban in the same place moves the count.
         .onChange(of: visible ? notices.banShown?.notice.id : nil) { _, id in count(id) }
@@ -148,7 +150,7 @@ struct BannedAppealSection: View {
     }
 
     /// In view in a window in front: only then is the ban's entry seen.
-    private var visible: Bool { inView && scenePhase == .active }
+    private var visible: Bool { inView && front }
 
     /// The standing ban's entry as held, drawn or not.
     private var standingBan: ModerationNotice? { notices.standingBan }

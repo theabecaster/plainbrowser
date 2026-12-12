@@ -19,9 +19,10 @@ extension BrowserViewController {
             tabsUI.noticeSceneObserver = NotificationCenter.default.addObserver(
                 forName: UIScene.didActivateNotification, object: nil, queue: .main
             ) { [weak self] note in
+                let sceneID = (note.object as AnyObject?).map(ObjectIdentifier.init)
                 MainActor.assumeIsolated {
                     guard let self, let scene = self.viewIfLoaded?.window?.windowScene,
-                          (note.object as? UIWindowScene) === scene else { return }
+                          sceneID == ObjectIdentifier(scene) else { return }
                     self.noticePageMayBeFree()
                 }
             }

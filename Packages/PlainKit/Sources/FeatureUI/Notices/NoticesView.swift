@@ -20,9 +20,11 @@ struct NoticesView: View {
     var onEmpty: () -> Void = {}
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    /// This window's state: on an iPad, another window can keep Plain active while this one is
-    /// in the background, where nothing is seen (review 125-1).
-    @Environment(\.scenePhase) private var scenePhase
+    /// This window is in front: what it draws can be seen. On an iPad, another window can keep
+    /// Plain active while this one is in the background, where nothing is seen (review 125-1).
+    /// Read from this window's scene: presented hosting controllers do not get a dependable
+    /// `scenePhase`.
+    @State private var front = false
     @State private var showsWait = false
     /// Placeholders on screen in this list: they ask for their acknowledgment only while this
     /// window is in front, and again when it comes back.
@@ -119,6 +121,7 @@ struct NoticesView: View {
         // Every entry went (retracted while the screen was up): nothing to stay for.
         .onChange(of: center.notices.isEmpty) { _, empty in if empty, center.line == nil, !center.isWorking { onEmpty() } }
         .onDisappear { center.screenClosed(screen) }
+        .readsSceneFront($front)
         // This window went behind: its placeholders are no longer seen. Back in front, they ask
         // again.
         .onChange(of: front) { _, now in
@@ -161,9 +164,6 @@ struct NoticesView: View {
             if center.availability == .unavailable || (center.notices.isEmpty && center.line == nil) { onEmpty() }
         }
     }
-
-    /// This window is in front: what it draws can be seen.
-    private var front: Bool { scenePhase == .active }
 
     /// What shows after the rows: the first wait, another page's wait, or its Try Again.
     private var tail: String { "\(showsWait)|\(center.next != nil)|\(center.pageFailed)" }

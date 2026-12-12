@@ -1289,6 +1289,10 @@ import UIKit
         // The old answer, with the name, arrives after the removal.
         await model.load()
         #expect(model.threads.first?.root.mentions == [robinMention], "the name stays gone")
+        // Codex round 38, item 2: and after a Sign Out too, whoever reads now.
+        model.ownAccountID = { nil }
+        await model.load()
+        #expect(model.threads.first?.root.mentions == [robinMention], "gone for any reader of this sheet")
         model.close()
     }
 

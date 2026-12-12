@@ -83,6 +83,8 @@ public final class PassportNamesModel {
     @ObservationIgnored private var removed: Set<UUID> = []
     /// A first page is being read: paging waits for its cursor (Codex round 35, item 1).
     @ObservationIgnored private var readsFirstPage = false
+    /// Paging was asked while a first page was out.
+    @ObservationIgnored private var pagingWanted = false
     /// A reread came back while a removal was out: its count may hold that removal or not, so
     /// the list is read again once every removal has settled (Codex round 35, item 3).
     @ObservationIgnored private var countUnsure = false
@@ -220,6 +222,10 @@ public final class PassportNamesModel {
             guard mine == generation else { return }
             rows = shown(page.rows)
             cursor = page.cursor
+            if pagingWanted {
+                pagingWanted = false
+                if page.cursor != nil { Task { await loadMore() } }
+            }
             reached = page.rows.last
             places = [:]
             for (index, row) in page.rows.enumerated() { places[row.commentID] = index }
@@ -245,7 +251,10 @@ public final class PassportNamesModel {
 
     /// The next page, as the last rows come on screen; once at a time.
     public func loadMore() async {
-        guard phase == .loaded, let cursor, !isPaging, !readsFirstPage else { return }
+        // Asked while a first page is out: kept, and asked again on its cursor once it lands
+        // (Codex round 38, item 1: the last row was already on screen and never appeared again).
+        if readsFirstPage { pagingWanted = true; return }
+        guard phase == .loaded, let cursor, !isPaging else { return }
         let mine = generation
         isPaging = true
         pagingFailed = false

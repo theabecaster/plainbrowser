@@ -63,6 +63,11 @@ final class CommentNamesTests: XCTestCase {
         XCTAssertTrue(sheet.waitFor(timeout: 30), "the thread opens")
         let comment = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Long reads are better in Reader here")).firstMatch
         XCTAssertTrue(comment.waitFor(timeout: 30), "at the comment")
+        // Independent round 35, item 2: the row's own comment id reached the sheet (only a
+        // comment opened at an id carries this mark; the thread alone would not).
+        let opened = app.descendants(matching: .any)["siteComment.openedAt"].firstMatch
+        XCTAssertTrue(opened.waitFor(timeout: 10), "the sheet opened at the row's comment")
+        XCTAssertTrue(opened.label.contains("Long reads are better in Reader here"), "that comment: \(opened.label)")
         XCTAssertFalse(list(app).exists, "the Passport gave way")
         attachEveryScreen("names-opened")
     }

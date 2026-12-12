@@ -1686,24 +1686,31 @@ public struct SiteCommentPerson: Identifiable {
                 return
             }
             let mine = Set(self.comment(id)?.mentions.filter { self.isOwnMention($0) } ?? [])
-            // Kept for this account while the sheet lives: a read that left before the removal
-            // and comes back after it never shows the name again (independent round 34).
-            if self.namesRemoved.account != asker { self.namesRemoved = (asker, []) }
-            self.namesRemoved.ids.insert(id)
+            // Kept while the sheet lives, by the comment and the account whose name went: a read
+            // that left before the removal and comes back after it never shows that name again,
+            // whoever reads by then (independent round 34; Codex round 38, item 2).
+            for mention in mine { self.namesRemoved.insert(Self.removedKey(id, mention.accountID)) }
+            if let account { self.namesRemoved.insert(Self.removedKey(id, account)) }
             withAnimation(.easeInOut(duration: Motion.crossfadeDuration)) {
                 self.update(id) { $0.mentions.removeAll(where: mine.contains) }
             }
         }
     }
 
-    /// Comments this account removed its name from in this sheet (Remove My Name answered).
-    @ObservationIgnored private var namesRemoved: (account: String?, ids: Set<UUID>) = (nil, [])
+    /// The names removed in this sheet (Remove My Name answered): the comment and the account
+    /// whose name it was, lowercased.
+    @ObservationIgnored private var namesRemoved: Set<String> = []
 
-    /// A comment as a read gives it, without this account's own name where it removed it.
+    private static func removedKey(_ comment: UUID, _ account: String) -> String {
+        comment.uuidString.lowercased() + "|" + account.lowercased()
+    }
+
+    /// A comment as a read gives it, without any name removed from it in this sheet.
     private func withoutRemovedName(_ comment: SiteComment) -> SiteComment {
-        guard namesRemoved.account == accountKey, namesRemoved.ids.contains(comment.id) else { return comment }
+        guard !namesRemoved.isEmpty else { return comment }
         var comment = comment
-        comment.mentions.removeAll { isOwnMention($0) }
+        let id = comment.id, removed = namesRemoved
+        comment.mentions.removeAll { removed.contains(Self.removedKey(id, $0.accountID)) }
         return comment
     }
 

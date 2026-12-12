@@ -178,14 +178,16 @@ import Testing
 
         func settleTurns() async { for _ in 0..<30 { await Task.yield() } }
 
-        func check(settled: Bool) -> String? {
+        /// `settled`: nothing is out, so a count shown must be the server's. `strict`: the
+        /// network is back and the list was reopened, so it must be loaded with a count.
+        func check(settled: Bool, strict: Bool = false) -> String? {
             let account = server.sessionAccountID
             let shown = model.rows.map(\.commentID)
             // 3. Nothing of another account.
             let own = account.flatMap { server.everyRow[$0] } ?? []
             if let stranger = shown.first(where: { !own.contains($0) }) { return "3: a row of another account shows (\(stranger))" }
             guard let account, model.phase == .loaded else {
-                if settled, server.canListNames { return "5: settled and ready, but the list is \(model.phase)" }
+                if strict, server.canListNames { return "5: settled and ready, but the list is \(model.phase)" }
                 return nil
             }
             let truth = server.truth[account] ?? []
@@ -259,8 +261,9 @@ import Testing
         }
         await settleTurns()
         guard server.calls.isEmpty else { return "seed \(seed): never settled" }
-        // Settled, but a read may have failed (offline): strict only once reopened below.
-        if let broken = check(settled: false) { return "seed \(seed) (settled): \(broken)\nsteps: \(log.joined(separator: "; "))" }
+        // Settled, but a read may have failed (offline): any count shown must be the server's;
+        // loaded and shown only once reopened below.
+        if let broken = check(settled: true) { return "seed \(seed) (settled): \(broken)\nsteps: \(log.joined(separator: "; "))" }
         // The network back, the Passport opened again: every read answers, and the list ends
         // loaded with the server's count.
         server.failsRead = { false }
@@ -277,7 +280,7 @@ import Testing
             server.deliver(call)
         }
         await settleTurns()
-        if let broken = check(settled: true) { return "seed \(seed) (reopened): \(broken)\nsteps: \(log.joined(separator: "; "))" }
+        if let broken = check(settled: true, strict: true) { return "seed \(seed) (reopened): \(broken)\nsteps: \(log.joined(separator: "; "))" }
         if model.value == nil {
             return "seed \(seed) (reopened): no count shown (\(model.phase), count \(String(describing: model.count)))\nsteps: \(log.joined(separator: "; "))"
         }

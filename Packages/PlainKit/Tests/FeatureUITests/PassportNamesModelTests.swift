@@ -410,7 +410,8 @@ import Testing
         #expect(source.reads.count == 2, "no page on the old cursor")
         gate.release()
         await refreshing.value
-        await model.loadMore()
+        // Codex round 38, item 1: the page asked meanwhile goes on the new cursor by itself.
+        await until { model.rows.count == 3 }
         #expect(source.reads.map(\.cursor) == [nil, nil, "new"])
         #expect(model.rows == [Self.row(1), Self.row(2), Self.row(3)])
     }

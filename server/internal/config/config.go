@@ -135,6 +135,12 @@ type Config struct {
 	ReportAlertEmail string
 	// ReportAlerts are the alert mail's pace and the auto-hold rule.
 	ReportAlerts ReportAlerts
+	// ModNotices is PLAIN_MOD_NOTICES (docs/research/mod-notices-design.md
+	// §12): "off" (the default: the app's notices routes answer 404 and no
+	// push or email goes), "routes" (the four routes answer), or "all" (the
+	// routes, the account push and the ban emails). Decisions are recorded
+	// whatever it says.
+	ModNotices string
 	// Review holds App Review's sign-ins (docs/decisions.md, "App Review:
 	// the review accounts"): PLAIN_REVIEW_EMAIL and PLAIN_REVIEW_CODE for
 	// the reviewer, PLAIN_REVIEW_TEAM_EMAIL and PLAIN_REVIEW_TEAM_CODE for
@@ -475,6 +481,14 @@ func Load(get Getenv) (Config, error) {
 		} else {
 			c.ReportAlerts.HoldReporters = n
 		}
+	}
+	switch v := strings.TrimSpace(get("PLAIN_MOD_NOTICES")); v {
+	case "", "off":
+		c.ModNotices = "off"
+	case "routes", "all":
+		c.ModNotices = v
+	default:
+		errs = append(errs, "PLAIN_MOD_NOTICES must be off, routes or all")
 	}
 	review, reviewErrs := loadReview(get, c.WebHost)
 	c.Review = review

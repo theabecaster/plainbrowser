@@ -40,6 +40,20 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   signed-in Passport (Edit Profile, Add Friends' search); the report sheet is as it was.
   docs/decisions.md, "The keyboard sheet holds still while it is dragged".
 
+- **Hidden messages: the reveal looks weird, a scroll jump, unclear rules (owner, 2026-12-09
+  night, from his phone):** "the hidden to show animation needs to be reviewed, seems weird; also
+  that whole feature needs to be reviewed too: I got a weird scroll up trying to see it; needs to
+  feel more intuitive; I'm not sure when things hide again or when all of them unhide. Think of
+  better UX in general and transition animations." Branch `hidden-rework`, merged 2026-12-11. Findings,
+  the new rule and the motion: docs/research/hidden-rework.md.
+  Owner answers (2026-12-10, through the lead): (1) a tap on a covered message shows only the one
+  tapped, never every hidden message in the chat; (2) a new message that would be hidden arrives
+  covered, even while others are shown; (3) his own answer, the same day: the Face ID unlock lasts
+  "Until I leave the chat": one Face ID per visit to a chat, later taps in that visit show at
+  once, and everything covers again on leaving. Built that way, and (4) accepted by the owner the
+  same day ("sounds good to me"): Hide Again, or hiding the last message that shows, also ends the
+  visit, so the next show asks (otherwise a cover put back by hand would open for anyone who taps
+  it).
 - **The bottom bar stutters while scrolling, on a regular iPhone (owner, 2026-12-09, a TestFlight
   tester's video beside Basement Browser):** "it is sort of the handling of the conversion of the
   bar as we scroll." Fixed on branch `bar-scroll-stutter`, for the next TestFlight once merged.
@@ -200,6 +214,10 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   custom engine's "%s" line, Import's Safari step and destination, About's license. The AutoFill
   editors keep each field's name above a filled field. The rule is in
   docs/ui-reference.md, "Settings"; decision: "Settings: no explanatory footers".
+  The same rule, 2026-12-11 (lead): the chat's Info sheet lost the line under Hide Media
+  ("Photos, videos, files and links in this chat stay covered until you show them."; it came
+  with the hidden-media lane on 2026-12-08, before the rule). "Until you leave" under Show All in
+  a cover's menu stays: it is the action's own scope, not a hint under a setting.
 - **Post View for links from outside Plain may come back (2026-12-09):** for 1.0 a post's link
   that another app (or a widget, Shortcuts, Spotlight, Handoff) hands to Plain loads its real
   page. Owner: "Real page for outside links." Apple's rule for a default browser asks for the

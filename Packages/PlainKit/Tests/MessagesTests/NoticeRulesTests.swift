@@ -181,6 +181,31 @@ import Testing
         #expect(!NoticeRules.showsRuleLine(closedUpheldUnknownRule))
     }
 
+    @Test func aNonCurrentActiveEntryOffersNoAppeal() {
+        let until = Self.now.addingTimeInterval(86_400)
+        var currentBan = Self.entry(.ban, state: .active, current: true, canAppeal: true)
+        currentBan.appealUntil = until
+        #expect(NoticeRules.standing(currentBan) == .canAppeal(until: until))
+        #expect(NoticeRules.showsBanStopsLine(currentBan))
+        #expect(NoticeRules.showsRuleLine(currentBan))
+
+        var replacedBan = currentBan
+        replacedBan.current = false
+        #expect(NoticeRules.standing(replacedBan) == .support)
+        #expect(!NoticeRules.showsBanStopsLine(replacedBan))
+        #expect(!NoticeRules.showsRuleLine(replacedBan))
+        #expect(NoticeRules.standing(Self.entry(.ban, state: .active, appeal: .waiting, current: false)) == .support)
+        #expect(NoticeRules.standing(Self.entry(.ban, state: .active, appeal: .upheld, current: false)) == .support)
+
+        var replacedComment = Self.entry(.comment, .removed, state: .active, current: false, canAppeal: true)
+        replacedComment.appealUntil = until
+        #expect(NoticeRules.standing(replacedComment) == .support)
+        #expect(!NoticeRules.showsRuleLine(replacedComment))
+        #expect(NoticeRules.standing(Self.entry(.comment, .hidden, state: .active, current: false, canAppeal: true)) == .support)
+        #expect(!NoticeRules.showsBanStopsLine(Self.entry(.ban, state: .reversed, current: true)))
+        #expect(!NoticeRules.showsBanStopsLine(Self.entry(.comment, .removed, state: .active, current: true)))
+    }
+
     @Test func aClosedCommentShowsItsDeletedLineWhateverItsAppealStanding() {
         #expect(NoticeRules.showsDeletedLine(Self.entry(.comment, .removed, state: .closed)))
         #expect(NoticeRules.showsDeletedLine(Self.entry(.comment, .removed, state: .closed, appeal: .withdrawn)))

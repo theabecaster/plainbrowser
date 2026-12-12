@@ -3431,6 +3431,144 @@ import Testing
         center3.hold(held)
         #expect(center3.heldToast == nil)
     }
+
+    /// A non-current active ban (a ban lifted and replaced during a deploy overlap before the
+    /// backfill makes a new decision) never stands as the standing ban; the banned Passport uses
+    /// its no-ban-entry path until a new current ban arrives (review 141-1).
+    @Test func aReplacedBanIsNotTheStandingBan() async throws {
+        let (server, center) = Self.make()
+        let oldBan = ModerationNotice(
+            id: "b1", rev: 1, kind: .ban, rule: 2, basis: .account, at: Self.now, current: false
+        )
+        await server.add(oldBan, seen: true)
+        await center.becameActive()
+
+        let replaced = try #require(center.notice("b1"))
+        #expect(replaced.state == .active && !replaced.current && replaced.canAppeal)
+        #expect(center.standingBan == nil)
+        #expect(center.ban == nil)
+        #expect(center.banShown == nil)
+        #expect(center.others.map(\.id) == ["b1"])
+        #expect(NoticeRules.standing(replaced) == .support)
+        #expect(!NoticeRules.showsBanStopsLine(replaced))
+        #expect(!NoticeRules.showsRuleLine(replaced))
+        #expect(await center.acknowledgeBan(stillShown: { _ in true }))
+        #expect(center.owedBan == nil)
+        center.startAppeal("b1")
+        #expect(center.appeals["b1"] == nil)
+
+        // Once the backfill records the replacement ban, that current ban becomes the standing ban
+        // even while the old non-current ban stays in the list.
+        let replacement = ModerationNotice(
+            id: "b2", rev: 1, kind: .ban, rule: 3, basis: .messages, at: Self.now.addingTimeInterval(60), current: true
+        )
+        await server.add(replacement, toast: true)
+        await center.refresh(force: true)
+
+        #expect(center.standingBan?.id == "b2")
+        #expect(center.ban == nil, "not drawn until acknowledged")
+        #expect(center.others.map(\.id) == ["b1"])
+        #expect(await center.acknowledgeBan(stillShown: { _ in true }))
+        #expect(center.ban?.id == "b2")
+        #expect(center.banShown?.notice.id == "b2")
+        if case .canAppeal = center.banShown?.standing {} else {
+            Issue.record("expected the new current ban to offer an appeal")
+        }
+    }
+
+    /// A held toast whose entry stays at the same id and revision, current and claimed by this
+    /// session, stands even if its toast kind flips (`.restored` to `.reversed` when a reversed
+    /// comment stops being readable, or the reverse) and regenerates its wording from the
+    /// reconciled entry before delivery. It still ends if the entry loses its toast kind
+    /// (review 140-1).
+    @Test func aHeldToastTakesTheEntrysNewWording() async throws {
+        // Restored -> reversed at the same revision.
+        let server1 = NoticesFixtureServer(now: { Self.now })
+        let restored = ModerationNotice(
+            id: "r1", rev: 2, kind: .comment, phase: .removed, rule: 6, at: Self.now,
+            host: "example.com", text: "Buy now", state: .reversed, restored: true
+        )
+        await server1.add(restored, toast: true)
+        let transport1 = CurrencyRaceTransport(server: server1)
+        let center1 = NoticesCenter(client: NoticesClient(transport: transport1, now: { Self.now }), now: { Self.now })
+        await center1.becameActive()
+        let first1 = try #require(await center1.claimToast())
+        #expect(first1.id == "r1" && first1.rev == 2 && first1.kind == .restored && first1.host == "example.com")
+        #expect(NoticeWording.toast(first1.kind, host: first1.host) == "Plain restored your comment on example.com")
+        center1.hold(first1)
+        let acks1 = await server1.acknowledged.count
+
+        let unreadable = Data(#"{"notices":[{"id":"r1","rev":2,"kind":"comment","phase":"removed","rule":6,"auto":false,"basis":null,"at":1796342400000,"changed_at":1796342400000,"host":"example.com","text":"Buy now","state":"reversed","restored":false,"current":true,"outcome":null,"appeal":null,"can_appeal":false,"appeal_until":null,"seen":true,"toast":false,"claimed":true}],"unseen":0,"next":null}"#.utf8)
+        await transport1.arm(list: unreadable)
+        await transport1.releaseList()
+        await center1.becameActive()
+
+        let delivered1 = try #require(await center1.claimToast())
+        #expect(delivered1.id == "r1" && delivered1.rev == 2 && delivered1.kind == .reversed && delivered1.host == "example.com")
+        #expect(NoticeWording.toast(delivered1.kind, host: delivered1.host) == "Plain reversed its decision on your comment")
+        #if os(iOS)
+        #expect(delivered1.message == "Plain reversed its decision on your comment")
+        #endif
+        #expect(center1.stillCurrent(delivered1))
+        #expect(!center1.stillCurrent(first1), "stale restored wording is not shown")
+        #expect(await server1.acknowledged.count == acks1, "no second claim")
+        center1.didShow(delivered1)
+        #expect(center1.heldToast == nil)
+
+        // Reverse: reversed -> restored at the same revision.
+        let server2 = NoticesFixtureServer(now: { Self.now })
+        let reversed = ModerationNotice(
+            id: "r2", rev: 2, kind: .comment, phase: .removed, rule: 6, at: Self.now,
+            host: "example.com", text: "Buy now", state: .reversed, restored: false
+        )
+        await server2.add(reversed, toast: true)
+        let transport2 = CurrencyRaceTransport(server: server2)
+        let center2 = NoticesCenter(client: NoticesClient(transport: transport2, now: { Self.now }), now: { Self.now })
+        await center2.becameActive()
+        let first2 = try #require(await center2.claimToast())
+        #expect(first2.id == "r2" && first2.rev == 2 && first2.kind == .reversed)
+        #expect(NoticeWording.toast(first2.kind, host: first2.host) == "Plain reversed its decision on your comment")
+        center2.hold(first2)
+        let acks2 = await server2.acknowledged.count
+
+        let readable = Data(#"{"notices":[{"id":"r2","rev":2,"kind":"comment","phase":"removed","rule":6,"auto":false,"basis":null,"at":1796342400000,"changed_at":1796342400000,"host":"example.com","text":"Buy now","state":"reversed","restored":true,"current":true,"outcome":null,"appeal":null,"can_appeal":false,"appeal_until":null,"seen":true,"toast":false,"claimed":true}],"unseen":0,"next":null}"#.utf8)
+        await transport2.arm(list: readable)
+        await transport2.releaseList()
+        await center2.becameActive()
+
+        let delivered2 = try #require(await center2.claimToast())
+        #expect(delivered2.id == "r2" && delivered2.rev == 2 && delivered2.kind == .restored && delivered2.host == "example.com")
+        #expect(NoticeWording.toast(delivered2.kind, host: delivered2.host) == "Plain restored your comment on example.com")
+        #if os(iOS)
+        #expect(delivered2.message == "Plain restored your comment on example.com")
+        #endif
+        #expect(center2.stillCurrent(delivered2))
+        #expect(await server2.acknowledged.count == acks2, "no second claim")
+        center2.didShow(delivered2)
+        #expect(center2.heldToast == nil)
+
+        // Holding a toast after the entry already flipped at the same revision keeps it with the
+        // new wording instead of losing it; losing its toast kind altogether still ends it.
+        let server3 = NoticesFixtureServer(now: { Self.now })
+        await server3.add(restored, toast: true)
+        let transport3 = CurrencyRaceTransport(server: server3)
+        let center3 = NoticesCenter(client: NoticesClient(transport: transport3, now: { Self.now }), now: { Self.now })
+        await center3.becameActive()
+        let first3 = try #require(await center3.claimToast())
+        await transport3.arm(list: unreadable)
+        await transport3.releaseList()
+        await center3.refresh(force: true)
+        #expect(!center3.stillCurrent(first3))
+        center3.hold(first3)
+        #expect(center3.heldToast?.kind == .reversed)
+
+        let noToastKind = Data(#"{"notices":[{"id":"r1","rev":2,"kind":"comment","phase":"removed","rule":6,"auto":false,"basis":null,"at":1796342400000,"changed_at":1796342400000,"host":"example.com","text":"Buy now","state":"closed","restored":null,"current":true,"outcome":null,"appeal":null,"can_appeal":false,"appeal_until":null,"seen":true,"toast":false,"claimed":true}],"unseen":0,"next":null}"#.utf8)
+        await transport3.arm(list: noToastKind)
+        await transport3.releaseList()
+        await center3.becameActive()
+        #expect(await center3.claimToast() == nil)
+        #expect(center3.heldToast == nil)
+    }
 }
 
 /// A clock a test moves on.

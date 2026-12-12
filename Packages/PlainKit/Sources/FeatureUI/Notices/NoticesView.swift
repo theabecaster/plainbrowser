@@ -171,7 +171,7 @@ struct NoticesView: View {
     /// What decides each row's shape: its standing and its field's state.
     private var layout: [String] {
         center.notices.map {
-            "\($0.id)|\(NoticeRules.standing($0))|\(NoticeRules.showsRuleLine($0))|\(NoticeRules.showsDeletedLine($0))|\(NoticeRules.showsReversalLine($0))|\(String(describing: center.appeals[$0.id]))"
+            "\($0.id)|\(NoticeRules.standing($0))|\(NoticeRules.showsBanStopsLine($0))|\(NoticeRules.showsRuleLine($0))|\(NoticeRules.showsDeletedLine($0))|\(NoticeRules.showsReversalLine($0))|\(String(describing: center.appeals[$0.id]))"
         }
     }
 
@@ -301,7 +301,7 @@ struct NoticeEntryView: View {
                 .crossfadesUnderReduceMotion(expanded)
                 .accessibilityIdentifier("notice.text")
         }
-        if notice.kind == .ban, notice.state == .active {
+        if NoticeRules.showsBanStopsLine(notice) {
             Text(NoticeWording.banStops).font(.subheadline).foregroundStyle(Style.ink)
         }
         if NoticeRules.showsRuleLine(notice), let rule = NoticeWording.rule(notice.rule) {

@@ -4,6 +4,21 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **Notices: ledger keeps claimed or toast on non-current presence (lead, mod-notices-app review,
+  2026-12-12):** the ledger keeps `claimed` or `toast` on a first presence or a newer revision that
+  says `current: false`. Delivery checks stop any toast, but the stored facts disagree. Clear both
+  flags on every non-current presence. The server never sends this today. (Codex MINOR, e251ae391.)
+
+- **Notices: unrecognized 401 resets Notices and erases drafts (lead, mod-notices-app review,
+  2026-12-12):** a 401 without `session_invalid` (a proxy or a broken server) resets Notices and
+  erases saved appeal drafts even though Messages keeps the session. Treat an unrecognized 401 as a
+  failed request. (Codex MINOR, e251ae391.)
+
+- **Notices: comment restored while site comments are off never reads as back (lead, mod-notices-app
+  review, 2026-12-12):** pre-existing on `dev`: a comment restored while its site has comments
+  switched off is recorded as not readable. When the site reopens, it never reads as back. Check
+  readability again for reversed comments whose target still exists. (Codex MINOR, e251ae391.)
+
 - **Notices: Find on Page does not hold open toast (lead, mod-notices-app review, 2026-12-12):**
   Find on Page does not hold the open's toast. With the find bar and keyboard up, a pending toast
   can show over them. Add the find navigator to the toast's free check and its page-free watch.

@@ -185,7 +185,10 @@ public enum NoticeRules {
             if let appeal = notice.appeal, appeal.state == .upheld { return .answered(appeal) }
             return .support
         case .unknown: return .support
-        case .active: break
+        case .active:
+            // A non-current active entry never stands as a restriction or offers an appeal
+            // (deploy overlap: the target changed before the backfill made a new decision).
+            guard notice.current else { return .support }
         }
         if let appeal = notice.appeal {
             switch appeal.state {
@@ -197,6 +200,13 @@ public enum NoticeRules {
         return notice.canAppeal ? .canAppeal(until: notice.appealUntil) : .support
     }
 
+    /// Whether a ban entry shows what the ban stops ("You can't use Messages or post comments.
+    /// Your comments are hidden."): only while the ban is active and still its target's current
+    /// decision.
+    public static func showsBanStopsLine(_ notice: ModerationNotice) -> Bool {
+        notice.isUnderstood && notice.kind == .ban && notice.state == .active && notice.current
+    }
+
     /// Whether a reversed entry shows its present-tense line ("Your account is open again." for a
     /// ban, "Your comment is back." for a restored comment): only while the reversal is still its
     /// target's current decision.
@@ -205,12 +215,12 @@ public enum NoticeRules {
         return restored
     }
 
-    /// Whether an entry shows its rule line ("Spam and scams · Rules"): for an active decision,
-    /// and for a closed decision whose standing is `.answered` (so "This broke the rule named
-    /// above." always has its rule above it).
+    /// Whether an entry shows its rule line ("Spam and scams · Rules"): for a current active
+    /// decision, and for a closed decision whose standing is `.answered` (so "This broke the rule
+    /// named above." always has its rule above it).
     public static func showsRuleLine(_ notice: ModerationNotice) -> Bool {
         guard notice.isUnderstood, notice.kind != .report, notice.rule != nil else { return false }
-        if notice.state == .active { return true }
+        if notice.state == .active { return notice.current }
         if notice.state == .closed, case .answered = standing(notice) { return true }
         return false
     }

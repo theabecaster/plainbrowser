@@ -393,13 +393,13 @@ public final class NoticesCenter {
     /// The standing ban's entry, once it may be drawn.
     public var ban: ModerationNotice? {
         guard availability == .available else { return nil }
-        return shown.first { $0.kind == .ban && $0.state == .active }
+        return shown.first { $0.kind == .ban && $0.state == .active && $0.current }
     }
 
     /// The standing ban's entry as held, drawn or not.
     public var standingBan: ModerationNotice? {
         guard availability == .available else { return nil }
-        return notices.first { $0.kind == .ban && $0.state == .active }
+        return notices.first { $0.kind == .ban && $0.state == .active && $0.current }
     }
 
     /// The standing ban whose acknowledgment failed (offline, a server that couldn't answer):
@@ -419,7 +419,7 @@ public final class NoticesCenter {
     /// A ban's standing once acknowledged: one whose appeal window never started has it start
     /// then (api §12b), so it can be appealed; its last day is known only from the server.
     nonisolated static func expected(_ ban: ModerationNotice) -> NoticeRules.Standing {
-        if ban.isUnderstood, ban.state == .active, ban.appeal == nil, !ban.canAppeal, ban.appealUntil == nil {
+        if ban.isUnderstood, ban.state == .active, ban.current, ban.appeal == nil, !ban.canAppeal, ban.appealUntil == nil {
             return .canAppeal(until: nil)
         }
         return NoticeRules.standing(ban)
@@ -451,7 +451,7 @@ public final class NoticesCenter {
     /// Entries other than the standing ban (the banned Passport lists them under its notice).
     public var others: [ModerationNotice] {
         guard availability == .available else { return [] }
-        return notices.filter { !($0.kind == .ban && $0.state == .active) }
+        return notices.filter { !($0.kind == .ban && $0.state == .active && $0.current) }
     }
 
     public func notice(_ id: String) -> ModerationNotice? { notices.first { $0.id == id } }
@@ -658,8 +658,8 @@ public final class NoticesCenter {
         let open = appeals.filter { id, state in
             if state == .sending { return true }
             guard let entry = ledger.entry(id) else { return false }
-            if !entry.seen, entry.state == .active, entry.appeal == nil, entry.kind != .report { return true }
-            return entry.canAppeal
+            if !entry.seen, entry.state == .active, entry.current, entry.appeal == nil, entry.kind != .report { return true }
+            return entry.current && entry.canAppeal
         }
         if open != appeals { appeals = open }
     }
@@ -1034,19 +1034,33 @@ public final class NoticesCenter {
     /// The toast belongs to the account signed in now (no sign-out since it was claimed).
     public func isThisSessions(_ toast: Toast) -> Bool { toast.session == session }
 
-    /// The toast still speaks for this session and this decision: checked just before it shows.
-    public func stillCurrent(_ toast: Toast) -> Bool {
-        guard toast.session == session, availability == .available else { return false }
+    /// Reconciles `toast` against the ledger for this session and revision, regenerating its kind
+    /// and host from the entry when present (a reversed comment's readability can flip between
+    /// `.restored` and `.reversed` at the same revision without ending the toast; review 140-1).
+    /// Nil once the toast has ended.
+    private func reconciledToast(_ toast: Toast) -> Toast? {
+        guard toast.session == session, availability == .available else { return nil }
         guard let now = ledger.entry(toast.id) else {
             // Past the pages read since: nothing here says it changed (`claimToast` asks the
             // server before a held one shows), unless the server said it went.
-            return next != nil && !ledger.isGone(toast.id)
+            return next != nil && !ledger.isGone(toast.id) ? toast : nil
         }
         // Shown only once the server agreed it was seen: a toast kept from a claim whose answer
         // was lost is not, if the server never got it.
         // Still claimed by this phone and current: a newer answer that no longer claims it or
         // marks it non-current ends it (115-1, 138-1).
-        return now.rev == toast.rev && now.current && now.claimed && NoticeRules.toastKind(now) == toast.kind && isDrawable(now)
+        guard now.rev == toast.rev, now.current, now.claimed, isDrawable(now),
+              let kind = NoticeRules.toastKind(now) else { return nil }
+        var updated = toast
+        updated.kind = kind
+        updated.host = now.host
+        return updated
+    }
+
+    /// The toast still speaks for this session and this decision: checked just before it shows.
+    public func stillCurrent(_ toast: Toast) -> Bool {
+        guard let current = reconciledToast(toast) else { return false }
+        return current.kind == toast.kind && current.host == toast.host
     }
 
     /// The one toast of this open, if an entry deserves one (the gravest: a closed account, a
@@ -1091,7 +1105,13 @@ public final class NoticesCenter {
             }
             switch standing {
             case .stands:
-                standingHeld = held
+                if let updated = reconciledToast(held) {
+                    if updated != held { keep(updated) }
+                    standingHeld = updated
+                } else {
+                    release(held)
+                    continue
+                }
             case .unknown:
                 // Couldn't ask now (its page failed, or offline): keep waiting, and stop checking
                 // less-grave held entries — `kept` is sorted gravest-first, so only an already-known
@@ -1128,18 +1148,23 @@ public final class NoticesCenter {
         }
         func deliverHeld() -> Toast? {
             guard let held = standingHeld else { return nil }
-            guard kept.contains(where: { $0.owes(as: held) }), !told(held, since: held.claimedAt), stillCurrent(held) else {
+            guard kept.contains(where: { $0.owes(as: held) }), !told(held, since: held.claimedAt),
+                  let delivery = reconciledToast(held) else {
                 release(held)
                 return nil
             }
-            guard !toldThisOpen else { return nil }
+            guard !toldThisOpen else {
+                if delivery != held { keep(delivery) }
+                return nil
+            }
             guard eligible() else {
+                if delivery != held { keep(delivery) }
                 retryOwed = true
                 return nil
             }
             // The shell shows it now (`didShow`), or holds it again (`hold`).
             release(held)
-            return held
+            return delivery
         }
         guard let candidate = graverCandidate else { return deliverHeld() }
         // Kept before each round goes to the server, at the revision that round may spend: an
@@ -1208,12 +1233,13 @@ public final class NoticesCenter {
         // non-current (its target changed: the account banned again after the unban this toast
         // tells) drops it (review 115-1, 138-1).
         guard let now = answer.said[candidate.id], now.rev == sent.rev, now.seen, now.current, now.claimed,
-              let kind = NoticeRules.toastKind(now), let held = ledger.entry(now.id), held.rev == now.rev, held.current, held.claimed
+              let held = ledger.entry(now.id), held.rev == now.rev, held.current, held.claimed,
+              let kind = NoticeRules.toastKind(held)
         else {
             if blockedDuringAck, !toldThisOpen { retryOwed = true }
             return blockedDuringAck ? nil : deliverHeld()
         }
-        let toast = Toast(id: now.id, kind: kind, host: now.host, session: session, rev: now.rev, claimedAt: claimedAt)
+        let toast = Toast(id: held.id, kind: kind, host: held.host, session: session, rev: held.rev, claimedAt: claimedAt)
         // Notices showed it while the server answered: it was seen there.
         if told(toast, since: claimedAt) { return deliverHeld() }
         // This open stopped taking a toast meanwhile (the account push opened Notices): owed to a
@@ -1231,8 +1257,19 @@ public final class NoticesCenter {
     /// that ends one goes through `release`, which ends only that one: another entry's, another
     /// revision's or another account's stays.
     private func keep(_ toast: Toast) {
-        var list = kept.filter { !$0.owes(as: toast) }
-        list.append(toast)
+        var list: [Toast] = []
+        var replaced = false
+        for item in kept {
+            if item.owes(as: toast) {
+                if !replaced {
+                    list.append(toast)
+                    replaced = true
+                }
+            } else {
+                list.append(item)
+            }
+        }
+        if !replaced { list.append(toast) }
         // Stable: among equals, the one kept first.
         list = list.enumerated().sorted { a, b in
             let ga = NoticeRules.toastGravity(a.element.kind), gb = NoticeRules.toastGravity(b.element.kind)
@@ -1325,7 +1362,7 @@ public final class NoticesCenter {
     }
 
     private func standing(of held: Toast, _ now: ModerationNotice, seen: Bool) -> Standing {
-        guard now.rev == held.rev, now.current, NoticeRules.toastKind(now) == held.kind else { return .ended }
+        guard now.rev == held.rev, now.current, NoticeRules.toastKind(now) != nil else { return .ended }
         guard seen else { return .notYet }
         // Counted seen by another phone's acknowledgment: its toast, not this one's.
         return now.seen && !now.claimed ? .ended : .stands
@@ -1342,11 +1379,11 @@ public final class NoticesCenter {
     /// answered): it waits for the next free moment in this open (or a later one) instead of being
     /// lost. Never touches the open's told flag (`didShow` sets that only when a toast shows).
     public func hold(_ toast: Toast) {
-        guard stillCurrent(toast) else { return }
+        guard let current = reconciledToast(toast) else { return }
         // Notices or the ban notice showed it while the server answered: told already.
-        if told(toast, since: toast.claimedAt) { return }
+        if told(current, since: current.claimedAt) { return }
         if !toldThisOpen { retryOwed = true }
-        keep(toast)
+        keep(current)
     }
 
     /// Notices drew these entries' rows, or the ban notice drew the ban: a toast for one of them
@@ -1408,7 +1445,7 @@ public final class NoticesCenter {
         // would (never a dead tap; lead, 2026-12-11), and its acknowledgment is tried again now,
         // the person reading it; the send acknowledges it first if that still fails.
         let owed = opensOnAcknowledgment(id)
-        guard let notice = notice(id), notice.canAppeal || owed, let phase = notice.appealPhase else { return }
+        guard let notice = notice(id), (notice.current && notice.canAppeal) || owed, let phase = notice.appealPhase else { return }
         if owed {
             Task { @MainActor [weak self] in
                 guard let self else { return }
@@ -1461,7 +1498,7 @@ public final class NoticesCenter {
         case .failed(.offline)? where isOnline(): break
         default: return false
         }
-        guard limitedUntil[id] == nil, notice(id)?.canAppeal == true || opensOnAcknowledgment(id) else { return false }
+        guard limitedUntil[id] == nil, notice(id).map({ $0.current && $0.canAppeal }) == true || opensOnAcknowledgment(id) else { return false }
         return NoticeRules.appealFit(drafts[id] ?? "") == .fits
     }
 
@@ -1483,7 +1520,7 @@ public final class NoticesCenter {
             appeals[id] = .sending
             let acknowledged = await acknowledgeBan(stillShown: { [weak self] in self?.isShown($0) ?? false })
             guard generation == self.generation else { return }
-            guard acknowledged, notice(id)?.canAppeal == true else {
+            guard acknowledged, notice(id).map({ $0.current && $0.canAppeal }) == true else {
                 appeals[id] = acknowledged ? nil : .failed(isOnline() ? .couldNotSend : .offline)
                 return
             }
@@ -1568,7 +1605,7 @@ public final class NoticesCenter {
                 // Still there, or the server couldn't say: the words stay and the arrow tries
                 // again, on a field kept open only while the entry can be appealed.
                 func stays(_ failure: AppealFailure = .couldNotSend) {
-                    appeals[id] = ledger.entry(id)?.canAppeal == true ? .failed(failure) : nil
+                    appeals[id] = ledger.entry(id).map { $0.current && $0.canAppeal } == true ? .failed(failure) : nil
                 }
                 func probeFailed(_ error: NoticesError, at asked: Int) {
                     switch error {
@@ -1646,7 +1683,7 @@ public final class NoticesCenter {
         guard generation == self.generation else { return }
         // Not asked for (the person had left) is not acknowledged: drawn is the proof.
         let shown = asked && (ledger.entry(id).map { isDrawable($0) } ?? true)
-        if let now = ledger.entry(id), now.canAppeal, let phase = now.appealPhase {
+        if let now = ledger.entry(id), now.current, now.canAppeal, let phase = now.appealPhase {
             targets[id] = (phase, now.rev)
             flushDrafts()
             appeals[id] = .editing

@@ -375,6 +375,9 @@ struct TeamHelpLogRemovalTests {
                     service()
                 }
                 world.queue { _ in await now.eraseIfOwed(file, close: close) }
+                // The person opens Plain Team again at once, while the service's calls may still
+                // wait on the engine: the chat opens after them.
+                if rng.next() % 2 == 0, world.live(store: storeID) == nil { world.open(now, file: file, storeID: storeID) }
             case 10:
                 // A relaunch: the old process stops, and the account's ready starts the erase.
                 await store.retire()

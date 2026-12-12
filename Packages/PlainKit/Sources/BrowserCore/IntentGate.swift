@@ -17,6 +17,11 @@ public struct IntentGate: Sendable {
     /// Proof of the intent generation at the moment a deferred piece of work started.
     public struct Ticket: Sendable, Equatable {
         let generation: UInt64
+
+        /// True when this ticket was captured strictly before `other`.
+        public func predates(_ other: Ticket) -> Bool {
+            generation < other.generation
+        }
     }
 
     /// Captures the current generation for work that will finish after a wait.

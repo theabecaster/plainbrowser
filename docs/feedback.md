@@ -15,6 +15,7 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   - A card whose app check answers while a sheet is presented is dropped (the `presentedViewController == nil` guard; same on dev).
   - A link dropped on the tab strip or sidebar is lost if a resize releases that controller before the item provider answers (weak `self` in the drop handlers; same on dev).
   - Passport's Debug-only Fill Test Code button takes its pane ticket after the code lookup, not at the tap (Codex r86 #4).
+  - Some PaneGateTests phase waits use a bare continuation and can hang on a regression instead of failing (Codex r88 note); give them a timeout.
 
 - **Show the page under Full Width or a covered split half (owner decision, 2026-12-10): open.**
   When Messages (or any side pane section) has the whole width, or a split's half is under the

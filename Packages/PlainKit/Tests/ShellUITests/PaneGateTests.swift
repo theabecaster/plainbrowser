@@ -1647,11 +1647,16 @@ import WebEngine
         #expect(browser.sidePaneUI.isRequested)
         #expect(browser.sidePaneUI.section == .history)
 
-        // 4. An explicit user close stays refused and `openPostViewer` returns false (never drops).
+        // 4. An explicit user close stays refused and `openPostViewer` returns true (dev parity:
+        //    never falls through to opening a regular tab) while keeping the closing viewer untouched.
+        let tabCountBeforeExplicit = browser.session.tabs.entries(private: false).count
         browser.closePostViewer()
         #expect(browser.messagesUI.viewer.rules.phase == .closing)
         #expect(!browser.messagesUI.viewer.isClosingAutomatically)
-        #expect(!browser.openPostViewer(Self.makePost(url: urlC), from: controller, cause: .user))
+        #expect(browser.openPostViewer(Self.makePost(url: urlC), from: controller, cause: .user))
+        #expect(browser.messagesUI.viewer.rules.phase == .closing)
+        #expect(browser.messagesUI.viewer.content?.url == urlB)
+        #expect(browser.session.tabs.entries(private: false).count == tabCountBeforeExplicit)
         await Self.waitForPostViewerPhase(browser, .closed)
     }
 
@@ -1747,6 +1752,215 @@ import WebEngine
         browser.pool(browser.session.pool, didOpen: child3, from: opener3, ticket: browser.sidePaneUI.ticket())
         #expect(browser.session.tabs.entry(child3.id) == nil)
         #expect(browser.currentTab === child2)
+    }
+
+    // MARK: Slip 1 — Refused repeat card tap keeps shown viewer without opening a duplicate tab
+
+    @Test func tappingSameCardWhileShownKeepsViewerWithoutAddingTab() async throws {
+        let model = MessagesFixtureModel(.standard)
+        let previousModel = MessagesEntry.debugModelOverride
+        let previousService = MessagesEntry.service
+        MessagesEntry.debugModelOverride = model
+        MessagesEntry.service = nil
+        let opener = ControlledAppLinkOpener()
+        let previousOpener = AppLinkCenter.shared.opener
+        AppLinkCenter.shared.opener = opener
+        defer {
+            opener.answerAll(false)
+            AppLinkCenter.shared.opener = previousOpener
+            MessagesEntry.debugModelOverride = previousModel
+            MessagesEntry.service = previousService
+        }
+
+        let browser = try Self.makeBrowser()
+        let window = Self.makeWindow(frame: CGRect(x: 0, y: 0, width: 951, height: 669))
+        browser.traitOverrides.horizontalSizeClass = .regular
+        browser.traitOverrides.verticalSizeClass = .regular
+        window.rootViewController = browser
+        window.isHidden = false
+        defer {
+            browser.dismissPostViewer()
+            browser.dropWarmPostViewerPage("test")
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+
+        let initialTab = browser.session.tabs.newTab(url: URL(string: "https://example.com/initial")!)
+        browser.show(initialTab)
+        let tabCountBefore = browser.session.tabs.entries(private: false).count
+
+        browser.sidePaneUI.set(requested: true, section: .messages, cause: .user)
+        browser.updateDuoLayout()
+        browser.view.layoutIfNeeded()
+        #expect(browser.isMessagesInPane)
+
+        let controller = MessagesViewController(model: model, style: .pane)
+        let post = Self.makePost(url: URL(string: "https://example.com/same-card")!)
+
+        // 1. First tap opens the post viewer beside Messages and settles to `.shown`.
+        browser.messagesOpenPost(post, from: controller)
+        await opener.waitForRequestCount(1)
+        opener.answerNext(false)
+        await Self.waitUntil { !browser.messagesUI.isOfferingCardToApp }
+        await Self.waitForPostViewerPhase(browser, .shown)
+
+        let originalTab = try #require(browser.messagesUI.viewer.tab)
+        let originalView = try #require(browser.messagesUI.viewer.view)
+        let originalGeneration = browser.messagesUI.viewer.generation
+        #expect(browser.isShowingPostViewer)
+        #expect(browser.session.tabs.entries(private: false).count == tabCountBefore)
+
+        // 2. Tap the same card again while its post is shown: refused open returns true as on dev,
+        //    so no fallback tab is created and the existing viewer stays untouched.
+        browser.messagesOpenPost(post, from: controller)
+        await opener.waitForRequestCount(2)
+        opener.answerNext(false)
+        await Self.waitUntil { !browser.messagesUI.isOfferingCardToApp }
+
+        #expect(browser.session.tabs.entries(private: false).count == tabCountBefore)
+        #expect(browser.currentTab === initialTab)
+        #expect(browser.isShowingPostViewer)
+        #expect(browser.messagesUI.viewer.rules.phase == .shown)
+        #expect(browser.messagesUI.viewer.tab === originalTab)
+        #expect(browser.messagesUI.viewer.view === originalView)
+        #expect(browser.messagesUI.viewer.generation == originalGeneration)
+        #expect(browser.messagesUI.viewer.content?.url == post.card.url)
+    }
+
+    // MARK: Slip 2 — Only pre-close popup replays may adopt an automatically closed warm viewer
+
+    @Test func preClosePopupReplayFromAutomaticallyClosedViewerIsAdopted() async throws {
+        let model = MessagesFixtureModel(.standard)
+        let previousModel = MessagesEntry.debugModelOverride
+        let previousService = MessagesEntry.service
+        MessagesEntry.debugModelOverride = model
+        MessagesEntry.service = nil
+        defer {
+            MessagesEntry.debugModelOverride = previousModel
+            MessagesEntry.service = previousService
+        }
+
+        let browser = try Self.makeBrowser()
+        let window = Self.makeWindow(frame: CGRect(x: 0, y: 0, width: 951, height: 669))
+        browser.traitOverrides.horizontalSizeClass = .regular
+        browser.traitOverrides.verticalSizeClass = .regular
+        window.rootViewController = browser
+        window.isHidden = false
+        defer {
+            browser.dismissPostViewer()
+            browser.dropWarmPostViewerPage("test")
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+
+        let initialTab = browser.session.tabs.newTab(url: URL(string: "https://example.com/initial")!)
+        browser.show(initialTab)
+        let tabCountBefore = browser.session.tabs.entries(private: false).count
+        browser.sidePaneUI.set(requested: true, section: .messages, cause: .user)
+        browser.updateDuoLayout()
+        browser.view.layoutIfNeeded()
+        #expect(browser.isMessagesInPane)
+
+        let controller = MessagesViewController(model: model, style: .pane)
+        #expect(browser.openPostViewer(Self.makePost(url: URL(string: "https://example.com/pre-close-popup")!), from: controller, cause: .user))
+        await Self.waitForPostViewerPhase(browser, .shown)
+        let opener = try #require(browser.messagesUI.viewer.tab)
+
+        // Capture the replay's pane ticket before Messages leaves the side pane (as `WebViewPool`
+        // does via `host?.popupPaneTicket(for: tab)` when queueing a pop-up replay).
+        let preCloseTicket = try #require(browser.popupPaneTicket(for: opener))
+
+        // Leaving Messages triggers the automatic close; the viewer settles into `warmTab`.
+        browser.sidePaneUI.set(requested: true, section: .history, cause: .user)
+        await Self.waitForPostViewerPhase(browser, .closed)
+        #expect(browser.messagesUI.viewer.warmTab === opener)
+        #expect(browser.messagesUI.viewer.warmClosedAutomatically)
+
+        // The pre-close replay completes after the close: opener is adopted, child opens, and
+        // History stays selected.
+        let child = browser.session.pool.makeTab()
+        browser.pool(browser.session.pool, didOpen: child, from: opener, ticket: preCloseTicket)
+
+        #expect(browser.session.tabs.entries(private: false).count == tabCountBefore + 2)
+        #expect(browser.session.tabs.entry(opener.id) != nil)
+        #expect(browser.session.tabs.entry(child.id) != nil)
+        #expect(browser.session.tabs.entry(child.id)?.openerID == opener.id)
+        #expect(browser.currentTab === child)
+        #expect(browser.messagesUI.viewer.warmTab == nil)
+        #expect(browser.sidePaneUI.isRequested)
+        #expect(browser.sidePaneUI.section == .history)
+    }
+
+    @Test func freshPopupRequestAfterViewerBecameWarmIsRefused() async throws {
+        let model = MessagesFixtureModel(.standard)
+        let previousModel = MessagesEntry.debugModelOverride
+        let previousService = MessagesEntry.service
+        MessagesEntry.debugModelOverride = model
+        MessagesEntry.service = nil
+        defer {
+            MessagesEntry.debugModelOverride = previousModel
+            MessagesEntry.service = previousService
+        }
+
+        let browser = try Self.makeBrowser()
+        let window = Self.makeWindow(frame: CGRect(x: 0, y: 0, width: 951, height: 669))
+        browser.traitOverrides.horizontalSizeClass = .regular
+        browser.traitOverrides.verticalSizeClass = .regular
+        window.rootViewController = browser
+        window.isHidden = false
+        defer {
+            browser.dismissPostViewer()
+            browser.dropWarmPostViewerPage("test")
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+
+        let initialTab = browser.session.tabs.newTab(url: URL(string: "https://example.com/initial")!)
+        browser.show(initialTab)
+        let tabCountBefore = browser.session.tabs.entries(private: false).count
+        browser.sidePaneUI.set(requested: true, section: .messages, cause: .user)
+        browser.updateDuoLayout()
+        browser.view.layoutIfNeeded()
+        #expect(browser.isMessagesInPane)
+
+        let controller = MessagesViewController(model: model, style: .pane)
+        #expect(browser.openPostViewer(Self.makePost(url: URL(string: "https://example.com/warm-fresh-popup")!), from: controller, cause: .user))
+        await Self.waitForPostViewerPhase(browser, .shown)
+        let opener = try #require(browser.messagesUI.viewer.tab)
+
+        // Messages leaves the side pane; the viewer closes automatically and becomes warm.
+        browser.sidePaneUI.set(requested: true, section: .history, cause: .user)
+        await Self.waitForPostViewerPhase(browser, .closed)
+        #expect(browser.messagesUI.viewer.rules.phase == .closed)
+        #expect(browser.messagesUI.viewer.warmTab === opener)
+        #expect(browser.messagesUI.viewer.warmClosedAutomatically)
+
+        // 1. A fresh pop-up requested AFTER the viewer became warm (ticket captured now via
+        //    `popupPaneTicket`, as `WebViewPool+Popups` does) is refused: no new tab, opener stays
+        //    warm and hidden, and the pane stays on History.
+        let postCloseTicket = try #require(browser.popupPaneTicket(for: opener))
+        let freshChild = browser.session.pool.makeTab()
+        browser.pool(browser.session.pool, didOpen: freshChild, from: opener, ticket: postCloseTicket)
+
+        #expect(browser.session.tabs.entries(private: false).count == tabCountBefore)
+        #expect(browser.session.tabs.entry(opener.id) == nil)
+        #expect(browser.session.tabs.entry(freshChild.id) == nil)
+        #expect(browser.currentTab === initialTab)
+        #expect(browser.messagesUI.viewer.warmTab === opener)
+        #expect(browser.sidePaneUI.isRequested)
+        #expect(browser.sidePaneUI.section == .history)
+
+        // 2. A fresh pop-up with no ticket (3-arg `didOpen`) is also refused.
+        let unticketedChild = browser.session.pool.makeTab()
+        browser.pool(browser.session.pool, didOpen: unticketedChild, from: opener)
+
+        #expect(browser.session.tabs.entries(private: false).count == tabCountBefore)
+        #expect(browser.session.tabs.entry(opener.id) == nil)
+        #expect(browser.session.tabs.entry(unticketedChild.id) == nil)
+        #expect(browser.currentTab === initialTab)
+        #expect(browser.messagesUI.viewer.warmTab === opener)
+        #expect(browser.sidePaneUI.isRequested)
+        #expect(browser.sidePaneUI.section == .history)
     }
     #endif
 

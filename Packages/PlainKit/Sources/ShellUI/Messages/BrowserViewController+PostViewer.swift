@@ -30,14 +30,23 @@ final class PostViewerShellState {
     var readyInterval: OSSignpostIntervalState?
     /// The closing zoom while a swipe down drives it.
     var closing: TabGalleryTransition?
+    /// Side-pane ticket captured when the current viewer finished opening (after any room change),
+    /// so a pop-up replay from an earlier warm lifecycle cannot predate a newer automatic close.
+    var openedTicket: IntentGate.Ticket?
     /// True while `.closing` was started automatically by `postViewerLeavesWithMessages()`
     /// (not by the user's explicit Close or swipe down).
     var isClosingAutomatically = false
+    /// Side-pane ticket at the moment an automatic close started (`closePostViewer(automatic: true)`).
+    /// Only a pop-up replay whose ticket predates this marker was requested before the close.
+    var automaticCloseTicket: IntentGate.Ticket?
     /// The page closed last, alive and paused in `warmHolder` until its time is up.
     var warmTab: Tab?
     /// True when `warmTab` came from an automatic `postViewerLeavesWithMessages()` close rather
     /// than a person's explicit dismissal.
     var warmClosedAutomatically = false
+    /// Opening and automatic-close ticket bounds carried onto `warmTab` from its automatic close.
+    var warmOpenedTicket: IntentGate.Ticket?
+    var warmAutomaticCloseTicket: IntentGate.Ticket?
     var warmHolder: UIView?
     var warmExpiry: Task<Void, Never>?
     /// Bumped at every open and close, so a late end of an older one is ignored.
@@ -79,7 +88,7 @@ extension BrowserViewController {
         _ = finishAutomaticPostViewerCloseIfNeeded()
         let key = PostViewerKey(message: post.message, url: content.url)
         let how = viewer.rules.open(key, now: Date())
-        if how == .refused { return false }
+        if how == .refused { return true }
         let overMessages = controller === state.surface && isMessagesSurfaceOpen
         let placement = PostViewerPlacement(messagesInSidePane: !overMessages)
         let signposter = Signposts.signposter
@@ -107,6 +116,8 @@ extension BrowserViewController {
             }
             viewer.warmTab = nil
             viewer.warmClosedAutomatically = false
+            viewer.warmOpenedTicket = nil
+            viewer.warmAutomaticCloseTicket = nil
         case .replace:
             releasePostViewerPage(viewer.tab)
             tab = session.tabs.makeDetachedTab()
@@ -114,7 +125,7 @@ extension BrowserViewController {
             if dropsWarm { dropWarmPostViewerPage("replaced") }
             tab = session.tabs.makeDetachedTab()
         case .refused:
-            return false
+            return true
         }
         PostFrames.detached.insert(tab.id)
         viewer.tab = tab
@@ -123,6 +134,7 @@ extension BrowserViewController {
         viewer.placement = placement
         viewer.leavesWithMessages = placement == .pageArea && isMessagesInPane
         viewer.source = controller
+        viewer.openedTicket = sidePaneUI.ticket()
         #if DEBUG
         viewer.promotedNavigations = nil
         viewer.tappedAt = .now
@@ -179,6 +191,7 @@ extension BrowserViewController {
                     self.givePageItsRoom(for: .post, cause: .late(ticket, door: door))
                 })
             }
+            viewer.openedTicket = sidePaneUI.ticket()
             placePostViewer(viewerView, placement)
             // Beside the chat: nothing to zoom from across the divider. A fade (ui-motion §4.2).
             signposter.endInterval(Signposts.postViewerOpenFirstFrame, firstFrame)
@@ -499,7 +512,9 @@ extension BrowserViewController {
         viewer.post = nil
         viewer.content = nil
         viewer.leavesWithMessages = false
+        viewer.openedTicket = nil
         viewer.isClosingAutomatically = false
+        viewer.automaticCloseTicket = nil
         viewer.closing = nil
         viewer.view?.setCover(nil)
         viewer.view?.removeFromSuperview()
@@ -529,6 +544,7 @@ extension BrowserViewController {
         let viewer = viewerUI
         guard let viewerView = viewer.view, let post = viewer.post, state.zoom == nil, viewer.rules.beginClose() else { return }
         viewer.isClosingAutomatically = automatic
+        viewer.automaticCloseTicket = automatic ? sidePaneUI.ticket() : nil
         viewer.generation += 1
         let generation = viewer.generation
         let signposter = Signposts.signposter
@@ -583,6 +599,7 @@ extension BrowserViewController {
         case .page:
             // The swipe let go short: the viewer is the screen again.
             viewer.isClosingAutomatically = false
+            viewer.automaticCloseTicket = nil
             viewer.rules.closeEnded(closed: false, now: Date())
             viewer.view?.isHidden = false
         }
@@ -609,12 +626,16 @@ extension BrowserViewController {
         let viewer = viewerUI
         let tab = viewer.tab
         let wasAutomatic = viewer.isClosingAutomatically
+        let openedTicket = viewer.openedTicket
+        let closeTicket = viewer.automaticCloseTicket
         endPostViewerReady("left")
         viewer.rules.closeEnded(closed: true, now: Date())
         clearPostViewer()
         UIAccessibility.post(notification: .screenChanged, argument: nil)
         guard let tab, viewer.rules.warm != nil else {
             viewer.warmClosedAutomatically = false
+            viewer.warmOpenedTicket = nil
+            viewer.warmAutomaticCloseTicket = nil
             #if DEBUG
             viewer.debugOnPhaseChange?(.closed)
             #endif
@@ -635,6 +656,8 @@ extension BrowserViewController {
         session.pool.attach(tab, to: holder)
         viewer.warmTab = tab
         viewer.warmClosedAutomatically = wasAutomatic
+        viewer.warmOpenedTicket = wasAutomatic ? openedTicket : nil
+        viewer.warmAutomaticCloseTicket = wasAutomatic ? closeTicket : nil
         viewer.warmExpiry?.cancel()
         viewer.warmExpiry = Task { [weak self] in
             try? await Task.sleep(for: .seconds(FixedChoices.postViewerWarmSeconds))
@@ -657,6 +680,8 @@ extension BrowserViewController {
         viewer.warmExpiry?.cancel()
         viewer.warmExpiry = nil
         viewer.warmClosedAutomatically = false
+        viewer.warmOpenedTicket = nil
+        viewer.warmAutomaticCloseTicket = nil
         guard let tab = viewer.warmTab else { return }
         viewer.warmTab = nil
         Signposts.signposter.emitEvent(Signposts.postViewerWarmDrop, "\(why, privacy: .public)")
@@ -817,11 +842,26 @@ extension BrowserViewController {
     }
 
     /// Promotes a viewer tab whose viewer closed automatically when Messages left the side pane
-    /// (during the fade or already resting warm), so an already-authorized pop-up replay can
-    /// insert and show its child tab after its opener without reopening Messages or changing the
-    /// newer pane choice. Explicit user closes return false.
-    func adoptAutomaticallyClosedPostViewerTab(_ tab: Tab, cause: PaneCause) -> Bool {
+    /// (during the fade or already resting warm), so an already-authorized pop-up replay requested
+    /// before that close can insert and show its child tab after its opener without reopening
+    /// Messages or changing the newer pane choice. Explicit user closes and fresh pop-up requests
+    /// made after the automatic close return false.
+    func adoptAutomaticallyClosedPostViewerTab(
+        _ tab: Tab, ticket: IntentGate.Ticket?, cause: PaneCause
+    ) -> Bool {
         let viewer = viewerUI
+        guard let ticket else { return false }
+        let eligibleWindow: (opened: IntentGate.Ticket, closed: IntentGate.Ticket)
+        if viewer.rules.phase == .closing, viewer.isClosingAutomatically, tab === viewer.tab,
+           let opened = viewer.openedTicket, let closed = viewer.automaticCloseTicket {
+            eligibleWindow = (opened, closed)
+        } else if viewer.warmClosedAutomatically, tab === viewer.warmTab,
+                  let opened = viewer.warmOpenedTicket, let closed = viewer.warmAutomaticCloseTicket {
+            eligibleWindow = (opened, closed)
+        } else {
+            return false
+        }
+        guard !ticket.predates(eligibleWindow.opened), ticket.predates(eligibleWindow.closed) else { return false }
         if viewer.rules.phase == .closing, viewer.isClosingAutomatically, tab === viewer.tab {
             _ = finishAutomaticPostViewerCloseIfNeeded()
         }
@@ -830,6 +870,8 @@ extension BrowserViewController {
         viewer.warmExpiry = nil
         viewer.warmTab = nil
         viewer.warmClosedAutomatically = false
+        viewer.warmOpenedTicket = nil
+        viewer.warmAutomaticCloseTicket = nil
         viewer.rules.dropWarm()
         viewer.warmHolder?.removeFromSuperview()
         tab.onProgress = nil

@@ -140,13 +140,15 @@ import UIKit
         try Data("kept".utf8).write(to: folder.appending(path: "kept.txt"))
         let keptID = UUID()
         await store.save(DownloadEntry(id: keptID, fileName: "kept.txt", sourceURL: nil, bytes: 4, finishedAt: Date()))
-        store.failingReads = 1
+        // Every read fails until healed: the retry's own timer cannot read meanwhile.
+        store.failingReads = .max
 
         let harness = try await Harness(downloadStore: store, directory: directory)
         defer { harness.cleanUp() }
         let coordinator = harness.pool.downloads
         await coordinator.load()
         #expect(coordinator.downloads.isEmpty, "not read yet")
+        store.failingReads = 0
         await coordinator.listReadFinished()
         #expect(coordinator.downloads.map(\.id) == [keptID], "the kept download comes back after the retry")
         #expect(store.all.map(\.id) == [keptID], "a failed read drops no row")
@@ -162,7 +164,7 @@ import UIKit
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         try Data("kept".utf8).write(to: folder.appending(path: "kept.txt"))
         await store.save(DownloadEntry(id: UUID(), fileName: "kept.txt", sourceURL: nil, bytes: 4, finishedAt: Date()))
-        store.failingReads = 1
+        store.failingReads = .max
         store.failsRemoveAll = true
 
         let harness = try await Harness(downloadStore: store, directory: directory)
@@ -170,8 +172,33 @@ import UIKit
         let coordinator = harness.pool.downloads
         await coordinator.load()
         coordinator.forgetEnded()
+        store.failingReads = 0
         await coordinator.listReadFinished()
         #expect(coordinator.downloads.isEmpty, "the cleared list stays empty after the retry")
+        #expect(store.all.count == 1, "the clear's delete failed: the row is still there to read")
+    }
+
+    /// A clear that comes while the load is still emptying the staging folder, before its read:
+    /// the rows the clear could not delete never come back either.
+    @Test func aClearBeforeTheReadKeepsTheListEmpty() async throws {
+        let store = MemoryStore()
+        let directory = FileManager.default.temporaryDirectory.appending(path: "plain-dl-\(UUID().uuidString)")
+        let folder = directory.appending(path: "Downloads")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data("kept".utf8).write(to: folder.appending(path: "kept.txt"))
+        await store.save(DownloadEntry(id: UUID(), fileName: "kept.txt", sourceURL: nil, bytes: 4, finishedAt: Date()))
+        store.failsRemoveAll = true
+
+        let harness = try await Harness(downloadStore: store, directory: directory)
+        defer { harness.cleanUp() }
+        let coordinator = harness.pool.downloads
+        // The load starts and goes off the main thread to empty the staging folder; the clear
+        // comes then.
+        let loading = Task { await coordinator.load() }
+        await Task.yield()
+        coordinator.forgetEnded()
+        await loading.value
+        #expect(coordinator.downloads.isEmpty, "the cleared list stays empty")
         #expect(store.all.count == 1, "the clear's delete failed: the row is still there to read")
     }
 

@@ -167,7 +167,7 @@ public final class DownloadCoordinator: NSObject, WKDownloadDelegate {
     /// Bumped by Clear List and Clear History and Data: a launch read still on its way is
     /// dropped (it read rows that are gone now).
     @ObservationIgnored private var clears = 0
-    /// `clears` when the kept list was first read: a retry compares with it (`readList`).
+    /// `clears` when the kept list's load began: every try compares with it (`readList`).
     @ObservationIgnored private var clearsAtFirstListRead: Int?
     /// Bumped when the app's last private tab closes: private rows of an earlier session go.
     @ObservationIgnored private(set) var privateSession = 0
@@ -191,6 +191,9 @@ public final class DownloadCoordinator: NSObject, WKDownloadDelegate {
     /// A read that fails leaves the list unread, never empty, and goes again (`LaunchRead`).
     public func load() async {
         if let loading { return await loading.value }
+        // Counted before the first suspension: a clear from here on empties the list for good
+        // (`readList`), even while the staging folder is still being emptied.
+        clearsAtFirstListRead = clears
         let task = Task { [store, stagingDirectory] in
             let running = Set(downloads.map(\.id.uuidString))
             await Self.removeStaging(in: stagingDirectory, keeping: running)
@@ -205,10 +208,10 @@ public final class DownloadCoordinator: NSObject, WKDownloadDelegate {
     func listReadFinished() async { await listRead.finished() }
 
     private func readList(from store: any DownloadListStore) async throws {
-        // Counted from the first try: a clear while a failed read waits for its retry empties the
-        // list too, even if the clear's own delete failed and the rows are still there to read.
+        // Counted when the load began (`load`), not at this try: a clear while a failed read
+        // waits for its retry empties the list too, even if the clear's own delete failed and
+        // the rows are still there to read.
         let clearsAtStart = clearsAtFirstListRead ?? clears
-        clearsAtFirstListRead = clearsAtStart
         // After every write queued before it (a clear among them), so it never reads rows a
         // clear already asked to remove.
         await persisting?.value

@@ -1,4 +1,5 @@
 import BrowserCore
+import ContentBlocking
 import Foundation
 import PlainSQLite
 @testable import ShellUI
@@ -49,6 +50,24 @@ import WebEngine
         try await bringBack(Schema.siteContentMode, in: database)
         await store.readsFinished()
         #expect(store.contentMode(forSite: "a.example") == nil, "the reset stands over the stored desktop choice")
+    }
+
+    /// Private tabs read through the regular list: a read that went again later reaches them too,
+    /// not only the regular store (the app wires `whenLoaded` to `CookieBanners.storedSitesDidLoad`).
+    @Test func aRetriedCookieBannersReadReachesPrivateTabs() async throws {
+        let database = try AppDatabase.inMemory()
+        try await database.setCookieBannersOff(true, forSite: "a.example")
+        try await moveAway(Schema.cookieBannersOff, in: database)
+        let store = StorageSiteCookieBannersStore(database: { database })
+        let banners = CookieBanners(store: store)
+        store.whenLoaded { [weak banners] in banners?.storedSitesDidLoad() }
+        await store.load()
+        let page = URL(string: "https://a.example/")
+        #expect(!banners.isOff(for: page, isPrivate: true), "not read yet")
+        try await bringBack(Schema.cookieBannersOff, in: database)
+        await store.readsFinished()
+        #expect(banners.isOff(for: page, isPrivate: false))
+        #expect(banners.isOff(for: page, isPrivate: true), "a private tab sees the stored choice after the retry")
     }
 
     @Test func aZoomReadThatFailsGoesAgain() async throws {

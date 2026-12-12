@@ -522,6 +522,7 @@ final class StorageSiteCookieBannersStore: SiteCookieBannersStore {
     private var editsBeforeLoad: [String: Bool] = [:]
     private var isLoaded = false
     private let reads = LaunchRead("siteChoices.readCookieBanners")
+    private var loadListeners: [@MainActor () -> Void] = []
     private let writes = ChoiceWrites()
     /// Tests: the writes queued so far have reached Storage.
     func writesFinished() async { await writes.finished() }
@@ -562,6 +563,13 @@ final class StorageSiteCookieBannersStore: SiteCookieBannersStore {
         editsBeforeLoad = [:]
         isLoaded = true
         offSites = sites
+        for listener in loadListeners { listener() }
+    }
+
+    /// Runs `listener` each time the stored list arrives: at launch, or later when a failed read
+    /// went again. Private tabs' layer reads through the list and must see it (`CookieBanners`).
+    func whenLoaded(_ listener: @escaping @MainActor () -> Void) {
+        loadListeners.append(listener)
     }
 
     func setCookieBannersOff(_ off: Bool, forSite site: String) {

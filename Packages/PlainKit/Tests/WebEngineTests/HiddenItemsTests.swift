@@ -380,12 +380,21 @@ struct HiddenItemsTests {
             let points = scroll.contentSize.height / height
             return abs(scroll.contentOffset.y + scroll.adjustedContentInset.top - y * points) < 2 * points
         }
-        if reached() { return }
         let (changes, change) = AsyncStream<Void>.makeStream()
         let offset = scroll.observe(\.contentOffset) { _, _ in change.yield() }
         let size = scroll.observe(\.contentSize) { _, _ in change.yield() }
-        defer { offset.invalidate(); size.invalidate() }
+        defer { offset.invalidate(); size.invalidate(); change.finish() }
+        if reached() { return }
+        let deadline = Task {
+            try await ContinuousClock().sleep(for: .seconds(10))
+            change.finish()
+        }
+        defer { deadline.cancel() }
         for await _ in changes where reached() { return }
+        guard reached() else {
+            throw Timeout(what: "scrollView to reach y=\(y) (contentOffset=\(scroll.contentOffset), adjustedContentInset=\(scroll.adjustedContentInset), contentSize=\(scroll.contentSize), scrollHeight=\(height))")
+        }
+        try Task.checkCancellation()
     }
 
     /// At 100%, and at a page zoom either side of it (Zoom − % +), the editor opens on what was on screen.
@@ -404,17 +413,39 @@ struct HiddenItemsTests {
         // says it heard of it.
         let cssWidth = webView.bounds.width / zoom
         let scrollY = try await webView.callAsyncJavaScript("""
-            await new Promise(done => {
+            await new Promise((done, fail) => {
                 const laidOut = () => Math.abs(window.innerWidth - width) < 2;
                 if (laidOut()) return done();
-                const check = () => { if (laidOut()) { removeEventListener("resize", check); done(); } };
+                const check = () => {
+                    if (laidOut()) {
+                        clearTimeout(timer);
+                        removeEventListener("resize", check);
+                        done();
+                    }
+                };
+                const timer = setTimeout(() => {
+                    removeEventListener("resize", check);
+                    fail(new Error(`resize timed out: innerWidth=${window.innerWidth}, expected=${width}, scrollY=${window.scrollY}`));
+                }, 10000);
                 addEventListener("resize", check);
             });
             window.scrollTo(0, 4000);
-            await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+            await new Promise((done, fail) => {
+                let raf = 0;
+                const timer = setTimeout(() => {
+                    cancelAnimationFrame(raf);
+                    fail(new Error(`animation frames timed out: innerWidth=${window.innerWidth}, expected=${width}, scrollY=${window.scrollY}`));
+                }, 5000);
+                raf = requestAnimationFrame(() => {
+                    raf = requestAnimationFrame(() => {
+                        clearTimeout(timer);
+                        done();
+                    });
+                });
+            });
             return window.scrollY;
             """, arguments: ["width": cssWidth], contentWorld: .page) as? Double ?? 0
-        #expect(abs(scrollY - 4000) < 2, "scrolled to line 100 at \(zoom)")
+        try #require(abs(scrollY - 4000) < 2, "scrolled to line 100 at \(zoom): got \(scrollY)")
         try await scrollViewReaches(4000, in: webView)
         let made = try #require(await FullPagePDF.make(from: webView, viewport: FullPagePDF.viewport(of: webView)))
         let document = try #require(PDFDocument(data: made.data))

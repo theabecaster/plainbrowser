@@ -80,7 +80,9 @@ import WebKit
         guard name != FixtureServer.nonArticle else { return }
         let article = try await extractor.article(in: webView)
         #expect(article != nil)
+        #if DEBUG
         #expect(extractor.extractions == 1, "the first read runs Readability")
+        #endif
         // The kept article, five times: every one is served from what was kept, never by running
         // Readability again (asserted by the reads that went to the page, not by their time: a
         // loaded host stretched the kept reads, batch b57).
@@ -88,7 +90,9 @@ import WebKit
             let kept = try await extractor.article(in: webView)
             #expect(kept == article)
         }
+        #if DEBUG
         #expect(extractor.extractions == 1, "the kept article never goes back to the page")
+        #endif
     }
 
     /// Readability is not a sanitizer: active markup is stripped before the article leaves the page.

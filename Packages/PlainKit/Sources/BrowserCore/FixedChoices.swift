@@ -1492,6 +1492,11 @@ public enum FixedChoices {
     /// ellipsis: about two characters, so the fade reads as the text going on, and what is left
     /// of the name stays sharp. Brave uses 20 pt, Firefox 40 pt on wider bars.
     public static let pillHostFadeWidth: Double = 18
+    /// The width of a strip of the small pill's host as its head is revealed at the glass's leading
+    /// edge through the widening (`HostReveal`, points): the fade above moves with the glass in
+    /// steps this wide, a thirty-sixth of it at most off a smooth ramp, well below what the eye
+    /// sees on moving text; a strip is a layer, and a point keeps a long host's head under 200.
+    public static let pillHostRevealStrip: Double = 1
     /// The phone bar keeps Forward in its row only from this window width (points): narrower (the
     /// SE and the mini, 375 pt), Back, the pill, Messages, Tabs and More already fill it, and with
     /// Forward too the pill was about 119 pt, a host cut to a few letters. There Forward is in

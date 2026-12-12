@@ -85,9 +85,9 @@ struct HostLabelDrawingTests {
         }
     }
 
-    /// A pill mid-crossover with a faded head unwinding (every kind of host drawing at once): each
-    /// trait that changes the line's pixels draws every host label again, its head's unwinding
-    /// drawings too, and a new screen scale is theirs as well. Text size, bold text, dark,
+    /// A pill mid-crossover with a faded head being revealed (every kind of host drawing at once):
+    /// each trait that changes the line's pixels draws every host label again and copies the
+    /// shared line again, and a new screen scale is theirs as well. Text size, bold text, dark,
     /// increased contrast, the private tint, and the display's scale (a window moved to another
     /// screen).
     @Test(arguments: ["text size", "bold text", "dark", "increased contrast", "tint", "display scale"])
@@ -119,14 +119,12 @@ struct HostLabelDrawingTests {
         func display() {
             window.updateTraitsIfNeeded()
             window.layoutIfNeeded()
-            for label in labels() {
-                label.layer.displayIfNeeded()
-                for view in label.subviews { view.layer.displayIfNeeded() }
-            }
+            for label in labels() { label.layer.displayIfNeeded() }
         }
         display()
-        try #require(labels().contains { $0.headFade != nil && $0.headUnwindDrawCountForTest > 0 }, "no head unwinds mid-crossover")
-        let before = Dictionary(uniqueKeysWithValues: labels().map { (ObjectIdentifier($0), ($0.drawCountForTest, $0.headUnwindDrawCountForTest)) })
+        try #require(pill.wideHostTailView != nil, "the shared line is not shown mid-crossover")
+        let before = Dictionary(uniqueKeysWithValues: labels().map { (ObjectIdentifier($0), $0.drawCountForTest) })
+        let loadsBefore = pill.hostRevealLoadsForTest
         let newScale: CGFloat = startScale == 3 ? 2 : 3
         switch trait {
         case "text size": window.traitOverrides.preferredContentSizeCategory = .extraLarge
@@ -140,14 +138,15 @@ struct HostLabelDrawingTests {
         var failing: [String] = []
         for label in labels() {
             let name = "'\(label.attributedText?.string ?? "")' \(label.part)"
-            let was = before[ObjectIdentifier(label)] ?? (0, 0)
-            if label.drawCountForTest <= was.0 { failing.append("\(name) did not draw again") }
-            if label.headFade != nil, label.headUnwindDrawCountForTest < was.1 + 2 { failing.append("\(name)'s head did not draw again") }
-            if trait == "display scale" {
-                if label.contentScaleFactor != newScale { failing.append("\(name) at scale \(label.contentScaleFactor)") }
-                if label.headUnwindScalesForTest.contains(where: { $0 != newScale }) {
-                    failing.append("\(name)'s head at scale \(label.headUnwindScalesForTest)")
-                }
+            if label.drawCountForTest <= before[ObjectIdentifier(label)] ?? 0 { failing.append("\(name) did not draw again") }
+            if trait == "display scale", label.contentScaleFactor != newScale { failing.append("\(name) at scale \(label.contentScaleFactor)") }
+        }
+        // The shared line, shown as a copy of a label never shown itself: copied again, at the
+        // new scale where the scale changed.
+        if pill.wideHostTailView != nil {
+            if pill.hostRevealLoadsForTest <= loadsBefore { failing.append("the shared line was not copied again") }
+            if trait == "display scale", pill.hostRevealScaleForTest != newScale {
+                failing.append("the shared line at scale \(pill.hostRevealScaleForTest)")
             }
         }
         #expect(failing.isEmpty, "\(trait): \(failing)")

@@ -247,8 +247,15 @@ final class AddressPill: UIView {
     /// and the tests.
     var glassView: UIView { glass }
     var wideHostView: UILabel? { wideHostShown ? wideHost : nil }
-    /// The host the two drawings share, drawn once mid-crossover (`applyHostWidening`).
-    var wideHostTailView: UILabel? { wideHostShown && !wideHostTail.isHidden ? wideHostTail : nil }
+    /// The host the two drawings share, drawn once mid-crossover and revealed at the glass's
+    /// leading edge (`applyHostWidening`).
+    var wideHostTailView: UIView? { wideHostShown && !hostReveal.isHidden ? hostReveal : nil }
+    /// The line `wideHostTailView` shows (drawn plain), and its strips' opacities.
+    var hostRevealSourceForTest: HostLabel { wideHostTail }
+    var hostRevealOpacitiesForTest: [Float] { hostReveal.opacitiesForTest }
+    /// How many times the shared line's image was made, and at which scale.
+    var hostRevealLoadsForTest: Int { hostReveal.loadsForTest }
+    var hostRevealScaleForTest: CGFloat { hostReveal.scaleForTest }
     /// The resting drawing while it stands in for the resting label (`restingLead`), else that label.
     var restingHostDrawingView: UILabel { wideHostShown && !restingLead.isHidden ? restingLead : hostLabel }
     /// The small pill's drawing as shown: its lead while it stands in mid-crossover
@@ -516,19 +523,28 @@ final class AddressPill: UIView {
         return label
     }()
     /// What the two drawings share (the host, or all of the line) is drawn once through the
-    /// widening: by `wideHostTail`, the small pill's drawing from the first shared character to
-    /// its end, at full strength. A resting host whose head fades has that fade drawn by the same
-    /// drawing, unwinding as the two cross over (`HostLabel.headFade`, `headUnwound`), so no
-    /// letter is ever drawn twice. Only what differs crosses over: the leads, `restingLead` (the
-    /// resting drawing up to there, standing in for `hostLabel`) and `wideLead` (the small
-    /// pill's, up to there, standing in for `wideHost`). Two drawings of the same letters on each
-    /// other read bolder (their soft edges add up), however well they lie. Each label's part is
-    /// set when the widening starts. All three show only while the two cross over: at either rest
-    /// one label alone shows, whole (`applyHostWidening`).
+    /// widening, by `hostReveal`: the small pill's line drawn plain by `wideHostTail` (its host
+    /// from the end, whole, from the first shared character; never shown itself), revealed at the
+    /// glass's leading edge behind the same fade the host has at rest, so the text always fills
+    /// the pill. Only what differs crosses over: the leads, `restingLead` (the resting drawing up
+    /// to there, standing in for `hostLabel`) and `wideLead` (the small pill's, up to there,
+    /// standing in for `wideHost`), both at the glass's leading edge. Two drawings of the same
+    /// letters on each other read bolder (their soft edges add up), however well they lie. All of
+    /// it shows only while the two cross over: at either rest one label alone shows, whole
+    /// (`applyHostWidening`).
     private lazy var wideHostTail: HostLabel = {
         let label = Self.wideHostLabel()
+        label.drawsPlain = true
+        // Never shown: a trait that redraws it has the pill copy it again on its next layout.
+        label.onTraitRedraw = { [weak self] in self?.hostDrawingChanged() }
         glass.contentView.insertSubview(label, aboveSubview: wideHost)
         return label
+    }()
+    private lazy var hostReveal: HostReveal = {
+        let view = HostReveal()
+        view.isHidden = true
+        glass.contentView.insertSubview(view, aboveSubview: wideHostTail)
+        return view
     }()
     private lazy var restingLead: HostLabel = {
         let label = Self.wideHostLabel()
@@ -621,20 +637,6 @@ final class AddressPill: UIView {
         // symbol or word can make one line taller than the other.
         let restBase = hostLabel.drawnBaselineOffset, wideBase = wideHost.drawnBaselineOffset
         let base = hostLabel.center.y + restBase + (wideHost.center.y + wideBase - hostLabel.center.y - restBase) * e
-        // The small pill's drawing is never cut at the glass's start (the glass can be narrower
-        // than it well into the widening): the crossover goes no further than the glass holds it,
-        // none while its start is outside the glass, all once it is three insets inside (or where
-        // it ends, if that is nearer), so a drawing that fits only late still comes in over a few
-        // frames rather than in one.
-        let wideStart = end - m * (wideHalf + wide / 2)
-        let finalStart = min(wideWidth / 2 + wideHalf, wideWidth - lead) - (wideHalf + wide / 2)
-        let ramp = max(1, min(finalStart, 3 * lead))
-        let inside = e >= 1 ? 1 : min(max(wideStart / ramp, 0), 1)
-        let crossover = min(e, inside)
-        hostCrossover = crossover
-        // What the two share drawn once (`wideHostTail`), from its first character to the end.
-        // Each label draws its own characters, every glyph whole, so no letter is cut. The share
-        // is the same from frame to frame (the labels' widths and fits hold).
         let share = hostShare()
         let restTransform = CGAffineTransform(
             translationX: end - (hostLabel.center.x + k * restHalf), y: base - (hostLabel.center.y + k * restBase)
@@ -642,66 +644,131 @@ final class AddressPill: UIView {
         let wideTransform = CGAffineTransform(
             translationX: end - (wideHost.center.x + m * wideHalf), y: base - (wideHost.center.y + m * wideBase)
         ).scaledBy(x: m, y: m)
-        // One of the two always fully drawn: the small pill's comes in over the first half, the
-        // resting one leaves over the second, so what the two do not share never lightens midway
-        // (two half-faded drawings cover only three quarters).
-        let restAlpha = min(1, 2 * (1 - crossover)), wideAlpha = min(1, 2 * crossover)
+        // A drawing whose head fades draws its lead apart from its host: shared there is the host.
+        func leadLength(_ label: HostLabel) -> Int { (label.attributedText?.length ?? 0) - (label.hostLength ?? 0) }
+        guard let share, let restFit = hostLabel.drawing, let wideFit = wideHost.drawing,
+              !restFit.fades || share.rest == leadLength(hostLabel), !wideFit.fades || share.wide == leadLength(wideHost),
+              let hostStart = wideHost.caretX(share.wide) else {
+            // Nothing shared (a line set differently, a search's words): the two drawings cross
+            // over whole. The small pill's is never cut at the glass's start (the glass can be
+            // narrower than it well into the widening): the crossover goes no further than the
+            // glass holds it, none while its start is outside the glass, all once it is three
+            // insets inside (or where it ends, if that is nearer).
+            let wideStart = end - m * (wideHalf + wide / 2)
+            let finalStart = min(wideWidth / 2 + wideHalf, wideWidth - lead) - (wideHalf + wide / 2)
+            let ramp = max(1, min(finalStart, 3 * lead))
+            let crossover = e >= 1 ? 1 : min(e, min(max(wideStart / ramp, 0), 1))
+            hostCrossover = crossover
+            UIView.performWithoutAnimation {
+                hostLabel.transform = restTransform
+                wideHost.transform = wideTransform
+                hostLabel.alpha = min(1, 2 * (1 - crossover))
+                wideHost.alpha = min(1, 2 * crossover)
+                for view in [restingLead, wideLead, hostReveal] as [UIView] where !view.isHidden { view.isHidden = true }
+            }
+            return
+        }
+        // The crossover runs with the widening, the leads at the glass's leading edge: nothing
+        // waits for the small pill's line to fit.
+        let crossover = e
+        hostCrossover = crossover
+        // Where each drawing's lead starts and how wide it is, in its own points: a head that
+        // fades draws its lead from the label's start; a whole line is centred.
+        func leadSpan(_ label: HostLabel, _ fit: HostLabel.Fit, _ index: Int) -> (start: CGFloat, width: CGFloat) {
+            if fit.fades { return (0, fit.leadWidth) }
+            let start = fit.centredOrigin(in: label.bounds.width)
+            return (start, max(0, (label.caretX(index) ?? start) - start))
+        }
+        let restLead = leadSpan(hostLabel, restFit, share.rest), wideLead = leadSpan(wideHost, wideFit, share.wide)
+        func onGlass(_ label: UIView, _ t: CGAffineTransform, _ x: CGFloat) -> CGFloat {
+            label.center.x + t.tx + t.a * (x - label.bounds.width / 2)
+        }
+        // The text's leading edge follows the glass's: from where the resting line starts in the
+        // resting glass to where the small pill's starts in the whole row, the same distance from
+        // the glass's leading edge as each (the host keeps its room centred while the glass widens
+        // by `collapseOutset` each side).
+        let restEdge = hostLabel.center.x - rest / 2 - collapseOutset + restLead.start
+        let wideEdge = wideWidth / 2 - wide / 2 + wideLead.start
+        let edge = restEdge + (wideEdge - restEdge) * e
+        let leadWidth = k * restLead.width * (1 - crossover) + m * wideLead.width * crossover
+        let hostOnGlass = onGlass(wideHost, wideTransform, hostStart)
+        // The lead at the edge, or where the line puts it once the line fits; the host after it,
+        // its head cut there and faded over the fade's width, as at rest.
+        let leadStart = max(edge, hostOnGlass - leadWidth)
+        let cut = leadStart + leadWidth
+        let hidden = cut - hostOnGlass
+        let fadeWidth = CGFloat(FixedChoices.pillHostFadeWidth)
+        // The fade narrows to nothing as the head comes whole into the glass, so the line goes
+        // from cut to whole without a step; where the resting head was cut by less than a fade,
+        // it narrows from that much, so the first frame is the rest's own fade.
+        let restHostStart = hostLabel.center.x - rest / 2 - collapseOutset + (hostLabel.caretX(share.rest) ?? 0)
+        let restHidden = restEdge + restLead.width - restHostStart
+        let fade = fadeWidth * min(1, max(hidden, 0) / min(fadeWidth, max(restHidden, 0.5)))
         UIView.performWithoutAnimation {
             hostLabel.transform = restTransform
             wideHost.transform = wideTransform
-            // Each label's part, set as the widening starts (the share holds from frame to
-            // frame, so nothing draws again), and drawn while hidden: a drawing shown first mid-
-            // crossover would draw on the scroll's frame.
-            if let share {
-                restingLead.part = .before(share.rest)
-                wideLead.part = .before(share.wide)
-                wideHostTail.part = .from(share.wide)
-                wideHostTail.headFade = share.head
-                for (label, model) in [(restingLead, hostLabel), (wideLead, wideHost), (wideHostTail, wideHost)] {
-                    // Exactly where the label each stands for is, whatever resized the glass since.
-                    if label.bounds != model.bounds { label.bounds = model.bounds }
-                    if label.center != model.center { label.center = model.center }
-                    label.layer.displayIfNeeded()
-                    for view in label.subviews { view.layer.displayIfNeeded() }
-                }
-                // And the small pill's whole drawing, shown only once the crossover is done.
-                wideHost.layer.displayIfNeeded()
+            // Each part set as the widening starts and drawn while hidden: a drawing shown first
+            // mid-crossover would draw on the scroll's frame.
+            restingLead.part = .before(share.rest)
+            self.wideLead.part = .before(share.wide)
+            wideHostTail.part = .from(share.wide)
+            for (label, model) in [(restingLead, hostLabel), (self.wideLead, wideHost), (wideHostTail, wideHost)] {
+                // Exactly where the label each stands for is, whatever resized the glass since.
+                if label.bounds != model.bounds { label.bounds = model.bounds }
+                if label.center != model.center { label.center = model.center }
+                label.layer.displayIfNeeded()
+            }
+            wideHost.layer.displayIfNeeded()
+            if hostReveal.bounds != wideHost.bounds { hostReveal.bounds = wideHost.bounds }
+            if hostReveal.center != wideHost.center { hostReveal.center = wideHost.center }
+            // The image, made once: again only if the line drew again or the head needs more strips.
+            let cutOnLine = (cut - wideHost.center.x - wideTransform.tx) / m + wide / 2
+            let reach = cutOnLine + fade / m + 1
+            let loaded = hostReveal.source
+            if loaded == nil || loaded?.label != ObjectIdentifier(wideHostTail) || loaded?.generation != wideHostTail.drawGeneration
+                || loaded?.from != hostStart || (loaded?.to ?? 0) < reach {
+                hostReveal.load(wideHostTail, from: hostStart, to: max(reach, loaded?.to ?? 0))
             }
             // At either rest, no crossover running (none yet, or all of it), one label alone:
-            // the resting drawing or the small pill's, each whole, as without a share. The shared
-            // drawing and the leads show only while the two cross over, so a resting bar is the
-            // plain label by construction.
-            guard let share, crossover > 0, crossover < 1 else {
+            // the resting drawing or the small pill's, each whole. The shared drawing and the
+            // leads show only while the two cross over, so a resting bar is the plain label by
+            // construction.
+            guard crossover > 0, crossover < 1 else {
                 let small = crossover >= 1
-                hostLabel.alpha = share == nil ? restAlpha : (small ? 0 : 1)
-                wideHost.alpha = share == nil ? wideAlpha : (small ? 1 : 0)
-                for label in [restingLead, wideLead, wideHostTail] where !label.isHidden { label.isHidden = true }
+                hostLabel.alpha = small ? 0 : 1
+                wideHost.alpha = small ? 1 : 0
+                for view in [restingLead, self.wideLead, hostReveal] as [UIView] where !view.isHidden { view.isHidden = true }
                 return
             }
             hostLabel.alpha = 0
             wideHost.alpha = 0
-            restingLead.transform = restTransform
-            restingLead.alpha = restAlpha
-            restingLead.isHidden = false
-            wideLead.transform = wideTransform
-            wideLead.alpha = wideAlpha
-            wideLead.isHidden = false
-            // Where either drawing's host fades at its head (`headFade`): the shared drawing shows
-            // the head as the resting drawing does and turns to its own as the crossover goes
-            // (opacities: nothing draws again).
-            wideHostTail.headUnwound = crossover
-            wideHostTail.transform = wideTransform
-            wideHostTail.alpha = 1
-            wideHostTail.isHidden = false
+            // One of the two leads always fully drawn: the small pill's comes in over the first
+            // half, the resting one leaves over the second, so a lead never lightens midway.
+            let hasLeads = share.rest > 0 || share.wide > 0
+            restingLead.transform = restTransform.concatenating(
+                CGAffineTransform(translationX: leadStart - onGlass(hostLabel, restTransform, restLead.start), y: 0)
+            )
+            restingLead.alpha = min(1, 2 * (1 - crossover))
+            restingLead.isHidden = !hasLeads
+            self.wideLead.transform = wideTransform.concatenating(
+                CGAffineTransform(translationX: leadStart - onGlass(wideHost, wideTransform, wideLead.start), y: 0)
+            )
+            self.wideLead.alpha = min(1, 2 * crossover)
+            self.wideLead.isHidden = !hasLeads
+            hostReveal.transform = wideTransform
+            hostReveal.reveal { x in
+                guard hidden > 0 else { return 1 }
+                let at = onGlass(wideHost, wideTransform, x)
+                return fade > 0.001 ? (at - cut) / fade : (at >= cut ? 1 : 0)
+            }
+            hostReveal.isHidden = false
         }
     }
 
-    /// What the two drawings share mid-crossover: the first shared character in each, and their
-    /// heads where either fades (nil where both draw the host whole).
+    /// What the two drawings share mid-crossover: the first shared character in each.
     struct HostShare {
         let rest: Int
         let wide: Int
-        let head: HostLabel.HeadFade?
     }
 
     /// The most the two drawings share: the longest end of their texts alike in letters and look,
@@ -738,28 +805,7 @@ final class AddressPill: UIView {
             shared -= 1
         }
         guard shared > 0 else { return nil }
-        // The heads, in the small pill's drawing's points: the resting fade mapped from the
-        // resting label's, and the drawing's own cut and fade. Past both, the two show the line
-        // alike. The resting fade maps the way the widening places the two labels
-        // (`applyHostWidening`): their drawn ends together, the resting one scaled by the ratio of
-        // their letter sizes, the same in every frame. So the shared drawing fades the head where
-        // the resting drawing faded it on screen. (Mapped by the lines' advances instead, it lay
-        // a line's trailing bearing off, a third of a point: the fade a few percent too strong.)
-        var head: HostLabel.HeadFade?
-        if restDrawing.fades || wideDrawing.fades {
-            let fadeWidth = CGFloat(FixedChoices.pillHostFadeWidth)
-            var rest: HostLabel.HeadFade.Span?
-            if restDrawing.fades {
-                let restEnd = hostLabel.bounds.width - hostLabel.drawnTrailingInset
-                let wideEnd = wideHost.bounds.width - wideHost.drawnTrailingInset
-                let ratio = (wideHost.fit?.scale ?? 1) / (hostLabel.fit?.scale ?? 1)
-                func wideX(_ x: CGFloat) -> CGFloat { wideEnd + (x - restEnd) * ratio }
-                rest = .init(start: wideX(restDrawing.leadWidth), end: wideX(restDrawing.leadWidth + fadeWidth))
-            }
-            let own = wideDrawing.fades ? wideDrawing.leadWidth + fadeWidth : 0
-            head = HostLabel.HeadFade(rest: rest, end: max(rest?.end ?? 0, own))
-        }
-        return HostShare(rest: restText.length - shared, wide: wideText.length - shared, head: head)
+        return HostShare(rest: restText.length - shared, wide: wideText.length - shared)
     }
 
     /// How many last characters two texts share, letter and look alike.
@@ -785,6 +831,7 @@ final class AddressPill: UIView {
         wideHost.alpha = 0
         wideHost.transform = .identity
         wideHostTail.isHidden = true
+        hostReveal.isHidden = true
         restingLead.isHidden = true
         wideLead.isHidden = true
         hostLabel.transform = .identity
@@ -2644,6 +2691,9 @@ final class HostLabel: UILabel {
     /// Called when what the label draws changes (its text, font or host): the pill's small-pill
     /// drawing follows it (`AddressPill.hostDrawingChanged`).
     var onDrawingChange: (() -> Void)?
+    /// Called when a trait changed the line's pixels: a label never shown itself (the small
+    /// pill's shared line, copied into `HostReveal`) has its copy made again through it.
+    var onTraitRedraw: (() -> Void)?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -2655,8 +2705,8 @@ final class HostLabel: UILabel {
         watchTraits()
     }
 
-    /// Every trait that changes the line's pixels draws it again, its head's unwinding drawings
-    /// too: they are this label's own drawing (`Canvas`), not UIKit's, so nothing else would.
+    /// Every trait that changes the line's pixels draws it again: it is this label's own drawing
+    /// (`Canvas`), not UIKit's, so nothing else would (and a copy of it, `snapshot`, follows).
     /// A new screen's scale (a window moved to another display) is the label's scale and theirs.
     private func watchTraits() {
         let traits: [UITrait] = [
@@ -2670,8 +2720,7 @@ final class HostLabel: UILabel {
             label.lastShape = nil
             label.partText = nil
             label.setNeedsDisplay()
-            label.headUnwindViews?.rest.setNeedsDisplay()
-            label.headUnwindViews?.own.setNeedsDisplay()
+            label.onTraitRedraw?()
         }
     }
 
@@ -2735,99 +2784,47 @@ final class HostLabel: UILabel {
     /// The drawing's text with the characters outside `part` clear, made once per part and text.
     private var partText: (whole: NSAttributedString, shown: NSAttributedString)?
 
-    /// Where the small pill's drawing stands in for the resting one over a head that fades in
-    /// either (`AddressPill.applyHostWidening`), in this label's points: the resting fade over
-    /// the shared line (clear before `rest.start`, whole from `rest.end`; nil where the resting
-    /// drawing shows the line whole), and `end`, past which the two show the line alike (both
-    /// fades and cuts lie before it). The head shows the resting look at `headUnwound` 0 and
-    /// this drawing's own at 1, exactly at every value between, by opacities: nothing draws again.
-    struct HeadFade: Equatable {
-        struct Span: Equatable {
-            var start: CGFloat
-            var end: CGFloat
-        }
-        var rest: Span?
-        var end: CGFloat
-    }
-
-    var headFade: HeadFade? {
+    /// Draws the line plain: its host from the end, whole, neither cut nor faded (`Look.plain`).
+    /// The small pill's shared host is drawn so once as the widening starts, and shown through
+    /// `HostReveal`, whose strips fade its head at the glass's leading edge frame by frame.
+    var drawsPlain = false {
         didSet {
-            guard headFade != oldValue else { return }
+            guard drawsPlain != oldValue else { return }
             setNeedsDisplay()
-            placeHeadUnwind()
         }
     }
 
-    /// How far the head has turned from the resting look to this drawing's own (`headFade`), 0
-    /// to 1. The label draws the head as the lesser of the two looks, pixel by pixel, and two
-    /// drawings made once (`HeadUnwindView`) add what each look has more: the resting one's at
-    /// `1 − headUnwound`, its own at `headUnwound`. They never share a pixel, so each lands
-    /// exactly.
-    var headUnwound: CGFloat {
-        get { headUnwindViews?.own.alpha ?? 0 }
-        set {
-            guard headFade != nil || headUnwindViews != nil else { return }
-            let views = headUnwindViews ?? makeHeadUnwind()
-            if views.own.alpha != newValue { views.own.alpha = newValue }
-            if views.rest.alpha != 1 - newValue { views.rest.alpha = 1 - newValue }
-        }
-    }
-    private var headUnwindViews: (rest: HeadUnwindView, own: HeadUnwindView)?
+    /// Counts the label's drawings, so a copy of its pixels (`snapshot`) is made again only when
+    /// it drew again (a new text, width or trait), never per frame.
+    private(set) var drawGeneration = 0
 
-    private func makeHeadUnwind() -> (rest: HeadUnwindView, own: HeadUnwindView) {
-        let views = (rest: HeadUnwindView(owner: self, look: .resting), own: HeadUnwindView(owner: self, look: .own))
-        for view in [views.rest, views.own] {
-            view.contentScaleFactor = contentScaleFactor
-            view.contentMode = contentMode
-            addSubview(view)
+    /// The label's pixels as it draws them, by its one rasterizer (`Canvas`), on the pixels its
+    /// own drawing lies on: an image a whole number of pixels, centred on the label as its
+    /// backing is (`contentMode` centre: a label 20.33 points tall at 2x has 41 rows, a sixth of
+    /// a point above and below), and that image's frame in the label's points.
+    func snapshot() -> (image: CGImage, frame: CGRect)? {
+        let scale = contentScaleFactor
+        guard bounds.width > 0, bounds.height > 0, scale > 0 else { return nil }
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = scale
+        format.opaque = false
+        let size = CGSize(width: ceil(bounds.width * scale - 0.001) / scale, height: ceil(bounds.height * scale - 0.001) / scale)
+        let inset = CGPoint(x: (size.width - bounds.width) / 2, y: (size.height - bounds.height) / 2)
+        var made: CGImage?
+        traitCollection.performAsCurrent {
+            made = UIGraphicsImageRenderer(size: size, format: format).image { context in
+                context.cgContext.translateBy(x: inset.x, y: inset.y)
+                drawLine()
+            }.cgImage
         }
-        headUnwindViews = views
-        placeHeadUnwind()
-        return views
-    }
-
-    /// The head, from the label's start to a whole point past `headFade.end`.
-    fileprivate var headRect: CGRect? {
-        headFade.map { CGRect(x: 0, y: 0, width: min(bounds.width, max(0, ceil($0.end) + 1)), height: bounds.height) }
-    }
-
-    /// Each unwinding drawing covers the label exactly, the same size and content mode, so its
-    /// pixels lie on the label's own: a label a fraction of a pixel tall (20.33 points at 2x)
-    /// has its drawing placed in its bounds as the content mode says, and a drawing of another
-    /// size would be placed a fraction of a pixel apart. It draws over the head only.
-    private func placeHeadUnwind() {
-        guard let views = headUnwindViews else { return }
-        for view in [views.rest, views.own] {
-            guard headRect != nil else {
-                if !view.isHidden { view.isHidden = true }
-                continue
-            }
-            if view.frame != bounds { view.frame = bounds }
-            if view.isHidden { view.isHidden = false }
-        }
-    }
-
-    override var contentScaleFactor: CGFloat {
-        didSet {
-            headUnwindViews?.rest.contentScaleFactor = contentScaleFactor
-            headUnwindViews?.own.contentScaleFactor = contentScaleFactor
-        }
-    }
-
-    override var contentMode: UIView.ContentMode {
-        didSet {
-            headUnwindViews?.rest.contentMode = contentMode
-            headUnwindViews?.own.contentMode = contentMode
-        }
+        return made.map { ($0, CGRect(origin: CGPoint(x: -inset.x, y: -inset.y), size: size)) }
     }
 
     #if DEBUG
-    var headUnwindDrawCountForTest: Int { (headUnwindViews?.rest.drawCountForTest ?? 0) + (headUnwindViews?.own.drawCountForTest ?? 0) }
-    var headUnwindScalesForTest: [CGFloat] { [headUnwindViews?.rest, headUnwindViews?.own].compactMap { $0?.contentScaleFactor } }
-    /// Draws the line plain: its host from the end, whole, with no cut or fade (the tests'
-    /// reference for a head).
-    var plainLineForTest = false {
-        didSet { if plainLineForTest != oldValue { setNeedsDisplay() } }
+    /// Draws the line plain (the tests' reference for a head).
+    var plainLineForTest: Bool {
+        get { drawsPlain }
+        set { drawsPlain = newValue }
     }
     #endif
 
@@ -3054,7 +3051,6 @@ final class HostLabel: UILabel {
         if bounds.size != laidOutSize {
             laidOutSize = bounds.size
             if hostLength != nil { setNeedsDisplay() }
-            placeHeadUnwind()
         }
     }
 
@@ -3067,23 +3063,16 @@ final class HostLabel: UILabel {
         #if DEBUG
         drawCountForTest += 1
         #endif
-        guard let fit = drawing, let context = UIGraphicsGetCurrentContext() else { return super.drawText(in: rect) }
-        guard let canvas = Canvas(label: self, target: context) else { return }
-        #if DEBUG
-        if plainLineForTest {
-            if let plain = canvas.render({ drawLine(fit, in: $0, look: .plain) }) { canvas.put(plain, in: context) }
-            return
-        }
-        #endif
-        // Past the head, its own drawing; over it, the lesser of the two looks, pixel by pixel
-        // (`headUnwound`). What each look has more follows this drawing.
-        if let looks = headLooks(on: canvas) {
-            canvas.put(HeadUnwindView.lesser(looks), in: context)
-        } else if let own = canvas.render({ drawLine(fit, in: $0, look: .own) }) {
-            canvas.put(own, in: context)
-        }
-        headUnwindViews?.rest.setNeedsDisplay()
-        headUnwindViews?.own.setNeedsDisplay()
+        drawGeneration += 1
+        guard drawing != nil else { return super.drawText(in: rect) }
+        drawLine()
+    }
+
+    /// The line on the current context: its own look, or plain (`drawsPlain`), by `Canvas`.
+    private func drawLine() {
+        guard let fit = drawing, let context = UIGraphicsGetCurrentContext(), let canvas = Canvas(label: self, target: context),
+              let pixels = canvas.render({ drawLine(fit, in: $0, look: drawsPlain ? .plain : .own) }) else { return }
+        canvas.put(pixels, in: context)
     }
 
     /// The pixels of a context a host label (or a drawing laid exactly on it) draws into, and the
@@ -3168,28 +3157,11 @@ final class HostLabel: UILabel {
         }
     }
 
-    /// Which way the line is drawn: as the label shows it (`own`), with no cut or fade over its
-    /// host (`plain`), or plain with the resting fade on it (`resting`).
+    /// Which way the line is drawn: as the label shows it (`own`), or with no cut or fade over
+    /// its host (`plain`).
     enum Look {
         case own
         case plain
-        case resting
-    }
-
-    /// The line drawn both ways on one canvas (`Canvas`): premultiplied RGBA rows, top first.
-    /// Over its first `head` columns the head's two looks differ; past them the two are alike.
-    struct HeadLooks {
-        let resting: [UInt8]
-        let own: [UInt8]
-        let width: Int
-        let head: Int
-    }
-
-    /// The line's two looks on `canvas` where its head fades (`headFade`), nil where it does not.
-    fileprivate func headLooks(on canvas: Canvas) -> HeadLooks? {
-        guard let fit = drawing, let head = headRect, let resting = canvas.render({ drawLine(fit, in: $0, look: .resting) }),
-              let own = canvas.render({ drawLine(fit, in: $0, look: .own) }) else { return nil }
-        return HeadLooks(resting: resting, own: own, width: canvas.width, head: canvas.columns(before: head.maxX))
     }
 
     private func drawLine(_ fit: Fit, in context: CGContext, look: Look) {
@@ -3220,14 +3192,12 @@ final class HostLabel: UILabel {
         guard fit.fades else {
             // Whole (at its size, or smaller): centred in the room it fits.
             draw(at: fit.centredOrigin(in: bounds.width))
-            if look == .resting, let rest = headFade?.rest { fade(from: rest.start, to: rest.end) }
             return
         }
         guard look == .own else {
             // Plain: the host from the end, its head neither cut nor faded (the lead, drawn
             // apart, left out: only a shared host is drawn this way).
             draw(at: bounds.width - fit.inkWidth)
-            if look == .resting, let rest = headFade?.rest { fade(from: rest.start, to: rest.end) }
             return
         }
         // The same text twice, so both parts share a baseline: from its start for the lead, and
@@ -3295,89 +3265,90 @@ nonisolated private final class HiddenAttachment: NSTextAttachment {
     }
 }
 
-/// What one look of a host label's head has more than the other (`HostLabel.headUnwound`),
-/// drawn once over the head, in a view laid exactly on the label: the label draws the lesser look `b`, pixel by pixel, and this
-/// drawing `u = (look − b) / (1 − b.alpha)` (each premultiplied channel) where its look is the
-/// greater, clear elsewhere. Over `b` at opacity `t`, `u` gives `b + t·(u − u.alpha·b)`, which is
-/// `b + t·(look − b)`: exactly `t` of the way to that look, pixel for pixel. The two drawings
-/// (one per look) never share a pixel, so at `1 − t` and `t` they give `t` of the way from the
-/// resting look to the label's own. Nothing draws again as `t` changes, and no mask. Moved by a
-/// fraction of a pixel, each layer is resampled on its own, which does not commute with the
-/// product in `u.alpha·b`: at a hard glyph edge a pixel can be off by at most
-/// `t·w·(1 − w)·Δu·Δb` (w the sample's weight, so `w·(1 − w)` is at most a quarter): a quarter of
-/// `t` at the very worst, the two drawings together a quarter, less on antialiased text. Any two
-/// layers composited by opacity alone share it.
-private final class HeadUnwindView: UIView {
-    private weak var owner: HostLabel?
-    private let look: HostLabel.Look
+/// The small pill's shared host through the widening, drawn once and revealed at the glass's
+/// leading edge (`AddressPill.applyHostWidening`): one image of the line drawn plain (its host
+/// from the end, whole; `HostLabel.snapshot`), shown through strips of that image a point wide
+/// over the head and one strip for the rest. The fade is the strips' opacities, a step a point
+/// wide (a thirty-sixth of the fade's 18 pt at most off a smooth ramp), so it moves with the
+/// glass while only opacities change: nothing draws per frame and nothing is masked
+/// (`docs/ui-motion.md`). The strips tile the image on its own pixels (their edges fall between
+/// its pixels, and a layer's edges are not antialiased), so every pixel of the host is drawn once.
+private final class HostReveal: UIView {
+    /// The strips over the head, in this view's points (the label's), and the strip past them.
+    private var strips: [(layer: CALayer, mid: CGFloat)] = []
+    private let rest = CALayer()
+    /// The label drawing the generation the image was made from (`HostLabel.drawGeneration`).
+    private(set) var source: (label: ObjectIdentifier, generation: Int, from: CGFloat, to: CGFloat)?
 
-    #if DEBUG
-    private(set) var drawCountForTest = 0
-    #endif
-
-    init(owner: HostLabel, look: HostLabel.Look) {
-        self.owner = owner
-        self.look = look
-        super.init(frame: .zero)
-        isOpaque = false
-        backgroundColor = nil
+    override init(frame: CGRect) {
+        super.init(frame: frame)
         isUserInteractionEnabled = false
-        // As its label's (`HostLabel.placeHeadUnwind`); it draws again when the label does.
-        contentMode = owner.contentMode
-        alpha = 0
+        isAccessibilityElement = false
+        layer.addSublayer(rest)
     }
 
     required init?(coder: NSCoder) { fatalError() }
 
-    override func draw(_ rect: CGRect) {
+    /// Shows `label`'s pixels: strips from `from` to `to` (its points, whole pixels apart), the
+    /// rest past them in one. Made as the widening starts, and again only if the label drew again.
+    func load(_ label: HostLabel, from: CGFloat, to: CGFloat) {
+        guard let (image, frame) = label.snapshot() else { return }
+        source = (ObjectIdentifier(label), label.drawGeneration, from, to)
         #if DEBUG
-        drawCountForTest += 1
+        loadsForTest += 1
         #endif
-        // On its own context's pixels, which are its label's (it covers the label exactly), by
-        // the label's one rasterizer (`HostLabel.Canvas`).
-        guard let owner, let context = UIGraphicsGetCurrentContext(), let canvas = HostLabel.Canvas(label: owner, target: context),
-              let looks = owner.headLooks(on: canvas) else { return }
-        canvas.put(Self.more(looks, resting: look == .resting), in: context)
-    }
-
-    /// Whether the pixel at `at` lies over the head: the looks differ only there.
-    private static func inHead(_ looks: HostLabel.HeadLooks, at: Int) -> Bool {
-        (at / 4) % looks.width < looks.head
-    }
-
-    /// Which look is the lesser at the pixel at `at`: the resting one where the two are as strong.
-    private static func restingIsLesser(_ looks: HostLabel.HeadLooks, at: Int) -> Bool {
-        looks.resting[at + 3] <= looks.own[at + 3]
-    }
-
-    /// The lesser look, pixel by pixel, over the head, and the label's own past it: what the
-    /// label draws.
-    static func lesser(_ looks: HostLabel.HeadLooks) -> [UInt8] {
-        var out = looks.own
-        for at in stride(from: 0, to: out.count, by: 4) where inHead(looks, at: at) && restingIsLesser(looks, at: at) {
-            for channel in 0..<4 { out[at + channel] = looks.resting[at + channel] }
+        let scale = label.contentScaleFactor
+        // On the image's pixel grid: each strip's edges between whole pixels.
+        func px(_ x: CGFloat) -> CGFloat { min(max(0, ((x - frame.minX) * scale).rounded()), CGFloat(image.width)) }
+        let first = px(from), last = max(first, px(to))
+        let step = max(1, (scale * CGFloat(FixedChoices.pillHostRevealStrip)).rounded())
+        var edges: [CGFloat] = []
+        var x = first
+        while x < last {
+            edges.append(x)
+            x += step
         }
-        return out
+        edges.append(last)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for (old, _) in strips { old.removeFromSuperlayer() }
+        strips = []
+        func strip(_ layer: CALayer, from a: CGFloat, to b: CGFloat) {
+            layer.contents = image
+            layer.contentsScale = scale
+            layer.frame = CGRect(x: frame.minX + a / scale, y: frame.minY, width: (b - a) / scale, height: frame.height)
+            layer.contentsRect = CGRect(x: a / CGFloat(image.width), y: 0, width: (b - a) / CGFloat(image.width), height: 1)
+            layer.allowsEdgeAntialiasing = false
+        }
+        for (a, b) in zip(edges, edges.dropFirst()) where b > a {
+            let layer = CALayer()
+            strip(layer, from: a, to: b)
+            self.layer.insertSublayer(layer, below: rest)
+            strips.append((layer, frame.minX + (a + b) / 2 / scale))
+        }
+        strip(rest, from: last, to: CGFloat(image.width))
+        // The image's head before `from` (a lead the label leaves clear) shows nothing.
+        CATransaction.commit()
     }
 
-    /// What one look has more than the lesser, where it is the greater over the head:
-    /// `(look − b) / (1 − b.alpha)`; clear elsewhere.
-    static func more(_ looks: HostLabel.HeadLooks, resting: Bool) -> [UInt8] {
-        var out = [UInt8](repeating: 0, count: looks.own.count)
-        for at in stride(from: 0, to: out.count, by: 4) where inHead(looks, at: at) && restingIsLesser(looks, at: at) != resting {
-            let (look, base) = resting ? (looks.resting, looks.own) : (looks.own, looks.resting)
-            let room = 255 - Int(base[at + 3])
-            guard room > 0 else { continue }
-            let alpha = min(255, (max(0, Int(look[at + 3]) - Int(base[at + 3])) * 255 + room / 2) / room)
-            guard alpha > 0 else { continue }
-            out[at + 3] = UInt8(alpha)
-            for channel in 0..<3 {
-                let value = (max(0, Int(look[at + channel]) - Int(base[at + channel])) * 255 + room / 2) / room
-                out[at + channel] = UInt8(min(alpha, value))
-            }
+    /// Each strip's opacity, from the shown share of its middle (this view's points).
+    func reveal(_ shown: (CGFloat) -> CGFloat) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for (layer, mid) in strips {
+            let alpha = Float(min(max(shown(mid), 0), 1))
+            if layer.opacity != alpha { layer.opacity = alpha }
         }
-        return out
+        CATransaction.commit()
     }
+
+    #if DEBUG
+    private(set) var loadsForTest = 0
+    var scaleForTest: CGFloat { strips.first?.layer.contentsScale ?? rest.contentsScale }
+    /// The strips' opacities, first to last, and the rest's.
+    var opacitiesForTest: [Float] { strips.map(\.layer.opacity) + [rest.opacity] }
+    var stripCountForTest: Int { strips.count }
+    #endif
 }
 
 private final class ReloadButton: MenuReportingButton {

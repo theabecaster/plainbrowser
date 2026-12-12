@@ -1111,7 +1111,8 @@ import UIKit
     /// Independent round 40, item 1: the post was on its way when the account changed, and it
     /// went (as the account that tapped). The new account's sheet shows it as someone else's:
     /// no Delete, Report instead.
-    @Test func row2_i40_1_aPostThatWentAfterAnAccountChangeIsNotTheNewAccounts() async {
+    /// Right after the account change, the previous account's pending row leaves at once (Codex round 57, item 1).
+    @Test func row2_i40_1_aPostThatWentAfterAnAccountChangeIsNotTheNewAccounts() async throws {
         let client = Client()
         let hold = Hold()
         client.postHold = hold
@@ -1125,13 +1126,16 @@ import UIKit
         await until { client.postsAsked == 1 }
         owner.id = Self.robinID
         model.accountChanged(.signedIn(handle: "robin", hasConversations: true))
-        #expect(model.threads.first?.root.isOwn == false, "pending: someone else's already")
+        #expect(!model.threads.contains { $0.root.isPending || $0.root.body.contains("hi @robin") }, "pending row leaves at once on account change")
+        #expect(model.threads.isEmpty, "no row with the previous account's pending text remains")
         await hold.open()
-        await until { !model.isPosting }
-        await settle()
-        #expect(model.threads.count == 1, "the comment went and stays")
-        #expect(model.threads.first?.root.isPending == false)
-        #expect(model.threads.first?.root.isOwn == false, "posted: still someone else's")
+        await until { client.posts.count == 1 && !model.isPosting && model.isIdleForTesting }
+        let posted = try #require(model.threads.first?.root)
+        #expect(model.threads.count == 1, "the posted comment shows once from the server")
+        #expect(!posted.isPending)
+        #expect(!posted.isOwn, "posted: still someone else's")
+        #expect(model.canReport(posted), "Report is offered")
+        #expect(!model.canDelete(posted), "Delete is not offered")
     }
 
     /// Review C6 item 1: the account that tapped Post goes with the post, with names, without

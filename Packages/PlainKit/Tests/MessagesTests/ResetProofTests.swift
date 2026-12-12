@@ -389,7 +389,7 @@ struct ResetProofTests {
     }
 
     /// The clock set back, a full room, and an eviction that fails (review rx-adv5): the newest
-    /// proof is the newest by the order the vault kept them in, never by the clock, and is sent.
+    /// proof is the newest by the server's time, never by the phone's clock, and is sent.
     @Test func aProofKeptWithTheClockBackIsStillTheNewest() throws {
         let store = InMemorySecretStore()
         let vault = ResetProofVault(store)
@@ -398,7 +398,7 @@ struct ResetProofTests {
         for i in 0..<8 { try vault.record(Crypto.random32(), .proof(account), nowMs: (100 + UInt64(i)) * day) }
         let newest = Crypto.random32()
         store.refusesDelete = { if case .resetProof = $0 { true } else { false } }
-        try vault.record(newest, .proof(account), nowMs: 1 * day)
+        try vault.record(newest, .answered(.proof(account, endedMs: 200 * day), .none), nowMs: 1 * day)
         store.refusesDelete = nil
         #expect(try vault.proofs(account, nowMs: 1 * day).first == newest, "the clock decided which proof is newest")
         #expect(try vault.proofs(account, nowMs: 1 * day).count == 8)

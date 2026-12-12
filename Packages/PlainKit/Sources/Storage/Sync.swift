@@ -1190,6 +1190,23 @@ extension AppDatabase {
 
     // MARK: Other devices
 
+    /// Hides cached `otherDevices` rows until sync confirms the signed-in iCloud account, so
+    /// another account's devices never show before sync starts or after sign-out.
+    public func holdOtherDevices() {
+        syncFlags.setOtherDevicesHeld(true)
+    }
+
+    /// Allows `otherDevices` to read cached rows once sync has confirmed the signed-in account.
+    public func releaseOtherDevices() {
+        syncFlags.setOtherDevicesHeld(false)
+    }
+
+    /// Supplies this phone's kept install id off the main thread so `otherDevices` skips this
+    /// phone's own entry even before sync starts.
+    public func setInstallIDProvider(_ provider: @escaping @Sendable () -> String?) {
+        syncFlags.setInstallIDProvider(provider)
+    }
+
     private static func storedDeviceID(in db: Database) throws -> String? {
         try Data.fetchOne(
             db, sql: "SELECT value FROM \(Schema.syncState) WHERE key = ?", arguments: [SyncSchema.deviceIDKey]
@@ -1217,6 +1234,13 @@ extension AppDatabase {
     public func removeOtherDevice(id: String) async throws {
         try await writer.write { db in
             try db.execute(sql: "DELETE FROM \(Schema.syncDevice) WHERE id = ?", arguments: [id])
+        }
+    }
+
+    /// Removes every cached `syncDevice` row in one write (an iCloud account change).
+    public func forgetOtherDevices() async throws {
+        try await writer.write { db in
+            try db.execute(sql: "DELETE FROM \(Schema.syncDevice)")
         }
     }
 
@@ -1279,21 +1303,30 @@ extension AppDatabase {
     }
 
     /// Other devices within their lifetime (`OtherDevice.lifetime`), most recently updated
-    /// first, each with its tabs of `profile` (all profiles when nil) that has any.
+    /// first, each with its tabs of `profile` (all profiles when nil) that has any. Returns an
+    /// empty list while held pending account confirmation, and drops this phone's own id (from
+    /// the install-id provider or stored `syncState`) and its retired ids.
     public func otherDevices(profile: ProfileID? = nil, now: Date = Date()) async throws -> [OtherDevice] {
-        try await writer.read { db in
+        let flags = syncFlags
+        guard !flags.isOtherDevicesHeld else { return [] }
+        return try await writer.read { db in
+            guard !flags.isOtherDevicesHeld else { return [] }
             let reference = try Self.otherDevicesReference(now: now, in: db)
             let cutoff = reference == .distantPast ? Date.distantPast : reference.addingTimeInterval(-FixedChoices.otherDeviceLifetime)
             let rows = try Row.fetchAll(
                 db, sql: "SELECT * FROM \(Schema.syncDevice) WHERE updatedAt >= ? ORDER BY updatedAt DESC",
                 arguments: [cutoff]
             )
+            guard !rows.isEmpty else { return [] }
+            let keptID = flags.currentInstallID()
             let decoder = JSONDecoder()
-            return rows.compactMap { row in
+            let devices = try rows.compactMap { row -> OtherDevice? in
+                let id: String = row["id"]
+                if id == keptID { return nil }
+                if try Self.isOwnDeviceName(id, in: db) { return nil }
                 var tabs = (try? decoder.decode([DeviceTab].self, from: row["tabs"] as Data)) ?? []
                 if let profile { tabs.removeAll { $0.profileID != profile } }
                 guard !tabs.isEmpty else { return nil }
-                let id: String = row["id"]
                 let device = OtherDevice(
                     id: id, name: row["name"], kind: OtherDevice.Kind(rawValue: row["kind"]) ?? .phone,
                     updatedAt: row["updatedAt"], tabs: tabs.sorted { $0.lastActiveAt > $1.lastActiveAt },
@@ -1301,6 +1334,8 @@ extension AppDatabase {
                 let deviceCutoff = reference == .distantPast ? Date.distantPast : reference.addingTimeInterval(-device.lifetime)
                 return device.updatedAt >= deviceCutoff ? device : nil
             }
+            guard !flags.isOtherDevicesHeld else { return [] }
+            return devices
         }
     }
 

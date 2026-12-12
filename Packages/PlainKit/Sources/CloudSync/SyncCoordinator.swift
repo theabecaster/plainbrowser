@@ -174,6 +174,10 @@ public actor SyncCoordinator {
             guard generation == stopGeneration else { return }
             if let last { seen.insert(last) }
             resetting = last != account && (last != nil || main.isSyncTracking)
+            if last != nil && last != account {
+                try await main.forgetOtherDevices()
+                guard generation == stopGeneration else { return }
+            }
             storedServerTime = try await main.syncServerTime()
             guard generation == stopGeneration else { return }
             try await main.setSyncState(
@@ -221,6 +225,7 @@ public actor SyncCoordinator {
         previouslySeen = seen
         initialized = []
         isRunning = true
+        main.releaseOtherDevices()
         transport?.addPending(zoneSaves: [SyncZone.plain, SyncZone.profile(Profile.defaultID)], zoneDeletes: [])
         // The main database first: without it (the profile list, other devices' tabs) nothing syncs.
         guard let mainMarked = await initialize(main, profile: Profile.defaultID) else {
@@ -293,6 +298,7 @@ public actor SyncCoordinator {
     /// The account signed out or changed: sync stops, and everything it kept goes (record names,
     /// other devices' tabs). Favorites, history and the reading list stay: they are the user's.
     public func stop() async {
+        main.holdOtherDevices()
         stopGeneration &+= 1
         isRunning = false
         account = nil

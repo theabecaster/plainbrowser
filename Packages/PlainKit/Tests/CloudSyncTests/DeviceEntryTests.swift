@@ -1065,6 +1065,102 @@ import Testing
         #expect(try await b.database.otherDevices(now: clock.now).map(\.name) == ["A"])
     }
 
+    @Test func anotherAccountsDevicesNeverShow() async throws {
+        let clock = FakeClock()
+        let b = try FakeDevice("B", server: server, now: { clock.now })
+        await b.start(account: "account-1")
+
+        let otherID = UUID().uuidString.lowercased()
+        let record = CKRecord(
+            recordType: SyncRecordType.device,
+            recordID: CKRecord.ID(recordName: otherID, zoneID: SyncZone.plain))
+        record["modifiedAt"] = clock.now as NSDate
+        record["kind"] = "phone"
+        record.encryptedValues["name"] = "A"
+        record.encryptedValues["tabs"] = try JSONEncoder().encode([
+            DeviceTab(url: url("a"), title: "A", profileID: Profile.defaultID, lastActiveAt: clock.now),
+        ])
+        await b.coordinator.fetched(modifications: [record], deletions: [])
+        #expect(try await b.database.otherDevices(now: clock.now).map(\.id) == [otherID])
+
+        // Signing out holds the list and empties cached rows; even if a row were present, the hold
+        // keeps otherDevices empty until a start confirms the account.
+        await b.coordinator.stop()
+        #expect(try await b.database.otherDevices(now: clock.now).isEmpty)
+        let tabs = try JSONEncoder().encode([
+            DeviceTab(url: url("stale"), title: "Stale", profileID: Profile.defaultID, lastActiveAt: clock.now),
+        ])
+        try await b.database.writer.write { db in
+            try db.execute(
+                sql: "INSERT INTO syncDevice (id, name, kind, updatedAt, tabs) VALUES (?, 'Stale', 'phone', ?, ?)",
+                arguments: [otherID, clock.now, tabs])
+        }
+        #expect(try await b.database.otherDevices(now: clock.now).isEmpty)
+
+        // Starting for another account deletes cached rows before releasing the hold.
+        await b.start(account: "account-2")
+        #expect(try await b.database.otherDevices(now: clock.now).isEmpty)
+        let afterSwitch = try await b.database.writer.read { db in
+            try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM syncDevice")
+        }
+        #expect(afterSwitch == 0)
+
+        // Relaunch on a database whose stored account is "account-1" with cached rows on disk:
+        // holding as CloudKitSync.init does hides them before start, and starting as "account-2"
+        // removes them before releasing the hold.
+        let c = try FakeDevice("C", server: server, now: { clock.now })
+        await c.start(account: "account-1")
+        await c.coordinator.fetched(modifications: [record], deletions: [])
+        #expect(try await c.database.otherDevices(now: clock.now).map(\.id) == [otherID])
+
+        let relaunched = try FakeDevice("C relaunched", server: server, database: c.database, now: { clock.now })
+        c.database.holdOtherDevices()
+        #expect(try await c.database.otherDevices(now: clock.now).isEmpty)
+        await relaunched.start(account: "account-2")
+        #expect(try await c.database.otherDevices(now: clock.now).isEmpty)
+        let afterRelaunch = try await c.database.writer.read { db in
+            try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM syncDevice")
+        }
+        #expect(afterRelaunch == 0)
+
+        // Once the hold is released for the new account, its own fetched devices list normally.
+        let secondID = UUID().uuidString.lowercased()
+        let secondRecord = CKRecord(
+            recordType: SyncRecordType.device,
+            recordID: CKRecord.ID(recordName: secondID, zoneID: SyncZone.plain))
+        secondRecord["modifiedAt"] = clock.now as NSDate
+        secondRecord["kind"] = "phone"
+        secondRecord.encryptedValues["name"] = "Account2Phone"
+        secondRecord.encryptedValues["tabs"] = tabs
+        await relaunched.coordinator.fetched(modifications: [secondRecord], deletions: [])
+        #expect(try await c.database.otherDevices(now: clock.now).map(\.id) == [secondID])
+    }
+
+    @Test func theFirstListingSkipsThisPhonesKeptID() async throws {
+        let now = Date()
+        let database = try AppDatabase.inMemory()
+        let keptID = UUID().uuidString.lowercased()
+        let retiredID = "A1B2C3D4-E5F6-4789-ABCD-EF0123456789"
+        let otherID = UUID().uuidString.lowercased()
+        let tabs = try JSONEncoder().encode([
+            DeviceTab(url: url("page"), title: "Page", profileID: Profile.defaultID, lastActiveAt: now),
+        ])
+        try await database.writer.write { db in
+            for (id, name) in [(keptID, "This Phone"), (retiredID, "Old Build"), (otherID, "Other Phone")] {
+                try db.execute(
+                    sql: "INSERT INTO syncDevice (id, name, kind, updatedAt, tabs) VALUES (?, ?, 'phone', ?, ?)",
+                    arguments: [id, name, now, tabs])
+            }
+        }
+        try await database.setSyncState(SyncSchema.retiredDeviceIDsKey, try JSONEncoder().encode([retiredID]))
+        #expect(try await database.syncState(SyncSchema.deviceIDKey) == nil)
+
+        database.setInstallIDProvider { keptID }
+
+        let devices = try await database.otherDevices(now: now)
+        #expect(devices.map(\.id) == [otherID])
+    }
+
     @Test func modelNames() {
         #expect(DeviceModelName.name(forIdentifier: "iPhone12,1") == "iPhone 11")
         #expect(DeviceModelName.name(forIdentifier: "iPhone18,1") == "iPhone 17 Pro")

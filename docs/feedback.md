@@ -4,6 +4,16 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **Other devices: slow clock future-date pruning (lead, fix-reinstall-devices review, 2026-12-12):**
+  a slow local clock plus an old own save can prune a live entry locally until that phone sends
+  again (at most a day). Bound future-date pruning by confirmed server-dated rows. (Codex MINOR,
+  145e22161.)
+
+- **Other devices: upgrade test restart before retired delete acknowledgment (lead,
+  fix-reinstall-devices review, 2026-12-12):** the upgrade test should restart between queueing a
+  retired own id's delete and its acknowledgment, to prove the re-queue at start. (Codex NOTE,
+  145e22161.)
+
 - **Use Another Device and Start Fresh: privacy policy, email and reset limit (owner, 2026-12-10):**
   both sentences the lane adds to the privacy policy (docs/privacy.md and
   server/internal/web/privacy.md) are approved as written: "one short notice when Messages

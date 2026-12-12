@@ -14,20 +14,41 @@ extension BrowserViewController {
     /// - Parameter presenter: the window the Passport shows over, asked at each presentation (the
     ///   app's front window); nil means this window.
     public func installPassport(messages: MessagesService, presenter: (() -> UIViewController?)? = nil) {
-        PassportHost.shared.install(messages: messages, presenter: presenter ?? { [weak self] in self?.navigationController ?? self })
+        let presenter = presenter ?? { [weak self] in self?.navigationController ?? self }
+        PassportHost.shared.install(messages: messages, presenter: presenter)
         // Messages' privacy rows (Blocked, Read Receipts, Notifications) are the safety lane's:
         // the Passport shows the rows and presents their screens.
-        PassportHost.shared.entries = { [weak self] in
-            MessagesSafety.passportEntries(messages: messages) { target in
-                // Your Name in Comments: the comment where it stands, in the front window, as a
-                // card's tap with no page (the Passport gives way first).
-                self?.openCommentFromPassport(target)
-            }.map { entry in
+        PassportHost.shared.entries = {
+            // Your Name in Comments: the comment where it stands, as a card's tap with no page (the
+            // Passport gives way first), in the window the Passport is over: the front one when the
+            // row is tapped, never the one that installed it (Codex code round 33, item 1).
+            MessagesSafety.passportEntries(
+                messages: messages,
+                openComment: Self.frontOpener(BrowserViewController.self, presenter: presenter) { $0.openCommentFromPassport($1) }
+            ).map { entry in
                 PassportEntry(
                     id: entry.id, title: entry.title, systemImage: entry.systemImage, value: entry.value,
                     isShown: entry.isShown, makeViewController: entry.makeViewController
                 )
             }
+        }
+    }
+
+    /// The window controller a presenter's answer belongs to: the controller itself, or the root
+    /// of its navigation controller.
+    static func root<Window: UIViewController>(_ type: Window.Type, in controller: UIViewController?) -> Window? {
+        if let window = controller as? Window { return window }
+        return (controller as? UINavigationController)?.viewControllers.first as? Window
+    }
+
+    /// An open that asks `presenter` for the window at each tap: the front one then, and
+    /// nothing once there is none.
+    static func frontOpener<Window: UIViewController>(
+        _ type: Window.Type, presenter: @escaping () -> UIViewController?, open: @escaping @MainActor (Window, CommentMentionTarget) -> Void
+    ) -> @MainActor (CommentMentionTarget) -> Void {
+        { target in
+            guard let window = root(type, in: presenter()) else { return }
+            open(window, target)
         }
     }
 

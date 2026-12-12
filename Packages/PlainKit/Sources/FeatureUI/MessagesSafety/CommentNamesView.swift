@@ -25,7 +25,7 @@ public struct CommentNamesView: View {
                 DelayedSpinner()
             case .failed:
                 ReadFailedView(message: String(localized: "Couldn't load."), systemImage: "at") { await model.load() }
-            case .loaded where model.rows.isEmpty:
+            case .loaded where model.isEmpty:
                 PaperEmptyState(message: String(localized: "No comments show your name."), systemImage: "at")
             case .loaded:
                 List {
@@ -36,10 +36,12 @@ public struct CommentNamesView: View {
                             }
                             .onAppear { if row == model.rows.last { Task { await model.loadMore() } } }
                         }
-                        if model.isPaging {
+                        if model.isPaging || (model.rows.isEmpty && model.hasMore && !model.pagingFailed) {
                             HStack { Spacer(); ProgressView(); Spacer() }
                                 .listRowBackground(Color.clear)
                                 .accessibilityIdentifier("commentNames.paging")
+                                // Every loaded row removed with more to come: the next page now.
+                                .onAppear { if model.rows.isEmpty { Task { await model.loadMore() } } }
                         } else if model.pagingFailed {
                             Button(String(localized: "Try Again")) { Task { await model.loadMore() } }
                                 .foregroundStyle(Style.accent)
@@ -59,7 +61,9 @@ public struct CommentNamesView: View {
         .alert(SiteCommentsWording.couldNotRemoveName, isPresented: $model.removalFailed) {
             Button(String(localized: "OK"), role: .cancel) {}
         }
-        .task { if model.phase != .loaded { await model.load() } }
+        // Read anew each time it opens: a list kept from before (rows removed since) is never
+        // shown as all there is.
+        .task { await model.load() }
         .accessibilityIdentifier("commentNames")
     }
 }

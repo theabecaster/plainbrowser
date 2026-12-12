@@ -1,5 +1,6 @@
 import Foundation
 import Messages
+import Observation
 import MessagesCore
 import Testing
 @testable import FeatureUI
@@ -9,8 +10,11 @@ import Testing
 @MainActor
 @Suite struct PassportNamesModelTests {
     /// Messages, scripted: each read and removal answers from a queue, and can be held.
-    @MainActor final class Source: CommentNamesSource {
+    @MainActor @Observable final class Source: CommentNamesSource {
         var sessionAccountID: String? = "account-a"
+        var canListNames = true
+        /// Holds a removal of that comment until opened.
+        @ObservationIgnored var removalGates: [UUID: Gate] = [:]
         var pages: [Result<CommentNamesPage, CommentsError>] = []
         var removals: [Result<Void, CommentsError>] = []
         /// What each call was given: the cursor, and the account it was bound to.
@@ -29,8 +33,9 @@ import Testing
 
         func removeMyName(fromComment id: UUID, as account: String?) async throws(CommentsError) {
             removed.append((id, account))
-            guard !removals.isEmpty else { return }
-            try removals.removeFirst().get()
+            let answer: Result<Void, CommentsError> = removals.isEmpty ? .success(()) : removals.removeFirst()
+            if let gate = removalGates[id] { await gate.wait() }
+            try answer.get()
         }
     }
 
@@ -191,6 +196,107 @@ import Testing
         #expect(model.rows.isEmpty)
         #expect(!model.removalFailed)
         #expect(model.value == "None")
+    }
+
+    /// Codex code round 33, item 3: two refused removals out at once came back in the wrong
+    /// order. Each comes back in the list's own order, whatever order the refusals arrive in.
+    @Test func refusedRemovalsComeBackInTheListsOrder() async {
+        let source = Source()
+        source.pages = [.success(CommentNamesPage(rows: [Self.row(1), Self.row(2), Self.row(3)], count: 3))]
+        source.removals = [.failure(.offline), .failure(.offline)]
+        let a = Gate(), b = Gate()
+        source.removalGates = [Self.row(1).commentID: a, Self.row(2).commentID: b]
+        let model = PassportNamesModel(source: source)
+        await model.load()
+        let first = Task { await model.remove(Self.row(1)) }
+        let second = Task { await model.remove(Self.row(2)) }
+        while source.removed.count < 2 { await Task.yield() }
+        #expect(model.rows == [Self.row(3)])
+        a.release()
+        await first.value
+        b.release()
+        await second.value
+        #expect(model.rows == [Self.row(1), Self.row(2), Self.row(3)], "newest first, as listed")
+        #expect(model.value == "3")
+    }
+
+    /// Codex code round 33, item 2: every loaded row removed while more pages wait is not an
+    /// empty list; after a failed page it offers Try Again, not the empty state.
+    @Test func removingEveryLoadedRowWithMoreToComeIsNotEmpty() async {
+        let source = Source()
+        source.pages = [
+            .success(CommentNamesPage(rows: [Self.row(1)], cursor: "c1", count: 2)),
+            .failure(.offline),
+            .success(CommentNamesPage(rows: [Self.row(2)], cursor: nil)),
+        ]
+        let model = PassportNamesModel(source: source)
+        await model.load()
+        await model.remove(Self.row(1))
+        #expect(model.rows.isEmpty)
+        #expect(model.hasMore)
+        #expect(!model.isEmpty, "more to load: not the empty state")
+        await model.loadMore()
+        #expect(model.pagingFailed)
+        #expect(!model.isEmpty, "Try Again, not the empty state")
+        await model.loadMore()
+        #expect(model.rows == [Self.row(2)])
+        #expect(!model.hasMore)
+        await model.remove(Self.row(2))
+        #expect(model.isEmpty, "now it is empty")
+        #expect(model.value == "None")
+    }
+
+    /// Codex code round 33, item 4: the row waits for a ready phone (or a ban), then reads once.
+    @Test func theListWaitsForAReadyPhoneThenLoads() async {
+        let source = Source()
+        source.canListNames = false
+        source.pages = [.success(CommentNamesPage(rows: [Self.row(1)], count: 1))]
+        let model = PassportNamesModel(source: source)
+        #expect(!model.isAvailable, "no row while the phone sets up")
+        let waiting = Task { await model.loadWhenReady() }
+        for _ in 0..<5 { await Task.yield() }
+        #expect(source.reads.isEmpty, "nothing read before the phone is ready")
+        source.canListNames = true
+        await waiting.value
+        #expect(model.isAvailable)
+        #expect(model.value == "1")
+        #expect(source.reads.count == 1)
+    }
+
+    /// Independent round 30, item 1: the account changes while the list is open (a Sign Out, an
+    /// account deleted on another phone, another account). The old rows go at once; a removal
+    /// refused afterwards puts nothing back; the new account's list is read.
+    @Test func anAccountChangeClearsTheListAndReadsTheNewOnes() async {
+        let source = Source()
+        source.pages = [
+            .success(CommentNamesPage(rows: [Self.row(1), Self.row(2)], count: 2)),
+            .success(CommentNamesPage(rows: [Self.row(7)], count: 1)),
+        ]
+        source.removals = [.failure(.offline)]
+        let gate = Gate()
+        source.removalGates = [Self.row(1).commentID: gate]
+        let model = PassportNamesModel(source: source)
+        await model.load()
+        let follow = Task { await PassportNamesModel.followAccount(of: source) { model } }
+        let removal = Task { await model.remove(Self.row(1)) }
+        while source.removed.isEmpty { await Task.yield() }
+        // Signed out: nothing of account A stays on screen.
+        source.sessionAccountID = nil
+        while model.phase != .loading { await Task.yield() }
+        #expect(model.rows.isEmpty)
+        #expect(model.value == nil)
+        gate.release()
+        await removal.value
+        #expect(model.rows.isEmpty, "A's refused removal puts nothing back")
+        #expect(!model.removalFailed)
+        // Account B signs in: its own list.
+        source.sessionAccountID = "account-b"
+        while model.phase != .loaded { await Task.yield() }
+        #expect(model.rows == [Self.row(7)])
+        #expect(source.reads.last?.account == "account-b")
+        follow.cancel()
+        source.sessionAccountID = "account-c" // wakes the loop to see the cancel
+        await follow.value
     }
 
     @Test func aTapOpensTheCommentAtTheSitesRoot() async {

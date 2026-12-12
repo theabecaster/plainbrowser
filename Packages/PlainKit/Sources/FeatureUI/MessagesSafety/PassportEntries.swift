@@ -74,7 +74,14 @@ extension MessagesSafety {
     ) -> MessagesSafetyEntry {
         let names = PassportNamesModel(source: messages)
         names.onOpen = openComment
-        Task { await names.load() }
+        // Each holds the model weakly while it waits: the Passport's entry owns it.
+        Task { [weak names, source = messages as any CommentNamesSource] in
+            guard await PassportNamesModel.waitUntilReady(source) else { return }
+            await names?.load()
+        }
+        Task { [weak names, source = messages as any CommentNamesSource] in
+            await PassportNamesModel.followAccount(of: source) { names }
+        }
         return MessagesSafetyEntry(
             id: "messages.names", title: String(localized: "Your Name in Comments"), systemImage: "at",
             value: { names.value }, isShown: { names.isAvailable },

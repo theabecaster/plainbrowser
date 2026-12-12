@@ -200,6 +200,24 @@ import WebKit
         #expect(await allowList.openedPages == ["opened.example"], "nothing saved over it")
     }
 
+    /// Clear History and Data while the stored sets are unread: both empty sets are saved at once,
+    /// and the read that comes after is not taken over the clear.
+    @Test func aClearWhileTheChoicesAreUnreadSavesEmptySets() async throws {
+        let (store, url) = try makeTemporaryStore()
+        defer { removeStore(at: url) }
+        let allowList = UnreadableAllowListStore(sites: ["kept.example"], openedPages: ["opened.example"])
+        let blocker = ContentBlocker(allowListStore: allowList, store: store, readRetryDelay: .seconds(600))
+        await blocker.waitForPendingSaves()
+        blocker.removeAllSiteChoices()
+        await blocker.waitForPendingSaves()
+        #expect(await allowList.sites.isEmpty, "the cleared allow-list is saved")
+        #expect(await allowList.openedPages.isEmpty, "the cleared Open Anyway set is saved")
+        await allowList.heal()
+        await blocker.allowListReadFinished()
+        #expect(blocker.isBlockingEnabled(for: URL(string: "https://kept.example/")), "the read does not bring a cleared choice back")
+        #expect(!blocker.isPageOpenedAnyway(URL(string: "https://opened.example/")))
+    }
+
     /// A list whose file does not match the manifest's hash is skipped, not compiled.
     @Test func rejectsAListWithAWrongHash() async throws {
         let (store, url) = try makeTemporaryStore()

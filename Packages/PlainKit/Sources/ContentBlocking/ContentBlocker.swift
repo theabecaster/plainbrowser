@@ -588,8 +588,14 @@ public final class ContentBlocker {
         privateAllowed.removeAll()
         openedSites = []
         privateOpened.removeAll()
-        if openedLoaded { persistOpenedSites() } else { openedEditsBeforeLoad.append { $0 = [] } }
-        if allowListLoaded { persistAllowList() } else { editsBeforeLoad.append { $0 = [] } }
+        // The clear is the whole answer: empty sets are saved now, read or not, and a read still
+        // to come is not taken over them (each set counts as loaded from here).
+        editsBeforeLoad = []
+        openedEditsBeforeLoad = []
+        allowListLoaded = true
+        openedLoaded = true
+        persistOpenedSites()
+        persistAllowList()
         // Cookie Banner Blocking is back on every site too (its choices went with the clear): the
         // cookie lists return to pages that had them left out, as the blocking lists do.
         for case let controller as WKUserContentController in controllers.keyEnumerator().allObjects {

@@ -24,13 +24,18 @@ import UIKit
         var saves: Int { lock.withLock { _saves } }
 
         /// Reads that fail before the list reads again, as a database that cannot read for a moment.
-        var failingReads = 0
+        /// Set and read under the store's lock: a retry's read can run while the test heals it.
+        private var _failingReads = 0
+        var failingReads: Int {
+            get { lock.withLock { _failingReads } }
+            set { lock.withLock { _failingReads = newValue } }
+        }
         struct ReadFailed: Error {}
 
         func entries() async throws -> [DownloadEntry] {
             try lock.withLock {
-                if failingReads > 0 {
-                    failingReads -= 1
+                if _failingReads > 0 {
+                    _failingReads -= 1
                     throw ReadFailed()
                 }
                 return rows.values.sorted { $0.finishedAt < $1.finishedAt }
@@ -194,7 +199,7 @@ import UIKit
         let coordinator = harness.pool.downloads
         // The clear comes after the load began and before its read: once the staging folder is
         // emptied.
-        coordinator.afterStagingForTests = { coordinator.forgetEnded() }
+        coordinator.afterStagingForTests = { [weak coordinator] in coordinator?.forgetEnded() }
         await coordinator.load()
         #expect(coordinator.downloads.isEmpty, "the cleared list stays empty")
         #expect(store.all.count == 1, "the clear's delete failed: the row is still there to read")

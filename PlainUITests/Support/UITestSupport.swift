@@ -241,4 +241,30 @@ extension XCUIApplication {
         XCTAssertTrue(row.waitFor(timeout: 3), "Site Settings is in the page sheet", file: file, line: line)
         row.tap()
     }
+
+    /// Settings > Tab Layout > `choice`, then Done, where Tab Layout applies (a wide window).
+    /// Settings shows its rows disabled until the stored settings are read (`SettingsModel.load`,
+    /// off the main thread, so a save never writes defaults over them); on a loaded test Mac that
+    /// read took seconds and a check made the moment the row appeared saw it off (Wide plan,
+    /// 2026-12-10). The row being off for good is a different thing, and says so: its footer
+    /// ("too narrow") shows. So: no footer, then the row turns on once the read is in.
+    func chooseTabLayout(_ choice: String, file: StaticString = #filePath, line: UInt = #line) {
+        // Beside the sidebar the bar has no More: the sidebar's footer has it (2026-12-01).
+        let more = buttons["more"]
+        (more.exists ? more : buttons["sideTabs.more"]).tap()
+        let settings = buttons["menu.settings"]
+        XCTAssertTrue(settings.waitFor(timeout: 3), file: file, line: line)
+        settings.tap()
+        let layout = buttons.matching(NSPredicate(format: "label BEGINSWITH 'Tab Layout'")).firstMatch
+        XCTAssertTrue(layout.waitFor(timeout: 3), "Tab Layout is in Settings", file: file, line: line)
+        XCTAssertFalse(staticTexts.matching(NSPredicate(format: "label CONTAINS 'too narrow for a tab list'")).firstMatch.exists,
+                       "Tab Layout applies in this window", file: file, line: line)
+        XCTAssertTrue(waitUntil(timeout: 15) { layout.isEnabled },
+                      "Tab Layout turns on once the stored settings are read", file: file, line: line)
+        layout.tap()
+        let option = buttons[choice]
+        XCTAssertTrue(option.waitFor(timeout: 2), "\"\(choice)\" is not a Tab Layout choice", file: file, line: line)
+        option.tap()
+        buttons["Done"].tap()
+    }
 }

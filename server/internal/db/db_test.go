@@ -524,6 +524,24 @@ func TestUpgradeFromProduction(t *testing.T) {
 	if _, err := pool.Exec(ctx, `DELETE FROM accounts WHERE id = $1`, third); err != nil {
 		t.Fatalf("the old build's delete with a notice and a join: %v", err)
 	}
+	// 0037 during the overlap (reset-extra): production's build writes ended sessions and retired
+	// keys without the new columns (auth/session.go, devices/devices.go at d555a500a); they take
+	// their defaults, so its sessions never count as bound and its Start Freshes never as the
+	// extra one.
+	fourth := [16]byte{0xAC, 4}
+	if _, err := pool.Exec(ctx, `INSERT INTO ended_sessions (token_hash, reason, ended_at, account_id) VALUES ($1, 'device_replaced', now(), $2)`,
+		[]byte{0xE0, 4}, fourth); err != nil {
+		t.Fatalf("the old build's ended session after 0037: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO retired_account_keys (account_key, account_id, retired_at) VALUES ($1, $2, now())`,
+		make([]byte, 32), fourth); err != nil {
+		t.Fatalf("the old build's retired key after 0037: %v", err)
+	}
+	var bound, extra bool
+	if err := pool.QueryRow(ctx, `SELECT (SELECT bound FROM ended_sessions WHERE token_hash = $1), (SELECT extra FROM retired_account_keys WHERE account_id = $2)`,
+		[]byte{0xE0, 4}, fourth).Scan(&bound, &extra); err != nil || bound || extra {
+		t.Fatalf("0037's defaults for the old build's rows: bound %v extra %v: %v", bound, extra, err)
+	}
 }
 
 // checkModNoticesBackfill is TestUpgradeFromProduction's check of 0032's

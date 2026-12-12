@@ -81,6 +81,11 @@ public final class PassportNamesModel {
     /// back meanwhile never shows their rows again (independent round 31, item 2).
     @ObservationIgnored private var removing: [UUID: CommentNameRow] = [:]
     @ObservationIgnored private var removed: Set<UUID> = []
+    /// A first page is being read: paging waits for its cursor (Codex round 35, item 1).
+    @ObservationIgnored private var readsFirstPage = false
+    /// A reread came back while a removal was out: its count may hold that removal or not, so
+    /// the list is read again once every removal has settled (Codex round 35, item 3).
+    @ObservationIgnored private var countUnsure = false
     /// Following the account and the phone's readiness (`startFollowing`).
     @ObservationIgnored private var follows = false
     /// A row tapped: the comment where it stands (a tab at the site, the sheet at the comment).
@@ -161,6 +166,8 @@ public final class PassportNamesModel {
         removalFailed = false
         removing = [:]
         removed = []
+        readsFirstPage = false
+        countUnsure = false
         phase = .loading
     }
 
@@ -172,23 +179,30 @@ public final class PassportNamesModel {
     /// The first page, for the account signed in now. A page request still out belongs to the
     /// read it was made for: paging starts over with this one (Codex round 34, item 1).
     public func load() async {
+        // Another account than the list's: everything of the last one goes first, before
+        // anything waits (Codex round 35, item 2: a refresh that ran before the observer kept
+        // the old rows on a failed read).
+        if !isOwn(source.sessionAccountID), account != nil || phase != .loading { forget() }
         generation += 1
         let mine = generation
         let account = source.sessionAccountID
-        if !isOwn(account) { epoch += 1; removing = [:]; removed = [] }
         self.account = account
         isPaging = false
         pagingFailed = false
+        readsFirstPage = true
+        defer { if mine == generation { readsFirstPage = false } }
         let state = Signposts.signposter.beginInterval(Signposts.commentsNamesList)
         defer { Signposts.signposter.endInterval(Signposts.commentsNamesList, state) }
         if phase != .loaded { phase = .loading }
         do {
             let page = try await source.namesInComments(cursor: nil, as: account)
             guard mine == generation else { return }
-            let kept = shown(page.rows)
-            rows = kept
+            rows = shown(page.rows)
             cursor = page.cursor
-            count = max(0, (page.count ?? page.rows.count) - (page.rows.count - kept.count))
+            // A removal still out may or may not be in the server's count: taken as not yet,
+            // and read again once it settles.
+            count = max(0, (page.count ?? page.rows.count) - removing.count)
+            if !removing.isEmpty { countUnsure = true }
             phase = .loaded
         } catch CommentsError.notFound {
             guard mine == generation else { return }
@@ -201,7 +215,7 @@ public final class PassportNamesModel {
 
     /// The next page, as the last rows come on screen; once at a time.
     public func loadMore() async {
-        guard phase == .loaded, let cursor, !isPaging else { return }
+        guard phase == .loaded, let cursor, !isPaging, !readsFirstPage else { return }
         let mine = generation
         isPaging = true
         pagingFailed = false
@@ -242,18 +256,23 @@ public final class PassportNamesModel {
         case .success, .failure(.notFound):
             // Done, or gone meanwhile: nothing shows the name, which is what was asked.
             removed.insert(row.commentID)
-            if let at = rows.firstIndex(of: row) {
-                rows.remove(at: at)
-                if let count { self.count = max(0, count - 1) }
-            }
+            if let at = rows.firstIndex(of: row) { rows.remove(at: at) }
         case .failure:
-            if !rows.contains(row) {
-                putBack(row)
-                if let count { self.count = count + 1 }
-            }
+            if let count { self.count = count + 1 }
+            // Back only where the loaded rows reach; past them, the next page brings it.
+            if !rows.contains(row), !hasMore || rows.contains(where: { isOlder($0, than: row) }) { putBack(row) }
             removalFailed = true
             Haptic.failed.play()
         }
+        // The count a reread gave while removals were out is read again once all have settled.
+        if removing.isEmpty, countUnsure {
+            countUnsure = false
+            Task { await load() }
+        }
+    }
+
+    private func isOlder(_ a: CommentNameRow, than b: CommentNameRow) -> Bool {
+        a.createdAt < b.createdAt || (a.createdAt == b.createdAt && a.commentID.uuidString < b.commentID.uuidString)
     }
 
     /// A refused removal's row, back in its place by the list's own order (newest first, then
@@ -261,9 +280,7 @@ public final class PassportNamesModel {
     /// index since (Codex code round 33, item 3).
     private func putBack(_ row: CommentNameRow) {
         guard !rows.contains(row) else { return }
-        let index = rows.firstIndex { other in
-            other.createdAt < row.createdAt || (other.createdAt == row.createdAt && other.commentID.uuidString < row.commentID.uuidString)
-        } ?? rows.count
+        let index = rows.firstIndex { isOlder($0, than: row) } ?? rows.count
         rows.insert(row, at: index)
     }
 

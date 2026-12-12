@@ -357,6 +357,8 @@ import Testing
             source.pages = [
                 .success(CommentNamesPage(rows: [Self.row(1), Self.row(2)], count: 2)),
                 .success(CommentNamesPage(rows: [Self.row(1), Self.row(2)], count: 2)),
+                // The read once the removal settles (done first: the server's own count).
+                .success(CommentNamesPage(rows: [Self.row(2)], count: 1)),
             ]
             source.removals = [refusalFirst ? .failure(.offline) : .success(())]
             let removal = Gate(), reread = Gate()
@@ -375,6 +377,7 @@ import Testing
                 reread.release(); await reading.value
                 #expect(model.rows == [Self.row(2)], "the reread keeps the row out while it is removed")
                 removal.release(); await removing.value
+                await until { source.reads.count == 3 && model.rows == [Self.row(2)] }
             }
             if refusalFirst {
                 #expect(model.rows == [Self.row(1), Self.row(2)], "refused: back, once")
@@ -385,6 +388,78 @@ import Testing
                 #expect(model.value == "1")
                 #expect(!model.removalFailed)
             }
+        }
+    }
+
+    /// Codex round 35, item 1: paging asked while a refresh's first page is out waits for its
+    /// cursor; it never pages on the old one.
+    @Test func noPagingWhileARefreshIsOut() async {
+        let source = Source()
+        source.pages = [
+            .success(CommentNamesPage(rows: [Self.row(1)], cursor: "old", count: 3)),
+            .success(CommentNamesPage(rows: [Self.row(1)], cursor: "new", count: 3)),
+            .success(CommentNamesPage(rows: [Self.row(2), Self.row(3)], cursor: nil)),
+        ]
+        let model = PassportNamesModel(source: source)
+        await model.load()
+        let gate = Gate()
+        source.readGate = gate
+        let refreshing = Task { await model.refresh() }
+        await until { source.reads.count == 2 }
+        await model.loadMore()
+        #expect(source.reads.count == 2, "no page on the old cursor")
+        gate.release()
+        await refreshing.value
+        await model.loadMore()
+        #expect(source.reads.map(\.cursor) == [nil, nil, "new"])
+        #expect(model.rows == [Self.row(1), Self.row(2), Self.row(3)])
+    }
+
+    /// Codex round 35, item 2: the account changes and a refresh runs before the observer has.
+    /// The read is the new account's, and the old rows are gone even when it fails.
+    @Test func aRefreshAfterAnAccountChangeForgetsTheOldList() async {
+        let source = Source()
+        source.pages = [
+            .success(CommentNamesPage(rows: [Self.row(1)], count: 1)),
+            .failure(.offline),
+        ]
+        let model = PassportNamesModel(source: source)
+        await model.load()
+        source.sessionAccountID = "account-b"
+        await model.refresh()
+        #expect(model.rows.isEmpty, "nothing of account A")
+        #expect(model.phase == .failed)
+        #expect(model.value == nil)
+        #expect(source.reads.last?.account == "account-b")
+    }
+
+    /// Codex round 35, item 3, and independent round 32: a removal from a later page while a
+    /// reread is out. Once it settles the list is read again, so the count is the server's.
+    @Test func aRemovalPastTheFirstPageDuringARereadKeepsTheCountTrue() async {
+        for refused in [false, true] {
+            let source = Source()
+            source.pages = [
+                .success(CommentNamesPage(rows: [Self.row(1)], cursor: "c1", count: 3)),
+                .success(CommentNamesPage(rows: [Self.row(2), Self.row(3)], cursor: nil)),
+                .success(CommentNamesPage(rows: [Self.row(1)], cursor: "c2", count: 3)),
+                .success(CommentNamesPage(rows: [Self.row(1)], cursor: "c3", count: refused ? 3 : 2)),
+            ]
+            source.removals = [refused ? .failure(.offline) : .success(())]
+            let gate = Gate()
+            source.removalGates = [Self.row(3).commentID: gate]
+            let model = PassportNamesModel(source: source)
+            await model.load()
+            await model.loadMore()
+            let removing = Task { await model.remove(Self.row(3)) }
+            await until { source.removed.count == 1 }
+            await model.refresh()
+            #expect(model.value == "2", "the reread's count, less the removal still out")
+            gate.release()
+            await removing.value
+            await until { source.reads.count == 4 && model.phase == .loaded }
+            #expect(model.value == (refused ? "3" : "2"), "the server's count once it settled")
+            #expect(model.removalFailed == refused)
+            #expect(model.rows == [Self.row(1)])
         }
     }
 

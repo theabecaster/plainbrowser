@@ -257,7 +257,7 @@ extension MessagesEngine {
                     let id: Int64 = existing["id"]
                     // Its server time, when the send's answer could not say it (`id_reused`), and
                     // a countdown change's: from the copy, never a guess (code review B2 #2).
-                    try db.execute(sql: "UPDATE message SET server_at = coalesce(server_at, ?) WHERE id = ?", arguments: [Int64(fields.at), id])
+                    try Self.fillServerTime(id, at: Int64(fields.at), conversation: conversationID, in: db)
                     try Self.settleCountdownEvent(client: fields.clientID, account: fields.senderAccount, seq: fields.seq, at: fields.at, in: db)
                     if (existing["author_device"] as String?) == nil {
                         try db.execute(sql: "UPDATE message SET author_device = ? WHERE id = ?", arguments: [fields.senderDevice.uuidString, id])
@@ -1037,6 +1037,16 @@ extension MessagesEngine {
     /// the same time a phone that never had the deleted one shows. With none left it keeps its own.
     nonisolated static func relist(_ conversation: Int64, in db: Database) throws {
         try db.execute(sql: "UPDATE conversation SET last_activity_at = \(listTime("conversation.id")) WHERE id = ?", arguments: [conversation])
+    }
+
+    /// An own message's server time from its self copy, when the send's answer could not say it
+    /// (`id_reused`). The list's time is read from the stored messages (`listTime`), so a message
+    /// already numbered dates its conversation again; one not numbered yet is dated by its
+    /// numbering (`bumpConversation`).
+    nonisolated static func fillServerTime(_ message: Int64, at: Int64, conversation: Int64, in db: Database) throws {
+        guard let row = try Row.fetchOne(db, sql: "SELECT seq FROM message WHERE id = ? AND server_at IS NULL", arguments: [message]) else { return }
+        try db.execute(sql: "UPDATE message SET server_at = ? WHERE id = ?", arguments: [at, message])
+        if (row["seq"] as Int64?) != nil { try relist(conversation, in: db) }
     }
 
     /// A new message's effect on its conversation row: order, time, preview, unread. A message at

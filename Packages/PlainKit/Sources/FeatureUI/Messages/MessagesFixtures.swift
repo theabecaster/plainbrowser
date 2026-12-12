@@ -440,9 +440,11 @@ public final class MessagesFixtureModel: MessagesUIModel {
 
     // MARK: Countdowns (the `countdown` scenario, chat-timer-plan §4.1)
 
-    public func send(text: String, card: PostCard?, replyingTo: UUID?, countdown seconds: Int, in conversation: UUID) -> UUID {
-        let words = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && card == nil ? CountdownWording.emptyText(seconds) : text
-        let id = send(text: words, card: card, replyingTo: replyingTo, in: conversation)
+    public func send(text: String, mentions: [ChatComposerMention], card: PostCard?, replyingTo: UUID?, countdown seconds: Int,
+                     in conversation: UUID) -> UUID {
+        let empty = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && card == nil
+        let words = empty ? CountdownWording.emptyText(seconds) : text
+        let id = send(text: words, mentions: empty ? [] : mentions, card: card, replyingTo: replyingTo, in: conversation)
         let start = Date()
         change(id, in: conversation) {
             $0.countdown = ChatCountdown(key: id.uuidString, phase: .running, start: start, end: start.addingTimeInterval(TimeInterval(seconds)), isMine: true)

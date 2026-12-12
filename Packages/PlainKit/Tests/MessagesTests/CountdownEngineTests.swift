@@ -142,6 +142,30 @@ import Testing
         await stop([ana, ben])
     }
 
+    /// T16 with mentions: an edit's mentions fit the body as it is sent, the countdown's line
+    /// included. Words that fit with a mention but not with the mention and the line go with the
+    /// line and without the mention.
+    @Test func anEditsMentionsFitWithTheLine() async throws {
+        let ana = try await person("ana"), ben = try await person("ben")
+        let group = try await group(of: ana, with: [ben])
+        let benID = await ben.accountID
+        let id = await sendCountdown(ana, "I'm on", seconds: 600, in: group)
+        try await eventually("Ben has it") { await countdown(ben, id, in: group)?.phase == .running }
+        let line = "\n⏱ 10 min"
+        let mention = MentionRange(account: try #require(ID16(uuidString: benID)), start: 0, length: 3)
+        func bytes(_ text: String, _ ranges: [MentionRange]) -> Int { BodyEncoder.editText(target: ID16(hi: 0, lo: 0), text: text, ranges: ranges).count }
+        let n = try #require((3000...(MessagesRules.maxTextScalars - 4 - line.unicodeScalars.count)).reversed().first { n in
+            let words = "ben " + String(repeating: "😀", count: n)
+            return bytes(words + line, [mention]) > MessagesRules.maxBodyBytes && bytes(words + line, []) <= MessagesRules.maxBodyBytes
+                && bytes(words, [mention]) <= MessagesRules.maxBodyBytes
+        })
+        let words = "ben " + String(repeating: "😀", count: n)
+        try await ana.engine.edit(messageID: id, conversationID: group, text: words, mentions: [OutgoingMention(accountID: benID, range: NSRange(location: 0, length: 3))])
+        try await eventually("Ben has the edit") { await ben.engine.messages(conversationID: group, limit: 200).items.first { $0.id == id }?.text == words }
+        #expect(await ben.engine.messages(conversationID: group, limit: 200).items.first { $0.id == id }?.countdown?.phase == .running)
+        await stop([ana, ben])
+    }
+
     /// L1: a newer countdown by the same sender replaces the older one on every phone.
     @Test func newerReplacesOlder() async throws {
         let ana = try await person("ana"), ben = try await person("ben")

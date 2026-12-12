@@ -73,6 +73,20 @@ import Testing
         #expect(try await time(store) == 8_500)
     }
 
+    /// An `id_reused` answer numbers the user's message without the server's time: the row is
+    /// dated by the phone's clock until the message's own copy brings the time, then by it.
+    @Test func aServerTimeLearnedLaterDatesTheRow() async throws {
+        let (store, contact) = try await store()
+        try await message(store, contact, seq: 5, sent: 5_000, server: 5_000)
+        let own = try await message(store, contact, seq: 6, sent: 9_000, server: nil, state: 1)
+        #expect(try await time(store) == 9_000)
+        try await store.write { db in try MessagesEngine.fillServerTime(own, at: 8_500, conversation: 1, in: db) }
+        #expect(try await time(store) == 8_500)
+        // Known already: a repeat copy changes nothing.
+        try await store.write { db in try MessagesEngine.fillServerTime(own, at: 7_000, conversation: 1, in: db) }
+        #expect(try await time(store) == 8_500)
+    }
+
     /// A message the user sent that has not left yet is newer than what the server ordered:
     /// a received one that lands meanwhile does not push the row back.
     @Test func anUnsentOwnMessageStillCounts() async throws {

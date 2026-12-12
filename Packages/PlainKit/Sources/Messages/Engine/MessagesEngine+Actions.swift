@@ -570,7 +570,6 @@ extension MessagesEngine {
         )
         let mentionVersion = chain?.sendState.version ?? 0
         let cleaned = mentioned.text
-        let ranges = BodyEncoder.fitting(mentioned.ranges, text: cleaned) { BodyEncoder.editText(target: ID16(hi: 0, lo: 0), text: cleaned, ranges: $0) }.ranges
         guard !cleaned.isEmpty else { throw MessagesError.notAllowed }
         guard cleaned.unicodeScalars.count <= MessagesRules.maxTextScalars else { throw MessagesError.tooLong }
         let client = Identifiers.makeClientID(nowMs: now)
@@ -587,6 +586,11 @@ extension MessagesEngine {
             let edited = try Self.keepingCountdownLine(cleaned, of: ref.rowID, body: ref.body, in: db)
             // The limit counts the line too: the sent text is what the protocol measures (B2 #12).
             guard edited.unicodeScalars.count <= MessagesRules.maxTextScalars else { return .tooLong }
+            // The mentions fit the body as it is sent, the countdown's line included (the line is
+            // appended, so the ranges typed in `cleaned` stand in `edited`).
+            let ranges = BodyEncoder.fitting(mentioned.ranges, text: edited) {
+                BodyEncoder.editText(target: ID16(hi: 0, lo: 0), text: edited, ranges: $0)
+            }.ranges
             try db.execute(
                 sql: "INSERT OR REPLACE INTO message_edit (message_id, edit_index, body, edited_at, seq) VALUES (?, ?, ?, ?, 0)",
                 arguments: [ref.rowID, ref.editCount, ref.body, Int64(now)]

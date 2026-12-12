@@ -35,9 +35,8 @@ const wrongEffectsMsg = "refused: the change would not do what its dry run said 
 // the dry run (or the write) and the send.
 const (
 	// condDelivery: a queued push or email goes only if, when it is due, the
-	// decision is still current, the notices send (PLAIN_MOD_NOTICES all),
-	// and the person can be reached (a device with a push token, a daily
-	// push cap not reached, an email sign-in).
+	// decision is still current and the person can be reached (a device with
+	// a push token, a daily push cap not reached, an email sign-in).
 	condDelivery = "delivery"
 )
 
@@ -105,10 +104,6 @@ func effectsDigest(obj map[string]any) (string, error) {
 // account id, each with its account; then the reporters grouped by their
 // effects' shape, without accounts, in the shape's order.
 func (e *Env) effectsObject(ctx context.Context, q db.Querier, s effects.Set) (map[string]any, error) {
-	shown := "when_notices_on"
-	if slices.Contains(tellsOf(e.Notices), "app") {
-		shown = "now"
-	}
 	queued := func(b bool) string {
 		if b {
 			return "queued"
@@ -120,7 +115,7 @@ func (e *Env) effectsObject(ctx context.Context, q db.Querier, s effects.Set) (m
 		if p.Reporter {
 			role = "reporter"
 		}
-		return map[string]any{"role": role, "entry": p.Entry, "shown": shown, "app_alert": p.Alert, "push": queued(p.Push), "email": queued(p.Email)}
+		return map[string]any{"role": role, "entry": p.Entry, "shown": "now", "app_alert": p.Alert, "push": queued(p.Push), "email": queued(p.Email)}
 	}
 	people := slices.Clone(s.People)
 	sort.Slice(people, func(i, j int) bool { return people[i].Account.String() < people[j].Account.String() })

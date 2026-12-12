@@ -50,6 +50,16 @@ extension BrowserViewController {
     #if DEBUG
     /// `-PlainPassport <scenario>`: the Passport on a scripted account (`PassportHost.startDebug`).
     func startPassportIfRequested() {
+        // Notices' links in a tab here, as the app's own wiring does (AppMessages.swift).
+        if PassportHost.debugScenario != nil, PassportHost.shared.prepareOpenURL == nil && PassportHost.shared.onOpenURL == nil {
+            PassportHost.shared.prepareOpenURL = { [weak self] in
+                let ticket = self?.sidePaneTicket()
+                return { [weak self] url in
+                    guard let self, let ticket else { return }
+                    self.open(externalURL: url, cause: .late(ticket, door: "passport.url"))
+                }
+            }
+        }
         PassportHost.shared.startDebug { [weak self] in self?.navigationController ?? self }
     }
     #endif

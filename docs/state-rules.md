@@ -1295,6 +1295,34 @@ Rules: docs/decisions.md, "AutoFill for addresses and cards". Code: `AutoFillRul
 | Add Card in Settings | A device with a passcode and fewer than 10 cards; otherwise dimmed; with no passcode one line under it says "Set a passcode to save cards." (the section's only line) | A footer that explains (where cards live, what syncs, Face ID, the security code): Settings > AutoFill has none |
 | A card's row | Brand, last four, "Expires 03/29" or "Expired 03/24". A tap asks, then opens the card | The number in the list |
 
+## Notices (2026-12-09, mod-notices-app lane)
+
+Design: `docs/research/mod-notices-design.md` §3, §4, §8 (branch `mod-notices`); contract: `docs/messages-api.md` §12b.
+Code: `Messages/Notices/` (client, rules, fixture server), `FeatureUI/Notices/` (center, screen,
+banned appeal), `ShellUI/Passport/BrowserViewController+Notices.swift` (toast). One predicate
+each, tested (`NoticeRulesTests`, `NoticesCenterTests`, `NoticesClientTests`, `NoticesTests`).
+
+| Control | Shows when | Never |
+|---|---|---|
+| The list is read | Each time Plain becomes active with any session of the account (signed in, setting up, without a username, banned); the Passport and the screen read again at most every 30 s | At launch before the first activation; signed out (everything is forgotten) |
+| Passport's Notices row | The server has Notices (`GET` answered 200) and the account has at least one entry | A server without Notices (`404`: an old server or the routes off); no entry; a count, a dot or an empty state |
+| An entry on the screen | The server says it was seen at its revision, or this app's acknowledgment (`seen`) for that revision came back. An unseen entry shows a quiet placeholder ("Loading" to VoiceOver); only placeholders that come on screen in an active, uncovered window in front are acknowledged (on an iPad, a window in the background — or covered by the private shield or update intro — asks again when it comes back), then the entry arrives in place (`Motion.content`, a fade under Reduce Motion) | Before its acknowledgment; an entry scrolled past or left before it was asked for; an entry the answer left out (retracted); under a private shield or update intro |
+| The toast | After an open's read, the gravest entry with the server's `toast` that is not seen: a closed account, then a removal, then answers and reversals. Asked for only while Plain is in front with the page or start screen showing, and shown once the server agrees; if anything covers the page (a sheet, the gallery, Messages, a post, the private lock, the update intro, the AutoFill bar or the Hide Items bar) or Plain is not active, the open's toast is offered again when the page becomes free, still at most one per open | A hold; a report's outcome; a value this build doesn't know; a second toast in one open; a change already seen (on any device); anything over the page (a sheet, the gallery, Messages, a post, the private lock, the update intro, the AutoFill bar or the Hide Items bar) or Plain in the background: then nothing is acknowledged until the page is free; an open that came from the account push |
+| More entries | Past 50: a spinner at the list's end that loads the next page; Try Again in its place when that failed | — |
+| The toast's reading past page 1 | The server lists the ban, then waiting appeals, then every unseen entry (no cap) before the seen ones: the open reads on until no unseen entry is left unread, 20 pages at most (`noticesToastPages`), so an unseen removal far down is still told | More than 20 pages in one open (the next open reads them) |
+| Appeal (and "Appeal by <date>") | The server's `can_appeal`: active, not appealed, shown, inside 90 days | Any other state (one appeal per decision, ever) |
+| The field's send arrow | The field is open, 10 to 1,000 characters after the server's cleaning, not sending, and no "You're offline." line (editing, the phone back online or a read that answers re-arms it) | — |
+| The counter | The last 100 characters before 1,000 (red past it) | Earlier |
+| "Appeal sent <date>" with the clock | The decision's appeal waits | — |
+| The answer | The decision stands after its appeal (including a comment deleted after an upheld appeal): "Plain kept its decision.", the code's line, the operator's note, the support line. A reversal shows the operator's note too (under "Your account is open again." while no ban stands / "Your comment is back.", alone for a reversed ban while another ban stands, or above the support line when the comment did not come back) | — |
+| "Questions: plainbrowser.com/support" | No appeal open: the window closed, closed by the person, answered, a report's outcome, a reversal whose comment did not come back, or a value this build doesn't know | A ban reversal, or a comment reversal whose comment is back |
+| A failure's line under the field | "Couldn't send. Try again." (a server failure), "You're offline." (no route), "You can appeal again at <time>." (429); the words stay | — |
+| A decision that moved on (`409 changed`) | The new decision replaces the entry (acknowledged at once); the draft stays and the field stays open if the new decision can be appealed | — |
+| An unsent appeal's words | Kept with the decision they were written against, across a quit or iOS ending Plain: the next open has them in the field, and a send names that decision (`409 changed` if it moved on) | After a send; once emptied; Clear History and Data; a sign-out or another account; in any log |
+| Banned Passport's appeal | The ban's entry, once acknowledged: what it was for (joined to the reason line), what the ban stops, then its standing (the review link opens the field; "Appeal sent"; the answer); the support link otherwise. Its place is held while the server is asked, so nothing swaps | — |
+| Banned Passport's Notices row | The account has entries besides the standing ban | — |
+| The account push's tap | Opens Notices on the Passport at once, with its wait, and the list read again arrives into it; offline too (with Try Again); the Passport alone where the server is known to have no Notices, and back to the Passport if this read finds none | Any other push without a category (matched by the server's `loc-key`, "An update about your account", never by the shown words) |
+
 ### Use Another Device (2026-12-09, new-device-journey)
 
 | Control | Shows when | Notes |
@@ -1304,4 +1332,3 @@ Rules: docs/decisions.md, "AutoFill for addresses and cards". Code: `AutoFillRul
 | Scan Code for New iPhone/iPad (Passport row, list row) | this device is set up and another device of the account shows a live code | goes with the code (`join_ended`, its 10 minutes); opens the scanner |
 | Too many devices: Try Again, Start Fresh | at the device cap | Start Fresh makes a one-device list, so it is never blocked by the cap |
 | The card's buttons while offline or the server is unreachable | shown, dimmed | the line says why; setup resumes by itself |
-

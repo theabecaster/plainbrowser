@@ -10,9 +10,12 @@ enum MessagesPushWiring {
     /// - Parameters:
     ///   - open: shows a conversation (a tap on its notification).
     ///   - openRequests: shows the friend requests (a tap on a request's notification).
+    ///   - openNotices: shows Notices (a tap on the account update).
+    ///   - accountUpdated: the account update arrived while Plain is in front.
     static func install(
         service: MessagesService, open: @escaping @MainActor (_ conversationID: String) -> Void,
-        openRequests: @escaping @MainActor () -> Void,
+        openRequests: @escaping @MainActor () -> Void, openNotices: @escaping @MainActor () -> Void,
+        accountUpdated: @escaping @MainActor () -> Void,
         prepareOpen: (@MainActor () -> (@MainActor (_ conversationID: String) -> Void))? = nil,
         prepareOpenRequests: (@MainActor () -> (@MainActor () -> Void))? = nil
     ) {
@@ -32,6 +35,8 @@ enum MessagesPushWiring {
             },
             open: open,
             openRequests: openRequests,
+            openNotices: openNotices,
+            accountUpdated: accountUpdated,
             prepareOpen: prepareOpen,
             prepareOpenRequests: prepareOpenRequests
         )

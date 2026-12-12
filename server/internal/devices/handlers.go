@@ -151,6 +151,11 @@ type enrollRequest struct {
 	Prekeys    []SignedPrekey `json:"prekeys"`
 	// Joins: this build can scan a join code (key-recovery-design §4.5).
 	Joins bool `json:"joins"`
+	// Ended: Start Fresh only. Tokens of this phone's sessions that a Start
+	// Fresh ended, kept as proof for one more (auth §7.8).
+	// Read only when the daily limit is reached; an entry that is not a
+	// token is ignored like one that proves nothing.
+	Ended []string `json:"ended"`
 }
 
 // enroll serves the three enrollment endpoints.
@@ -202,7 +207,7 @@ func (s *Service) enroll(w http.ResponseWriter, r *http.Request, kind publishKin
 			return nil, err
 		}
 		version, err := s.publish(ctx, tx, publication{kind: kind, sess: sess, deviceID: req.DeviceID,
-			accountKey: req.AccountKey, list: req.List, prekeys: req.Prekeys}, now)
+			accountKey: req.AccountKey, list: req.List, prekeys: req.Prekeys, ended: req.Ended}, now)
 		if err != nil {
 			return nil, err
 		}

@@ -175,7 +175,7 @@ func TestAKindTagStaysWithItsCommand(t *testing.T) {
 	y := ids.NewV7(e.clock.Now())
 	e.exec(`INSERT INTO reports (reporter, report_id, reporter_device, conversation_id, category, manifest_hash, request, reported, items, received_at)
 		VALUES ($1, $2, $3, $4, 4, '\x00', '{}', ARRAY[$5]::uuid[], 1, $6)`, cy.id, y, cy.device, ids.NewV4(), ana.id, e.clock.Now())
-	shared := &ops.Env{Pool: e.app.Pool, Bucket: e.bucket, Clock: e.clock, Auth: e.app.Auth, Out: &lockedBuffer{}, Operator: "owner", Notices: e.mode, ServerEnv: "prod", Version: "test"}
+	shared := &ops.Env{Pool: e.app.Pool, Bucket: e.bucket, Clock: e.clock, Auth: e.app.Auth, Out: &lockedBuffer{}, Operator: "owner", ServerEnv: "prod", Version: "test"}
 	const rounds = 20
 	var wg sync.WaitGroup
 	errs := make(chan error, 2*rounds)

@@ -108,8 +108,9 @@ import Testing
     }
 
     @Test func ruleTitles() {
-        #expect((1...9).allSatisfy { MessagesRule.title($0) != nil })
-        #expect(MessagesRule.title(0) == nil && MessagesRule.title(10) == nil)
+        // 1 to 9 for everyone; 10 and 11 are Site Comments' own (named on Notices, 2026-12-09).
+        #expect((1...11).allSatisfy { MessagesRule.title($0) != nil })
+        #expect(MessagesRule.title(0) == nil && MessagesRule.title(12) == nil)
         #expect(ReportCategory.allCases.map(\.rawValue) == [1, 2, 3, 4, 5])
     }
 

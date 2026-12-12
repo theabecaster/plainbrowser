@@ -173,6 +173,29 @@ public struct KeychainSecretStore: SecretStore {
         }.sorted { $0.hex < $1.hex }
     }
 
+    public func signOutTokenIDs() throws -> [ID16] {
+        let query: [CFString: Any] = [
+            kSecClass: kSecClassGenericPassword,
+            kSecUseDataProtectionKeychain: true,
+            kSecAttrService: configuration.service,
+            kSecAttrAccessGroup: configuration.appGroup,
+            kSecAttrSynchronizable: false,
+            kSecReturnAttributes: true,
+            kSecMatchLimit: kSecMatchLimitAll,
+        ]
+        guard process == .app else { throw SecretStoreError.appOnly }
+        var out: CFTypeRef?
+        let status = SecItemCopyMatching(query as CFDictionary, &out)
+        if status == errSecItemNotFound { return [] }
+        guard status == errSecSuccess else { throw SecretStoreError.keychain(status) }
+        let prefix = "sign-out-token."
+        let rows = out as? [[CFString: Any]] ?? []
+        return rows.compactMap { row -> ID16? in
+            guard let name = row[kSecAttrAccount] as? String, name.hasPrefix(prefix) else { return nil }
+            return Hex.decode(String(name.dropFirst(prefix.count))).flatMap(ID16.init)
+        }.sorted { $0.hex < $1.hex }
+    }
+
     public func keptAccountKeyIDs(_ account: ID16) throws -> [Bytes32] {
         let query: [CFString: Any] = [
             kSecClass: kSecClassGenericPassword,
@@ -194,6 +217,27 @@ public struct KeychainSecretStore: SecretStore {
             guard let name = row[kSecAttrAccount] as? String, name.hasPrefix(prefix) else { return nil }
             return Hex.decode(String(name.dropFirst(prefix.count))).flatMap(Bytes32.init)
         }.sorted { $0.hex < $1.hex }
+    }
+
+    public func resetProofNames() throws -> [ResetProofName] {
+        let query: [CFString: Any] = [
+            kSecClass: kSecClassGenericPassword,
+            kSecUseDataProtectionKeychain: true,
+            kSecAttrService: configuration.service,
+            kSecAttrAccessGroup: configuration.appGroup,
+            kSecAttrSynchronizable: false,
+            kSecReturnAttributes: true,
+            kSecMatchLimit: kSecMatchLimitAll,
+        ]
+        guard process == .app else { throw SecretStoreError.appOnly }
+        var out: CFTypeRef?
+        let status = SecItemCopyMatching(query as CFDictionary, &out)
+        if status == errSecItemNotFound { return [] }
+        guard status == errSecSuccess else { throw SecretStoreError.keychain(status) }
+        let rows = out as? [[CFString: Any]] ?? []
+        return rows.compactMap { row -> ResetProofName? in
+            (row[kSecAttrAccount] as? String).flatMap(ResetProofName.init(itemName:))
+        }.sorted { $0.itemName < $1.itemName }
     }
 
     public func syncedAccountKeyIDs(_ account: ID16) throws -> [Bytes32] {

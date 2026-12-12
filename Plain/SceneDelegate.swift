@@ -64,6 +64,13 @@ final class AppServices {
     /// Tracks pending notification taps from receipt and binds cold-launch taps to the first
     /// browser's initial side-pane ticket when it registers (B2).
     let notificationTargets = NotificationTargetBinder()
+    /// The account's moderation notices (`startMessages`, AppMessages.swift): nil until Messages.
+    var notices: NoticesCenter?
+    /// Keeps Notices following the account (`watchNoticesAccount`).
+    var noticesWatch: NoticesAccountWatch?
+    /// The open's toast offer under way (`offerOpenToast`), so overlapping triggers run once.
+    var noticeOffer: Task<Void, Never>?
+    var noticeOfferID = 0
     /// The windows Messages has met (`connectMessages`), once each.
     let messagesWindows = NSHashTable<BrowserViewController>.weakObjects()
     private lazy var syncHost = AppSyncHost(services: self)
@@ -247,6 +254,8 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     /// (docs/research/update-intro.md; `SceneDelegate+UpdateIntro`).
     var updateIntroWindow: UIWindow?
     var updateIntroController: IntroViewController?
+    /// The scene currently marked covered by this scene's update intro window.
+    var updateIntroCoveredScene: ObjectIdentifier?
     /// A splash that ended before the scene was active (a missed one, before the first frame):
     /// the update intro hears of it once the scene is.
     var updateIntroEndingWaitsForActive: String?
@@ -382,7 +391,11 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
             services.settingsSaved(settings, by: addressBarData)
         }
         // Read when a clear runs: the sync starts once the database is open.
-        sheets.didClearBrowsingData = { [services] in await services.systemSync?.browsingDataCleared() }
+        // An appeal's unsent words go with the clear too (review 105-1).
+        sheets.didClearBrowsingData = { [services] in
+            await services.systemSync?.browsingDataCleared()
+            await MainActor.run { services.notices?.clearDrafts() }
+        }
         let browser = BrowserViewController(
             session: self.session, data: addressBarData, sheets: sheets, launch: launch
         ) { [weak self] in
@@ -733,6 +746,10 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         launchSplash?.sceneDidLeave()
         if showedIntro || showedUpdateIntro { IntroMusic.introSceneDisconnected() }
         UpdateIntroAttempt.shared.sceneDisconnected(self)
+        if let sceneID = updateIntroCoveredScene {
+            updateIntroCoveredScene = nil
+            BrowserViewController.setSceneCover(.updateIntro, in: sceneID, covered: false)
+        }
         if let replayObserver { NotificationCenter.default.removeObserver(replayObserver) }
         CommandInbox.shared.handler = nil
         browser?.privateSceneDidLeave()
@@ -980,6 +997,13 @@ enum TestIsolationMarker {
     /// Key events that reached a browser window (Debug): the value's `keys:N`, so a UI test can
     /// tell a key the simulator never delivered from one Plain ignored.
     private static var keyEvents = 0
+    /// A tab switch is running or queued (Debug): the value's `swiping:1`, so a UI test sends its
+    /// next key once the slide before it ended.
+    private static var switching = false
+    /// Next Tab / Previous Tab presses that waited behind a running switch (Debug): `queued:N`.
+    private static var queuedPresses = 0
+    /// The moments UI tests wait on, counted (`TestIsolation.note`, Debug): `ev:name=N;...`.
+    private static var events: [String: Int] = [:]
 
     static func install(in window: UIWindow) {
         guard TestIsolation.isActive else { return }
@@ -1002,6 +1026,18 @@ enum TestIsolationMarker {
             keyEvents += 1
             for marker in markers.allObjects { marker.accessibilityValue = value }
         }
+        BrowserWindow.tabSwitchChanged = { now in
+            switching = now
+            for marker in markers.allObjects { marker.accessibilityValue = value }
+        }
+        TestIsolation.noted = { event in
+            events[event, default: 0] += 1
+            for marker in markers.allObjects { marker.accessibilityValue = value }
+        }
+        BrowserWindow.tabSwitchQueued = {
+            queuedPresses += 1
+            for marker in markers.allObjects { marker.accessibilityValue = value }
+        }
         #endif
     }
 
@@ -1016,7 +1052,7 @@ enum TestIsolationMarker {
         let mode = TestIsolation.mode.rawValue
         let base = storeReady ? "\(mode) \(TestIsolation.storeReadyValue)" : mode
         #if DEBUG
-        return "\(base) keys:\(keyEvents)"
+        return "\(base) keys:\(keyEvents) swiping:\(switching ? 1 : 0) queued:\(queuedPresses) ev:\(events.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: ";"))"
         #else
         return base
         #endif

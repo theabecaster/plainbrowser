@@ -2,6 +2,7 @@ import BackgroundTasks
 import BrowserCore
 import FeatureUI
 import Messages
+import Observation
 import ShellUI
 import UIKit
 
@@ -37,6 +38,14 @@ extension AppServices {
                 let target = self.notificationTargets.begin(frontBrowser: self.frontBrowser)
                 self.openRequestsFromNotification(service: service, target: target)
             },
+            openNotices: { [weak self] in self?.openNoticesFromNotification(service: service) },
+            // The account update while Plain is in front: no banner. Notices read again, and a
+            // banned account asks its standing, so a lifted ban opens Messages again at once.
+            accountUpdated: { [weak self] in
+                if service.account == .banned { Task { _ = try? await service.banRule() } }
+                guard let notices = self?.notices else { return }
+                Task { await notices.refresh(force: true) }
+            },
             prepareOpen: { [weak self] in
                 // Register the pending notification target synchronously at receipt (before any
                 // async push-thread resolution or cold-launch window creation; F1, B2).
@@ -54,6 +63,12 @@ extension AppServices {
                 }
             }
         )
+        // Moderation notices (docs/research/mod-notices-design.md §4): read when Plain becomes
+        // active with a session, never at launch; the Passport shows them.
+        let notices = NoticesCenter.live(messages: service)
+        self.notices = notices
+        PassportHost.shared.notices = notices
+        watchNoticesAccount(service: service, notices: notices)
         PassportNotifications.onAuthorized = { MessagesPush.registerIfAuthorized() }
         // iOS's notification answer, read now and on each return to Plain: the Turn On card after
         // a sign-up and the conversation's line decide from it.
@@ -87,10 +102,29 @@ extension AppServices {
                 _ = browser.openMessages(conversationID: id, cause: .late(ticket, door: "passport"))
             }
         }
+        // Notices' support line and Rules: a tab in the window in front, the Passport closed.
+        // Capture originating browser and ticket synchronously at the tap, BEFORE Passport
+        // dismissal; delivery targets `frontBrowser` as on dev, dropping only the pane step if
+        // another window is in front or the originating window closed.
+        PassportHost.shared.prepareOpenURL = { [weak self] in
+            let origin = self?.frontBrowser
+            let ticket = origin?.sidePaneTicket()
+            return { [weak self, weak origin] url in
+                guard let browser = self?.frontBrowser else { return }
+                guard browser === origin, let ticket else {
+                    browser.openDroppingPane(externalURL: url, door: "passport.url.otherWindow")
+                    return
+                }
+                browser.open(externalURL: url, cause: .late(ticket, door: "passport.url"))
+            }
+        }
         // The event stream is held only while Plain is in front (docs/messages-api.md §6).
         let center = NotificationCenter.default
-        center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in
-            MainActor.assumeIsolated { service.setActive(true) }
+        center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                service.setActive(true)
+                self?.checkNotices(service: service, activation: true)
+            }
         }
         center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { _ in
             MainActor.assumeIsolated {
@@ -100,8 +134,11 @@ extension AppServices {
                 if service.account.account != nil { MessagesBackgroundRefresh.schedule() }
             }
         }
-        if UIApplication.shared.applicationState != .background { service.setActive(true) }
         for browser in browsers.allObjects { connectMessages(to: browser) }
+        if UIApplication.shared.applicationState != .background {
+            service.setActive(true)
+            checkNotices(service: service)
+        }
         return service
     }
 
@@ -130,6 +167,11 @@ extension AppServices {
             },
             sendInMessages: { [weak browser] card, over in browser?.sendInMessages(card: card, from: over) }
         )
+        if let notices {
+            browser.attachNotices(notices) { [weak self, weak browser] in
+                self?.offerOpenToast(in: browser, isRetry: true)
+            }
+        }
         browser.startMessagesIfNeeded()
     }
 
@@ -222,11 +264,116 @@ extension AppServices {
         }
     }
 
-    /// The window the user is in: where a notification's conversation and a finished sign-in show.
+    // MARK: Notices
+
+    /// Plain became active (or the account settled): read Notices with any session of the
+    /// account, banned too, and offer the one toast of this open. Signed out, they go.
+    private func checkNotices(service: MessagesService, activation: Bool = false) {
+        guard let notices else { return }
+        // A new open allows one toast again; an account change inside an open does not.
+        if activation { notices.beginOpen() }
+        if !Self.noticesFixtures, service.account == .signedOut || service.account == .signInAgain {
+            notices.reset()
+            return
+        }
+        offerOpenToast(force: true)
+    }
+
+    /// The one toast-offer path for this open, shared by activation, account changes and a
+    /// blocked offer's retry: reads the list fresh, then asks the window to claim and show the
+    /// open's toast (owner, 127-2). On a page-free retry (`isRetry`), claims only after a
+    /// successful fresh read; if the read fails, nothing is claimed and `retryOwed` stays set for
+    /// a later free moment in this open (review 134-5).
+    private func offerOpenToast(in browser: BrowserViewController? = nil, force: Bool = false, isRetry: Bool = false) {
+        guard let service = messages, let notices, Self.canOfferNotices(for: service) else { return }
+        if !force, noticeOffer != nil { return }
+        noticeOfferID &+= 1
+        let mine = noticeOfferID
+        noticeOffer = Task { @MainActor [weak self, weak browser] in
+            defer {
+                if let self, self.noticeOfferID == mine { self.noticeOffer = nil }
+            }
+            await notices.refresh(force: true)
+            guard let self, self.noticeOfferID == mine else { return }
+            if isRetry, !notices.hasFreshList { return }
+            await (browser ?? self.frontBrowser)?.offerNoticeToast(notices, requireFresh: isRetry)
+        }
+    }
+
+    /// Whether Notices may be read and offered for `service` right now. In the background (a
+    /// refresh wake, an inline reply) nothing is read or told: the next open does it.
+    private static func canOfferNotices(for service: MessagesService) -> Bool {
+        if noticesFixtures { return true }
+        switch service.account {
+        case .needsHandle, .settingUp, .ready, .banned:
+            return UIApplication.shared.applicationState == .active
+        case .signedOut, .signInAgain, .loading, .updateRequired:
+            return false
+        }
+    }
+
+    /// The account's state as it changes: a sign-in, a ban met on a call, a sign-out. Notices
+    /// follow it (another account never sees this one's entries).
+    private func watchNoticesAccount(service: MessagesService, notices: NoticesCenter) {
+        noticesWatch = NoticesAccountWatch(service: service) { [weak self] before, now in
+            // Only a change of whose account it is, or of banned, reads again. A ban keeps the
+            // account (its state has no id), so only two different ids are another account.
+            let ids = (before?.account?.id, now.account?.id)
+            let other = ids.0 != nil && ids.1 != nil && ids.0 != ids.1
+            let arrived = ids.0 == nil && ids.1 != nil
+            let ended = now == .signedOut || now == .signInAgain
+            guard other || arrived || ended || (now == .banned) != (before == .banned) else { return }
+            if other, !Self.noticesFixtures { notices.reset() }
+            self?.checkNotices(service: service)
+        }
+    }
+
+    /// A fixtures run's Notices (`-PlainNotices`) never follow Messages' own account.
+    private static var noticesFixtures: Bool {
+        #if DEBUG
+        NoticesFixtures.requested != nil
+        #else
+        false
+        #endif
+    }
+
+    /// The account update's tap (docs/messages-api.md §12b): Notices on the Passport, once the
+    /// window and the account are ready. Without Notices on this server, the Passport alone.
+    private func openNoticesFromNotification(service: MessagesService) {
+        // No toast in this open from the tap on, even one its activation, still to come, claims.
+        notices?.notificationTapped(active: UIApplication.shared.applicationState == .active)
+        notificationOpen?.cancel()
+        notificationOpen = Task { @MainActor [weak self] in
+            let deadline = ContinuousClock.now + .seconds(NotificationChoices.openWait)
+            @MainActor func waiting() -> Bool {
+                guard let browser = self?.frontBrowser, browser.canOpenMessages, PassportHost.shared.isInstalled else { return true }
+                return service.account == .loading
+            }
+            while waiting(), ContinuousClock.now < deadline {
+                try? await Task.sleep(for: .milliseconds(100))
+                if Task.isCancelled { return }
+            }
+            guard self?.frontBrowser != nil, let notices = self?.notices else { return }
+            // Notices are what this open shows, at once: no toast over them, and the list read
+            // again behind them.
+            switch notices.openFromNotification() {
+            case .notices: PassportHost.shared.present(route: .notices)
+            case .passport: PassportHost.shared.present()
+            }
+        }
+    }
+
+    /// The window the user is in: where a notification's conversation, Notices, and a finished
+    /// sign-in show. Prefers an active scene first (on multi-scene iPads a background scene's
+    /// window can still report `isKeyWindow`).
     private var frontBrowser: BrowserViewController? {
         let all = browsers.allObjects
-        return all.first { $0.view.window?.isKeyWindow == true }
-            ?? all.first { $0.view.window?.windowScene?.activationState == .foregroundActive }
+        let active = all.filter { $0.viewIfLoaded?.window?.windowScene?.activationState == .foregroundActive }
+        return active.first { $0.viewIfLoaded?.window?.isKeyWindow == true && !SceneCover.shared.isCovered($0.viewIfLoaded?.window?.windowScene) }
+            ?? active.first { $0.viewIfLoaded?.window?.isKeyWindow == true }
+            ?? active.first { !SceneCover.shared.isCovered($0.viewIfLoaded?.window?.windowScene) }
+            ?? active.first
+            ?? all.first { $0.viewIfLoaded?.window?.isKeyWindow == true }
             ?? all.first
     }
 }
@@ -266,5 +413,35 @@ extension SceneDelegate {
     /// which signs in and up in place on the step. Started when the step first comes.
     var messagesEngine: IntroMessagesEngine {
         { AppServices.shared.startMessages() }
+    }
+}
+
+/// Calls back when Messages' account state changes (Observation), with the state before.
+@MainActor
+final class NoticesAccountWatch {
+    private let service: MessagesService
+    private let changed: @MainActor (_ before: MessagesAccountState?, _ now: MessagesAccountState) -> Void
+    private var last: MessagesAccountState?
+
+    init(service: MessagesService, changed: @escaping @MainActor (MessagesAccountState?, MessagesAccountState) -> Void) {
+        self.service = service
+        self.changed = changed
+        last = service.account
+        observe()
+    }
+
+    private func observe() {
+        withObservationTracking {
+            _ = service.account
+        } onChange: { [weak self] in
+            Task { @MainActor in self?.fire() }
+        }
+    }
+
+    private func fire() {
+        let now = service.account
+        if now != last { changed(last, now) }
+        last = now
+        observe()
     }
 }

@@ -54,6 +54,122 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   state per window; the button, the pane and the full-screen surface are drawn from it, and the
   surface turns around mid-way, so the last tap wins (docs/decisions.md, "A control never stores
   the state it shows"). Not run: a fold in the middle of the motion (needs the device's hinge).
+
+- **Notices: saved appeal meeting 409 changed shows no line saying it was not sent (lead,
+  mod-notices-app review, 2026-12-12):** a saved appeal sent after a hold became a removal meets
+  `409 changed`. The field goes back to editing with no line saying the appeal was not sent. Keep
+  the draft and say the decision changed (needs an owner string). (Codex MINOR, bc59cf1f5.)
+
+- **Notices: appeal counter VoiceOver reads "100 characters over" past saturation (lead,
+  mod-notices-app review, 2026-12-12):** past the counter's bound VoiceOver says "100 characters
+  over" when 500 must go. Say "100+ over" once the count saturates (needs an owner string). (Codex
+  MINOR, bc59cf1f5.)
+
+- **Notices: server accepts "context" answer on a messages-based ban (lead, mod-notices-app review,
+  2026-12-12):** the server accepts the `context` answer for a ban based on messages, and the banned
+  Passport then says Plain reviewed the surrounding comments. Restrict that answer to comment
+  decisions in the ops CLI, or word it by the ban's basis. (Codex MINOR, bc59cf1f5.)
+
+- **Notices: ledger keeps claimed or toast on non-current presence (lead, mod-notices-app review,
+  2026-12-12):** the ledger keeps `claimed` or `toast` on a first presence or a newer revision that
+  says `current: false`. Delivery checks stop any toast, but the stored facts disagree. Clear both
+  flags on every non-current presence. The server never sends this today. (Codex MINOR, e251ae391.)
+
+- **Notices: unrecognized 401 resets Notices and erases drafts (lead, mod-notices-app review,
+  2026-12-12):** a 401 without `session_invalid` (a proxy or a broken server) resets Notices and
+  erases saved appeal drafts even though Messages keeps the session. Treat an unrecognized 401 as a
+  failed request. (Codex MINOR, e251ae391.)
+
+- **Notices: comment restored while site comments are off never reads as back (lead, mod-notices-app
+  review, 2026-12-12):** pre-existing on `dev`: a comment restored while its site has comments
+  switched off is recorded as not readable. When the site reopens, it never reads as back. Check
+  readability again for reversed comments whose target still exists. (Codex MINOR, e251ae391.)
+
+- **Notices: Find on Page does not hold open toast (lead, mod-notices-app review, 2026-12-12):**
+  Find on Page does not hold the open's toast. With the find bar and keyboard up, a pending toast
+  can show over them. Add the find navigator to the toast's free check and its page-free watch.
+  (Codex MINOR, 0ecb1ad63.)
+
+- **Notices: unsent appeal draft on a second phone deleted on appeal_exists (lead, mod-notices-app
+  review, 2026-12-12):** an unsent appeal draft on a second phone is deleted when the first phone's
+  appeal lands. Phone A sends an appeal while phone B has different words typed; B's send gets 409
+  `appeal_exists` and B's words go. The same happens when a send's success answer is lost and the
+  person edits before the retry. The appeal stands (one per decision), only the second wording is
+  lost. A possible "Copy your words" action on a sent appeal waits for the owner's string. (Codex
+  139-1, MINOR by lead ruling, 0ecb1ad63.)
+
+- **Notices: account push over friend-request Report sheet (lead, mod-notices-app review,
+  2026-12-12):** an account push tapped while the Passport's friend-request Report sheet is open
+  opens Notices under that sheet; on a wide screen the list can acknowledge entries the sheet
+  covers. Dismiss Passport-owned UIKit sheets before opening Notices. (Codex MINOR, 5f6f6763b.)
+
+- **Notices: address search sheet does not hold open toast (lead, mod-notices-app review,
+  2026-12-12):** the address search sheet does not hold the open's toast, so a toast claimed while
+  search is open can show over the search results. Add the sheet's open state to the toast's free
+  check and its page-free watch. (Codex MINOR, 5f6f6763b.)
+
+- **Notices: cold-launch splash window not counted as a cover (lead, mod-notices-app review,
+  2026-12-12):** the cold-launch splash window does not count as a cover, so a fast read can spend
+  part of the toast's four seconds behind the splash. Register the splash as a scene cover until
+  its window goes. (Codex MINOR, 5f6f6763b.)
+
+- **Notices: banned Passport acknowledgment after ban lifted (lead, mod-notices-app review,
+  2026-12-12):** if the server lifts a ban while the banned Passport's acknowledgment is on its
+  way, a later round can acknowledge the reversal although the banned section no longer shows it.
+  Check each round that the asked id is still the standing ban. (Codex MINOR, 5f6f6763b.)
+
+- **Notices: model test L4 owed-toast tracking (lead, mod-notices-app review, 2026-12-12):** the
+  model test's L4 check records a toast owed only when the fixture hears its acknowledgment, so a
+  change that never offers an eligible removal could pass. Track owed toasts apart from
+  acknowledgments. (Codex MINOR, 5f6f6763b.)
+
+- **Notices: cold push launch drops route after ten seconds (lead, mod-notices-app review,
+  2026-12-12):** on a cold push launch where the account takes more than ten seconds to load, the
+  Notices route is dropped. Keep the route until the account settles; drop it on sign-out. (Codex
+  MINOR, 5f6f6763b.)
+
+- **Open flakes (ci-green, 2026-12-12):**
+  - **`WebEngineTests` `TierTests/forwardFromAHeldFormResultSendsOnlyThePageGoneForwardTo`:**
+    hit a 60 s "timed out waiting for forward" failure once under load. Cause is open.
+  - **`MessagesTests` `PendingRequestSendTests/aLinkCardGoesAsTheRequestsMessageWithItsPicture`:**
+    hit a 30 s wait for Ben's card picture. A probe disproved the theory that the drain sends the
+    card before its picture; cause is open.
+  - **`MessagesTests` `AcceptProofTests/aPhotoUploadedOnABareAcceptIsNotPostedPastTheCutOver`:**
+    failed 1 of 3 runs alone with a 30 s timeout at load around 60 on `dev` `6f6635143`, after the
+    engine leak fix. Cause is open.
+  - **`MessagesTests` `ResetProofTests` (`aSessionEndedWithoutProofKeepsNothing`,
+    `aSignOutThatCannotKeepItsTokenFails`, `aRefusedReadOfAPendingSignOutLosesNothing`) and
+    `AccountLifecycleTests/aPhoneWithoutTheKeyWaitsAsksAndReplacesOnlyWhenTaken`:** failed in
+    full-target runs on `dev` `6f6635143` on a test Mac. Not yet triaged.
+  - **`MessagesTests` `CardBuilderPlatformTests/anInstagramShareLinkBuildsTheReelsCard`:**
+    failed once in a full-target run because the card built without its picture. Not yet triaged.
+  - **UI tests (`LaunchTests/testReturnAfterALongTimeOpensAFreshSearchThatOpensANewTab`):**
+    hit one 60 s idle stall while typing after the `TestAnimationIdle` idle fix. Cause is open.
+  - **UI tests (`SwipeBackTests/testConversationContentSwipePopsOffABubble`, quarantined):**
+    a 24-run probe on the iPhone 17 simulator under load reproduced the bounce twice. In both,
+    UIKit's own interactive content pop cancelled at release (68 % complete, negative completion
+    velocity) with no app code or re-push running. The test's long swipe ends with a hold that slows
+    the finger near UIKit's complete-or-cancel boundary; owed: a release UIKit always completes.
+  - **`server/internal/flowtest` X1 log secret check (NOTE):**
+    does not register the signed Apple notification payloads (JWTs) built in `apple_flow_test.go`
+    (around lines 315 and 350), so logging one would not be caught. Owed: register them as secrets.
+
+- **reset-extra: review findings left open at merge (lead, 2026-12-12):**
+  the lead accepted these non-blocking review findings as follow-ups (lane `account-session-object` for the lifecycle ones):
+  (a) Failed-write edge: if the server confirms Delete Account but writing `pending-deletes.json` fails, and the person then signs out offline before another request hears `account_deleted`, Sign Out removes the last session reference without recording the deletion debt; when the pending sign-out is later confirmed, the deleted account's synced keys stay on the phone (`AccountLifecycle.swift` ~549-573, 624-633, 829-835). Proposed fix: keep the confirmed deletion in memory after the failed write and require it to be saved before a later Sign Out removes the session reference.
+  (b) Test gap: no engine test keeps `signouts.json` unreadable (an I/O error, not malformed JSON) through a background refresh to prove one server sign-out and no duplicate after storage returns (`AccountLifecycleTests.swift` ~686-812).
+  (c) Test gap: the Start Fresh limit flow test does not assert `retry_after_s` right after the extra replacement, while all four replacements are in the window, against the second replacement's expiry (`server/internal/flowtest/reset_extra_flow_test.go` ~81-106).
+  (d) Doc: `docs/messages-auth.md` §7.8 says a malformed `ended` list compares nothing; a structurally invalid `ended` value (e.g. a JSON object) is refused with 400 by normal JSON validation before the limit check, and only malformed token strings inside an array are ignored (`server/internal/devices/handlers.go` ~158-175).
+  (e) Test design: the lifecycle property test (`AccountLifecyclePlanTests`) drives its own gate and executor loop rather than the engine's, checks clean-start convergence every sixth step rather than after each injected failure, and its I4 oracle still filters vault names by account; the Start Fresh "nothing sent" check is recorded after success rather than at the transport.
+  (f) UI: `PassportFlow.startNewAccount` loses `.noAccount` when Sign Out fails, so "Use a New Account" disappears until the screen is opened again.
+
+- **Account lifecycle holes found by reset-extra review round 26, pre-existing on dev (lead, 2026-12-12):**
+  four pre-existing lifecycle holes on `origin/dev` belong to the later lane `account-session-object`:
+  (a) Delete Account races a sign-in: `deleteAccount()` (`Packages/PlainKit/Sources/Messages/Engine/MessagesEngine+Account.swift:1807-1823` on `origin/dev`) awaits `POST /v1/account/delete` under account A's token and then erases whatever session is current, so if account B was adopted meanwhile, B's local data and keys are erased; the event should carry the account and session it was made under.
+  (b) An unreadable session at boot is treated as ended: `bootOnce` (`Packages/PlainKit/Sources/Messages/Engine/MessagesEngine.swift:587-597` on `origin/dev`) sets `session.invalid` when the `.session` read fails, so a later Sign Out holds no token and keeps no pending sign-out while the session stays live on the server; unknown validity should stay unknown until a successful read.
+  (c) A refused check-credential write has no recovery: `handleSessionError` (`Packages/PlainKit/Sources/Messages/Engine/MessagesEngine.swift:791-793` on `origin/dev`) writes `.endedSession` with `try?` and then deletes the session token, so a later `account_deleted` can no longer be heard (`docs/messages-auth.md` §7.7); the write should be a prerequisite of deleting its source, or rebuilt at the next start.
+  (d) A failed session-file removal is ignored at erase: `eraseLocalNow` (`Packages/PlainKit/Sources/Messages/Engine/MessagesEngine+Account.swift:1978` on `origin/dev`) ignores `saveSession()`'s result, so after Delete Account a stale session file returns at restart and Passport shows "Sign in again" for a deleted account; erase completion should include the session file.
+
 - **Other devices: slow clock future-date pruning (lead, fix-reinstall-devices review, 2026-12-12):**
   a slow local clock plus an old own save can prune a live entry locally until that phone sends
   again (at most a day). Bound future-date pruning by confirmed server-dated rows. (Codex MINOR,
@@ -107,6 +223,19 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   signed-in Passport (Edit Profile, Add Friends' search); the report sheet is as it was.
   docs/decisions.md, "The keyboard sheet holds still while it is dragged".
 
+- **Moderation should tell the right people, with a screen and an appeal (owner, 2026-12-09):**
+  "the appropriate ones should notify the appropriate parties… don't overdo it, sometimes people
+  don't have to know. Or also through a notification in our app and maybe some sort of screen
+  that shows what happened; others can appeal etc." App side built on branch `mod-notices-app`
+  (server side on dev since 2026-12-11; app unmerged): Passport > Notices only while there is an entry,
+  one quiet toast per change at the next open (never for a hold), an appeal in place, the banned
+  Passport's appeal, and the account push opening Notices. docs/ui-reference.md, "Notices";
+  decision: "Moderation notices in the app".
+  Wording (owner, 2026-12-10): keep "A person at Plain decided this." (the footnote on an active
+  removed-comment or ban entry) and "Plain acted on it." (a reporter's Report Reviewed entry when
+  the report was acted on) as written. Review had suggested removing the first and naming the
+  outcome, or "Your report was reviewed", for the second; both suggestions were declined.
+
 - **Hidden messages: the reveal looks weird, a scroll jump, unclear rules (owner, 2026-12-09
   night, from his phone):** "the hidden to show animation needs to be reviewed, seems weird; also
   that whole feature needs to be reviewed too: I got a weird scroll up trying to see it; needs to
@@ -121,6 +250,7 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   same day ("sounds good to me"): Hide Again, or hiding the last message that shows, also ends the
   visit, so the next show asks (otherwise a cover put back by hand would open for anyone who taps
   it).
+
 - **The bottom bar stutters while scrolling, on a regular iPhone (owner, 2026-12-09, a TestFlight
   tester's video beside Basement Browser):** "it is sort of the handling of the conversion of the
   bar as we scroll." Fixed on branch `bar-scroll-stutter`, for the next TestFlight once merged.

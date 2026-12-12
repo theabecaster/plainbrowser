@@ -38,6 +38,15 @@ extension BrowserViewController {
         center.arrive(url, in: self, cause: cause)
     }
 
+    /// Runs `open(externalURL:)`'s content flow while dropping only the side-pane change (when
+    /// deferred work such as a Passport link lands in another window or without a bound ticket).
+    public func openDroppingPane(externalURL url: URL, door: StaticString) {
+        guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else { return }
+        Signposts.signposter.emitEvent(Signposts.linkFromOtherApp)
+        dropStalePaneIntent(door: door)
+        _ = showArrivalContent(url, offersRedirects: false)
+    }
+
     /// The tab for a link from outside that no app took, loading it. With `offersRedirects`, the
     /// load's redirect hops are offered to apps until the page commits (a tracker link that ends
     /// in an app), and the tab closes when one takes it.

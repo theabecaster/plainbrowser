@@ -197,8 +197,8 @@ extension ControlRules {
         case .find: return !state.isEditing && findOnPage
         case .findNext, .findPrevious: return state.isFindOpen
         case .addFavorite, .readLater: return !state.isEditing && favorite
-        case .nextTab: return state.hasNext
-        case .previousTab: return state.hasPrevious
+        case .nextTab: return state.hasNext || state.isSwitchingTabs
+        case .previousTab: return state.hasPrevious || state.isSwitchingTabs
         case .selectTab(let number): return number == 9 ? tabsInList > 0 : number <= tabsInList
         // Over the open field too, as in Safari: the field closes into the switcher (a New Tab
         // whose field is up has its card like any tab).

@@ -89,6 +89,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     var fullPageProbe: FullPageProbe?
     /// The Messages phase 0 proofs (`-PlainProofs`, isolated runs only; `Proofs/`).
     var proofs: ProofsController?
+    /// Unit tests only: invoked at the end of `tabSwitchStateDidChange()`.
+    var onMenusRefreshedForTests: (() -> Void)?
     #endif
     /// Messages on this window: its full-screen surface and the post tabs' ways back (`Messages/`).
     let messagesUI = MessagesShellState()
@@ -1386,6 +1388,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     /// address: if its site can't be found, Plain corrects it, offers sites or searches
     /// (`+DidYouMean`).
     func load(_ url: URL, kind: VisitKind = .link, typed: String? = nil) {
+        // Navigating the page under the user's action drops any running tab slide and its queue.
+        tabsUI.swipe.cancel()
         // A new address replaces the page the launch picture shows.
         dropLaunchCover(animated: true)
         let tab = tabForSubmittedAddress()
@@ -2068,12 +2072,16 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
 
     func goBack() {
         guard canGoBack else { return Haptic.nothingThere.play() }
+        // Going back under the user's action drops any running tab slide and its queued presses.
+        tabsUI.swipe.cancel()
         Signposts.signposter.emitEvent(Signposts.navBack)
         performBack()
     }
 
     func goForward() {
         guard let tab = currentTab, !isShowingReader, tab.canGoForward else { return Haptic.nothingThere.play() }
+        // Going forward under the user's action drops any running tab slide and its queued presses.
+        tabsUI.swipe.cancel()
         Signposts.signposter.emitEvent(Signposts.navForward)
         dropLaunchCover(animated: true)
         tab.goForward()
@@ -2538,8 +2546,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         // Print and Save as PDF live here, where Safari and Chrome keep them (state rules §4).
         let sheet = UIActivityViewController(activityItems: items, applicationActivities: exportActivities(currentRules()))
         sheet.completionWithItemsHandler = { [weak self, weak sheet] type, completed, _, _ in
-            guard completed, let type, let sheet else { return }
-            self?.runExportActivity(type, after: sheet)
+            if completed, let type, let sheet { self?.runExportActivity(type, after: sheet) }
         }
         sheet.popoverPresentationController?.sourceItem = source ?? pill
         present(sheet, animated: true)

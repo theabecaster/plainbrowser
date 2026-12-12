@@ -13,7 +13,17 @@ public enum NotificationPresenter {
     /// The whole of the extension's work for one push: read the shared Keychain and the snapshot,
     /// decide, and build what iOS shows.
     public static func process(_ original: UNNotificationContent) async -> UNNotificationContent {
-        guard NotificationProcessor.info(userInfo: original.userInfo) != nil else { return original }
+        guard NotificationProcessor.info(userInfo: original.userInfo) != nil else {
+            if NotificationChoices.isAccountUpdate(category: original.categoryIdentifier, userInfo: original.userInfo) {
+                // Signed out on this device: Plain's quiet signed-out row, as for any push.
+                if let environment = MessagesSharedEnvironment.current(),
+                   let session = MessagesSessionFile.read(environment.files.session), !session.signedIn {
+                    return signedOut(original)
+                }
+                return accountUpdate(original)
+            }
+            return original
+        }
         guard let environment = MessagesSharedEnvironment.current() else { return unopened(original) }
         let secrets = KeychainSecretStore.make(configuration: environment.keychain, process: .appExtension)
         // What a killed extension left behind goes first, whatever this push is.
@@ -40,6 +50,18 @@ public enum NotificationPresenter {
             return signedOut(original)
         }
         return shown
+    }
+
+    /// The moderation push (api §12b) shows only Plain's generic words, whatever came with it:
+    /// no title, subtitle, picture or other text reaches the lock screen. Its key's words, in the
+    /// phone's language, never a body the payload carried beside the key.
+    static func accountUpdate(_ original: UNNotificationContent) -> UNNotificationContent {
+        guard let c = original.mutableCopy() as? UNMutableNotificationContent else { return original }
+        c.title = ""
+        c.subtitle = ""
+        c.body = Bundle.main.localizedString(forKey: NotificationChoices.accountUpdateKey, value: nil, table: nil)
+        c.attachments = []
+        return c
     }
 
     /// What shows when the push cannot be opened in time or at all: "New message", passive and

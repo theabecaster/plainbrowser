@@ -56,6 +56,9 @@ protocol MessagesBackend: Sendable {
     var clientHeader: String { get }
     /// Sends `request` with the bound session's token. Any HTTP status is returned, not thrown.
     func authorizedData(for request: URLRequest) async throws -> (Data, HTTPURLResponse)
+    /// Sends `request` with any session's token: bound or not, banned too (the account's own
+    /// Notices, docs/messages-api.md §12b). Any HTTP status is returned, not thrown.
+    func accountData(for request: URLRequest) async throws -> (Data, HTTPURLResponse)
 
     // Account.
     /// `name`: the one Apple shared, kept for a new account's profile.
@@ -63,7 +66,7 @@ protocol MessagesBackend: Sendable {
     func signInForDevelopment(name: String) async throws
     func checkHandle(_ handle: String) async throws -> HandleAvailability
     func setHandle(_ handle: String) async throws
-    func signOut() async
+    func signOut() async throws
     func registerPushToken(_ token: Data, sandbox: Bool) async
     /// Sets Messages up again on this device with a new account key, after the person chose to
     /// (`.keyMissing`). Throws `.reauthRequired` when the sign-in is not fresh.

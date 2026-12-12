@@ -125,7 +125,7 @@ Auth §4A owns the rules. The wire:
 |---|---|---|
 | `POST /v1/account/identity` (idem) | `device_id`, `account_key`, `list` {`dl`, `sig`} (version 1, this device only), `prekeys` [{`pk`, `sig`}] (5 windows) | 200 `{"version": 1}`. First device of a new account; binds the session to `device_id`. 409 `identity_exists` if the account already has a key |
 | `POST /v1/devices` (idem) | `device_id`, `list` (current + 1, adding `device_id`; it may remove other devices in the same version, protocol §5 "Returning"), `prekeys` | 200 `{"version": n}`. A new device of an existing account, or a phone returning after its session ended; binds the session. 409 `version_conflict` with the current list. 400 `too_many_devices` when the new list holds more than 5 |
-| `POST /v1/account/identity/replace` (idem) | `device_id` (new), `account_key`, `list`, `prekeys` | 200 `{"version": n}`. Protocol §6; binds the session to the new `device_id`. 403 `reauth_required`. 429 `rate_limited` with `retry_after_s` after 3 replacements in 24 hours (review accounts exempt; checked before the grant is spent). Ends every other session of the account, bound or unbound, with the reason `device_replaced`, and queues one email to the account's address (§4D) |
+| `POST /v1/account/identity/replace` (idem) | `device_id` (new), `account_key`, `list`, `prekeys`; optional `ended` (up to 16 base64url tokens, auth §7.8) | 200 `{"version": n}`. Protocol §6; binds the session to the new `device_id`. 403 `reauth_required`. 429 `rate_limited` with `retry_after_s` after 3 replacements in 24 hours (review accounts exempt; checked before the grant is spent), unless `ended` proves this phone was the account's before the run's first, once in any 24 hours (auth §7.8). Ends every other session of the account, bound or unbound, with the reason `device_replaced`, and queues one email to the account's address (§4D) |
 | `PUT /v1/account/devices` | `list` {`dl`, `sig`} | 200 `{"version": n}`. Removals and other changes by a bound device. 409 `version_conflict` with the current list |
 | `GET /v1/accounts/{account_id}/devices` | — | 200, below. 404 `not_found` |
 | `GET /v1/accounts/{account_id}/devices/history?after=v&limit=n` | — | 200 `{"lists": [{"dl", "sig"}]}`: lists with version > `v`, ascending, `limit` ≤ 100 (default 100). Includes lists signed by retired keys (protocol §5, §10) |
@@ -259,7 +259,8 @@ account's devices accepted, kept once per record id, numbered per account by `po
 
 **Start Fresh** (`identity/replace`, §4): limited to 3 in 24 hours per account, counted from
 `retired_account_keys` under the account lock; review accounts (`email_identities.review`) are
-exempt. The replacing transaction ends every other session of the account and writes one
+exempt. One more in any 24 hours goes to a phone whose `ended` list proves it was the account's
+before the run's first Start Fresh (auth §7.8). The replacing transaction ends every other session of the account and writes one
 `start_fresh_mail` row; the minute job `start_fresh_mail` sends one text-only email ("Your Plain
 messages were reset": what happened, then three steps if it was not you; no link) to the account's address when it has one and it is not a
 review address, counted against the daily send budget. The row goes once the email is sent or
@@ -870,10 +871,9 @@ as on every route. Every member below is required and no other is accepted (400 
 
 The affected person's side of moderation (docs/research/mod-notices-design.md §4, §6, §7). What
 Plain did to the person's own comment or account, the rule, and an appeal; and, for a person
-who reported, whether Plain acted. The server records every decision whatever the flag says;
-the four routes below answer only while `PLAIN_MOD_NOTICES` is `routes` or `all` (default
-`off`): otherwise every one is 404 `not_found`, and the app shows no Notices row and keeps the
-ban notice's support link.
+who reported, whether Plain acted. The server records every decision, and the four routes below
+always answer (an older server without them answers 404 `not_found`, and the app shows no
+Notices row and keeps the ban notice's support link).
 
 All four take any session of the account, **banned, unbound or without a handle too**
 (`NeedBanOK`), read and write only the caller's own entries, and answer `Cache-Control:
@@ -895,7 +895,8 @@ Notice = {
   "host": "example.com" | null,                 // comment, and a comment report's site
   "text": "…" | null,        // the person's own comment text as it was; null for a ban and a report entry
   "state": "active" | "reversed" | "closed",    // closed: the author deleted the comment; a report entry is always closed
-  "restored": true | false | null,              // a reversed comment: readable again or not
+  "restored": true | false | null,              // a reversed comment: readable again now or not
+  "current": true,           // false once the target has a newer decision: an unban followed by a new ban, a restored comment held or removed again
   "outcome": "acted" | "no_action" | null,      // report entry only: "Plain acted on it." / "No rule was broken."
   "appeal": null | {"state": "waiting" | "upheld" | "reversed" | "withdrawn", "at": <ms>,
                     "answered_at": <ms> | null, "answer": "kept" | "rule" | "context" | null,
@@ -934,7 +935,7 @@ session's), 10 a day per source address (`appeal_account`, `appeal_device`, `app
 refused or failed appeal counts toward none of these three (only toward the reads, as every
 signed-in, well-formed appeal call does).
 
-**The push** (`PLAIN_MOD_NOTICES=all`): a plain alert, not the message pipeline, for a ban, an
+**The push**: a plain alert, not the message pipeline, for a ban, an
 unban, an appeal's answer, and the reversal of a removal the person was shown: payload exactly
 `{"aps": {"alert": {"loc-key": "An update about your account"}, "mutable-content": 1}}`, collapse id
 `plain.account`, no rule, site or handle. `mutable-content` lets the app's notification extension

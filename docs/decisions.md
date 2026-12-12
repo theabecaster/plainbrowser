@@ -5480,6 +5480,62 @@ keyboard as they were.
   idled again. A start screen off screen, or under a hidden or clear view, now sets its alphas
   without the fade; there was nothing to see.
 
+**Freed states report their stop (2026-12-10, ipad-idle).** The keyboard fix above closed one
+path. The iPad stalls after `typeText("<url>\n")` (IPadSplitTests, DuoTests, SidebarBarTests,
+TopBarOrderTests) came back from another. The smallest repro,
+`SearchSheetIdleTests.testSubmittingAnAddressLetsTheAppIdle`, stalled in 1 of 10 iterations
+on an iPad Pro 13" simulator. In that launch, and in no other, the probe caught one state
+"freed with 1 open": the keyboard's 0.38 s move (the shortcuts bar's `bounds` and `position`,
+the keyboard glass's opacity and filters). It was freed 0.17 s after `typeText`'s second
+hardware-keyboard flip. UIKit freed the state without calling its stop, so XCUITest's count
+never came back to zero. As before, nothing is left on any layer, and nothing the app does
+starts it.
+
+The cure covers every such state, not one keyboard path. XCTest's counter is
+`+[XCTAnimationsIdleNotifier animationDidStart]` and `animationDidStop`, called from its
+wrappers of the two `UIViewAnimationState` callbacks. In Debug builds under test isolation,
+`Plain/TestAnimationIdle.swift` installs its hooks in `Plain/main.swift` before `UIApplicationMain`
+so every UIKit animation start the app makes is observed from the first callback (an idempotent
+fallback call remains in `AppDelegate` before `IdleProbe`; if the early install ever misses,
+`installedBeforeLaunch` stays false and synthetic stops are suppressed for the whole run). It keeps
+a small `Ledger` on every state that starts, counting its open starts.
+- **Flush only when nothing is live (`liveOpen` / `phantom`, 2026-12-12, `fix-dev-flakes-c`).**
+  Five review rounds against an earlier design that inferred XCTest's hidden counter (splitting
+  counted vs. uncounted starts, tracking a deficit and reserving synthetic stops) kept finding
+  orders around XCTest's wrapper installation and stale deficits that broke the inference. The
+  ledger now uses one rule that needs no knowledge of how or when XCTest counts:
+  - Global `liveOpen` tracks starts observed whose `UIViewAnimationState` has neither stopped them
+    nor been freed. Every start increments its state's `open` count and `liveOpen`. A stop
+    decrements its state's `open` count and `liveOpen` (only when that state has open starts). A
+    freed state with open starts subtracts them from `liveOpen` and adds them to `phantom` (starts
+    XCTest may still be waiting for that can never stop), on a later main-queue turn.
+  - Synthetic stops are reported only when `liveOpen == 0` and `phantom > 0`: then nothing real is
+    animating as far as UIKit's animation states go, so any count XCTest still holds is phantom.
+    When `liveOpen` drops to 0 (on a stop or a free) with `phantom > 0`, a flush is scheduled on a
+    later main-queue turn. On that turn, `flush()` calls
+    `+[XCTAnimationsIdleNotifier animationDidStop]` while
+    `+[XCTAnimationsIdleNotifier isAnimationInProgress]` is true, at most `phantom` times,
+    re-checking `liveOpen == 0` before each call, and then sets `phantom = 0` (once XCTest is
+    idle, any remaining phantom no longer matters; if a start arrives synchronously mid-flush, the
+    unspent phantom stops stay until `liveOpen` returns to 0). When a start arrives, nothing is
+    cancelled: the scheduled flush re-checks `liveOpen == 0`.
+  - Probe evidence (`6a335c562`, iPad, `build/dev-flakes-proof/c/ipr-6a335c562/probe-1.log`):
+    `XCTAnimationsIdleNotifier` has class methods `animationDidStart`, `animationDidStop` and
+    `isAnimationInProgress`; 3487 stops for starts made before XCTest wrapped arrived with XCTest
+    idle (`false`) before and after, while 50 counted stops arrived busy (`true`) before and after.
+  - Over-reporting (XCTest acting while a UIKit animation state is still open) is never acceptable;
+    under-reporting can only cost a 60 s wait.
+- Release builds don't contain it.
+
+It does not cover a state that stays alive and never stops, such as the paused drag lift under
+a menu. A state that is still alive may yet stop, so only a freed one is known to be lost.
+IframeLinkMenuTests (a long press on a link's picture, iPhone 17) now pass
+`-PlainUITestNoMenuDrag`, as the menu bullet above says. Rejected:
+- Balancing a state that has been open too long. A long animation, or one paused on purpose,
+  would then count as done while it still moves.
+- Calling UIKit's own `animationDidStop:finished:` on a freed state. It runs completion
+  blocks.
+
 ## Top band polish: the smooth scroll's last step, the release spring a drag takes over, the handoff's exact match (2026-11-30, band lane)
 
 The top band's polish items (docs/polish-backlog.md, "Wait" and "Phone bar").
@@ -15260,6 +15316,11 @@ rounds; §15 lists where the build differs).
 - **`invite hold|release` and `moderators add|remove` take no `--generation`** (lead,
   2026-12-11): they are operator set-up verbs with no person's content at stake, and they set
   the value they name. They refuse the flag rather than ignore it.
+- **No switch for moderation notices (2026-12-12).** Owner rule: no feature flags or off
+  switches; the feature ships on. `PLAIN_MOD_NOTICES` and its three modes (`off`, `routes`,
+  `all`) are removed: the four app routes always answer, and the account push and ban emails
+  always run (the variable is ignored if still set in an environment). The iOS app keeps
+  treating a 404 for Notices as an older server without the routes.
 
 ## Messages: pasting photos into the composer (2026-12-09, paste-image)
 
@@ -15439,6 +15500,169 @@ in the root list; history, bookmarks and downloads are never in Settings.
   settled; `settings.passport` (event) for the row's tap, before the Passport's own
   `passport.open`. `PerfTests/testSettingsOpen` measures it, outside the Perf plan (no budget).
 
+## Moderation notices in the app (2026-12-09, mod-notices-app)
+
+The app side of design step 3 (`docs/research/mod-notices-design.md`, branch `mod-notices`),
+coded against `docs/messages-api.md` §12b with a fixture server, not merged with the server lane.
+
+- **Where Notices live: the Passport, only while there is an entry.** One row, no count, no
+  dot, no empty state; the 99% never see it (owner: "don't overdo it"). The Passport is the
+  account's one place (Settings opens it too) and where a banned person already lands; a second
+  place (Settings, Messages) would be clutter. The toast's Show and the account push open it.
+- **An entry is drawn only after the server agrees it was shown** (`seen` before draw): the
+  appeal window starts when the person could read it, a retracted slip never shows, and seen
+  is per revision, so another device's later change still shows here. The cost is a moment's
+  wait for a new entry, which arrives in place.
+- **Each activation reads once** (design §7); in-app opens read at most every 30 s
+  (`FixedChoices.noticesRefreshInterval`). A read is one of 120 an hour.
+- **One toast per open, the gravest, no haptic.** A hold and a report's outcome are quiet. The
+  shell's toast and its 4 s; it waits under a sheet or the gallery.
+- **The appeal is a field in place,** with every limit the server keeps mirrored in
+  `FixedChoices` (10 to 1,000 characters, the counter only from 900). No local draft store: a
+  draft lives in memory until sent (an appeal is short and rare; writing it to disk would keep
+  a person's case on the phone after a sign-out).
+- **Any session of the account** (`MessagesBackend.accountData`), banned or unbound: the routes
+  are `NeedBanOK`; a 401 ends the session as any call does, nothing else does.
+- **A server without Notices hides everything** (`404` on the list or `seen`): no row, no
+  toast, and the banned Passport keeps its support link.
+- **Design round 2 (lead, after the sheets):** the banned Passport's "For messages you sent." on a
+  line of its own, under "Your comments are hidden.", read as that sentence's reason; it joins the
+  reason line ("Reason: Harassment, for messages you sent."), in the design's words (§3). In the
+  list it goes under the rule it qualifies. The banned Passport reads top to bottom: what
+  happened and why, the appeal and its date, Notices, Sign Out, then Delete Account as quiet red
+  words (as on the signed-in Passport); at the accessibility sizes the glyph goes and the margin
+  shrinks so the appeal is above the fold on an iPhone 17 at AX3. The support line and Rules open
+  in a Plain tab, the Passport closing first (`PassportHost.onOpenURL`); production shows
+  plainbrowser.com/support (`FixedChoices.messagesSupportURL`, tested). The send arrow is cut in
+  the card's color: white on the dark accent was 2:1.
+- **Design round 3 (lead): the ban says where the rule was broken, in plain words.** "For
+  messages you sent." (and ", for messages you sent." after the reason) did not say what it was
+  about. The rule and the place now read as one phrase: "Reason: Harassment in messages you
+  sent." on the banned Passport, and "Harassment in messages you sent · Rules" as the list's rule
+  line; "…in comments you posted", "…on this account". No line of its own.
+- **The toast under a top bar rides the keyboard:** a cold launch into search on an iPad or the
+  Duo open put the address keyboard over the toast's place (the safe area's bottom), so a
+  claimed notice toast was never seen. `toastLow` now pins to the keyboard layout guide, whose
+  top is the safe area's bottom when no keyboard is up: every toast there, not only Notices'.
+- **Review rounds 6 and 7 (Codex):** the low toast rides the keyboard except while the AutoFill bar
+  is up: the bar holds that place and is in front, so the toast keeps its old place then rather than
+  lie under the bar and take its taps (`placeLowToast`). A held toast for an entry past the pages
+  read since asks the server for that entry before it shows, so a decision that moved on never
+  toasts. A notice toast waits while the AutoFill bar is up. Notices shown while a claim was still
+  on its way keep that toast from being held. The ban notice drops only the ban's held toast, never
+  another entry's. An appeal's 404 while the entry still stands (the list, else the entry's own
+  route) keeps it and its words. The banned Passport takes the rule and the basis from the ban's
+  entry together, the service's rule only without one. Left: the toast looks 3 pages deep per open
+  and does not continue across opens, so a removal behind 150 newer unseen holds and report outcomes
+  is listed in Notices without a toast; that many quiet entries is not a real account's state, and
+  each open reading further would cost every open.
+- **A notice toast goes when its entry is on screen:** on an iPad the Passport is a form sheet
+  over the page, so a toast that came just before it stayed in view beside the same answer. When
+  Notices or the ban notice shows the entry, the toast leaves (`NoticesCenter.onTold`).
+- **Review round 11 (Neon), all five blocking findings fixed:**
+  - A held toast is kept across a quit (`notices.pendingToast` in the app's defaults). The server
+    counts its entry seen when it answers the claim, so a toast lost with the process never came
+    again. It is saved before the claim is sent: an answer lost to a quit or a dropped connection
+    may still have counted. The next open shows it only if the server says the entry is seen at
+    that revision; if the server never got the claim, the entry is claimed again like any
+    unseen one. A sign-out forgets it.
+  - A toast shows only for an entry the server agreed was seen (`stillCurrent` checks it).
+  - A placeholder asks for the entry at the revision held now, not the one it appeared with. A read
+    that moved the entry on meanwhile left the placeholder up for good.
+  - A new appeal field on an entry starts from its own draft, never from the words already sent.
+  - A 404 clears the page spinner and the first-read state: once Notices came back, later pages
+    stayed unreachable.
+  - An appeal's 404 keeps the field sending while the server is asked what happened. Before, it
+    showed a failure for a moment and allowed a second send.
+- **Review rounds 11 to 16 (Codex), a toast owed across a quit.** Each round found another way to
+  lose or repeat the kept toast, so it was redesigned rather than patched: one kept toast (a toast
+  held for later, or a claim under way at the revision it sends) ends only on positive evidence.
+  That is the toast shown, its entry's row drawn (at each revision), or the server's word that the
+  entry moved on, was never counted seen, or is gone. An entry past the pages read is read on to,
+  page by page, before anything else decides; a 404 while doing so means Notices are off, and the
+  toast stays. The toast belongs to the account's session, not to the request counter a 404
+  bumps. Accepted limit: past `noticesToastPages` (20) pages, a one-entry 404 decides "gone". The
+  server answers 404 `not_found` both for a gone entry and for Notices turned off (messages-api
+  §12b), so only an operator switching Notices off in the instant of that one read, on an account
+  with over 150 entries, could drop a toast. Telling the two apart needs a distinct server error
+  (the server lane's spec).
+- **Review round 18 (Codex), toasts owed by the screen and a list read in this open.** The
+  Notices screen's own acknowledgments now keep a toast too: each entry that deserves one keeps
+  it, at the revision sent, until its row is drawn. An answer lost to a closed screen or a quit
+  may still have counted the entry seen, and a later open then shows it. So more than one toast
+  can be owed: they are kept as a list, gravest first, and each open shows the first that still
+  stands (still one toast per open). A kept toast is checked only against a list read in this
+  open: a failed read leaves an older list, where a decision since reversed still looks as it
+  was, so the toast waits.
+- **Review round 19 (Codex), "unseen" is not an answer.** A `seen` call that has left can still
+  land after a later read, so a kept toast whose entry reads unseen stays owed instead of ending.
+  It ends only when it shows, when its row is drawn, when the entry moves on or is gone, or when
+  the entry, unseen, is claimed and shown as any other. This also covers a quit while the call is
+  on its way: nothing about the call needs to be known.
+- **Review round 21 (Codex, whole lane).** The account update's tap, overtaken by a
+  conversation's tap while Notices are read, no longer opens the Passport over the conversation
+  (`NoticesCenter.openFromNotification` returns nil once its task is cancelled). The toast's
+  signpost moved to the shell's show, so a toast owed from an earlier open counts and one held
+  under a sheet does not; opening and cancelling an appeal's field get their own events.
+- **The banned Passport's Notices link arrives on an explicit animation (strip, 2026-12-10).**
+  Its arrival still stepped Sign Out and Delete Account 27 pt in one 90 ms frame at a quarter
+  speed: the value-scoped `.animation` on the stack did not carry that relayout. The link now
+  shows from local state set in `withAnimation`. Under Reduce Motion the buttons take their
+  place at once and the link alone fades in (round 23).
+- **A late iPad keyboard, not the app, made the banned appeal test flaky.** On the iPad
+  simulator the full keyboard can rise a second after the typing and slide the sheet up; a tap
+  computed before the slide lands on nothing (log: field shot without a keyboard at 12.38 s, tap
+  at 12.93 s, keyboard up at 14.15 s, no send). The Notices tests wait for the full keyboard,
+  tap Send where it rests, and tap again only when the first changed nothing (rounds 23 to 28:
+  a send that started, or failed, is never sent again by the test). The rest of the flake is
+  XCUITest's: on a loaded iPad simulator its typing can leave its wait for the app to idle stuck
+  at 60 s before every later action, while the app's main thread is idle (spindump), so the test
+  ran past 2 minutes. The same signature shows on origin/dev in AutoFillTests (typing into the
+  search field). The banned appeal gets a 300 s ceiling, the runner's cap, which its four
+  idle-waiting actions fit (rounds 29 to 31). No plan runs NoticesTests on an iPad.
+- Notices under Reduce Motion use the project's own form (`crossfadesUnderReduceMotion` with no
+  animation on the change), not `Motion.crossfadeAnimation` on the change: a frame strip with
+  Reduce Motion on showed Sign Out sliding as the ban's entry arrived, because an ease still moves
+  what changes place (docs/ui-motion.md §4.4). The list, an entry, the appeal field and the banned
+  Passport now take their places at once inside a 0.2 s crossfade (rounds 35 to 39). The
+  Passport's own screen change and its scan line (`PassportView.swift`, from dev) still use the
+  crossfade curve: left to the Passport's owner.
+- The Notices tests leave Plain for Settings (`leaveForAnotherApp`), not Home: Home does not
+  background Plain on the iPhone Duo simulator, and two tests failed there.
+- **The banned Passport's buttons move with the ban's entry.** The strip showed Sign Out and
+  Delete Account jump 41 pt in one frame while the notice above eased in. The animation now sits
+  on the stack that holds both.
+- **Review round 4 (two Codex reads; Neon out of quota):** a toast the server agreed to but
+  that could not show (a sheet came up, or Plain left the front, while it answered) is held and
+  shows at the next free open with no second claim; Notices or the ban notice showing first drops
+  it. The open's toast reads on while the server counts unseen entries not yet read, up to
+  `noticesToastPages` (20) pages, so quiet entries can't bury a removal: nothing caps how many are
+  unseen, so three pages could (review 105-3). An appeal's 404 is
+  checked against the list: routes turned off keep the words for when Notices return; only an
+  entry that really went drops them. Left as they are: two devices of one account opening in the
+  same second can both show one toast (the `seen` route grants no exclusive claim; the server
+  would have to answer which device told it), and the arrow is on while offline until a send
+  says "You're offline." (no reachability watch for one rare field).
+- **Review rounds 96 to 103: one ledger of server facts, the list derived from it.** Each round
+  found another way a later or partial answer removed an entry someone still saw, or let one
+  back, through guards spread over the center (ticks, write marks, removal stamps, page-read
+  marks). They are replaced by `NoticeLedger`, a value type that keeps the newest fact per entry
+  and one rule: between two presences the higher revision stands (one revision merges forward);
+  between a presence and an absence the later-started request stands. Only the server's word on
+  the entry itself (a 404, or an acknowledgment that leaves it out) or a complete first page
+  newer than its last presence makes an entry absent. One missing from a partial or later page is
+  unplaced: it stays drawn, in place, while a row, a placeholder, an open field or a toast's
+  claim still shows it, and rows in view are placed by reading on page by page (one read a page,
+  then one entry read only past the list's end). A toast's claim is decided by its own
+  acknowledgment's answer (seen, at the revision claimed), not by the list. `NoticesClient` checks
+  every answer about one entry names that entry (a 409's too) and an `appeal_exists` carries
+  its appeal; anything else is "Couldn't send.", words kept.
+- **Matrix sheets are auto-oriented:** the Duo open's screenshots are a portrait buffer marked
+  RightTop; `pick_shots` now applies the mark (`magick -auto-orient`), so the duo-inner sheets
+  are upright for every lane.
+- **Not in this lane:** the terms and privacy sentences of design §10 (R3) belong with the server
+  lane's `docs/privacy.md` edits; Spanish strings come with the catalog pass.
+
 ## A held message lifts by itself (2026-12-09, msg-hold-menu)
 
 - **The bug:** the owner, on TestFlight: "when I hold a message in a group the person's profile
@@ -15583,7 +15807,25 @@ never a passkey, recovery code, PIN or server-held key; Read Receipts keep the n
   Another Device or Start Fresh), and Start Fresh works once:
   `NewDeviceJoinTests.aStartFreshTheServerLiedAboutEndsInAWayBack`.
 - Server: migration `0036_new_device_journey.sql` (`start_fresh_mail`, `device_joins`,
-  `devices.supports_joins`), additive and safe for the build serving during the deploy.
+  `devices.supports_joins`), additive and safe for the build serving during the deploy;
+  `0037_reset_extra.sql` (`ended_sessions.bound`, `retired_account_keys.extra`) on reset-extra.
+- **Owner always gets one more** (owner, 2026-12-10; branch `reset-extra`): after 3 Start
+  Freshes in 24 hours, one more in any 24 hours to a phone that had Messages set up before the
+  first Start Fresh of the run (a run ends after a quiet day), proved by its ended session's
+  token, which the server tells it to keep. Reason: the server already held the proof
+  (`ended_sessions`, same clock as the retired key); the phone only had to keep the token
+  through signing in again. No new secret, no new question for the person: the fourth just works
+  for the owner. Accepted limits and details: docs/messages-auth.md §7.8.
+- **One owner for ended tokens: `ResetProofVault`** (lead, 2026-12-10, after review round 3
+  found the proof lost on one more path in each round). The check credential, the proofs and
+  the tokens still to ask about are one type's items; every path that ends, replaces or clears a
+  session calls it, and none handles them itself. Its rule (nothing leaves before it is
+  recorded; a write that fails throws, and the token stays where it was; deletes are best effort,
+  so a clean-up can stop part way, and what is left is asked about or cleared again later) is
+  tested as a property
+  (`ResetProofModelTests`), not path by path. Consequences: a bare `session_invalid` is kept to
+  ask about at the next start instead of being trusted as "no proof"; Sign Out fails ("Couldn't
+  sign out.") when the Keychain cannot keep an ended token, rather than erase it.
 
 ## The keyboard sheet holds still while it is dragged (2026-12-09, signin-sheet-stutter)
 

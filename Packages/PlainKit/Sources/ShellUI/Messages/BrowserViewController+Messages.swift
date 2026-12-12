@@ -3,6 +3,7 @@ import BrowserCore
 import DesignSystem
 import FeatureUI
 import Messages
+import Observation
 import PerfSignposts
 import TabGalleryUI
 import UIKit
@@ -112,13 +113,25 @@ enum MessagesSurfaceMotion {
 }
 
 /// Messages' state on one browser window.
-final class MessagesShellState {
+final class MessagesShellState: Observable {
+    private let observation = ObservationRegistrar()
     /// The full-screen surface (phones), made the first time Messages opens.
     var surface: MessagesViewController?
+    private var _surfaceTarget = false
     /// What the surface was last drawn for (`renderMessagesSurface`): where its motion is heading.
     /// Not the state: whether Messages is open is `BrowserViewController.isMessagesOpen`, and
-    /// this follows it.
-    var surfaceTarget = false
+    /// this follows it. Observed by `BrowserViewController+Notices` so a held notice toast retries
+    /// when the full-screen surface closes.
+    var surfaceTarget: Bool {
+        get {
+            observation.access(self, keyPath: \.surfaceTarget)
+            return _surfaceTarget
+        }
+        set {
+            guard _surfaceTarget != newValue else { return }
+            observation.withMutation(of: self, keyPath: \.surfaceTarget) { _surfaceTarget = newValue }
+        }
+    }
     /// The surface's place between off screen (0) and the screen (1): one value, so a tap
     /// mid-way turns it around from where it is.
     let surfaceDriver = SpringDriver(spring: Motion.surfaceArriveSpring, value: 0, restDistance: 0.0005)

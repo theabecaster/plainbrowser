@@ -68,7 +68,7 @@ func summary(t *testing.T, eff any) string {
 			t.Fatalf("a person without its account: %v", r)
 		}
 		if r["shown"] != "now" {
-			t.Fatalf("shown with notices all: %v", r)
+			t.Fatalf("shown: %v", r)
 		}
 		parts = append(parts, fmt.Sprintf("%s %s %s push:%s email:%s", head, r["entry"], yes(r["app_alert"]), r["push"], r["email"]))
 	}
@@ -361,33 +361,32 @@ func TestDryRunGroupsReporters(t *testing.T) {
 	if got := summary(t, d["effects"]); got != "person entry alert push:none email:none; reporter x3 quiet - push:none email:none; closed 3; bucket none; if " {
 		t.Fatalf("effects: %s", got)
 	}
-	// With the app's routes off, an entry waits for them.
-	off := newEnvMode(t, "off")
-	bo := off.user("bo")
-	cc := off.post(bo, "x")
-	m := off.dry([]string{"comments", "hold", cc.String(), "--account", "@bo"})
-	r := m["effects"].(map[string]any)["recipients"].([]any)[0].(map[string]any)
-	if r["shown"] != "when_notices_on" || len(m["tells"].([]any)) != 0 {
-		t.Fatalf("notices off: %v", m)
-	}
-	// Every recipient, of every kind of write, waits for the routes.
-	dd := off.post(bo, "y")
-	off.report(off.user("rx"), dd)
-	for _, args := range [][]string{
+	bo := e.user("bo")
+	dd := e.post(bo, "y")
+	e.report(e.user("rx"), dd)
+	for i, args := range [][]string{
 		{"comments", "remove", dd.String(), "--account", "@bo", "--rule", "6"},
 		{"ban", "@bo", "--rule", "3", "--reason", "account"},
 	} {
-		m := off.dry(args)
-		recips := m["effects"].(map[string]any)["recipients"].([]any)
-		if len(recips) == 0 {
-			t.Fatalf("notices off, %v: no recipient", args)
+		m := e.dry(args)
+		if m["ok"] != true {
+			t.Fatalf("%v: dry run: %v", args, m)
 		}
-		for _, x := range recips {
-			if x.(map[string]any)["shown"] != "when_notices_on" {
-				t.Fatalf("notices off, %v: %v", args, m)
+		recs := m["effects"].(map[string]any)["recipients"].([]any)
+		if len(recs) == 0 {
+			t.Fatalf("%v: no recipients: %v", args, m)
+		}
+		for _, x := range recs {
+			if r := x.(map[string]any); r["shown"] != "now" {
+				t.Fatalf("%v: shown %v, want now", args, r["shown"])
 			}
 		}
-		off.opsJSON(append(withOp(args, off.tok(args[0]+"off")), "--expect-effects", m["effects_digest"].(string))...)
+		if !reflect.DeepEqual(m["tells"], allTells) {
+			t.Fatalf("%v: tells %v, want %v", args, m["tells"], allTells)
+		}
+		if w := e.opsJSON(append(withOp(args, e.tok("alwayson"+itoa(i))), "--expect-effects", m["effects_digest"].(string))...); w["ok"] != true {
+			t.Fatalf("%v: the write: %v", args, w)
+		}
 	}
 }
 
@@ -544,50 +543,6 @@ func TestResumeBoundToConfirmedEffects(t *testing.T) {
 	}
 }
 
-// A marked claim's resume recomputes its own effects and compares them
-// with the confirmed digest, before its fence: what changed between the
-// attempts (here the notices' setting) refuses it, the claim pending and
-// marked, no bucket call, no final row. Unchanged, it finishes.
-func TestResumeRecomputesEffects(t *testing.T) {
-	e := newEnv(t)
-	off := func(env *ops.Env) { env.Notices = "off" }
-	run := func(set func(*ops.Env), args ...string) map[string]any {
-		t.Helper()
-		out, _ := e.runEnv(set, args...)
-		return decode(t, out)
-	}
-	for i, w := range e.bucketWrites() {
-		args, _, eff := w.setup()
-		d := run(off, append(slices.Clone(args), "--json", "--dry-run")...)
-		digest := d["effects_digest"].(string)
-		token := e.tok("recompute" + itoa(i) + "x")
-		lift := e.failFinal()
-		if m := run(off, append(withOp(args, token), "--expect-effects", digest)...); m["code"] != "internal" || m["changed"] != nil {
-			t.Fatalf("%s: failing after the bucket: %v", w.name, m)
-		}
-		lift()
-		state := func() string {
-			return e.str(`SELECT coalesce(changed::text, 'pending') || ' ' || coalesce(op_bucket::text, 'null') FROM ops_log WHERE op_id = $1`, token)
-		}
-		world := e.world() // reads the bucket: before the count
-		calls := len(e.bucket.CallLog())
-		// Notices on now: the same digest no longer names what it would do.
-		m := run(nil, append(withOp(args, token), "--expect-effects", digest)...)
-		if m["code"] != "wrong_effects" || m["changed"] != nil || m["log_id"] != e.opLogID(token) {
-			t.Fatalf("%s: a resume whose effects changed: %v", w.name, m)
-		}
-		if len(e.bucket.CallLog()) != calls || state() != "pending true" || e.world() != world ||
-			e.count(`SELECT count(*) FROM ops_log WHERE op_id = $1`, token) != 1 {
-			t.Fatalf("%s: the refused resume changed something (%s)", w.name, state())
-		}
-		// As it was confirmed: it finishes, with the confirmed effects.
-		m = run(off, append(withOp(args, token), "--expect-effects", digest)...)
-		if m["ok"] != true || m["effects_digest"] != digest || !eff.all() || state() != "true true" {
-			t.Fatalf("%s: the resume as confirmed: %v (%s)", w.name, m, state())
-		}
-	}
-}
-
 // A claim made without a digest (an older client) resumes as before,
 // without one.
 func TestResumeWithoutConfirmedEffects(t *testing.T) {
@@ -609,6 +564,63 @@ func TestResumeWithoutConfirmedEffects(t *testing.T) {
 	}
 }
 
+// byAccountID replaces the @handle in a bucket write's args with that
+// account's id, returning the new args, the account id and its handle.
+func (e *env) byAccountID(args []string) (out []string, id, handle string) {
+	e.t.Helper()
+	out = slices.Clone(args)
+	for i, a := range out {
+		if h, ok := strings.CutPrefix(a, "@"); ok {
+			handle = h
+			id = e.str(`SELECT id::text FROM accounts WHERE handle = $1`, h)
+			out[i] = id
+			return out, id, handle
+		}
+	}
+	e.t.Fatalf("no @handle in %v", args)
+	return nil, "", ""
+}
+
+// A marked claim's resume recomputes its own effects and compares them with
+// the confirmed digest, before its fence: what changed between the attempts
+// (here the affected account's handle) refuses it, the claim pending and
+// marked, no bucket call, no final row. Unchanged, it finishes.
+func TestResumeRecomputesEffects(t *testing.T) {
+	e := newEnv(t)
+	for i, w := range e.bucketWrites() {
+		args, _, eff := w.setup()
+		args, id, handle := e.byAccountID(args)
+		digest := e.dry(args)["effects_digest"].(string)
+		token := e.tok("recomp" + itoa(i) + "x")
+		lift := e.failFinal()
+		if m := e.opsJSON(append(withOp(args, token), "--expect-effects", digest)...); m["code"] != "internal" || m["changed"] != nil {
+			t.Fatalf("%s: failing after the bucket: %v", w.name, m)
+		}
+		lift()
+		state := func() string {
+			return e.str(`SELECT coalesce(changed::text, 'pending') || ' ' || coalesce(op_bucket::text, 'null') FROM ops_log WHERE op_id = $1`, token)
+		}
+		// What changed between the attempts: the affected account's handle.
+		e.exec(`UPDATE accounts SET handle = $2 WHERE id::text = $1`, id, handle+"renamed")
+		world := e.world() // reads the bucket: before the count
+		calls := len(e.bucket.CallLog())
+		m := e.opsJSON(append(withOp(args, token), "--expect-effects", digest)...)
+		if m["code"] != "wrong_effects" || m["changed"] != nil || m["log_id"] != e.opLogID(token) {
+			t.Fatalf("%s: a resume whose effects changed: %v", w.name, m)
+		}
+		if len(e.bucket.CallLog()) != calls || state() != "pending true" || e.world() != world ||
+			e.count(`SELECT count(*) FROM ops_log WHERE op_id = $1`, token) != 1 {
+			t.Fatalf("%s: the refused resume changed something (%s)", w.name, state())
+		}
+		// As it was confirmed: it finishes.
+		e.exec(`UPDATE accounts SET handle = $2 WHERE id::text = $1`, id, handle)
+		m = e.opsJSON(append(withOp(args, token), "--expect-effects", digest)...)
+		if m["ok"] != true || m["effects_digest"] != digest || !eff.all() || state() != "true true" {
+			t.Fatalf("%s: the resume as confirmed: %v (%s)", w.name, m, state())
+		}
+	}
+}
+
 // An unmarked claim (no attempt reached the bucket): a resume with a digest
 // that is not the claim's is the caller's mistake, refused at once with the
 // claim left as it is, so a retry with the right digest finishes. A resume
@@ -616,48 +628,48 @@ func TestResumeWithoutConfirmedEffects(t *testing.T) {
 // refusal: the claim is abandoned.
 func TestResumeUnmarkedWrongEffects(t *testing.T) {
 	e := newEnv(t)
-	off := func(env *ops.Env) { env.Notices = "off" }
 	for i, w := range e.bucketWrites() {
-		for _, recomputed := range []bool{false, true} {
-			args, _, eff := w.setup()
-			var set func(*ops.Env)
-			if recomputed {
-				set = off // the claim confirmed with notices off; resumed with them on
-			}
-			out, _ := e.runEnv(set, append(slices.Clone(args), "--json", "--dry-run")...)
-			digest := decode(t, out)["effects_digest"].(string)
-			token := e.tok("unmarked" + itoa(i) + map[bool]string{false: "a", true: "b"}[recomputed])
-			// The first attempt dies after its claim, before the write.
-			if _, err := e.runEnv(func(env *ops.Env) {
-				if set != nil {
-					set(env)
-				}
-				env.AfterClaim = func() error { return errors.New("stopped") }
-				env.SkipAbandon = true
-			}, append(withOp(args, token), "--expect-effects", digest)...); !errors.Is(err, ops.ErrReported) {
-				t.Fatalf("%s: the first attempt: %v", w.name, err)
-			}
-			row := func() string {
-				return e.str(`SELECT command || ' ' || coalesce(note, '') || ' ' || coalesce(changed::text, 'pending') || ' ' ||
-					coalesce(op_bucket::text, 'null') || ' ' || coalesce(op_effects, 'null') || ' ' || at::text FROM ops_log WHERE op_id = $1`, token)
-			}
-			claim := row()
-			calls := len(e.bucket.CallLog())
-			if !recomputed {
-				m := e.opsJSON(append(withOp(args, token), "--expect-effects", strings.Repeat("0", 64))...)
-				if m["code"] != "wrong_effects" || m["changed"] != nil || row() != claim || len(e.bucket.CallLog()) != calls || eff.any() {
-					t.Fatalf("%s: a wrong digest on an unmarked claim: %v (%s)", w.name, m, row())
-				}
-				if m := e.opsJSON(append(withOp(args, token), "--expect-effects", digest)...); m["ok"] != true || m["effects_digest"] != digest || !eff.all() {
-					t.Fatalf("%s: the retry with the right digest: %v", w.name, m)
-				}
-				continue
-			}
-			m := e.opsJSON(append(withOp(args, token), "--expect-effects", digest)...)
-			if m["code"] != "wrong_effects" || m["changed"] != false || len(e.bucket.CallLog()) != calls || eff.any() ||
-				e.str(`SELECT command || ' ' || note FROM ops_log WHERE op_id = $1`, token) != "ops cancel abandoned: "+w.name {
-				t.Fatalf("%s: effects changed since an unmarked claim: %v (%s)", w.name, m, row())
-			}
+		args, _, eff := w.setup()
+		digest := e.dry(args)["effects_digest"].(string)
+		token := e.tok("unmarked" + itoa(i) + "a")
+		// The first attempt dies after its claim, before the write.
+		if _, err := e.runEnv(func(env *ops.Env) {
+			env.AfterClaim = func() error { return errors.New("stopped") }
+			env.SkipAbandon = true
+		}, append(withOp(args, token), "--expect-effects", digest)...); !errors.Is(err, ops.ErrReported) {
+			t.Fatalf("%s: the first attempt: %v", w.name, err)
+		}
+		row := func() string {
+			return e.str(`SELECT command || ' ' || coalesce(note, '') || ' ' || coalesce(changed::text, 'pending') || ' ' ||
+				coalesce(op_bucket::text, 'null') || ' ' || coalesce(op_effects, 'null') || ' ' || at::text FROM ops_log WHERE op_id = $1`, token)
+		}
+		claim := row()
+		calls := len(e.bucket.CallLog())
+		m := e.opsJSON(append(withOp(args, token), "--expect-effects", strings.Repeat("0", 64))...)
+		if m["code"] != "wrong_effects" || m["changed"] != nil || row() != claim || len(e.bucket.CallLog()) != calls || eff.any() {
+			t.Fatalf("%s: a wrong digest on an unmarked claim: %v (%s)", w.name, m, row())
+		}
+		if m := e.opsJSON(append(withOp(args, token), "--expect-effects", digest)...); m["ok"] != true || m["effects_digest"] != digest || !eff.all() {
+			t.Fatalf("%s: the retry with the right digest: %v", w.name, m)
+		}
+		// A resume whose own effects no longer match the confirmed digest
+		// (here the affected account's handle changed) abandons the claim.
+		args, _, eff = w.setup()
+		args, id, handle := e.byAccountID(args)
+		digest = e.dry(args)["effects_digest"].(string)
+		token = e.tok("unmarked" + itoa(i) + "b")
+		if _, err := e.runEnv(func(env *ops.Env) {
+			env.AfterClaim = func() error { return errors.New("stopped") }
+			env.SkipAbandon = true
+		}, append(withOp(args, token), "--expect-effects", digest)...); !errors.Is(err, ops.ErrReported) {
+			t.Fatalf("%s recomputed: the first attempt: %v", w.name, err)
+		}
+		e.exec(`UPDATE accounts SET handle = $2 WHERE id::text = $1`, id, handle+"renamed")
+		calls = len(e.bucket.CallLog())
+		m = e.opsJSON(append(withOp(args, token), "--expect-effects", digest)...)
+		if m["code"] != "wrong_effects" || m["changed"] != false || len(e.bucket.CallLog()) != calls || eff.any() ||
+			e.str(`SELECT command || ' ' || note FROM ops_log WHERE op_id = $1`, token) != "ops cancel abandoned: "+w.name {
+			t.Fatalf("%s recomputed: %v", w.name, m)
 		}
 	}
 }
@@ -711,7 +723,7 @@ func TestDryRunFlags(t *testing.T) {
 	// With --database (another database, read only): refused.
 	var out bytes.Buffer
 	before := e.world()
-	ro := &ops.Env{Pool: e.app.Pool, Bucket: e.bucket, Clock: e.clock, Auth: e.app.Auth, Out: &out, Warn: io.Discard, ReadOnly: true, ServerEnv: "prod", Notices: e.mode}
+	ro := &ops.Env{Pool: e.app.Pool, Bucket: e.bucket, Clock: e.clock, Auth: e.app.Auth, Out: &out, Warn: io.Discard, ReadOnly: true, ServerEnv: "prod"}
 	err := ro.Run(t.Context(), append(slices.Clone(hold), "--json", "--dry-run"))
 	m := decode(t, out.String())
 	if !errors.Is(err, ops.ErrReported) || m["code"] != "invalid" || m["dry_run"] != true || e.world() != before {

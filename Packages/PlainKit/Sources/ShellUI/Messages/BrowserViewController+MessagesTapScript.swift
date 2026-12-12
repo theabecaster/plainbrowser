@@ -533,6 +533,7 @@ private final class DebugDrawnMotion {
     /// the frame after it came into sight, the most a spring from rest could have reached.
     private var speed: (moved: [CGFloat], long: CGFloat, short: CGFloat)?
     private var speedFromRest: (bound: CGFloat, long: CGFloat)?
+    private var opacityRate = DebugOpacityRate()
     private static let omega = 2 * CGFloat.pi / 0.32
     private static let slack: CGFloat = 1.1
 
@@ -561,6 +562,8 @@ private final class DebugDrawnMotion {
             // fade show where it ends, and the first after it is checked against them.
             speed = nil
             speedFromRest = nil
+            opacityRate.reset()
+            if let sample { _ = opacityRate.add(sample.opacity, long: 0) }
             return
         }
         // How far apart the two frames were made: at most `long`, at least `short`.
@@ -570,9 +573,12 @@ private final class DebugDrawnMotion {
         case (nil, nil):
             speed = nil
             speedFromRest = nil
+            opacityRate.reset()
         case (nil, let now?):
             speed = nil
             speedFromRest = (pull * slack * long, long)
+            opacityRate.reset()
+            _ = opacityRate.add(now.opacity, long: long)
             let reach = 0.5 * pull * long * long * slack + 2
             if now.depth > reach, now.opacity > 0.05 + 12 * long {
                 pop("in,f\(frame),d\(Int(now.depth)),max\(Int(reach)),o\(Self.text(now.opacity))")
@@ -580,6 +586,7 @@ private final class DebugDrawnMotion {
         case (let before?, nil):
             speed = nil
             speedFromRest = nil
+            opacityRate.reset()
             if before.depth > 0, before.opacity > 0.05 + 12 * long {
                 pop("out,f\(frame),d\(Int(before.depth)),o\(Self.text(before.opacity))")
             }
@@ -587,9 +594,12 @@ private final class DebugDrawnMotion {
             guard before.root.size == now.root.size else {
                 speed = nil
                 speedFromRest = nil
+                opacityRate.reset()
+                _ = opacityRate.add(now.opacity, long: long)
                 return
             }
-            if abs(now.opacity - before.opacity) / long > 12 {
+            if opacityRate.isEmpty { _ = opacityRate.add(before.opacity, long: long) }
+            if opacityRate.add(now.opacity, long: long) {
                 pop("opacity,f\(frame),\(Self.text(before.opacity))>\(Self.text(now.opacity))")
             }
             let moved = zip(now.edges, before.edges).map { $0 - $1 }
@@ -638,5 +648,44 @@ private final class DebugDrawnMotion {
     }
 
     private static func text(_ value: CGFloat) -> String { String(format: "%.2f", value) }
+}
+
+/// `DebugDrawnMotion`'s opacity rule: no step faster than 12 a second over its `long`. One
+/// sample read a frame late is let through with its catch-up: the frame before moved less than
+/// half the trend's step and never against the step, the catch-up goes the trend's way, and both
+/// frames together stay under the limit (17-motion probe, 2026-12-11: .63, .64, .86 at even
+/// progress). A step against the trend, or a fast one with no lag before it, is still a pop.
+struct DebugOpacityRate {
+    static let limit: CGFloat = 12
+    /// The last three frames' opacities, and the `long` of the step into each.
+    private var opacities: [CGFloat] = []
+    private var longs: [CGFloat] = []
+
+    var isEmpty: Bool { opacities.isEmpty }
+
+    mutating func reset() {
+        opacities = []
+        longs = []
+    }
+
+    /// Adds a frame drawn `long` (at most) after the last one; true when its step is a pop.
+    mutating func add(_ opacity: CGFloat, long: CGFloat) -> Bool {
+        defer {
+            opacities.append(opacity)
+            longs.append(long)
+            if opacities.count > 3 {
+                opacities.removeFirst()
+                longs.removeFirst()
+            }
+        }
+        guard let before = opacities.last, long > 0 else { return false }
+        let step = opacity - before
+        guard abs(step) / long > Self.limit else { return false }
+        guard opacities.count == 3 else { return true }
+        let lag = before - opacities[1], trend = opacities[1] - opacities[0]
+        let lagged = trend * step > 0 && lag * step >= 0 && abs(lag) < abs(trend) / 2
+        let together = abs(opacity - opacities[1]) / (long + longs[2])
+        return !(lagged && together <= Self.limit)
+    }
 }
 #endif

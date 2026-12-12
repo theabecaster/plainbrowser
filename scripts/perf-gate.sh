@@ -3,14 +3,15 @@
 # docs/perf-log.md, and fail on a breach.
 #
 # Usage: scripts/perf-gate.sh [--sim | --device]
-#   --sim (default)  On the <prefix>-perf-duo simulator (iPhone Duo; prefix PLAIN_SIM_PREFIX, default
-#                    `plain-<lane>`, PLAIN_LANE or the checkout's folder name). Shut down afterwards, and deleted when this run created it. Fails on a test failure, or when a metric is more than
+#   --sim (default)  On the Mac's simulator set's iPhone Duo (scripts/lib/sim.zsh), reset before
+#                    use and shut down afterwards (never deleted). Fails on a test failure, or when a metric is more than
 #                    simRegressionTolerance (perf/budgets.json) worse than the previous `sim` row.
 #                    Metrics marked deviceOnly (the hitch ratios: XCTHitchMetric reports nothing on a
 #                    simulator) read n/a. PLAIN_PERF_SIM_DEVICE=<device type> (for example
-#                    iPad-Pro-13-inch-M5-12GB) runs on that simulator instead (<prefix>-perf-ipad, the
-#                    iOS 27.2 runtime) and logs the row as `sim-ipad`, compared only with earlier
-#                    `sim-ipad` rows.
+#                    iPad-Pro-13-inch-M5-12GB) runs on that set device instead (the iOS 27.2
+#                    runtime) and logs the row as `sim-ipad`, compared only with earlier
+#                    `sim-ipad` rows. Numbers after this change start a new baseline in
+#                    docs/perf-log.md (the device is now a primed set device, not a fresh one).
 #   --device         On the device from PLAIN_DEVICE or scripts/local.env (also:
 #                    PLAIN_PERF_TARGET=device). Fails on a test failure, when a metric reaches its
 #                    `fail` budget, or on the ratchet: a metric more than ratchet.tolerance (plus its
@@ -28,6 +29,7 @@
 # Exit codes: 0 pass, 1 breach/regression/test failure, 2 device locked or unreachable.
 set -euo pipefail
 source "${0:A:h}/lib/common.zsh"
+source "${0:A:h}/lib/sim.zsh"
 
 MODE=${PLAIN_PERF_TARGET:-sim}
 case "${1:-}" in
@@ -40,12 +42,10 @@ esac
 BUDGETS=perf/budgets.json
 LOG=docs/perf-log.md
 METRICS=(${(f)"$(jq -r '.metrics | keys_unsorted[]' $BUDGETS)"})
-SIM_NAME=${PLAIN_SIM_PREFIX:-plain-${${PLAIN_LANE:-${ROOT:t}}//[^A-Za-z0-9._-]/-}}-perf-duo
 SIM_TYPE=com.apple.CoreSimulator.SimDeviceType.iPhone-Duo
 SIM_RUNTIME=com.apple.CoreSimulator.SimRuntime.iOS-27-2-iPhone19-4
 SIM_TARGET=sim
 if [[ -n ${PLAIN_PERF_SIM_DEVICE:-} ]]; then
-  SIM_NAME=${PLAIN_SIM_PREFIX:-plain-${${PLAIN_LANE:-${ROOT:t}}//[^A-Za-z0-9._-]/-}}-perf-ipad
   SIM_TYPE=com.apple.CoreSimulator.SimDeviceType.$PLAIN_PERF_SIM_DEVICE
   SIM_RUNTIME=com.apple.CoreSimulator.SimRuntime.iOS-27-2
   SIM_TARGET=sim-ipad
@@ -74,15 +74,12 @@ if [[ $MODE == device ]]; then
   # Device runs build "Plain Dev" (dev bundle id), beside the TestFlight app, never over it.
   extra=(-allowProvisioningUpdates -allowProvisioningDeviceRegistration PLAIN_BUNDLE_SUFFIX=.dev "PLAIN_DISPLAY_SUFFIX= Dev")
 else
-  [[ $SIM_NAME == plain-* ]] || { print -u2 "PLAIN_SIM_PREFIX must start with plain"; exit 1; }
-  udid=$(xcrun simctl list devices -j | jq -r --arg n $SIM_NAME '[.devices[][] | select(.name == $n)][0].udid // empty')
-  created_sim=0
-  if [[ -z "$udid" ]]; then
-    udid=$(xcrun simctl create $SIM_NAME $SIM_TYPE $SIM_RUNTIME)
-    created_sim=1
-  fi
+  sim_set_claim
+  trap sim_set_release_devices EXIT
+  udid=$(sim_set_device $SIM_TYPE $SIM_RUNTIME)
+  # Numbers after this change start a new baseline in docs/perf-log.md (the device is now a primed set device, not a fresh one).
+  sim_set_reset $udid $SIM_RUNTIME
   destination="id=$udid"
-  trap 'xcrun simctl shutdown "$udid" 2>/dev/null || true; (( created_sim )) && xcrun simctl delete "$udid" 2>/dev/null || true' EXIT
 fi
 
 # The OS build the run measures on ("iOS 27.3 (24D…)"): the device's, or the simulator runtime's.

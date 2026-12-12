@@ -22,10 +22,10 @@
 #
 # With no options it does what it always did: all of `swift test`, then the Smoke plan on the
 # iPhone Duo and iPhone 17 simulators.
-# Simulators are <prefix>-<device>, prefix PLAIN_SIM_PREFIX (default plain-<lane>: PLAIN_LANE or this
-# checkout's folder name, so two lanes on one Mac never share a simulator), cloned from the Mac's
-# templates (scripts/lib/sim.zsh) and deleted afterwards unless KEEP_SIMS=1. Only simulators named
-# plain-* are ever touched. Each test is capped by XCTest's execution time allowance.
+# Simulators come from this Mac's simulator set (scripts/lib/sim.zsh): the run claims one set,
+# resets each device it uses to its saved clean copy before booting it, and shuts it down on exit.
+# Nothing is deleted, and no plain-<lane> simulators are created. Each test is capped by XCTest's
+# execution time allowance.
 # Failed tests run once more, alone. A test that passes the second time is FLAKY: it is reported
 # and logged (build/test/flaky.txt), never silently green. One that fails twice is a failure.
 # Output: a line per step in build/test/summary.txt (also printed); logs and result bundles in
@@ -62,8 +62,6 @@ done
 cores=$(sysctl -n hw.ncpu)
 export TEST_RUNNER_SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH=${PLAIN_TEST_WIDTH:-$(( cores < 8 ? cores : 8 ))}
 
-PREFIX=${PLAIN_SIM_PREFIX:-plain-${${PLAIN_LANE:-${ROOT:t}}//[^A-Za-z0-9._-]/-}}
-[[ $PREFIX == plain || $PREFIX == plain-* ]] || { print -u2 "PLAIN_SIM_PREFIX must start with plain"; exit 1; }
 typeset -A TYPES=(
   duo  "com.apple.CoreSimulator.SimDeviceType.iPhone-Duo com.apple.CoreSimulator.SimRuntime.iOS-27-2-iPhone19-4"
   17   "com.apple.CoreSimulator.SimDeviceType.iPhone-17 com.apple.CoreSimulator.SimRuntime.iOS-27-2"
@@ -77,24 +75,23 @@ note() { print -r -- "$*" | tee -a $summary; }
 failed=0
 results=$ROOT/scripts/lib/test_results.py
 
-created=()
-cleanup() {
-  [[ "${KEEP_SIMS:-0}" == 1 ]] && return
-  for name in $created; do
-    local udid=$(sim_udid $name)
-    [[ -n "$udid" ]] && { xcrun simctl shutdown "$udid" 2>/dev/null || true; xcrun simctl delete "$udid" 2>/dev/null || true; }
-  done
-}
-trap cleanup EXIT
+if [[ $pkg_ios != none ]] || (( ui )); then
+  sim_set_claim
+  trap sim_set_release_devices EXIT
+fi
 
-# Sets udid to <prefix>-<device>'s, made when missing (not in a subshell: `created` must keep it).
+typeset -A sim_udids sim_names
+# Sets udid and simname for <key> from the claimed set, resetting the device on first use.
 sim_for() {
-  local name=$PREFIX-$1
-  udid=$(sim_udid $name)
-  if [[ -z $udid ]]; then
-    udid=$(sim_new $name ${=TYPES[$1]})
-    created+=$name
+  local key=$1 type runtime
+  read -r type runtime <<<"${TYPES[$key]}"
+  if [[ -z ${sim_udids[$key]:-} ]]; then
+    sim_udids[$key]=$(sim_set_device "$type" "$runtime")
+    sim_names[$key]=$(sim_set_name "$SIM_SET" "$type")
+    sim_set_reset "${sim_udids[$key]}" "$runtime"
   fi
+  udid=${sim_udids[$key]}
+  simname=${sim_names[$key]}
 }
 
 # Every UI test launch must use throwaway state, wherever it runs. Refuse otherwise.
@@ -363,7 +360,7 @@ if [[ $pkg_ios != none ]]; then
   targets=()
   [[ $pkg_ios != all ]] && targets=(${^${(s:,:)pkg_ios}/#/-only-testing:})
   # The package builds into its own derived data: its scheme is not the app's.
-  run_tests "package tests on $PREFIX-${devices[1]}${targets:+ ($pkg_ios)}" \
+  run_tests "package tests on $simname${targets:+ ($pkg_ios)}" \
     $ROOT/build/test/package-ios.xcresult $ROOT/build/test/package-ios.log \
     zsh -c 'cd Packages/PlainKit && exec xcodebuild "$@"' xcodebuild \
     -scheme PlainKit-Package -destination "id=$udid" -derivedDataPath $ROOT/build/pkg $timeouts test $targets
@@ -374,7 +371,7 @@ if (( ui )); then
   scripts/build.sh
   for d in $devices; do
     sim_for $d
-    run_tests "UI $plan on $PREFIX-$d${only:+ (${#only} ids)}" \
+    run_tests "UI $plan on $simname${only:+ (${#only} ids)}" \
       build/test/$plan-$d.xcresult build/test/$plan-$d.log \
       xcodebuild -project Plain.xcodeproj -scheme Plain -testPlan $plan -destination "id=$udid" \
       -derivedDataPath build/sim $timeouts test-without-building $only $skip
@@ -382,5 +379,5 @@ if (( ui )); then
     xcrun simctl shutdown "$udid" 2>/dev/null || true
   done
 fi
-[[ $pkg_ios != none ]] && { xcrun simctl shutdown "$(sim_udid $PREFIX-${devices[1]})" 2>/dev/null || true; }
+[[ $pkg_ios != none && -n ${sim_udids[${devices[1]}]:-} ]] && { xcrun simctl shutdown "${sim_udids[${devices[1]}]}" 2>/dev/null || true; }
 exit $failed

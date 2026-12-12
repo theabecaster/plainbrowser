@@ -15628,3 +15628,28 @@ on the sheet, so the bar stayed covered.
 - Test: `PageSheetLandscapeTests` (Start and a page, on a phone on its side: the sheet leaves the
   window's top clear, rests on the bottom edge within UIKit's float, and a tap outside closes it;
   the pill opens the field after).
+
+## Simulators: one set per test slot (2026-12-12)
+
+Owner's request: stop making and deleting per-lane simulators and template simulators, and keep one
+plainly named set per test slot on each Mac instead.
+
+- **Chosen: fixed sets per slot, pinned in `~/Library/Developer/plain-sim-set.json`.** Set 1 uses
+  each device type's own name (`iPhone 17`, `iPhone Duo`); set `n > 1` appends ` (<n>)`. Jobs shut
+  down the devices they used and never delete set devices.
+- **Stock devices adopted as set 1.** When Xcode already has an available device with set 1's exact
+  name, device type and runtime, `sim_set_device_in` pins and uses it rather than creating a
+  duplicate. Missing devices are created on first use.
+- **Reset by restore over erase and clone.** Before a job boots a device, `sim_set_reset` restores
+  its `data/` from a primed `plain-clean/` copy via APFS clone (`cp -cR`). Restore keeps the primed
+  post-setup state and quiet daemon settings per job with stable UDIDs and no extra simulators.
+  Erase repeats first-boot setup and loses the quiet daemon settings on every job, so it is the
+  fallback (under 25 GB free, failed prime or failed restore, or `PLAIN_SIM_RESET=erase`). Cloning
+  needed a template simulator per device type and created and deleted a new simulator every job.
+- **Lock over queue slot numbers.** `sim_set_claim` holds an exclusive `zsystem flock` on
+  `/tmp/plain-simset-<n>.lock` for the life of the shell (freed by the kernel on exit or kill).
+  That leaves the job queue unchanged and also protects jobs run outside the queue.
+- **Timings (2026-12-12, one iPhone 17, iOS 27.2):** restore = 6.9 s copy + 2.5 s boot; old
+  template clone = 4.0 s + 2.6 s; erase = 0.3 s + 19.4 s boot + 17.8 s to quiet the daemons again.
+  A previous job's defaults key and appearance were gone after restore; the quiet daemon settings
+  were kept.

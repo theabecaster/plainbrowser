@@ -19,6 +19,16 @@ sleep 2
 # Mac (select the row, check the window, press the button): two jobs run at once on each Mac, and
 # one's selection must never land between the other's steps. The lock waits up to 5 minutes.
 /usr/bin/lockf -k -t 300 /tmp/plain-devicehub.lock perl -e 'alarm 60; exec @ARGV' osascript - "$name" "$state" <<'OSA'
+on matchesSim(titleText, simName)
+  if titleText is missing value then return false
+  if titleText is simName then return true
+  if titleText starts with simName then
+    set restText to text ((length of simName) + 1) thru -1 of titleText
+    return (restText does not start with " (")
+  end if
+  return false
+end matchesSim
+
 on run argv
   set simName to item 1 of argv
   set foldState to item 2 of argv
@@ -27,7 +37,10 @@ on run argv
     if (count of windows) is 0 then
       repeat with m in menu items of menu "Window" of menu bar 1
         try
-          if (name of m) starts with simName then click m
+          if my matchesSim(name of m, simName) then
+            click m
+            exit repeat
+          end if
         end try
       end repeat
       delay 1.5
@@ -40,7 +53,7 @@ on run argv
       end try
     end repeat
     delay 1.5
-    if name of window 1 does not start with simName then error "Device Hub shows " & (name of window 1) & ", not " & simName
+    if not (my matchesSim(name of window 1, simName)) then error "Device Hub shows " & (name of window 1) & ", not " & simName
     set controls to group 3 of splitter group 1 of group 1 of splitter group 1 of group 1 of window 1
     repeat with b in (buttons of controls)
       if (value of attribute "AXHelp" of b) is foldState then

@@ -1,15 +1,15 @@
 #!/bin/zsh
 # People Nearby end to end on two simulators at once (docs/research/nearby.md, "Two-simulator
-# test"): builds Plain for testing, makes two iPhone 17 simulators (plain-nearby-<lane>-a and -b),
-# and runs PlainUITests/NearbyPairTests on both in parallel against the dev server. Two fresh
-# accounts sign up, open People Nearby, find each other; a adds b, and b accepts in place.
+# test"): builds Plain for testing, claims sets 1 and 2 (two iPhone 17 simulators from the Mac's
+# sets), and runs PlainUITests/NearbyPairTests on both in parallel against the dev server. Two
+# fresh accounts sign up, open People Nearby, find each other; a adds b, and b accepts in place.
 #
 #   PLAIN_DEV_AUTH_SECRET_FILE=<file> scripts/nearby-pair.sh [--config Debug|Release] [--keep]
 #
 # The dev sign-in's secret is read from that file (mode 0600, outside the worktree) and reaches
-# the runner and the app's environment only. Run it on a test Mac (the job queue). Simulators
-# are deleted at the end unless --keep. Output: build/pair/<config>/ (logs, result bundles, and
-# the screenshots the test attached).
+# the runner and the app's environment only. Run it on a whole test Mac (PLAIN_REMOTE_SLOTS=2)
+# that has two simulator sets. Both simulators are shut down at the end unless --keep (never
+# deleted). Output: build/pair/<config>/ (logs, result bundles, and attached screenshots).
 set -euo pipefail
 source "${0:A:h}/lib/common.zsh"
 source "${0:A:h}/lib/sim.zsh"
@@ -42,22 +42,19 @@ if ! xcodebuild -project Plain.xcodeproj -scheme Plain -configuration $config \
 fi
 
 type=com.apple.CoreSimulator.SimDeviceType.iPhone-17 runtime=com.apple.CoreSimulator.SimRuntime.iOS-27-2
-# Per lane: two lanes' jobs can run at once on this Mac, and each deletes only its own.
-pair=plain-nearby-${${PLAIN_LANE:-${ROOT:t}}//[^A-Za-z0-9._-]/-}
+PLAIN_SIM_SET=1 sim_set_claim
+sim_set_claim_extra 2
 typeset -A udids
 cleanup() {
   (( keep )) && return
-  for r in a b; do
-    local u=$(sim_udid $pair-$r)
-    [[ -n $u ]] && { xcrun simctl shutdown $u 2>/dev/null || true; xcrun simctl delete $u 2>/dev/null || true; }
-  done
+  sim_set_release_devices
 }
 trap cleanup EXIT
+udids[a]=$(sim_set_device_in 1 $type $runtime)
+udids[b]=$(sim_set_device_in 2 $type $runtime)
 for r in a b; do
-  u=$(sim_udid $pair-$r)
-  [[ -z $u ]] && u=$(sim_new $pair-$r $type $runtime)
-  udids[$r]=$u
-  sim_boot $u
+  sim_set_reset ${udids[$r]} $runtime
+  sim_boot ${udids[$r]}
 done
 
 # The run: fresh accounts each time (a..z and digits only, the dev sign-in's rule).

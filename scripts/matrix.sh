@@ -32,11 +32,10 @@
 # side), <out>/<row>/xcodebuild.log (and result.xcresult, on the Mac that ran it),
 # <out>/summary.txt.
 #
-# Simulators: <prefix>-<row>, prefix PLAIN_SIM_PREFIX (default plain-matrix-<lane>, the lane being
-# PLAIN_LANE or this checkout's folder name, so two lanes' matrices on one Mac never share a
-# simulator; must start with plain-matrix). Each is cloned from the Mac's template (scripts/lib/sim.zsh) for its row,
-# booted alone, shut down after it and deleted; the exit trap deletes any this run made. No other
-# simulator is touched (the templates stay; nothing boots them).
+# Simulators come from this Mac's simulator set (scripts/lib/sim.zsh): the run claims one set,
+# resets the set's device before every row to its saved clean copy, boots it alone, and shuts it
+# down after the row; the exit trap shuts down any device this run used. Nothing is deleted and
+# no other simulator is touched.
 # The Duo's fold comes from scripts/duo-fold.sh (Device Hub). When Device Hub can't be driven
 # (Mac locked, no Accessibility access), an inner row is NOT captured: the summary says so, with
 # the reason, and the run exits 1. Only --resizable uses the resizable window
@@ -46,8 +45,6 @@ setopt extended_glob
 source "${0:A:h}/lib/common.zsh"
 source "${0:A:h}/lib/sim.zsh"
 
-PREFIX=${PLAIN_SIM_PREFIX:-plain-matrix-${${PLAIN_LANE:-${ROOT:t}}//[^A-Za-z0-9._-]/-}}
-[[ $PREFIX == plain-matrix* ]] || { print -u2 "PLAIN_SIM_PREFIX must start with plain-matrix"; exit 1; }
 RUNTIME=com.apple.CoreSimulator.SimRuntime.iOS-27-2
 DUO_RUNTIME=com.apple.CoreSimulator.SimRuntime.iOS-27-2-iPhone19-4
 
@@ -115,7 +112,7 @@ while (( $# )); do
       [[ -n ${2:-} && $2 != *[[:space:]]* ]] || { print -u2 -r -- "--app-arg takes one word: '${2:-}'"; exit 1; }
       app_args+=$2; forward+=($1 $2); shift ;;
     -only-testing:*) tests+=$1; forward+=$1 ;;
-    -h|--help) sed -n '2,43p' $0; exit 0 ;;
+    -h|--help) sed -n '2,42p' $0; exit 0 ;;
     *) print -u2 "unknown argument: $1 (see --help)"; exit 1 ;;
   esac
   shift
@@ -232,7 +229,7 @@ if [[ ${PLAIN_MATRIX_ON_HOST:-0} != 1 ]] && (( ! local_run )); then
   source scripts/lib/remote.zsh
   [[ -n $host ]] || host=$(remote_default_host)
   if [[ $host == local || $host == auto:* ]]; then
-    here="PLAIN_MATRIX_ON_HOST=1 ${PLAIN_SIM_PREFIX:+PLAIN_SIM_PREFIX=${(q)PLAIN_SIM_PREFIX}} scripts/matrix.sh ${(j: :)${(@q)forward}} --out ${(q)out}; r=\$?; rm -rf build/sim build/build.log; exit \$r"
+    here="PLAIN_MATRIX_ON_HOST=1 scripts/matrix.sh ${(j: :)${(@q)forward}} --out ${(q)out}; r=\$?; rm -rf build/sim build/build.log; exit \$r"
     rc=0
     if [[ $host == local ]]; then
       print "== matrix on this Mac (local slot)"
@@ -253,7 +250,7 @@ if [[ ${PLAIN_MATRIX_ON_HOST:-0} != 1 ]] && (( ! local_run )); then
     print "== matrix on $host (lane $lane)"
     rc=0
     remote_run $host $lane \
-      "rm -rf $remote_out; PLAIN_MATRIX_ON_HOST=1 ${PLAIN_SIM_PREFIX:+PLAIN_SIM_PREFIX=${(q)PLAIN_SIM_PREFIX}} scripts/matrix.sh ${(j: :)${(@q)forward}} --out $remote_out" \
+      "rm -rf $remote_out; PLAIN_MATRIX_ON_HOST=1 scripts/matrix.sh ${(j: :)${(@q)forward}} --out $remote_out" \
       || rc=$?
     rm -rf $out
     mkdir -p $out
@@ -287,17 +284,18 @@ mkdir -p $out
 summary=$out/summary.txt
 note() { print -r -- "$*" | tee -a $summary; }
 
-created=() background=()
+background=()
 cleanup() {
+  local pid u
   for pid in $background; do kill $pid 2>/dev/null || true; done
-  for udid in $created; do
-    pkill -f "appResize start --device $udid" 2>/dev/null || true
-    xcrun simctl shutdown $udid 2>/dev/null || true
-    xcrun simctl delete $udid 2>/dev/null || true
+  for u in $SIM_SET_USED; do
+    pkill -f "appResize start --device $u" 2>/dev/null || true
   done
+  sim_set_release_devices
 }
 trap cleanup EXIT
 trap 'exit 130' INT TERM
+sim_set_claim
 
 # Keeps the app in the simulator's resizable window at the given size while the tests run,
 # starting a new appResize session each time the tests relaunch the app.
@@ -324,22 +322,17 @@ note "started $(date '+%Y-%m-%d %H:%M'), $(git rev-parse --short HEAD 2>/dev/nul
 failed=0
 for row in $rows; do
   IFS='|' read -r id type screen size appearance motion _ <<<"$row"
-  name=$PREFIX-$id
   dir=$out/$id
   mkdir -p $dir
   print "== $id ($type, $screen, text $size, $appearance, motion $motion)"
 
-  # A simulator left by an earlier, killed run of this script has the same name: replace it.
-  while udid=$(sim_udid $name) && [[ -n $udid ]]; do
-    xcrun simctl shutdown $udid 2>/dev/null || true
-    xcrun simctl delete $udid
-  done
   runtime=$RUNTIME
   [[ $type == iPhone-Duo ]] && runtime=$DUO_RUNTIME
-  # A clone of the Mac's template for this device (scripts/lib/sim.zsh): its first-boot setup is
-  # already done.
-  udid=$(sim_new $name com.apple.CoreSimulator.SimDeviceType.$type $runtime)
-  created+=$udid
+  devtype=com.apple.CoreSimulator.SimDeviceType.$type
+  udid=$(sim_set_device $devtype $runtime)
+  name=$(sim_set_name $SIM_SET $devtype)
+  # Every row resets the device, even when two rows share a device type, so settings never leak.
+  sim_set_reset $udid $runtime
   sim_boot $udid
   xcrun simctl ui $udid appearance $appearance
   xcrun simctl ui $udid content_size $size
@@ -368,7 +361,7 @@ for row in $rows; do
     *)  # The Duo: a fold state, then a rotation for the inner portrait rows.
       how="Device Hub"
       for step in ${(s:+:)screen}; do
-        if (( resizable )) || ! scripts/duo-fold.sh $name $step >>$dir/duo-fold.log 2>&1; then
+        if (( resizable )) || ! scripts/duo-fold.sh "$name" "$step" >>$dir/duo-fold.log 2>&1; then
           how=""
           break
         fi
@@ -383,8 +376,6 @@ for row in $rows; do
         print -r -- "matrix: $id NOT captured: $why" >&2
         failed=1
         xcrun simctl shutdown $udid 2>/dev/null || true
-        xcrun simctl delete $udid
-        created=(${created:#$udid})
         continue
       elif [[ -z $how && $screen == Open* ]]; then
         how="the resizable window (--resizable), not the Duo's inner screen"
@@ -464,8 +455,6 @@ for row in $rows; do
   fi
   # One booted simulator at a time: the machine is shared and often loaded.
   xcrun simctl shutdown $udid 2>/dev/null || true
-  xcrun simctl delete $udid
-  created=(${created:#$udid})
 done
 
 make_sheets

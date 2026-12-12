@@ -26,13 +26,13 @@
 # builds each for testing in Release there in its own derived data (the base comes from the
 # host's cache, ~/plain-lanes/.perf-base/<sha>, when the same commit was built with the same
 # settings and Xcode before); then, holding both of the host's slots, taken together or not at
-# all, so no other queued job shares the host, on one fresh plain-<lane>-ab-<stamp> simulator
-# (iPhone Duo) runs the tests in rounds: base then candidate, the order flipped every round.
+# all, so no other queued job shares the host, on the Mac's simulator set's iPhone Duo (reset
+# before use) runs the tests in rounds: base then candidate, the order flipped every round.
 # It waits for both slots at most simAb.quietWaitSeconds while holding neither, and before each
 # run waits for the host's load to drop (simAb.maxLoadPerCore, at most simAb.loadWaitSeconds).
 # Past either wait it refuses (exit 3) instead of measuring a busy host. Every step has a time
-# limit, and the rounds simAb.deadlineSeconds; the driver stops the remote job and removes its
-# folder and simulator when it ends, however it ends.
+# limit, and the rounds simAb.deadlineSeconds; the driver stops the remote job, shuts down the
+# simulator and removes its folder when it ends, however it ends.
 #
 # The decision per metric is scripts/lib/perf_ab.py's: per round, the candidate's median minus
 # the base's; a Student t interval over the rounds; a margin of max(slack, simAb.minEffect x base).
@@ -116,9 +116,13 @@ simulator SDK $(xcrun --sdk iphonesimulator --show-sdk-build-version)"
 
   # --measure: both of the host's slots held (PLAIN_REMOTE_SLOTS=2), so no other queued job runs.
   source $T/sim.zsh
-  udid=$(sim_new $AB_SIM com.apple.CoreSimulator.SimDeviceType.iPhone-Duo com.apple.CoreSimulator.SimRuntime.iOS-27-2-iPhone19-4)
+  sim_set_claim
+  trap sim_set_release_devices EXIT
+  duo_type=com.apple.CoreSimulator.SimDeviceType.iPhone-Duo
+  duo_runtime=com.apple.CoreSimulator.SimRuntime.iOS-27-2-iPhone19-4
+  udid=$(sim_set_device $duo_type $duo_runtime)
   print -r -- $udid >$D/out/udid
-  trap 'xcrun simctl shutdown $udid 2>/dev/null || true; xcrun simctl delete $udid 2>/dev/null || true' EXIT
+  sim_set_reset $udid $duo_runtime
   sim_boot $udid
   runtime=$(xcrun simctl list devices -j | jq -r --arg u $udid '[.devices | to_entries[] | select(any(.value[]; .udid == $u)) | .key][0]')
   xcrun simctl list runtimes -j | jq -r --arg id $runtime '.runtimes[] | select(.identifier == $id) | "iOS \(.version) (\(.buildversion))"' >$D/out/os.txt
@@ -313,18 +317,16 @@ resolved=$(build_host $host) || { print -u2 -- "--host must be a test Mac or aut
 host=${resolved%% *} ssh_host=${resolved#* }
 lane=$(remote_lane)
 stamp=$(date +%Y%m%d-%H%M%S)-$$
-# Unique per invocation: two A/Bs from one lane never share a folder or a simulator.
+# Unique per invocation: two A/Bs from one lane never share a folder.
 dir=plain-lanes/$lane-ab-$stamp
-sim_name=plain-$lane-ab-$stamp
-[[ $sim_name =~ '^[A-Za-z0-9._-]+$' ]] || { print -u2 "the lane name must be letters, digits, . _ -"; exit 2; }
 out=build/perf-ab/$stamp
 mkdir -p $out
 
 # Stops the remote job (its processes all carry the folder's path; the [p] keeps the pattern from
-# matching this command's own shell), deletes its simulator, then its folder. Safe to run twice.
+# matching this command's own shell), shuts down its simulator, then removes its folder. Safe to run twice.
 # The command names the folder only in two pieces, so the pattern never matches its own shell.
 pat="[p]${dir#p}/"
-cleanup_cmd="b=~/plain-lanes; n=${dir#plain-lanes/}; pkill -f ${(q)pat}tool/perf-ab.sh; sleep 2; pkill -9 -f ${(q)pat} 2>/dev/null; u=\$(cat \$b/\$n/out/udid 2>/dev/null); [[ -z \$u ]] && u=\$(xcrun simctl list devices -j | jq -r --arg n $sim_name '[.devices[][] | select(.name == \$n)][0].udid // empty'); if [[ -n \$u ]]; then xcrun simctl shutdown \$u 2>/dev/null; xcrun simctl delete \$u; fi; rm -rf \$b/\$n; true"
+cleanup_cmd="b=~/plain-lanes; n=${dir#plain-lanes/}; pkill -f ${(q)pat}tool/perf-ab.sh; sleep 2; pkill -9 -f ${(q)pat} 2>/dev/null; u=\$(cat \$b/\$n/out/udid 2>/dev/null); if [[ -n \$u ]]; then xcrun simctl shutdown \$u 2>/dev/null; fi; rm -rf \$b/\$n; true"
 cleanup() { tmo 300 ssh $ssh_opts $ssh_host "zsh -lc ${(q)cleanup_cmd}" >/dev/null 2>&1 || true; }
 trap cleanup EXIT
 trap 'exit 130' INT TERM HUP
@@ -334,7 +336,7 @@ tmo 60 ssh $ssh_opts $ssh_host "mkdir -p ~/$dir/base ~/$dir/cand ~/$dir/tool"
 git archive $base_sha | tmo 600 ssh $ssh_opts $ssh_host "tar -x -C ~/$dir/base"
 git archive $cand_sha | tmo 600 ssh $ssh_opts $ssh_host "tar -x -C ~/$dir/cand"
 {
-  print -r -- "export AB_DIR=\$HOME/$dir AB_HOST=$host AB_SIM=$sim_name AB_ROUNDS=$rounds AB_MAX_ROUNDS=$max_rounds AB_BASE_SHA=$base_sha"
+  print -r -- "export AB_DIR=\$HOME/$dir AB_HOST=$host AB_ROUNDS=$rounds AB_MAX_ROUNDS=$max_rounds AB_BASE_SHA=$base_sha"
   print -r -- "export AB_TESTS=${(q)${(j: :)tests}} AB_METRICS=${(q)${(F)metrics}}"
 } >$out/env.zsh
 tmo 120 scp -q -o ConnectTimeout=10 scripts/lib/perf_ab.py scripts/lib/sim.zsh $BUDGETS $out/env.zsh $ssh_host:$dir/tool/

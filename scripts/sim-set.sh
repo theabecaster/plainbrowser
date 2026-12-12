@@ -1,0 +1,118 @@
+#!/bin/zsh
+# Inspect and manage this Mac's simulator sets (scripts/lib/sim.zsh).
+#
+#   scripts/sim-set.sh --list           show this Mac's sets: set, name, udid, state, primed
+#   scripts/sim-set.sh --sets <n>       write "sets": <n> to the pin file
+#   scripts/sim-set.sh --cleanup-old    delete legacy plain-* simulators (refuses while jobs run)
+#   scripts/sim-set.sh --help           show this help
+set -euo pipefail
+source "${0:A:h}/lib/common.zsh"
+source "${0:A:h}/lib/sim.zsh"
+
+usage() { sed -n '2,7p' "$0" | sed 's/^# \{0,1\}//'; }
+
+cmd_list() {
+  local sets devices_json lines
+  sets=$(_sim_set_pin_sets)
+  print "sets: $sets ($SIM_SET_PIN)"
+  if [[ ! -f $SIM_SET_PIN ]]; then
+    print "(no simulators pinned yet)"
+    return 0
+  fi
+  lines=$(jq -r '
+    to_entries
+    | map(select(.key != "sets" and (.value | type == "object")))
+    | sort_by(.key | try tonumber catch 999999)
+    | .[] | .key as $s
+    | .value | to_entries | sort_by(.key)[]
+    | [$s, .key, .value] | join("\u001f")
+  ' "$SIM_SET_PIN")
+  if [[ -z $lines ]]; then
+    print "(no simulators pinned yet)"
+    return 0
+  fi
+  devices_json=$(xcrun simctl list devices -j)
+  printf '%-4s %-28s %-36s %-12s %s\n' "SET" "NAME" "UDID" "STATE" "PRIMED"
+  local s type udid info name state avail primed
+  while IFS=$'\x1f' read -r s type udid; do
+    [[ -n $udid ]] || continue
+    info=$(jq -r --arg u "$udid" '
+      [.devices[][] | select(.udid == $u) | [(.name // ""), (.state // ""), (.isAvailable | tostring)] | join("\u001f")][0] // empty
+    ' <<<"$devices_json")
+    if [[ -n $info ]]; then
+      IFS=$'\x1f' read -r name state avail <<<"$info"
+      [[ -n $name ]] || name="${type##*.}"
+      [[ $avail == true ]] || state="Unavailable"
+    else
+      name="${type##*.}"
+      state="Missing"
+    fi
+    if [[ -f "$SIM_SET_DEVICES/$udid/plain-clean-ready" ]]; then
+      primed=yes
+    else
+      primed=no
+    fi
+    printf '%-4s %-28s %-36s %-12s %s\n' "$s" "$name" "$udid" "$state" "$primed"
+  done <<<"$lines"
+}
+
+cmd_cleanup_old() {
+  local lock
+  for lock in /tmp/plain-sim-1.lock /tmp/plain-sim-2.lock /tmp/plain-local.lock /tmp/plain-local-2.lock; do
+    if [[ -e $lock ]] && ! /usr/bin/lockf -s -t 0 -k "$lock" true; then
+      print -u2 "sim-set: refusing --cleanup-old: queue slot lock is held ($lock)"
+      exit 1
+    fi
+  done
+  for lock in /tmp/plain-simset-[0-9]*.lock(N); do
+    if ! ( zsystem flock -t 0 "$lock" ) 2>/dev/null; then
+      print -u2 "sim-set: refusing --cleanup-old: simulator set lock is held ($lock)"
+      exit 1
+    fi
+  done
+
+  local devices_json booted victims udid name
+  devices_json=$(xcrun simctl list devices -j)
+  booted=$(jq -r '
+    [.devices[][] | select((.name | startswith("plain-")) and .state == "Booted") | "\(.name) (\(.udid))"]
+    | join(", ")
+  ' <<<"$devices_json")
+  if [[ -n $booted ]]; then
+    print -u2 "sim-set: refusing --cleanup-old: plain-* simulator is Booted: $booted"
+    exit 1
+  fi
+
+  victims=$(jq -r '
+    .devices[][] | select(.name | startswith("plain-")) | [.udid, .name] | join("\u001f")
+  ' <<<"$devices_json")
+  if [[ -z $victims ]]; then
+    return 0
+  fi
+  while IFS=$'\x1f' read -r udid name; do
+    [[ -n $udid && $name == plain-* ]] || continue
+    xcrun simctl delete "$udid"
+    print -r -- "$name"
+  done <<<"$victims"
+}
+
+case "${1:-}" in
+  --list)
+    (( $# == 1 )) || { usage >&2; exit 2; }
+    cmd_list
+    ;;
+  --sets)
+    (( $# == 2 )) || { print -u2 "sim-set.sh: --sets requires a positive integer"; exit 2; }
+    sim_set_set_count "$2"
+    ;;
+  --cleanup-old)
+    (( $# == 1 )) || { usage >&2; exit 2; }
+    cmd_cleanup_old
+    ;;
+  -h|--help)
+    usage
+    ;;
+  *)
+    usage >&2
+    exit 2
+    ;;
+esac

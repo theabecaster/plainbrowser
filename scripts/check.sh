@@ -19,8 +19,8 @@
 #                   queue's own tests (scripts/lib/plain-remote-test.zsh: fake hosts, about 2 minutes)
 #   --status [rev]  whether rev (default HEAD) has a green tier-2 result; scripts/testflight.sh asks
 #
-# The lane (the job's folder on the test Mac) is PLAIN_LANE or this checkout's folder name. Its
-# simulators are plain-<lane>-*, made and deleted by scripts/test.sh. Results come back to
+# The lane (the job's folder on the test Mac) is PLAIN_LANE or this checkout's folder name.
+# Simulators come from the Mac's set (scripts/lib/sim.zsh). Results come back to
 # build/check/<time>/ (summary.txt, logs, and the result bundles when something failed); flaky
 # tests are added to build/flaky.log. Each tier-2 or tier-3 result of a committed, clean tree is
 # recorded in the repository's shared git folder (plain-check.log) for --status.
@@ -135,7 +135,7 @@ q=$(jq -r '.quarantined | length' <<<$plan)
 cmd="print -r -- \"plain-check tree \$(git rev-parse 'HEAD^{tree}' 2>/dev/null)\"; rm -rf build/test && mkdir -p build/test && rc=0"
 for r in ${(f)"$(jq -c '.runs[]' <<<$plan)"}; do
   args=(${(qq)${(f)"$(jq -r '.[]' <<<$r)"}})
-  cmd+="; PLAIN_SIM_PREFIX=plain-$lane scripts/test.sh ${(j: :)args} || rc=1"
+  cmd+="; scripts/test.sh ${(j: :)args} || rc=1"
 done
 cmd+='; exit $rc'
 # The job's kind for the queue: build when no run starts a simulator (macOS package tests only),

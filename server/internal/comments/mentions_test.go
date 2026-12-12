@@ -672,8 +672,12 @@ func TestMentionsReadInOneMoment(t *testing.T) {
 	e.friends(ana, rob)
 	body := "hi @robin"
 	id := idOf(e.want(e.postMentions(ana, host, body, mention(rob, body, "@robin", "Robin")), 201, ""))
+	var created time.Time
+	if err := e.app.Pool.QueryRow(context.Background(), `SELECT created_at FROM comments WHERE id = $1`, id).Scan(&created); err != nil {
+		t.Fatal(err)
+	}
 	attach := func() []comments.Mention {
-		c := &comments.Comment{ID: id, Body: &body, Author: &comments.Author{}}
+		c := (&comments.Comment{ID: id, Body: &body, Author: &comments.Author{}}).SetCreated(created)
 		if err := e.app.Cmts.AttachMentions(context.Background(), e.app.Pool, c); err != nil {
 			t.Fatal(err)
 		}
@@ -694,6 +698,35 @@ func TestMentionsReadInOneMoment(t *testing.T) {
 	e.mustOps("ban", "@ana", "--rule", "11", "--reason", "account")
 	if l := attach(); len(l) != 0 {
 		t.Fatalf("banned author's comment published %v", l)
+	}
+}
+
+// Codex round 44, item 5: attachMentions matches both id and stored posting
+// time, so a comment deleted and replaced under the same id between the two
+// reads never attaches the replacement's mentions to the original comment.
+func TestAttachMentionsMatchesIncarnation(t *testing.T) {
+	e := newEnv(t)
+	ana, rob, host := e.old("ana"), e.old("robin"), "example.com"
+	e.friends(ana, rob)
+	body := "hi @robin"
+	id := idOf(e.want(e.postMentions(ana, host, body, mention(rob, body, "@robin", "Robin")), 201, ""))
+	var created time.Time
+	if err := e.app.Pool.QueryRow(context.Background(), `SELECT created_at FROM comments WHERE id = $1`, id).Scan(&created); err != nil {
+		t.Fatal(err)
+	}
+	stale := (&comments.Comment{ID: id, Body: &body, Author: &comments.Author{}}).SetCreated(created.Add(-time.Second))
+	if err := e.app.Cmts.AttachMentions(context.Background(), e.app.Pool, stale); err != nil {
+		t.Fatal(err)
+	}
+	if stale.Mentions == nil || len(*stale.Mentions) != 0 {
+		t.Fatalf("different created_at attached mentions: %v", stale.Mentions)
+	}
+	same := (&comments.Comment{ID: id, Body: &body, Author: &comments.Author{}}).SetCreated(created)
+	if err := e.app.Cmts.AttachMentions(context.Background(), e.app.Pool, same); err != nil {
+		t.Fatal(err)
+	}
+	if same.Mentions == nil || len(*same.Mentions) != 1 || (*same.Mentions)[0].AccountID != rob.id || (*same.Mentions)[0].Handle != "robin" {
+		t.Fatalf("matching created_at: %v", same.Mentions)
 	}
 }
 

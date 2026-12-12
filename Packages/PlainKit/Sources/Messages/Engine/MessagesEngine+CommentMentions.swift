@@ -165,6 +165,9 @@ extension MessagesEngine {
         return .refused(CommentsWire.error(status: response.statusCode, body: data))
     }
 
+    /// Reads `token` (and builds the request) before its first suspension point, so a caller's
+    /// `isCurrent(session)` check immediately before calling binds the request to that session
+    /// (Codex round 44, item 4).
     func askCommentMine(_ id: UUID) async -> Bool? {
         if let commentsRemote { return await commentsRemote.mine(id) }
         guard let token else { return nil }
@@ -793,9 +796,13 @@ extension MessagesEngine {
         }) ?? []
         for row in rows where !commentDeletesInFlight.contains(row.key) && commentDeleteTasks[row.key] == nil {
             guard let id = UUID(uuidString: row.key) else { continue }
+            if let work = commentRetractionBeforeRequest { await work() }
             if row.needsMine {
                 let now = nowMs
                 guard now >= row.lastSent, now - row.lastSent >= UInt64(FixedChoices.commentMentionDeleteSettleAfter * 1000) else { continue }
+                // No suspension between this check and `askCommentMine` reading `token`: binds
+                // the request to `session` (Codex round 44, item 4).
+                guard isCurrent(session) else { return }
                 // No answer (offline, a session that cannot be used): asked again next run.
                 let answer = await askCommentMine(id)
                 // Signed out or another account meanwhile: neither the row nor the sheet is its.

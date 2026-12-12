@@ -1027,6 +1027,42 @@ import Testing
         await stop([ana, friends[0].device])
     }
 
+    /// Codex round 44, item 4: an account switch while pending retractions are read (or while an
+    /// earlier row settles) must never send `GET /v1/comments/{id}/mine` for the old account's
+    /// comment using the new account's session token.
+    @Test func aRetractionCheckNeverAsksAsAnotherAccount() async throws {
+        let (ana, friends, _) = try await scene()
+        let engine = ana.engine
+        // Use the real transport (`server`) so `askCommentMine` reads `engine.token` and sends
+        // `GET /v1/comments/{id}/mine`.
+        await engine.setCommentsRemote(nil)
+        let store = try #require(await engine.store)
+        let asked = newComment()
+        let tap = Int64(clock.now)
+        try await store.write { db in
+            try db.execute(
+                sql: "INSERT INTO comment_retraction (comment_id, host, tapped_at, phase, needs_mine, last_sent_at, unknown) VALUES (?, ?, ?, 0, 1, ?, 1)",
+                arguments: [asked.uuidString.lowercased(), Self.host, tap, tap]
+            )
+        }
+        clock.advance(FixedChoices.commentMentionDeleteSettleAfter + 1)
+        let reached = Gate(), hold = Gate()
+        await engine.setCommentRetractionBeforeRequest {
+            await engine.setCommentRetractionBeforeRequest(nil)
+            await reached.open()
+            await hold.wait()
+        }
+        let run = Task { await engine.settleCommentRetractions() }
+        await reached.wait()
+        try await switchToCara(ana)
+        #expect(await engine.token != nil, "Cara has a live token")
+        await hold.open()
+        await run.value
+        #expect(await server.count("/v1/comments/\(asked.uuidString.lowercased())/mine") == 0, "no /mine sent with Cara's token")
+        #expect(await rowCount(ana, "comment_retraction") == 0, "nothing in Cara's store")
+        await stop([ana, friends[0].device])
+    }
+
     /// Review C4 class C, the extra guards: a look-up answered after a switch of account ends the
     /// reconcile. Before, it went on reading Ana's other comments as Cara.
     @Test func test13c_c5_aLookUpAnsweredUnderAnotherAccountEndsTheReconcile() async throws {

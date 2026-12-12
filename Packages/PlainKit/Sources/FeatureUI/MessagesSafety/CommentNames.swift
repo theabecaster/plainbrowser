@@ -77,10 +77,14 @@ public final class PassportNamesModel {
     /// Which account's list this is: an account change makes every read and removal still out
     /// belong to no one.
     @ObservationIgnored private var epoch = 0
-    /// Removals still out, and removals the server took, for this account: a read that comes
-    /// back meanwhile never shows their rows again (independent round 31, item 2).
+    /// Monotonically increasing counter bumped whenever `load()` or `loadMore()` starts a read.
+    @ObservationIgnored private var readStarted = 0
+    /// Removals still out, and removals the server took (keyed by `readStarted` when the removal
+    /// settled), for this account: a read started at or before the removal settled never shows
+    /// that row again, while a fresh read started afterwards can show a new comment reusing the id
+    /// (independent round 31, item 2; Codex round 44, item 2).
     @ObservationIgnored private var removing: [UUID: CommentNameRow] = [:]
-    @ObservationIgnored private var removed: Set<UUID> = []
+    @ObservationIgnored private var removed: [UUID: Int] = [:]
     /// A first page is being read: paging waits for its cursor (Codex round 35, item 1).
     @ObservationIgnored private var readsFirstPage = false
     /// Paging was asked while a first page was out.
@@ -184,7 +188,8 @@ public final class PassportNamesModel {
         pagingFailed = false
         removalFailed = false
         removing = [:]
-        removed = []
+        removed = [:]
+        readStarted = 0
         readsFirstPage = false
         countUnsure = false
         reached = nil
@@ -193,9 +198,14 @@ public final class PassportNamesModel {
         phase = .loading
     }
 
-    /// Rows a removal took, or is taking, never come back from a read.
-    private func shown(_ list: [CommentNameRow]) -> [CommentNameRow] {
-        list.filter { removing[$0.commentID] == nil && !removed.contains($0.commentID) }
+    /// Rows a removal is taking, or took after `read` started, never come back from that read
+    /// (Codex round 44, item 2).
+    private func shown(_ list: [CommentNameRow], read: Int) -> [CommentNameRow] {
+        list.filter { row in
+            guard removing[row.commentID] == nil else { return false }
+            if let at = removed[row.commentID], read <= at { return false }
+            return true
+        }
     }
 
     /// The first page, for the account signed in now. A page request still out belongs to the
@@ -207,12 +217,14 @@ public final class PassportNamesModel {
         if !isOwn(source.sessionAccountID), account != nil || phase != .loading { forget() }
         generation += 1
         let mine = generation
+        readStarted += 1
+        let read = readStarted
         let account = source.sessionAccountID
         self.account = account
-        // A next page still out is dropped with the old read, but not its demand: the new
-        // first page pages on by itself, as its last row may be the one already on screen
-        // (Codex round 43, item 1).
-        if isPaging { pagingWanted = true }
+        // A next page still out, or one that failed, is dropped with the old read, but not its
+        // demand: the new first page pages on by itself, as its last row may be the one already
+        // on screen (Codex round 43, item 1; Codex round 44, item 3).
+        if isPaging || pagingFailed { pagingWanted = true }
         isPaging = false
         pagingFailed = false
         readsFirstPage = true
@@ -224,7 +236,7 @@ public final class PassportNamesModel {
         do {
             let page = try await source.namesInComments(cursor: nil, as: account)
             guard mine == generation else { return }
-            rows = shown(page.rows)
+            rows = shown(page.rows, read: read)
             cursor = page.cursor
             if pagingWanted {
                 pagingWanted = false
@@ -265,6 +277,8 @@ public final class PassportNamesModel {
         if readsFirstPage { pagingWanted = true; return }
         guard phase == .loaded, let cursor, !isPaging else { return }
         let mine = generation
+        readStarted += 1
+        let read = readStarted
         isPaging = true
         pagingFailed = false
         let state = Signposts.signposter.beginInterval(Signposts.commentsNamesPage)
@@ -274,7 +288,7 @@ public final class PassportNamesModel {
             guard mine == generation else { return }
             isPaging = false
             let known = Set(rows.map(\.id))
-            rows += shown(page.rows).filter { !known.contains($0.id) }
+            rows += shown(page.rows, read: read).filter { !known.contains($0.id) }
             self.cursor = page.cursor
             if let last = page.rows.last { reached = last }
             let start = places.count
@@ -310,8 +324,10 @@ public final class PassportNamesModel {
         case .success:
             // Done, or gone meanwhile (the server answers a removal the same for every comment):
             // nothing shows the name, which is what was asked. A "not found" is no such answer:
-            // a server without the route removed nothing (independent round 38, item 2).
-            removed.insert(row.commentID)
+            // a server without the route removed nothing (independent round 38, item 2). Scoped
+            // to reads already started when this removal settled, so a later fresh read can show
+            // a new comment that reused this id (Codex round 44, item 2).
+            removed[row.commentID] = readStarted
             if let at = rows.firstIndex(of: row) { rows.remove(at: at) }
         case .failure:
             if let count { self.count = count + 1 }

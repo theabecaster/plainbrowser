@@ -327,11 +327,15 @@ func insideLink(links []Link, s, l int) bool {
 // The comments were read in an earlier statement, so this one checks again,
 // in its own snapshot, that each comment is still shown (visible, its
 // author and its thread's root author not banned, the root not
-// expired): a name is published only when, at one moment, both the comment
-// and the mention were readable. A comment hidden in between keeps its
-// words with no mentions in this answer.
+// expired) and is the same comment (matching id and created_at, so a
+// replacement posted under a reused id never attaches its mentions to an
+// earlier read; Codex round 44, item 5): a name is published only when, at
+// one moment, both the comment and the mention were readable. A comment
+// hidden or replaced in between keeps its words with no mentions in this
+// answer.
 func (s *Service) attachMentions(ctx context.Context, q db.Querier, list ...*Comment) error {
 	var want []ids.ID
+	var times []time.Time
 	byID := map[ids.ID]*Comment{}
 	for _, c := range list {
 		if c == nil {
@@ -340,26 +344,30 @@ func (s *Service) attachMentions(ctx context.Context, q db.Querier, list ...*Com
 		empty := []Mention{}
 		c.Mentions = &empty
 		if c.Body != nil && c.Author != nil {
-			want = append(want, c.ID)
-			byID[c.ID] = c
+			if _, dup := byID[c.ID]; !dup {
+				want = append(want, c.ID)
+				times = append(times, c.created)
+				byID[c.ID] = c
+			}
 		}
 	}
 	if len(want) == 0 {
 		return nil
 	}
 	rows, err := q.Query(ctx, `SELECT m.comment_id, m.account_id, a.handle, m.s, m.l, m.name
-		FROM comment_mentions m
-		JOIN comments c ON c.id = m.comment_id
+		FROM unnest($1::uuid[], $2::timestamptz[]) AS w(id, created_at)
+		JOIN comments c ON c.id = w.id AND c.created_at = w.created_at
+		JOIN comment_mentions m ON m.comment_id = c.id
 		JOIN accounts a ON a.id = m.account_id
 		JOIN accounts au ON au.id = c.account_id
 		JOIN comments r ON r.id = coalesce(c.parent_id, c.id)
 		LEFT JOIN accounts ra ON ra.id = r.account_id
-		WHERE m.comment_id = ANY($1) AND a.state = 'active' AND a.banned_at IS NULL
+		WHERE a.state = 'active' AND a.banned_at IS NULL
 		AND c.state = 'visible' AND c.body IS NOT NULL AND au.banned_at IS NULL
-		AND r.state IN ('visible', 'deleted') AND r.expires_at > $2 AND ra.banned_at IS NULL
+		AND r.state IN ('visible', 'deleted') AND r.expires_at > $3 AND ra.banned_at IS NULL
 		AND NOT EXISTS (SELECT 1 FROM blocks b WHERE (b.blocker = c.account_id AND b.blocked = m.account_id)
 			OR (b.blocker = m.account_id AND b.blocked = c.account_id))
-		ORDER BY m.comment_id, m.s`, want, s.now())
+		ORDER BY m.comment_id, m.s`, want, times, s.now())
 	if err != nil {
 		return err
 	}

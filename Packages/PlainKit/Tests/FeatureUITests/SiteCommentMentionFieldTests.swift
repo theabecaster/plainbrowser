@@ -1031,6 +1031,38 @@ import UIKit
         }
     }
 
+    /// Codex round 44, item 1: removing the page while Post waits on the daily counts keeps the
+    /// page out of the post, whether the sheet closes before the counts return or stays open.
+    @Test(arguments: [true, false])
+    func row17c_r44_1_aPageRemovedWhilePostWaitsIsNeverSent(closes: Bool) async throws {
+        let client = Client()
+        let (model, field, window) = await sheet(client)
+        defer { window.isHidden = true; model.close() }
+        model.pageChanged(URL(string: Self.page), isPrivate: false)
+        measured(model, fits: true, page: Self.page)
+        type("hi @ro", in: field)
+        field.mentions.pick(robin, how: "test")
+        #expect(model.showsPage)
+        let hold = Hold(), asked = Hold()
+        model.mentionCounts = { _, _ in
+            await asked.open()
+            await hold.wait()
+            return [:]
+        }
+        model.post()
+        await asked.wait()
+        model.removePage()
+        #expect(model.pageRemoved)
+        #expect(!model.showsPage)
+        if closes { model.close() }
+        await hold.open()
+        await until { client.posts.count == 1 && (closes || !model.isPosting) }
+        #expect(client.posts.count == 1)
+        let posted = try #require(client.posts.first)
+        #expect(posted.mentioning?.recipients == [Self.robinID], "the mention itself still goes")
+        #expect(posted.mentioning?.page == nil, "the removed page never leaves (closes: \(closes))")
+    }
+
     /// Independent round 12 item 1: the reply's place was read after the counts came back, so
     /// Cancel Reply, or Reply on another comment, meanwhile moved the words. They go where the
     /// tap sent them; a place that left the sheet meanwhile sends nothing and says so.

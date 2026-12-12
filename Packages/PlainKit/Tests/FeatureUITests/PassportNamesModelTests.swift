@@ -608,4 +608,70 @@ import Testing
         await stale.value
         #expect(model.rows == [Self.row(1)])
     }
+
+    /// Codex round 44, item 2: a comment deleted and posted again under the same id shows in a
+    /// fresh read started after the earlier removal settled (never hidden for the account's life).
+    @Test func aCommentPostedAgainUnderARemovedIdShowsInAFreshRead() async {
+        let source = Source()
+        source.pages = [
+            .success(CommentNamesPage(rows: [Self.row(1)], count: 1)),
+            .success(CommentNamesPage(rows: [Self.row(1)], count: 1)),
+        ]
+        let model = PassportNamesModel(source: source)
+        await model.load()
+        await model.remove(Self.row(1))
+        #expect(model.rows.isEmpty)
+        #expect(model.value == "None")
+        await model.refresh()
+        #expect(model.rows == [Self.row(1)])
+        #expect(model.value == "1")
+    }
+
+    /// Codex round 44, item 2: a read that started before a removal settled still hides that row
+    /// when its answer arrives after the removal succeeded.
+    @Test func aReadOutBeforeTheRemovalSettledStillHidesIt() async {
+        let source = Source()
+        source.pages = [
+            .success(CommentNamesPage(rows: [Self.row(1)], count: 1)),
+            .success(CommentNamesPage(rows: [Self.row(1)], count: 1)),
+            .success(CommentNamesPage(rows: [], count: 0)),
+        ]
+        let model = PassportNamesModel(source: source)
+        await model.load()
+        let reread = Gate(), followup = Gate()
+        source.readGate = reread
+        let reading = Task { await model.refresh() }
+        await until { source.reads.count == 2 }
+        await model.remove(Self.row(1))
+        // Hold the follow-up reread that the overlap schedules, so we check the gated read's own rows.
+        source.readGate = followup
+        reread.release()
+        await reading.value
+        #expect(model.rows.isEmpty, "the read started before the removal settled still hides row 1")
+        followup.release()
+        await until { source.reads.count == 3 && model.value == "None" }
+        #expect(model.rows.isEmpty)
+    }
+
+    /// Codex round 44, item 3: a refresh after a failed page clears `pagingFailed` but preserves
+    /// the paging demand, so the refreshed first page pages on by itself without a manual loadMore.
+    @Test func aRefreshAfterAFailedPagePagesOn() async {
+        let source = Source()
+        source.pages = [
+            .success(CommentNamesPage(rows: [Self.row(1)], cursor: "c1", count: 3)),
+            .failure(.offline),
+            .success(CommentNamesPage(rows: [Self.row(1)], cursor: "c1b", count: 3)),
+            .success(CommentNamesPage(rows: [Self.row(2), Self.row(3)], cursor: nil)),
+        ]
+        let model = PassportNamesModel(source: source)
+        await model.load()
+        await model.loadMore()
+        #expect(model.pagingFailed)
+        await model.refresh()
+        await until { model.rows.count == 3 }
+        #expect(source.reads.map(\.cursor) == [nil, "c1", nil, "c1b"], "the page went on the new cursor by itself")
+        #expect(model.rows == [Self.row(1), Self.row(2), Self.row(3)])
+        #expect(!model.pagingFailed)
+        #expect(!model.isPaging)
+    }
 }

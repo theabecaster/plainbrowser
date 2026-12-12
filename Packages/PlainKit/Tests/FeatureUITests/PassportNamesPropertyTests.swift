@@ -15,7 +15,8 @@ import Testing
 ///   3. no row of another account ever shows;
 ///   4. a row the server still holds is never out of reach: shown, in flight, or past the loaded
 ///      range while a page remains;
-///   5. once everything has settled, signed in and ready, the list is loaded.
+///   5. once everything has settled, signed in and ready, the list is loaded;
+///   6. a failed list shows no count (`value == nil`).
 @MainActor
 @Suite struct PassportNamesPropertyTests {
     /// SplitMix64: one seed, one run.
@@ -186,6 +187,8 @@ import Testing
             // 3. Nothing of another account.
             let own = account.flatMap { server.everyRow[$0] } ?? []
             if let stranger = shown.first(where: { !own.contains($0) }) { return "3: a row of another account shows (\(stranger))" }
+            // 6. A failed list never shows a count (independent round 41).
+            if model.phase == .failed, let value = model.value { return "6: failed, but value is \(value)" }
             guard let account, model.phase == .loaded else {
                 if strict, server.canListNames { return "5: settled and ready, but the list is \(model.phase)" }
                 return nil

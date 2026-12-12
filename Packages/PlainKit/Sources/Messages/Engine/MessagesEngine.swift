@@ -485,6 +485,9 @@ actor MessagesEngine: MessagesBackend {
     /// Tests run something after a Delete's claim committed, before its request may leave.
     var commentDeleteAfterClaim: (@Sendable () async -> Void)?
     func setCommentDeleteAfterClaim(_ work: (@Sendable () async -> Void)?) { commentDeleteAfterClaim = work }
+    /// Tests run something after pending retractions are read, before each row's request.
+    var commentRetractionBeforeRequest: (@Sendable () async -> Void)?
+    func setCommentRetractionBeforeRequest(_ work: (@Sendable () async -> Void)?) { commentRetractionBeforeRequest = work }
     /// Tests hold the boot here, before an enrolled store opens.
     var bootHold: (@Sendable () async -> Void)?
     func setBootHold(_ hold: (@Sendable () async -> Void)?) { bootHold = hold }

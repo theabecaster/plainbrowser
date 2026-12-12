@@ -1074,7 +1074,7 @@ public struct SiteCommentPerson: Identifiable {
     /// the field is no longer there to turn them back into words).
     /// `destination` and `shownPage`: read at the tap. The page goes only as shown then and,
     /// while the sheet is open, still shown now (a new address or layout meanwhile was never
-    /// measured on screen).
+    /// measured on screen), and never once the writer removed it (`pageRemoved`).
     private func send(
         as handle: String, account poster: String?, text raw: String, tokens: [CommentToken], unnamed: Set<String> = [],
         to destination: PostDestination, page shownPage: String?
@@ -1102,7 +1102,9 @@ public struct SiteCommentPerson: Identifiable {
         // the page only when the capsule showed it.
         var recipients: [String] = []
         for mention in sent.mentions where !recipients.contains(mention.accountID) { recipients.append(mention.accountID) }
-        let sentPage = isClosed ? shownPage : (showsPage && page == shownPage ? shownPage : nil)
+        // Never send a page the writer removed while Post waited, on either path (Codex round 44,
+        // item 1).
+        let sentPage = pageRemoved ? nil : (isClosed ? shownPage : (showsPage && page == shownPage ? shownPage : nil))
         let mentioning = recipients.isEmpty ? nil : SiteCommentMentionPost(mentions: sent.mentions, recipients: recipients, page: sentPage)
         let shownMentions = sent.mentions.map { out in
             SiteCommentMention(

@@ -5498,49 +5498,33 @@ wrappers of the two `UIViewAnimationState` callbacks. In Debug builds under test
 so every UIKit animation start the app makes is observed from the first callback (an idempotent
 fallback call remains in `AppDelegate` before `IdleProbe`; if the early install ever misses,
 `installedBeforeLaunch` stays false and synthetic stops are suppressed for the whole run). It keeps
-a small `Ledger` on every state that starts, counting `open` starts (once XCTest's start wrapper is
-in the chain) separately from `uncounted` starts (before it). When UIKit frees a state, its
-remaining `uncounted` and `open` starts are settled on the next main-queue turn.
-- **Uncounted-start deficit and reservation (2026-12-12, `fix-dev-flakes-c`).**
-  `isAnimationInProgress` only proves some animation is open, not that XCTest still holds a
-  freed state's count. Three orders around XCTest's wrapping can otherwise let a synthetic stop
-  end a live animation's wait: (1) A starts before wrapping, B starts after, A stops while B is
-  open (XCTest drops B's count), C starts, and B frees; (2) one state A has both an uncounted
-  start and a counted start, its uncounted animation stops first, and another counted state B
-  frees while A's counted animation still moves; (3) the reverse of (1): A starts before
-  wrapping, B and C start after, B frees and reports a synthetic stop (`2 -> 1`), then A stops
-  (`1 -> 0`) while C still moves. Installing in `Plain/main.swift` before `UIApplicationMain`
-  ensures every UIKit animation start enters the ledger so the reservation rule covers all starts:
-  - A global `uncountedOutstanding` counts uncounted starts not yet stopped and whose state has
-    not yet freed.
-  - A stop on a ledger consumes `uncounted` first when it has any (decrementing
-    `uncountedOutstanding` and, while XCTest's stop wrapper is in the chain and
-    `isAnimationInProgress` is `true` before calling through to the original stop, growing global
-    `xctestDeficit` by 1); otherwise it consumes `open`. A stop with no ledger or neither count
-    left (a stop without a matching recorded start) also grows `xctestDeficit` by 1 while wrapped
-    only when `isAnimationInProgress` was `true` before the stop. When `isAnimationInProgress` is
-    `false`, XCTest's counter is at 0 and the stop moves nothing, so no deficit is added. Evidence
-    (probe run on `6a335c562`, iPad, `build/dev-flakes-proof/c/ipr-6a335c562/probe-1.log`):
-    `XCTAnimationsIdleNotifier` has no ivars or properties (class methods `animationDidStart`,
-    `animationDidStop`, `isAnimationInProgress`, `handleAnimationsIdle`,
-    `addAnimationIdleHandler:`, `swizzleUIViewAnimationStateMethodsWithError:`,
-    `supportsAnimationsIdleNotification`, `provideCapabilitiesToBuilder:`, `initialize`; instance
-    method `notifyWhenIdle:`); 3487 stops for uncounted starts in one app run all had
-    `isAnimationInProgress` false before and false after, while 50 counted stops had true before
-    and true after; later counted starts still made XCTest busy (`true`), showing a stop at count
-    0 leaves the counter at 0 rather than going thousands below zero; without this guard,
-    `xctestDeficit` reached 3490 and would have swallowed every later synthetic stop.
-  - A freed ledger releases its remaining `uncounted` starts from `uncountedOutstanding` (XCTest
-    never counted them and never will see their stop) and feeds its `open` starts into
-    `reportStops`, on a later main-queue turn.
-  - `reportStops` adds newly freed `open` starts to carried `pendingSynthetic`, first pays down
-    `xctestDeficit`, then holds back up to `uncountedOutstanding` in `pendingSynthetic` (those
-    unmatched stops may still arrive at XCTest), and reports only the remainder under
-    `isAnimationInProgress`. Whenever `uncountedOutstanding` drops (on a stop or a free), carried
-    `pendingSynthetic` is re-evaluated on a later main-queue turn, still after paying any deficit
-    and under `isAnimationInProgress`.
-  Over-reporting hides live motion and is never acceptable; under-reporting can only cost a
-  60 s wait.
+a small `Ledger` on every state that starts, counting its open starts.
+- **Flush only when nothing is live (`liveOpen` / `phantom`, 2026-12-12, `fix-dev-flakes-c`).**
+  Five review rounds against an earlier design that inferred XCTest's hidden counter (splitting
+  counted vs. uncounted starts, tracking a deficit and reserving synthetic stops) kept finding
+  orders around XCTest's wrapper installation and stale deficits that broke the inference. The
+  ledger now uses one rule that needs no knowledge of how or when XCTest counts:
+  - Global `liveOpen` tracks starts observed whose `UIViewAnimationState` has neither stopped them
+    nor been freed. Every start increments its state's `open` count and `liveOpen`. A stop
+    decrements its state's `open` count and `liveOpen` (only when that state has open starts). A
+    freed state with open starts subtracts them from `liveOpen` and adds them to `phantom` (starts
+    XCTest may still be waiting for that can never stop), on a later main-queue turn.
+  - Synthetic stops are reported only when `liveOpen == 0` and `phantom > 0`: then nothing real is
+    animating as far as UIKit's animation states go, so any count XCTest still holds is phantom.
+    When `liveOpen` drops to 0 (on a stop or a free) with `phantom > 0`, a flush is scheduled on a
+    later main-queue turn. On that turn, `flush()` calls
+    `+[XCTAnimationsIdleNotifier animationDidStop]` while
+    `+[XCTAnimationsIdleNotifier isAnimationInProgress]` is true, at most `phantom` times,
+    re-checking `liveOpen == 0` before each call, and then sets `phantom = 0` (once XCTest is
+    idle, any remaining phantom no longer matters; if a start arrives synchronously mid-flush, the
+    unspent phantom stops stay until `liveOpen` returns to 0). When a start arrives, nothing is
+    cancelled: the scheduled flush re-checks `liveOpen == 0`.
+  - Probe evidence (`6a335c562`, iPad, `build/dev-flakes-proof/c/ipr-6a335c562/probe-1.log`):
+    `XCTAnimationsIdleNotifier` has class methods `animationDidStart`, `animationDidStop` and
+    `isAnimationInProgress`; 3487 stops for starts made before XCTest wrapped arrived with XCTest
+    idle (`false`) before and after, while 50 counted stops arrived busy (`true`) before and after.
+  - Over-reporting (XCTest acting while a UIKit animation state is still open) is never acceptable;
+    under-reporting can only cost a 60 s wait.
 - Release builds don't contain it.
 
 It does not cover a state that stays alive and never stops, such as the paused drag lift under

@@ -17,7 +17,7 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         MessagesBackgroundRefresh.register()
         #if DEBUG
         // Fallback if the pre-launch install in `main.swift` missed (idempotent when already
-        // installed), kept before the probe so XCTest's wrapper stays under `IdleProbe`'s.
+        // installed); a late install suppresses synthetic stops for the whole run.
         TestAnimationIdle.balanceFreedStatesIfTesting()
         IdleProbe.startIfRequested()
         TestKeyboard.keepSoftwareKeyboardIfTesting()

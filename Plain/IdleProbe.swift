@@ -253,10 +253,7 @@ enum ViewAnimationLedger {
         let stopSelector = NSSelectorFromString("animationDidStop:finished:")
         if let method = class_getInstanceMethod(state, startSelector) {
             typealias Start = @convention(c) (AnyObject, Selector, CAAnimation?) -> Void
-            nonisolated(unsafe) let replaced = method_getImplementation(method)
-            // Called on the main thread at launch (`IdleProbe.startIfRequested`).
-            MainActor.assumeIsolated { TestAnimationIdle.probeWraps(replaced) }
-            let original = unsafeBitCast(replaced, to: Start.self)
+            let original = unsafeBitCast(method_getImplementation(method), to: Start.self)
             let block: @convention(block) (AnyObject, CAAnimation?) -> Void = { object, animation in
                 // Main thread: UIKit delivers these there.
                 nonisolated(unsafe) let stateObject = object, started = animation

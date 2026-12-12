@@ -156,6 +156,11 @@ extension MessagesEngine {
                     case .revoked: return .revoked
                     case .typing(let typing):
                         await handleTyping(typing)
+                    case .join(let join):
+                        // Another device of the account shows a code: the Scan Code row.
+                        noteJoinEvent(join)
+                    case .joinEnded(let id, let reason):
+                        noteJoinEnded(joinID: id, reason: reason)
                     case .heartbeat, .unknown, .malformed: break
                     }
                 }

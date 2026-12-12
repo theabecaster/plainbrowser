@@ -516,6 +516,14 @@ public protocol MessagesUIModel: AnyObject {
     var connection: ChatConnection { get }
     /// Nil once Messages is ready on this phone.
     var setup: ChatSetup? { get }
+    /// A scan can bring this phone the key (key-recovery-design §2): Use Another Device.
+    var joinAvailable: Bool { get }
+    /// Another device of the account shows a code now: the Scan Code row (true: an iPad's).
+    var pendingJoinIsPad: Bool? { get }
+    /// Setup is not moving: true offline, false the server unreachable, nil it moves.
+    var setupProblemIsOffline: Bool? { get }
+    /// The list came on screen: the codes other devices show, and whether a scan can work.
+    func refreshJoins()
     var capabilities: ChatCapabilities { get }
     /// The last action that did not happen; the conversation says it once and clears it.
     var failure: ChatFailure? { get }
@@ -619,6 +627,10 @@ extension ChatQuote {
 
 extension MessagesUIModel {
     public var setup: ChatSetup? { nil }
+    public var joinAvailable: Bool { false }
+    public var pendingJoinIsPad: Bool? { nil }
+    public var setupProblemIsOffline: Bool? { nil }
+    public func refreshJoins() {}
     public var requested: [ChatPerson] { [] }
 
     public func summary(_ conversation: UUID) -> ChatSummary? {

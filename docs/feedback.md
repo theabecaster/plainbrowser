@@ -4,6 +4,31 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **Use Another Device and Start Fresh: privacy policy, email and reset limit (owner, 2026-12-10):**
+  both sentences the lane adds to the privacy policy (docs/privacy.md and
+  server/internal/web/privacy.md) are approved as written: "one short notice when Messages
+  starts fresh on a new device (it has no link)" and "When you let another of your devices into
+  Messages by scanning its code, a sealed copy of your key passes through Plain's server for up
+  to 10 minutes; the server cannot open it." A first email draft was not approved ("make it
+  clear to the user what they are supposed to do, with a clear path of action"; "securing an
+  account doesn't mean much to anyone"). The second is approved with this exact text, built:
+  subject "Your Plain messages were reset"; body "Messages for @<handle> were set up again on a
+  new device on <date>. Your earlier messages are not on that device, and your other devices
+  were signed out." / "If this was you, you don't need to do anything." / "If it wasn't you,
+  someone else can read this email account. Do this, in order:" / "1. Change the password of
+  this email account." / "2. Open Plain on your phone, tap Messages and sign in again." / "3. Tap
+  Start Fresh, not Use Another Device. That signs the other device out." / "Plain". With no
+  handle it says "your account"; the date reads "January 2, 2006 at 15:04 UTC". He disliked
+  "started fresh" as a description, so the sign-in line on a phone another device signed out
+  matches the email: "Messages were reset on another device." (design lead approved).
+  Reset limit: "Owner always gets one more": after 3 resets in 24 hours, one more is still
+  allowed from a phone that was signed in to the account before that day's first reset, and an
+  intruder must not qualify. Today's data could not prove "signed in before" (signing in
+  again deleted the phone's only ended-session token); the lead approved the smallest sound
+  design (docs/messages-auth.md §7.8 on branch `reset-extra`, with three limits for the owner to
+  see). Built on branches `new-device-journey` (email, line) and `reset-extra` (the one more),
+  not merged.
+
 - **The sign-in stutters while dragged with the keyboard up (owner, 2026-12-09, TestFlight, just
   signed out of Messages):** "when I scroll the sign-in view when I just logged out, I see a log in
   view that stutters a bunch as I drag the dialog up and down with the keyboard out; this seems
@@ -159,9 +184,13 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   built on branch `new-device-keys`, for the next TestFlight once merged. Ten seconds, then
   "Looking for your messages" with one button, Start Fresh, on the Passport, the Messages list
   and the intro, and a way to it from Site Comments; the phone keeps looking for the key and
-  finishes by itself if it comes. Still open: letting another device in with a scan (step 2),
-  comments before setup is finished (step 1b). docs/research/new-device-keys.md; decision "A new
-  device without the account key".
+  finishes by itself if it comes. Step 2 built on branch `new-device-journey` (2026-12-09):
+  Use Another Device (a scan from a signed-in device brings the key, only offered when a scan
+  can work), the Scan Code row on the old device, the tightened words, Start Fresh limited to 3 a
+  day with an email notice, the share sheet's setting-up line, the intro's code asked in place.
+  Still open: comments before setup is finished (step 1b's comments part), the empty chat's line
+  after Start Fresh. docs/research/new-device-keys.md, docs/research/key-recovery-design.md;
+  decisions "A new device without the account key", "A new device's journey".
 - **Open Copied Link has a cut piece of a circle at its right end (owner, 2026-12-09, Duo outer
   screen, "still"):** built on branch `copied-link-row`, for the next TestFlight once merged. It
   was the system Paste button, shown when another app copied the link: the row sized its slot

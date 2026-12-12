@@ -115,6 +115,9 @@ struct PassportSignInForm: View {
     @State private var width: CGFloat = 0
     @State private var confirmsNewAccount = false
     @State private var confirmsStartFresh = false
+    /// Its question, while up: Plain's own question at the accessibility sizes (`AccessibleQuestion`).
+    @State private var startFreshAsAlert: Bool?
+    @State private var showsJoinCode = false
     private var isPad: Bool { UIDevice.current.userInterfaceIdiom == .pad }
     @State private var fit = PassportFormFit()
     /// Room under the form so the open field can sit at the top of the room (`keepInView`).
@@ -176,10 +179,24 @@ struct PassportSignInForm: View {
                     // happening and what to do, never only Continue. Continue goes on; the
                     // Messages list and the Passport keep saying it until it is done.
                     if let setup = flow.setup {
-                        PassportSetupStatus(setup: setup, centered: true)
+                        PassportSetupStatus(setup: setup, problem: flow.service.setupProblem, centered: true)
                             .padding(.bottom, Spacing.s)
                             .transition(arrival)
                             .accessibilityIdentifier("introMessagesSetup")
+                            .task(id: setup) { if setup == .keyMissing { flow.service.refreshJoinAvailability() } }
+                        if setup == .keyMissing, flow.service.joinAvailability != .none {
+                            // A scan can work (key-recovery-design §2): offered here too.
+                            Button { showsJoinCode = true } label: {
+                                Text(JoinWording.useAnotherDevice)
+                                    .font(.body.weight(.semibold))
+                                    .foregroundStyle(Style.accent)
+                                    .frame(maxWidth: .infinity, minHeight: MessagesButtons.height)
+                                    .contentShape(.rect)
+                            }
+                            .disabled(flow.isStartingFresh || flow.service.setupProblem != nil)
+                            .accessibilityIdentifier("introMessagesUseAnotherDevice")
+                            .transition(arrival)
+                        }
                         if setup == .keyMissing {
                             // The same action as everywhere (docs/research/new-device-keys.md
                             // §3.2); Continue stays the step's main button.
@@ -193,14 +210,14 @@ struct PassportSignInForm: View {
                                 .frame(maxWidth: .infinity, minHeight: MessagesButtons.height)
                                 .contentShape(.rect)
                             }
-                            .disabled(flow.isStartingFresh)
+                            .disabled(flow.isStartingFresh || flow.service.setupProblem != nil)
                             .accessibilityIdentifier("introMessagesStartFresh")
                             .transition(arrival)
-                            .confirmationDialog(MessagesWording.startFreshTitle(isPad: isPad), isPresented: $confirmsStartFresh, titleVisibility: .visible) {
+                            .accessibleQuestion(
+                                MessagesWording.startFreshTitle(isPad: isPad), message: MessagesWording.startFreshWarning(isPad: isPad),
+                                isPresented: $confirmsStartFresh, asAlert: $startFreshAsAlert
+                            ) {
                                 Button(MessagesWording.startFresh, role: .destructive) { Task { await flow.startFresh() } }
-                                Button("Cancel", role: .cancel) {}
-                            } message: {
-                                Text(MessagesWording.startFreshWarning(isPad: isPad))
                             }
                             if flow.startFreshFailed {
                                 Text(flow.startFreshNeedsPassport ? MessagesWording.startFreshLater : MessagesWording.startFreshFailed)
@@ -217,6 +234,7 @@ struct PassportSignInForm: View {
                                     .frame(maxWidth: .infinity, minHeight: MessagesButtons.height)
                                     .contentShape(.rect)
                             }
+                            .disabled(flow.service.setupProblem != nil)
                             .accessibilityIdentifier("introMessagesSetupAgain")
                             .transition(arrival)
                         }
@@ -224,6 +242,24 @@ struct PassportSignInForm: View {
                     Button(action: finished) { PassportButtonLabel(title: "Continue") }
                         .passportMainButton()
                         .accessibilityIdentifier("introMessagesContinue")
+                        // On the step's one button that always stays, so a change of the setup's
+                        // state never tears them down mid-way.
+                        .sheet(isPresented: $showsJoinCode) {
+                            JoinCodeView(service: flow.service) { showsJoinCode = false }
+                        }
+                        .alert(
+                            "Enter the code we just emailed you",
+                            isPresented: Binding(get: { flow.introAsksCode }, set: { if !$0, flow.introAsksCode { flow.answerIntroCode(nil) } })
+                        ) {
+                            TextField("6-digit code", text: Binding(get: { flow.introCodeText }, set: { flow.introCodeText = $0 }))
+                                .textContentType(.oneTimeCode)
+                                .keyboardType(.numberPad)
+                                .accessibilityIdentifier("introEmailCode")
+                            Button("Continue") { flow.answerIntroCode(flow.introCodeText) }
+                            Button("Cancel", role: .cancel) { flow.answerIntroCode(nil) }
+                        } message: {
+                            Text("To start fresh on this \(isPad ? "iPad" : "iPhone"), confirm it's you.")
+                        }
                 }
             case .stopped(let line):
                 Text(line)

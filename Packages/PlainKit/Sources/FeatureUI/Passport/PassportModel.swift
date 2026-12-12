@@ -265,6 +265,19 @@ public protocol PassportService: AnyObject, Observable {
     /// "Sign in again" reached another account (`.differentAccount`): use it, or keep the device.
     func confirmAccountSwitch() async throws
     func cancelAccountSwitch() async
+
+    /// Use Another Device (docs/research/key-recovery-design.md §4).
+    var joinAvailability: JoinAvailability { get }
+    var joinCode: JoinCodeState { get }
+    var pendingJoins: [PendingJoin] { get }
+    var setupProblem: SetupProblem? { get }
+    var holdsJoinedKey: Bool { get }
+    func refreshJoinAvailability()
+    func startJoinCode(isPad: Bool)
+    func stopJoinCode()
+    func refreshLiveJoins()
+    func inspectJoin(text: String) async throws(JoinRefusal) -> JoinRequest
+    func allowJoin(_ request: JoinRequest) async throws(JoinRefusal) -> JoinOutcome
 }
 
 // MARK: - The fixture
@@ -314,6 +327,64 @@ public final class PassportFixtureService: PassportService {
 
     public var setupStep: MessagesSetupStep = .publishing
     public var sessionEnd: MessagesSessionEnd?
+
+    // Use Another Device, scripted (key-recovery-design §4): set these for the captures.
+    public var joinAvailability: JoinAvailability = .none
+    public var joinCode: JoinCodeState = .idle
+    public var pendingJoins: [PendingJoin] = []
+    public var setupProblem: SetupProblem?
+    public var holdsJoinedKey = false
+    /// What a scanned code answers (nil: the question).
+    public var joinRefusal: JoinRefusal?
+    /// What Allow ends in.
+    public var joinOutcome: JoinOutcome = .done
+
+    /// The same fixed code in every capture.
+    public static let sampleJoinCode = DeviceJoinSample.text
+
+    public func refreshJoinAvailability() { calls.append("refreshJoinAvailability") }
+
+    /// What the code screen shows instead of the plain code (a failed scan, offline).
+    public var joinCodeScript: JoinCodeState?
+
+    public func startJoinCode(isPad: Bool) {
+        calls.append("startJoinCode")
+        joinCode = joinCodeScript ?? .code(text: Self.sampleJoinCode, generation: 1, didFail: false)
+    }
+
+    /// The other phone's answer arrives while the code shows: Bringing your messages.
+    public func landJoin() {
+        guard case .code = joinCode else { return }
+        joinCode = .bringing
+    }
+
+    /// The key that came is set up: the code goes and Messages is ready.
+    public func finishLandedJoin() {
+        guard joinCode == .bringing, let account = account.account else { return }
+        joinCode = .idle
+        setupStep = .publishing
+        publish([.ready(account)])
+    }
+
+    public func stopJoinCode() {
+        calls.append("stopJoinCode")
+        if joinCode != .bringing { joinCode = .idle }
+    }
+
+    public func refreshLiveJoins() { calls.append("refreshLiveJoins") }
+
+    public func inspectJoin(text: String) async throws(JoinRefusal) -> JoinRequest {
+        calls.append("inspectJoin")
+        if let joinRefusal { throw joinRefusal }
+        return JoinRequest(joinID: "fixture-join", isPad: false, text: text)
+    }
+
+    public func allowJoin(_ request: JoinRequest) async throws(JoinRefusal) -> JoinOutcome {
+        calls.append("allowJoin")
+        try? await Task.sleep(for: .seconds(1.5))
+        pendingJoins = []
+        return joinOutcome
+    }
 
     public func replaceAccountKey() async throws {
         try await step("replaceAccountKey")

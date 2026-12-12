@@ -90,7 +90,17 @@ public struct PrekeyPrivate: Hashable, Sendable {
 /// One secret Messages keeps in the Keychain. The table of protocol §4, as code: each item's
 /// account name, access group, accessibility and whether it syncs follow from its case.
 public enum SecretItem: Hashable, Sendable {
+    /// The account key as builds before 2026-12-10 kept it: one item per account, written over
+    /// at each Start Fresh. Still read as one of the keys iCloud Keychain holds, and written for
+    /// those builds only while it is empty or holds the key a Start Fresh just retired; never
+    /// trusted on its own (see `syncedAccountKey`).
     case accountKey(ID16)
+    /// One account key in iCloud Keychain, named by its public key: written once, never written
+    /// over. Two phones that start fresh at once each add their own; iCloud Keychain merges
+    /// writes to one item by the last one, so a single item could end up holding a key the
+    /// server had already retired, on every device. Which key serves is the server's list's
+    /// to say: the one whose public key signs it.
+    case syncedAccountKey(ID16, Bytes32)
     case deviceKey
     case prekey(ID16)
     case session
@@ -101,6 +111,10 @@ public enum SecretItem: Hashable, Sendable {
     /// to iCloud first, a refused replacement would overwrite the real key on the person's
     /// other devices (review B3).
     case pendingAccountKey(ID16)
+    /// The public key the pending Start Fresh replaces (the one that signed the list it was
+    /// built on): kept beside `pendingAccountKey` from the moment it is sent, so whichever path
+    /// later finds the new key in the list retires the right one in iCloud Keychain.
+    case pendingReplacedKey(ID16)
     /// The session token of a Sign Out the server has not confirmed yet (offline): retried until
     /// it is, so the server stops pushing to this phone (review M15). One item per token (its
     /// id is the token's hash), in the app's own group, so a later Sign Out, which deletes the
@@ -112,22 +126,47 @@ public enum SecretItem: Hashable, Sendable {
     /// server keeps no session for it, so it authorizes nothing. In the app's own group, apart
     /// from the session item the extensions read.
     case endedSession
+    /// The account key's seed held on this device only (docs/research/key-recovery-design.md
+    /// §7.3): one a scan brought (Use Another Device), never written to iCloud Keychain, since
+    /// this phone may be on someone else's Apple Account; or one this device made by Start Fresh
+    /// (then `replacedAccountKey` names the key it replaced). Sign Out deletes it.
+    case localAccountKey(ID16)
+    /// The public key a Start Fresh on this device replaced: present only beside a
+    /// `localAccountKey` this device made. If exactly that key reappears in iCloud Keychain (a
+    /// late copy), the device writes its own key back there.
+    case replacedAccountKey(ID16)
+    /// The public key of the `localAccountKey` this device made, beside `replacedAccountKey`:
+    /// the copy is "made" only while it is that key. Two writes are never one, so an
+    /// interrupted write leaves a marker that names another key, and the copy reads as one a
+    /// scan brought (Sign Out drops it), never the other way round.
+    case madeAccountKeyID(ID16)
+    /// A Start Fresh key this device sent that the server may hold, kept apart by its public key
+    /// when `localAccountKey` must hold another: the server's lists can never prove it spent (a
+    /// server can sign one with a key it made), so it is never written over. It serves again if
+    /// a list it signs comes back. Only Delete Account deletes it.
+    case keptAccountKey(ID16, Bytes32)
 
     public enum Group: Sendable { case appOnly, shared }
-    public enum Accessibility: Sendable { case whenUnlocked, afterFirstUnlockThisDeviceOnly }
+    public enum Accessibility: Sendable { case whenUnlocked, whenUnlockedThisDeviceOnly, afterFirstUnlockThisDeviceOnly }
 
     /// `kSecAttrAccount` (protocol §4 rule 1).
     public var account: String {
         switch self {
         case .accountKey(let id): "account-key.\(id.hex)"
+        case .syncedAccountKey(let id, let key): "account-key.\(id.hex).\(key.hex)"
         case .deviceKey: "device-key"
         case .prekey(let id): "prekey.\(id.hex)"
         case .session: "session"
         case .pushSecret: "push-secret"
         case .snapshotKey: "snapshot-key"
         case .pendingAccountKey(let id): "pending-account-key.\(id.hex)"
+        case .pendingReplacedKey(let id): "pending-replaced-key.\(id.hex)"
         case .signOutToken(let id): "sign-out-token.\(id.hex)"
         case .endedSession: "ended-session"
+        case .localAccountKey(let id): "local-account-key.\(id.hex)"
+        case .replacedAccountKey(let id): "replaced-account-key.\(id.hex)"
+        case .madeAccountKeyID(let id): "made-account-key-id.\(id.hex)"
+        case .keptAccountKey(let id, let key): "kept-account-key.\(id.hex).\(key.hex)"
         }
     }
 
@@ -135,21 +174,34 @@ public enum SecretItem: Hashable, Sendable {
     /// pending one.
     public var group: Group {
         switch self {
-        case .pendingAccountKey, .signOutToken, .endedSession: .appOnly
+        case .pendingAccountKey, .pendingReplacedKey, .signOutToken, .endedSession, .localAccountKey, .replacedAccountKey, .madeAccountKeyID,
+             .keptAccountKey:
+            .appOnly
         default: isAccountKey ? .appOnly : .shared
         }
     }
 
-    /// The account key is `WhenUnlocked`: only foreground user actions use it. Everything else is
-    /// `AfterFirstUnlockThisDeviceOnly`, so the NSE opens envelopes while the phone is locked and
-    /// nothing reaches a backup or another device (rules 2 and 3).
-    public var accessibility: Accessibility { isAccountKey ? .whenUnlocked : .afterFirstUnlockThisDeviceOnly }
+    /// The account key is `WhenUnlocked`: only foreground user actions use it; this device's own
+    /// copies of an account key (its local copy, the key it replaced, a Start Fresh's new key) are
+    /// `WhenUnlockedThisDeviceOnly`. Everything else is `AfterFirstUnlockThisDeviceOnly`, so the
+    /// NSE opens envelopes while the phone is locked and nothing reaches a backup or another
+    /// device (rules 2 and 3).
+    public var accessibility: Accessibility {
+        switch self {
+        case .localAccountKey, .replacedAccountKey, .madeAccountKeyID, .pendingAccountKey, .pendingReplacedKey, .keptAccountKey:
+            .whenUnlockedThisDeviceOnly
+        default: isAccountKey ? .whenUnlocked : .afterFirstUnlockThisDeviceOnly
+        }
+    }
 
     /// Only the account key syncs through iCloud Keychain.
     public var synchronizable: Bool { isAccountKey }
 
     var isAccountKey: Bool {
-        if case .accountKey = self { true } else { false }
+        switch self {
+        case .accountKey, .syncedAccountKey: true
+        default: false
+        }
     }
 }
 
@@ -171,21 +223,145 @@ public protocol SecretStore: Sendable {
     func delete(_ item: SecretItem) throws
     /// The ids of the prekeys this device still holds.
     func prekeyIDs() throws -> [ID16]
+    /// The public keys of the account's own account-key items in iCloud Keychain
+    /// (`SecretItem.syncedAccountKey`), read from their names only.
+    func syncedAccountKeyIDs(_ account: ID16) throws -> [Bytes32]
+    /// The accounts this device holds its own copy of a key for (`SecretItem.localAccountKey`),
+    /// read from the items' names only. App only.
+    func localAccountKeyAccounts() throws -> [ID16]
+    /// The public keys of the account's kept keys (`SecretItem.keptAccountKey`), read from their
+    /// names only. App only.
+    func keptAccountKeyIDs(_ account: ID16) throws -> [Bytes32]
     /// Sign Out (protocol §4 rule 4): deletes every `ThisDeviceOnly` item and never the account
     /// key, because deleting a synchronizable item deletes it on every device of the Apple Account.
     func deleteDeviceItems() throws
 }
 
 extension SecretStore {
-    /// Delete Account (rule 4): the device items, and the account key too.
+    /// Delete Account (rule 4): the device items, and every account key too.
     public func deleteEverything(account: ID16) throws {
         try deleteDeviceItems()
-        try delete(.pendingAccountKey(account))
+        try deletePendingAccountKey(account)
+        try deleteLocalAccountKey(account)
+        for key in try syncedAccountKeyIDs(account) { try delete(.syncedAccountKey(account, key)) }
+        for key in try keptAccountKeyIDs(account) { try delete(.keptAccountKey(account, key)) }
         try delete(.accountKey(account))
     }
 
-    public func accountKey(_ account: ID16) throws -> AccountKey? {
-        try read(.accountKey(account)).map { try AccountKey(seed: $0) }
+    /// Keeps a key apart by its public key (`SecretItem.keptAccountKey`).
+    public func keepAside(_ key: AccountKey, account: ID16) throws {
+        try write(.keptAccountKey(account, key.publicKey), key.signing.seed)
+    }
+
+    /// The kept key whose public key is `publicKey`.
+    public func keptAccountKey(_ account: ID16, signing publicKey: Bytes32) throws -> AccountKey? {
+        guard let seed = try read(.keptAccountKey(account, publicKey)) else { return nil }
+        let key = try AccountKey(seed: seed)
+        // The item's name is derived from the key; an item that disagrees is not that key.
+        return key.publicKey == publicKey ? key : nil
+    }
+
+    /// Where this device's copy of the account key came from (key-recovery-design §7.3).
+    public func localAccountKey(_ account: ID16) throws -> LocalAccountKey? {
+        guard let seed = try read(.localAccountKey(account)) else { return nil }
+        let key = try AccountKey(seed: seed)
+        if let replaced = try read(.replacedAccountKey(account)).flatMap(Bytes32.init),
+           try read(.madeAccountKeyID(account)).flatMap(Bytes32.init) == key.publicKey
+        {
+            return LocalAccountKey(key: key, provenance: .made(replaced: replaced))
+        }
+        return LocalAccountKey(key: key, provenance: .joined)
+    }
+
+    /// Keeps a key a scan brought: device-only, never synced.
+    public func storeJoined(_ key: AccountKey, account: ID16) throws {
+        try delete(.madeAccountKeyID(account))
+        try delete(.replacedAccountKey(account))
+        try write(.localAccountKey(account), key.signing.seed)
+    }
+
+    /// Keeps a key this device made by Start Fresh, with the key it replaced.
+    public func storeMade(_ key: AccountKey, replacing old: Bytes32, account: ID16) throws {
+        try write(.replacedAccountKey(account), old.raw)
+        try write(.madeAccountKeyID(account), key.publicKey.raw)
+        try write(.localAccountKey(account), key.signing.seed)
+    }
+
+    /// A Start Fresh's new key, held here until the server takes it, with the key it replaces.
+    public func storePending(_ key: AccountKey, replacing old: Bytes32, account: ID16) throws {
+        try write(.pendingReplacedKey(account), old.raw)
+        try write(.pendingAccountKey(account), key.signing.seed)
+    }
+
+    /// The pending Start Fresh key and the key it replaces (nil from a build before it was kept).
+    public func pendingAccountKey(_ account: ID16) throws -> (key: AccountKey, replaces: Bytes32?)? {
+        guard let seed = try read(.pendingAccountKey(account)) else { return nil }
+        return (try AccountKey(seed: seed), try read(.pendingReplacedKey(account)).flatMap(Bytes32.init))
+    }
+
+    public func deletePendingAccountKey(_ account: ID16) throws {
+        try delete(.pendingAccountKey(account))
+        try delete(.pendingReplacedKey(account))
+    }
+
+    public func deleteLocalAccountKey(_ account: ID16) throws {
+        try delete(.localAccountKey(account))
+        try delete(.replacedAccountKey(account))
+        try delete(.madeAccountKeyID(account))
+    }
+
+    /// Drops this device's copy of the account's key where nothing needs it: a key a scan
+    /// brought, or one made here that iCloud Keychain holds. A key nothing has settled (a made
+    /// key iCloud Keychain does not hold; a Start Fresh's pending key, never touched here) stays
+    /// until a list read proves what it is (protocol §6A rule 6).
+    public func dropSettledLocalCopy(_ account: ID16) throws {
+        guard let local = try localAccountKey(account) else { return }
+        let settled: Bool = switch local.provenance {
+        case .joined: true
+        case .made: try accountKey(account, signing: local.key.publicKey) != nil
+        }
+        if settled { try deleteLocalAccountKey(account) }
+    }
+
+    /// Every account key iCloud Keychain holds for the account: its own items, then the item
+    /// older builds wrote, each key once.
+    public func accountKeys(_ account: ID16) throws -> [AccountKey] {
+        var keys = try syncedAccountKeyIDs(account).compactMap { id -> AccountKey? in
+            guard let seed = try read(.syncedAccountKey(account, id)) else { return nil }
+            let key = try AccountKey(seed: seed)
+            // The item's name is derived from the key; an item that disagrees is not that key.
+            return key.publicKey == id ? key : nil
+        }
+        if let legacy = try read(.accountKey(account)).map({ try AccountKey(seed: $0) }), !keys.contains(where: { $0.publicKey == legacy.publicKey }) {
+            keys.append(legacy)
+        }
+        return keys
+    }
+
+    /// The account key iCloud Keychain holds whose public key is `publicKey`.
+    public func accountKey(_ account: ID16, signing publicKey: Bytes32) throws -> AccountKey? {
+        if let seed = try read(.syncedAccountKey(account, publicKey)), let key = try? AccountKey(seed: seed), key.publicKey == publicKey {
+            return key
+        }
+        if let legacy = try read(.accountKey(account)).map({ try AccountKey(seed: $0) }), legacy.publicKey == publicKey { return legacy }
+        return nil
+    }
+
+    /// Puts an account key into iCloud Keychain: its own item, which nothing writes over. The
+    /// item older builds read gets it too while that item is empty or holds `retired`, a key this
+    /// device knows the server retired (best effort: only those builds read it alone).
+    public func store(_ key: AccountKey, account: ID16, retiring retired: Bytes32? = nil) throws {
+        try write(.syncedAccountKey(account, key.publicKey), key.signing.seed)
+        let legacy = try? read(.accountKey(account)).flatMap { try? AccountKey(seed: $0) }
+        if legacy == nil || (retired != nil && legacy?.publicKey == retired) {
+            try? write(.accountKey(account), key.signing.seed)
+        }
+    }
+
+    /// Takes a key the server retired out of iCloud Keychain, on every device: it can never sign
+    /// again. The older builds' item is left (it may hold a newer key by now).
+    public func forgetRetiredAccountKey(_ publicKey: Bytes32, account: ID16) throws {
+        try delete(.syncedAccountKey(account, publicKey))
     }
 
     public func deviceKey() throws -> DeviceKey? { try read(.deviceKey).map { try DeviceKey(seed: $0) } }
@@ -197,9 +373,21 @@ extension SecretStore {
         return key.prekeyID == id ? key : nil
     }
 
-    public func store(_ key: AccountKey, account: ID16) throws { try write(.accountKey(account), key.signing.seed) }
     public func store(_ key: DeviceKey) throws { try write(.deviceKey, key.signing.seed) }
     public func store(_ key: PrekeyPrivate) throws { try write(.prekey(key.prekeyID), key.raw) }
+}
+
+/// This device's own copy of the account key and where it came from.
+public struct LocalAccountKey: Sendable {
+    public enum Provenance: Equatable, Sendable {
+        /// Let in by a scan: never written to iCloud Keychain.
+        case joined
+        /// Made here by Start Fresh, replacing `replaced`.
+        case made(replaced: Bytes32)
+    }
+
+    public let key: AccountKey
+    public let provenance: Provenance
 }
 
 /// The store for tests and previews. It keeps the same rules as the Keychain one: 32-byte values,
@@ -238,19 +426,31 @@ public final class InMemorySecretStore: SecretStore, @unchecked Sendable {
         if item.group == .appOnly, process == .appExtension { throw SecretStoreError.appOnly }
     }
 
+    /// Tests: a read this answers true for fails as the Keychain's can.
+    public var refusesRead: (@Sendable (SecretItem) -> Bool)?
+
     public func read(_ item: SecretItem) throws -> Data? {
         try check(item)
+        if (backing ?? self).refusesRead?(item) == true { throw SecretStoreError.keychain(-25308) }
         return withItems { $0[item] }
     }
+
+    /// Tests: a write this answers true for fails as the Keychain's does on a locked phone.
+    public var refusesWrite: (@Sendable (SecretItem) -> Bool)?
 
     public func write(_ item: SecretItem, _ value: Data) throws {
         try check(item)
         guard value.count == 32 else { throw SecretStoreError.badLength }
+        if (backing ?? self).refusesWrite?(item) == true { throw SecretStoreError.keychain(-25308) }
         withItems { $0[item] = Data(value) }
     }
 
+    /// Tests: a delete this answers true for fails as the Keychain's can.
+    public var refusesDelete: (@Sendable (SecretItem) -> Bool)?
+
     public func delete(_ item: SecretItem) throws {
         try check(item)
+        if (backing ?? self).refusesDelete?(item) == true { throw SecretStoreError.keychain(-25308) }
         withItems { $0[item] = nil }
     }
 
@@ -260,7 +460,32 @@ public final class InMemorySecretStore: SecretStore, @unchecked Sendable {
         }
     }
 
+    public func localAccountKeyAccounts() throws -> [ID16] {
+        if process == .appExtension { throw SecretStoreError.appOnly }
+        return withItems { items in
+            items.keys.compactMap { if case .localAccountKey(let id) = $0 { id } else { nil } }.sorted { $0.hex < $1.hex }
+        }
+    }
+
+    public func syncedAccountKeyIDs(_ account: ID16) throws -> [Bytes32] {
+        if process == .appExtension { throw SecretStoreError.appOnly }
+        return withItems { items in
+            items.keys.compactMap { if case .syncedAccountKey(account, let key) = $0 { key } else { nil } }.sorted { $0.hex < $1.hex }
+        }
+    }
+
+    public func keptAccountKeyIDs(_ account: ID16) throws -> [Bytes32] {
+        if process == .appExtension { throw SecretStoreError.appOnly }
+        return withItems { items in
+            items.keys.compactMap { if case .keptAccountKey(account, let key) = $0 { key } else { nil } }.sorted { $0.hex < $1.hex }
+        }
+    }
+
+    /// Tests: called as `deleteDeviceItems` begins, to see what is still here at that moment.
+    public var beforeDeviceItemsDeleted: (@Sendable () -> Void)?
+
     public func deleteDeviceItems() throws {
+        beforeDeviceItemsDeleted?()
         // As the Keychain store: the shared group's items only (the app's own group keeps the
         // account key, a pending one and pending sign-outs).
         withItems { items in items = items.filter { $0.key.synchronizable || $0.key.group == .appOnly } }

@@ -15256,6 +15256,63 @@ itself, its re-authentication and the trust policy are unchanged.
   one account until step 2; a friend who never verified moves to the new key with the quiet row
   only (owner, 2026-12-06).
 
+## A new device's journey: Use Another Device, the Start Fresh limit and notice (2026-12-09, new-device-journey)
+
+Design: `docs/research/key-recovery-design.md` (branch `key-recovery-design`), owner rulings of
+2026-12-09: recovery is iCloud Keychain, a scan from another signed-in device, or Start Fresh;
+never a passkey, recovery code, PIN or server-held key; Read Receipts keep the normal default.
+
+- **Use Another Device** (protocol §6A, wire §4D): the new phone shows a QR code (the text
+  `plainjoin1:…`, read only by Plain's scanner: a custom URL scheme can be claimed by any app);
+  the account's other devices show "Scan Code for New iPhone" while the code is live; the scan
+  asks "Let another iPhone in?" / "Allow only if you're holding it." behind Face ID or the
+  passcode; the key travels sealed (HPKE PSK mode, the PSK only in the code) through a 10-minute
+  relay the server cannot open; the new phone checks the seed against the head list and the
+  sealed checkpoint, keeps it on this device only (never in another Apple Account's iCloud
+  Keychain), and enrolls. Reason: it is the only way, short of Start Fresh, for a phone on another
+  Apple Account, and it never gives the server anything it could open.
+- **Only when it can work** (owner): the card offers Use Another Device when the server's
+  `can_join` is `ready` (a device that can scan is signed in) or `update` (the line asks to update
+  Plain there); otherwise Start Fresh is the main button. Review accounts get `none`.
+- **History stays with its key**: a device seeds the history log only under a key it made or got
+  from its own iCloud Keychain, never under a joined one.
+- **Sign Out of a phone let in by a scan** asks first ("Messages and the key on this iPhone are
+  deleted."), then forgets the key.
+- **Every failure after a scan has its one way on** (design lead, 2026-12-10): a spent or wrong
+  code, or a new phone that did not finish, offers Scan Again (the new code is on the other
+  device); a network failure offers Try Again (the same check, or the question again); Done
+  closes either. Where the way on is elsewhere (too many devices; no word from the new phone
+  before the 2-minute wait ends: "Your iPhone may still be setting up." / "Check Messages on
+  your iPhone."), the line says where and OK closes it. A failed check says "Couldn't check this
+  code.", a failed send "Couldn't send.". A new phone that closed its code (the person closed
+  the sheet or left the app) has none: "Your iPhone closed its code." / "On your iPhone, tap Use
+  Another Device, then scan." with Scan Again (Codex design round 21).
+- **Start Fresh** (step 1b, server): 3 in 24 hours per account (review accounts exempt; checked
+  before the re-authentication is spent); ends every other session of the account; one text-only
+  email to the account's address (the lead's words; no link), counted against the email budget,
+  skipped and logged when it is spent. The confirmation: "Earlier messages stay on your other
+  devices, which are signed out. Friends see a new key."
+- **Strings** cut to one short title and at most one line (design lead), `JoinWording` and
+  `MessagesWording`.
+- **Start Fresh retires the old key on the server's yes** (lead, 2026-12-10, Codex adv23): once
+  the server answers yes and a list read right after is signed by the new key, the replaced key
+  leaves iCloud Keychain (its own item goes; the older builds' item moves to the new key), even
+  though only the server says the old key was retired: the new key's signature proves the phone
+  proposed it, not that the server took it. Accepted, not fixed. A server that lies gains nothing
+  it lacks: it never holds the old key's private half, so the worst it can do is leave the account
+  stuck or denied, which a dishonest server can always do (threat model,
+  `docs/research/new-device-keys.md` §4.1: the server can already publish a list under its own
+  key, and can show a phone a list under a key it does not hold so that Start Fresh replaces the
+  real key in iCloud Keychain). Keeping the old key after the person chose to give it up would
+  break the rule that a Start Fresh takes the retired key out of iCloud Keychain, so it never
+  signs again (`docs/messages-protocol.md` §4 rule 1; key-recovery-design §7.3, branch
+  `key-recovery-design`). If an honest server later disagrees (the old key current, this phone in
+  no list), the phone is signed out with that reason, then signing in asks for the key again (Use
+  Another Device or Start Fresh), and Start Fresh works once:
+  `NewDeviceJoinTests.aStartFreshTheServerLiedAboutEndsInAWayBack`.
+- Server: migration `0036_new_device_journey.sql` (`start_fresh_mail`, `device_joins`,
+  `devices.supports_joins`), additive and safe for the build serving during the deploy.
+
 ## The keyboard sheet holds still while it is dragged (2026-12-09, signin-sheet-stutter)
 
 The owner, on TestFlight after signing out of Messages: "when I scroll the sign-in view when I
@@ -15514,6 +15571,15 @@ the screen.
   scrolls its text; the same state asks (`asksStartFresh`), so one question at a time still
   holds. Sign Out's and Delete Account's shorter questions fit beside their controls at AX3 and
   keep the popover.
+- **Superseded (2026-12-11): at the accessibility text sizes these questions are Plain's own
+  question sheet, not the system's alert** (`AccessibleQuestion`, `PlainQuestionSheet`). Sign Out
+  and Delete Account moved to the same form after 17-ax5 showed their popovers as narrow columns
+  over their own controls, words broken mid-word. Then on the Duo's inner screen at AX5 the
+  system's alert cut its Cancel in half at its edge, over the page's own Start Fresh, and wrapped
+  its message a word a line (matrix-t). Plain cannot lay out the system's alert, so it draws the
+  question itself: the title and message scroll at the top, and both answers stay pinned whole at
+  the bottom, each across the sheet: the destructive one in Delete's red, then Cancel. A swipe
+  down is Cancel. On a wide window it is a form sheet. The wording is unchanged.
 - **The same fix elsewhere:** the banned Passport's Sign Out and Delete Account
   (`BannedNoticeView` asks from each button, given `Questions`), History's Clear menu, and
   Downloads' Delete File (on the row). "This is a different account" after a sign-in is an alert:

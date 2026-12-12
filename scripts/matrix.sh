@@ -52,7 +52,8 @@ RUNTIME=com.apple.CoreSimulator.SimRuntime.iOS-27-2
 DUO_RUNTIME=com.apple.CoreSimulator.SimRuntime.iOS-27-2-iPhone19-4
 
 # id | device type | screen (fold state, or orientation) | text size | appearance | motion
-# (normal, reduce: Reduce Motion, contrast: Increase Contrast) | in --quick
+# (normal, reduce: Reduce Motion, contrast: Increase Contrast, transparency: Reduce
+# Transparency) | in --quick
 ROWS=(
   "se|iPhone-SE-3rd-generation|portrait|large|light|normal|quick"
   "mini|iPhone-13-mini|portrait|large|light|normal|"
@@ -78,6 +79,12 @@ ROWS=(
   "17-motion|iPhone-17|portrait|large|light|reduce|"
   "17-contrast|iPhone-17|portrait|large|light|contrast|"
   "17-dark-contrast|iPhone-17|portrait|large|dark|contrast|"
+  "17-ax5|iPhone-17|portrait|accessibility-extra-extra-extra-large|light|normal|"
+  "17-dark-ax3|iPhone-17|portrait|accessibility-extra-large|dark|normal|"
+  "17-dark-contrast-ax3|iPhone-17|portrait|accessibility-extra-large|dark|contrast|"
+  "17-transparency-ax3|iPhone-17|portrait|accessibility-extra-large|light|transparency|"
+  "duo-inner-ax3|iPhone-Duo|Open|accessibility-extra-large|light|normal|"
+  "duo-inner-ax5|iPhone-Duo|Open|accessibility-extra-extra-extra-large|light|normal|"
   # iPad: full screen in both orientations, then system windows held at a size
   # (window:<orientation>:<width>x<height>, `-PlainWindowSize`, Windowed Apps on).
   "ipad-mini|iPad-mini-A20-Pro|portrait|large|light|normal|quick"
@@ -171,7 +178,7 @@ make_sheets() {
   fi
   local font=/System/Library/Fonts/Helvetica.ttc
   local -A seen
-  local order=() s f row id tiles tmp
+  local order=() s f row id tiles tmp upright
   for row in $rows; do
     pick_shots $out/${row%%|*}
     for f in $out/${row%%|*}/*.png(N); do
@@ -188,7 +195,13 @@ make_sheets() {
       id=${row%%|*}
       f=$out/$id/$s.png
       [[ -f $f ]] || continue
-      magick $f -resize x900 -background '#e8e8e8' -gravity south -splice 0x40 -font $font \
+      # The Duo's inner screen held open is landscape, but its shots come in the panel's own
+      # portrait frame, the picture on its side: turned upright here, so the sheet reads as the
+      # screen does. Only a row whose fold Device Hub drove (<row>/.upright); a shot already
+      # upright, a portrait row, or a fallback window is left as it is.
+      upright=()
+      [[ -f $out/$id/.upright ]] && (( $(magick identify -format '%[fx:h>w]' $f) )) && upright=(-rotate 90)
+      magick $f $upright -resize x900 -background '#e8e8e8' -gravity south -splice 0x40 -font $font \
         -pointsize 22 -annotate +0+8 "$id $(magick identify -format '%wx%h' $f)" \
         -bordercolor '#e8e8e8' -border 16 $tmp/${#tiles}.png
       tiles+=$tmp/${#tiles}.png
@@ -340,6 +353,8 @@ for row in $rows; do
     xcrun simctl spawn $udid defaults write com.apple.Accessibility ReduceMotionEnabled -bool true
   elif [[ $motion == contrast ]]; then
     xcrun simctl ui $udid increase_contrast enabled
+  elif [[ $motion == transparency ]]; then
+    xcrun simctl spawn $udid defaults write com.apple.Accessibility EnhancedBackgroundContrastEnabled -bool true
   fi
 
   orientation=portrait extra="" how="" held=""
@@ -384,6 +399,8 @@ for row in $rows; do
       ;;
   esac
   [[ -n $how ]] && note "$id: fold from $how"
+  # The inner screen held open, driven for real: its shots come sideways (make_sheets).
+  [[ $how == "Device Hub" && $screen == Open ]] && touch $dir/.upright
 
   result=$dir/result.xcresult
   if [[ -n $held ]]; then
@@ -397,7 +414,7 @@ for row in $rows; do
   fi
   if env TEST_RUNNER_PLAIN_CAPTURE=1 TEST_RUNNER_PLAIN_CAPTURE_FAVORITES=1 TEST_RUNNER_PLAIN_CAPTURE_HISTORY=1 \
       TEST_RUNNER_PLAIN_CAPTURE_TAG=focus TEST_RUNNER_PLAIN_MATRIX_ARGS="$extra${held:+ -PlainWindowSize $held}${app_args:+ ${app_args[*]}}" TEST_RUNNER_PLAIN_MATRIX_WINDOW=$held \
-      TEST_RUNNER_PLAIN_MATRIX_ORIENTATION=$orientation \
+      TEST_RUNNER_PLAIN_MATRIX_ORIENTATION=$orientation TEST_RUNNER_PLAIN_MATRIX_TEXT_SIZE=$size \
       xcodebuild -project Plain.xcodeproj -scheme Plain -destination "id=$udid" \
       -derivedDataPath build/sim -resultBundlePath $result \
       -test-timeouts-enabled YES -default-test-execution-time-allowance 300 \

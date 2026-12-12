@@ -253,7 +253,8 @@ public final class PassportHomeModel {
     /// "Messages on this iPhone are deleted. 2 unsent messages are deleted."
     public func signOutMessage(device: String) -> String {
         let unsent = service.unsentCount
-        let base = "Messages on this \(device) are deleted."
+        // A key a scan brought goes too (key-recovery-design §0.1, §7.3): one sentence says both.
+        let base = service.holdsJoinedKey ? "Messages and the key on this \(device) are deleted." : "Messages on this \(device) are deleted."
         switch unsent {
         case 0: return base
         case 1: return base + " 1 unsent message is deleted."
@@ -378,7 +379,7 @@ public final class PassportHomeModel {
     /// running, no code alert up. The confirmation and the code alert sit on the same screen and
     /// only one can show (Delete Account's code alert, owner 2026-12-09).
     private var canAskStartFresh: Bool {
-        setupStep == .keyMissing && !isSettingUpAgain && leaving == nil && !asksForEmailCode
+        (setupStep == .keyMissing || setupStep == .tooManyDevices) && !isSettingUpAgain && leaving == nil && !asksForEmailCode
     }
 
     /// The choice is gone (the key came, setup finished, the Passport closed): nothing is asked
@@ -423,7 +424,8 @@ public final class PassportHomeModel {
                 try await reauthenticate(for: .setUp)
                 // Closed while the code was checked: the new key waits for the person.
                 guard !isClosed else { throw PassportFailure.cancelled }
-                guard let chosen, service.account.account?.id == chosen, setupStep == .keyMissing else { throw MessagesError.notSignedIn }
+                guard let chosen, service.account.account?.id == chosen, setupStep == .keyMissing || setupStep == .tooManyDevices
+                else { throw MessagesError.notSignedIn }
                 try await service.replaceAccountKey()
             }
         } catch {

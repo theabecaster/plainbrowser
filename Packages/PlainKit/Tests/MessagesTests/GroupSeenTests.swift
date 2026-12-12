@@ -147,12 +147,17 @@ import Testing
         let group = try await group(of: ana, with: [ben, cy])
         _ = await ana.send("one", in: group)
         try await eventually("one reaches Cy") { await cy.said(in: group) == ["one"] }
-        await server.holdBundles(of: "cy", true)
-        _ = await cy.send("two", in: group)
-        _ = await ana.send("three", in: group)
-        try await eventually("three reaches Ben first") { await ben.said(in: group) == ["one", "three"] }
-        await server.holdBundles(of: "cy", false)
-        await cy.engine.wakeOutbox()
+        await server.hold("POST /v1/bundles", of: "cy")
+        do {
+            _ = await cy.send("two", in: group)
+            try await eventually("two waits at the server") { await server.waitingCount("POST /v1/bundles") >= 1 }
+            _ = await ana.send("three", in: group)
+            try await eventually("three reaches Ben first") { await ben.said(in: group) == ["one", "three"] }
+        } catch {
+            await server.release("POST /v1/bundles")
+            throw error
+        }
+        await server.release("POST /v1/bundles")
         try await eventually("two lands last") { await ben.said(in: group) == ["one", "three", "two"] }
         await ben.engine.markRead(conversationID: group)
         try await eventually("Ana sees Ben under two") { await faces(ana, group) == ["two: ben"] }

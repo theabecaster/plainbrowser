@@ -539,7 +539,7 @@ extension SideTabsViewTests {
             !keys.contains { shortTitles.cached($0) == nil }
         }
         for item in items { shortTitles.prepare(title: item.title, url: item.url, isPrivate: false) }
-        await fulfillment(of: [ready], timeout: 60)
+        await fulfillment(of: [ready], timeout: 30)
         XCTAssertFalse(keys.contains { shortTitles.cached($0) == nil }, "the rules' short titles are ready")
 
         func label(in view: UIView) -> UILabel? {

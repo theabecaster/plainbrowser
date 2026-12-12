@@ -4,9 +4,9 @@ import Foundation
 import Testing
 
 /// Another entry than the one asked about, on the wire.
-private let otherEntry = #"{"id":"r2","rev":1,"kind":"comment","phase":"removed","rule":6,"at":0,"auto":false,"changed_at":0,"state":"active","seen":true,"toast":false,"claimed":false,"can_appeal":false}"#
+private let otherEntry = #"{"id":"r2","rev":1,"kind":"comment","phase":"removed","rule":6,"auto":false,"basis":null,"at":0,"changed_at":0,"host":null,"text":null,"state":"active","restored":null,"outcome":null,"appeal":null,"can_appeal":false,"appeal_until":null,"seen":true,"toast":false,"claimed":false}"#
 /// The entry asked about, with no appeal.
-private let sameEntry = #"{"id":"r1","rev":1,"kind":"comment","phase":"removed","rule":6,"at":0,"auto":false,"changed_at":0,"state":"active","seen":true,"toast":false,"claimed":false,"can_appeal":false}"#
+private let sameEntry = #"{"id":"r1","rev":1,"kind":"comment","phase":"removed","rule":6,"auto":false,"basis":null,"at":0,"changed_at":0,"host":null,"text":null,"state":"active","restored":null,"outcome":null,"appeal":null,"can_appeal":false,"appeal_until":null,"seen":true,"toast":false,"claimed":false}"#
 /// Acknowledgment answers naming an entry not asked for, and one entry twice.
 private let strayAcknowledgments: [String] = [
     #"{"notices":["# + otherEntry + "]}",
@@ -61,11 +61,85 @@ private let mismatchedAnswers: [(Int, String)] = [
         #expect(notice.appealPhase == "removed")
     }
 
+    /// Every nullable member of a notice and its nested appeal must be present on the wire: missing
+    /// throws, while JSON `null` decodes as `nil` (review 130-2).
+    @Test func everyNullableMemberMustBePresent() throws {
+        let fullAppeal: [String: Any] = [
+            "state": "upheld", "at": 1_796_342_500_000.0,
+            "answered_at": 1_796_342_600_000.0, "answer": "context", "note": "A note.",
+        ]
+        let fullNotice: [String: Any] = [
+            "id": "0193A000-0000-7000-8000-000000000001", "rev": 3, "kind": "comment", "phase": "removed",
+            "rule": 6, "auto": false, "basis": "comments", "at": 1_796_342_400_000.0,
+            "changed_at": 1_796_346_000_000.0, "host": "example.com", "text": "the comment",
+            "state": "active", "restored": true, "outcome": "acted", "appeal": fullAppeal,
+            "can_appeal": false, "appeal_until": 1_804_118_400_000.0, "seen": true, "toast": false,
+            "claimed": false,
+        ]
+        let noticeNullables = ["phase", "rule", "basis", "host", "text", "restored", "outcome", "appeal", "appeal_until"]
+        for key in noticeNullables {
+            var missing = fullNotice
+            missing.removeValue(forKey: key)
+            let data = try JSONSerialization.data(withJSONObject: missing)
+            #expect(throws: DecodingError.self, "missing \(key)") {
+                try JSONDecoder().decode(NoticesWire.Notice.self, from: data)
+            }
+        }
+        let appealNullables = ["answered_at", "answer", "note"]
+        for key in appealNullables {
+            var appeal = fullAppeal
+            appeal.removeValue(forKey: key)
+            var object = fullNotice
+            object["appeal"] = appeal
+            let data = try JSONSerialization.data(withJSONObject: object)
+            #expect(throws: DecodingError.self, "missing appeal.\(key)") {
+                try JSONDecoder().decode(NoticesWire.Notice.self, from: data)
+            }
+        }
+        var allNullNotice = fullNotice
+        for key in noticeNullables { allNullNotice[key] = NSNull() }
+        let decodedNotice = try JSONDecoder().decode(NoticesWire.Notice.self, from: JSONSerialization.data(withJSONObject: allNullNotice))
+        #expect(decodedNotice.phase == nil && decodedNotice.rule == nil && decodedNotice.basis == nil)
+        #expect(decodedNotice.host == nil && decodedNotice.text == nil && decodedNotice.restored == nil)
+        #expect(decodedNotice.outcome == nil && decodedNotice.appeal == nil && decodedNotice.appeal_until == nil)
+
+        var allNullAppeal = fullAppeal
+        for key in appealNullables { allNullAppeal[key] = NSNull() }
+        var withNullAppeal = fullNotice
+        withNullAppeal["appeal"] = allNullAppeal
+        let decodedAppeal = try JSONDecoder().decode(NoticesWire.Notice.self, from: JSONSerialization.data(withJSONObject: withNullAppeal))
+        #expect(decodedAppeal.appeal != nil)
+        #expect(decodedAppeal.appeal?.answered_at == nil && decodedAppeal.appeal?.answer == nil && decodedAppeal.appeal?.note == nil)
+    }
+
+    /// Encoding writes every nullable member as JSON `null` rather than omitting it (review 130-2).
+    @Test func encodingWritesEveryMemberAsNull() throws {
+        let notice = ModerationNotice(id: "n1", rev: 1, kind: .ban, at: Self.now)
+        let data = try JSONEncoder().encode(NoticesWire.wire(notice))
+        let object = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        for key in ["phase", "rule", "basis", "host", "text", "restored", "outcome", "appeal", "appeal_until"] {
+            #expect(object[key] is NSNull, "expected \(key) to be encoded as null")
+        }
+        let withAppeal = ModerationNotice(
+            id: "n2", rev: 1, kind: .ban, at: Self.now, appeal: .init(state: .waiting, at: Self.now)
+        )
+        let appealData = try JSONEncoder().encode(NoticesWire.wire(withAppeal))
+        let appealObject = try #require(try JSONSerialization.jsonObject(with: appealData) as? [String: Any])
+        let appeal = try #require(appealObject["appeal"] as? [String: Any])
+        for key in ["answered_at", "answer", "note"] {
+            #expect(appeal[key] is NSNull, "expected appeal.\(key) to be encoded as null")
+        }
+    }
+
     @Test func unknownValuesAreKeptAndMarkTheEntryNotUnderstood() throws {
         for (member, value) in [("kind", "strike"), ("phase", "muted"), ("state", "frozen")] {
-            var object: [String: Any] = ["id": "x", "rev": 1, "kind": "comment", "phase": "removed", "at": 0, "state": "active",
-                                         "seen": false, "toast": false, "claimed": false, "can_appeal": false,
-                                         "auto": false, "changed_at": 0]
+            var object: [String: Any] = [
+                "id": "x", "rev": 1, "kind": "comment", "phase": "removed", "rule": NSNull(),
+                "auto": false, "basis": NSNull(), "at": 0, "changed_at": 0, "host": NSNull(),
+                "text": NSNull(), "state": "active", "restored": NSNull(), "outcome": NSNull(),
+                "appeal": NSNull(), "can_appeal": false, "appeal_until": NSNull(),
+                "seen": false, "toast": false, "claimed": false,
+            ]
             object[member] = value
             let wire = try JSONDecoder().decode(NoticesWire.Notice.self, from: JSONSerialization.data(withJSONObject: object))
             #expect(!NoticesWire.value(wire).isUnderstood, "\(member)=\(value)")
@@ -248,8 +322,8 @@ private let mismatchedAnswers: [(Int, String)] = [
             let apiBaseURL = URL(string: "https://api.example")!
             let clientHeader = "ios/1/1"
             func accountData(for request: URLRequest) async throws -> (Data, HTTPURLResponse) {
-                let one = #"{"id":"A1","rev":1,"kind":"comment","phase":"removed","rule":6,"at":0,"auto":false,"changed_at":0,"state":"active","seen":true,"toast":false,"claimed":false,"can_appeal":false}"#
-                let other = #"{"id":"a1","rev":2,"kind":"comment","phase":"removed","rule":6,"at":0,"auto":false,"changed_at":0,"state":"active","seen":true,"toast":false,"claimed":false,"can_appeal":false}"#
+                let one = #"{"id":"A1","rev":1,"kind":"comment","phase":"removed","rule":6,"auto":false,"basis":null,"at":0,"changed_at":0,"host":null,"text":null,"state":"active","restored":null,"outcome":null,"appeal":null,"can_appeal":false,"appeal_until":null,"seen":true,"toast":false,"claimed":false}"#
+                let other = #"{"id":"a1","rev":2,"kind":"comment","phase":"removed","rule":6,"auto":false,"basis":null,"at":0,"changed_at":0,"host":null,"text":null,"state":"active","restored":null,"outcome":null,"appeal":null,"can_appeal":false,"appeal_until":null,"seen":true,"toast":false,"claimed":false}"#
                 let body = Data(("{\"notices\":[" + one + "," + other + "],\"unseen\":0,\"next\":null}").utf8)
                 return (body, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
             }
@@ -329,7 +403,9 @@ private let mismatchedAnswers: [(Int, String)] = [
         await #expect(throws: NoticesError.server) { try await crowded.list() }
         let long = String(repeating: "é", count: FixedChoices.noticesTextScalars + 10)
         let note = String(repeating: "n", count: FixedChoices.noticesNoteScalars + 10)
-        let entry = sameEntry.replacingOccurrences(of: #""state":"active""#, with: #""text":""# + long + #"","appeal":{"state":"upheld","at":0,"note":""# + note + #""},"state":"active""#)
+        let entry = sameEntry
+            .replacingOccurrences(of: #""text":null"#, with: #""text":""# + long + #"""#)
+            .replacingOccurrences(of: #""appeal":null"#, with: #""appeal":{"state":"upheld","at":0,"answered_at":null,"answer":null,"note":""# + note + #""}"#)
         let client = NoticesClient(transport: Answer(body: #"{"notices":["# + entry + #"],"unseen":0,"next":null}"#), now: { Self.now })
         let notice = try #require(try await client.list().notices.first)
         #expect(notice.text?.unicodeScalars.count == FixedChoices.noticesTextScalars)
@@ -409,7 +485,7 @@ private let mismatchedAnswers: [(Int, String)] = [
     /// it; an entry without it is not read (review 110-3: no default lets a second phone toast).
     @Test func claimedIsReadAndRequired() throws {
         func decode(_ extra: String) throws -> ModerationNotice {
-            let json = #"{"id":"A1","rev":1,"kind":"comment","phase":"removed","rule":6,"at":0,"auto":false,"changed_at":0,"state":"active","seen":true,"toast":false,"can_appeal":false"# + extra + "}"
+            let json = #"{"id":"A1","rev":1,"kind":"comment","phase":"removed","rule":6,"auto":false,"basis":null,"at":0,"changed_at":0,"host":null,"text":null,"state":"active","restored":null,"outcome":null,"appeal":null,"can_appeal":false,"appeal_until":null,"seen":true,"toast":false"# + extra + "}"
             return NoticesWire.value(try JSONDecoder().decode(NoticesWire.Notice.self, from: Data(json.utf8)))
         }
         #expect(throws: DecodingError.self) { try decode("") }

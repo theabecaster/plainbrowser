@@ -387,8 +387,25 @@ import Testing
         await #expect(throws: (any Error).self) { try await pair.ana.engine.banRule() }
         #expect(await pair.ana.engine.session?.banned == true)
         // The refusal of a status call asks nothing more: one call, then quiet.
-        for _ in 0..<200 { await Task.yield() }
-        try await Task.sleep(for: .milliseconds(300)) // proves nothing more arrives
+        try await Self.waitForQuiet()
+        #expect(await pair.server.count(path) - asked == 1)
+        await pair.stop()
+    }
+
+    /// A revoked stream whose status call is refused as banned asks no rule again (review 130-3).
+    @Test func aRevokedStreamRefusedAsBannedAsksNoRule() async throws {
+        let pair = try await Pair.make(activate: false)
+        try await pair.ana.engine.closeForTest() // every status ask is this test's
+        try await pair.ben.engine.closeForTest()
+        let path = "/v1/account/status"
+        await pair.server.ban("ana", rule: 3)
+        await pair.server.statusRefusesTheBan("ana")
+        let token = try #require(await pair.ana.engine.token)
+        let asked = await pair.server.count(path)
+        await pair.ana.engine.streamRevoked(token: token)
+        #expect(await pair.ana.engine.session?.banned == true)
+        // The refusal of the revoked stream's status call asks nothing more: one call, then quiet.
+        try await Self.waitForQuiet()
         #expect(await pair.server.count(path) - asked == 1)
         await pair.stop()
     }
@@ -431,6 +448,12 @@ import Testing
         await pair.server.releaseAnswers(path)
         _ = try? await task.value
         await pair.stop()
+    }
+
+    /// Waits long enough to prove no further status call is fired in the background.
+    private static func waitForQuiet() async throws {
+        for _ in 0..<200 { await Task.yield() }
+        try await Task.sleep(for: .milliseconds(300)) // proves nothing more arrives
     }
 
     /// A late error for a session this device no longer holds never ends the current one.

@@ -89,6 +89,8 @@ public final class PassportHost {
     /// An existing account signed in: the Passport has closed, and the host shows its
     /// conversations.
     public var onSignedIn: (() -> Void)?
+    /// The Passport closed (Done, a swipe, or a sign-in).
+    public var onDismissed: (() -> Void)?
     /// Messages' privacy rows (blocked people, who can add me, read receipts), read each time
     /// the Passport opens.
     public var entries: () -> [PassportEntry] = { [] }
@@ -235,6 +237,7 @@ public final class PassportHost {
                 if self.coordinator === coordinator { self.coordinator = nil }
             }
             onClosed?()
+            self?.onDismissed?()
         }
         host.modalPresentationStyle = .formSheet
         host.view.accessibilityIdentifier = "passportSheet"

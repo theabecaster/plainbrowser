@@ -2036,7 +2036,8 @@ extension MessagesEngine {
             guard self.token == token else { return }
             await applyStatus(status, ask: ask)
         } catch {
-            handleSessionError(error, token: token)
+            // The refusal answered the status call itself: never ask for the rule again (review 130-3).
+            handleSessionError(error, token: token, asksRule: false)
         }
     }
 }

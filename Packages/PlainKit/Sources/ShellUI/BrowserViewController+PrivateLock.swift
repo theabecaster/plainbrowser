@@ -191,12 +191,14 @@ extension BrowserViewController {
         if window.isKeyWindow { view.window?.makeKey() }
         guard animated else {
             window.isHidden = true
+            noticeToastPageMayBeFree()
             return
         }
         // The private tabs come back where they were: the shield fades, nothing moves.
         shield.isUserInteractionEnabled = false
-        Motion.animate(Motion.privateUncover, changes: { shield.alpha = 0 }) {
+        Motion.animate(Motion.privateUncover, changes: { shield.alpha = 0 }) { [weak self] in
             window.isHidden = true
+            self?.noticeToastPageMayBeFree()
         }
     }
 

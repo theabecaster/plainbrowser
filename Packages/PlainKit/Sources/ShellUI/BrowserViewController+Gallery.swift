@@ -38,6 +38,8 @@ final class TabsUIState {
     var galleryTabs: GalleryTabs?
     let swipe = TabSwipe()
     let toast = ShellToast()
+    /// The center whose toast this window offers; set by `offerNoticeToast`.
+    weak var noticesCenter: NoticesCenter?
     /// Full-screen pictures of the tab on screen's two neighbours, for a bar swipe toward a tab
     /// without a web view: a 2x snapshot taken when it left the screen, else its thumbnail.
     var previews: [TabID: UIImage] = [:]
@@ -380,6 +382,7 @@ extension BrowserViewController: GalleryHost {
         updateButtons()
         updatePageState()
         showPendingToast()
+        noticeToastPageMayBeFree()
         tabsUI.tip.showIfPossible(in: self)
         claimKeyFocusIfFree()
     }

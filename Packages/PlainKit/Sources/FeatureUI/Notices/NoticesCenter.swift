@@ -60,17 +60,18 @@ public final class NoticesCenter {
     @ObservationIgnored private var places: [String: String?] = [:]
     /// One entry's own read under way, by entry: a second caller waits for it (`probe`).
     @ObservationIgnored private var probing: [String: Task<Void, Never>] = [:]
-    /// Toasts owed to a later open, gravest first. One the server agreed to that could not show
-    /// then (a sheet came up, or Plain left the front, while the server answered) shows at the
-    /// next free moment; each goes once Notices or the ban notice has shown its entry (never told
-    /// twice). Kept across a quit too (`pendingKey`): the server counted the entry seen when it
-    /// answered, so a toast lost with the process would never come again. A claim under way, and
-    /// a row's acknowledgment under way, keep theirs here too, at the revision they send: an
-    /// answer lost to a closed screen or a quit may still have counted it seen.
+    /// Toasts owed once the page is free (this open or a later one), gravest first. One the server
+    /// agreed to that could not show then (a sheet came up, or Plain left the front, while the
+    /// server answered) shows at the next free moment; each goes once Notices or the ban notice has
+    /// shown its entry (never told twice). Kept across a quit too (`pendingKey`): the server
+    /// counted the entry seen when it answered, so a toast lost with the process would never come
+    /// again. A claim under way, and a row's acknowledgment under way, keep theirs here too, at the
+    /// revision they send: an answer lost to a closed screen or a quit may still have counted it
+    /// seen.
     @ObservationIgnored private var kept: [Toast] = []
-    /// The toast a later open checks first.
+    /// The toast checked first.
     public var heldToast: Toast? { kept.first }
-    /// Every toast owed to a later open (tests).
+    /// Every toast owed (tests).
     var keptToasts: [Toast] { kept }
     /// How long rows coming on screen gather before one acknowledgment goes for them (tests: none).
     @ObservationIgnored var askDelay: Duration = .milliseconds(50)
@@ -165,8 +166,18 @@ public final class NoticesCenter {
     @ObservationIgnored private var claimID = 0
     /// The last page could not load: its row offers Try Again instead of a spinner.
     public private(set) var pageFailed = false
-    /// One toast per open (design §7): set when one was offered in this activation.
+    /// One toast per open (design §7): set when a toast is claimed to show in this open, and
+    /// cleared if the shell holds it unshown (`hold`).
     @ObservationIgnored private var toldThisOpen = false
+    /// This open takes no toast because the account push was tapped (`noToastThisOpen`,
+    /// `notificationTapped`).
+    @ObservationIgnored private var barredThisOpen = false
+    /// The toast returned by this open's `claimToast`, so `hold` can re-allow one toast in this
+    /// open if it never showed.
+    @ObservationIgnored private var claimedThisOpen: Toast?
+    /// This open's toast offer was stopped by something over the page (or Plain out of front), so
+    /// the page coming free offers it again (owner, 127-2).
+    @ObservationIgnored private var offerBlocked = false
     /// Bumped by `reset` and by a server without Notices, so an answer still on its way is
     /// dropped.
     @ObservationIgnored public private(set) var generation = 0
@@ -339,6 +350,13 @@ public final class NoticesCenter {
         return NoticeRules.standing(ban)
     }
 
+    /// True while this open may still show its one toast: an offer was stopped by something over
+    /// the page, Notices are available, no toast has shown in this open, the open was not barred
+    /// by a push tap, and no claim is under way.
+    public var wantsToastOffer: Bool {
+        offerBlocked && availability == .available && !toldThisOpen && !barredThisOpen && !claiming
+    }
+
     /// Acknowledges the standing ban's entry while `stillShown`. True when it is drawn (or there
     /// is none); false leaves it owed (`owedBan`).
     public func acknowledgeBan(stillShown: @escaping @MainActor (String) -> Bool) async -> Bool {
@@ -349,9 +367,12 @@ public final class NoticesCenter {
         let generation = self.generation
         let done = await acknowledge([held], stillShown: stillShown)
         guard generation == self.generation else { return false }
-        if done {
-            if owedBan == held.key { owedBan = nil }
-        } else if standingBan?.key == held.key {
+        // Clear the debt only once the standing ban is drawable or no longer the owed one:
+        // when `stillShown` filtered it out nothing was sent, and the debt stays (review 130-1).
+        if let owed = owedBan, standingBan?.key != owed || standingBan.map(isDrawable) == true {
+            owedBan = nil
+        }
+        if !done, let current = standingBan, current.key == held.key, !isDrawable(current) {
             // Only the ban as it stands now: an older revision's failure that ends after a newer
             // one's never puts the older one back (review 124-1).
             owedBan = held.key
@@ -383,20 +404,23 @@ public final class NoticesCenter {
         let later = toldLater.filter { isShown($0.id) && ledger.entry($0.id)?.rev == $0.rev }
         toldLater = []
         if !later.isEmpty { told(later) }
-        toldThisOpen = tapOpensNext.map { now().timeIntervalSince($0) <= Double(NotificationChoices.openWait) } ?? false
+        toldThisOpen = false
+        barredThisOpen = tapOpensNext.map { now().timeIntervalSince($0) <= Double(NotificationChoices.openWait) } ?? false
+        claimedThisOpen = nil
+        offerBlocked = false
         tapOpensNext = nil
         // What was read before this open may have changed since.
         listFresh = false
     }
 
     /// This open already shows Notices (the account push's tap): no toast on top of it.
-    public func noToastThisOpen() { toldThisOpen = true }
+    public func noToastThisOpen() { barredThisOpen = true }
 
     /// The account push was tapped: from now on no toast in this open. `active` is whether
     /// Plain was already in front; when it was not, the open it is about to begin takes none
     /// either (its activation can come after the tap).
     public func notificationTapped(active: Bool) {
-        toldThisOpen = true
+        barredThisOpen = true
         tapOpensNext = active ? nil : now()
     }
 
@@ -663,6 +687,8 @@ public final class NoticesCenter {
         probing.values.forEach { $0.cancel() }
         probing = [:]
         setKept([])
+        claimedThisOpen = nil
+        offerBlocked = false
         typingIn = nil
         tapOpensNext = nil
         listFresh = false
@@ -942,7 +968,8 @@ public final class NoticesCenter {
     /// removal, then answers): acknowledged first, so it is never shown for an entry the server
     /// retracted, and never again once seen. Nil when there is none or the server did not agree.
     public func claimToast(eligible: @escaping @MainActor () -> Bool = { true }) async -> Toast? {
-        guard availability == .available, !toldThisOpen, !claiming else { return nil }
+        guard availability == .available, !toldThisOpen, !barredThisOpen, !claiming else { return nil }
+        offerBlocked = false
         // Bound to this session and this claim: a claim that outlives a sign-out never joins the
         // next account's, nor ends its lock.
         let generation = self.generation
@@ -965,8 +992,13 @@ public final class NoticesCenter {
             }
             switch standing {
             case .stands:
-                guard !toldThisOpen else { return nil }
+                guard !toldThisOpen, !barredThisOpen else { return nil }
+                guard eligible() else {
+                    offerBlocked = true
+                    return nil
+                }
                 toldThisOpen = true
+                claimedThisOpen = held
                 // The shell shows it now, or holds it again (`hold`).
                 release(held)
                 return held
@@ -990,7 +1022,10 @@ public final class NoticesCenter {
         // The candidate may have taken pages to find: a sheet or Plain leaving the front meanwhile
         // means nobody would see the toast, so nothing is acknowledged (no window starts) and
         // the entry waits for the next free moment.
-        guard eligible() else { return nil }
+        guard eligible() else {
+            offerBlocked = true
+            return nil
+        }
         // On the list while the server is asked, whatever pages arrive meanwhile.
         claimPin = candidate.id
         defer {
@@ -1001,12 +1036,17 @@ public final class NoticesCenter {
         }
         var spending: Toast?
         var sent = candidate.key
+        var blockedDuringAck = false
         // Each later round too: a sheet or Plain leaving the front while a round was on its way
         // stops the newer revision's acknowledgment (its window would start unseen).
         // A newer revision that gets no toast (the comment deleted meanwhile: closed) is not
         // acknowledged by the claim: nobody sees it here; its row asks when drawn (review 118-2).
         let answer = await acknowledging([candidate], stillShown: { [self] id in
-            eligible() && ledger.entry(id).map { NoticeRules.toastKind($0) != nil } == true
+            guard eligible() else {
+                blockedDuringAck = true
+                return false
+            }
+            return ledger.entry(id).map { NoticeRules.toastKind($0) != nil } == true
         }) { [self] keys in
             guard generation == self.generation else { return }
             if let spending { release(spending) }
@@ -1021,6 +1061,7 @@ public final class NoticesCenter {
         }
         guard generation == self.generation else { return nil }
         guard answer.agreed else {
+            if blockedDuringAck || !eligible() { offerBlocked = true }
             // No answer: kept for the next open, which shows it only if the server did count it
             // seen (a claim it never got is claimed again then, as any unseen entry). Notices
             // showing it meanwhile already ended it (`told`).
@@ -1037,6 +1078,7 @@ public final class NoticesCenter {
         guard let now = answer.said[candidate.id], now.rev == sent.rev, now.seen, now.claimed,
               let kind = NoticeRules.toastKind(now), let held = ledger.entry(now.id), held.rev == now.rev, held.claimed
         else {
+            if blockedDuringAck { offerBlocked = true }
             return nil
         }
         let toast = Toast(id: now.id, kind: kind, host: now.host, session: session, rev: now.rev, claimedAt: claimedAt)
@@ -1044,11 +1086,12 @@ public final class NoticesCenter {
         if told(toast, since: claimedAt) { return nil }
         // This open stopped taking a toast meanwhile (the account push opened Notices): owed to a
         // later open, unless Notices draws its row first.
-        guard !toldThisOpen else {
+        guard !toldThisOpen, !barredThisOpen else {
             keep(toast)
             return nil
         }
         toldThisOpen = true
+        claimedThisOpen = toast
         // The shell shows it now (its signpost is there), or holds it (`hold`).
         return toast
     }
@@ -1154,9 +1197,21 @@ public final class NoticesCenter {
         return now.seen && !now.claimed ? .ended : .stands
     }
 
+    /// The shell could not offer this open's toast because something was over the page (or Plain
+    /// was out of front): remember so the page coming free offers it again.
+    public func offerWasBlocked() {
+        offerBlocked = true
+    }
+
     /// The toast could not show after all (a sheet, or Plain left the front, while the server
-    /// answered): it waits for the next free moment instead of being lost.
+    /// answered): it waits for the next free moment in this open (or a later one) instead of being
+    /// lost.
     public func hold(_ toast: Toast) {
+        if claimedThisOpen == toast {
+            claimedThisOpen = nil
+            toldThisOpen = false
+            offerBlocked = true
+        }
         guard stillCurrent(toast) else { return }
         // Notices or the ban notice showed it while the server answered: told already.
         if told(toast, since: toast.claimedAt) { return }

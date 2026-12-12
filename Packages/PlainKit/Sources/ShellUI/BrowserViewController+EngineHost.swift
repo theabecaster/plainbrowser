@@ -199,7 +199,10 @@ extension BrowserViewController: EngineHost {
         _ make: (_ finish: @escaping (Answer) -> Void) -> (UIAlertController, fallback: Answer)
     ) async -> Answer {
         await engineUI.prompts.acquire()
-        defer { engineUI.prompts.release() }
+        defer {
+            engineUI.prompts.release()
+            Task { @MainActor [weak self] in self?.noticeToastPageMayBeFree() }
+        }
         return await withCheckedContinuation { continuation in
             let answer = PromptAnswer(continuation)
             // The actions keep `answer` alive; when the alert is released unanswered, so is it.

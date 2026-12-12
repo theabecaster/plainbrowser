@@ -12,16 +12,18 @@ import UIKit
 extension BrowserViewController {
     /// Offers the open's toast. Nothing is acknowledged unless the toast can show now, in front:
     /// with anything over the page (a sheet, the gallery, Messages, a post, the private lock, the
-    /// AutoFill bar) or Plain not in front, the entry stays unseen for the next open, and nothing
-    /// is spent.
+    /// AutoFill bar) or Plain not in front, nothing is spent and it waits for the next free moment
+    /// in this open (or a later one).
     public func offerNoticeToast(_ center: NoticesCenter) {
-        guard isFreeForNoticeToast else { return }
+        tabsUI.noticesCenter = center
+        guard isFreeForNoticeToast else { center.offerWasBlocked(); return }
         Task { @MainActor [weak self] in
             // Looked at again just before the server is told: the candidate may take pages to find.
             guard let toast = await center.claimToast(eligible: { [weak self] in self?.isFreeForNoticeToast ?? false }) else { return }
             // The server's answer took a moment: still in front, still this account's decision.
             // Something came up meanwhile (a sheet, Plain left the front): the server already
-            // counts it as shown, so it waits for the next free moment rather than being lost.
+            // counts it as shown, so it waits for the next free moment in this open (or a later
+            // one) rather than being lost.
             guard let self, self.isFreeForNoticeToast, center.stillCurrent(toast) else {
                 center.hold(toast)
                 return
@@ -45,6 +47,14 @@ extension BrowserViewController {
                 self.tabsUI.toast.hide(animated: true)
             }
         }
+    }
+
+    /// The page or start screen may be free now (a sheet, the gallery, Messages, a post, the
+    /// private lock or the AutoFill bar closed, or the scene became active): offer this open's
+    /// toast again if one may still show.
+    public func noticeToastPageMayBeFree() {
+        guard isFreeForNoticeToast, let center = tabsUI.noticesCenter, center.wantsToastOffer else { return }
+        offerNoticeToast(center)
     }
 
     /// The page or the start screen is what the person sees, in the scene in front.

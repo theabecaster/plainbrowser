@@ -306,6 +306,7 @@ extension BrowserViewController {
         autoFillUI.roomedPage?.autoFillBarRoom = 0
         autoFillUI.roomedPage = nil
         if autoFillUI.isInstalled { autoFillUI.bar.hide() }
+        noticeToastPageMayBeFree()
     }
 
     /// The bar goes when its page is no longer what is on screen: another tab, the switcher, the

@@ -1246,6 +1246,23 @@ import Testing
         #expect(center.banShown?.notice.rev == 2, "and shows with its appeal")
     }
 
+    /// An owed ban stays owed when its section leaves view or the window backgrounds: nothing is
+    /// sent while `stillShown` is false, so the banned Passport's display stays put (review 130-1).
+    @Test func anOwedBanStaysOwedWhenItsSectionIsOutOfView() async throws {
+        let (server, center) = Self.make()
+        await server.add(ModerationNotice(id: "b1", rev: 1, kind: .ban, rule: 3, basis: .messages, at: Self.now), toast: true)
+        await center.becameActive()
+        await server.fail("seen", with: .offline)
+        #expect(await center.acknowledgeBan(stillShown: { _ in true }) == false)
+        #expect(center.owedBan?.rev == 1)
+        let seenCalls = await server.calls.filter { $0 == "seen" }.count
+        #expect(seenCalls == 1)
+        _ = await center.acknowledgeBan(stillShown: { _ in false })
+        #expect(center.owedBan?.rev == 1)
+        #expect(center.banShown?.notice.id == "b1")
+        #expect(await server.calls.filter { $0 == "seen" }.count == seenCalls, "no second seen request")
+    }
+
     /// Ask for a Review on a ban whose acknowledgment is owed opens the field at once, and the
     /// acknowledgment is tried again then.
     @Test func askForAReviewOnAnOwedBanOpensAndAcknowledges() async throws {
@@ -1314,6 +1331,67 @@ import Testing
         center.told([.init(id: "r1", rev: 1)])
         await center.becameActive()
         #expect(await center.claimToast() == nil, "Notices told it: never twice")
+    }
+
+    /// A toast claimed and held unshown in this open can show later in the same open once the page
+    /// is free; once it shows, the open's one toast is spent (decision 127-2).
+    @Test func aToastHeldInThisOpenIsOfferedAgainOnceThePageIsFree() async throws {
+        let (server, center) = Self.make()
+        await server.add(Self.removed(), toast: true)
+        await center.becameActive()
+        let toast = try #require(await center.claimToast())
+        center.hold(toast)
+        #expect(center.wantsToastOffer)
+        let again = try #require(await center.claimToast())
+        #expect(again.id == toast.id && again.rev == toast.rev)
+        #expect(!center.wantsToastOffer)
+        #expect(await center.claimToast() == nil)
+    }
+
+    /// A claim whose shell became ineligible before the server was asked sends nothing and leaves
+    /// this open able to claim the toast once the page is free (decision 127-2).
+    @Test func aClaimTheShellCouldNotShowIsClaimedLaterInTheSameOpen() async throws {
+        let (server, center) = Self.make()
+        await server.add(Self.removed(), toast: true)
+        await center.becameActive()
+        #expect(await center.claimToast(eligible: { false }) == nil)
+        #expect(await server.calls.filter { $0 == "seen" }.isEmpty, "no seen request sent")
+        #expect(center.wantsToastOffer)
+        let toast = try #require(await center.claimToast(eligible: { true }))
+        #expect(toast.id == "r1")
+        #expect(!center.wantsToastOffer)
+    }
+
+    /// Tapping the account push still bars any toast for the rest of this open (decision 127-2).
+    @Test func aPushTapStillBarsTheOpensToast() async throws {
+        let (server, center) = Self.make()
+        await server.add(Self.removed(), toast: true)
+        await center.becameActive()
+        center.notificationTapped(active: true)
+        #expect(!center.wantsToastOffer)
+        #expect(await center.claimToast() == nil)
+    }
+
+    /// Nothing to toast in this open: a free page later does not retry the offer.
+    @Test func nothingToToastMeansNoRetryOnAFreePage() async {
+        let (server, center) = Self.make()
+        await server.add(Self.removed(), toast: false)
+        await center.becameActive()
+        #expect(await center.claimToast() == nil)
+        #expect(!center.wantsToastOffer)
+    }
+
+    /// An offer blocked by something over the page retries once the page is free, and stops once
+    /// the toast is claimed (decision 127-2).
+    @Test func aBlockedOfferIsRetried() async throws {
+        let (server, center) = Self.make()
+        await server.add(Self.removed(), toast: true)
+        await center.becameActive()
+        center.offerWasBlocked()
+        #expect(center.wantsToastOffer)
+        let toast = try #require(await center.claimToast())
+        #expect(toast.id == "r1")
+        #expect(!center.wantsToastOffer)
     }
 
     /// Fifty quiet unseen entries fill the first page: the removal behind them still gets its toast.
@@ -1816,7 +1894,7 @@ import Testing
         let server = NoticesFixtureServer(now: { Self.now })
         await server.add(Self.removed(), seen: true)
         let box = CenterBox()
-        let stale = Data(#"{"notices":[{"id":"r1","rev":1,"kind":"comment","phase":"removed","rule":6,"at":0,"auto":false,"changed_at":0,"state":"active","seen":true,"toast":false,"claimed":false,"can_appeal":false}]}"#.utf8)
+        let stale = Data(#"{"notices":[{"id":"r1","rev":1,"kind":"comment","phase":"removed","rule":6,"auto":false,"basis":null,"at":0,"changed_at":0,"host":null,"text":null,"state":"active","restored":null,"outcome":null,"appeal":null,"can_appeal":false,"appeal_until":null,"seen":true,"toast":false,"claimed":false}]}"#.utf8)
         let transport = Stale(server: server, seen: stale, box: box)
         let center = NoticesCenter(client: NoticesClient(transport: transport, now: { Self.now }), now: { Self.now })
         await center.refresh(force: true)
@@ -2046,7 +2124,7 @@ import Testing
         await server.add(ModerationNotice(id: "h1", rev: 1, kind: .comment, phase: .hidden, at: Self.now,
                                           host: "example.com", text: "Buy now"), seen: true)
         await server.operatorChanges("h1") { $0.phase = .removed; $0.rule = 6; $0.auto = false }
-        let old = #"{"id":"h1","rev":1,"kind":"comment","phase":"hidden","rule":6,"at":0,"auto":false,"changed_at":0,"state":"active","seen":true,"toast":false,"claimed":true,"appeal":{"state":"waiting","at":0},"can_appeal":false}"#
+        let old = #"{"id":"h1","rev":1,"kind":"comment","phase":"hidden","rule":6,"auto":false,"basis":null,"at":0,"changed_at":0,"host":null,"text":null,"state":"active","restored":null,"outcome":null,"appeal":{"state":"waiting","at":0,"answered_at":null,"answer":null,"note":null},"can_appeal":false,"appeal_until":null,"seen":true,"toast":false,"claimed":true}"#
         let body = status == 200 ? #"{"notice":"# + old + "}" : #"{"error":"appeal_exists","message":"x","notice":"# + old + "}"
         let center = NoticesCenter(client: NoticesClient(transport: OtherAppeal(server: server, status: status, body: body), now: { Self.now }), now: { Self.now })
         await center.refresh(force: true)

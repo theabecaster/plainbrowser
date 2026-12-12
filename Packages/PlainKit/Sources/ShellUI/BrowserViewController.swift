@@ -2482,6 +2482,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         session.tabs.refreshArchiveState()
         // A pass that ended while the sheet covered the switcher.
         offerArchiveNotice()
+        noticeToastPageMayBeFree()
         // History may have been cleared, favorites edited: read them again.
         refreshFocusContent()
     }
@@ -2509,8 +2510,9 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         // Print and Save as PDF live here, where Safari and Chrome keep them (state rules §4).
         let sheet = UIActivityViewController(activityItems: items, applicationActivities: exportActivities(currentRules()))
         sheet.completionWithItemsHandler = { [weak self, weak sheet] type, completed, _, _ in
-            guard completed, let type, let sheet else { return }
-            self?.runExportActivity(type, after: sheet)
+            if completed, let type, let sheet { self?.runExportActivity(type, after: sheet) }
+            guard let self else { return }
+            Task { @MainActor in self.noticeToastPageMayBeFree() }
         }
         sheet.popoverPresentationController?.sourceItem = source ?? pill
         present(sheet, animated: true)

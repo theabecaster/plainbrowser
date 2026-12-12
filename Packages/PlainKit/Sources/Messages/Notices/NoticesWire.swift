@@ -29,6 +29,88 @@ enum NoticesWire {
         var seen: Bool
         var toast: Bool
         var claimed: Bool
+
+        private enum CodingKeys: String, CodingKey {
+            case id, rev, kind, phase, rule, auto, basis, at, changed_at, host, text, state,
+                 restored, outcome, appeal, can_appeal, appeal_until, seen, toast, claimed
+        }
+
+        init(
+            id: String, rev: Int, kind: String, phase: String?, rule: Int?, auto: Bool, basis: String?,
+            at: Double, changed_at: Double, host: String?, text: String?, state: String, restored: Bool?,
+            outcome: String?, appeal: Appeal?, can_appeal: Bool, appeal_until: Double?, seen: Bool,
+            toast: Bool, claimed: Bool
+        ) {
+            self.id = id
+            self.rev = rev
+            self.kind = kind
+            self.phase = phase
+            self.rule = rule
+            self.auto = auto
+            self.basis = basis
+            self.at = at
+            self.changed_at = changed_at
+            self.host = host
+            self.text = text
+            self.state = state
+            self.restored = restored
+            self.outcome = outcome
+            self.appeal = appeal
+            self.can_appeal = can_appeal
+            self.appeal_until = appeal_until
+            self.seen = seen
+            self.toast = toast
+            self.claimed = claimed
+        }
+
+        init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            id = try c.decode(String.self, forKey: .id)
+            rev = try c.decode(Int.self, forKey: .rev)
+            kind = try c.decode(String.self, forKey: .kind)
+            // Every nullable member is always sent by the server (§12b; review 130-2): missing throws, null decodes as nil.
+            phase = try c.decodeNil(forKey: .phase) ? nil : c.decode(String.self, forKey: .phase)
+            rule = try c.decodeNil(forKey: .rule) ? nil : c.decode(Int.self, forKey: .rule)
+            auto = try c.decode(Bool.self, forKey: .auto)
+            basis = try c.decodeNil(forKey: .basis) ? nil : c.decode(String.self, forKey: .basis)
+            at = try c.decode(Double.self, forKey: .at)
+            changed_at = try c.decode(Double.self, forKey: .changed_at)
+            host = try c.decodeNil(forKey: .host) ? nil : c.decode(String.self, forKey: .host)
+            text = try c.decodeNil(forKey: .text) ? nil : c.decode(String.self, forKey: .text)
+            state = try c.decode(String.self, forKey: .state)
+            restored = try c.decodeNil(forKey: .restored) ? nil : c.decode(Bool.self, forKey: .restored)
+            outcome = try c.decodeNil(forKey: .outcome) ? nil : c.decode(String.self, forKey: .outcome)
+            appeal = try c.decodeNil(forKey: .appeal) ? nil : c.decode(Appeal.self, forKey: .appeal)
+            can_appeal = try c.decode(Bool.self, forKey: .can_appeal)
+            appeal_until = try c.decodeNil(forKey: .appeal_until) ? nil : c.decode(Double.self, forKey: .appeal_until)
+            seen = try c.decode(Bool.self, forKey: .seen)
+            toast = try c.decode(Bool.self, forKey: .toast)
+            claimed = try c.decode(Bool.self, forKey: .claimed)
+        }
+
+        func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(id, forKey: .id)
+            try c.encode(rev, forKey: .rev)
+            try c.encode(kind, forKey: .kind)
+            try c.encode(phase, forKey: .phase)
+            try c.encode(rule, forKey: .rule)
+            try c.encode(auto, forKey: .auto)
+            try c.encode(basis, forKey: .basis)
+            try c.encode(at, forKey: .at)
+            try c.encode(changed_at, forKey: .changed_at)
+            try c.encode(host, forKey: .host)
+            try c.encode(text, forKey: .text)
+            try c.encode(state, forKey: .state)
+            try c.encode(restored, forKey: .restored)
+            try c.encode(outcome, forKey: .outcome)
+            try c.encode(appeal, forKey: .appeal)
+            try c.encode(can_appeal, forKey: .can_appeal)
+            try c.encode(appeal_until, forKey: .appeal_until)
+            try c.encode(seen, forKey: .seen)
+            try c.encode(toast, forKey: .toast)
+            try c.encode(claimed, forKey: .claimed)
+        }
     }
 
     struct Appeal: Codable, Sendable {
@@ -37,6 +119,36 @@ enum NoticesWire {
         var answered_at: Double?
         var answer: String?
         var note: String?
+
+        private enum CodingKeys: String, CodingKey {
+            case state, at, answered_at, answer, note
+        }
+
+        init(state: String, at: Double, answered_at: Double?, answer: String?, note: String?) {
+            self.state = state
+            self.at = at
+            self.answered_at = answered_at
+            self.answer = answer
+            self.note = note
+        }
+
+        init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            state = try c.decode(String.self, forKey: .state)
+            at = try c.decode(Double.self, forKey: .at)
+            answered_at = try c.decodeNil(forKey: .answered_at) ? nil : c.decode(Double.self, forKey: .answered_at)
+            answer = try c.decodeNil(forKey: .answer) ? nil : c.decode(String.self, forKey: .answer)
+            note = try c.decodeNil(forKey: .note) ? nil : c.decode(String.self, forKey: .note)
+        }
+
+        func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(state, forKey: .state)
+            try c.encode(at, forKey: .at)
+            try c.encode(answered_at, forKey: .answered_at)
+            try c.encode(answer, forKey: .answer)
+            try c.encode(note, forKey: .note)
+        }
     }
 
     struct List: Codable, Sendable {

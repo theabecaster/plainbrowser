@@ -386,6 +386,7 @@ extension BrowserViewController {
     public func sceneDidBecomeActive() {
         noteActiveForAppLinks()
         offerArchiveNotice()
+        noticeToastPageMayBeFree()
     }
 
     /// The Archive screen, from the gallery's menu, the tabs menu, More or the start screen.

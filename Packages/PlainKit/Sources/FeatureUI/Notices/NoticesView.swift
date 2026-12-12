@@ -372,14 +372,21 @@ struct NoticeStandingView: View {
                     SupportLink(url: environment.supportURL)
                 }
             case .reversed(let restored):
-                if notice.kind == .ban {
-                    Text(NoticeWording.accountOpen).font(.subheadline).foregroundStyle(Style.ink)
-                } else if restored {
-                    Text(NoticeWording.commentBack).font(.subheadline).foregroundStyle(Style.ink)
-                        .accessibilityIdentifier("notice.back")
-                } else {
-                    // Reversed, the comment not back (its thread expired): no entry is a dead end.
-                    SupportLink(url: environment.supportURL)
+                VStack(alignment: .leading, spacing: Spacing.xs) {
+                    if notice.kind == .ban {
+                        Text(NoticeWording.accountOpen).font(.subheadline).foregroundStyle(Style.ink)
+                    } else if restored {
+                        Text(NoticeWording.commentBack).font(.subheadline).foregroundStyle(Style.ink)
+                            .accessibilityIdentifier("notice.back")
+                    }
+                    if let note = notice.appeal?.note, !note.isEmpty {
+                        Text("“\(note)”").font(.subheadline).foregroundStyle(Style.inkSecondary)
+                            .accessibilityIdentifier("notice.note")
+                    }
+                    if notice.kind != .ban, !restored {
+                        // Reversed, the comment not back (its thread expired): no entry is a dead end.
+                        SupportLink(url: environment.supportURL)
+                    }
                 }
             case .reviewed:
                 VStack(alignment: .leading, spacing: Spacing.xs) {

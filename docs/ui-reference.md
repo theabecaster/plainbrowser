@@ -673,8 +673,11 @@ Design: `docs/research/mod-notices-design.md` §3, §4 (on `mod-notices`); contr
   "Appeal sent" lands with its clock (one bounce, `success`). A failure keeps the words with one
   line under the field (`failed`). No second screen, no confirmation.
 - **The toast** is the shell's (4 s, Show), at most one per open, never for a hold or a report's
-  outcome, never twice for one change. No haptic: nothing the person did was refused. Under the
-  top bar (an iPad, the Duo open) it sits over the keyboard when one is up, never under it.
+  outcome, never twice for one change. If something covers the page when the open's read lands
+  (a sheet, the gallery, Messages, a post, the private lock or the AutoFill bar), it is offered
+  again once the page is free, still at most one per open. No haptic: nothing the person did was
+  refused. Under the top bar (an iPad, the Duo open) it sits over the keyboard when one is up,
+  never under it.
 - **The banned Passport, top to bottom:** what happened and why ("Your account was closed", the
   reason line with what was acted on, what the ban stops), the appeal and its date, Notices, then
   Sign Out, its button as before (an everyday destructive action keeps its button, "Quiet

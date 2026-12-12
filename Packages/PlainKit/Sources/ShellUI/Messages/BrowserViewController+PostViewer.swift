@@ -324,6 +324,7 @@ extension BrowserViewController {
         viewer.closing = nil
         viewer.view?.setCover(nil)
         viewer.view?.removeFromSuperview()
+        noticeToastPageMayBeFree()
     }
 
     /// The pool releases everything it held for a viewer's page.
@@ -530,6 +531,7 @@ extension BrowserViewController {
             surface.isShown = false
             surface.view.isHidden = true
             setChromeHiddenForGallery(false, animated: true)
+            noticeToastPageMayBeFree()
         } else if placement == .pageArea {
             messagesMakeWayForPage()
         }
@@ -555,6 +557,10 @@ extension BrowserViewController {
         let title = viewerUI.tab.flatMap { $0.title.isEmpty ? nil : $0.title }
         let item = PageShareItem(url: LinkTracking.cleanedNoting(url, for: .sharing, at: "share"), title: title)
         let sheet = UIActivityViewController(activityItems: [item], applicationActivities: nil)
+        sheet.completionWithItemsHandler = { [weak self] _, _, _, _ in
+            guard let self else { return }
+            Task { @MainActor in self.noticeToastPageMayBeFree() }
+        }
         sheet.popoverPresentationController?.sourceItem = source
         present(sheet, animated: true)
     }

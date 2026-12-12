@@ -380,6 +380,7 @@ extension BrowserViewController {
             surface.view.transform = .identity
             surface.view.alpha = 1
             UIAccessibility.post(notification: .screenChanged, argument: nil)
+            self.noticeToastPageMayBeFree()
         }
         guard animated else { return finish() }
         Motion.animate(Motion.surfaceLeave, crossfading: view, changes: {
@@ -586,6 +587,7 @@ extension BrowserViewController {
                     messagesPostPicture(picture, for: tab, size: webContainer.bounds.size, top: session.pool.obscuredTop(for: tab)), over: tab
                 )
             }
+            noticeToastPageMayBeFree()
         case .gallery:
             // Turned back to the card mid-way: the tab goes.
             if isShowingGallery {
@@ -774,6 +776,7 @@ extension BrowserViewController {
             state.isSurfaceShown = false
             surface.isShown = false
             setChromeHiddenForGallery(false, animated: true)
+            noticeToastPageMayBeFree()
         }
     }
 

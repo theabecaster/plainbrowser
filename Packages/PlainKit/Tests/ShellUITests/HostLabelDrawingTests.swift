@@ -85,13 +85,23 @@ struct HostLabelDrawingTests {
         }
     }
 
-    /// A pill mid-crossover with a faded head being revealed (every kind of host drawing at once):
-    /// each trait that changes the line's pixels draws every host label again and copies the
-    /// shared line again, and a new screen scale is theirs as well. Text size, bold text, dark,
-    /// increased contrast, the private tint, and the display's scale (a window moved to another
-    /// screen).
-    @Test(arguments: ["text size", "bold text", "dark", "increased contrast", "tint", "display scale"])
-    func everyTraitThatChangesItsPixelsDrawsItAgain(trait: String) throws {
+    nonisolated private static let traitCases: [(String, String, String, Bool)] = [
+        "text size", "bold text", "dark", "increased contrast", "tint", "display scale",
+    ].flatMap { trait in
+        [
+            (trait, "faded", "https://www.a-registrable-domain-too-long-for-the-resting-pill.com/page", false),
+            (trait, "warning", "http://registrable-domain-a-bit-long.com/", true),
+        ]
+    }
+
+    /// A pill mid-crossover with a faded head being revealed (both a plain faded host and a
+    /// warning host with both lead reveals): each trait that changes the line's pixels draws every
+    /// host label again, copies every visible reveal again (at the new scale where the scale
+    /// changed), keeps the shared crossover running, and renders the same pixels as a fresh pill
+    /// built under the new traits. Text size, bold text, dark, increased contrast, the private
+    /// tint, and the display's scale (a window moved to another screen).
+    @Test(arguments: traitCases)
+    func everyTraitThatChangesItsPixelsDrawsItAgain(trait: String, name: String, urlString: String, notSecure: Bool) throws {
         window.traitOverrides.userInterfaceStyle = .light
         window.traitOverrides.preferredContentSizeCategory = .large
         window.traitOverrides.legibilityWeight = .regular
@@ -101,30 +111,46 @@ struct HostLabelDrawingTests {
         let pill = AddressPill(frame: CGRect(x: 100, y: 80, width: 226, height: ChromeGeometry.pillHeight))
         window.addSubview(pill)
         defer { pill.removeFromSuperview() }
-        let url = URL(string: "https://www.a-registrable-domain-too-long-for-the-resting-pill.com/page")
-        pill.display(url: url)
+        window.updateTraitsIfNeeded()
+        let url = try #require(URL(string: urlString))
+        pill.display(url: url, notSecure: notSecure)
         pill.setReload(.reload)
         pill.setNeedsLayout()
         pill.layoutIfNeeded()
-        try #require(pill.restingHostFades, "the rest fades the host's head")
+        try #require(pill.restingHostFades, "\(trait) (\(name)): the rest fades the host's head")
         pill.setCollapse(0.5)
         // Mid-crossover (the shared drawing shows only then; at either rest one label shows alone).
+        var wideningE: CGFloat?
         for step in 5..<20 {
             let e = CGFloat(step) / 20
             pill.setCollapseOutset(1 + e * 160, widening: e, wideWidth: 560)
-            if let crossover = pill.hostCrossoverForTest, crossover > 0.2, crossover < 0.8 { break }
+            if let crossover = pill.hostCrossoverForTest, crossover > 0.2, crossover < 0.8 {
+                wideningE = e
+                break
+            }
         }
+        let e = try #require(wideningE, "\(trait) (\(name)): never reached mid-crossover")
         let content = try #require(pill.hostLabelView.superview)
         func labels() -> [HostLabel] { content.subviews.compactMap { $0 as? HostLabel }.filter { !$0.isHidden } }
+        func visibleReveals(_ container: UIView) -> [HostReveal] {
+            container.subviews.compactMap { $0 as? HostReveal }.filter { !$0.isHidden }
+        }
         func display() {
             window.updateTraitsIfNeeded()
             window.layoutIfNeeded()
             for label in labels() { label.layer.displayIfNeeded() }
         }
         display()
-        try #require(pill.wideHostTailView != nil, "the shared line is not shown mid-crossover")
+        try #require(pill.hostSharedForTest, "\(trait) (\(name)): crossover is not shared before trait change")
+        try #require(pill.wideHostTailView != nil, "\(trait) (\(name)): the shared line is not shown mid-crossover")
+        if notSecure {
+            try #require(pill.restingHostDrawingView !== pill.hostLabelView, "\(trait) (\(name)): resting lead reveal not shown before trait change")
+            try #require(pill.smallHostDrawingView != nil && pill.smallHostDrawingView !== pill.wideHostView,
+                         "\(trait) (\(name)): small pill lead reveal not shown before trait change")
+        }
         let before = Dictionary(uniqueKeysWithValues: labels().map { (ObjectIdentifier($0), $0.drawCountForTest) })
         let loadsBefore = pill.hostRevealLoadsForTest
+        let revealLoadsBefore = Dictionary(uniqueKeysWithValues: visibleReveals(content).map { (ObjectIdentifier($0), $0.loadsForTest) })
         let newScale: CGFloat = startScale == 3 ? 2 : 3
         switch trait {
         case "text size": window.traitOverrides.preferredContentSizeCategory = .extraLarge
@@ -135,21 +161,72 @@ struct HostLabelDrawingTests {
         default: window.traitOverrides.displayScale = newScale
         }
         display()
+        // Require the shared crossover is still running with every expected reveal visible.
+        try #require(pill.hostSharedForTest, "\(trait) (\(name)): crossover is no longer shared after trait change")
+        try #require(pill.wideHostTailView != nil, "\(trait) (\(name)): the shared reveal disappeared after trait change")
+        let crossoverAfter = try #require(pill.hostCrossoverForTest, "\(trait) (\(name)): crossover stopped after trait change")
+        try #require(crossoverAfter > 0 && crossoverAfter < 1, "\(trait) (\(name)): crossover \(crossoverAfter) left mid-crossover")
+        if notSecure {
+            try #require(pill.restingHostDrawingView !== pill.hostLabelView, "\(trait) (\(name)): resting lead reveal disappeared after trait change")
+            try #require(pill.smallHostDrawingView != nil && pill.smallHostDrawingView !== pill.wideHostView,
+                         "\(trait) (\(name)): small pill lead reveal disappeared after trait change")
+        }
         var failing: [String] = []
         for label in labels() {
-            let name = "'\(label.attributedText?.string ?? "")' \(label.part)"
-            if label.drawCountForTest <= before[ObjectIdentifier(label)] ?? 0 { failing.append("\(name) did not draw again") }
-            if trait == "display scale", label.contentScaleFactor != newScale { failing.append("\(name) at scale \(label.contentScaleFactor)") }
+            let labelName = "'\(label.attributedText?.string ?? "")' \(label.part)"
+            if label.drawCountForTest <= before[ObjectIdentifier(label)] ?? 0 { failing.append("\(labelName) did not draw again") }
+            if trait == "display scale", label.contentScaleFactor != newScale { failing.append("\(labelName) at scale \(label.contentScaleFactor)") }
         }
-        // The shared line, shown as a copy of a label never shown itself: copied again, at the
-        // new scale where the scale changed.
-        if pill.wideHostTailView != nil {
-            if pill.hostRevealLoadsForTest <= loadsBefore { failing.append("the shared line was not copied again") }
-            if trait == "display scale", pill.hostRevealScaleForTest != newScale {
-                failing.append("the shared line at scale \(pill.hostRevealScaleForTest)")
+        // The shared line and any lead reveals, copied from hidden labels: each copied again, at
+        // the new scale where the scale changed.
+        if pill.hostRevealLoadsForTest <= loadsBefore { failing.append("the shared line was not copied again") }
+        if trait == "display scale", pill.hostRevealScaleForTest != newScale {
+            failing.append("the shared line at scale \(pill.hostRevealScaleForTest)")
+        }
+        let activeReveals = visibleReveals(content)
+        let expectedReveals = notSecure ? 3 : 1
+        if activeReveals.count != expectedReveals {
+            failing.append("expected \(expectedReveals) visible reveals, found \(activeReveals.count)")
+        }
+        for reveal in activeReveals {
+            if reveal.loadsForTest <= revealLoadsBefore[ObjectIdentifier(reveal)] ?? 0 {
+                failing.append("a visible HostReveal was not copied again")
+            }
+            if trait == "display scale", reveal.scaleForTest != newScale {
+                failing.append("a visible HostReveal at scale \(reveal.scaleForTest)")
             }
         }
-        #expect(failing.isEmpty, "\(trait): \(failing)")
+        #expect(failing.isEmpty, "\(trait) (\(name)): \(failing)")
+        // Compare the mid-crossover render directly against a fresh pill built under the new traits
+        // and driven to the same widening, so stale pixels from the old appearance cannot pass.
+        let fresh = AddressPill(frame: CGRect(x: 100, y: 80, width: 226, height: ChromeGeometry.pillHeight))
+        window.addSubview(fresh)
+        defer { fresh.removeFromSuperview() }
+        if trait == "tint" { fresh.setPrivate(true) }
+        window.updateTraitsIfNeeded()
+        fresh.display(url: url, notSecure: notSecure)
+        fresh.setReload(.reload)
+        fresh.setNeedsLayout()
+        fresh.layoutIfNeeded()
+        fresh.setCollapse(0.5)
+        fresh.setCollapseOutset(1 + e * 160, widening: e, wideWidth: 560)
+        window.updateTraitsIfNeeded()
+        window.layoutIfNeeded()
+        try #require(fresh.wideHostTailView != nil, "\(trait) (\(name)): fresh pill has no shared reveal mid-crossover")
+        let freshContent = try #require(fresh.hostLabelView.superview)
+        let renderScale = trait == "display scale" ? newScale : startScale
+        let lightLetters = trait == "dark" || trait == "tint"
+        let ours = Self.renderContent(content, scale: renderScale, lightLetters: lightLetters)
+        let theirs = Self.renderContent(freshContent, scale: renderScale, lightLetters: lightLetters)
+        try #require(ours.cgImage?.width == theirs.cgImage?.width && ours.cgImage?.height == theirs.cgImage?.height,
+                     "\(trait) (\(name)): render sizes differ")
+        let (most, ink) = Self.compare(ours, theirs)
+        if most > Self.tolerance || ink <= 0.3 {
+            Attachment.record(try #require(ours.pngData()), named: "trait-\(trait)-\(name)-pill.png")
+            Attachment.record(try #require(theirs.pngData()), named: "trait-\(trait)-\(name)-fresh.png")
+        }
+        #expect(ink > 0.3, "\(trait) (\(name)): render holds only \(ink) ink")
+        #expect(most <= Self.tolerance, "\(trait) (\(name)): mid-crossover pixels differ by \(most) from a fresh pill under the new traits")
     }
 
     /// VoiceOver and the large content viewer get from a host label what they get from a stock
@@ -193,6 +270,26 @@ struct HostLabelDrawingTests {
             UIColor.white.setFill()
             context.fill(view.bounds)
             view.layer.render(in: context.cgContext)
+        }
+    }
+
+    /// The glass's content as the screen's compositor draws it (its reveals composited without
+    /// software edge antialiasing), at `scale`, without triggering any redraw on its labels.
+    /// Light letters (dark mode, private tint) are rendered on black and inverted to dark on white.
+    private static func renderContent(_ content: UIView, scale: CGFloat, lightLetters: Bool) -> UIImage {
+        let reveals = content.subviews.compactMap { $0 as? HostReveal }
+        for reveal in reveals { reveal.compositedForTest = true }
+        defer { for reveal in reveals { reveal.compositedForTest = false } }
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = scale
+        return UIGraphicsImageRenderer(bounds: content.bounds, format: format).image { context in
+            (lightLetters ? UIColor.black : UIColor.white).setFill()
+            context.fill(content.bounds)
+            content.layer.render(in: context.cgContext)
+            if lightLetters {
+                UIColor.white.setFill()
+                context.fill(content.bounds, blendMode: .difference)
+            }
         }
     }
 

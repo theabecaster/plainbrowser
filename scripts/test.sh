@@ -126,7 +126,17 @@ if [[ $swift != none ]]; then
   label="swift test${filter:+ ($swift)}"
   if (cd Packages/PlainKit && swift test $filter --xunit-output $ROOT/build/test/swift.xml) > build/test/swift.log 2>&1; then
     read run bad <<<"$(python3 $results swift-count build/test/swift.log build/test/swift*.xml(N))"
-    note "PASS $label: $run tests"
+    # A clean exit is a pass only when every test the filter selects was reached: a filter that
+    # matches nothing, or a run cut short, ends cleanly too.
+    if (( ${run:-0} == 0 )); then
+      failed=1
+      note "FAIL $label: no test ran (build/test/swift.log)"
+    elif (( retry )) && ! counts=$(swift_complete); then
+      failed=1
+      note "FAIL $label: $run tests passed, but not every test the filter selects was reached (${counts:-no list}; build/test/swift.log)"
+    else
+      note "PASS $label: $run tests"
+    fi
   else
     fails=(${(f)"$(python3 $results swift-failed build/test/swift.log build/test/swift*.xml(N))"})
     if (( ! ${#fails} )); then

@@ -228,17 +228,19 @@ def main():
         except OSError:
             sys.exit(1)
     elif cmd == "swift-complete":
-        # Counted per kind: a listed Swift Testing test ends with ")", an XCTest one does not.
+        # By id, never by count: a parameterized test's cases or a test reported twice would
+        # hide one never reached. A listed Swift Testing id may end with its source location.
         listed, pattern, rest = args[0], re.compile(args[1]), args[2:]
         with open(listed) as f:
             ids = [line.strip() for line in f if line.strip() and pattern.search(line.strip())]
-        want_st = sum(1 for i in ids if i.endswith(")"))
-        want_xc = len(ids) - want_st
-        cases = swift_all(rest)
-        ran_xc = sum(1 for c in cases if c[2])
-        ran_st = len(cases) - ran_xc
-        print(f"Swift Testing {ran_st} of {want_st}, XCTest {ran_xc} of {want_xc}")
-        sys.exit(0 if ids and ran_st >= want_st and ran_xc >= want_xc else 1)
+        location = re.compile(r"/[^/]+\.swift:\d+:\d+$")
+        want = {location.sub("", i) for i in ids}
+        ran = {c[0] for c in swift_all(rest)}
+        lost = sorted(want - ran)
+        print(f"{len(want) - len(lost)} of {len(want)} listed tests reached")
+        for ident in lost[:20]:
+            print(f"  not reached: {ident}")
+        sys.exit(0 if ids and not lost else 1)
     else:
         sys.exit(f"unknown command {cmd}")
 

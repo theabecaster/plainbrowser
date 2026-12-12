@@ -246,8 +246,8 @@ actor FakeServer: MessagesTransport {
     /// Accounts, by name, whose bundles fail in transport until released: orders deliveries.
     private var heldSenders: Set<String> = []
     func holdBundles(of name: String, _ held: Bool) { if held { heldSenders.insert(name) } else { heldSenders.remove(name) } }
-    /// Requests whose path contains a held key (from that account's devices, when named) wait,
-    /// unanswered, until it is released.
+    /// Requests whose "METHOD /path" contains a held key (from that account's devices, when
+    /// named) wait, unanswered, until it is released. A stream's method is GET.
     private var heldPaths: [String: String?] = [:]
     private var waiting: [String: [CheckedContinuation<Void, Never>]] = [:]
     func hold(_ path: String, of name: String? = nil) { heldPaths[path] = name }
@@ -624,7 +624,7 @@ actor FakeServer: MessagesTransport {
         let method = request.httpMethod ?? "GET"
         requests.append("\(method) \(path)")
         if let client = request.value(forHTTPHeaderField: "Plain-Client") { requestsBy[client, default: []].append("\(method) \(path)") }
-        if let key = heldPaths.first(where: { path.contains($0.key) && ($0.value == nil || $0.value == session(request)?.name) })?.key {
+        if let key = heldPaths.first(where: { "\(method) \(path)".contains($0.key) && ($0.value == nil || $0.value == session(request)?.name) })?.key {
             await withCheckedContinuation { waiting[key, default: []].append($0) }
         }
         // The bucket's own URLs: no session, the signed URL is the permission.
@@ -694,9 +694,19 @@ actor FakeServer: MessagesTransport {
     func stream(for request: URLRequest) async throws -> (HTTPURLResponse, AsyncThrowingStream<Data, any Error>) {
         let path = request.url?.path ?? ""
         requests.append("STREAM \(path)")
+        // A held stream opens only once released: what is published meanwhile does not reach it.
+        if let key = heldPaths.first(where: { "GET \(path)".contains($0.key) && ($0.value == nil || $0.value == session(request)?.name) })?.key {
+            await withCheckedContinuation { waiting[key, default: []].append($0) }
+        }
         for (key, left) in failures where left > 0 && path.contains(key) {
             failures[key] = left - 1
             throw URLError(.notConnectedToInternet)
+        }
+        // A refusal answers the stream with its status and no events (a busy server's 503).
+        for (key, r) in refusals where r.count > 0 && "GET \(path)".contains(key) {
+            refusals[key] = (r.count - 1, r.status, r.code)
+            let (data, response) = respond(request, r.status, ["error": r.code, "message": r.code])
+            return (response, AsyncThrowingStream { $0.yield(data); $0.finish() })
         }
         guard let session = session(request), let device = session.device else {
             let (data, response) = respond(request, 401, ["error": "session_invalid", "message": ""])

@@ -143,15 +143,67 @@ func msp(t *time.Time) *int64 {
 	return &v
 }
 
+// needsCommentCheck reports whether a reversed comment event recorded the
+// comment as restored and therefore needs its live row checked now.
+func needsCommentCheck(ev *modevents.Event) bool {
+	return ev.Kind == modevents.KindComment && ev.State == modevents.StateReversed && ev.Restored != nil && *ev.Restored && ev.Comment != nil
+}
+
+// commentReadableSQL finds comments that still have a readable visible row
+// now, by the Site Comments visibility rule: visible, author not banned,
+// root live and not expired, and comments not off globally or for the host.
+const commentReadableSQL = `SELECT c.id FROM comments c
+	LEFT JOIN accounts a ON a.id = c.account_id
+	LEFT JOIN comments p ON p.id = c.parent_id
+	LEFT JOIN accounts pa ON pa.id = p.account_id
+	WHERE c.id = ANY($1)
+		AND c.state = 'visible'
+		AND a.banned_at IS NULL
+		AND CASE WHEN c.parent_id IS NULL
+			THEN c.expires_at > $2
+			ELSE (p.id IS NOT NULL AND p.parent_id IS NULL AND p.state IN ('visible', 'deleted') AND p.expires_at > $2 AND pa.banned_at IS NULL)
+		END
+		AND EXISTS (SELECT 1 FROM settings s WHERE s.comments_mode <> 'off')
+		AND NOT EXISTS (SELECT 1 FROM comment_optouts o WHERE o.host = c.host)
+		AND NOT EXISTS (SELECT 1 FROM comment_hosts h WHERE h.host = c.host AND h.state = 'off')`
+
+// commentsVisibleAll says, in one query, which of the given comments still
+// have a readable visible row now.
+func commentsVisibleAll(ctx context.Context, q db.Querier, list []ids.ID, now time.Time) (map[ids.ID]bool, error) {
+	out := make(map[ids.ID]bool, len(list))
+	if len(list) == 0 {
+		return out, nil
+	}
+	rows, err := q.Query(ctx, commentReadableSQL, list, now)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id ids.ID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out[id] = true
+	}
+	return out, rows.Err()
+}
+
+func commentVisible(ctx context.Context, q db.Querier, id ids.ID, now time.Time) (bool, error) {
+	m, err := commentsVisibleAll(ctx, q, []ids.ID{id}, now)
+	return m[id], err
+}
+
 // NoticeOf builds an event's Notice for the session that asks. q reads
 // its appeal.
 func NoticeOf(ctx context.Context, q db.Querier, ev *modevents.Event, session ids.ID, now time.Time) (*Notice, error) {
-	return noticeOf(ctx, q, ev, session, now, nil)
+	return noticeOf(ctx, q, ev, session, now, nil, nil)
 }
 
 // noticeOf is NoticeOf with the decision's currency (modevents.Current)
-// already read, or nil to read it.
-func noticeOf(ctx context.Context, q db.Querier, ev *modevents.Event, session ids.ID, now time.Time, current *bool) (*Notice, error) {
+// and, for a reversed comment recorded as restored, whether its comment
+// row is still readable now already read, or nil to read each.
+func noticeOf(ctx context.Context, q db.Querier, ev *modevents.Event, session ids.ID, now time.Time, current, visible *bool) (*Notice, error) {
 	n := &Notice{ID: ev.ID, Rev: ev.Rev, Kind: ev.Kind, Phase: ev.Phase, Rule: ev.Rule, At: ev.At.UnixMilli(), ChangedAt: ev.ChangedAt.UnixMilli(),
 		Host: ev.Host, State: ev.State, AppealUntil: msp(ev.AppealUntil), Seen: ev.SeenRev >= ev.Rev,
 		Toast:   ev.ToastRev == ev.Rev && ev.SeenRev < ev.Rev,
@@ -161,7 +213,18 @@ func noticeOf(ctx context.Context, q db.Querier, ev *modevents.Event, session id
 		n.Text = ev.Body
 		n.Auto = ev.Auto && ev.State == modevents.StateActive && ev.Phase != nil && *ev.Phase == modevents.PhaseHidden
 		if ev.State == modevents.StateReversed {
-			n.Restored = ev.Restored
+			restored := false
+			if needsCommentCheck(ev) {
+				if visible == nil {
+					v, err := commentVisible(ctx, q, *ev.Comment, now)
+					if err != nil {
+						return nil, err
+					}
+					visible = &v
+				}
+				restored = *visible
+			}
+			n.Restored = &restored
 		}
 	case modevents.KindBan:
 		n.Basis = ev.Basis
@@ -309,9 +372,13 @@ func (s *Service) HandleList(w http.ResponseWriter, r *http.Request) error {
 		next = &c
 	}
 	var check []ids.ID
+	var checkComments []ids.ID
 	for _, x := range list {
 		if x.ev.Kind != modevents.KindReport {
 			check = append(check, x.ev.ID)
+		}
+		if needsCommentCheck(x.ev) {
+			checkComments = append(checkComments, *x.ev.Comment)
 		}
 	}
 	current, err := modevents.CurrentAll(ctx, s.Pool, check)
@@ -319,6 +386,10 @@ func (s *Service) HandleList(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	now := s.now()
+	visible, err := commentsVisibleAll(ctx, s.Pool, checkComments, now)
+	if err != nil {
+		return err
+	}
 	out := []*Notice{}
 	for _, x := range list {
 		var cur *bool
@@ -326,7 +397,12 @@ func (s *Service) HandleList(w http.ResponseWriter, r *http.Request) error {
 			c := current[x.ev.ID]
 			cur = &c
 		}
-		n, err := noticeOf(ctx, s.Pool, x.ev, sess.ID, now, cur)
+		var vis *bool
+		if needsCommentCheck(x.ev) {
+			v := visible[*x.ev.Comment]
+			vis = &v
+		}
+		n, err := noticeOf(ctx, s.Pool, x.ev, sess.ID, now, cur, vis)
 		if err != nil {
 			return err
 		}
@@ -509,12 +585,20 @@ func (s *Service) HandleSeen(w http.ResponseWriter, r *http.Request) error {
 		// Whether each decision is its target's, read once under its lock:
 		// the claim recorded below and the answer's claimed agree.
 		var check []ids.ID
+		var checkComments []ids.ID
 		for _, ev := range list {
 			if ev.Kind != modevents.KindReport {
 				check = append(check, ev.ID)
 			}
+			if needsCommentCheck(ev) {
+				checkComments = append(checkComments, *ev.Comment)
+			}
 		}
 		current, err := modevents.CurrentAll(ctx, tx, check)
+		if err != nil {
+			return err
+		}
+		visible, err := commentsVisibleAll(ctx, tx, checkComments, now)
 		if err != nil {
 			return err
 		}
@@ -561,7 +645,12 @@ func (s *Service) HandleSeen(w http.ResponseWriter, r *http.Request) error {
 				continue
 			}
 			c := current[id]
-			n, err := noticeOf(ctx, tx, ev, sess.ID, now, &c)
+			var vis *bool
+			if needsCommentCheck(ev) {
+				v := visible[*ev.Comment]
+				vis = &v
+			}
+			n, err := noticeOf(ctx, tx, ev, sess.ID, now, &c, vis)
 			if err != nil {
 				return err
 			}
@@ -714,7 +803,7 @@ func (s *Service) HandleAppeal(w http.ResponseWriter, r *http.Request) error {
 		}
 		ev.ChangedAt = now
 		cur := true
-		out, err = noticeOf(ctx, tx, ev, sess.ID, now, &cur)
+		out, err = noticeOf(ctx, tx, ev, sess.ID, now, &cur, nil)
 		return err
 	})
 	if err != nil {

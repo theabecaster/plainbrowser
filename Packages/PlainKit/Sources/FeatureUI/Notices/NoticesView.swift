@@ -171,7 +171,7 @@ struct NoticesView: View {
     /// What decides each row's shape: its standing and its field's state.
     private var layout: [String] {
         center.notices.map {
-            "\($0.id)|\(NoticeRules.standing($0))|\(NoticeRules.showsReversalLine($0))|\(String(describing: center.appeals[$0.id]))"
+            "\($0.id)|\(NoticeRules.standing($0))|\(NoticeRules.showsRuleLine($0))|\(NoticeRules.showsDeletedLine($0))|\(NoticeRules.showsReversalLine($0))|\(String(describing: center.appeals[$0.id]))"
         }
     }
 
@@ -304,7 +304,7 @@ struct NoticeEntryView: View {
         if notice.kind == .ban, notice.state == .active {
             Text(NoticeWording.banStops).font(.subheadline).foregroundStyle(Style.ink)
         }
-        if let rule = NoticeWording.rule(notice.rule), notice.state == .active {
+        if NoticeRules.showsRuleLine(notice), let rule = NoticeWording.rule(notice.rule) {
             // A ban's rule says where it was broken: "Harassment in messages you sent · Rules".
             RuleLine(rule: notice.kind == .ban ? NoticeWording.banRule(rule, basis: notice.basis) : rule, terms: environment.termsURL)
         }
@@ -371,6 +371,9 @@ struct NoticeStandingView: View {
                         Text("“\(note)”").font(.subheadline).foregroundStyle(Style.inkSecondary)
                             .accessibilityIdentifier("notice.note")
                     }
+                    if NoticeRules.showsDeletedLine(notice) {
+                        Text(NoticeWording.deletedByYou).font(.subheadline).foregroundStyle(Style.inkSecondary)
+                    }
                     SupportLink(url: environment.supportURL)
                 }
             case .reversed(let restored):
@@ -406,7 +409,7 @@ struct NoticeStandingView: View {
                 }
             case .support:
                 VStack(alignment: .leading, spacing: Spacing.xs) {
-                    if notice.state == .closed, notice.kind == .comment {
+                    if NoticeRules.showsDeletedLine(notice) {
                         Text(NoticeWording.deletedByYou).font(.subheadline).foregroundStyle(Style.inkSecondary)
                     }
                     SupportLink(url: environment.supportURL)
@@ -416,6 +419,7 @@ struct NoticeStandingView: View {
         // Under Reduce Motion the screen it sits in crossfades instead (Notices' list, the banned
         // Passport), so nothing here moves.
         .animation(reduceMotion ? nil : Motion.reveal, value: NoticeRules.standing(notice))
+        .animation(reduceMotion ? nil : Motion.reveal, value: NoticeRules.showsDeletedLine(notice))
         .animation(reduceMotion ? nil : Motion.reveal, value: NoticeRules.showsReversalLine(notice))
     }
 }

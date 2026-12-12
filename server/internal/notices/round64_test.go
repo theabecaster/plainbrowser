@@ -138,7 +138,7 @@ func TestARestoredCommentHiddenAgainIsNotCurrent(t *testing.T) {
 	if cur := e.currents(ana); cur[old.ID] || !cur[again.ID] {
 		t.Fatalf("after re-hide the list reads current %v (old %s, new %s)", cur, old.ID, again.ID)
 	}
-	if n := e.one(ana, old.ID); n["state"] != "reversed" || n["restored"] != true || n["current"] != false {
+	if n := e.one(ana, old.ID); n["state"] != "reversed" || n["restored"] != false || n["current"] != false {
 		t.Fatalf("old reversed entry after re-hide: %v", n)
 	}
 	if n := e.one(ana, again.ID); n["state"] != "active" || n["current"] != true {
@@ -179,6 +179,107 @@ func TestARestoredCommentHiddenAgainIsNotCurrent(t *testing.T) {
 	}
 	if n := e.seen(ben, repID, 1); n["kind"] != "report" || n["current"] != true {
 		t.Fatalf("report entry seen: %v", n)
+	}
+}
+
+// Codex 138-2 / 139-2: a reversed comment reads restored: true only while
+// its comment row still exists in a visible state. Deleting a restored reply
+// (row deleted) or a restored top-level comment with replies (state 'deleted')
+// makes the reversal read restored: false in both the list and one-entry read,
+// while another still-visible restored comment on the same page keeps
+// restored: true.
+func TestARestoredCommentDeletedLaterIsNotBack(t *testing.T) {
+	e := newEnv(t)
+	ana, ben := e.user("ana"), e.user("ben")
+	reply := func(u *user, parent ids.ID, body string) ids.ID {
+		t.Helper()
+		e.clock.Advance(time.Second)
+		id := ids.NewV7(e.clock.Now())
+		e.want(e.call("POST", "/v1/comments", u.token, map[string]any{
+			"id": id, "host": host, "parent_id": parent, "body": body,
+		}), 201, "")
+		return id
+	}
+	listByID := func(u *user) map[string]map[string]any {
+		t.Helper()
+		out := map[string]map[string]any{}
+		for _, n := range e.notices(u).list("notices") {
+			id, _ := n["id"].(string)
+			out[id] = n
+		}
+		return out
+	}
+
+	// Case 1: a removed reply is restored, then deleted by its author (row deleted).
+	root := e.post(ben, "thread root")
+	r := reply(ana, root, "a reply restored then deleted")
+	e.mustOps("comments", "remove", r.String(), "--account", "@ana", "--rule", "6")
+	replyEv := e.commentEvent(r)
+	e.seen(ana, replyEv.ID, replyEv.Rev)
+	e.mustOps("comments", "restore", r.String(), "--account", "@ana", "--rev", itoa(replyEv.Rev))
+	replyEv = e.commentEvent(r)
+	if n := e.one(ana, replyEv.ID); n["state"] != "reversed" || n["restored"] != true || n["current"] != true {
+		t.Fatalf("restored reply before delete (one): %v", n)
+	}
+	if n := listByID(ana)[replyEv.ID]; n["state"] != "reversed" || n["restored"] != true || n["current"] != true {
+		t.Fatalf("restored reply before delete (list): %v", n)
+	}
+
+	e.want(e.call("DELETE", "/v1/comments/"+r.String(), ana.token, nil), 204, "")
+	if st := e.state(r); st != "gone" {
+		t.Fatalf("deleted reply state %q, want gone", st)
+	}
+	if n := e.one(ana, replyEv.ID); n["state"] != "reversed" || n["restored"] != false || n["current"] != true {
+		t.Fatalf("restored reply after delete (one): %v", n)
+	}
+	if n := listByID(ana)[replyEv.ID]; n["state"] != "reversed" || n["restored"] != false || n["current"] != true {
+		t.Fatalf("restored reply after delete (list): %v", n)
+	}
+	if n := e.seen(ana, replyEv.ID, replyEv.Rev); n["state"] != "reversed" || n["restored"] != false || n["current"] != true {
+		t.Fatalf("restored reply after delete (seen): %v", n)
+	}
+
+	// Case 2: a removed top-level comment with replies is restored, then
+	// deleted by its author (stays as a row with state 'deleted').
+	top := e.post(ana, "top-level restored then deleted")
+	_ = reply(ben, top, "a reply keeping the parent row")
+	e.mustOps("comments", "remove", top.String(), "--account", "@ana", "--rule", "6")
+	topEv := e.commentEvent(top)
+	e.seen(ana, topEv.ID, topEv.Rev)
+	e.mustOps("comments", "restore", top.String(), "--account", "@ana", "--rev", itoa(topEv.Rev))
+	topEv = e.commentEvent(top)
+	if n := e.one(ana, topEv.ID); n["state"] != "reversed" || n["restored"] != true {
+		t.Fatalf("restored top-level before delete (one): %v", n)
+	}
+	if n := listByID(ana)[topEv.ID]; n["state"] != "reversed" || n["restored"] != true {
+		t.Fatalf("restored top-level before delete (list): %v", n)
+	}
+
+	// A third restored comment left visible checks that the batched page query
+	// keeps restored: true for live comments alongside deleted ones.
+	live := e.post(ana, "still visible after restore")
+	e.mustOps("comments", "remove", live.String(), "--account", "@ana", "--rule", "6")
+	liveEv := e.commentEvent(live)
+	e.seen(ana, liveEv.ID, liveEv.Rev)
+	e.mustOps("comments", "restore", live.String(), "--account", "@ana", "--rev", itoa(liveEv.Rev))
+	liveEv = e.commentEvent(live)
+
+	e.want(e.call("DELETE", "/v1/comments/"+top.String(), ana.token, nil), 204, "")
+	if st := e.state(top); st != "deleted" {
+		t.Fatalf("deleted top-level with replies state %q, want deleted", st)
+	}
+	if n := e.one(ana, topEv.ID); n["state"] != "reversed" || n["restored"] != false {
+		t.Fatalf("restored top-level after delete (one): %v", n)
+	}
+	list := listByID(ana)
+	if n := list[topEv.ID]; n["state"] != "reversed" || n["restored"] != false {
+		t.Fatalf("restored top-level after delete (list): %v", n)
+	}
+	if n := list[replyEv.ID]; n["state"] != "reversed" || n["restored"] != false {
+		t.Fatalf("restored reply after second delete (list): %v", n)
+	}
+	if n := list[liveEv.ID]; n["state"] != "reversed" || n["restored"] != true {
+		t.Fatalf("still-visible restored comment on the same page (list): %v", n)
 	}
 }
 

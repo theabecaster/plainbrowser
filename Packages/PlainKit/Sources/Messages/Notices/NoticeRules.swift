@@ -33,7 +33,7 @@ public enum NoticeRules {
     /// removal, then answers and reversals; the newest change first among equals. Nil when none.
     public static func toastCandidate(_ notices: [ModerationNotice]) -> ModerationNotice? {
         notices
-            .filter { $0.toast && !$0.seen && toastKind($0) != nil }
+            .filter { $0.current && $0.toast && !$0.seen && toastKind($0) != nil }
             .min { a, b in
                 let ga = toastGravity(toastKind(a)), gb = toastGravity(toastKind(b))
                 return ga != gb ? ga < gb : a.changedAt > b.changedAt
@@ -203,5 +203,21 @@ public enum NoticeRules {
     public static func showsReversalLine(_ notice: ModerationNotice) -> Bool {
         guard notice.current, case .reversed(let restored) = standing(notice) else { return false }
         return restored
+    }
+
+    /// Whether an entry shows its rule line ("Spam and scams · Rules"): for an active decision,
+    /// and for a closed decision whose standing is `.answered` (so "This broke the rule named
+    /// above." always has its rule above it).
+    public static func showsRuleLine(_ notice: ModerationNotice) -> Bool {
+        guard notice.isUnderstood, notice.kind != .report, notice.rule != nil else { return false }
+        if notice.state == .active { return true }
+        if notice.state == .closed, case .answered = standing(notice) { return true }
+        return false
+    }
+
+    /// Whether an entry shows the "You deleted this comment." line: for any closed comment
+    /// decision, whatever its appeal standing.
+    public static func showsDeletedLine(_ notice: ModerationNotice) -> Bool {
+        notice.isUnderstood && notice.state == .closed && notice.kind == .comment
     }
 }

@@ -1044,8 +1044,9 @@ public final class NoticesCenter {
         }
         // Shown only once the server agreed it was seen: a toast kept from a claim whose answer
         // was lost is not, if the server never got it.
-        // Still claimed by this phone: a newer answer that no longer claims it ends it (115-1).
-        return now.rev == toast.rev && now.claimed && NoticeRules.toastKind(now) == toast.kind && isDrawable(now)
+        // Still claimed by this phone and current: a newer answer that no longer claims it or
+        // marks it non-current ends it (115-1, 138-1).
+        return now.rev == toast.rev && now.current && now.claimed && NoticeRules.toastKind(now) == toast.kind && isDrawable(now)
     }
 
     /// The one toast of this open, if an entry deserves one (the gravest: a closed account, a
@@ -1172,14 +1173,14 @@ public final class NoticesCenter {
                 blockedDuringAck = true
                 return false
             }
-            return ledger.entry(id).map { $0.toast && !isDrawable($0) && NoticeRules.toastKind($0) != nil } == true
+            return ledger.entry(id).map { $0.current && $0.toast && !isDrawable($0) && NoticeRules.toastKind($0) != nil } == true
         }) { [self] keys in
             guard generation == self.generation else { return }
             if let spending { release(spending) }
             spending = nil
             guard let key = keys.first(where: { $0.id == candidate.id }) else { return }
             sent = key
-            if let entry = ledger.entry(key.id), entry.rev == key.rev, entry.toast,
+            if let entry = ledger.entry(key.id), entry.rev == key.rev, entry.current, entry.toast,
                let kind = NoticeRules.toastKind(entry), !told(key, since: claimedAt) {
                 let toast = Toast(id: entry.id, kind: kind, host: entry.host, session: session, rev: entry.rev, claimedAt: claimedAt)
                 spending = toast
@@ -1188,6 +1189,9 @@ public final class NoticesCenter {
         }
         guard generation == self.generation else { return nil }
         guard answer.agreed else {
+            if let spending, let entry = ledger.entry(spending.id), entry.rev == spending.rev, !entry.current {
+                release(spending)
+            }
             if !toldThisOpen, blockedDuringAck || !eligible() { retryOwed = true }
             // No answer: kept for the next open, which shows it only if the server did count it
             // seen (a claim it never got is claimed again then, as any unseen entry). Notices
@@ -1199,11 +1203,12 @@ public final class NoticesCenter {
         // at the revision this claim sent, counted by this phone's acknowledgment (another
         // phone's counted it first: that phone shows the toast), and a decision that gets one.
         // A newer word since (the entry moved on, or went) ends it.
-        // The ledger's entry, every answer reconciled, must still be claimed: a newer answer at the
-        // same revision that no longer claims it (its target changed: the account banned again
-        // after the unban this toast tells) ends it (review 115-1).
-        guard let now = answer.said[candidate.id], now.rev == sent.rev, now.seen, now.claimed,
-              let kind = NoticeRules.toastKind(now), let held = ledger.entry(now.id), held.rev == now.rev, held.claimed
+        // The ledger's entry, every answer reconciled, must still be current and claimed: a
+        // newer or concurrent answer at the same revision that no longer claims it or marks it
+        // non-current (its target changed: the account banned again after the unban this toast
+        // tells) drops it (review 115-1, 138-1).
+        guard let now = answer.said[candidate.id], now.rev == sent.rev, now.seen, now.current, now.claimed,
+              let kind = NoticeRules.toastKind(now), let held = ledger.entry(now.id), held.rev == now.rev, held.current, held.claimed
         else {
             if blockedDuringAck, !toldThisOpen { retryOwed = true }
             return blockedDuringAck ? nil : deliverHeld()
@@ -1256,8 +1261,8 @@ public final class NoticesCenter {
         var out = owed.filter { !ids.contains($0.id) }
         for key in batch {
             // Drawn before at this revision: told already, nothing owed.
-            guard toldAt[key] == nil, !drawnUnseen.contains(key), let entry = ledger.entry(key.id), entry.rev == key.rev, entry.toast, !entry.seen,
-                  let kind = NoticeRules.toastKind(entry) else { continue }
+            guard toldAt[key] == nil, !drawnUnseen.contains(key), let entry = ledger.entry(key.id), entry.rev == key.rev,
+                  entry.current, entry.toast, !entry.seen, let kind = NoticeRules.toastKind(entry) else { continue }
             let toast = Toast(id: entry.id, kind: kind, host: entry.host, session: session, rev: entry.rev, claimedAt: toldTick)
             keep(toast)
             out.append(toast)
@@ -1291,6 +1296,9 @@ public final class NoticesCenter {
     /// gone; never on "unseen", which a call still on its way may turn into seen.
     private func stillStands(_ held: Toast) async -> Standing {
         guard held.session == session else { return .ended }
+        // Currency at a revision only moves from true to false, so a known non-current entry at
+        // this revision has already ended even without a fresh read (review 138-1).
+        if let now = ledger.entry(held.id), now.rev == held.rev, !now.current { return .ended }
         // The list says nothing of now unless this open read it: a read that failed leaves an
         // older one, where an entry since changed or retracted still looks as it was.
         guard listFresh, availability == .available else { return .unknown }
@@ -1310,13 +1318,14 @@ public final class NoticesCenter {
         }
         // Offline, the server failing, or the session needing a sign-in again (a sign-out's
         // reset ends the toast): kept.
+        if let now = ledger.entry(held.id), now.rev == held.rev, !now.current { return .ended }
         guard ledger.isCurrent(held.id) else { return .unknown }
         guard let now = ledger.entry(held.id) else { return .ended }
         return standing(of: held, now, seen: isDrawable(now))
     }
 
     private func standing(of held: Toast, _ now: ModerationNotice, seen: Bool) -> Standing {
-        guard now.rev == held.rev, NoticeRules.toastKind(now) == held.kind else { return .ended }
+        guard now.rev == held.rev, now.current, NoticeRules.toastKind(now) == held.kind else { return .ended }
         guard seen else { return .notYet }
         // Counted seen by another phone's acknowledgment: its toast, not this one's.
         return now.seen && !now.claimed ? .ended : .stands
@@ -1388,7 +1397,7 @@ public final class NoticesCenter {
         // acknowledgment was owed is unseen on the server, yet the person read it (review 122-1).
         // Drawn before a relaunch too (review 124-2).
         pruneDrawnUnseen()
-        return NoticeRules.toastCandidate(notices.filter { toldAt[$0.key] == nil && !drawnUnseen.contains($0.key) })
+        return NoticeRules.toastCandidate(notices.filter { $0.current && toldAt[$0.key] == nil && !drawnUnseen.contains($0.key) })
     }
 
     // MARK: Appeals
@@ -1749,6 +1758,12 @@ public final class NoticesCenter {
     /// on or went close first.
     private func derive() {
         pruneAppeals()
+        // Drop any held toast whose ledger entry now reads non-current at the same revision
+        // (review 138-1: a claim never outlives currency).
+        let lostCurrency = kept.filter { toast in
+            toast.session == session && ledger.entry(toast.id).map { $0.rev == toast.rev && !$0.current } == true
+        }
+        for toast in lostCurrency { release(toast) }
         let placed = ledger.placed
         let ids = Set(placed.map(\.id))
         // Each shown entry the list does not place notes the placed entry it followed; then only

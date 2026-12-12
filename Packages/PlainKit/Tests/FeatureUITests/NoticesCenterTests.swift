@@ -3333,6 +3333,104 @@ import Testing
         #expect(!center.hasPendingDraftSave && clock.activeWaiters == 0)
         #expect(Self.relaunch(server, defaults).drafts["r1"] == "after pause edit")
     }
+
+    /// A claim never outlives currency (review 138-1): an earlier-started read answers
+    /// `current: false, claimed: false`, and a later-started acknowledgment arrives after it with
+    /// `current: true, claimed: true` at the same revision. Reconciling keeps `current == false`,
+    /// `claimed == false`, and `toast == false`, and no toast is delivered or held. Non-current
+    /// entries are never toast candidates, and a held toast is dropped once its ledger entry reads
+    /// `current == false`.
+    @Test func aClaimNeverOutlivesCurrency() async throws {
+        // Direct reconciliation checks in both start orders.
+        var notCurrent = Self.removed()
+        notCurrent.current = false
+        notCurrent.toast = false
+        notCurrent.claimed = false
+        var ackClaimed = Self.removed()
+        ackClaimed.current = true
+        ackClaimed.seen = true
+        ackClaimed.toast = false
+        ackClaimed.claimed = true
+        let mergedAB = NoticesCenter.reconciled(notCurrent, ackClaimed)
+        #expect(!mergedAB.current && !mergedAB.claimed && !mergedAB.toast && mergedAB.seen)
+        let mergedBA = NoticesCenter.reconciled(ackClaimed, notCurrent)
+        #expect(!mergedBA.current && !mergedBA.claimed && !mergedBA.toast && mergedBA.seen)
+        var unseenCurrent = Self.removed()
+        unseenCurrent.current = true
+        unseenCurrent.toast = true
+        let mergedUnseen = NoticesCenter.reconciled(notCurrent, unseenCurrent)
+        #expect(!mergedUnseen.current && !mergedUnseen.claimed && !mergedUnseen.toast)
+
+        // End-to-end race: earlier-started read answers current: false, claimed: false;
+        // later-started acknowledgment arrives after it with current: true, claimed: true
+        // at the same revision.
+        let server = NoticesFixtureServer(now: { Self.now })
+        await server.add(Self.removed(), toast: true)
+        let transport = CurrencyRaceTransport(server: server)
+        let center = NoticesCenter(client: NoticesClient(transport: transport, now: { Self.now }), now: { Self.now })
+        await center.becameActive()
+        #expect(center.notice("r1")?.current == true)
+
+        let readNotCurrent = Data(#"{"notices":[{"id":"r1","rev":1,"kind":"comment","phase":"removed","rule":6,"auto":false,"basis":null,"at":1796342400000,"changed_at":1796342400000,"host":"example.com","text":"Buy now","state":"active","restored":null,"current":false,"outcome":null,"appeal":null,"can_appeal":false,"appeal_until":null,"seen":false,"toast":false,"claimed":false}],"unseen":1,"next":null}"#.utf8)
+        let seenClaimed = Data(#"{"notices":[{"id":"r1","rev":1,"kind":"comment","phase":"removed","rule":6,"auto":false,"basis":null,"at":1796342400000,"changed_at":1796342400000,"host":"example.com","text":"Buy now","state":"active","restored":null,"current":true,"outcome":null,"appeal":null,"can_appeal":true,"appeal_until":1804118400000,"seen":true,"toast":false,"claimed":true}]}"#.utf8)
+        await transport.arm(list: readNotCurrent, seen: seenClaimed)
+
+        let readTask = Task { await center.refresh(force: true) }
+        await transport.waitForList()
+
+        let claimTask = Task { await center.claimToast() }
+        await transport.waitForSeen()
+
+        await transport.releaseList()
+        await readTask.value
+        #expect(center.notice("r1")?.current == false)
+        #expect(center.notice("r1")?.claimed == false)
+
+        await transport.releaseSeen()
+        let toast = await claimTask.value
+        #expect(toast == nil, "a claim that lost currency delivers no toast")
+        #expect(center.heldToast == nil, "dropped, not held")
+        #expect(center.notice("r1")?.current == false)
+        #expect(center.notice("r1")?.claimed == false)
+        #expect(center.notice("r1")?.toast == false)
+
+        // A later open still delivers no toast for the non-current entry.
+        center.beginOpen()
+        #expect(await center.claimToast() == nil)
+        #expect(center.heldToast == nil)
+
+        // A non-current entry is never a toast candidate, even if a server sent toast: true.
+        let server2 = NoticesFixtureServer(now: { Self.now })
+        let transport2 = CurrencyRaceTransport(server: server2)
+        let center2 = NoticesCenter(client: NoticesClient(transport: transport2, now: { Self.now }), now: { Self.now })
+        let badNonCurrent = Data(#"{"notices":[{"id":"r2","rev":1,"kind":"comment","phase":"removed","rule":6,"auto":false,"basis":null,"at":1796342400000,"changed_at":1796342400000,"host":"example.com","text":"Buy now","state":"active","restored":null,"current":false,"outcome":null,"appeal":null,"can_appeal":false,"appeal_until":null,"seen":false,"toast":true,"claimed":false}],"unseen":1,"next":null}"#.utf8)
+        await transport2.arm(list: badNonCurrent)
+        await transport2.releaseList()
+        await center2.becameActive()
+        #expect(center2.notice("r2")?.current == false)
+        #expect(await center2.claimToast() == nil)
+        #expect(await server2.acknowledged.isEmpty)
+
+        // A claimed toast already held is dropped (not delivered, not kept) once its ledger entry
+        // reads current == false.
+        let server3 = NoticesFixtureServer(now: { Self.now })
+        await server3.add(Self.removed(id: "r3"), toast: true)
+        let transport3 = CurrencyRaceTransport(server: server3)
+        let center3 = NoticesCenter(client: NoticesClient(transport: transport3, now: { Self.now }), now: { Self.now })
+        await center3.becameActive()
+        let held = try #require(await center3.claimToast())
+        center3.hold(held)
+        #expect(center3.heldToast?.id == "r3")
+        let lostCurrency = Data(#"{"notices":[{"id":"r3","rev":1,"kind":"comment","phase":"removed","rule":6,"auto":false,"basis":null,"at":1796342400000,"changed_at":1796342400000,"host":"example.com","text":"Buy now","state":"active","restored":null,"current":false,"outcome":null,"appeal":null,"can_appeal":false,"appeal_until":null,"seen":true,"toast":false,"claimed":false}],"unseen":0,"next":null}"#.utf8)
+        await transport3.arm(list: lostCurrency)
+        await transport3.releaseList()
+        await center3.becameActive()
+        #expect(!center3.stillCurrent(held))
+        #expect(await center3.claimToast() == nil)
+        #expect(center3.heldToast == nil)
+        center3.hold(held)
+        #expect(center3.heldToast == nil)
+    }
 }
 
 /// A clock a test moves on.
@@ -3525,6 +3623,85 @@ private actor ListWatch: NoticesTransport {
 
     func accountData(for request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         if request.url?.path.hasSuffix("/notices") == true, let state = await read() { states.append(state) }
+        return try await server.accountData(for: request)
+    }
+}
+
+/// Intercepts one list read and optionally one seen request so a test can hold both in flight and
+/// release their responses in a chosen order.
+private actor CurrencyRaceTransport: NoticesTransport {
+    nonisolated let server: NoticesFixtureServer
+    nonisolated var apiBaseURL: URL { server.apiBaseURL }
+    nonisolated var clientHeader: String { server.clientHeader }
+
+    private var listBody: Data?
+    private var seenBody: Data?
+    private var listArrived = false
+    private var seenArrived = false
+    private var listReleased = false
+    private var seenReleased = false
+    private var listArrivedWaiter: CheckedContinuation<Void, Never>?
+    private var seenArrivedWaiter: CheckedContinuation<Void, Never>?
+    private var listReleaseWaiter: CheckedContinuation<Void, Never>?
+    private var seenReleaseWaiter: CheckedContinuation<Void, Never>?
+
+    init(server: NoticesFixtureServer) { self.server = server }
+
+    func arm(list: Data? = nil, seen: Data? = nil) {
+        listBody = list
+        seenBody = seen
+        listArrived = false
+        seenArrived = false
+        listReleased = false
+        seenReleased = false
+    }
+
+    func waitForList() async {
+        if listArrived { return }
+        await withCheckedContinuation { listArrivedWaiter = $0 }
+    }
+
+    func waitForSeen() async {
+        if seenArrived { return }
+        await withCheckedContinuation { seenArrivedWaiter = $0 }
+    }
+
+    func releaseList() {
+        listReleased = true
+        listReleaseWaiter?.resume()
+        listReleaseWaiter = nil
+    }
+
+    func releaseSeen() {
+        seenReleased = true
+        seenReleaseWaiter?.resume()
+        seenReleaseWaiter = nil
+    }
+
+    func accountData(for request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        let path = request.url?.path ?? ""
+        if path.hasSuffix("/notices"), let body = listBody {
+            listBody = nil
+            listArrived = true
+            listArrivedWaiter?.resume()
+            listArrivedWaiter = nil
+            if !listReleased {
+                await withCheckedContinuation { listReleaseWaiter = $0 }
+            }
+            let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!
+            return (body, response)
+        }
+        if path.hasSuffix("/notices/seen"), let body = seenBody {
+            seenBody = nil
+            seenArrived = true
+            seenArrivedWaiter?.resume()
+            seenArrivedWaiter = nil
+            if !seenReleased {
+                await withCheckedContinuation { seenReleaseWaiter = $0 }
+            }
+            let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!
+            return (body, response)
+        }
         return try await server.accountData(for: request)
     }
 }

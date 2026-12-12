@@ -52,7 +52,7 @@ public struct ModerationNotice: Identifiable, Hashable, Sendable {
     /// The person's own comment as they wrote it; nil for a ban and a report entry.
     public var text: String?
     public var state: State
-    /// A reversed comment: readable again or not.
+    /// A reversed comment: readable again now or not.
     public var restored: Bool?
     /// Whether this decision is still its target's current one; false once a newer decision has
     /// acted on the same comment or account.

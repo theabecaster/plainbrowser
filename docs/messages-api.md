@@ -894,7 +894,7 @@ Notice = {
   "host": "example.com" | null,                 // comment, and a comment report's site
   "text": "…" | null,        // the person's own comment text as it was; null for a ban and a report entry
   "state": "active" | "reversed" | "closed",    // closed: the author deleted the comment; a report entry is always closed
-  "restored": true | false | null,              // a reversed comment: readable again or not
+  "restored": true | false | null,              // a reversed comment: readable again now or not
   "current": true,           // false once the target has a newer decision: an unban followed by a new ban, a restored comment held or removed again
   "outcome": "acted" | "no_action" | null,      // report entry only: "Plain acted on it." / "No rule was broken."
   "appeal": null | {"state": "waiting" | "upheld" | "reversed" | "withdrawn", "at": <ms>,

@@ -191,9 +191,10 @@ struct NoticeLedger: Sendable {
         // again always bumps its revision).
         out.current = a.current && b.current
         out.seen = a.seen || b.seen
-        out.toast = a.toast && b.toast && !out.seen
-        // Which phone counted the revision seen never changes once it did: a seen answer says.
-        out.claimed = b.seen ? b.claimed : (a.seen ? a.claimed : b.claimed)
+        out.toast = out.current && a.toast && b.toast && !out.seen
+        // Which phone counted the revision seen never changes once it did: a seen answer says,
+        // and a claim never outlives currency.
+        out.claimed = out.current && (b.seen ? b.claimed : (a.seen ? a.claimed : b.claimed))
         out.appealUntil = b.appealUntil ?? a.appealUntil
         out.appeal = advanced(a.appeal, b.appeal)
         // The later answer says whether the window is open, unless it was taken before the

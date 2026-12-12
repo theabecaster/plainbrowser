@@ -4,6 +4,19 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **Notices: Find on Page does not hold open toast (lead, mod-notices-app review, 2026-12-12):**
+  Find on Page does not hold the open's toast. With the find bar and keyboard up, a pending toast
+  can show over them. Add the find navigator to the toast's free check and its page-free watch.
+  (Codex MINOR, 0ecb1ad63.)
+
+- **Notices: unsent appeal draft on a second phone deleted on appeal_exists (lead, mod-notices-app
+  review, 2026-12-12):** an unsent appeal draft on a second phone is deleted when the first phone's
+  appeal lands. Phone A sends an appeal while phone B has different words typed; B's send gets 409
+  `appeal_exists` and B's words go. The same happens when a send's success answer is lost and the
+  person edits before the retry. The appeal stands (one per decision), only the second wording is
+  lost. A possible "Copy your words" action on a sent appeal waits for the owner's string. (Codex
+  139-1, MINOR by lead ruling, 0ecb1ad63.)
+
 - **Notices: account push over friend-request Report sheet (lead, mod-notices-app review,
   2026-12-12):** an account push tapped while the Passport's friend-request Report sheet is open
   opens Notices under that sheet; on a wide screen the list can acknowledge entries the sheet

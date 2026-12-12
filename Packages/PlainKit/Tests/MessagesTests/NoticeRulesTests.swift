@@ -56,6 +56,7 @@ import Testing
     @Test func aSeenEntryOrOneWithoutTheServersToastHasNone() {
         #expect(NoticeRules.toastCandidate([Self.entry(.comment, .removed, seen: true)]) == nil)
         #expect(NoticeRules.toastCandidate([Self.entry(.comment, .removed, toast: false)]) == nil)
+        #expect(NoticeRules.toastCandidate([Self.entry(.comment, .removed, current: false)]) == nil)
         #expect(NoticeRules.toastCandidate([]) == nil)
     }
 
@@ -156,6 +157,39 @@ import Testing
         #expect(!NoticeRules.showsReversalLine(Self.entry(.comment, .removed, state: .reversed, restored: true, current: false)))
         #expect(!NoticeRules.showsReversalLine(Self.entry(.comment, .removed, state: .reversed, restored: false, current: true)))
         #expect(!NoticeRules.showsReversalLine(Self.entry(.comment, .removed, state: .active, current: true)))
+    }
+
+    @Test func aRuleLineShowsForActiveDecisionsAndClosedUpheldAppeals() {
+        let upheld = ModerationNotice.Appeal(
+            state: .upheld, at: Self.now, answeredAt: Self.now.addingTimeInterval(60), answer: .rule
+        )
+        #expect(NoticeRules.showsRuleLine(Self.entry(.comment, .removed, state: .active)))
+        #expect(NoticeRules.showsRuleLine(Self.entry(.ban, state: .active)))
+        #expect(!NoticeRules.showsRuleLine(Self.entry(.comment, .hidden, state: .active)))
+        #expect(!NoticeRules.showsRuleLine(Self.entry(.comment, .removed, state: .reversed, restored: true)))
+        #expect(!NoticeRules.showsRuleLine(Self.entry(.ban, state: .reversed)))
+        #expect(!NoticeRules.showsRuleLine(Self.entry(.comment, .removed, state: .closed)))
+        #expect(!NoticeRules.showsRuleLine(Self.entry(.comment, .removed, state: .closed, appeal: .withdrawn)))
+        #expect(!NoticeRules.showsRuleLine(Self.entry(.report, state: .closed, outcome: .acted)))
+
+        var closedUpheld = Self.entry(.comment, .removed, state: .closed)
+        closedUpheld.appeal = upheld
+        #expect(NoticeRules.showsRuleLine(closedUpheld))
+
+        var closedUpheldUnknownRule = closedUpheld
+        closedUpheldUnknownRule.rule = 12
+        #expect(!NoticeRules.showsRuleLine(closedUpheldUnknownRule))
+    }
+
+    @Test func aClosedCommentShowsItsDeletedLineWhateverItsAppealStanding() {
+        #expect(NoticeRules.showsDeletedLine(Self.entry(.comment, .removed, state: .closed)))
+        #expect(NoticeRules.showsDeletedLine(Self.entry(.comment, .removed, state: .closed, appeal: .withdrawn)))
+        #expect(NoticeRules.showsDeletedLine(Self.entry(.comment, .removed, state: .closed, appeal: .upheld)))
+        #expect(!NoticeRules.showsDeletedLine(Self.entry(.comment, .removed, state: .active, appeal: .upheld)))
+        #expect(!NoticeRules.showsDeletedLine(Self.entry(.comment, .removed, state: .reversed, restored: false)))
+        #expect(!NoticeRules.showsDeletedLine(Self.entry(.ban, state: .closed, appeal: .upheld)))
+        #expect(!NoticeRules.showsDeletedLine(Self.entry(.report, state: .closed, outcome: .acted)))
+        #expect(!NoticeRules.showsDeletedLine(Self.entry(.comment, .unknown("muted"), state: .closed)))
     }
 
     @Test func anAppealNamesItsDecisionsPhase() {

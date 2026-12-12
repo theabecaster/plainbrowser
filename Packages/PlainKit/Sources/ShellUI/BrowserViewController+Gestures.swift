@@ -223,8 +223,12 @@ extension BrowserViewController {
             UIAccessibilityCustomAction(name: name) { [weak self] _ in
                 guard let self else { return false }
                 switch name {
-                case "Previous Tab": tabsUI.swipe.switchTab(side: -1)
-                case "Next Tab": tabsUI.swipe.switchTab(side: 1)
+                case "Previous Tab":
+                    Signposts.signposter.emitEvent(Signposts.pillAccessibilitySwitch, "previous")
+                    tabsUI.swipe.switchTab(side: -1)
+                case "Next Tab":
+                    Signposts.signposter.emitEvent(Signposts.pillAccessibilitySwitch, "next")
+                    tabsUI.swipe.switchTab(side: 1)
                 case "New Tab": openNewTab(private: showsPrivateMode)
                 default: presentGallery(source: "accessibility")
                 }

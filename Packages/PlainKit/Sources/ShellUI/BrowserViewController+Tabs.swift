@@ -68,6 +68,9 @@ extension BrowserViewController {
                 sidebar.allTabsMenu = tabsMenu()
             }
         }
+        #if DEBUG
+        onMenusRefreshedForTests?()
+        #endif
     }
 
     /// Updates a visible tabs menu in place on `interactions`; when none of them is showing the

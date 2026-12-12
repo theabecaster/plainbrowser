@@ -293,5 +293,79 @@ import WebEngine
         #expect(browser.rules.menuNextTab == .shown)
         #expect(browser.session.tabs.entry(c.id) != nil)
     }
+
+    @Test func repeatedQueuedPressesEachMove() async throws {
+        let browser = try makeBrowser()
+        defer { browser.tabsUI.swipe.cancel() }
+        #expect(browser.webContainer.bounds.width > 0)
+
+        let a = browser.session.tabs.newTab()
+        let b = browser.session.tabs.newTab()
+        let c = browser.session.tabs.newTab()
+        let d = browser.session.tabs.newTab()
+        browser.show(d)
+        #expect(browser.currentTab === d)
+
+        var handoffs: [UUID] = []
+        browser.tabsUI.swipe.onHandoffForTests = { handoffs.append($0) }
+        defer { browser.tabsUI.swipe.onHandoffForTests = nil }
+
+        // Hold D -> C (Previous), then queue Previous, Previous.
+        browser.tabsUI.swipe.holdsEndForTests = true
+        browser.tabsUI.swipe.switchTab(side: -1)
+        #expect(browser.currentTab === d)
+        #expect(browser.tabsUI.swipe.targetTabID == c.id)
+        #expect(browser.tabsUI.swipe.isSwitchingTabs)
+
+        browser.tabsUI.swipe.switchTab(side: -1)
+        browser.tabsUI.swipe.switchTab(side: -1)
+        #expect(browser.currentTab === c)
+        #expect(browser.tabsUI.swipe.isSwitchingTabs)
+
+        for _ in 0..<50 {
+            if !browser.tabsUI.swipe.isSwitchingTabs { break }
+            await drainMainQueue()
+        }
+        #expect(!browser.tabsUI.swipe.isSwitchingTabs)
+        #expect(handoffs == [c.id, b.id, a.id])
+        #expect(browser.currentTab === a)
+    }
+
+    @Test func aMidQueueHandoffRefreshesTheMenu() async throws {
+        let browser = try makeBrowser()
+        defer { browser.tabsUI.swipe.cancel() }
+        #expect(browser.webContainer.bounds.width > 0)
+
+        let a = browser.session.tabs.newTab()
+        let b = browser.session.tabs.newTab()
+        let c = browser.session.tabs.newTab()
+        browser.show(a)
+        #expect(browser.currentTab === a)
+
+        var refreshedTabs: [UUID] = []
+        browser.onMenusRefreshedForTests = {
+            if let id = browser.currentTab?.id { refreshedTabs.append(id) }
+        }
+        defer { browser.onMenusRefreshedForTests = nil }
+
+        // Hold A -> B, then queue Next so B lands mid-queue before C finishes the switch.
+        browser.tabsUI.swipe.holdsEndForTests = true
+        browser.tabsUI.swipe.switchTab(side: 1)
+        #expect(browser.currentTab === a)
+        #expect(browser.tabsUI.swipe.targetTabID == b.id)
+        #expect(browser.tabsUI.swipe.isSwitchingTabs)
+
+        browser.tabsUI.swipe.switchTab(side: 1)
+        #expect(browser.currentTab === b)
+        #expect(browser.tabsUI.swipe.isSwitchingTabs)
+
+        for _ in 0..<50 {
+            if !browser.tabsUI.swipe.isSwitchingTabs { break }
+            await drainMainQueue()
+        }
+        #expect(!browser.tabsUI.swipe.isSwitchingTabs)
+        #expect(browser.currentTab === c)
+        #expect(refreshedTabs == [a.id, b.id, c.id])
+    }
 }
 #endif

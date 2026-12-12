@@ -89,6 +89,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     var fullPageProbe: FullPageProbe?
     /// The Messages phase 0 proofs (`-PlainProofs`, isolated runs only; `Proofs/`).
     var proofs: ProofsController?
+    /// Unit tests only: invoked at the end of `tabSwitchStateDidChange()`.
+    var onMenusRefreshedForTests: (() -> Void)?
     #endif
     /// Messages on this window: its full-screen surface and the post tabs' ways back (`Messages/`).
     let messagesUI = MessagesShellState()

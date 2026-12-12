@@ -519,10 +519,11 @@ final class TabSwipe: NSObject, UIGestureRecognizerDelegate {
         guard let swipe, let browser else { return }
         self.swipe = nil
         isHandingOff = true
+        var handedOff = false
         defer {
             isHandingOff = false
             if !queuedSteps.isEmpty, !browser.duo.isResizing { runQueuedStep() }
-            reportSwitching()
+            if !reportSwitching(), handedOff { browser.tabSwitchStateDidChange() }
         }
         let signposter = Signposts.signposter
         let tabs = browser.session.tabs
@@ -534,6 +535,7 @@ final class TabSwipe: NSObject, UIGestureRecognizerDelegate {
             // The neighbour's web view moves from the preview to the page container (no reload).
             let handoff = signposter.beginInterval(Signposts.tabSwipeHandoff)
             browser.completeTabSwipe(to: neighbour, cover: cover)
+            handedOff = true
             reset(swipe, browser: browser, detachingNeighbour: false)
             signposter.endInterval(Signposts.tabSwipeHandoff, handoff)
             signposter.endInterval(Signposts.tabSwipe, swipe.interval)
@@ -545,6 +547,7 @@ final class TabSwipe: NSObject, UIGestureRecognizerDelegate {
         } else if target != 0, swipe.isNewTabCard {
             reset(swipe, browser: browser, detachingNeighbour: false)
             browser.openNewTabFromSwipe()
+            handedOff = true
             signposter.endInterval(Signposts.tabSwipe, swipe.interval)
             if let settle = swipe.settleInterval { signposter.endInterval(Signposts.tabSwipeSettle, settle) }
             signposter.emitEvent(Signposts.tabSwipeEnd, "newTab")
@@ -660,9 +663,10 @@ final class TabSwipe: NSObject, UIGestureRecognizerDelegate {
     private var reportedSwitching = false
     /// Refreshes button/menu state (and, in isolated Debug runs, the test marker's `swiping:`)
     /// whenever a tab switch starts or the slide and its queue finish.
-    private func reportSwitching() {
+    @discardableResult
+    private func reportSwitching() -> Bool {
         let switching = isSwitchingTabs
-        guard switching != reportedSwitching else { return }
+        guard switching != reportedSwitching else { return false }
         reportedSwitching = switching
         #if DEBUG
         BrowserWindow.tabSwitchChanged?(switching)
@@ -671,6 +675,7 @@ final class TabSwipe: NSObject, UIGestureRecognizerDelegate {
         #if DEBUG
         onSwitchReportedForTests?(switching)
         #endif
+        return true
     }
 
     /// Ends the running slide visually without dropping queued presses. When `resume` is true and

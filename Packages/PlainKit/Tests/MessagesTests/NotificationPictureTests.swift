@@ -104,6 +104,13 @@ import UniformTypeIdentifiers
         }
     }
 
+    private final class Recorded: @unchecked Sendable {
+        private let lock = NSLock()
+        private var seconds: TimeInterval?
+        var value: TimeInterval? { lock.withLock { seconds } }
+        func set(_ seconds: TimeInterval) { lock.withLock { self.seconds = seconds } }
+    }
+
     /// The bucket and the API as the extension meets them.
     final class Stub: MessagesTransport, @unchecked Sendable {
         let object: Data
@@ -121,7 +128,7 @@ import UniformTypeIdentifiers
 
         func data(for request: URLRequest) async throws -> (Data, HTTPURLResponse) {
             guard let url = request.url else { throw URLError(.badURL) }
-            let isFirst = lock.withLock {
+            let isFirst = lock.withLock { () -> Bool in
                 asked.append(url.absoluteString + " " + (request.value(forHTTPHeaderField: "Authorization") ?? "-"))
                 return asked.count == 1
             }
@@ -188,13 +195,6 @@ import UniformTypeIdentifiers
     }
 
     @Test func aSlowFetchLeavesTheRowAsTextOnTime() async throws {
-        final class Recorded: @unchecked Sendable {
-            private let lock = NSLock()
-            private var seconds: TimeInterval?
-            var value: TimeInterval? { lock.withLock { seconds } }
-            func set(_ seconds: TimeInterval) { lock.withLock { self.seconds = seconds } }
-        }
-
         let folder = FileManager.default.temporaryDirectory.appending(path: "plain-picture-slow-" + UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }

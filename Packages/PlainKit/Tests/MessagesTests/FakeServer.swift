@@ -302,6 +302,9 @@ actor FakeServer: MessagesTransport {
     /// The server takes the request, then answers 200 with a body that is not JSON.
     func garble(_ path: String, times: Int) { garbled[path] = times }
     private var garbled: [String: Int] = [:]
+    /// Scripted 200 JSON bodies for `GET /v1/account/status`, consumed in FIFO order.
+    private var scriptedStatuses: [Data] = []
+    func answerStatus(_ json: String) { scriptedStatuses.append(Data(json.utf8)) }
     /// The next request to `path` is taken, and answered as refused: a server lying about it.
     private var lies: [String: (Int, String)] = [:]
     func takeAndRefuse(_ path: String, status: Int, code: String) { lies[path] = (status, code) }
@@ -855,6 +858,7 @@ actor FakeServer: MessagesTransport {
               var me = accounts[session.name]
         else { return error(401, "session_invalid") }
         if method == "GET", path == "/v1/account/status" {
+            if !scriptedStatuses.isEmpty { return (200, scriptedStatuses.removeFirst()) }
             if let rule = banned[session.name] { return (200, ["state": "banned", "rule": rule]) }
             return (200, ["state": "active"])
         }

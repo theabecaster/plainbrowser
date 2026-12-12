@@ -49,7 +49,8 @@ public enum NoticesFixtures {
         )
         let reversed = ModerationNotice(
             id: ID.reversed, rev: 2, kind: .comment, phase: .removed, rule: 6, at: day(28), changedAt: day(27),
-            host: "forum.example", text: "Our club meets Thursdays, all welcome.", state: .reversed, restored: true
+            host: "forum.example", text: "Our club meets Thursdays, all welcome.", state: .reversed, restored: true,
+            appeal: .init(state: .reversed, at: day(28.5), answeredAt: day(27), answer: nil, note: "Our mistake: club listings are welcome.")
         )
         let ban = ModerationNotice(id: ID.ban, rev: 1, kind: .ban, rule: 3, basis: .messages, at: day(0.1))
         let report = ModerationNotice(id: ID.report, rev: 1, kind: .report, at: day(3), host: "news.example", state: .closed, outcome: .acted)

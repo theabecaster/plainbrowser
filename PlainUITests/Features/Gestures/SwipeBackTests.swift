@@ -87,7 +87,8 @@ final class SwipeBackTests: XCTestCase {
     /// Beside someone's bubble, in the empty trailing side of its row: Back, not a reply (owner
     /// 2026-12-07: the reply "should only happen if I swipe the bubble of that message").
     func testContentSwipeBesideTheirBubblePops() throws {
-        let app = launchConversation()
+        // Pin Large text and measure with .large below; keep the launch argument and measurement together.
+        let app = launchConversation(extraArguments: ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryL"])
         if app.descendants(matching: .any)["sidePane"].firstMatch.exists {
             throw XCTSkip("Messages is in the side pane: testSidePaneConversationGoesBackBeforeTheSwipeClosesThePane")
         }
@@ -102,31 +103,36 @@ final class SwipeBackTests: XCTestCase {
         // ChatMessageCell sets isAccessibilityElement = true on the cell, so no child element
         // exposes bubbleView or textLabel: theirs.frame is the whole row. Measure the one-line
         // bubble with ChatMeasurer's rules for a direct chat (16 pt leading margin, 24 pt
-        // horizontal bubble insets, max width min(floor(row * 0.76), 420), body font), then clear
-        // ChatMessageCell.isOnMessage's 4 pt slop (FixedChoices.messagesReplySwipeSlop) by 12 pt.
-        // At default body text (~247 pt wide) the bubble ends near x=287 pt (hit edge 291 pt), so
-        // starting at ~303 pt stays clear of the bubble on both iPhone 17 (402 pt) and iPhone Duo
-        // (466 pt) while giving ~98-162 pt of travel to the trailing edge instead of a 40 pt drag.
+        // horizontal bubble insets, max width min(floor(row * 0.76), 420), Large body font — matching
+        // the pinned launch argument above), then clear ChatMessageCell.isOnMessage's 4 pt slop
+        // (FixedChoices.messagesReplySwipeSlop) by 12 pt. At Large body text (~247 pt wide) the
+        // bubble ends near x=287 pt (hit edge 291 pt), so starting at ~303 pt stays clear of the
+        // bubble on both iPhone 17 (402 pt) and iPhone Duo (466 pt) while giving ~98-162 pt of
+        // travel to the trailing edge instead of a 40 pt drag.
         let margin: CGFloat = 16
         let horizontalInsets: CGFloat = 24
         let maxBubble = max(0, min(floor(row.width * 0.76), 420, row.width - margin * 2))
+        let bodyFont = UIFont.preferredFont(
+            forTextStyle: .body,
+            compatibleWith: UITraitCollection(preferredContentSizeCategory: .large)
+        )
         let textWidth = ceil((messageText as NSString).boundingRect(
             with: CGSize(width: max(0, maxBubble - horizontalInsets), height: .greatestFiniteMagnitude),
             options: [.usesLineFragmentOrigin, .usesFontLeading],
-            attributes: [.font: UIFont.preferredFont(forTextStyle: .body)],
+            attributes: [.font: bodyFont],
             context: nil
         ).width)
         let bubbleTrailing = row.minX + margin + min(maxBubble, textWidth + horizontalInsets)
         let replyHitEdge = bubbleTrailing + 4
         let startX = replyHitEdge + 12
         let endX = windowFrame.maxX - 1
-        XCTAssertGreaterThan(
-            startX, replyHitEdge,
-            "swipe start (\(startX)) must be right of their bubble (trailing \(bubbleTrailing), hit edge \(replyHitEdge))"
-        )
         XCTAssertTrue(
             startX >= windowFrame.minX && startX < endX,
             "swipe start (\(startX)) must be inside the window (\(windowFrame.minX)...\(windowFrame.maxX), drag end \(endX))"
+        )
+        XCTAssertGreaterThanOrEqual(
+            endX - startX, 80,
+            "swipe travel (\(endX - startX) pt, from \(startX) to \(endX)) must be at least 80 pt so the drag is long and fast enough for Back to commit (the old ~40 pt drag flaked)"
         )
         // Drag to the window's trailing edge and release moving so velocity commits the pop.
         let origin = window.coordinate(withNormalizedOffset: .zero)
@@ -344,9 +350,9 @@ final class SwipeBackTests: XCTestCase {
         return app
     }
 
-    private func launchConversation() -> XCUIApplication {
+    private func launchConversation(extraArguments: [String] = []) -> XCUIApplication {
         let app = XCUIApplication.introSeen()
-        app.launchArguments += ["-PlainMessagesDesign", "standard", "-PlainMessagesOpen", "conversation:0"]
+        app.launchArguments += ["-PlainMessagesDesign", "standard", "-PlainMessagesOpen", "conversation:0"] + extraArguments
         app.launch()
         endLaunchSearch(app)
         XCTAssertTrue(onScreen(app.descendants(matching: .any).matching(identifier: "chat.conversation"), timeout: 20).waitFor(timeout: 20))

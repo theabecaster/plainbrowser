@@ -3,3 +3,5 @@
 # date, the reason and who fixes it, e.g.:
 #   TabsTests/testSwipingTheAddressBarSwitchesTabs   # 2026-12-06 flaked twice this week; tests-ui
 # A test leaves this list when it is fixed. An empty list is the goal.
+SwipeBackTests/testConversationContentSwipePopsOffABubble   # 2026-12-11 flaked three times this week (tfd-device-ask, comment-mentions, new-device-journey check-11); cause owed; ci-green
+SwipeBackTests/testContentSwipeBesideTheirBubblePops   # 2026-12-11 flaked three times this week (comment-mentions, new-device-journey check-11, with its pair); cause owed; ci-green

@@ -2,6 +2,7 @@ import BrowserCore
 import CloudKit
 @testable import CloudSync
 import Foundation
+import PlainSQLite
 @testable import Storage
 import Testing
 

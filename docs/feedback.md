@@ -77,6 +77,44 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   Notices route is dropped. Keep the route until the account settles; drop it on sign-out. (Codex
   MINOR, 5f6f6763b.)
 
+- **Open flakes (ci-green, 2026-12-12):**
+  - **`WebEngineTests` `TierTests/forwardFromAHeldFormResultSendsOnlyThePageGoneForwardTo`:**
+    hit a 60 s "timed out waiting for forward" failure once under load. Cause is open.
+  - **`MessagesTests` `PendingRequestSendTests/aLinkCardGoesAsTheRequestsMessageWithItsPicture`:**
+    hit a 30 s wait for Ben's card picture. A probe disproved the theory that the drain sends the
+    card before its picture; cause is open.
+  - **`MessagesTests` `AcceptProofTests/aPhotoUploadedOnABareAcceptIsNotPostedPastTheCutOver`:**
+    failed 1 of 3 runs alone with a 30 s timeout at load around 60 on `dev` `6f6635143`, after the
+    engine leak fix. Cause is open.
+  - **`MessagesTests` `ResetProofTests` (`aSessionEndedWithoutProofKeepsNothing`,
+    `aSignOutThatCannotKeepItsTokenFails`, `aRefusedReadOfAPendingSignOutLosesNothing`) and
+    `AccountLifecycleTests/aPhoneWithoutTheKeyWaitsAsksAndReplacesOnlyWhenTaken`:** failed in
+    full-target runs on `dev` `6f6635143` on a test Mac. Not yet triaged.
+  - **`MessagesTests` `CardBuilderPlatformTests/anInstagramShareLinkBuildsTheReelsCard`:**
+    failed once in a full-target run because the card built without its picture. Not yet triaged.
+  - **UI tests (`LaunchTests/testReturnAfterALongTimeOpensAFreshSearchThatOpensANewTab`):**
+    hit one 60 s idle stall while typing after the `TestAnimationIdle` idle fix. Cause is open.
+  - **UI tests (`SwipeBackTests/testConversationContentSwipePopsOffABubble`, quarantined):**
+    flakes on the iPhone 17 simulator under load: after a short swipe that springs back, the long
+    full-width swipe reaches the Messages list and then the conversation returns. Cause (a
+    cancelled interactive pop followed by a second pop that reaches the list and returns) is open.
+
+- **reset-extra: review findings left open at merge (lead, 2026-12-12):**
+  the lead accepted these non-blocking review findings as follow-ups (lane `account-session-object` for the lifecycle ones):
+  (a) Failed-write edge: if the server confirms Delete Account but writing `pending-deletes.json` fails, and the person then signs out offline before another request hears `account_deleted`, Sign Out removes the last session reference without recording the deletion debt; when the pending sign-out is later confirmed, the deleted account's synced keys stay on the phone (`AccountLifecycle.swift` ~549-573, 624-633, 829-835). Proposed fix: keep the confirmed deletion in memory after the failed write and require it to be saved before a later Sign Out removes the session reference.
+  (b) Test gap: no engine test keeps `signouts.json` unreadable (an I/O error, not malformed JSON) through a background refresh to prove one server sign-out and no duplicate after storage returns (`AccountLifecycleTests.swift` ~686-812).
+  (c) Test gap: the Start Fresh limit flow test does not assert `retry_after_s` right after the extra replacement, while all four replacements are in the window, against the second replacement's expiry (`server/internal/flowtest/reset_extra_flow_test.go` ~81-106).
+  (d) Doc: `docs/messages-auth.md` §7.8 says a malformed `ended` list compares nothing; a structurally invalid `ended` value (e.g. a JSON object) is refused with 400 by normal JSON validation before the limit check, and only malformed token strings inside an array are ignored (`server/internal/devices/handlers.go` ~158-175).
+  (e) Test design: the lifecycle property test (`AccountLifecyclePlanTests`) drives its own gate and executor loop rather than the engine's, checks clean-start convergence every sixth step rather than after each injected failure, and its I4 oracle still filters vault names by account; the Start Fresh "nothing sent" check is recorded after success rather than at the transport.
+  (f) UI: `PassportFlow.startNewAccount` loses `.noAccount` when Sign Out fails, so "Use a New Account" disappears until the screen is opened again.
+
+- **Account lifecycle holes found by reset-extra review round 26, pre-existing on dev (lead, 2026-12-12):**
+  four pre-existing lifecycle holes on `origin/dev` belong to the later lane `account-session-object`:
+  (a) Delete Account races a sign-in: `deleteAccount()` (`Packages/PlainKit/Sources/Messages/Engine/MessagesEngine+Account.swift:1807-1823` on `origin/dev`) awaits `POST /v1/account/delete` under account A's token and then erases whatever session is current, so if account B was adopted meanwhile, B's local data and keys are erased; the event should carry the account and session it was made under.
+  (b) An unreadable session at boot is treated as ended: `bootOnce` (`Packages/PlainKit/Sources/Messages/Engine/MessagesEngine.swift:587-597` on `origin/dev`) sets `session.invalid` when the `.session` read fails, so a later Sign Out holds no token and keeps no pending sign-out while the session stays live on the server; unknown validity should stay unknown until a successful read.
+  (c) A refused check-credential write has no recovery: `handleSessionError` (`Packages/PlainKit/Sources/Messages/Engine/MessagesEngine.swift:791-793` on `origin/dev`) writes `.endedSession` with `try?` and then deletes the session token, so a later `account_deleted` can no longer be heard (`docs/messages-auth.md` §7.7); the write should be a prerequisite of deleting its source, or rebuilt at the next start.
+  (d) A failed session-file removal is ignored at erase: `eraseLocalNow` (`Packages/PlainKit/Sources/Messages/Engine/MessagesEngine+Account.swift:1978` on `origin/dev`) ignores `saveSession()`'s result, so after Delete Account a stale session file returns at restart and Passport shows "Sign in again" for a deleted account; erase completion should include the session file.
+
 - **Other devices: slow clock future-date pruning (lead, fix-reinstall-devices review, 2026-12-12):**
   a slow local clock plus an old own save can prune a live entry locally until that phone sends
   again (at most a day). Bound future-date pruning by confirmed server-dated rows. (Codex MINOR,

@@ -138,6 +138,9 @@ extension BrowserViewController {
         case .findNext, .findPrevious:
             // The find bar's matches, or the side pane's Find list beside the page.
             return rules.allows(shortcut) || (isSidePaneShown && sidePaneUI.controller?.findHasMatches == true)
+        case .nextTab, .previousTab:
+            // Read live: a tab slide may have started without a button update refreshing `rules`.
+            return tabsUI.swipe.isSwitchingTabs || rules.allows(shortcut, tabsInList: shortcutTabList.count)
         default:
             return rules.allows(shortcut, tabsInList: shortcutTabList.count)
         }

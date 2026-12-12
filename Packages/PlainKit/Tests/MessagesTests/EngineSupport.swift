@@ -1,4 +1,5 @@
 import BrowserCore
+import Darwin
 import Foundation
 import PlainSQLite
 @testable import Messages
@@ -255,6 +256,8 @@ final class SyncedSecretStore: SecretStore, @unchecked Sendable {
     func syncedAccountKeyIDs(_ account: ID16) throws -> [Bytes32] { try cloud.syncedAccountKeyIDs(account) }
     func localAccountKeyAccounts() throws -> [ID16] { try local.localAccountKeyAccounts() }
     func keptAccountKeyIDs(_ account: ID16) throws -> [Bytes32] { try local.keptAccountKeyIDs(account) }
+    func resetProofNames() throws -> [ResetProofName] { try local.resetProofNames() }
+    func signOutTokenIDs() throws -> [ID16] { try local.signOutTokenIDs() }
     func deleteDeviceItems() throws { try local.deleteDeviceItems() }
 }
 
@@ -352,4 +355,30 @@ struct Pair {
         await ana.probe.stop()
         await ben.probe.stop()
     }
+}
+
+/// The paths of this process's open file descriptors (descriptors without a path are omitted unless `missing` is set).
+nonisolated func openFilePaths(missing: String? = nil) -> [String] {
+    let limit = getdtablesize()
+    guard limit > 0 else { return [] }
+    var paths: [String] = []
+    var buffer = [CChar](repeating: 0, count: Int(MAXPATHLEN))
+
+    for fd in Int32(0)..<limit {
+        guard fcntl(fd, F_GETFD) != -1 else { continue }
+        let path: String? = buffer.withUnsafeMutableBufferPointer { ptr in
+            guard let base = ptr.baseAddress else { return nil }
+            base[0] = 0
+            guard fcntl(fd, F_GETPATH, base) != -1, base[0] != 0 else { return nil }
+            base[ptr.count - 1] = 0
+            return String(cString: base)
+        }
+        if let path {
+            paths.append(path)
+        } else if let missing {
+            paths.append(missing)
+        }
+    }
+
+    return paths
 }

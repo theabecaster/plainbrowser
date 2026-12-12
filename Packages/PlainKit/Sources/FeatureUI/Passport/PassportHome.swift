@@ -47,6 +47,8 @@ public final class PassportHomeModel {
     public private(set) var isSettingUpAgain = false
     public private(set) var setUpFailure: PassportFailure?
     public private(set) var leaveFailure: PassportFailure?
+    /// Which leave `leaveFailure` is about.
+    private var failedLeave: Leaving?
     public private(set) var isSavingProfile = false
     public private(set) var profileFailure: PassportFailure?
 
@@ -269,9 +271,16 @@ public final class PassportHomeModel {
         leaving = .signOut
         leaveFailure = nil
         let interval = Signposts.signposter.beginInterval(Signposts.passportLeave, "signOut")
-        await service.signOut()
+        do {
+            try await service.signOut()
+            forget()
+        } catch {
+            // Nothing was erased: the person can try again.
+            leaveFailure = PassportFailure(error, isOnline: isOnline())
+            failedLeave = .signOut
+            Haptic.failed.play()
+        }
         Signposts.signposter.endInterval(Signposts.passportLeave, interval)
-        forget()
         leaving = nil
     }
 
@@ -306,6 +315,7 @@ public final class PassportHomeModel {
             let failure = work.isCancelled ? .cancelled : PassportFailure(error, isOnline: isOnline())
             if failure != .cancelled {
                 leaveFailure = failure
+                failedLeave = .delete
                 Haptic.failed.play()
             }
         }
@@ -448,14 +458,14 @@ public final class PassportHomeModel {
         }
     }
 
-    /// The line under Delete Account after a failure.
+    /// The line under Delete Account after it or Sign Out failed.
     public var leaveLine: String? {
         switch leaveFailure {
         case nil: nil
         case .offline?, .unreachable?, .rateLimited?: leaveFailure?.line
         case .codeExpired?: "That code has expired. Tap Delete Account for a new one."
         case .codeNotSent?: leaveFailure?.line
-        default: "Couldn't delete the account."
+        default: failedLeave == .signOut ? "Couldn't sign out." : "Couldn't delete the account."
         }
     }
 

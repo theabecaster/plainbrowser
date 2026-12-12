@@ -379,7 +379,7 @@ extension BrowserViewController {
     ///   the window may move to that profile. Every other way to a tab stays in the window's
     ///   profile: a regular tab of another one is refused (F14 of the tab model, "The window's
     ///   profile changes only by an explicit pick").
-    func show(_ tab: Tab, pickingProfile: Bool = false) {
+    func show(_ tab: Tab, pickingProfile: Bool = false, keepingSwipeQueue: Bool = false) {
         guard self.currentTab !== tab else { return }
         // Another tab takes the screen (a link from outside, a tab picked beside the chat): the
         // post viewer does not stay over it. "Open as Tab" has already let go of its page here.
@@ -388,7 +388,13 @@ extension BrowserViewController {
             Signposts.signposter.emitEvent(Signposts.profileKept)
             return Haptic.nothingThere.play(in: view)
         }
-        tabsUI.swipe.cancel()
+        if keepingSwipeQueue {
+            // Handoff from a finished swipe: end any visual slide while keeping queued presses.
+            tabsUI.swipe.cancelSlide(resume: false)
+        } else {
+            // Direct tab switch under user or browser action: drop the slide and any queued presses.
+            tabsUI.swipe.cancel()
+        }
         // Into private or out of it: the page area's picture as it is now, crossfading into the
         // other mode once the tab is on screen (`endModeCrossfade`).
         let modeCover = tab.isPrivate != showsPrivateMode ? beginModeCrossfade() : nil
@@ -510,6 +516,7 @@ extension BrowserViewController {
     /// Takes the page off screen with no tab in its place (the tab on screen is closing, or the
     /// pane shows the start page). A tab still shown in a split's other pane stays attached there.
     func clearPage() {
+        // The shown page is leaving the screen (tab closed or pane cleared): drop slide and queue.
         tabsUI.swipe.cancel()
         dropLaunchCover(animated: false)
         if let current = currentTab {
@@ -568,6 +575,10 @@ extension BrowserViewController {
         if wasShown {
             if isEditingAddress { endAddressEditing() }
             clearPage()
+        } else if let target = tabsUI.swipe.targetTabID, closing.contains(where: { $0.id == target }) {
+            // The in-flight swipe's destination is closing: end the visual slide now so settlement
+            // cannot hand over to the closed tab, while keeping queued presses for remaining tabs.
+            tabsUI.swipe.cancelSlide()
         }
         for closed in closing {
             engineUI.crashedTabs.remove(closed.id)
@@ -633,6 +644,10 @@ extension BrowserViewController {
         if closesShown {
             if isEditingAddress { endAddressEditing() }
             clearPage()
+        } else if let target = tabsUI.swipe.targetTabID, closing.contains(target) {
+            // The in-flight swipe's destination is closing: end the visual slide while keeping
+            // queued presses to resolve against the remaining tabs.
+            tabsUI.swipe.cancelSlide()
         }
         for id in closing {
             engineUI.crashedTabs.remove(id)

@@ -5480,6 +5480,62 @@ keyboard as they were.
   idled again. A start screen off screen, or under a hidden or clear view, now sets its alphas
   without the fade; there was nothing to see.
 
+**Freed states report their stop (2026-12-10, ipad-idle).** The keyboard fix above closed one
+path. The iPad stalls after `typeText("<url>\n")` (IPadSplitTests, DuoTests, SidebarBarTests,
+TopBarOrderTests) came back from another. The smallest repro,
+`SearchSheetIdleTests.testSubmittingAnAddressLetsTheAppIdle`, stalled in 1 of 10 iterations
+on an iPad Pro 13" simulator. In that launch, and in no other, the probe caught one state
+"freed with 1 open": the keyboard's 0.38 s move (the shortcuts bar's `bounds` and `position`,
+the keyboard glass's opacity and filters). It was freed 0.17 s after `typeText`'s second
+hardware-keyboard flip. UIKit freed the state without calling its stop, so XCUITest's count
+never came back to zero. As before, nothing is left on any layer, and nothing the app does
+starts it.
+
+The cure covers every such state, not one keyboard path. XCTest's counter is
+`+[XCTAnimationsIdleNotifier animationDidStart]` and `animationDidStop`, called from its
+wrappers of the two `UIViewAnimationState` callbacks. In Debug builds under test isolation,
+`Plain/TestAnimationIdle.swift` installs its hooks in `Plain/main.swift` before `UIApplicationMain`
+so every UIKit animation start the app makes is observed from the first callback (an idempotent
+fallback call remains in `AppDelegate` before `IdleProbe`; if the early install ever misses,
+`installedBeforeLaunch` stays false and synthetic stops are suppressed for the whole run). It keeps
+a small `Ledger` on every state that starts, counting its open starts.
+- **Flush only when nothing is live (`liveOpen` / `phantom`, 2026-12-12, `fix-dev-flakes-c`).**
+  Five review rounds against an earlier design that inferred XCTest's hidden counter (splitting
+  counted vs. uncounted starts, tracking a deficit and reserving synthetic stops) kept finding
+  orders around XCTest's wrapper installation and stale deficits that broke the inference. The
+  ledger now uses one rule that needs no knowledge of how or when XCTest counts:
+  - Global `liveOpen` tracks starts observed whose `UIViewAnimationState` has neither stopped them
+    nor been freed. Every start increments its state's `open` count and `liveOpen`. A stop
+    decrements its state's `open` count and `liveOpen` (only when that state has open starts). A
+    freed state with open starts subtracts them from `liveOpen` and adds them to `phantom` (starts
+    XCTest may still be waiting for that can never stop), on a later main-queue turn.
+  - Synthetic stops are reported only when `liveOpen == 0` and `phantom > 0`: then nothing real is
+    animating as far as UIKit's animation states go, so any count XCTest still holds is phantom.
+    When `liveOpen` drops to 0 (on a stop or a free) with `phantom > 0`, a flush is scheduled on a
+    later main-queue turn. On that turn, `flush()` calls
+    `+[XCTAnimationsIdleNotifier animationDidStop]` while
+    `+[XCTAnimationsIdleNotifier isAnimationInProgress]` is true, at most `phantom` times,
+    re-checking `liveOpen == 0` before each call, and then sets `phantom = 0` (once XCTest is
+    idle, any remaining phantom no longer matters; if a start arrives synchronously mid-flush, the
+    unspent phantom stops stay until `liveOpen` returns to 0). When a start arrives, nothing is
+    cancelled: the scheduled flush re-checks `liveOpen == 0`.
+  - Probe evidence (`6a335c562`, iPad, `build/dev-flakes-proof/c/ipr-6a335c562/probe-1.log`):
+    `XCTAnimationsIdleNotifier` has class methods `animationDidStart`, `animationDidStop` and
+    `isAnimationInProgress`; 3487 stops for starts made before XCTest wrapped arrived with XCTest
+    idle (`false`) before and after, while 50 counted stops arrived busy (`true`) before and after.
+  - Over-reporting (XCTest acting while a UIKit animation state is still open) is never acceptable;
+    under-reporting can only cost a 60 s wait.
+- Release builds don't contain it.
+
+It does not cover a state that stays alive and never stops, such as the paused drag lift under
+a menu. A state that is still alive may yet stop, so only a freed one is known to be lost.
+IframeLinkMenuTests (a long press on a link's picture, iPhone 17) now pass
+`-PlainUITestNoMenuDrag`, as the menu bullet above says. Rejected:
+- Balancing a state that has been open too long. A long animation, or one paused on purpose,
+  would then count as done while it still moves.
+- Calling UIKit's own `animationDidStop:finished:` on a freed state. It runs completion
+  blocks.
+
 ## Top band polish: the smooth scroll's last step, the release spring a drag takes over, the handoff's exact match (2026-11-30, band lane)
 
 The top band's polish items (docs/polish-backlog.md, "Wait" and "Phone bar").
@@ -15479,7 +15535,25 @@ never a passkey, recovery code, PIN or server-held key; Read Receipts keep the n
   Another Device or Start Fresh), and Start Fresh works once:
   `NewDeviceJoinTests.aStartFreshTheServerLiedAboutEndsInAWayBack`.
 - Server: migration `0036_new_device_journey.sql` (`start_fresh_mail`, `device_joins`,
-  `devices.supports_joins`), additive and safe for the build serving during the deploy.
+  `devices.supports_joins`), additive and safe for the build serving during the deploy;
+  `0037_reset_extra.sql` (`ended_sessions.bound`, `retired_account_keys.extra`) on reset-extra.
+- **Owner always gets one more** (owner, 2026-12-10; branch `reset-extra`): after 3 Start
+  Freshes in 24 hours, one more in any 24 hours to a phone that had Messages set up before the
+  first Start Fresh of the run (a run ends after a quiet day), proved by its ended session's
+  token, which the server tells it to keep. Reason: the server already held the proof
+  (`ended_sessions`, same clock as the retired key); the phone only had to keep the token
+  through signing in again. No new secret, no new question for the person: the fourth just works
+  for the owner. Accepted limits and details: docs/messages-auth.md §7.8.
+- **One owner for ended tokens: `ResetProofVault`** (lead, 2026-12-10, after review round 3
+  found the proof lost on one more path in each round). The check credential, the proofs and
+  the tokens still to ask about are one type's items; every path that ends, replaces or clears a
+  session calls it, and none handles them itself. Its rule (nothing leaves before it is
+  recorded; a write that fails throws, and the token stays where it was; deletes are best effort,
+  so a clean-up can stop part way, and what is left is asked about or cleared again later) is
+  tested as a property
+  (`ResetProofModelTests`), not path by path. Consequences: a bare `session_invalid` is kept to
+  ask about at the next start instead of being trusted as "no proof"; Sign Out fails ("Couldn't
+  sign out.") when the Keychain cannot keep an ended token, rather than erase it.
 
 ## The keyboard sheet holds still while it is dragged (2026-12-09, signin-sheet-stutter)
 

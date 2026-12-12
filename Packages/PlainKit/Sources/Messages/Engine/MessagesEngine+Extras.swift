@@ -239,7 +239,7 @@ extension MessagesEngine {
     nonisolated func scans() -> AsyncStream<CodeScan> {
         AsyncStream { continuation in
             let key = UUID()
-            continuation.onTermination = { _ in Task { await self.removeScan(key) } }
+            continuation.onTermination = { [weak self] _ in Task { await self?.removeScan(key) } }
             Task { await self.addScan(key, continuation) }
         }
     }
@@ -250,7 +250,7 @@ extension MessagesEngine {
     nonisolated func accepts() -> AsyncStream<String> {
         AsyncStream { continuation in
             let key = UUID()
-            continuation.onTermination = { _ in Task { await self.setAccept(key, nil) } }
+            continuation.onTermination = { [weak self] _ in Task { await self?.setAccept(key, nil) } }
             Task { await self.setAccept(key, continuation) }
         }
     }

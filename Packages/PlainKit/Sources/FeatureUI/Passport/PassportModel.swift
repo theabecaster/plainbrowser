@@ -246,7 +246,8 @@ public protocol PassportService: AnyObject, Observable {
     func delete(_ request: FriendRequest) async throws
     func unblock(accountID: String) async throws
 
-    func signOut() async
+    /// Throws when the phone could not keep what Sign Out must keep (auth §7.8): nothing changed.
+    func signOut() async throws
     /// Asks the server for the ban's rule again (moderation §7.4), for the notice.
     func refreshBan() async
     /// Throws `.reauthRequired` when the sign-in is not fresh: reauthenticate, then call again.
@@ -741,9 +742,8 @@ public final class PassportFixtureService: PassportService {
 
     public func refreshBan() async { calls.append("refreshBan") }
 
-    public func signOut() async {
-        calls.append("signOut")
-        if script.delay > .zero { try? await Task.sleep(for: script.delay) }
+    public func signOut() async throws {
+        try await step("signOut")
         clear()
     }
 

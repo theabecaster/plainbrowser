@@ -1417,7 +1417,14 @@ extension MessagesEngine {
         // a pending sign-out is only the way to finish it, kept in a list the app's folder holds,
         // which a reinstall empties (review rx-code5/rx-adv5). The vault's items are the one index
         // that outlives the app. If it cannot keep the token, Sign Out fails before the erase.
-        do { try sweepTokens(ending: true) } catch {
+        // Every check the erase needs is made here, before this Sign Out writes anything: a
+        // pending sign-out written and then an erase that failed would leave "Couldn't sign out."
+        // on a phone that signs out at its next start (review rx-code18). The erase below then
+        // relies on this.
+        do {
+            try sweepTokens(ending: true)
+            if let raw = try config.secrets.read(.session) { try vault.ensureHeld(raw) }
+        } catch {
             throw MessagesError.server(code: "keychain")
         }
         // A token the Keychain or the disk could not keep as a pending sign-out is tried once
@@ -1444,9 +1451,9 @@ extension MessagesEngine {
                 unsaved = settings.isEmpty ? nil : settings
             }
         }
-        // The vault took the token above; an erase that still cannot be sure of it erases nothing,
-        // and the next start finishes this Sign Out (its token is pending).
-        guard await eraseLocal(deleteAccountKey: false) else { throw MessagesError.server(code: "keychain") }
+        // The vault took the token above, checked before anything was written: the erase reads no
+        // Keychain item again that could fail it now.
+        eraseLocalNow(deleteAccountKey: false, vaultChecked: true)
         let unkept = kept ? nil : held
         var joined: JoinedLeftovers?
         if let joinedKey, let unsaved, let held { joined = JoinedLeftovers(left: unsaved, token: held, key: joinedKey) }
@@ -2067,13 +2074,15 @@ extension MessagesEngine {
     /// they just checked (an `account_deleted` answer). False: nothing was erased, because the
     /// vault could not take the session's token first.
     @discardableResult
-    func eraseLocalNow(deleteAccountKey: Bool, notice: MessagesSessionEnd? = nil) -> Bool {
+    /// `vaultChecked`: the caller swept and checked the vault holds the session's token, and
+    /// wrote no token place since but a pending sign-out of that same token (Sign Out).
+    func eraseLocalNow(deleteAccountKey: Bool, notice: MessagesSessionEnd? = nil, vaultChecked: Bool = false) -> Bool {
         // The sweep before anything goes (auth §7.8, reset-extra-inventory.md): the session ends
         // here, so its token goes to the vault too, and the session's item goes with the
         // device's items only once the vault holds it. A caller's own evidence that another copy
         // exists (a pending sign-out's id) is not enough: a shipped build could leave the id with
         // no item (review rx-code16). Delete Account keeps nothing.
-        if !deleteAccountKey {
+        if !deleteAccountKey, !vaultChecked {
             do {
                 try sweepTokens(ending: true)
                 if let raw = try config.secrets.read(.session) { try vault.ensureHeld(raw) }

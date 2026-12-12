@@ -187,6 +187,21 @@ struct ResetProofTests {
         try await eventually("signed out") { await old.probe.account == .signedOut }
     }
 
+    /// Sign Out whose new pending sign-out cannot be read back (the Keychain refuses reads of
+    /// pending sign-out items): every check is made before Sign Out writes anything, so it
+    /// finishes, and the vault has the token (review rx-code18).
+    @Test func aSignOutWhosePendingTokenCannotBeReadFinishes() async throws {
+        let server = FakeServer()
+        let (old, _) = try await phones(server)
+        let token = try #require(try old.secrets.read(.session))
+        old.secrets.refusesRead = Self.refusing(["signOut"])
+        try await old.engine.signOut()
+        #expect(try ResetProofVault(old.secrets).holds(token), "the vault does not hold the signed-out token")
+        old.secrets.refusesRead = nil
+        await old.engine.leavingTask?.value
+        try await eventually("signed out") { await old.probe.account == .signedOut }
+    }
+
     /// Sign Out on a phone that never heard its session end, with the Keychain refusing both a
     /// pending sign-out and the vault: Sign Out fails and erases nothing, since the token in memory
     /// alone could be lost; once the Keychain answers, it signs out and the proof is kept.
@@ -1103,6 +1118,31 @@ struct ResetProofTests {
         let names = try store.resetProofNames()
         #expect(names.count == ResetProofName.limit)
         #expect(names.first { $0.id == old.id }?.account == account)
+    }
+
+    /// A token the server said no to, whose move had not finished (a hidden name under it) and
+    /// whose hidden name the Keychain will not delete: the name it is kept by never goes first, so
+    /// the hidden one never comes back as a token of its own to push out the oldest other token
+    /// (reviews rx-code18, rx-adv18).
+    @Test func aHiddenNameNeverOutlivesItsToken() throws {
+        let store = InMemorySecretStore()
+        let vault = ResetProofVault(store)
+        let tokens = (0..<ResetProofName.limit).map { _ in Crypto.random32() }
+        for (i, token) in tokens.enumerated() {
+            try vault.record(token, .unknown(ResetProofVault.unknownAccount), nowMs: UInt64(1_000 + i))
+        }
+        let oldest = tokens[0], moved = tokens[1]
+        let asked = try #require(try store.resetProofNames().first { (try? store.read(.resetProof($0))) == moved })
+        // A promotion whose delete of the old name did not happen.
+        try store.write(.resetProof(ResetProofName(.proof, account: ID16.random(), keptAtMs: asked.keptAtMs, id: asked.id)), moved)
+        store.refusesDelete = { item in
+            if case .resetProof(let name) = item { return name == asked }
+            return false
+        }
+        try vault.record(moved, .notProof, nowMs: 5_000)
+        try vault.record(Crypto.random32(), .unknown(ResetProofVault.unknownAccount), nowMs: 6_000)
+        store.refusesDelete = nil
+        #expect(try vault.toAsk(nowMs: 7_000).contains(oldest), "the oldest token lost its place to a hidden name")
     }
 
     @Test func deleteAccountForgetsTheProofs() async throws {

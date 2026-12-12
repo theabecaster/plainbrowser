@@ -127,19 +127,27 @@ public struct ResetProofVault: Sendable {
     public func record(_ token: Data, _ event: Event, nowMs: UInt64) throws {
         guard token.count == 32, let id = ResetProofName.id(of: token) else { throw SecretStoreError.badLength }
         let names = try live(nowMs: nowMs)
-        let mine = names.filter { $0.id == id }
-        let kept = mine.first { $0.kind == .proof } ?? mine.first
+        // Every name of the token, the ones `live` hides too (a move that could not finish).
+        let mine = try secrets.resetProofNames().filter { $0.id == id }
+        let kept = names.first { $0.id == id }
         let current = kept.map { Entry($0.kind, $0.account) }
         let next = Self.entry(current, after: event)
+        guard let next else {
+            // Nothing kept: its hidden names go before the one `live` keeps, so a delete that fails
+            // never leaves a hidden name standing alone, to come back as a token of its own and
+            // take another's place (reviews rx-code18, rx-adv18).
+            try? remove(mine)
+            return
+        }
         var stays = kept
-        if let next, next != current {
+        if next != current {
             // A token asked about keeps its place in the order: promoting or naming it never makes
             // it newer than tokens kept after it (review rx-code10).
             let name = ResetProofName(next.kind, account: next.account, keptAtMs: kept?.keptAtMs ?? Self.next(after: names, nowMs: nowMs), id: id)
             try add(token, name, among: names.filter { $0.id != id })
             stays = name
         }
-        if next == nil { stays = nil }
+        // The rest are hidden behind the name that stays: best effort, in any order.
         for old in mine where old != stays { try? secrets.delete(.resetProof(old)) }
     }
 
@@ -192,9 +200,11 @@ public struct ResetProofVault: Sendable {
     public func forget(except account: ID16?) throws -> Int {
         // A token whose account is not known yet stays until the server names it, except on
         // Delete Account (nil), which leaves nothing.
+        // Each token by the name `live` keeps for it; all its names go, the hidden ones first.
         var gone = 0
-        for name in try secrets.resetProofNames() where name.account != account && (account == nil || name.account != Self.unknownAccount) {
-            try secrets.delete(.resetProof(name))
+        for names in Dictionary(grouping: try secrets.resetProofNames(), by: \.id).values {
+            guard let kept = Self.kept(names), kept.account != account, account == nil || kept.account != Self.unknownAccount else { continue }
+            try remove(names)
             gone += 1
         }
         return gone
@@ -296,7 +306,8 @@ public struct ResetProofVault: Sendable {
         }
         for kind in [ResetProofName.Kind.proof, .toAsk] {
             let same = names.filter { $0.kind == kind }.sorted { ($0.keptAtMs, $0.itemName) < ($1.keptAtMs, $1.itemName) }
-            for old in same.prefix(max(0, same.count - ResetProofName.limit)) where (try? secrets.delete(.resetProof(old))) != nil {
+            let raw = same.count > ResetProofName.limit ? (try? secrets.resetProofNames()) ?? [] : []
+            for old in same.prefix(max(0, same.count - ResetProofName.limit)) where (try? remove(raw.filter { $0.id == old.id })) != nil {
                 names.removeAll { $0 == old }
             }
         }
@@ -311,6 +322,23 @@ public struct ResetProofVault: Sendable {
         return true
     }
 
+    /// The name `live` keeps of one token's names (the same order it reads them in).
+    static func kept(_ names: [ResetProofName]) -> ResetProofName? {
+        names.sorted { $0.itemName < $1.itemName }.reduce(nil as ResetProofName?) { best, name in
+            guard let best else { return name }
+            return keeps(best, over: name) ? best : name
+        }
+    }
+
+    /// Deletes every name of one token, the ones `live` hides first and the one it keeps last:
+    /// a delete that fails stops there, so a hidden name never stands alone (reviews rx-code18,
+    /// rx-adv18). Throws on the first that could not go; the rest stay for the next time.
+    private func remove(_ names: [ResetProofName]) throws {
+        guard let kept = Self.kept(names) else { return }
+        for name in names where name != kept { try secrets.delete(.resetProof(name)) }
+        try secrets.delete(.resetProof(kept))
+    }
+
     /// Writes a name's token, the oldest of its kind going first when the room is full, the new
     /// name counted in its place: a promoted token older than the eight kept is the one that goes,
     /// never a newer proof (review rx-code11, rx-adv11). The write comes first, so a full room
@@ -319,7 +347,10 @@ public struct ResetProofVault: Sendable {
     private func add(_ token: Data, _ name: ResetProofName, among names: [ResetProofName]) throws {
         try secrets.write(.resetProof(name), token)
         let same = (names.filter { $0.kind == name.kind } + [name]).sorted { ($0.keptAtMs, $0.itemName) < ($1.keptAtMs, $1.itemName) }
-        for old in same.prefix(max(0, same.count - ResetProofName.limit)) { try? secrets.delete(.resetProof(old)) }
+        let evicted = same.prefix(max(0, same.count - ResetProofName.limit))
+        guard !evicted.isEmpty else { return }
+        let raw = (try? secrets.resetProofNames()) ?? []
+        for old in evicted { try? remove(raw.filter { $0.id == old.id }) }
     }
 
     /// Each name's token, newest first, checked against its name.

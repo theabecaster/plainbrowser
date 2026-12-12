@@ -130,7 +130,8 @@ final class AppServices {
         let device = UIDevice.current
         let kind: OtherDevice.Kind = device.userInterfaceIdiom == .pad ? .pad : .phone
         let sync = CloudKitSync(
-            containerIdentifier: container, main: database, host: syncHost, device: SyncDeviceInfo(name: device.name, kind: kind))
+            containerIdentifier: container, main: database, host: syncHost,
+            device: SyncDeviceInfo(name: DeviceModelName.current(fallback: device.name), kind: kind))
         cloudSync = sync
         Task.detached(priority: .background) {
             try? await Task.sleep(for: FixedChoices.cloudSyncLaunchDelay)

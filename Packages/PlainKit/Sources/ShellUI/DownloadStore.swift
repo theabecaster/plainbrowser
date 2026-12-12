@@ -13,9 +13,9 @@ nonisolated final class StorageDownloadStore: DownloadListStore {
         provider = database
     }
 
-    func entries() async -> [DownloadEntry] {
+    func entries() async throws -> [DownloadEntry] {
         guard let database = await provider() else { return [] }
-        return (try? await database.downloadEntries()) ?? []
+        return try await database.downloadEntries()
     }
 
     func save(_ entry: DownloadEntry) async {

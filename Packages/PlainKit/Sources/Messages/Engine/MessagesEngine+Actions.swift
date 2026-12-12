@@ -887,7 +887,7 @@ extension MessagesEngine {
             return wasMarked
         }
         guard let wasMarked = changed ?? nil else { return }
-        if wasMarked { Task { await self.syncSettings() } }
+        if wasMarked { MessagesEngine.$batchEpoch.withValue(nil) { _ = Task { await self.syncSettings() } } }
         await publishAll()
         await sendReadPosition(conversation)
         wakeOutbox()
@@ -957,11 +957,13 @@ extension MessagesEngine {
         visibleTask?.cancel()
         visibleTask = nil
         guard let conversation = visibleConversation else { return }
-        visibleTask = Task { [weak self, sleep = config.sleep] in
-            while !Task.isCancelled {
-                // Before the stream is up (a return from the background) it tries again soon.
-                let sent = await self?.sendVisible(conversation) ?? false
-                await sleep(sent ? FixedChoices.messagesVisibleInterval : FixedChoices.messagesVisibleRetry)
+        visibleTask = MessagesEngine.$batchEpoch.withValue(nil) {
+            Task { [weak self, sleep = config.sleep] in
+                while !Task.isCancelled {
+                    // Before the stream is up (a return from the background) it tries again soon.
+                    let sent = await self?.sendVisible(conversation) ?? false
+                    await sleep(sent ? FixedChoices.messagesVisibleInterval : FixedChoices.messagesVisibleRetry)
+                }
             }
         }
     }
@@ -1073,7 +1075,7 @@ extension MessagesEngine {
         await writeTrustSnapshotIfNeeded(force: true)
         if deleted != nil {
             Task { await self.flushHistory() }
-            Task { await self.syncSettings() }
+            MessagesEngine.$batchEpoch.withValue(nil) { _ = Task { await self.syncSettings() } }
         }
         await publishAll()
         emit(.messagesChanged(conversationID: conversationID))

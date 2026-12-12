@@ -139,7 +139,7 @@ extension MessagesEngine {
         // A hidden-messages change: the chat's open thread reads its messages again.
         for conversation in Set(ops.compactMap(\.hiddenConversation)) { emit(.messagesChanged(conversationID: conversation)) }
         await publishAll()
-        Task { await self.syncSettings() }
+        MessagesEngine.$batchEpoch.withValue(nil) { _ = Task { await self.syncSettings() } }
         return true
     }
 
@@ -280,17 +280,19 @@ extension MessagesEngine {
         }
         settingsSyncing = true
         defer { settingsSyncing = false }
-        var read = false
-        repeat {
-            settingsAgain = false
-            settingsPasses &+= 1
-            read = await syncSettingsOnce()
-            let pass = settingsPasses
-            let ended = settingsWaiters.filter { $0.pass <= pass }
-            settingsWaiters.removeAll { $0.pass <= pass }
-            for waiter in ended { waiter.done.resume(returning: read) }
-        } while settingsAgain
-        return read
+        return await MessagesEngine.$batchEpoch.withValue(nil) {
+            var read = false
+            repeat {
+                settingsAgain = false
+                settingsPasses &+= 1
+                read = await syncSettingsOnce()
+                let pass = settingsPasses
+                let ended = settingsWaiters.filter { $0.pass <= pass }
+                settingsWaiters.removeAll { $0.pass <= pass }
+                for waiter in ended { waiter.done.resume(returning: read) }
+            } while settingsAgain
+            return read
+        }
     }
 
     /// True when the record was read and applied (a record left alone, a conflict that never

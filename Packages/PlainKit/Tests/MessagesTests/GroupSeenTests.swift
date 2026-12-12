@@ -11,7 +11,8 @@ import Testing
 /// and shows none. Three people (and a second phone, and a relaunch) on the scripted server.
 @Suite(.serialized, .timeLimit(.minutes(2))) struct GroupSeenTests {
     let server = FakeServer()
-    /// Retries wait milliseconds, not their real ladder: a bundle held back goes soon after.
+    /// The outbox's wake-ups sleep milliseconds, but an item is due by the real clock: a bundle
+    /// held back goes again on its real ladder (0.5 s, 1 s, 2 s, ...), once it is due.
     static let fastSleep: @Sendable (TimeInterval) async -> Void = { _ in try? await Task.sleep(for: .milliseconds(5)) }
 
     private func person(_ name: String, secrets: InMemorySecretStore = InMemorySecretStore(), directory: URL? = nil) async throws -> TestDevice {
@@ -135,6 +136,32 @@ import Testing
         await ben.engine.wakeOutbox()
         try await eventually("Ana sees Ben under three") { await faces(ana, group) == ["three: ben"] }
         try await eventually("Cy sees Ben under three") { await faces(cy, group) == ["three: ben"] }
+        await stop([ana, ben, cy])
+    }
+
+    /// The server's order is the order: a message that lands last is the newest, whoever wrote
+    /// it first. Cy's "two" is held back until Ana's "three" is in, so Ben, reading everything,
+    /// stands under "two" on every phone.
+    @Test func aReadStandsUnderWhatLandedLast() async throws {
+        let ana = try await person("ana"), ben = try await person("ben"), cy = try await person("cy")
+        let group = try await group(of: ana, with: [ben, cy])
+        _ = await ana.send("one", in: group)
+        try await eventually("one reaches Cy") { await cy.said(in: group) == ["one"] }
+        await server.hold("POST /v1/bundles", of: "cy")
+        do {
+            _ = await cy.send("two", in: group)
+            try await eventually("two waits at the server") { await server.waitingCount("POST /v1/bundles") >= 1 }
+            _ = await ana.send("three", in: group)
+            try await eventually("three reaches Ben first") { await ben.said(in: group) == ["one", "three"] }
+        } catch {
+            await server.release("POST /v1/bundles")
+            throw error
+        }
+        await server.release("POST /v1/bundles")
+        try await eventually("two lands last") { await ben.said(in: group) == ["one", "three", "two"] }
+        await ben.engine.markRead(conversationID: group)
+        try await eventually("Ana sees Ben under two") { await faces(ana, group) == ["two: ben"] }
+        try await eventually("Cy sees Ben under two") { await faces(cy, group) == ["two: ben"] }
         await stop([ana, ben, cy])
     }
 

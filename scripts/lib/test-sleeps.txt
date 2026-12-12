@@ -88,7 +88,7 @@
 1 Packages/PlainKit/Tests/StorageTests/HistoryTests.swift
 1 Packages/PlainKit/Tests/SystemIntegrationTests/ShareSavesTests.swift
 3 Packages/PlainKit/Tests/SystemIntegrationTests/SystemSyncTests.swift
-3 Packages/PlainKit/Tests/TabGalleryUITests/SideTabsViewTests.swift
+2 Packages/PlainKit/Tests/TabGalleryUITests/SideTabsViewTests.swift
 5 Packages/PlainKit/Tests/TabGalleryUITests/TabGalleryFeelTests.swift
 16 Packages/PlainKit/Tests/TabGalleryUITests/TabGalleryViewTests.swift
 8 Packages/PlainKit/Tests/WebEngineTests/AppLinkEngineTests.swift

@@ -343,7 +343,8 @@ nothing to explain, and the notes say only that links open their page. Decision 
 ## Screenshots
 
 `scripts/store-shots.sh` makes them from real captures: `PlainUITests/Features/Store/StoreShotsTests`
-launches Plain on `plain-store-*` simulators (status bar 9:41, light) and `scripts/store-frame.swift`
+launches Plain on the claimed set's devices, reset before use and shut down after (status bar 9:41,
+light; status bar cleared and the Duo folded back Closed before shutdown) and `scripts/store-frame.swift`
 frames each one on Paper with a New York headline from `scripts/store-shots.json`, one word on the
 Coral underline (the intro's and plainbrowser.com's headline style). The pages are three made-up
 sites in `scripts/store-site/sites` (a long read, a recipe, a front page; our own text and

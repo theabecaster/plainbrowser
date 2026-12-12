@@ -56,7 +56,10 @@ public final class BrowserSession {
     ) {
         self.stores = stores
         readerScripts = ReaderPageScripts(extractor: reader)
-        cookieBanners = CookieBanners(store: stores.cookieBannerSites)
+        let cookieBanners = CookieBanners(store: stores.cookieBannerSites)
+        self.cookieBanners = cookieBanners
+        // A launch read that failed and went again later: private tabs read the list it brought.
+        stores.cookieBannerSites.whenLoaded { [weak cookieBanners] in cookieBanners?.storedSitesDidLoad() }
         #if DEBUG
         translator = ProcessInfo.processInfo.arguments.contains("-PlainTestTranslator")
             ? TestPageTranslator() : AppleTranslator()

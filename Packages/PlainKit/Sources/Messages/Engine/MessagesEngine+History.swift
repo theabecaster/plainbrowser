@@ -92,8 +92,10 @@ extension MessagesEngine {
         historyFlushScheduled = true
         let delay = config.historyUploadDelay
         Task {
-            try? await Task.sleep(for: .seconds(delay))
-            await self.runScheduledHistoryFlush()
+            await MessagesEngine.$batchEpoch.withValue(nil) {
+                try? await Task.sleep(for: .seconds(delay))
+                await self.runScheduledHistoryFlush()
+            }
         }
     }
 
@@ -122,7 +124,9 @@ extension MessagesEngine {
         repeat {
             historyFlushAgain = false
             historyFlushPasses &+= 1
-            await HistoryPass.$flushing.withValue(true) { await flushHistoryOnce() }
+            await MessagesEngine.$batchEpoch.withValue(nil) {
+                await HistoryPass.$flushing.withValue(true) { await flushHistoryOnce() }
+            }
             let pass = historyFlushPasses
             let ended = historyFlushWaiters.filter { $0.pass <= pass }
             historyFlushWaiters.removeAll { $0.pass <= pass }
@@ -521,7 +525,9 @@ extension MessagesEngine {
         repeat {
             historyReadAgain = false
             historyReadPasses &+= 1
-            complete = await HistoryPass.$reading.withValue(true) { await readHistoryOnce() }
+            complete = await MessagesEngine.$batchEpoch.withValue(nil) {
+                await HistoryPass.$reading.withValue(true) { await readHistoryOnce() }
+            }
             let pass = historyReadPasses
             let ended = historyReadWaiters.filter { $0.pass <= pass }
             historyReadWaiters.removeAll { $0.pass <= pass }
@@ -647,9 +653,11 @@ extension MessagesEngine {
     /// A history write failed: the flush or read that stopped goes again after a rest
     /// (`messagesWriteRetryDelay`), not at once, and not only at the next start.
     private func retryHistoryAfterWriteFailure(flush: Bool) {
-        Task { [weak self, sleep = config.sleep] in
-            await sleep(FixedChoices.messagesWriteRetryDelay)
-            if flush { await self?.flushHistory() } else { await self?.readHistory() }
+        MessagesEngine.$batchEpoch.withValue(nil) {
+            _ = Task { [weak self, sleep = config.sleep] in
+                await sleep(FixedChoices.messagesWriteRetryDelay)
+                if flush { await self?.flushHistory() } else { await self?.readHistory() }
+            }
         }
     }
 

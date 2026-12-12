@@ -323,6 +323,18 @@ private enum ModelFaultError: Error {
     case network
 }
 
+private func faultMatches(_ item: SecretItem, _ kinds: Set<String>) -> Bool {
+    switch item {
+    case .resetProof: kinds.contains("vault")
+    case .endedSession: kinds.contains("check")
+    case .session: kinds.contains("session")
+    case .signOutToken: kinds.contains("signOut")
+    case .accountKey, .syncedAccountKey, .localAccountKey, .pendingAccountKey, .keptAccountKey:
+        kinds.contains("accountKey")
+    default: false
+    }
+}
+
 /// Drives `AccountLifecycle.run` (the exact same planner and executor as `MessagesEngine`) over
 /// `InMemorySecretStore`, `ResetProofVault`, and an in-memory model server with per-step fault
 /// injection, verifying invariants I1-I4 after every event and after every fault-free `.start`.
@@ -414,21 +426,25 @@ private actor ModelHarness: AccountLifecycleExecutor {
     private func applyFaults(_ next: Faults) {
         faults = next
         let r = next.readRefused, w = next.writeRefused, d = next.deleteRefused
-        store.refusesRead = r.isEmpty ? nil : { Self.matches($0, r) }
-        store.refusesWrite = w.isEmpty ? nil : { Self.matches($0, w) }
-        store.refusesDelete = d.isEmpty ? nil : { Self.matches($0, d) }
-        store.refusesListing = next.listingRefused ? { true } : nil
-    }
-
-    private static func matches(_ item: SecretItem, _ kinds: Set<String>) -> Bool {
-        switch item {
-        case .resetProof: kinds.contains("vault")
-        case .endedSession: kinds.contains("check")
-        case .session: kinds.contains("session")
-        case .signOutToken: kinds.contains("signOut")
-        case .accountKey, .syncedAccountKey, .localAccountKey, .pendingAccountKey, .keptAccountKey:
-            kinds.contains("accountKey")
-        default: false
+        if r.isEmpty {
+            store.refusesRead = nil
+        } else {
+            store.refusesRead = { @Sendable (item: SecretItem) -> Bool in faultMatches(item, r) }
+        }
+        if w.isEmpty {
+            store.refusesWrite = nil
+        } else {
+            store.refusesWrite = { @Sendable (item: SecretItem) -> Bool in faultMatches(item, w) }
+        }
+        if d.isEmpty {
+            store.refusesDelete = nil
+        } else {
+            store.refusesDelete = { @Sendable (item: SecretItem) -> Bool in faultMatches(item, d) }
+        }
+        if next.listingRefused {
+            store.refusesListing = { @Sendable () -> Bool in true }
+        } else {
+            store.refusesListing = nil
         }
     }
 

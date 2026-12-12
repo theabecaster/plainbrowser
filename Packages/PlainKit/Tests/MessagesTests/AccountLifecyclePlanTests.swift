@@ -694,6 +694,71 @@ import Testing
         ])
     }
 
+    @Test func sessionAdoptionErasesInterruptedSignOutWithAbortBeforeWriteSession() {
+        let invalidInterrupted = AccountLifecycle.State(
+            session: .init(account: Self.a, tokenID: Self.t1, invalid: true, fileNamesSessionItem: true),
+            sessionItemTokenID: Self.t1,
+            checkTokenID: Self.t2,
+            pendingList: [Self.t1],
+            pendingItems: [Self.t1],
+            sessionEpoch: 3
+        )
+        let expectedErase = AccountLifecycle.EraseExpectation(
+            account: Self.a,
+            sessionItemTokenID: Self.t1,
+            sessionFileTokenID: Self.t1,
+            sessionEpoch: 3
+        )
+
+        // Same-account `.signIn` finishes the interrupted Sign Out's erase before `.writeSession`,
+        // with every step through `.writeSession` using `.abort`.
+        let signInSteps = AccountLifecycle.plan(invalidInterrupted, .signIn(account: Self.a, tokenID: Self.t4))
+        #expect(signInSteps == [
+            .init(.sweep(ending: true), onFailure: .abort),
+            .init(.ensureHeld(Self.t1), onFailure: .abort),
+            .init(.ensureHeld(Self.t2), onFailure: .abort),
+            .init(.erase(deleteAccountKey: false, expected: expectedErase), onFailure: .abort),
+            .init(.writeSession(account: Self.a, tokenID: Self.t4, expectedEpoch: 4), onFailure: .abort),
+            .init(.releaseCheck(expectedTokenID: Self.t2, expectedEpoch: 5), onFailure: .continueAndOwe),
+            .init(.forget(except: Self.a, expectedEpoch: 5), onFailure: .continueAndOwe),
+        ])
+
+        // Same-account `.confirmSwitch` and cross-account `.confirmSwitch` also plan one `.erase`
+        // (`.abort`) before `.writeSession`.
+        #expect(AccountLifecycle.plan(invalidInterrupted, .confirmSwitch(to: Self.a, tokenID: Self.t4)) == signInSteps)
+        #expect(AccountLifecycle.plan(invalidInterrupted, .confirmSwitch(to: Self.b, tokenID: Self.t4)) == [
+            .init(.sweep(ending: true), onFailure: .abort),
+            .init(.ensureHeld(Self.t1), onFailure: .abort),
+            .init(.ensureHeld(Self.t2), onFailure: .abort),
+            .init(.erase(deleteAccountKey: false, expected: expectedErase), onFailure: .abort),
+            .init(.writeSession(account: Self.b, tokenID: Self.t4, expectedEpoch: 4), onFailure: .abort),
+            .init(.releaseCheck(expectedTokenID: Self.t2, expectedEpoch: 5), onFailure: .continueAndOwe),
+            .init(.forget(except: Self.b, expectedEpoch: 5), onFailure: .continueAndOwe),
+        ])
+
+        // An orphan `.signOutToken` item (not yet in `pendingList`) is also recognized and erased.
+        let orphanInterrupted = AccountLifecycle.State(
+            session: .init(account: Self.a, tokenID: Self.t1, invalid: false, fileNamesSessionItem: true),
+            sessionItemTokenID: Self.t1,
+            pendingList: [],
+            pendingItems: [Self.t1],
+            sessionEpoch: 2
+        )
+        let orphanErase = AccountLifecycle.EraseExpectation(
+            account: Self.a,
+            sessionItemTokenID: Self.t1,
+            sessionFileTokenID: Self.t1,
+            sessionEpoch: 2
+        )
+        #expect(AccountLifecycle.plan(orphanInterrupted, .signIn(account: Self.a, tokenID: Self.t4)) == [
+            .init(.sweep(ending: true), onFailure: .abort),
+            .init(.ensureHeld(Self.t1), onFailure: .abort),
+            .init(.erase(deleteAccountKey: false, expected: orphanErase), onFailure: .abort),
+            .init(.writeSession(account: Self.a, tokenID: Self.t4, expectedEpoch: 3), onFailure: .abort),
+            .init(.forget(except: Self.a, expectedEpoch: 4), onFailure: .continueAndOwe),
+        ])
+    }
+
     @Test func signOutConfirmedRecordsWordWithAbortBeforeDropPending() {
         let state = AccountLifecycle.State(pendingList: [Self.t1], pendingItems: [Self.t1], vaultGeneration: 3)
         #expect(AccountLifecycle.plan(state, .signOutConfirmed(tokenID: Self.t1, word: .cannotSay)) == [

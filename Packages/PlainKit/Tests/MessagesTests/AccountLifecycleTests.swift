@@ -458,7 +458,154 @@ import Testing
         #expect(!FileManager.default.fileExists(atPath: storeFile.path), "messages.sqlite remained after interrupted Sign Out")
         #expect(try secrets.read(.session) == nil, "session token remained after interrupted Sign Out")
         #expect(await after.engine.pendingSignOutIDs().isEmpty)
+        #expect(await server.exact("POST /v1/auth/sign-out") == 1)
         try await after.engine.closeForTest()
+    }
+
+    private final class SessionWriteSnapshot: @unchecked Sendable {
+        private let lock = NSLock()
+        private var observedValue = false
+        private var sessionFileExistedValue = true
+        private var storeFileExistedValue = true
+
+        func record(sessionFileExists: Bool, storeFileExists: Bool) {
+            lock.withLock {
+                observedValue = true
+                sessionFileExistedValue = sessionFileExists
+                storeFileExistedValue = storeFileExists
+            }
+        }
+
+        var snapshot: (observed: Bool, sessionFileExisted: Bool, storeFileExisted: Bool) {
+            lock.withLock { (observedValue, sessionFileExistedValue, storeFileExistedValue) }
+        }
+    }
+
+    /// A crash after Sign Out's `.keepPending`, followed by a failed boot recovery, and then a
+    /// same-account sign-in before the pending sign-out is confirmed (review round 28): session
+    /// adoption finishes the interrupted Sign Out's local erase before writing the new session,
+    /// so old Messages store data and `session.json` are erased before adoption, and the old token
+    /// is still signed out once on the server later.
+    @Test func sameAccountSignInAfterFailedBootRecoveryErasesInterruptedSignOutStore() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "plain-lifecycle-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let secrets = InMemorySecretStore()
+        let cloud = InMemorySecretStore()
+        let before = await TestDevice.make(transport: server, baseURL: Self.base, secret: "x", secrets: secrets, directory: directory, cloud: cloud)
+        try await before.signUp(name: "ana", handle: "ana")
+        let oldStore = try #require(await before.engine.store)
+        try await oldStore.write { db in
+            try db.setEngineValue("test.interruptedSignOutMarker", Data("old-history".utf8))
+        }
+        let sessionFile = directory.appending(path: "session.json")
+        let storeFile = directory.appending(path: "messages.sqlite")
+        #expect(FileManager.default.fileExists(atPath: sessionFile.path))
+        #expect(FileManager.default.fileExists(atPath: storeFile.path))
+
+        // Crash right after `.keepPending`: pending sign-out is persisted, local session and store remain.
+        let raw = try #require(try secrets.read(.session))
+        let id = try #require(PendingSignOuts.id(of: raw))
+        try secrets.write(.signOutToken(id), raw)
+        try PendingSignOuts.write([id], in: directory)
+        try await before.engine.closeForTest()
+
+        // Restart with an unreadable vault so boot recovery fails and leaves the session invalid.
+        let refuseVaultListing: @Sendable () -> Bool = { true }
+        secrets.refusesListing = refuseVaultListing
+        let recovered = await TestDevice.make(transport: server, baseURL: Self.base, secret: "x", secrets: secrets, directory: directory, cloud: cloud)
+        await recovered.engine.boot()
+        #expect(FileManager.default.fileExists(atPath: sessionFile.path))
+        #expect(FileManager.default.fileExists(atPath: storeFile.path))
+
+        // Fault clears; keep the pending sign-out unconfirmed while signing in to the same account.
+        secrets.refusesListing = nil
+        await server.fail("/v1/devices/me/push", times: 1000)
+
+        let writeSnapshot = SessionWriteSnapshot()
+        let sessionPath = sessionFile.path
+        let storePath = storeFile.path
+        let observeSessionWrite: @Sendable (SecretItem) -> Bool = { item in
+            if case .session = item {
+                writeSnapshot.record(
+                    sessionFileExists: FileManager.default.fileExists(atPath: sessionPath),
+                    storeFileExists: FileManager.default.fileExists(atPath: storePath)
+                )
+            }
+            return false
+        }
+        secrets.refusesWrite = observeSessionWrite
+        try await recovered.engine.signInForDevelopment(name: "ana")
+        secrets.refusesWrite = nil
+
+        let observed = writeSnapshot.snapshot
+        #expect(observed.observed, "expected sign-in to write the new session item")
+        #expect(!observed.sessionFileExisted, "session.json was not erased before adopting the new session")
+        #expect(!observed.storeFileExisted, "messages.sqlite was not erased before adopting the new session")
+
+        try await eventually("ready") { await recovered.probe.account.isReady }
+        let newStore = try #require(await recovered.engine.store)
+        let marker = try await newStore.read { db in try db.engineValue("test.interruptedSignOutMarker") }
+        #expect(marker == nil, "old Messages store data survived same-account sign-in after interrupted Sign Out")
+        #expect(await recovered.engine.pendingSignOutIDs() == [id])
+        #expect(await server.exact("POST /v1/auth/sign-out") == 0)
+
+        // Later, once the network allows it, the old token is signed out on the server exactly once.
+        await server.fail("/v1/devices/me/push", times: 0)
+        await recovered.engine.retryPendingSignOut()
+        #expect(await recovered.engine.pendingSignOutIDs().isEmpty)
+        #expect(await server.exact("POST /v1/auth/sign-out") == 1)
+        #expect(await recovered.probe.account.isReady)
+        await recovered.engine.retryPendingSignOut()
+        #expect(await server.exact("POST /v1/auth/sign-out") == 1)
+        try await recovered.engine.closeForTest()
+    }
+
+    /// An interrupted Sign Out recovered offline by `checkEndedAccount()` after failed boot
+    /// recovery (review round 28): the erase is a Sign Out erase (`deleteAccountKey: false`), not
+    /// an account deletion, so the phone transitions to `.signedOut` with a nil session-end notice
+    /// rather than `.accountDeleted`.
+    @Test func offlineInterruptedSignOutRecoveryNeverShowsAccountDeletedNotice() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "plain-lifecycle-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let secrets = InMemorySecretStore()
+        let cloud = InMemorySecretStore()
+        let before = await TestDevice.make(transport: server, baseURL: Self.base, secret: "x", secrets: secrets, directory: directory, cloud: cloud)
+        try await before.signUp(name: "ana", handle: "ana")
+        let sessionFile = directory.appending(path: "session.json")
+        let storeFile = directory.appending(path: "messages.sqlite")
+        #expect(FileManager.default.fileExists(atPath: sessionFile.path))
+        #expect(FileManager.default.fileExists(atPath: storeFile.path))
+
+        // Crash right after `.keepPending`: pending sign-out is persisted, local session and store remain.
+        let raw = try #require(try secrets.read(.session))
+        let id = try #require(PendingSignOuts.id(of: raw))
+        try secrets.write(.signOutToken(id), raw)
+        try PendingSignOuts.write([id], in: directory)
+        try await before.engine.closeForTest()
+
+        // Restart with an unreadable vault so boot recovery fails and leaves the session invalid.
+        let refuseVaultListing: @Sendable () -> Bool = { true }
+        secrets.refusesListing = refuseVaultListing
+        let recovered = await TestDevice.make(transport: server, baseURL: Self.base, secret: "x", secrets: secrets, directory: directory, cloud: cloud)
+        await recovered.engine.boot()
+        #expect(FileManager.default.fileExists(atPath: sessionFile.path))
+        #expect(FileManager.default.fileExists(atPath: storeFile.path))
+
+        // Vault becomes readable while the network stays offline: pending retry gets no confirmation,
+        // and `checkEndedAccount()` finishes the interrupted Sign Out's local erase via `owed`.
+        secrets.refusesListing = nil
+        await server.fail("/v1/", times: 1000)
+        await recovered.engine.retryPendingSignOut()
+        await recovered.engine.checkEndedAccount()
+
+        try await eventually("signed out") { await recovered.probe.account == .signedOut }
+        #expect(await recovered.engine.accountState == .signedOut)
+        #expect(await recovered.engine.endNotice == nil, "interrupted Sign Out recovery falsely set a session-end notice")
+        #expect(await recovered.probe.sessionEnd == nil, "interrupted Sign Out recovery falsely emitted a session-end notice")
+        #expect(!FileManager.default.fileExists(atPath: sessionFile.path))
+        #expect(!FileManager.default.fileExists(atPath: storeFile.path))
+        #expect(await recovered.engine.pendingSignOutIDs() == [id])
+        try await recovered.engine.closeForTest()
     }
 
     /// A 426 is no confirmation: the token stays pending, and a build the server takes signs

@@ -1018,7 +1018,8 @@ account's before the first of them, and someone who has only the email inbox mus
     the vault without touching the current account. An interrupted Sign Out (a present session
     file whose `.session` token is listed or held as pending) keeps its pending sign-out until
     local erasure completes: `owed` plans that erase before deleting `.session` or signing the
-    token out, and pending-retry cleanup aborts `.dropPending` if the local erase fails.
+    token out, session adoption finishes it with `.abort` before `.writeSession`, and
+    pending-retry cleanup aborts `.dropPending` if the local erase fails.
   - Each Start Fresh sends the account's proofs as `ended` (base64url tokens, newest first),
     read before anything changes: an unresolved candidate overflow fails with `.offline`, and a
     Keychain that cannot read them fails with the keychain error; in both cases nothing is sent.

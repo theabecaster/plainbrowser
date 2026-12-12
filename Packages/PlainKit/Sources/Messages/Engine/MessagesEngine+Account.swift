@@ -2280,7 +2280,9 @@ extension MessagesEngine {
 
         case .erase(let deleteAccountKey, let expected, let checkSessionItem):
             try revalidateErase(expected, deleteAccountKey: deleteAccountKey, checkSessionItem: checkSessionItem)
-            performEraseLocal(deleteAccountKey: deleteAccountKey, notice: driver.eraseNotice)
+            // Only an account-deletion erase carries a session-end notice (e.g. `.accountDeleted`);
+            // non-deletion erases (interrupted Sign Out, account switch, local erase) never inherit it.
+            performEraseLocal(deleteAccountKey: deleteAccountKey, notice: deleteAccountKey ? driver.eraseNotice : nil)
 
         case .deleteEverything(let account, let scope):
             let effectiveScope: AccountLifecycle.DeletionScope =

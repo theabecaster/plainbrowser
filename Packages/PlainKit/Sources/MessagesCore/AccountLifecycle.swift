@@ -813,8 +813,9 @@ public enum AccountLifecycle {
         guard state.unreadable.isDisjoint(with: required) else {
             return [PlannedStep(.fail(.unreadableState), onFailure: .abort)]
         }
+        let interruptedSignOut = interruptedSignOutTokenID(in: state)
         var steps: [PlannedStep] = [PlannedStep(.sweep(ending: true), onFailure: .abort)]
-        if let old = state.sessionItemTokenID, old != tokenID {
+        if let old = state.sessionItemTokenID, old != tokenID || interruptedSignOut != nil {
             steps.append(PlannedStep(.ensureHeld(old), onFailure: .abort))
         }
         if let check = state.checkTokenID, check != state.sessionItemTokenID {
@@ -824,7 +825,9 @@ public enum AccountLifecycle {
             steps.append(PlannedStep(.scopePendingDeletes, onFailure: .abort))
         }
         var epoch = state.sessionEpoch
-        if eraseOldAccount {
+        // Finish either an account switch's old-account erase or a recognized interrupted Sign Out
+        // before `.writeSession`, so old local history and `session.json` never survive adoption.
+        if eraseOldAccount || interruptedSignOut != nil {
             steps.append(PlannedStep(
                 .erase(deleteAccountKey: false, expected: eraseExpectation(for: state)),
                 onFailure: .abort

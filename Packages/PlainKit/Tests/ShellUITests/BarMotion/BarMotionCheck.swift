@@ -167,6 +167,81 @@ struct BarMotionCheck {
             && drawn.minY >= screen.minY - 1.5 && drawn.maxY <= screen.maxY + 1.5
     }
 
+    /// What one try of a one-step reveal shows (`judgeReveal`): any failures seen in what was
+    /// recorded, and why the caller should try again when evidence is missing (`nil` when the
+    /// evidence is complete).
+    struct RevealVerdict {
+        var failures: [String] = []
+        var retry: String?
+    }
+
+    /// One try of a one-step reveal (the frame before, the reveal's frame, and the frame after),
+    /// judged in order: what was recorded first (a failure seen once fails the test, whatever
+    /// later tries show; only missing evidence is retried), then the resting-model check when the
+    /// reveal frame is on time or not morphing, and a retry reason when evidence is missing.
+    static func judgeReveal(before: Sample?, reveal: Sample, next: Sample?, resting: CGRect, screen: CGRect, tick: Double) -> RevealVerdict {
+        // Judge what was recorded on this try before deciding to retry: a failure seen once
+        // fails the test, whatever later tries show; only missing evidence is retried. Drawn
+        // as set, on screen, by the gesture's own rule (`BarMotionCheck.failingFrames`: a
+        // place the bar set lately, the probe's set-events included, in the order set).
+        func drawn(_ s: Sample) -> String {
+            String(format: "drawn %.1f,%.1f %.1fx%.1f, set %.1f,%.1f %.1fx%.1f", s.drawn.minX, s.drawn.minY, s.drawn.width, s.drawn.height,
+                   s.model.minX, s.model.minY, s.model.width, s.model.height)
+        }
+        var failures: [String] = []
+        // The frame before the reveal's (the hidden bar's), the reveal's, and the one after.
+        let window = [before, reveal, next].compactMap { $0 }
+        let failing = BarMotionCheck().failingFrames(window, tick: tick)
+        let revealIndex = before == nil ? 0 : 1
+        if failing.contains(revealIndex) {
+            failures.append("one-step reveal, the reveal's frame: \(drawn(reveal))")
+        }
+        // The frame after draws as set too. Opening the field holds the main thread (80 to 293
+        // ms in 8 runs of 8), so the frame after is late, and the search sheet's morph has moved
+        // the glass by then: a morph place set in the hold is among the probe's set-events, so
+        // it is read, not guessed. A glass still drawn hidden (below its resting place) or off
+        // screen fails. What the screen shows inside that hold is not seen: the probe runs on
+        // the main thread. So a glass kept hidden through the hold and shown just before the
+        // next sample passes, and that is intended (the lead's ruling of 2026-12-11). The test
+        // proves three things: the reveal's frame sets the glass at rest, it draws as set, and
+        // the first frame after the hold draws the glass shown on screen (not hidden or off
+        // screen). A time bound would flake (the hold reached 293 ms); the hold itself is a
+        // perf item, not this test's.
+        if let next {
+            let nextAsSet = !failing.contains(revealIndex + 1)
+            // Hidden is below the resting glass, and the morph only lifts the glass toward the
+            // field inside the window (`BarMotionCheck.shownAfterReveal`): a glass drawn lower
+            // than its rest (by more than 1.5 pt) is still hidden, and one outside the window
+            // is off screen.
+            let shown = shownAfterReveal(next.drawn, resting: resting, screen: screen)
+            let stillHidden = next.drawn.minY > resting.minY + 1.5
+            let offScreen = !shown && !stillHidden
+            let reason = stillHidden ? " (still hidden)" : (offScreen ? " (off screen)" : "")
+            if !(nextAsSet && shown) {
+                failures.append("one-step reveal, the frame after: \(drawn(next))\(reason)")
+            }
+        }
+        // The glass back at its resting place and size in the frame the bar is back, before
+        // the search sheet's morph scales the pill toward the field: every edge within a point
+        // of the resting glass. The morph may begin in that same frame (its first scale is
+        // still 1: under load, 3 runs of 5 sampled it so), so the frame is judged by the glass
+        // it set, not by whether the morph has begun. When the reveal's frame came after a
+        // missed tick and is already morphing, that resting-model evidence is missing: retry.
+        let gap = before.map { reveal.time - $0.time } ?? 0
+        if reveal.morphing && gap > 1.5 * tick {
+            return RevealVerdict(failures: failures, retry: "the reveal's frame was not sampled")
+        }
+        let m = reveal.model
+        if distance(m, resting) > 1 {
+            failures.append(String(format: "one-step reveal: the glass at rest (set %.1f,%.1f %.1fx%.1f, rests %.1f,%.1f %.1fx%.1f)",
+                                          m.minX, m.minY, m.width, m.height, resting.minX, resting.minY, resting.width, resting.height))
+        }
+        guard next != nil else {
+            return RevealVerdict(failures: failures, retry: "no frame after the reveal's")
+        }
+        return RevealVerdict(failures: failures, retry: nil)
+    }
+
     /// Drawn as set: each frame's drawn glass is within 1.5 pt of a place the bar set for it
     /// lately: this frame's model or the last frame's (the model may move after the frame's sample,
     /// before its commit), or any place the probe saw the bar set since the sample before last
@@ -186,6 +261,9 @@ struct BarMotionCheck {
     /// frame before, its drawn glass must be within 0.5 pt of the frame before's drawn glass: one
     /// place is one commit, and a commit draws the same pixels each frame, so two drawings more
     /// than pixel rounding apart cannot both be that place and one tolerance cannot be spent twice.
+    /// If it is more than 0.5 pt away, a drawing that cannot be the frame before's commit must be a
+    /// later one, so the frame picks again by the same rule among matching places strictly after
+    /// that index, and fails only when no later place fits.
     /// And no held frame while moving: the screen shows the newest commit
     /// each frame; a place already on screen shown again while the bar moved is a dropped frame,
     /// then the next frame jumps two steps. Held is geometric, not by set index: a repeated or near
@@ -205,6 +283,10 @@ struct BarMotionCheck {
         for s in frames {
             places += s.sets
             ends.append(places.count)
+        }
+        func pick(from pool: [(place: Int, distance: CGFloat)]) -> Int? {
+            (pool.filter { $0.distance <= 0.5 }.min(by: { $0.place < $1.place })
+                ?? pool.min(by: { $0.distance != $1.distance ? $0.distance < $1.distance : $0.place < $1.place }))?.place
         }
         var lastDrawn = -1
         var lastDrawnRect: CGRect?
@@ -230,18 +312,22 @@ struct BarMotionCheck {
                 continue
             }
             let inOrder = candidates.filter { $0.place >= lastDrawn }
-            let picked = inOrder.filter { $0.distance <= 0.5 }.min(by: { $0.place < $1.place })
-                ?? inOrder.min(by: { $0.distance != $1.distance ? $0.distance < $1.distance : $0.place < $1.place })
-            guard let place = picked?.place else {
+            guard var place = pick(from: inOrder) else {
                 failing.insert(index)
                 steps.append("frame \(index): \(describe), a place set before the one the frame before drew")
                 continue
             }
             // Only real set places (`>= 0`): `-1` is the placeholder before any set-event exists.
+            // A drawing that cannot be the frame before's commit must be a later one, if a later
+            // place fits.
             if place >= 0, place == lastDrawn, let lastDrawnRect, Self.distance(s.drawn, lastDrawnRect) > 0.5 {
-                failing.insert(index)
-                steps.append("frame \(index): \(describe), drawn off the place the frame before drew (one commit draws the same pixels)")
-                continue
+                if let later = pick(from: inOrder.filter { $0.place > lastDrawn }) {
+                    place = later
+                } else {
+                    failing.insert(index)
+                    steps.append("frame \(index): \(describe), drawn off the place the frame before drew (one commit draws the same pixels)")
+                    continue
+                }
             }
             if index > 1,
                Self.distance(s.drawn, previous.drawn) <= 0.1,

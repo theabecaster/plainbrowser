@@ -72,6 +72,17 @@ struct BarMotionCheckTests {
                                      hostText: "", wideHostText: "", morphing: false, sets: (sets ?? [model]).map(glass))
     }
 
+    /// A frame at `ticks` ticks with full glass rects (for one-step reveal checks, where the
+    /// glass's y position and morphing state matter).
+    private static func revealFrame(_ ticks: Double, _ progress: Double, drawn: CGRect, model: CGRect,
+                                    morphing: Bool = false, sets: [CGRect]? = nil) -> BarMotionCheck.Sample {
+        BarMotionCheck.Sample(time: ticks * tick, offset: 0, tracking: false, progress: progress,
+                              drawn: drawn, model: model,
+                              barTop: 0, barAlpha: 1, animations: 0, inset: 0, keys: "",
+                              host: .zero, hostAlpha: 0, wideHost: .zero, wideHostAlpha: 0,
+                              hostText: "", wideHostText: "", morphing: morphing, sets: sets ?? [model])
+    }
+
     private static func judged(_ frames: [BarMotionCheck.Sample]) -> BarMotionCheck.Judgement {
         BarMotionCheck().judge(frames)
     }
@@ -314,6 +325,19 @@ struct BarMotionCheckTests {
         #expect(result.steps.contains { $0.hasPrefix("frame 2: drawn") && $0.contains("drawn off the place") }, "\(result.steps)")
     }
 
+    /// Codex round 12's sequence: a settling reversal at 3x with sets `[[11.33], [10.33, 10],
+    /// [10.67]]` and drawn = model `[11.33, 10, 10.67]`. Frame 1 (`10`) picks `10.33` as the
+    /// earliest match within 0.5 pt, and frame 2 (`10.67`) would pick `10.33` too (0.34 pt away),
+    /// 0.67 pt from frame 1's drawing. Because frame 2 cannot be frame 1's commit, it picks again
+    /// among places strictly after `10.33` and lands on its own `10.67`, passing with no failures.
+    @Test func aSettlingReversalAtThreeXPasses() {
+        let frames = [Self.frame(0, 0.12, drawn: 11.33, model: 11.33, sets: [11.33]),
+                      Self.frame(1, 0.1, drawn: 10, model: 10, sets: [10.33, 10]),
+                      Self.frame(2, 0.11, drawn: 10.67, model: 10.67, sets: [10.67])]
+        let result = Self.judged(frames)
+        #expect(result.steps.isEmpty, "\(result.steps)")
+    }
+
     /// A short reveal window spanning a 0.2 s main-thread hold (`[before, reveal, next]`, where
     /// `next` still draws where the reveal drew while the model moved) passes when given the
     /// recording's 1/60 s tick: the 0.2 s gap counts as a missed tick instead of inflating the
@@ -327,8 +351,9 @@ struct BarMotionCheckTests {
         #expect(check.failingFrames(window, tick: Self.tick).isEmpty)
     }
 
-    /// After a one-step reveal, a glass drawn off screen above the window, or still hidden below
-    /// its resting place inside the window, fails.
+    /// Codex rounds 7–8: after a one-step reveal, a glass drawn off screen above the window, or
+    /// still hidden below its resting place inside the window, fails both `shownAfterReveal` and
+    /// `judgeReveal`.
     @Test func aRevealOffScreenFails() {
         let screen = CGRect(x: 0, y: 0, width: 402, height: 874)
         let resting = CGRect(x: 62, y: 780, width: 190, height: 48)
@@ -336,16 +361,85 @@ struct BarMotionCheckTests {
         let hidden = CGRect(x: 62, y: 800, width: 190, height: 48)
         #expect(!BarMotionCheck.shownAfterReveal(above, resting: resting, screen: screen))
         #expect(!BarMotionCheck.shownAfterReveal(hidden, resting: resting, screen: screen))
+
+        let before = Self.revealFrame(0, 2, drawn: hidden, model: hidden)
+        let reveal = Self.revealFrame(1, 0, drawn: resting, model: resting)
+        let aboveVerdict = BarMotionCheck.judgeReveal(
+            before: before, reveal: reveal, next: Self.revealFrame(2, 0, drawn: above, model: above),
+            resting: resting, screen: screen, tick: Self.tick)
+        #expect(aboveVerdict.failures.count == 1, "\(aboveVerdict.failures)")
+        #expect(aboveVerdict.failures.first?.contains("(off screen)") == true, "\(aboveVerdict.failures)")
+        #expect(aboveVerdict.retry == nil)
+
+        let hiddenVerdict = BarMotionCheck.judgeReveal(
+            before: before, reveal: reveal, next: Self.revealFrame(2, 0, drawn: hidden, model: hidden),
+            resting: resting, screen: screen, tick: Self.tick)
+        #expect(hiddenVerdict.failures.count == 1, "\(hiddenVerdict.failures)")
+        #expect(hiddenVerdict.failures.first?.contains("(still hidden)") == true, "\(hiddenVerdict.failures)")
+        #expect(hiddenVerdict.retry == nil)
     }
 
-    /// After a one-step reveal, a glass drawn at its resting place or lifted inside the window
-    /// passes.
+    /// Codex rounds 7–8: after a one-step reveal, a glass drawn at its resting place or lifted
+    /// inside the window passes both `shownAfterReveal` and `judgeReveal`.
     @Test func aRevealOnScreenPasses() {
         let screen = CGRect(x: 0, y: 0, width: 402, height: 874)
         let resting = CGRect(x: 62, y: 780, width: 190, height: 48)
+        let hidden = CGRect(x: 62, y: 800, width: 190, height: 48)
         let atRest = CGRect(x: 62, y: 780, width: 190, height: 48)
         let lifted = CGRect(x: 62, y: 300, width: 190, height: 48)
         #expect(BarMotionCheck.shownAfterReveal(atRest, resting: resting, screen: screen))
         #expect(BarMotionCheck.shownAfterReveal(lifted, resting: resting, screen: screen))
+
+        let before = Self.revealFrame(0, 2, drawn: hidden, model: hidden)
+        let reveal = Self.revealFrame(1, 0, drawn: resting, model: resting)
+        let atRestVerdict = BarMotionCheck.judgeReveal(
+            before: before, reveal: reveal, next: Self.revealFrame(2, 0, drawn: atRest, model: atRest),
+            resting: resting, screen: screen, tick: Self.tick)
+        #expect(atRestVerdict.failures.isEmpty, "\(atRestVerdict.failures)")
+        #expect(atRestVerdict.retry == nil)
+
+        let liftedVerdict = BarMotionCheck.judgeReveal(
+            before: before, reveal: reveal, next: Self.revealFrame(2, 0, drawn: lifted, model: lifted),
+            resting: resting, screen: screen, tick: Self.tick)
+        #expect(liftedVerdict.failures.isEmpty, "\(liftedVerdict.failures)")
+        #expect(liftedVerdict.retry == nil)
+    }
+
+    /// Codex round 9: a failure seen on a try is never hidden by a retry for missing evidence. A
+    /// late morphing reveal frame (gap 3 ticks, morphing true) with a frame after still drawn
+    /// hidden returns both the frame-after failure and a retry reason; the same late morphing
+    /// reveal with a correct frame after returns no failures and a retry reason; an on-time reveal
+    /// at rest with a correct frame after returns no failures and no retry.
+    @Test func aSeenFailureIsNotHiddenByARetry() {
+        let screen = CGRect(x: 0, y: 0, width: 402, height: 874)
+        let resting = CGRect(x: 62, y: 780, width: 190, height: 48)
+        let hidden = CGRect(x: 62, y: 800, width: 190, height: 48)
+        let lifted = CGRect(x: 62, y: 300, width: 190, height: 48)
+        let before = Self.revealFrame(0, 2, drawn: hidden, model: hidden)
+        let lateMorphing = Self.revealFrame(3, 0, drawn: hidden, model: lifted, morphing: true, sets: [resting, lifted])
+
+        let hiddenAfterLate = BarMotionCheck.judgeReveal(
+            before: before, reveal: lateMorphing,
+            next: Self.revealFrame(4, 0, drawn: hidden, model: lifted, morphing: true),
+            resting: resting, screen: screen, tick: Self.tick)
+        #expect(hiddenAfterLate.failures.count == 1, "\(hiddenAfterLate.failures)")
+        #expect(hiddenAfterLate.failures.first?.contains("the frame after") == true, "\(hiddenAfterLate.failures)")
+        #expect(hiddenAfterLate.failures.first?.contains("(still hidden)") == true, "\(hiddenAfterLate.failures)")
+        #expect(hiddenAfterLate.retry != nil)
+
+        let liftedAfterLate = BarMotionCheck.judgeReveal(
+            before: before, reveal: lateMorphing,
+            next: Self.revealFrame(4, 0, drawn: lifted, model: lifted, morphing: true),
+            resting: resting, screen: screen, tick: Self.tick)
+        #expect(liftedAfterLate.failures.isEmpty, "\(liftedAfterLate.failures)")
+        #expect(liftedAfterLate.retry != nil)
+
+        let onTime = BarMotionCheck.judgeReveal(
+            before: before,
+            reveal: Self.revealFrame(1, 0, drawn: hidden, model: resting),
+            next: Self.revealFrame(2, 0, drawn: lifted, model: lifted, morphing: true),
+            resting: resting, screen: screen, tick: Self.tick)
+        #expect(onTime.failures.isEmpty, "\(onTime.failures)")
+        #expect(onTime.retry == nil)
     }
 }

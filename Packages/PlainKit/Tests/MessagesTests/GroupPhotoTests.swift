@@ -548,7 +548,7 @@ import Testing
             let b = await title(ben, group), c = await title(cy, group)
             return b == "After" && c == "After"
         }
-        var stores: [MessagesStore] = []
+        var stores: [SessionStore] = []
         for d in [ana, ben, cy] { stores.append(try #require(await d.engine.store)) }
         let all = stores
         try await eventually("no photo to fetch anywhere", seconds: 30) {

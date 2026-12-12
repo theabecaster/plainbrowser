@@ -139,7 +139,7 @@ final class IsolatedApplication: XCUIApplication {
     private func applyMatrixRow() {
         let environment = ProcessInfo.processInfo.environment
         let extra = (environment["PLAIN_MATRIX_ARGS"] ?? "").split(separator: " ").map(String.init)
-        let applied = launchArguments.indices.contains { launchArguments[$0...].starts(with: extra) }
+        let applied = launchArguments.indices.contains { launchArguments.dropFirst($0).starts(with: extra) }
         if !extra.isEmpty, !applied { launchArguments += extra }
         switch environment["PLAIN_MATRIX_ORIENTATION"] {
         case "landscape": XCUIDevice.shared.orientation = .landscapeLeft

@@ -267,14 +267,6 @@ actor FakeServer: MessagesTransport {
         for c in waiting.removeValue(forKey: path) ?? [] { c.resume() }
     }
     func waitingCount(_ path: String) -> Int { waiting[path]?.count ?? 0 }
-    /// Answers to paths containing a held key are worked out, then wait until released: an
-    /// older answer arrives after a newer one.
-    private var answersHeld: [String: String?] = [:]
-    private var heldAnswers: [String: [CheckedContinuation<Void, Never>]] = [:]
-    /// From that account's devices alone, when named.
-    func holdAnswers(_ path: String, of name: String? = nil, _ held: Bool) { answersHeld[path] = held ? .some(name) : nil }
-    func releaseAnswers(_ path: String) { for c in heldAnswers.removeValue(forKey: path) ?? [] { c.resume() } }
-    func answersWaiting(_ path: String) -> Int { heldAnswers[path]?.count ?? 0 }
     /// Envelope rows still queued for an account's devices: none once its devices acknowledged them.
     func queuedEnvelopes(_ account: String) -> Int {
         (accounts[account]?.devices.keys).map { $0.reduce(0) { n, d in n + (queues[d] ?? []).filter { $0["kind"] as? String == "envelope" }.count } } ?? 0
@@ -599,16 +591,18 @@ actor FakeServer: MessagesTransport {
 
     /// Requests whose path contains a key are answered at once (the answer is what the server
     /// holds now) and the answer waits, undelivered, until it is released: a slow network.
-    private var heldAnswerPaths: Set<String> = []
+    /// From that account's devices alone, when named.
+    private var heldAnswerPaths: [String: String?] = [:]
     private var waitingAnswers: [String: [CheckedContinuation<Void, Never>]] = [:]
-    func holdAnswers(_ path: String) { heldAnswerPaths.insert(path) }
+    func holdAnswers(_ path: String) { heldAnswerPaths[path] = .some(nil) }
+    func holdAnswers(_ path: String, of name: String? = nil, _ held: Bool) { heldAnswerPaths[path] = held ? .some(name) : nil }
     func releaseAnswers(_ path: String) {
-        heldAnswerPaths.remove(path)
+        heldAnswerPaths[path] = nil
         for c in waitingAnswers.removeValue(forKey: path) ?? [] { c.resume() }
     }
     func answersWaiting(_ path: String) -> Int { waitingAnswers[path]?.count ?? 0 }
     /// New answers go at once again; the ones already held stay held until released.
-    func stopHoldingAnswers(_ path: String) { heldAnswerPaths.remove(path) }
+    func stopHoldingAnswers(_ path: String) { heldAnswerPaths[path] = nil }
 
     // MARK: Transport
 
@@ -632,7 +626,7 @@ actor FakeServer: MessagesTransport {
         }
         let answer = try await answer(request)
         let path = request.url?.path ?? ""
-        if let key = heldAnswerPaths.first(where: { path.contains($0) }) {
+        if let key = heldAnswerPaths.first(where: { path.contains($0.key) && ($0.value == nil || $0.value == session(request)?.name) })?.key {
             await withCheckedContinuation { waitingAnswers[key, default: []].append($0) }
         }
         return answer
@@ -697,9 +691,6 @@ actor FakeServer: MessagesTransport {
             return respond(request, r.status, body)
         }
         let (status, body) = handle(method, path, request)
-        if let key = answersHeld.first(where: { path.contains($0.key) && ($0.value == nil || $0.value == session(request)?.name) })?.key {
-            await withCheckedContinuation { heldAnswers[key, default: []].append($0) }
-        }
         for (key, (lieStatus, lieCode)) in lies where "\(method) \(path)".contains(key) {
             lies[key] = nil
             return respond(request, lieStatus, ["error": lieCode, "message": lieCode])

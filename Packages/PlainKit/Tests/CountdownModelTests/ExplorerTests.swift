@@ -365,6 +365,51 @@ struct ExplorerTests {
         #expect(consumed.alwaysFailures(cfg).contains { $0.property == "consumedStaysConsumed" })
     }
 
+    /// Round 12b (lead): the stop's exemptions in `stopActsAtOnce` and `noCardAfterCant` are
+    /// facts written at events, never the reducer's stop intents. From a held countdown with an
+    /// In, a reminder and a card, a Can't, then Plain suspended: a reducer that makes the stop's
+    /// removal and ends passes; one that skips the removal, or the card's end, keeps its own stop
+    /// intent open (the exemption of round 11) and still fails the property.
+    @Test("a stop's exemptions are facts written at events")
+    func stopExemptionsFromEvents() {
+        var cfg = Self.scenarios()[0].1
+        cfg.budget = Self.walkBudget
+        var all = cfg
+        all.families = Set(Family.allCases)
+        let (_, seed, _) = Explorer.seeds(cfg)[2]
+        #expect(seed.phones[0].request != nil && !seed.cardsOfR(0).isEmpty && seed.runs(0), "the seed has no reminder, no card, or Plain is not running")
+        var cov = Coverage()
+        var w = seed
+        w.apply(.tap(0, .cant), all, &cov)
+        #expect(w.expectedStop(0, cfg), "the Can't was not taken")
+        func stopFailures(_ x: World) -> [Failure] { x.alwaysFailures(cfg).filter { $0.property == "stopActsAtOnce" } }
+        var ok = w
+        ok.apply(.suspend(0), all, &cov)
+        #expect(stopFailures(ok).isEmpty, "\(stopFailures(ok))")
+        while ok.enabled(all).contains(.nApply(0)) { ok.apply(.nApply(0), all, &cov) }
+        while ok.enabled(all).contains(.aApply(0)) { ok.apply(.aApply(0), all, &cov) }
+        #expect(ok.phones[0].request == nil && ok.cardsOfR(0).isEmpty, "the stop left a reminder or a card")
+        #expect(stopFailures(ok).isEmpty, "\(stopFailures(ok))")
+        // The reducer skips the stop's removal: nothing ever removes the request.
+        var noRemoval = w
+        noRemoval.phones[0].nCalls.removeAll { !$0.isAdd }
+        noRemoval.phones[0].trace.removalsOut = 0
+        noRemoval.apply(.suspend(0), all, &cov)
+        #expect(noRemoval.phones[0].request != nil && noRemoval.phones[0].stopRemoveOpen, "the broken reducer's stop intent is closed")
+        #expect(stopFailures(noRemoval).contains { $0.detail.contains("request") })
+        // The reducer skips the card's end: no end decided, none issued.
+        var noEnd = w
+        let keep = noEnd.phones[0].aCalls.indices.filter { if case .end = noEnd.phones[0].aCalls[$0] { false } else { true } }
+        noEnd.phones[0].aCallsAt = keep.map { noEnd.phones[0].aCallsAt[$0] }
+        noEnd.phones[0].aCalls = keep.map { noEnd.phones[0].aCalls[$0] }
+        for i in noEnd.phones[0].cards.indices {
+            noEnd.phones[0].cards[i].endIssued = false
+            noEnd.phones[0].cards[i].endCallIssued = false
+        }
+        noEnd.apply(.suspend(0), all, &cov)
+        #expect(stopFailures(noEnd).contains { $0.detail.contains("card") })
+    }
+
     @Test("the plan's tables list exactly the model's rows")
     func tablesMatchPlan() throws {
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()

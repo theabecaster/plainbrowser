@@ -52,24 +52,29 @@ extension World {
             }
             // Round 7: and gone, not only being ended, within one tick of the later of the Can't and
             // the first finished pass of a running Plain after the card appeared.
-            if ph.stopLc != nil {
-                for c in cardsOfR(p) where c.checked && server.now > max(c.checkedAt, ph.stopAt) + 1 {
+            // Round 12: the stop and its moment are the oracle's (the Can't in the tap log, taken
+            // at `takenAt`), never the reducer's `stopLc`; the exemptions are ghosts written at
+            // the card's events (`checked`, `appearedAt`, `endCallIssued`).
+            let stopLc = expectedStopLc(p, cfg)
+            if let s = stopLc {
+                let stopAt = stopTakenAt(p, s)
+                for c in cardsOfR(p) where c.checked && server.now > max(c.checkedAt, stopAt) + 1 {
                     out.append(Failure(property: "noCardAfterCant", phone: p,
                                        detail: "card \(c.id) still live at \(server.now), more than a tick after the Can't and Plain's pass"))
                 }
                 // A card Plain has not seen yet goes within a tick while Plain runs without a break:
                 // only a killed or suspended wake, or a phone locked since a restart, keeps it longer (R5).
                 for c in cardsOfR(p) where !c.checked && runs(p)
-                    && server.now > max(c.appearedAt, ph.runningSince, ph.stopAt) + 1 {
+                    && server.now > max(c.appearedAt, ph.runningSince, stopAt) + 1 {
                     out.append(Failure(property: "noCardAfterCant", phone: p,
                                        detail: "card \(c.id) still live at \(server.now) while Plain ran since \(ph.runningSince)"))
                 }
             }
-            if ph.stopLc != nil {
-                let ending = Set(ph.aCalls.compactMap { if case .end(let id, _) = $0 { id } else { nil } })
+            if stopLc != nil {
                 // R5 (owner-accepted): a pushed card that appeared after the Can't may stay only
-                // until the first pass of a running Plain finishes (`checked`); then it is ending.
-                for c in cardsOfR(p) where !ending.contains(c.id) && !(c.pushed && !c.checked) {
+                // until the first pass of a running Plain finishes (`checked`); then it is ending
+                // (its end call issued, written by `pushA`).
+                for c in cardsOfR(p) where !c.endCallIssued && !(c.pushed && !c.checked) {
                     out.append(Failure(property: "noCardAfterCant", phone: p, detail: "card \(c.id) is live, not being ended, after the Can't"))
                 }
             }
@@ -156,30 +161,34 @@ extension World {
                                        detail: "card \(c.id) draws revision \(c.drawn.rev), the tap wrote \(ph.tapRev)"))
                 }
             }
-            // A stop acts at once: once its intents are closed no request is pending, except one an
-            // add in flight is about to remove at its second mark check (§13.3), one iOS added after
-            // Plain died or was suspended (R1 (2): `checked` false), one whose removal died with
-            // its process (R1 (3), `orphaned`), or one a running Plain removes next (instant).
-            if ph.stopLc != nil, !ph.stopRemoveOpen, let r = ph.request, r.checked, !ph.orphaned, !ph.removalInFlight, !runs(p) {
-                var addInFlight = false
-                if case .remAdd = ph.op?.kind { addInFlight = true }
-                if case .remAdd = ph.fastOp?.kind { addInFlight = true }
-                if case .arming = ph.rem { addInFlight = true }
-                if !addInFlight {
-                    out.append(Failure(property: "stopActsAtOnce", phone: p, detail: "a request is pending under a closed stop"))
+            // A stop acts at once: while Plain is not running (a running Plain removes next,
+            // instant), no request is pending under the stop. Round 12: the stop is the oracle's,
+            // and each exemption is a witness of a stated ordering (§13.9) written by ghost code at
+            // its events, never a field the reducer decides (its stop intents, op kinds, record):
+            // R1 (1) a removal issued that iOS has not applied (`removalsOut`, counted at the
+            // issue and the landing); R1 (2) a request iOS added that no running Plain has seen
+            // since (`checked` false: written false at the landing, true at the add's result or a
+            // pass with no continuation waiting); an add that was on its way when the stop was
+            // taken (its op begun or its call out, written by the Can't's intake and carried to
+            // the landing) whose continuation still waits to make its second mark check (§13.3);
+            // R1 (3) the crash event found the request pending while a ring would be wrong
+            // (`ringWrong`, the oracle) and no removal issued for it (`diedOwing`).
+            if stopLc != nil, let r = ph.request, !runs(p) {
+                let addOnItsWay = r.inFlightAtStop && r.waiter
+                if ph.trace.removalsOut == 0, r.checked, !addOnItsWay, !r.diedOwing {
+                    out.append(Failure(property: "stopActsAtOnce", phone: p, detail: "a request is pending under the stop with no witness of R1"))
                 }
             }
-            // The same for cards: once the stop's ends are closed no card of the countdown is live,
-            // except one that appeared (a local start that landed late, a push-to-start) with no
-            // pass of a running Plain finished since (residual R5: `checked` false: killed,
-            // suspended, or before the first unlock), one whose start is still in flight in this
-            // process (its own check after the call ends it), or one whose end call is made.
-            if ph.stopLc != nil, ph.stopEndOpen.isEmpty, !runs(p) {
-                var startInFlight = false
-                if case .cardStart = ph.op?.kind { startInFlight = true }
-                let ending = Set(ph.ending + ph.aCalls.compactMap { if case .end(let id, _) = $0 { id } else { nil } })
-                for c in mine where c.checked && !startInFlight && !ending.contains(c.id) {
-                    out.append(Failure(property: "stopActsAtOnce", phone: p, detail: "card \(c.id) is live under a closed stop"))
+            // The same for cards: while Plain is not running, every card of the countdown under
+            // the stop has its end issued (the stop's intake issues the ends of the cards live then;
+            // a card that appeared later is ended by the first pass that sees it: `endIssued`,
+            // written where Plain decides an end or makes its call), except one that appeared (a
+            // local start that landed late, a push-to-start) with no pass of a running Plain
+            // finished since (residual R5: `checked` false: killed, suspended, or before the first
+            // unlock).
+            if stopLc != nil, !runs(p) {
+                for c in mine where c.checked && !c.endIssued && !c.endCallIssued {
+                    out.append(Failure(property: "stopActsAtOnce", phone: p, detail: "card \(c.id) is live under the stop and Plain has not ended it"))
                 }
             }
             // An ended countdown never shows as running once the server's zero update reached the
@@ -656,7 +665,10 @@ extension World {
     /// The local stop (§13.7), from history: the latest Can't owns it from its tap, unless it
     /// answered nothing when judged (void, cancelled, not answerable: not merely late); a newer
     /// In or Late lifts it when drained as an answer or unread.
-    func expectedStop(_ p: Int, _ cfg: Config) -> Bool {
+    func expectedStop(_ p: Int, _ cfg: Config) -> Bool { expectedStopLc(p, cfg) != nil }
+
+    /// The lc of the Can't that holds the stop, from history (`expectedStop`).
+    func expectedStopLc(_ p: Int, _ cfg: Config) -> Int? {
         var stop: Int?
         for m in phones[p].tapLog.filter({ $0.acct == .r }).sorted(by: { $0.lc < $1.lc }) {
             if m.value == .cant {
@@ -672,7 +684,34 @@ extension World {
                 if unreadWhenDrained(m, j) || fate(m, cfg) != .notMade { stop = nil }
             }
         }
-        return stop != nil
+        return stop
+    }
+
+    /// Round 12: the stop's moment, the server time Plain took the Can't (`TapRecord.takenAt`).
+    func stopTakenAt(_ p: Int, _ lc: Int) -> Int {
+        phones[p].tapLog.first(where: { $0.lc == lc })?.takenAt ?? 0
+    }
+
+    /// Round 12: why a ring of request `r` would be wrong now, from history and the ghosts only
+    /// (never the reducer's stop, record, fold or predicates): the words of a hidden message, a
+    /// stop (the Can't in the tap log), an NSE mark (the extension's durable file), a change
+    /// that ends Wants (`historyWants`), an add made for an end before the one stored (a +5
+    /// read: it would ring early), a second ring, the late grace past, or a record written
+    /// consumed (`Trace.consumed`, written at the record's write). Nil: a ring would be right.
+    func ringWrong(_ p: Int, _ r: Request, _ cfg: Config) -> String? {
+        let ph = phones[p]
+        let rep = replay(ph.stored, cfg)
+        if !r.redacted && rep.hidden { return "rang with the words of a hidden message" }
+        if expectedStop(p, cfg) || ph.nseMark || (rep.held && historyWants(p, cfg) != true) {
+            return "rang after a stop, an NSE mark, or a change this phone had processed"
+        }
+        if rep.held, r.end < rep.end, now(p).map({ $0 < rep.end }) ?? true {
+            return "rang before the end this phone had stored (a +5 it had read)"
+        }
+        if ph.rings >= 1 { return "rang twice" }
+        if rep.held, let n = now(p), n >= rep.end + cfg.grace { return "rang past the late grace" }
+        if ph.trace.consumed { return "rang after the reminder was consumed (G8)" }
+        return nil
     }
 
     /// `Wants` (§13.6) from history: answerable now, the shown answer In or Late and lifted, no stop.

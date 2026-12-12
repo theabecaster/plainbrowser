@@ -528,9 +528,21 @@ struct Request: Hashable, Sendable {
     /// Ghost: a running Plain has seen this request since iOS applied the add that made it (the
     /// add's own second check, or any later pass). False is the witness of R1 ordering (2): the
     /// add completed in iOS after Plain died or was suspended, before its second check (§13.9).
+    /// Round 12: written only at events: false when iOS applies the add; true at the add's own
+    /// result (its second check) or after any event that leaves a Plain process running while no
+    /// continuation waits for this add's result (`waiter`).
     var checked = true
     /// Round 9: its fire moment is 2 s or less ahead (§13.3 step 1 "due"), inside the last tick.
     var dueOpen = false
+    /// Round 12 ghosts, written at the add's events: `inFlightAtStop` the add that made it was on
+    /// its way when the current stop was taken (its op had begun, or its call was out: written by
+    /// the Can't's intake, carried by the call to its landing); `waiter` a continuation waits for
+    /// its result (set at landing from the call, cleared by the result and by a crash);
+    /// `diedOwing` the crash event found Plain running with this request pending while a ring
+    /// would be wrong (R1 (3)), cleared once Plain runs again.
+    var inFlightAtStop = false
+    var waiter = false
+    var diedOwing = false
 }
 
 enum Words: UInt8, Hashable, Sendable { case generic, full, redacted }
@@ -581,6 +593,8 @@ struct Card: Hashable, Sendable {
     /// own end, never gone (G13).
     var verifiedAtStart = false
     var endIssued = false
+    /// Round 12 ghost: Plain's end call for it has been issued (`pushA`).
+    var endCallIssued = false
     /// Ghost: a running Plain has seen this card since ActivityKit applied its start. False is the
     /// witness of residual R5: a start that completed after Plain died or was suspended (§13.9).
     var checked = true
@@ -595,7 +609,8 @@ enum NCall: Hashable, Sendable {
     /// An add: the interval Plain computed from its clock at the call; iOS counts it from when it
     /// applies the add, so an add applied late fires late (the pass then replaces it, §13.3).
     /// `by`: the continuation waiting for its callback (nil once its process died).
-    case add(interval: Int, redacted: Bool, by: Holder?, at: Int, end: Int)
+    /// `atStop` (round 12 ghost): the add was on its way when the current stop was taken.
+    case add(interval: Int, redacted: Bool, by: Holder?, at: Int, end: Int, atStop: Bool)
     /// A removal of the request (pending), submitted at server time `at`.
     case remove(at: Int)
 }
@@ -695,6 +710,9 @@ struct Op: Hashable, Sendable {
     var sawFire = false
     /// The call failed (an error, or authorization off).
     var failed = false
+    /// Round 12 ghost, written by a Can't's intake: this op had begun when the stop was taken (an
+    /// add it makes is on its way at the stop, `NCall.add.atStop`). Never read by the reducer.
+    var atStop = false
 }
 
 enum Holder: UInt8, Hashable, Sendable { case queue, fast, nse }
@@ -717,8 +735,6 @@ struct Phone: Hashable, Sendable {
     /// The server time each card call in `aCalls` was made (same order): every ActivityKit call
     /// lands within one tick of being made (round 7), like every notification call.
     var aCallsAt: [Int] = []
-    /// The server time the current stop was taken (round 7: `noCardAfterCant`'s time bound).
-    var stopAt = 0
     /// Ghosts (round 7): Plain's process ran after the last event, and since when without a break.
     var wasRunning = false
     var runningSince = 0
@@ -787,9 +803,6 @@ struct Phone: Hashable, Sendable {
     var tapRev = -2
     /// The cards live when the last tap wrote the record: the ones it must redraw at once.
     var tapCards: [Int] = []
-    /// R1 ordering (3): the process that read a change ending `Wants` died before its removal,
-    /// with no Plain process running since (§13.9).
-    var orphaned = false
     /// Rings with a witness of R1 ordering (2) or (3).
     var orphanRings = 0
     /// Ghost: the NSE was killed after receiving a change and before its first removal (R1 (4)).
@@ -877,6 +890,9 @@ struct TapRecord: Hashable, Sendable {
     var lostAtSignOut = false
     /// Round 9 ghost: made on the delivered reminder's row (§13.7: if it answers nothing, the row goes).
     var fromRow = false
+    /// Round 12 ghost: the server time Plain took the tap (its intake), clamped like the round-7
+    /// time ghosts; for a Can't, the stop's moment (`noCardAfterCant`'s time bound).
+    var takenAt = 0
     /// Round 10 ghost, written by its drain from the trace: when it was validated, a queue read
     /// that began after it had finished (or timed out), or no read was owed (not signed in; round
     /// 12: a read is owed before S's send is accepted too). False is a failure of
@@ -930,6 +946,12 @@ struct Trace: Hashable, Sendable {
     /// foreground since (§13.4: a refused start waits for the next foreground), written by those
     /// events. Never the reducer's `startRefused`.
     var startRefused = false
+    /// Round 12, R1 (1): removal calls issued (Plain's or the NSE's) that iOS has not applied yet,
+    /// counted at the issue and the landing events.
+    var removalsOut = 0
+    /// Round 12, R5: the local card starts on their way (call out, or op begun) when a Can't was
+    /// taken, by card id, written by the Can't's intake.
+    var startsOutAtStop: Set<Int> = []
 }
 
 /// Round 12: why a reminder may be recorded consumed (§13.3 step 1, G8, R1b, R34).
@@ -1028,15 +1050,20 @@ extension Card {
 
 extension NCall {
     var isAdd: Bool { if case .add = self { true } else { false } }
-    var by: Holder? { if case .add(_, _, let b, _, _) = self { b } else { nil } }
+    var by: Holder? { if case .add(_, _, let b, _, _, _) = self { b } else { nil } }
     /// The server time the call was made: every notification call reaches iOS within one tick.
     var at: Int {
         switch self {
-        case .add(_, _, _, let a, _), .remove(let a): a
+        case .add(_, _, _, let a, _, _), .remove(let a): a
         }
     }
+    /// Round 12 ghost: an add out when a stop is taken is on its way at the stop.
+    func markedAtStop() -> NCall {
+        if case .add(let i, let r, let b, let at, let e, _) = self { return .add(interval: i, redacted: r, by: b, at: at, end: e, atStop: true) }
+        return self
+    }
     func orphaned() -> NCall {
-        if case .add(let i, let r, _, let at, let e) = self { return .add(interval: i, redacted: r, by: nil, at: at, end: e) }
+        if case .add(let i, let r, _, let at, let e, let s) = self { return .add(interval: i, redacted: r, by: nil, at: at, end: e, atStop: s) }
         return self
     }
 }

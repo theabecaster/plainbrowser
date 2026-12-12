@@ -383,7 +383,7 @@ extension World {
         for c in phones[p].nCalls.reversed() {
             switch c {
             case .remove: return false
-            case .add(_, let redacted, _, _, _): if !words || !redacted { return true }
+            case .add(_, let redacted, _, _, _, _): if !words || !redacted { return true }
             }
         }
         return false

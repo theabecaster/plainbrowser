@@ -589,6 +589,7 @@ extension World {
         case .nseApply(let p):
             phones[p].request = nil
             phones[p].nseRemovalAt = nil
+            phones[p].trace.removalsOut -= 1
             cov.hit("ios.nseRemovalApplied")
         case .dispatch(let p):
             send(p, cfg, &cov)
@@ -630,11 +631,8 @@ extension World {
             // R1 ordering (3): the read stored a change that ends Wants; the process died before
             // its lock-free removal.
             store(p, visibleLog(), cfg, &cov)
-            // A change that ends Wants, or a +5 that makes the pending request ring early. Round 12:
-            // the witness is the oracle's (Wants from history), never the reducer's predicate.
-            if fold(p, cfg).held, historyWants(p, cfg) != true || (phones[p].request.map { earlyFor(p, $0, cfg) } ?? false) {
-                phones[p].orphaned = true
-            }
+            // A change that ends Wants, or a +5 that makes the pending request ring early: the
+            // crash event writes the witness (round 12: from the oracle, `crash`).
             crash(p, cfg, &cov)
             cov.hit("R1.readThenCrash")
         case .callFails(let p, let card):
@@ -651,7 +649,7 @@ extension World {
         case .reboot(let p):
             crash(p, cfg, &cov)
             // The calls that reached iOS before the restart are applied; the cards end anyway.
-            if phones[p].nseRemovalAt != nil { phones[p].request = nil; phones[p].nseRemovalAt = nil }
+            if phones[p].nseRemovalAt != nil { phones[p].request = nil; phones[p].nseRemovalAt = nil; phones[p].trace.removalsOut -= 1 }
             while !phones[p].nCalls.isEmpty { applyNCall(p, cfg, &cov) }
             phones[p].aCalls = []
             phones[p].aCallsAt = []
@@ -752,7 +750,8 @@ extension World {
         // check it. A card is acted on by the pass (an end is a call), so it counts as seen once a
         // running Plain's pass has nothing left to do.
         for p in phones.indices where runs(p) {
-            if phones[p].request?.checked == false, !callbackPending(p, add: true) { phones[p].request?.checked = true }
+            // Round 12: from the request's own ghosts (no continuation waits for its result).
+            if phones[p].request?.checked == false, phones[p].request?.waiter == false { phones[p].request?.checked = true }
             if phones[p].op == nil, phones[p].fastOp == nil, !instantWork(p, cfg) {
                 for i in phones[p].cards.indices where !phones[p].cards[i].checked {
                     phones[p].cards[i].checked = true
@@ -764,11 +763,9 @@ extension World {
         for p in phones.indices where phones[p].hideResidual {
             if !(phones[p].hidden && cardsOfR(p).contains(where: { $0.drawn.words == .full })) { phones[p].hideResidual = false }
         }
-        // Ghost: an orphaned removal ends when its request is gone or Plain runs again (a running
-        // process does an owed removal before time moves: `blocksTick`).
-        for p in phones.indices where phones[p].orphaned {
-            if phones[p].request == nil || runs(p) { phones[p].orphaned = false }
-        }
+        // Ghost: an orphaned removal ends when Plain runs again (a running process does an owed
+        // removal before time moves: `blocksTick`); it goes with its request.
+        for p in phones.indices where runs(p) && phones[p].request?.diedOwing == true { phones[p].request?.diedOwing = false }
         for p in phones.indices where phones[p].nseOrphaned {
             if phones[p].request == nil || runs(p) { phones[p].nseOrphaned = false }
         }
@@ -784,7 +781,7 @@ extension World {
         let floor = server.now - 2
         for p in phones.indices {
             phones[p].runningSince = runs(p) ? max(phones[p].runningSince, floor) : 0
-            phones[p].stopAt = phones[p].stopLc == nil ? 0 : max(phones[p].stopAt, floor)
+            for i in phones[p].tapLog.indices { phones[p].tapLog[i].takenAt = max(phones[p].tapLog[i].takenAt, floor) }
             phones[p].aCallsAt = phones[p].aCallsAt.map { max($0, floor) }
             for i in phones[p].cards.indices {
                 if phones[p].cards[i].checked {
@@ -839,12 +836,21 @@ extension World {
         guard ph.request != nil || ph.nCalls.contains(where: \.isAdd) else { return }
         if case .remove? = ph.nCalls.last { return }
         phones[p].nCalls.append(.remove(at: server.now))
+        // Ghost (round 12): a removal issued, not yet applied (R1 (1)).
+        phones[p].trace.removalsOut += 1
     }
 
     /// A card call is the system's once made: queued with the time it was made.
     mutating func pushA(_ p: Int, _ c: ACall) {
         phones[p].aCalls.append(c)
         phones[p].aCallsAt.append(server.now)
+        // Round 12 ghosts, written at the call's issue.
+        switch c {
+        case .end(let id, _):
+            for i in phones[p].cards.indices where phones[p].cards[i].id == id { phones[p].cards[i].endCallIssued = true }
+        case .start, .redraw:
+            break
+        }
     }
 
     mutating func popA(_ p: Int) -> ACall {
@@ -918,18 +924,24 @@ extension World {
     mutating func submitNSERemoval(_ p: Int) {
         let ph = phones[p]
         guard ph.request != nil || ph.nCalls.contains(where: \.isAdd) else { return }
-        if ph.nseRemovalAt == nil { phones[p].nseRemovalAt = server.now }
+        if ph.nseRemovalAt == nil {
+            phones[p].nseRemovalAt = server.now
+            phones[p].trace.removalsOut += 1
+        }
     }
 
     mutating func crash(_ p: Int, _ cfg: Config, _ cov: inout Coverage) {
         phones[p].readInFlight = nil
         phones[p].trace.readStart = nil
-        // R1 (3), round 7: the process knew a removal was owed (its next reminder work is one: a
-        // clock that moved the ring past the grace, a +5, a mark) and died before making it.
-        if runs(p), pending(p), phones[p].account == .r, case .begin(.remRemove, _)? = reminderStep(p, desired(p, cfg, cards: false), cfg) {
-            phones[p].orphaned = true
+        // R1 (3), round 7: the process knew a removal was owed and died before making it.
+        // Round 12: the witness is written by this event from the oracle (a ring now would be
+        // wrong: a stop, a change, a +5, the grace, the words), with no removal issued for it.
+        if runs(p), phones[p].trace.removalsOut == 0, let r = phones[p].request, ringWrong(p, r, cfg) != nil {
+            phones[p].request?.diedOwing = true
             cov.hit("R1.3.diedOwingRemoval")
         }
+        // The continuation waiting for an add's result dies with the process.
+        phones[p].request?.waiter = false
         // The Hide's card redraws die with it: residual R4 (§13.9).
         if phones[p].hidden, cardsOfR(p).contains(where: { $0.drawn.words == .full }) { phones[p].hideResidual = true }
         phones[p].app = .dead
@@ -965,13 +977,16 @@ extension World {
         switch c {
         case .remove:
             phones[p].request = nil
+            phones[p].trace.removalsOut -= 1
             cov.hit("ios.removalApplied")
-        case .add(let interval, let redacted, let by, _, let end):
+        case .add(let interval, let redacted, let by, _, let end, let atStop):
             let ok = phones[p].notifAuth
             if ok {
                 // A time-interval trigger counts from when iOS takes the add: one applied late
-                // fires late (the pass replaces it, §13.3 step 4).
-                phones[p].request = Request(fire: server.now + interval, redacted: redacted, end: end, checked: false)
+                // fires late (the pass replaces it, §13.3 step 4). Round 12 ghosts: the add was on
+                // its way at the stop (from its call), and a continuation waits for its result.
+                phones[p].request = Request(fire: server.now + interval, redacted: redacted, end: end, checked: false,
+                                            inFlightAtStop: atStop, waiter: by != nil)
                 if by == nil { cov.hit("R1.2.addAfterDeath") }
             }
             callback(p, by, failed: !ok)
@@ -996,7 +1011,12 @@ extension World {
                                 staleWall: stale, wallAtWrite: wall, checked: false)
                 phones[p].cards.append(card)
                 if by == nil { cov.hit("R5.startAfterDeath") }
-                if phones[p].stopLc != nil { phones[p].cardAfterCant = phones[p].cardAfterCant ?? "a local card started after the Can't" }
+                // Round 12: written at the start's landing, against the stop the oracle finds in the
+                // tap log (never the reducer's), with the start's issue against the Can't's intake.
+                if expectedStopLc(p, cfg) != nil {
+                    let when = phones[p].trace.startsOutAtStop.contains(id) ? "on its way at the Can't" : "issued after the Can't"
+                    phones[p].cardAfterCant = phones[p].cardAfterCant ?? "a local card started after the Can't (\(when))"
+                }
             }
         case .end(let id, _):
             phones[p].cards.removeAll { $0.id == id }
@@ -1132,15 +1152,23 @@ extension World {
         let postEnd = v == .none && f.held && f.state == .running && n.map { $0 >= f.end } == true
         // Round 12 ghost: unread at intake, from the events this phone had stored at the tap.
         phones[p].tapLog.append(TapRecord(lc: lc, value: v, moment: n, at: at, acct: phones[p].account,
-                                          gap: phones[p].historyIncomplete, unreadAtTap: phones[p].stored & 1 == 0, fromRow: fromRow))
+                                          gap: phones[p].historyIncomplete, unreadAtTap: phones[p].stored & 1 == 0, fromRow: fromRow,
+                                          takenAt: server.now))
         var firedNow = false
         if v == .cant {
             // The stop's first removal comes before anything else, without the lock (§13.7): a
             // process killed after it has removed the reminder; one killed before it never took
             // the tap. The second removal, under the lock, catches an add that was in flight.
             firedNow = cantFirstRemoval(p, cfg, &cov)
+            // Round 12 ghosts, written by the stop's intake: what is on its way at the stop. An
+            // add whose op had begun or whose call is out (its own second check removes what it
+            // brings, §13.3), and the local card starts out (R5's late start).
+            phones[p].op?.atStop = true
+            phones[p].fastOp?.atStop = true
+            phones[p].nCalls = phones[p].nCalls.map { $0.markedAtStop() }
+            for c in phones[p].aCalls { if case .start(let id, _, _, _, _, _) = c { phones[p].trace.startsOutAtStop.insert(id) } }
+            if let id = phones[p].startIntent { phones[p].trace.startsOutAtStop.insert(id) }
             phones[p].stopLc = lc
-            phones[p].stopAt = server.now
             phones[p].stopMark = true
             phones[p].stopRemoveOpen = true
             phones[p].stopEndOpen = cardsOfR(p).map(\.id)
@@ -1335,37 +1363,20 @@ extension World {
         phones[p].fastOp?.sawFire = true
         guard ph.notifAuth else { cov.hit("fire.silentNotificationsOff"); return }
         let serverFold = foldEvents(server.log, stored: (1 << UInt64(server.log.count)) - 1, cfg)
-        // Round 12: a change this phone had processed is judged by the oracle (Wants from
-        // history), never by the reducer's predicate.
-        let known = ph.stopMark || ph.nseMark || (fold(p, cfg).held && historyWants(p, cfg) != true)
-        var bad: String?
-        if r.redacted == false && ph.hidden {
-            bad = "rang with the words of a hidden message"
-        } else if known {
-            bad = "rang after a stop, an NSE mark, or a change this phone had processed"
-        } else if earlyFor(p, r, cfg) {
-            // Round 6: checked against the end this phone stored, not only at quiescence.
-            bad = "rang before the end this phone had stored (a +5 it had read)"
-        } else if ph.rings >= 1 {
-            bad = "rang twice"
-        } else if let n = now(p), n >= fold(p, cfg).end + cfg.grace {
-            // Never past the late grace, on this phone's own clock (§13.3 step 4, G3).
-            bad = "rang past the late grace"
-        } else if ph.rem == .consumed {
-            bad = "rang after the reminder was consumed (G8)"
-        }
-        // A wrong ring is exempt only with a witness of a stated ordering (§13.9): (1) a removal
-        // submitted less than a tick before and not yet applied; (2) the request came from an add
-        // iOS applied after Plain died or was suspended, with no Plain run since; (3) the process
-        // that read the change died before its removal, with no Plain run since.
+        // Round 12: whether the ring is wrong is the oracle's (`ringWrong`), never the reducer's.
+        let bad = ringWrong(p, r, cfg)
+        // A wrong ring is exempt only with a witness of a stated ordering (§13.9), each written at
+        // its events (round 12): (1) a removal issued and not yet applied; (2) the request came
+        // from an add iOS applied after Plain died or was suspended, with no Plain run since; (3)
+        // the process died owing its removal, with no Plain run since.
         if let b = bad {
-            if ph.removalInFlight {
+            if ph.trace.removalsOut > 0 {
                 phones[p].lateRemovalRings += 1
                 cov.hit("R1.1")
             } else if !r.checked {
                 phones[p].orphanRings += 1
                 cov.hit("R1.2")
-            } else if ph.orphaned {
+            } else if r.diedOwing {
                 phones[p].orphanRings += 1
                 cov.hit("R1.3")
             } else if ph.nseOrphaned {
@@ -1596,7 +1607,7 @@ extension World {
                     // Ghost, from the trace: an add issued after the record was written consumed (G8).
                     if phones[p].trace.consumed { phones[p].trace.addAfterConsumed = true }
                     phones[p].nCalls.append(.add(interval: interval, redacted: redacted || phones[p].hidden, by: holder,
-                                                 at: server.now, end: f.end))
+                                                 at: server.now, end: f.end, atStop: o.atStop))
                     phones[p].remFire = server.now + interval
                     o.phase = 1
                 } else {
@@ -1649,6 +1660,7 @@ extension World {
                 }
                 // The second check ran: this request has been seen by a running Plain.
                 phones[p].request?.checked = true
+                phones[p].request?.waiter = false
             case .remRemove(let rb, let stop, _, let andThen):
                 recordResult(p, .removed(rb, fired: o.sawFire, rang: phones[p].deliveredRow != nil), byOp: true, cfg)
                 if phones[p].rem == .consumed {
@@ -1658,7 +1670,7 @@ extension World {
                 }
                 if stop { phones[p].stopRemoveOpen = false }
                 if let t = andThen, phones[p].rem == .none {
-                    next = Op(kind: .remAdd(fire: t.fire, redacted: t.redacted))
+                    next = Op(kind: .remAdd(fire: t.fire, redacted: t.redacted), atStop: o.atStop)
                 }
             case .rowRemove:
                 cov.hit("13.3.rowRemoved")

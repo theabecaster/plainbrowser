@@ -52,7 +52,7 @@ final class MessagesButtonTapsTests: XCTestCase {
     /// on its side, the second the other way.
     func testFastTapsWhileTheWindowTurns() throws {
         // Two runs: an iPad takes its time to turn, and a test has two minutes.
-        let script = "9@220;6@300"
+        let script = "14@220;10@300"
         let app = launch(["-PlainMessagesTaps", script])
         let report = app.descendants(matching: .any)["debug.messagesTaps"].firstMatch
         XCTAssertTrue(report.waitFor(timeout: 30), "the script's report")
@@ -75,7 +75,7 @@ final class MessagesButtonTapsTests: XCTestCase {
     /// The app leaves the screen while Messages is on its way, and comes back: nothing is left
     /// half way, and the button still shows the state.
     func testLeavingTheAppMidWay() throws {
-        let script = "9@220;10@220"
+        let script = "14@220;14@220"
         let app = launch(["-PlainMessagesTaps", script])
         let report = app.descendants(matching: .any)["debug.messagesTaps"].firstMatch
         XCTAssertTrue(report.waitFor(timeout: 30), "the script's report")
@@ -121,7 +121,18 @@ final class MessagesButtonTapsTests: XCTestCase {
     func testATapWhileTheDividerSettles() throws {
         let script = "1@0w1500d60;1@0w1500d60t60;1@0w1500d250t60"
         let app = launch(["-PlainMessagesTaps", script])
-        check(finish(app, runs: script))
+        let text = finish(app, runs: script)
+        check(text)
+        for line in text.split(separator: "\n") where line != "done" {
+            let parts = line.split(separator: " ")
+            func value(_ key: String) -> String? {
+                parts.first { $0.hasPrefix(key + "=") }.map { String($0.dropFirst(key.count + 1)) }
+            }
+            // Under Reduce Motion the divider crossfades and finishes at once, with no spring settle.
+            if value("form") == "pane", !UIAccessibility.isReduceMotionEnabled {
+                XCTAssertEqual(value("w"), "1", "the divider was settling when the next step came (\(line))")
+            }
+        }
         app.terminate()
     }
 
@@ -505,15 +516,27 @@ final class MessagesButtonTapsTests: XCTestCase {
         app.tapMiddle(of: close)
         let closed = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in !viewer.exists && app.showsInWindow(chat) }, object: nil)
         XCTAssertEqual(fastWait(for: [closed], timeout: 10), .completed, "closing the viewer leaves the chat beside the page")
+        let offers = app.descendants(matching: .any)["debug.cardOffers"].firstMatch
+        XCTAssertTrue(offers.waitFor(timeout: 5), "the card offer counter")
+        XCTAssertEqual(offers.value as? String, "started=1 answered=1", "the control tap ran one card offer to completion")
         // Race: tap the card, then switch to History and back to Messages before the 6 s check answers.
         let start = Date()
         app.tapMiddle(of: card)
+        XCTAssertTrue(
+            waitUntil(timeout: 2) { (offers.value as? String)?.contains("started=2") == true },
+            "the second card offer started (\(offers.value as? String ?? "nil"))"
+        )
         history.tap()
+        XCTAssertTrue(waitUntil(timeout: 2) { history.isSelected }, "the pane switched to History")
         messages.tap()
+        XCTAssertTrue(waitUntil(timeout: 2) { messages.isSelected }, "the pane switched back to Messages")
         let elapsed = Date().timeIntervalSince(start)
         XCTAssertLessThan(elapsed, 5, "the switch landed before iOS answered (\(elapsed) s)")
-        // Wait past the 6 s late answer so a stale open would have shown the viewer.
-        pause(8)
+        XCTAssertEqual(offers.value as? String, "started=2 answered=1", "the second card offer spanned both section changes")
+        XCTAssertTrue(
+            waitUntil(timeout: 12) { (offers.value as? String)?.contains("answered=2") == true },
+            "the second card offer answered (\(offers.value as? String ?? "nil"))"
+        )
         XCTAssertFalse(viewer.exists, "the stale post viewer did not open after Messages left and came back")
         XCTAssertTrue(chat.exists, "Messages is back in the pane")
     }

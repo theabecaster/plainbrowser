@@ -121,24 +121,77 @@ struct DebugFadeCheckTests {
     /// stays under the backstop's 0.75 threshold, so `DebugSteadyOpacity` catches it.
     @Test func aFlashDuringASpringIsCaught() {
         var steady = DebugSteadyOpacity()
-        #expect(!steady.add(1, animated: false))
-        #expect(steady.add(0.5, animated: false))
-        #expect(steady.add(1, animated: false))
+        #expect(!steady.add(1, animated: false, at: 10))
+        #expect(steady.add(0.5, animated: false, at: 10 + 1.0 / 60))
+        #expect(steady.add(1, animated: false, at: 10 + 2.0 / 60))
     }
 
     /// An instantaneous snap with no opacity animation is caught regardless of read delay
     /// (Codex r78: a 100 ms read stall would expire the timed backstop).
     @Test func aSnapReadLateIsCaught() {
         var steady = DebugSteadyOpacity()
-        #expect(!steady.add(0, animated: false))
-        #expect(steady.add(1, animated: false))
+        #expect(!steady.add(0, animated: false, at: 10))
+        #expect(steady.add(1, animated: false, at: 10 + 1.0 / 60))
     }
 
     /// Opacity moving under an opacity animation (and settling once it finishes) is not a snap.
     @Test func anAnimatedFadeIsNotASnap() {
         var steady = DebugSteadyOpacity()
         let samples: [(CGFloat, Bool)] = [(0, true), (0.3, true), (0.6, true), (1, true), (1, false)]
-        #expect(samples.filter { steady.add($0.0, animated: $0.1) }.isEmpty)
+        #expect(samples.enumerated().filter { steady.add($0.element.0, animated: $0.element.1, at: 10 + Double($0.offset) / 60) }.isEmpty)
+    }
+
+    /// A fade whose opacity animation disappears early and snaps to its end value is caught (Codex r79).
+    @Test func aFadeEndingEarlyIsASnap() {
+        var steady = DebugSteadyOpacity()
+        #expect(!steady.add(0.6, animated: true, at: 10))
+        #expect(steady.add(1.0, animated: false, at: 10.017))
+    }
+
+    /// A fade that finishes on time (within a frame's travel of its end value) is not a snap.
+    @Test func aFadeEndingOnTimeIsNoSnap() {
+        var steady = DebugSteadyOpacity()
+        #expect(!steady.add(0.97, animated: true, at: 10))
+        #expect(!steady.add(1.0, animated: false, at: 10.017))
+    }
+
+    /// A fade cut short prematurely (snapping to its end opacity while the curve is still mid-way)
+    /// is caught as a `drawn` issue (Codex r79).
+    @Test func aFadeCutShortIsCaught() {
+        var check = DebugFadeCheck()
+        ask(&check, fade(from: 0, to: 1, duration: 0.2), at: 10, begin: 10, wanted: true)
+        check.frame(wanted: true)
+        check.drawn(0.3, at: 10.05)
+        #expect(check.issues.isEmpty)
+        check.drawn(1.0, at: 10.1)
+        #expect(check.issues.count == 1)
+        #expect(check.issues.first?.hasPrefix("drawn") == true)
+    }
+
+    /// A brief dip during an active fade (e.g. an ancestor dimming) leaves the fade's curve and is
+    /// caught once per fade (Codex second round 32).
+    @Test func aDipInsideAFadeIsCaught() {
+        var check = DebugFadeCheck()
+        ask(&check, fade(from: 0.9, to: 1, duration: 0.2), at: 10, begin: 10, wanted: true)
+        check.drawn(0.9, at: 10.0)
+        check.drawn(0.45, at: 10.017)
+        check.drawn(0.98, at: 10.034)
+        #expect(check.issues.count == 1)
+        #expect(check.issues.first?.hasPrefix("drawn") == true)
+    }
+
+    /// A fade whose drawn opacity follows its curve stays clean through its end.
+    @Test func aFadeFollowedAsDrawnIsClean() {
+        let curve = fade(from: 0, to: 1, duration: 0.2)
+        var begun = curve
+        begun.start = 10
+        var check = DebugFadeCheck()
+        ask(&check, curve, at: 10, begin: 10, wanted: true)
+        for k in 0...12 {
+            let t = 10 + Double(k) / 60
+            check.drawn(DebugFadeCheck.value(of: begun, at: t), at: t)
+        }
+        #expect(check.issues.isEmpty)
     }
 
     /// The first fade back from the background has no fade timeline, so it is judged against the

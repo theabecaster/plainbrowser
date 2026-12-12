@@ -121,6 +121,11 @@ final class MessagesShellState {
     #if DEBUG
     /// The fades the surface asks for, while a tap script watches (`DebugFadeCheck`).
     var debugFades: DebugFadeCheck?
+    /// Card app-link checks started and answered in this window, exposed via `debug.cardOffers`
+    /// when `-PlainAppLinkAnswer` is set (UI tests).
+    var debugOfferStarts = 0
+    var debugOfferAnswers = 0
+    var debugCardOffersView: UIView?
     #endif
     /// Over the surface while it arrives: it takes the touches, so a second fast tap meant for
     /// the bar's button (now under the rising surface) never lands on whatever row or button of
@@ -819,6 +824,9 @@ extension BrowserViewController {
         }
         guard hasMessages, tabsUI.isLaunchDone, !messagesUI.didStart else { return }
         messagesUI.didStart = true
+        #if DEBUG
+        updateDebugCardOffers()
+        #endif
         loadMessagesOpeners()
         connectPassport()
         MessagesUnreadWatch.add(self)
@@ -877,6 +885,10 @@ extension BrowserViewController {
             return messagesOpenPostInPlain(post, from: controller)
         }
         state.isOfferingCardToApp = true
+        #if DEBUG
+        state.debugOfferStarts += 1
+        updateDebugCardOffers()
+        #endif
         let offer = state.cardOfferGeneration
         let messagesGeneration = sidePaneUI.messagesGeneration
         // The page beside (or under) Messages now, and how many pages had been asked of it.
@@ -892,6 +904,10 @@ extension BrowserViewController {
             let opened = await AppLinkCenter.shared.check(original, source: "card", in: scene)
             guard let self else { return }
             self.messagesUI.isOfferingCardToApp = false
+            #if DEBUG
+            self.messagesUI.debugOfferAnswers += 1
+            self.updateDebugCardOffers()
+            #endif
             // A page asked for meanwhile (a tab picked, an address, a page from outside) is the
             // newer intent: the post does not open over it.
             // So does Messages closed or left for another section meanwhile, even if opened again
@@ -904,6 +920,32 @@ extension BrowserViewController {
             self.messagesOpenPostInPlain(post, from: controller)
         }
     }
+
+    #if DEBUG
+    private static let exposesCardOffers = ProcessInfo.processInfo.arguments.contains("-PlainAppLinkAnswer")
+
+    /// Creates (once) and updates the `debug.cardOffers` accessibility element when
+    /// `-PlainAppLinkAnswer` is set, so UI tests can observe card offer starts and answers.
+    private func updateDebugCardOffers() {
+        guard Self.exposesCardOffers, isViewLoaded else { return }
+        let state = messagesUI
+        let marker: UIView
+        if let existing = state.debugCardOffersView {
+            marker = existing
+        } else {
+            let made = UIView(frame: CGRect(x: 0, y: 0, width: 1, height: 1))
+            made.isAccessibilityElement = true
+            made.accessibilityIdentifier = "debug.cardOffers"
+            made.isUserInteractionEnabled = false
+            made.alpha = 0.02
+            view.addSubview(made)
+            state.debugCardOffersView = made
+            marker = made
+        }
+        view.bringSubviewToFront(marker)
+        marker.accessibilityValue = "started=\(state.debugOfferStarts) answered=\(state.debugOfferAnswers)"
+    }
+    #endif
 
     /// A page was asked for: a card's post still waiting on iOS's answer does not open (its
     /// tap was the older intent).

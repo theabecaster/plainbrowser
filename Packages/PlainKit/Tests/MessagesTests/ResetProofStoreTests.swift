@@ -25,19 +25,21 @@ import Testing
     /// first by item name; then per kind the newest `limit` by the place each was first kept.
     static func view(_ store: InMemorySecretStore) throws -> [Data: ResetProofName] {
         var byToken: [Data: ResetProofName] = [:]
-        for name in try store.resetProofNames().sorted(by: { $0.itemName < $1.itemName }) {
+        // Two names of one token share their place (a move keeps it), so which one is read first
+        // never changes the place this compares.
+        for name in try store.resetProofNames() {
             guard let token = try store.read(.resetProof(name)) else { continue }
             if let have = byToken[token] {
-                let better = have.kind != name.kind ? name.kind == .proof
-                    : (have.account == ResetProofVault.unknownAccount) && (name.account != ResetProofVault.unknownAccount)
-                if better { byToken[token] = name }
+                let proofFirst = have.kind != name.kind && name.kind == ResetProofName.Kind.proof
+                let accountFirst = have.kind == name.kind && have.account == ResetProofVault.unknownAccount && name.account != ResetProofVault.unknownAccount
+                if proofFirst || accountFirst { byToken[token] = name }
             } else {
                 byToken[token] = name
             }
         }
         var out: [Data: ResetProofName] = [:]
         for kind in [ResetProofName.Kind.proof, .toAsk] {
-            let same = byToken.filter { $0.value.kind == kind }.sorted { ($0.value.keptAtMs, $0.value.itemName) > ($1.value.keptAtMs, $1.value.itemName) }
+            let same = byToken.filter { $0.value.kind == kind }.sorted { $0.value.keptAtMs > $1.value.keptAtMs }
             for (token, name) in same.prefix(ResetProofName.limit) { out[token] = name }
         }
         return out
@@ -61,9 +63,15 @@ import Testing
             // Deletes the Keychain refuses this step: none, the names of some tokens, or all.
             let fault = rng.next() % 10
             let refused = Set(tokens.filter { _ in rng.next() % 3 == 0 })
-            store.refusesDelete = fault < 5 ? nil : fault < 9
-                ? { item in if case .resetProof = item, let data = try? store.read(item) { return refused.contains(data) }; return false }
-                : { item in if case .resetProof = item { return true }; return false }
+            let some: @Sendable (SecretItem) -> Bool = { item in
+                guard case .resetProof = item, let data = try? store.read(item) else { return false }
+                return refused.contains(data)
+            }
+            let all: @Sendable (SecretItem) -> Bool = { item in
+                if case .resetProof = item { return true }
+                return false
+            }
+            store.refusesDelete = fault < 5 ? nil : fault < 9 ? some : all
             let before = try Self.view(store)
             now += 1 + rng.next() % 5
             try vault.record(token, event, nowMs: now)

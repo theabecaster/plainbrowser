@@ -70,6 +70,12 @@ public nonisolated enum TestIsolation {
     public static let disablesMenuDrag = isActive
         && ProcessInfo.processInfo.arguments.contains("-PlainUITestNoMenuDrag")
 
+    /// `-PlainUITestSlowTabSwitch`, isolated runs only: Next Tab / Previous Tab slides take 3 s,
+    /// so a UI test's second key press surely lands while the first slide runs (the queued
+    /// press, `TabSwipe`). Users' slides never change.
+    public static let slowsTabSwitch = isActive
+        && ProcessInfo.processInfo.arguments.contains("-PlainUITestSlowTabSwitch")
+
     /// `-PlainResetStore` with `-PlainTestStore`.
     public static let resetRequested = mode == .testStore
         && ProcessInfo.processInfo.arguments.contains(resetArgument)

@@ -943,6 +943,8 @@ enum TestIsolationMarker {
     /// A tab switch is running or queued (Debug): the value's `swiping:1`, so a UI test sends its
     /// next key once the slide before it ended.
     private static var switching = false
+    /// Next Tab / Previous Tab presses that waited behind a running switch (Debug): `queued:N`.
+    private static var queuedPresses = 0
 
     static func install(in window: UIWindow) {
         guard TestIsolation.isActive else { return }
@@ -969,6 +971,10 @@ enum TestIsolationMarker {
             switching = now
             for marker in markers.allObjects { marker.accessibilityValue = value }
         }
+        BrowserWindow.tabSwitchQueued = {
+            queuedPresses += 1
+            for marker in markers.allObjects { marker.accessibilityValue = value }
+        }
         #endif
     }
 
@@ -983,7 +989,7 @@ enum TestIsolationMarker {
         let mode = TestIsolation.mode.rawValue
         let base = storeReady ? "\(mode) \(TestIsolation.storeReadyValue)" : mode
         #if DEBUG
-        return "\(base) keys:\(keyEvents) swiping:\(switching ? 1 : 0)"
+        return "\(base) keys:\(keyEvents) swiping:\(switching ? 1 : 0) queued:\(queuedPresses)"
         #else
         return base
         #endif

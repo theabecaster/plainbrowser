@@ -62,6 +62,9 @@ public enum Motion {
     /// The same spring as a value, for `SpringDriver`: the bar swipe runs frame by frame so a
     /// finger can grab the page mid-flight.
     public static let tabSwitchSpring = Spring(duration: 0.28, bounce: 0.08)
+    /// UI tests only (`-PlainUITestSlowTabSwitch`): a 3 s slide, so a second key press surely
+    /// lands while the first one's slide runs.
+    public static let tabSwitchSlowTestSpring = Spring(duration: 3, bounce: 0)
     /// Back on a link-opened tab's first page: the tab slides off toward the trailing edge, as a
     /// page pops, uncovering its opener. A button drives it, so no bounce. 0.3 s (was 0.35,
     /// 2026-11-28, motion audit): 90% of the way in ~0.19 s (was ~0.23), the opener at rest

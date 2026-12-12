@@ -258,15 +258,21 @@ extension XCUIApplication {
         return Int(value[range].dropFirst(5))
     }
 
-    /// Waits until no tab switch runs or waits its turn: the isolation marker's `swiping:0`. True
-    /// at once in a build that reports none (Release).
+    /// Waits until no tab switch runs or waits its turn: the isolation marker's `swiping:0`
+    /// (Debug builds, the ones UI tests run). False when the marker never says.
     func waitForTabSwitchEnd(timeout: TimeInterval = 10) -> Bool {
         let marker = descendants(matching: .any).matching(identifier: IsolatedApplication.markerIdentifier).firstMatch
-        let ended = NSPredicate { _, _ in
-            guard let value = marker.value as? String, value.contains("swiping:") else { return true }
-            return value.contains("swiping:0")
-        }
+        let ended = NSPredicate { _, _ in (marker.value as? String)?.contains("swiping:0") == true }
         return fastWait(for: [XCTNSPredicateExpectation(predicate: ended, object: nil)], timeout: timeout) == .completed
+    }
+
+    /// Next Tab / Previous Tab presses that waited behind a running switch so far: the isolation
+    /// marker's `queued:N`. Nil when the build counts none.
+    var tabSwitchPressesQueued: Int? {
+        let marker = descendants(matching: .any).matching(identifier: IsolatedApplication.markerIdentifier).firstMatch
+        guard marker.exists, let value = marker.value as? String,
+              let range = value.range(of: #"queued:\d+"#, options: .regularExpression) else { return nil }
+        return Int(value[range].dropFirst(7))
     }
 
     /// Types a key, as `typeKey`, and skips the test when the key never reached Plain at all. The

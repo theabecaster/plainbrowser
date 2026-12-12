@@ -655,9 +655,14 @@ import WebEngine
         //    completion, delivery falls back to `frontBrowser` dropping only the pane step.
         let signUpService = PassportFixtureService()
         var setHandleContinuation: CheckedContinuation<Void, Never>?
+        var setHandleEnteredContinuation: CheckedContinuation<Void, Never>?
         signUpService.onStep = { step in
             guard step == "setHandle:abe" else { return }
-            await withCheckedContinuation { setHandleContinuation = $0 }
+            await withCheckedContinuation { continuation in
+                setHandleContinuation = continuation
+                setHandleEnteredContinuation?.resume()
+                setHandleEnteredContinuation = nil
+            }
         }
         let signUpFlow = PassportFlow(
             service: signUpService, authorizer: StubPassportAuthorizer(),
@@ -682,8 +687,8 @@ import WebEngine
             }
         }
 
-        // Capture originating browser inside an autorelease pool, then release it mid-sign-up.
-        try autoreleasepool {
+        // Capture originating browser in a scope, then release it mid-sign-up.
+        do {
             let originBrowser = try Self.makeUnloadedBrowser()
             frontBrowser = originBrowser
             signUpFlow.setHandleText("abe")
@@ -692,8 +697,8 @@ import WebEngine
             frontBrowser = browserB
         }
 
-        for _ in 0..<250 where setHandleContinuation == nil {
-            try? await Task.sleep(for: .milliseconds(20))
+        if setHandleContinuation == nil {
+            await withCheckedContinuation { setHandleEnteredContinuation = $0 }
         }
         #expect(setHandleContinuation != nil)
         #expect(signUpPrepareCount == 1)

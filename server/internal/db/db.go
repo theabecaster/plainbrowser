@@ -126,7 +126,28 @@ func runTx(ctx context.Context, pool Beginner, opts pgx.TxOptions, fn func(pgx.T
 	if err = fn(tx); err != nil {
 		return err
 	}
+	if f, ok := ctx.Value(finishKey{}).(Finish); ok {
+		rollback, err := f(ctx, tx)
+		if err != nil || rollback {
+			return err
+		}
+	}
 	return tx.Commit(ctx)
+}
+
+// Finish runs at the end of every transaction Tx runs with a context that
+// carries it (WithFinish), once fn succeeded and before the commit. An
+// error rolls the transaction back and is Tx's error; rollback rolls it
+// back and Tx returns nil, as if it committed: a command run this way (a
+// moderation write's dry run) goes through its whole path and keeps none
+// of it.
+type Finish func(ctx context.Context, tx pgx.Tx) (rollback bool, err error)
+
+type finishKey struct{}
+
+// WithFinish returns ctx carrying f for every transaction Tx runs with it.
+func WithFinish(ctx context.Context, f Finish) context.Context {
+	return context.WithValue(ctx, finishKey{}, f)
 }
 
 // deadlocks counts the transactions Tx ran again after Postgres broke a

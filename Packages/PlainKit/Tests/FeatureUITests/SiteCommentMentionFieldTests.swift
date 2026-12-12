@@ -55,6 +55,7 @@ import UIKit
         private var _deletes: [UUID] = []
         private var _windowDeletes: [UUID] = []
         var page = SiteCommentsPage(comments: [], mentionsOn: true)
+        var nextPage: SiteCommentsPage?
         var postFailure: SiteCommentsPostFailure?
         var removeFails = false
         /// Holds each Remove My Name until opened.
@@ -80,7 +81,9 @@ import UIKit
         var windowDeletes: [UUID] { lock.withLock { _windowDeletes } }
 
         func makeID() -> UUID { UUID() }
-        func read(host: String, cursor: String?) async throws(SiteCommentsReadError) -> SiteCommentsPage { page }
+        func read(host: String, cursor: String?) async throws(SiteCommentsReadError) -> SiteCommentsPage {
+            cursor == nil ? page : (nextPage ?? page)
+        }
         func replies(to parent: UUID, host: String, cursor: String?) async throws(SiteCommentsActionError) -> SiteCommentsPage {
             SiteCommentsPage(comments: [])
         }
@@ -609,6 +612,52 @@ import UIKit
         #expect(field.tokens.isEmpty)
     }
 
+    /// Codex round 45, item 1: a name lost to a block becomes `@handle` and clears undo history so
+    /// Undo can never bring the blocked friend's name back as plain words.
+    @Test func aNameLostToABlockNeverComesBackThroughUndo() async throws {
+        var friends = Self.friends
+        let (model, field, window) = await sheet(friends: friends)
+        defer { window.isHidden = true; model.close() }
+        type("hi @ro", in: field)
+        await nextTurn()
+        field.mentions.pick(robin, how: "test")
+        await nextTurn()
+        #expect(field.text == "hi Robin García ")
+        friends[0].isBlocked = true
+        let blocked = friends
+        model.mentionFriends = { blocked }
+        model.friendsChanged()
+        await nextTurn()
+        #expect(field.text == "hi @robin ")
+        #expect(field.tokens.isEmpty)
+        let undo = try #require(field.textView.undoManager)
+        undo.undo()
+        await nextTurn()
+        #expect(!field.text.contains("Robin"))
+        #expect(!field.text.contains("García"))
+        #expect(field.tokens.isEmpty)
+    }
+
+    /// Codex round 45, item 5: a read-only thread whose next page opens up again refreshes the
+    /// mention strip's eligibility once `isReadOnly` flips, so typing `@` offers friends.
+    @Test func row_c45_5_aThreadThatOpensUpOffersFriends() async {
+        let client = Client()
+        let first = SiteComment(authorID: "00000000-0000-7000-8000-000000000011", handle: "ana", body: "first", created: Date())
+        let second = SiteComment(authorID: "00000000-0000-7000-8000-000000000012", handle: "bo", body: "second", created: Date())
+        client.page = SiteCommentsPage(comments: [first], next: "p2", isReadOnly: true, mentionsOn: true)
+        client.nextPage = SiteCommentsPage(comments: [second], next: nil, isReadOnly: false, mentionsOn: true)
+        let (model, field, window) = await sheet(client)
+        defer { window.isHidden = true; model.close() }
+        #expect(model.isReadOnly)
+        #expect(field.mentions.people.isEmpty, "read-only: nobody offered")
+        model.loadMore()
+        await until { !model.isReadOnly && model.threads.count == 2 }
+        #expect(!model.isReadOnly)
+        type("hi @", in: field)
+        #expect(field.mentions.isListShown, "writable now: @ offers friends")
+        #expect(Set(field.strip.people.map(\.handle)) == ["robin", "leo"])
+    }
+
     /// Independent round 15 (minor): a friend who changed their handle after the pick, then
     /// reached the daily limit at Post, went out as the handle they had at the pick. Plain words
     /// show the handle they have now.
@@ -770,6 +819,38 @@ import UIKit
         await until { client.posts.count == 1 && !model.isPosting }
         #expect(client.posts[0].body == "hi @robin")
         #expect(client.posts[0].mentioning == nil, "nobody is told")
+    }
+
+    /// Independent round 42, item 2: an over-limit name right next to typed words still posts with
+    /// a space between `@handle` and the word, whether the sheet stays open or closes.
+    @Test(arguments: [false, true])
+    func row2_i42_2_anOverLimitNameNextToWordsStaysItsOwnHandle(closes: Bool) async throws {
+        let client = Client()
+        let (model, field, window) = await sheet(client)
+        defer { window.isHidden = true; model.close() }
+        type("@ro", in: field)
+        field.mentions.pick(robin, how: "test")
+        #expect(field.text == "Robin García ")
+        backspace(field)
+        #expect(field.text == "Robin García")
+        #expect(field.tokens.map(\.friend.accountID) == [Self.robinID], "only the space went")
+        type("hello", in: field)
+        #expect(field.text == "Robin Garcíahello")
+        #expect(field.tokens.map(\.friend.accountID) == [Self.robinID])
+        let hold = Hold(), asked = Hold()
+        model.mentionCounts = { _, _ in
+            await asked.open()
+            await hold.wait()
+            return [Self.robinID: FixedChoices.commentMentionsPerFriendPerDay]
+        }
+        model.post()
+        await asked.wait()
+        if closes { model.close() }
+        await hold.open()
+        await until { client.posts.count == 1 && (closes || !model.isPosting) }
+        let post = try #require(client.posts.first)
+        #expect(post.body == "@robin hello", "separating space preserved (closes: \(closes))")
+        #expect(post.mentioning == nil, "Robin is at the limit: no mention (closes: \(closes))")
     }
 
     /// Review C5 item 1 (both reviewers): Post reads the daily counts first, and the account

@@ -183,9 +183,9 @@ extension MessagesEngine {
         return (try? JSONDecoder().decode(CommentsWire.Mine.self, from: data))?.present
     }
 
-    func sendRemoveMention(_ id: UUID) async -> Result<Void, CommentsError> {
+    func sendRemoveMention(_ id: UUID, token used: String? = nil) async -> Result<Void, CommentsError> {
         if let commentsRemote { return await commentsRemote.removeMention(id) }
-        guard let token else { return .failure(.notSignedIn) }
+        guard let token = used ?? self.token else { return .failure(.notSignedIn) }
         let request = api.request("DELETE", "/v1/comments/\(Self.commentKey(id))/mention", token: token)
         let data: Data, response: HTTPURLResponse
         do { (data, response) = try await config.transport.data(for: request) } catch { return .failure(.offline) }
@@ -1243,15 +1243,23 @@ extension MessagesEngine {
         let signposter = Signposts.signposter
         let interval = signposter.beginInterval(Signposts.commentsMentionRemove, id: signposter.makeSignpostID())
         defer { signposter.endInterval(Signposts.commentsMentionRemove, interval) }
-        guard isSignedIn(as: account), let session = commentWorkSession() else { return .failure(.notSignedIn) }
+        guard isSignedIn(as: account) else { return .failure(.notSignedIn) }
+        guard let workSession = commentWorkSession() else {
+            // A banned account on a fresh install has no store: bind to the session token
+            // captured before the request and skip the local card mark (Codex round 45, item 2).
+            guard let session, !session.invalid, let capturedToken = token else { return .failure(.notSignedIn) }
+            let result = await sendRemoveMention(id, token: capturedToken)
+            guard self.token == capturedToken else { return .failure(.notSignedIn) }
+            return result
+        }
         // A Clear History and Data from here on removes every mark: one begun before the
         // answer is written leaves none (the card offers it again; a repeat is a harmless 204).
         let clears = commentClearGeneration
         let result = await sendRemoveMention(id)
-        guard isCurrent(session) else { return .failure(.notSignedIn) }
+        guard isCurrent(workSession) else { return .failure(.notSignedIn) }
         guard case .success = result else { return result }
         if let work = commentRemovalBeforeWrite { await work() }
-        let store = session.store
+        let store = workSession.store
         let key = Self.commentKey(id)
         let now = nowMs
         let fence = commentClearFence
@@ -1285,15 +1293,23 @@ extension MessagesEngine {
     /// it is not given.
     func namesInComments(cursor: String?, account: String?) async -> Result<CommentNamesPage, CommentsError> {
         await boot()
-        guard isSignedIn(as: account), let session = commentWorkSession() else { return .failure(.notSignedIn) }
+        guard isSignedIn(as: account) else { return .failure(.notSignedIn) }
+        guard let workSession = commentWorkSession() else {
+            // A banned account on a fresh install has no store: bind to the session token
+            // captured before the request (Codex round 45, item 2).
+            guard let session, !session.invalid, let capturedToken = token else { return .failure(.notSignedIn) }
+            let result = await fetchNames(cursor: cursor, token: capturedToken)
+            guard self.token == capturedToken else { return .failure(.notSignedIn) }
+            return result
+        }
         let result = await fetchNames(cursor: cursor)
-        guard isCurrent(session) else { return .failure(.notSignedIn) }
+        guard isCurrent(workSession) else { return .failure(.notSignedIn) }
         return result
     }
 
-    func fetchNames(cursor: String?) async -> Result<CommentNamesPage, CommentsError> {
+    func fetchNames(cursor: String?, token used: String? = nil) async -> Result<CommentNamesPage, CommentsError> {
         if let commentsRemote { return await commentsRemote.names(cursor: cursor) }
-        guard let token else { return .failure(.notSignedIn) }
+        guard let token = used ?? self.token else { return .failure(.notSignedIn) }
         var path = "/v1/comments/mentions"
         if let cursor, let escaped = cursor.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(.init(charactersIn: "-_"))) {
             path += "?cursor=" + escaped

@@ -773,19 +773,21 @@ public struct SiteCommentPerson: Identifiable {
             case .success(let page):
                 let known = Set(self.threads.map(\.id))
                 let new = self.withoutDeleting(page.comments).filter { !known.contains($0.id) }
-                if page.mentionsOn != self.mentionsOn {
-                    self.mentionsOn = page.mentionsOn
-                    self.friendsChanged()
-                }
+                let mentionsChanged = page.mentionsOn != self.mentionsOn
+                let readOnlyChanged = page.isReadOnly != self.isReadOnly
+                if mentionsChanged { self.mentionsOn = page.mentionsOn }
                 withAnimation(SiteCommentsMotion.arrive) {
                     self.threads += new.map(SiteCommentThread.init)
                     self.hasMore = page.hasMore
                     self.nextCursor = page.next
-                    if page.isReadOnly != self.isReadOnly {
+                    if readOnlyChanged {
                         self.isReadOnly = page.isReadOnly
                         if page.isReadOnly { self.replyTarget = nil }
                     }
                 }
+                // Strip eligibility depends on both `mentionsOn` and `isReadOnly`: refresh once
+                // after both updates land (Codex round 45, item 5).
+                if mentionsChanged || readOnlyChanged { self.friendsChanged() }
                 if new.isEmpty, emptyPagesLeft > 0 { self.loadMore(emptyPagesLeft: emptyPagesLeft - 1) }
             }
         }
@@ -1038,15 +1040,12 @@ public struct SiteCommentPerson: Identifiable {
             self.mentionCountsRead.merge(counts) { _, new in new }
             self.isPosting = false
             let over = Set(accounts.filter { counts[$0, default: 0] >= FixedChoices.commentMentionsPerFriendPerDay })
-            guard !self.isClosed else {
-                // Closed: the words as tapped, a friend at the limit as `@handle` (as the field
-                // would have shown), sent from here.
-                self.send(as: handle, account: poster, text: snapshot.text, tokens: snapshot.tokens, unnamed: over, to: destination, page: shownPage)
-                return
-            }
+            // Serialize the tapped snapshot on both paths so an over-limit name next to typed
+            // words keeps its separating space instead of running into `@handleword`
+            // (independent round 42, item 2).
+            self.send(as: handle, account: poster, text: snapshot.text, tokens: snapshot.tokens, unnamed: over, to: destination, page: shownPage)
+            guard !self.isClosed else { return }
             self.fieldStore?.unname(over)
-            let fresh = self.fieldStore?.snapshot() ?? snapshot
-            self.send(as: handle, account: poster, text: fresh.text, tokens: fresh.tokens, to: destination, page: shownPage)
             self.refreshFriends()
         }
     }
@@ -1070,8 +1069,7 @@ public struct SiteCommentPerson: Identifiable {
     }
 
     /// The post itself: the words with every name as `@handle`, shown at once, faded.
-    /// `unnamed`: friends whose names go as plain `@handle` (the daily limit, read at Post, when
-    /// the field is no longer there to turn them back into words).
+    /// `unnamed`: friends whose names go as plain `@handle` (the daily limit, read at Post).
     /// `destination` and `shownPage`: read at the tap. The page goes only as shown then and,
     /// while the sheet is open, still shown now (a new address or layout meanwhile was never
     /// measured on screen), and never once the writer removed it (`pageRemoved`).
@@ -1079,8 +1077,7 @@ public struct SiteCommentPerson: Identifiable {
         as handle: String, account poster: String?, text raw: String, tokens: [CommentToken], unnamed: Set<String> = [],
         to destination: PostDestination, page shownPage: String?
     ) {
-        var sent = SiteCommentMentions.posted(raw, tokens: tokens)
-        sent.mentions.removeAll { unnamed.contains($0.accountID) }
+        let sent = SiteCommentMentions.posted(raw, tokens: tokens, unnamed: unnamed)
         let text = sent.body
         guard !text.isEmpty, text.unicodeScalars.count <= FixedChoices.commentBodyLimit, !isLimited else { return }
         let target = destination.target

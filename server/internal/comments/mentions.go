@@ -420,7 +420,9 @@ func dropClearedMentions(ctx context.Context, tx pgx.Tx, comment *ids.ID) error 
 // comments mention whom.
 func (s *Service) HandleRemoveMention(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
-	sess, err := s.Auth.Authenticate(ctx, r, auth.Need{Banned: true})
+	// Own-name removal works on an unbound session (fresh install, enrollment refused) (Codex
+	// round 45, item 2).
+	sess, err := s.Auth.Authenticate(ctx, r, auth.Need{Banned: true, Unbound: true})
 	if err != nil {
 		return err
 	}
@@ -474,7 +476,9 @@ const namesShown = `FROM comment_mentions m
 // Limited as the reads, per account.
 func (s *Service) HandleNames(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
-	sess, err := s.Auth.Authenticate(ctx, r, auth.Need{Banned: true})
+	// Own-list reads work on an unbound session (fresh install, enrollment refused) (Codex
+	// round 45, item 2).
+	sess, err := s.Auth.Authenticate(ctx, r, auth.Need{Banned: true, Unbound: true})
 	if err != nil {
 		return err
 	}

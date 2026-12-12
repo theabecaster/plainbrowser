@@ -188,6 +188,27 @@ func TestNamesBannedSession(t *testing.T) {
 	}
 }
 
+// Codex round 45, item 2: a banned account with an unbound session (fresh
+// install, enrollment refused) still gets 200 on its list and 204 on
+// removing its own name.
+func TestNamesUnboundBannedSession(t *testing.T) {
+	e := newEnv(t)
+	ana, rob := e.old("ana"), e.old("robin")
+	id := e.seed(ana, "example.com", 1)[0]
+	e.mentionRow(id, rob)
+	e.mustOps("ban", "@robin", "--rule", "3", "--reason", "account")
+	e.exec(`UPDATE sessions SET device_id = NULL WHERE account_id = $1`, rob.id)
+
+	r := e.want(e.names(rob, nil), 200, "")
+	if got := nameIDs(r); len(got) != 1 || got[0] != id.String() {
+		t.Fatalf("unbound banned list %v: %s", got, r.Raw)
+	}
+	e.want(e.call("DELETE", "/v1/comments/"+id.String()+"/mention", rob.token, nil), 204, "")
+	if got := nameIDs(e.want(e.names(rob, nil), 200, "")); len(got) != 0 {
+		t.Fatalf("after unbound removal %v", got)
+	}
+}
+
 // S23: a session is required; a bad cursor or any other query is refused.
 func TestNamesRefusals(t *testing.T) {
 	e := newEnv(t)

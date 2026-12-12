@@ -109,6 +109,52 @@ import Testing
         }
     }
 
+    /// Forwards Messages calls to `FakeServer` while serving `GET /v1/comments/mentions` and
+    /// `DELETE /v1/comments/{id}/mention`, recording each request's authorization header.
+    actor BannedCommentsTransport: MessagesTransport {
+        struct Recorded: Sendable, Equatable {
+            let method: String
+            let path: String
+            let authorization: String?
+        }
+
+        private let server: FakeServer
+        private let namesBody: Data
+        private var gate: Gate?
+        private(set) var recorded: [Recorded] = []
+
+        init(server: FakeServer, namesBody: Data) {
+            self.server = server
+            self.namesBody = namesBody
+        }
+
+        func setGate(_ gate: Gate?) { self.gate = gate }
+
+        func data(for request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+            let path = request.url?.path ?? ""
+            let method = request.httpMethod ?? "GET"
+            if method == "GET", path == "/v1/comments/mentions" {
+                recorded.append(Recorded(method: method, path: path, authorization: request.value(forHTTPHeaderField: "Authorization")))
+                if let gate { await gate.wait() }
+                let response = HTTPURLResponse(
+                    url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/json"]
+                )!
+                return (namesBody, response)
+            }
+            if method == "DELETE", path.hasPrefix("/v1/comments/"), path.hasSuffix("/mention") {
+                recorded.append(Recorded(method: method, path: path, authorization: request.value(forHTTPHeaderField: "Authorization")))
+                if let gate { await gate.wait() }
+                let response = HTTPURLResponse(url: request.url!, statusCode: 204, httpVersion: nil, headerFields: nil)!
+                return (Data(), response)
+            }
+            return try await server.data(for: request)
+        }
+
+        func stream(for request: URLRequest) async throws -> (HTTPURLResponse, AsyncThrowingStream<Data, any Error>) {
+            try await server.stream(for: request)
+        }
+    }
+
     /// The upkeep's armed wait (`commentUpkeepEvery`, here `Self.every`) holds until a tick; the
     /// engine's other waits are the fast one. It counts the waits armed, so a test sees the
     /// scheduler arm the upkeep without ever running it by hand.
@@ -1796,6 +1842,99 @@ import Testing
         #expect(await mentionCards(ben.device, in: ben.dm).first?.commentMention?.nameRemoved == true)
         #expect(benRemote.count("remove") == 1)
         await stop([ana, ben.device])
+    }
+
+    /// Codex round 45, item 2: a banned account signed in on a fresh install has no enrolled
+    /// store, yet can list and remove its name with its session token alone; an account change
+    /// while either request is in flight answers `.notSignedIn`.
+    @Test func aBannedAccountWithNoStoreListsAndRemovesItsName() async throws {
+        let initial = try await person("ben")
+        let benID = await initial.accountID
+        await stop([initial])
+        await server.ban("ben", rule: 3)
+
+        let commentID = newComment()
+        let namesJSON = Data("""
+        {"mentions":[{"comment_id":"\(commentID.uuidString.lowercased())","host":"\(Self.host)","author_handle":"ana","created_at":\(clock.now)}],"cursor":null,"count":1}
+        """.utf8)
+        let transport = BannedCommentsTransport(server: server, namesBody: namesJSON)
+        let clock = clock
+        let engine = MessagesEngine(MessagesEngineConfiguration(
+            server: .dev,
+            baseURL: Pair.base,
+            directory: nil,
+            clientHeader: "ios/1/1",
+            secrets: InMemorySecretStore(),
+            transport: transport,
+            shared: nil,
+            trustNotification: nil,
+            devAuthSecret: "x",
+            now: { clock.now },
+            sleep: MentionsEngineTests.fastSleep,
+            enrollRetryDelay: nil
+        ))
+        await engine.setActive(true)
+        try await engine.signInForDevelopment(name: "ben")
+        try await eventually("banned fresh install") {
+            let session = await engine.session
+            return session?.banned == true && session?.bannedRule == 3
+        }
+        #expect(await engine.store == nil, "fresh install, enrollment refused: no store")
+        let benToken = try #require(await engine.token)
+
+        let page = try await engine.namesInComments(cursor: nil, account: benID).get()
+        #expect(page.count == 1)
+        #expect(page.rows.map(\.commentID) == [commentID])
+        #expect(page.rows.first?.host == Self.host)
+        #expect(page.rows.first?.authorHandle == "ana")
+        #expect(await transport.recorded.last == BannedCommentsTransport.Recorded(
+            method: "GET", path: "/v1/comments/mentions", authorization: "Bearer " + benToken
+        ))
+
+        try await engine.removeMyName(fromComment: commentID, account: benID).get()
+        #expect(await transport.recorded.last == BannedCommentsTransport.Recorded(
+            method: "DELETE", path: "/v1/comments/\(commentID.uuidString.lowercased())/mention",
+            authorization: "Bearer " + benToken
+        ))
+
+        // Account change while `namesInComments` is in flight: answers `.notSignedIn`.
+        let namesGate = Gate()
+        await transport.setGate(namesGate)
+        let beforeNames = await transport.recorded.count
+        let namesTask = Task { await engine.namesInComments(cursor: nil, account: benID) }
+        try await eventually("GET /v1/comments/mentions in flight") { await transport.recorded.count == beforeNames + 1 }
+        #expect(await transport.recorded.last?.authorization == "Bearer " + benToken)
+        await engine.signOut()
+        await engine.leavingTask?.value
+        try await engine.signInForDevelopment(name: "cara")
+        await namesGate.open()
+        let namesResult = await namesTask.value
+        #expect({ if case .failure(.notSignedIn) = namesResult { true } else { false } }(), "token changed during namesInComments")
+
+        // Account change while `removeMyName` is in flight: answers `.notSignedIn`.
+        await engine.signOut()
+        await engine.leavingTask?.value
+        await transport.setGate(nil)
+        try await engine.signInForDevelopment(name: "ben")
+        try await eventually("banned again with no store") {
+            let session = await engine.session
+            let store = await engine.store
+            return session?.banned == true && store == nil
+        }
+        let secondBenToken = try #require(await engine.token)
+        let removeGate = Gate()
+        await transport.setGate(removeGate)
+        let beforeRemove = await transport.recorded.count
+        let removeTask = Task { await engine.removeMyName(fromComment: commentID, account: benID) }
+        try await eventually("DELETE mention in flight") { await transport.recorded.count == beforeRemove + 1 }
+        #expect(await transport.recorded.last?.authorization == "Bearer " + secondBenToken)
+        await engine.signOut()
+        await engine.leavingTask?.value
+        try await engine.signInForDevelopment(name: "cara")
+        await removeGate.open()
+        let removeResult = await removeTask.value
+        #expect({ if case .failure(.notSignedIn) = removeResult { true } else { false } }(), "token changed during removeMyName")
+        await engine.setActive(false)
     }
 
     /// Review C11 item 1: the upkeep read its pending Deletes once, then repeated each across

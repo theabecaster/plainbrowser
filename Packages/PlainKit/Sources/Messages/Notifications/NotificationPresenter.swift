@@ -213,17 +213,19 @@ public enum NotificationPresenter {
 
     static func content(for plan: NotificationPlan, original: UNNotificationContent, files: MessagesSharedFiles) async -> UNNotificationContent {
         guard let c = original.mutableCopy() as? UNMutableNotificationContent else { return original }
+        // A mention row's own category, route and words (comment mentions, design §3); under
+        // hidden previews it is an ordinary `msg` row with its ordinary card body (Codex round
+        // 45, item 3).
+        var previews = false
+        if plan.commentRoute != nil { previews = await previewsShow() }
+        let route = NotificationComposer.route(for: plan, previewsShown: previews)
+        let body = NotificationComposer.shownBody(for: plan, previewsShown: previews)
         c.title = plan.title
-        c.body = plan.body
+        c.body = body
         c.subtitle = plan.subtitle ?? ""
         // Lower, never raise: the plan's sound and level are already at most the server's.
         c.sound = plan.sound ? (original.sound ?? .default) : nil
         c.interruptionLevel = plan.passive ? .passive : .active
-        // A mention row's own category and route (comment mentions, design §3); under hidden
-        // previews it is an ordinary `msg` row with none of them.
-        var previews = false
-        if plan.commentRoute != nil { previews = await previewsShow() }
-        let route = NotificationComposer.route(for: plan, previewsShown: previews)
         c.categoryIdentifier = route.category
         if let conversation = plan.conversation {
             c.userInfo[NotificationChoices.conversationKey] = conversation.uuidString
@@ -248,7 +250,7 @@ public enum NotificationPresenter {
         let intent = INSendMessageIntent(
             recipients: group.map { $0.members.map { person($0, files: nil) } + [me] } ?? [me],
             outgoingMessageType: .outgoingMessageText,
-            content: plan.body,
+            content: body,
             speakableGroupName: group?.name.map { INSpeakableString(spokenPhrase: $0) },
             // The opaque per-device ref (wire §13): the conversation's name to nobody else.
             conversationIdentifier: original.threadIdentifier,

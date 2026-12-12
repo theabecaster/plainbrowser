@@ -504,10 +504,10 @@ import Testing
             let removing = Task { await model.remove(Self.row(3)) }
             await until { source.removed.count == 1 }
             await model.refresh()
-            #expect(model.value == "2", "the reread's count, less the removal still out")
+            #expect(model.value == nil, "the count stays hidden while the removal is still out (Codex round 45, item 4)")
             gate.release()
             await removing.value
-            await until { source.reads.count == 4 && model.phase == .loaded }
+            await until { source.reads.count == 4 && model.phase == .loaded && model.value != nil }
             #expect(model.value == (refused ? "3" : "2"), "the server's count once it settled")
             #expect(model.removalFailed == refused)
             #expect(model.rows == [Self.row(1)])
@@ -673,5 +673,34 @@ import Testing
         #expect(model.rows == [Self.row(1), Self.row(2), Self.row(3)])
         #expect(!model.pagingFailed)
         #expect(!model.isPaging)
+    }
+
+    /// Codex round 45, item 4: while a removal is still out when a first page lands, the count
+    /// stays hidden (nil) instead of showing "None" beside a row; once the removal settles, the
+    /// reread sets the real count.
+    @Test func aFirstPageWithARemovalOutShowsNoCountUntilItSettles() async {
+        let source = Source()
+        source.pages = [
+            .success(CommentNamesPage(rows: [Self.row(1), Self.row(2)], count: 2)),
+            .success(CommentNamesPage(rows: [Self.row(2)], count: 1)),
+            .success(CommentNamesPage(rows: [Self.row(2)], count: 1)),
+        ]
+        source.removals = [.success(())]
+        let gate = Gate()
+        source.removalGates = [Self.row(1).commentID: gate]
+        let model = PassportNamesModel(source: source)
+        await model.load()
+        #expect(model.rows == [Self.row(1), Self.row(2)])
+        #expect(model.value == "2")
+        let removing = Task { await model.remove(Self.row(1)) }
+        await until { source.removed.count == 1 }
+        await model.refresh()
+        #expect(model.rows == [Self.row(2)])
+        #expect(model.value == nil, "count hidden while the removal is still out")
+        gate.release()
+        await removing.value
+        await until { source.reads.count == 3 && model.value == "1" }
+        #expect(model.value == "1")
+        #expect(model.rows == [Self.row(2)])
     }
 }

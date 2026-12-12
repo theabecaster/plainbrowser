@@ -99,6 +99,24 @@ import Testing
         #expect(SiteCommentMentions.serialize(stop, tokens: [token(robin, "Robin García", in: stop)]).body == "@robin. Yes")
     }
 
+    /// Independent round 42, item 2: an unnamed token (over the daily limit) keeps a separating
+    /// space before any character that could continue a handle, and shifts later mention ranges.
+    @Test func i42_2_anUnnamedTokenKeepsASpaceBeforeHandleCharactersAndShiftsLaterMentions() {
+        for (suffix, expected) in [("hello", "@robin hello"), ("123", "@robin 123"), ("_x", "@robin _x"), ("!", "@robin!")] {
+            let text = "Robin García" + suffix
+            let sent = SiteCommentMentions.posted(text, tokens: [token(robin, "Robin García", in: text)], unnamed: [Self.robinID])
+            #expect(sent.body == expected)
+            #expect(sent.mentions.isEmpty)
+        }
+        let both = "Robin Garcíahello @leo"
+        let sent = SiteCommentMentions.posted(
+            both, tokens: [token(robin, "Robin García", in: both), token(leo, "@leo", in: both)], unnamed: [Self.robinID]
+        )
+        #expect(sent.body == "@robin hello @leo")
+        #expect(sent.mentions.map(\.accountID) == [Self.leoID])
+        #expect(spelled(sent) == ["@leo"], "later mention range shifts with the inserted space")
+    }
+
     @Test func row4e_row51e_aNameThatFailsTheRulesGoesWithoutAName() {
         for name in ["see www.x.com", "Robin\nGarcía", String(repeating: "r", count: FixedChoices.commentMentionNameScalars + 1)] {
             let friend = CommentFriend(accountID: Self.robinID, handle: "robin", name: name)

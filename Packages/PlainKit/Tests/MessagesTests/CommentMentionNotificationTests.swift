@@ -113,6 +113,21 @@ import Testing
         #expect(!p.body.contains("www.nytimes.com"))
     }
 
+    /// Codex round 45, item 3: under hidden previews a mention row shows the ordinary card body
+    /// (neither the site nor the caption), and with previews shown it keeps its mention body.
+    @Test func aMentionRowUnderHiddenPreviewsShowsTheOrdinaryCardBody() async throws {
+        let w = try World()
+        let id = Self.comment(madeAt: NotificationsTests.now - 60_000)
+        let p = try #require(try await row(w, Self.card(id)))
+        let hidden = NotificationComposer.shownBody(for: p, previewsShown: false)
+        #expect(hidden == "Sent a link")
+        #expect(!hidden.contains("nytimes.com"))
+        #expect(!hidden.contains("this is the part"))
+        let shown = NotificationComposer.shownBody(for: p, previewsShown: true)
+        #expect(shown == p.body)
+        #expect(shown == "Mentioned you on nytimes.com: \u{201C}@robin this is the part\u{201D}")
+    }
+
     @Test func aTapThatPlainDidNotWriteIsNoMentionTap() {
         let good: [AnyHashable: Any] = [
             NotificationChoices.commentMentionKey: "nytimes.com/01a23e59-d788-77ed-85e7-19a7d552df44",

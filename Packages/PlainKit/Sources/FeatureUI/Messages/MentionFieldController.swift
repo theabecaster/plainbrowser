@@ -230,6 +230,9 @@ import os
             start = moved(start)
             end = moved(end)
         }
+        // A name that may no longer show must never come back through Undo as plain words
+        // (Codex round 45, item 1).
+        textView.undoManager?.removeAllActions()
         let length = textView.textStorage.length
         let caret = NSRange(location: min(start, length), length: max(0, min(end, length) - min(start, length)))
         if textView.selectedRange != caret { textView.selectedRange = caret }

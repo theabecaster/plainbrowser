@@ -95,10 +95,12 @@ nonisolated enum SiteCommentMentions {
     /// The words a Post sends (design §1.6, "Serializing at Post"): each token becomes `@` and the
     /// friend's current handle. Where a token touches a character that would continue a handle
     /// (before the `@`: a letter, a digit, `.` or `_`; after it: a letter, a digit, `_`, or a `.`
-    /// followed by one), or another token, one space goes between. Then the text is read as
-    /// comments read links (`CommentLinks`): where a link would swallow an `@handle`, one space
-    /// goes before its `@` too. Every range is in the sent body's UTF-16 units.
-    static func serialize(_ text: String, tokens: [CommentToken]) -> Serialized {
+    /// followed by one), or another token, one space goes between — unnamed tokens (e.g. over the
+    /// daily limit) included, so `@handle` never merges with typed words (independent round 42,
+    /// item 2). Then the text is read as comments read links (`CommentLinks`): where a link would
+    /// swallow an `@handle`, one space goes before its `@` too. Every range is in the sent body's
+    /// UTF-16 units; `unnamed` accounts stay plain `@handle` with no mention range.
+    static func serialize(_ text: String, tokens: [CommentToken], unnamed: Set<String> = []) -> Serialized {
         let ns = text as NSString
         var sorted: [CommentToken] = []
         for token in tokens.sorted(by: { $0.range.location < $1.range.location })
@@ -107,12 +109,14 @@ nonisolated enum SiteCommentMentions {
             sorted.append(token)
         }
         guard !sorted.isEmpty else { return Serialized(body: text, mentions: []) }
+        let unnamed = Set(unnamed.map { $0.lowercased() })
         var forced = Set<Int>()
         var result = Serialized(body: text, mentions: [])
         // Each pass can only add a forced space, so it ends within one pass per token.
         for _ in 0...sorted.count {
             var out = ""
             var mentions: [CommentMentionOut] = []
+            var ranges: [(index: Int, start: Int, length: Int)] = []
             var cursor = 0
             for (index, token) in sorted.enumerated() {
                 out += ns.substring(with: NSRange(location: cursor, length: token.range.location - cursor))
@@ -120,10 +124,14 @@ nonisolated enum SiteCommentMentions {
                 let words = "@" + token.friend.handle
                 let start = out.utf16.count
                 out += words
-                mentions.append(CommentMentionOut(
-                    accountID: token.friend.accountID, start: start, length: words.utf16.count,
-                    name: token.friend.sentName
-                ))
+                let length = words.utf16.count
+                if !unnamed.contains(token.friend.accountID.lowercased()) {
+                    mentions.append(CommentMentionOut(
+                        accountID: token.friend.accountID, start: start, length: length,
+                        name: token.friend.sentName
+                    ))
+                }
+                ranges.append((index, start, length))
                 cursor = NSMaxRange(token.range)
                 if continuesAfter(ns.substring(from: cursor)) { out += " " }
             }
@@ -132,10 +140,10 @@ nonisolated enum SiteCommentMentions {
             let links = CommentLinks.links(in: out)
             guard !links.isEmpty else { return result }
             var again = false
-            for (index, mention) in mentions.enumerated() where !forced.contains(index) {
-                guard let words = Range(NSRange(location: mention.start, length: mention.length), in: out) else { continue }
+            for entry in ranges where !forced.contains(entry.index) {
+                guard let words = Range(NSRange(location: entry.start, length: entry.length), in: out) else { continue }
                 if links.contains(where: { $0.range.overlaps(words) }) {
-                    forced.insert(index)
+                    forced.insert(entry.index)
                     again = true
                 }
             }
@@ -146,8 +154,8 @@ nonisolated enum SiteCommentMentions {
 
     /// The words a Post sends: `serialize`, then white space trimmed from both ends as every post
     /// is, each range moved by what left the front (design §1.6, row 7).
-    static func posted(_ text: String, tokens: [CommentToken]) -> Serialized {
-        let serialized = serialize(text, tokens: tokens)
+    static func posted(_ text: String, tokens: [CommentToken], unnamed: Set<String> = []) -> Serialized {
+        let serialized = serialize(text, tokens: tokens, unnamed: unnamed)
         let body = serialized.body.trimmingCharacters(in: .whitespacesAndNewlines)
         guard body != serialized.body else { return serialized }
         // Only white space stands before the kept words, so their first match is where they start.

@@ -251,7 +251,11 @@ public final class PassportNamesModel {
             count = max(0, (page.count ?? page.rows.count) - removing.count)
             phase = .loaded
             if !removing.isEmpty {
+                // Hide the count while any removal is still out: the server's count may already
+                // omit it, so subtracting `removing.count` could show "None" beside a row until
+                // the reread once removals settle (Codex round 45, item 4).
                 countUnsure = true
+                countStale = true
             } else if settled != settledBefore {
                 countStale = true
                 Task { await load() }

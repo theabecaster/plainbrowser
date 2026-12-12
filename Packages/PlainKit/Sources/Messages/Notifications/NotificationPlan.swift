@@ -151,6 +151,9 @@ public struct NotificationPlan: Equatable, Sendable {
     /// Nil for every other row, a redacted or degraded one included.
     public var commentRoute: String?
     public var madeFor: ID16?
+    /// The ordinary card body kept before a mention row replaces `body`, shown when hidden
+    /// previews turn the row back into an ordinary `msg` row (Codex round 45, item 3).
+    public var plainBody: String?
 
     /// `msg.cm` for a mention row, `msg` for every other message row.
     public var category: String { commentRoute == nil ? NotificationChoices.category : NotificationChoices.commentMentionCategory }
@@ -249,6 +252,7 @@ public enum NotificationComposer {
             // Its own words, category and route only when nothing redacts the row (Hide Media
             // says "Link", a hidden message says so).
             if !conversation.hidesMedia, !marked {
+                plan.plainBody = plan.body
                 plan.body = NotificationChoices.commentMentionBody(host: target.host, caption: card.caption)
                 plan.commentRoute = target.routeKey
                 plan.madeFor = snapshot.accountID
@@ -302,6 +306,16 @@ public enum NotificationComposer {
             NotificationChoices.commentMentionKey: route, NotificationChoices.messageKey: message.uuidString,
             NotificationChoices.accountKey: account.uuidString, NotificationChoices.conversationKey: conversation.uuidString,
         ])
+    }
+
+    /// The body the row shows (Codex round 45, item 3): a mention row uses its mention words only
+    /// when `route(for:previewsShown:)` keeps the mention category; under hidden previews or with
+    /// no route it uses the ordinary card body.
+    public static func shownBody(for plan: NotificationPlan, previewsShown: Bool) -> String {
+        guard route(for: plan, previewsShown: previewsShown).category == NotificationChoices.commentMentionCategory else {
+            return plan.plainBody ?? plan.body
+        }
+        return plan.body
     }
 
     /// The tap a mention row's `userInfo` names; nil for any other row, or one Plain did not

@@ -1,4 +1,5 @@
 #if DEBUG
+import UIKit
 import XCTest
 
 /// Back by touch on every screen that has a Back (docs/research/gestures-audit.md), the way
@@ -86,22 +87,62 @@ final class SwipeBackTests: XCTestCase {
     /// Beside someone's bubble, in the empty trailing side of its row: Back, not a reply (owner
     /// 2026-12-07: the reply "should only happen if I swipe the bubble of that message").
     func testContentSwipeBesideTheirBubblePops() throws {
-        let app = launchConversation()
+        // Pin Large text and measure with .large below; keep the launch argument and measurement together.
+        let app = launchConversation(extraArguments: ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryL"])
         if app.descendants(matching: .any)["sidePane"].firstMatch.exists {
             throw XCTSkip("Messages is in the side pane: testSidePaneConversationGoesBackBeforeTheSwipeClosesThePane")
         }
         let window = app.windows.firstMatch
+        let messageText = "The second half is the good part"
         let theirs = onScreen(app.descendants(matching: .any).matching(NSPredicate(
-            format: "identifier == 'chat.bubble.theirs' AND label CONTAINS %@", "second half"
+            format: "identifier == 'chat.bubble.theirs' AND label CONTAINS %@", messageText
         )))
         XCTAssertTrue(theirs.waitFor(timeout: 5), "their message is on screen")
-        // The element is the whole row; their one-line bubble sits on its leading two thirds
-        // ("The second half is the good part"), so the trailing eighth of the row is empty.
-        let x = theirs.frame.minX + theirs.frame.width * 0.88
-        let y = theirs.frame.midY / window.frame.height
-        window.coordinate(withNormalizedOffset: CGVector(dx: x / window.frame.width, dy: y)).press(
-            forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: y)),
-            withVelocity: .default, thenHoldForDuration: 0.05
+        let row = theirs.frame
+        let windowFrame = window.frame
+        // ChatMessageCell sets isAccessibilityElement = true on the cell, so no child element
+        // exposes bubbleView or textLabel: theirs.frame is the whole row. Measure the one-line
+        // bubble with ChatMeasurer's rules for a direct chat (16 pt leading margin, 24 pt
+        // horizontal bubble insets, max width min(floor(row * 0.76), 420), Large body font — matching
+        // the pinned launch argument above), then clear ChatMessageCell.isOnMessage's 4 pt slop
+        // (FixedChoices.messagesReplySwipeSlop) by 12 pt. At Large body text (~247 pt wide) the
+        // bubble ends near x=287 pt (hit edge 291 pt), so starting at ~303 pt stays clear of the
+        // bubble on both iPhone 17 (402 pt) and iPhone Duo (466 pt) while giving ~98-162 pt of
+        // travel to the trailing edge instead of a 40 pt drag.
+        let margin: CGFloat = 16
+        let horizontalInsets: CGFloat = 24
+        let maxBubble = max(0, min(floor(row.width * 0.76), 420, row.width - margin * 2))
+        let bodyFont = UIFont.preferredFont(
+            forTextStyle: .body,
+            compatibleWith: UITraitCollection(preferredContentSizeCategory: .large)
+        )
+        let textWidth = ceil((messageText as NSString).boundingRect(
+            with: CGSize(width: max(0, maxBubble - horizontalInsets), height: .greatestFiniteMagnitude),
+            options: [.usesLineFragmentOrigin, .usesFontLeading],
+            attributes: [.font: bodyFont],
+            context: nil
+        ).width)
+        let bubbleTrailing = row.minX + margin + min(maxBubble, textWidth + horizontalInsets)
+        let replyHitEdge = bubbleTrailing + 4
+        let startX = replyHitEdge + 12
+        let endX = windowFrame.maxX - 1
+        XCTAssertTrue(
+            startX >= windowFrame.minX && startX < endX,
+            "swipe start (\(startX)) must be inside the window (\(windowFrame.minX)...\(windowFrame.maxX), drag end \(endX))"
+        )
+        let minimumTravel = min(80, windowFrame.width * 0.18)
+        XCTAssertGreaterThanOrEqual(
+            endX - startX, minimumTravel,
+            "swipe travel (\(endX - startX) pt, from \(startX) to \(endX)) must be at least \(minimumTravel) pt for window width \(windowFrame.width) pt so the drag is long and fast enough for Back to commit (the old ~40 pt drag flaked)"
+        )
+        // Drag to the window's trailing edge and release moving so velocity commits the pop.
+        let origin = window.coordinate(withNormalizedOffset: .zero)
+        let y = row.midY - windowFrame.minY
+        origin.withOffset(CGVector(dx: startX - windowFrame.minX, dy: y)).press(
+            forDuration: 0.05,
+            thenDragTo: origin.withOffset(CGVector(dx: endX - windowFrame.minX, dy: y)),
+            withVelocity: .fast,
+            thenHoldForDuration: 0
         )
         XCTAssertTrue(waitForList(app), "a swipe beside their bubble goes back to the list")
         XCTAssertFalse(app.descendants(matching: .any)["chat.composer.context"].firstMatch.exists, "no reply was set up")
@@ -310,9 +351,9 @@ final class SwipeBackTests: XCTestCase {
         return app
     }
 
-    private func launchConversation() -> XCUIApplication {
+    private func launchConversation(extraArguments: [String] = []) -> XCUIApplication {
         let app = XCUIApplication.introSeen()
-        app.launchArguments += ["-PlainMessagesDesign", "standard", "-PlainMessagesOpen", "conversation:0"]
+        app.launchArguments += ["-PlainMessagesDesign", "standard", "-PlainMessagesOpen", "conversation:0"] + extraArguments
         app.launch()
         endLaunchSearch(app)
         XCTAssertTrue(onScreen(app.descendants(matching: .any).matching(identifier: "chat.conversation"), timeout: 20).waitFor(timeout: 20))
@@ -350,8 +391,16 @@ final class SwipeBackTests: XCTestCase {
 
     private func waitForList(_ app: XCUIApplication) -> Bool {
         let list = app.descendants(matching: .any).matching(identifier: "messages.list")
+        // The leaving conversation is asked where it is, never whether it is hittable: mid-pop its
+        // activation point can be invalid, and XCUITest then fails the test outright ("Failed to
+        // determine hittability", new-device-journey check-11, 2026-12-11).
+        let window = app.windows.firstMatch.frame
         return waitUntil(timeout: 4) { list.allElementsBoundByIndex.contains { $0.isHittable } }
-            && waitUntil(timeout: 3) { !app.descendants(matching: .any).matching(identifier: "chat.conversation").allElementsBoundByIndex.contains { $0.isHittable } }
+            && waitUntil(timeout: 3) {
+                !app.descendants(matching: .any).matching(identifier: "chat.conversation").allElementsBoundByIndex.contains {
+                    $0.exists && $0.frame.intersects(window) && $0.frame.minX < window.maxX - 1
+                }
+            }
     }
 
     /// From the leading edge of the screen that goes back across most of its width. `surface` is

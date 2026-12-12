@@ -694,6 +694,10 @@ actor FakeServer: MessagesTransport {
     func stream(for request: URLRequest) async throws -> (HTTPURLResponse, AsyncThrowingStream<Data, any Error>) {
         let path = request.url?.path ?? ""
         requests.append("STREAM \(path)")
+        // A held stream opens only once released: what is published meanwhile does not reach it.
+        if let key = heldPaths.first(where: { path.contains($0.key) && ($0.value == nil || $0.value == session(request)?.name) })?.key {
+            await withCheckedContinuation { waiting[key, default: []].append($0) }
+        }
         for (key, left) in failures where left > 0 && path.contains(key) {
             failures[key] = left - 1
             throw URLError(.notConnectedToInternet)

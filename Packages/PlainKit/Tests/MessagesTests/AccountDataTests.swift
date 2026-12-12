@@ -956,6 +956,51 @@ import Testing
 
     /// Two phones of one account react to the same message, and edit the same message, at once:
     /// every phone ends with the newer one by the server's order (sync minors).
+    /// A phone that connects while another phone of the account uploads history still gets it:
+    /// it subscribes, then reads, so the history notice published before its stream opened is
+    /// never what it depends on. Here its stream is held open until the other phone's upload has
+    /// landed and been announced; before the fix it had read the log before that, missed the
+    /// announcement, and never read again (twoPhonesReactingAndEditingAtOnceAgree, batch b59).
+    @Test func aPhoneConnectingAsAnotherUploadsHistoryGetsIt() async throws {
+        let ana1 = try await signUp("ana")
+        let ben = try await signUp("ben")
+        let chat = try await dm(ana1, with: "ben")
+        _ = await ana1.send("first words", in: chat)
+        try await eventually("ben has it") { await ben.texts(in: chat) == ["first words"] }
+
+        // ana2 signs in; its stream waits.
+        await server.hold("/v1/events", of: "ana")
+        let secrets = InMemorySecretStore()
+        let account = try #require(ID16(uuidString: await ana1.accountID))
+        try secrets.store(try #require(try ana1.secrets.accountKey(account)), account: account)
+        let ana2 = await device(secrets)
+        try await ana2.engine.signInForDevelopment(name: "ana")
+        try await eventually("ready") { await ana2.probe.account.isReady }
+        let reads = await server.count("GET /v1/history/records")
+        await ana2.engine.setActive(true)
+        try await eventually("ana2's stream waits") { await server.waitingCount("/v1/events") == 1 }
+
+        // Ben writes; ana1 keeps it and its history upload goes up, announced to open streams.
+        let uploads = await server.count("POST /v1/history/records")
+        _ = await ben.send("hello", in: chat)
+        try await eventually("ana1 has both") { await ana1.texts(in: chat).count == 2 }
+        try await eventually("ana1's history went up") { await server.count("POST /v1/history/records") > uploads }
+
+        await server.release("/v1/events")
+        try await eventually("ana2 connected") { await ana2.probe.connection == .connected }
+        try await eventually("ana2 has both") { await ana2.texts(in: chat).count == 2 }
+        #expect(await server.count("GET /v1/history/records") > reads, "ana2 read the log once its stream was open")
+
+        // A reconnect reads the log again: nothing shows twice.
+        let readsBefore = await server.count("GET /v1/history/records")
+        await ana2.engine.setActive(false)
+        try await eventually("ana2 offline") { await ana2.probe.connection != .connected }
+        try await online(ana2)
+        try await eventually("ana2 read the log again") { await server.count("GET /v1/history/records") > readsBefore }
+        #expect(await ana2.texts(in: chat) == ["first words", "hello"], "no duplicates after a reconnect")
+        await stop(ana1, ana2, ben)
+    }
+
     @Test func twoPhonesReactingAndEditingAtOnceAgree() async throws {
         let ana1 = try await signUp("ana")
         let ben = try await signUp("ben")

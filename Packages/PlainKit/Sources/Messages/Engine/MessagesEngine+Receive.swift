@@ -68,9 +68,6 @@ extension MessagesEngine {
             }
             // Work that waited on a fetch that failed is tried again with the connection.
             if await hasAnyHeldCommits() { await resumeHeld(from: nil) }
-            // Behind the queue, what the account's other devices accepted and this one missed
-            // (the history log, docs/messages-account-data.md §4.4).
-            Task { await self.readHistory() }
             let cursor = await committedQueue()
             var request = api.request("GET", "/v1/events?after=\(cursor)", token: token)
             request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
@@ -80,6 +77,12 @@ extension MessagesEngine {
             do {
                 let (response, chunks) = try await config.transport.stream(for: request)
                 if response.statusCode == 200 {
+                    // Subscribed, then read: what the account's other devices accepted and this one
+                    // missed (the history log, docs/messages-account-data.md §4.4) is read once the
+                    // stream is open, so a history notice published meanwhile reaches the stream
+                    // and none falls between the read and the subscription. Both deliver the same
+                    // log, which readHistory applies once (its own cursor).
+                    Task { await self.readHistory() }
                     setConnection(.connected)
                     wakeOutbox()
                     connects += 1

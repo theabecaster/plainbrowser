@@ -404,13 +404,13 @@ struct ResetProofTests {
     /// An answer that says "proof" without saying whose, or cannot be read at all (review
     /// rx-adv6): no "no", so the token is kept to ask again.
     @Test func anIncompleteAnswerIsNoNo() {
-        func verdict(_ body: String) -> ResetProofVault.Verdict {
-            MessagesEngine.verdict(APIError.http(status: 401, code: "session_invalid", body: Data(body.utf8), retryAfter: nil), account: nil)
+        func word(_ body: String) -> ResetProofVault.Word {
+            MessagesEngine.word(APIError.http(status: 401, code: "session_invalid", body: Data(body.utf8), retryAfter: nil), bare: .no)
         }
-        #expect(verdict(#"{"error":"session_invalid","reason":"device_replaced","proof":true}"#) == .unknown(ResetProofVault.unknownAccount))
-        #expect(verdict(#"{"error":"session_invalid","reason":"device_replaced","proof":"yes"}"#) == .unknown(ResetProofVault.unknownAccount))
-        #expect(verdict(#"{"error":"session_invalid","reason":"device_removed"}"#) == .notProof)
-        #expect(verdict(#"{"error":"session_invalid"}"#) == .notProof)
+        #expect(word(#"{"error":"session_invalid","reason":"device_replaced","proof":true}"#) == .cannotSay)
+        #expect(word(#"{"error":"session_invalid","reason":"device_replaced","proof":"yes"}"#) == .cannotSay)
+        #expect(word(#"{"error":"session_invalid","reason":"device_removed"}"#) == .no)
+        #expect(word(#"{"error":"session_invalid"}"#) == .no)
     }
 
     /// A proof the server no longer takes (its row went after 90 days) goes on the server's word

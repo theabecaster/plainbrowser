@@ -817,10 +817,9 @@ actor MessagesEngine: MessagesBackend {
             if let token, let raw = Base64URL.decode(token), raw.count == 32 {
                 do {
                     try sweepTokens()
-                    // Whose it is, only when the session's file names this token; otherwise the
-                    // server's to say (review rx-adv16).
-                    let owner = Self.owner(of: raw, in: session) ?? ResetProofVault.unknownAccount
-                    try vault.record(raw, verdictHere(error, account: owner, token: raw), nowMs: nowMs)
+                    // Whose it is: `ResetProofVault.entry`, from the session's file and the answer.
+                    // A bare answer here could not say (a request racing a Start Fresh).
+                    try vault.record(raw, .answered(Self.word(error, bare: .cannotSay), holder(for: raw)), nowMs: nowMs)
                     recorded = true
                 } catch {
                     Self.logFailure("messages.resetProof", error)
@@ -857,55 +856,43 @@ actor MessagesEngine: MessagesBackend {
     var vault: ResetProofVault { ResetProofVault(config.secrets) }
 
     /// What a `session_invalid` answer says of the token it refused (auth §7.8): a proof when
-    /// the server says "proof" (for the account it names), unknown when it gives no reason (it
-    /// could not say: the next start asks), and no proof when it gives another reason or says
-    /// `device_replaced` without one. `account`: the session's, for an unknown token.
-    /// `verdict` as this phone keeps it: a proof of another account than the one signed in here
-    /// is not kept (proofs are the signed-in account's only), as when that account signs in.
-    /// A token the vault already keeps as a proof is never dropped on such an answer: an answer
-    /// naming another account than the first is no "no" (review rx-adv13); it stays as it is.
-    func verdictHere(_ error: APIError, account: ID16?, token: Data) -> ResetProofVault.Verdict {
-        let verdict = Self.verdict(error, account: account)
-        // The session's file says who is signed in here only when it names the token in the
-        // session's item. One that names none (an older build's) or another (a switch whose file
-        // write failed while the Keychain write worked) cannot say: the server's account stands,
-        // as one to ask about, never dropped (inventory row T9; tests-77).
-        if case .proof(let named) = verdict, let session, ID16(uuidString: session.accountID) != named,
-           !Self.fileNamesTheSignedInToken(session, item: try? config.secrets.read(.session)) {
-            return .unknown(named)
-        }
-        if case .proof(let named) = verdict, let session, ID16(uuidString: session.accountID) != named {
-            // A Keychain that cannot say is no "no" either.
-            return (try? vault.holdsProof(token)) == false ? .notProof : .unknown(named)
-        }
-        return verdict
-    }
-
-    /// The session's file names the token held in the session's item (this build's file, written
-    /// with that token). Nil item, or a Keychain that cannot say: it does not.
-    static func fileNamesTheSignedInToken(_ session: StoredSession, item: Data?) -> Bool {
-        guard let bound = session.tokenID, let raw = item else { return false }
-        return PendingSignOuts.id(of: raw)?.hex == bound
-    }
-
-    static func verdict(_ error: APIError, account: ID16?) -> ResetProofVault.Verdict {
-        guard case .http(_, _, let body, _) = error else { return account.map { .unknown($0) } ?? .notProof }
+    /// the server says "proof" for the account it names (`device_replaced`); "cannot say" when the
+    /// answer cannot be read, or says "proof" without whose (review rx-adv6); no proof when it
+    /// gives another reason. A bare answer (no reason) is `bare`: from a request that met the end
+    /// (it could not say), or the server's no when the token itself was asked about.
+    static func word(_ error: APIError, bare: ResetProofVault.Word) -> ResetProofVault.Word {
+        guard case .http(_, _, let body, _) = error else { return bare }
         struct Body: Decodable {
             let reason: String?
             let proof: Bool?
             let account: String?
         }
-        // An answer that cannot be read, or a "proof" that does not say whose, is no "no": the
-        // token is kept to ask again (review rx-adv6).
-        guard let answer = try? JSONDecoder().decode(Body.self, from: body) else { return .unknown(account ?? ResetProofVault.unknownAccount) }
+        guard let answer = try? JSONDecoder().decode(Body.self, from: body) else { return .cannotSay }
         if answer.proof == true {
             if answer.reason == MessagesSessionEnd.replaced.rawValue, let named = answer.account.flatMap(ID16.init(uuidString:)) {
                 return .proof(named)
             }
-            return .unknown(account ?? ResetProofVault.unknownAccount)
+            return .cannotSay
         }
-        if answer.reason == nil, let account { return .unknown(account) }
-        return .notProof
+        return answer.reason == nil ? bare : .no
+    }
+
+    /// What this phone's files say of `raw` (`ResetProofVault.Holder`).
+    func holder(for raw: Data) -> ResetProofVault.Holder {
+        Self.holder(for: raw, session: session, item: try? config.secrets.read(.session))
+    }
+
+    /// The session's file, whether it names `raw`, and whether it names the token in the
+    /// session's Keychain item (`item`; nil when there is none or the Keychain cannot say): only
+    /// then does it say who is signed in here (inventory row T9).
+    static func holder(for raw: Data, session: StoredSession?, item: Data?) -> ResetProofVault.Holder {
+        guard let session else { return .none }
+        let bound = session.tokenID
+        return ResetProofVault.Holder(
+            fileAccount: ID16(uuidString: session.accountID),
+            fileNamesToken: bound != nil && PendingSignOuts.id(of: raw)?.hex == bound,
+            fileNamesSignedIn: bound != nil && item.flatMap { PendingSignOuts.id(of: $0)?.hex } == bound
+        )
     }
 
     /// The reason a 401 `session_invalid` carries (auth §7.6), when there is one.

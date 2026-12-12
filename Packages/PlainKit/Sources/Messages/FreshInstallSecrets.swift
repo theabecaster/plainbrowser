@@ -66,7 +66,7 @@ nonisolated final class FreshInstallSecrets: SecretStore, @unchecked Sendable {
             // (the list that named those was in the deleted folder), go into the vault to ask
             // about. Whose they were is the server's to say. Nothing below goes without it.
             let vault = ResetProofVault(base)
-            try vault.sweep(owner: { _ in nil }, liveSession: false, nowMs: UInt64(Date().timeIntervalSince1970 * 1000))
+            try vault.sweep(holder: { _ in .none }, liveSession: false, nowMs: UInt64(Date().timeIntervalSince1970 * 1000))
             try listPendingSignOuts()
             // A "Sign in again" check credential belongs to the deleted install's data; the vault
             // holds its token, and the vault's items stay.

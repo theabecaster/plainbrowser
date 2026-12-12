@@ -344,10 +344,11 @@ struct ResetProofModelTests {
         await start(engine)
         let names = try store.resetProofNames()
         let kept = try names.filter { $0.kind == .proof && $0.account == account }.contains { try store.read(.resetProof($0)) == proof }
-        // Row T9 with no sign-in since: the session's file still names another account, and a
-        // proof of an account other than the one the file names is never kept as one (proofs
-        // are the signed-in account's only; `verdictHere`). The server named its account, so it
-        // waits as one to ask about under that account, and the account's Start Fresh sends it.
+        // Row T9 with no sign-in since: the session's file still names another account but not
+        // the token in the session's item, so it cannot say who is signed in, and no proof is
+        // kept for an account it may not be (`ResetProofVault.entry`). The server named its
+        // account, so it waits as one to ask about under that account, and the account's Start
+        // Fresh sends it.
         let waits = try row == .otherAccountFile
             && names.contains { $0.kind == .toAsk && $0.account == account && (try? store.read(.resetProof($0))) == proof }
             && ResetProofVault(store).startFreshTokens(account, nowMs: clock.now).contains(proof)

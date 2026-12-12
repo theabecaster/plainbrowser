@@ -21,6 +21,95 @@ public struct ResetProofVault: Sendable {
         case notProof
     }
 
+    /// What this phone's own files say of a token (inventory rows T1 to T9). With the server's
+    /// word, the only input to whose a token is and what the vault keeps of it (`entry`).
+    public struct Holder: Equatable, Sendable {
+        /// The account the session's file names; nil when there is no file.
+        public var fileAccount: ID16?
+        /// The file names this very token (its `tokenID`).
+        public var fileNamesToken: Bool
+        /// The file names the token in the session's Keychain item: it says who is signed in here.
+        public var fileNamesSignedIn: Bool
+
+        public init(fileAccount: ID16? = nil, fileNamesToken: Bool = false, fileNamesSignedIn: Bool = false) {
+            self.fileAccount = fileAccount
+            self.fileNamesToken = fileNamesToken
+            self.fileNamesSignedIn = fileNamesSignedIn
+        }
+
+        /// No file, or nothing it says of this token.
+        public static let none = Holder()
+
+        /// Whose the token is by this phone's files alone: the file's account, only for the
+        /// token the file names (review rx-adv16); otherwise the server's to say.
+        var owner: ID16 { fileNamesToken ? fileAccount ?? ResetProofVault.unknownAccount : ResetProofVault.unknownAccount }
+    }
+
+    /// What the server said of an ended token.
+    public enum Word: Equatable, Sendable {
+        /// A proof of the first Start Fresh of a run, for the account named.
+        case proof(ID16)
+        /// It could not say (a bare `session_invalid` racing a Start Fresh, an unreadable answer,
+        /// a "proof" that does not say whose): asked again at the next start.
+        case cannotSay
+        /// It said the token is no proof.
+        case no
+    }
+
+    /// One thing that happened to a token: a sweep found it in one of the places, or the server
+    /// answered about it.
+    public enum Event: Equatable, Sendable {
+        case found(Holder)
+        case answered(Word, Holder)
+    }
+
+    /// What the vault keeps of one token: a proof or one to ask about, under an account.
+    public struct Entry: Equatable, Sendable {
+        public var kind: ResetProofName.Kind
+        public var account: ID16
+
+        public init(_ kind: ResetProofName.Kind, _ account: ID16) {
+            self.kind = kind
+            self.account = account
+        }
+    }
+
+    /// The one place that decides what the vault keeps of a token, and under which account,
+    /// after `event`, from what it kept before (nil: nothing). Pure: every path that records a
+    /// token comes here (`record`), so whose a token is never depends on which path heard it.
+    /// - A token found, or one the server could not say about, is kept to ask about, under the
+    ///   file's account when the file names that very token, else under no account; one kept
+    ///   under no account takes an account when one is known (until the server names it, T9).
+    /// - The server's no: nothing is kept (a proof past its 90 days too, review rx-adv6).
+    /// - The server's proof for an account: a proof under it, in the place the token had. Once
+    ///   per token: a later answer naming another account is not believed over the first and never
+    ///   takes a second place (review rx-adv12). A file that says another account is signed in
+    ///   here keeps no proof of this one (proofs are the signed-in account's only), but never drops
+    ///   a proof already kept (review rx-adv13). A file that names another account but cannot say
+    ///   who is signed in (an older build's, or a switch whose file write failed: T9) leaves the
+    ///   token to ask about under the account the server named.
+    public static func entry(_ current: Entry?, after event: Event) -> Entry? {
+        switch event {
+        case .found(let holder), .answered(.cannotSay, let holder):
+            return toAsk(current, under: holder.owner)
+        case .answered(.no, _):
+            return nil
+        case .answered(.proof(let named), let holder):
+            if let file = holder.fileAccount, file != named {
+                if holder.fileNamesSignedIn { return current?.kind == .proof ? current : nil }
+                return toAsk(current, under: named)
+            }
+            if current?.kind == .proof { return current }
+            return Entry(.proof, named)
+        }
+    }
+
+    private static func toAsk(_ current: Entry?, under account: ID16) -> Entry? {
+        guard let current else { return Entry(.toAsk, account) }
+        if current.kind == .toAsk, current.account == unknownAccount { return Entry(.toAsk, account) }
+        return current
+    }
+
     let secrets: any SecretStore
 
     /// The account a token is kept under when this phone no longer knows whose it was (a pending
@@ -31,45 +120,38 @@ public struct ResetProofVault: Sendable {
 
     // MARK: Ended tokens
 
-    /// Records what an ended token is worth before its caller lets go of it: a proof is kept, an
-    /// unknown one kept to ask about, and anything else needs nothing. Once per token.
-    public func record(_ token: Data, _ verdict: Verdict, nowMs: UInt64) throws {
+    /// Records what happened to an ended token before its caller lets go of it, as `entry`
+    /// decides. The new name is written first, in the place the token had; then every other name
+    /// of the token goes, best effort (one a failed delete left goes the next time). Throws, having
+    /// changed nothing the caller relies on, when the vault cannot be read or the name written.
+    public func record(_ token: Data, _ event: Event, nowMs: UInt64) throws {
         guard token.count == 32, let id = ResetProofName.id(of: token) else { throw SecretStoreError.badLength }
         let names = try live(nowMs: nowMs)
-        switch verdict {
-        case .notProof:
-            break
-        case .proof(let account):
-            // Once per token, whichever account an answer names: a token is one account's, so a
-            // later answer naming another is not believed over the first, and never takes a
-            // second place in the room, which would push out another proof (review rx-adv12).
-            if !names.contains(where: { $0.kind == .proof && $0.id == id }) {
-                // A token asked about keeps its place in the order: promoting it never makes it
-                // newer than tokens kept after it (review rx-code10).
-                let place = names.first(where: { $0.kind == .toAsk && $0.id == id })?.keptAtMs ?? Self.next(after: names, nowMs: nowMs)
-                try add(token, ResetProofName(.proof, account: account, keptAtMs: place, id: id), among: names)
-            }
-        case .unknown(let account):
-            // A token the server already named a proof needs no asking. One kept under no account
-            // takes the account the server names, in its place in the order: written under it
-            // first, then the old name goes (inventory row T9: until the server names it).
-            if let kept = names.first(where: { $0.id == id }) {
-                if kept.kind == .toAsk, kept.account == Self.unknownAccount, account != Self.unknownAccount {
-                    let named = ResetProofName(.toAsk, account: account, keptAtMs: kept.keptAtMs, id: id)
-                    try add(token, named, among: names.filter { $0.itemName != kept.itemName })
-                    try? secrets.delete(.resetProof(kept))
-                }
-                return
-            }
-            try add(token, ResetProofName(.toAsk, account: account, keptAtMs: Self.next(after: names, nowMs: nowMs), id: id), among: names)
+        let mine = names.filter { $0.id == id }
+        let kept = mine.first { $0.kind == .proof } ?? mine.first
+        let current = kept.map { Entry($0.kind, $0.account) }
+        let next = Self.entry(current, after: event)
+        var stays = kept
+        if let next, next != current {
+            // A token asked about keeps its place in the order: promoting or naming it never makes
+            // it newer than tokens kept after it (review rx-code10).
+            let name = ResetProofName(next.kind, account: next.account, keptAtMs: kept?.keptAtMs ?? Self.next(after: names, nowMs: nowMs), id: id)
+            try add(token, name, among: names.filter { $0.id != id })
+            stays = name
         }
-        // Answered now: nothing is left to ask about it. The server's no ends a proof kept
-        // earlier too (one past its 90 days; review rx-adv6).
-        if case .unknown = verdict { return }
-        let proven: ID16? = if case .proof(let account) = verdict { account } else { nil }
-        for name in names where name.id == id && (name.kind == .toAsk || (proven == nil && name.kind == .proof)) {
-            try? secrets.delete(.resetProof(name))
+        if next == nil { stays = nil }
+        for old in mine where old != stays { try? secrets.delete(.resetProof(old)) }
+    }
+
+    /// `record` for a verdict already reached: a proof for an account, one to ask about under an
+    /// account (the unknown account: under none), or no proof.
+    public func record(_ token: Data, _ verdict: Verdict, nowMs: UInt64) throws {
+        let event: Event = switch verdict {
+        case .proof(let account): .answered(.proof(account), .none)
+        case .unknown(let account): .found(Holder(fileAccount: account, fileNamesToken: true))
+        case .notProof: .answered(.no, .none)
         }
+        try record(token, event, nowMs: nowMs)
     }
 
     /// The tokens still to ask about, newest first.
@@ -126,22 +208,21 @@ public struct ResetProofVault: Sendable {
     /// item, since the list that names them is a file a reinstall deletes. Every step that can destroy one of those places sweeps first and destroys
     /// nothing when the sweep throws: an older build's token, wherever it waits, is in the vault
     /// before its place goes (reviews rx-adv8, rx-code9, rx-adv14, rx-code15, rx-adv15).
-    /// `owner`: whose a token in the session's item or the check is, when this phone knows it for
-    /// that very token (a session file can be another session's, review rx-adv16); otherwise,
-    /// and for a pending sign-out's, the server's to say. Throws when a place could not be read
+    /// `holder`: what this phone's files say of each token found (`Holder`; whose it is, `entry`
+    /// decides). Throws when a place could not be read
     /// or a token kept.
-    public func sweep(owner: (Data) -> ID16?, liveSession: Bool, nowMs: UInt64) throws {
-        var found: [(Data, ID16)] = []
+    public func sweep(holder: (Data) -> Holder, liveSession: Bool, nowMs: UInt64) throws {
+        var found: [Data] = []
         for id in try secrets.signOutTokenIDs() {
-            if let raw = try secrets.read(.signOutToken(id)) { found.append((raw, Self.unknownAccount)) }
+            if let raw = try secrets.read(.signOutToken(id)) { found.append(raw) }
         }
         // The places a step is about to destroy go last, so the newest in the room: a sweep that
         // finds more than the room holds never pushes out the very token its step checks for.
-        if !liveSession, let raw = try secrets.read(.session) { found.append((raw, owner(raw) ?? Self.unknownAccount)) }
-        if let raw = try check() { found.append((raw, owner(raw) ?? Self.unknownAccount)) }
+        if !liveSession, let raw = try secrets.read(.session) { found.append(raw) }
+        if let raw = try check() { found.append(raw) }
         // Only a session's token (32 bytes) can be one: anything else is nothing to keep.
-        for (raw, owner) in found where raw.count == 32 {
-            try record(raw, .unknown(owner), nowMs: nowMs)
+        for raw in found where raw.count == 32 {
+            try record(raw, .found(holder(raw)), nowMs: nowMs)
         }
     }
 

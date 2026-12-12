@@ -1782,9 +1782,8 @@ extension MessagesEngine {
         // signed in): the token goes with it, never back into it (review rx-code7).
         guard vaultGeneration == generation else { return true }
         // Its account is in the answer: the session's own is gone with the erase.
-        let verdict = verdictHere(error, account: nil, token: raw)
         do {
-            try vault.record(raw, verdict, nowMs: nowMs)
+            try vault.record(raw, .answered(Self.word(error, bare: .no), holder(for: raw)), nowMs: nowMs)
             return true
         } catch {
             Self.logFailure("messages.resetProof", error)
@@ -1854,7 +1853,7 @@ extension MessagesEngine {
             // start asks. A session the server said had ended is recorded already, by its word,
             // and never asked about again (review rx-code6).
             if outcome == .signedOut, let raw, vaultGeneration == generation {
-                do { try vault.record(raw, .unknown(ResetProofVault.unknownAccount), nowMs: nowMs) } catch {
+                do { try vault.record(raw, .answered(.cannotSay, holder(for: raw)), nowMs: nowMs) } catch {
                     Self.logFailure("messages.resetProof", error)
                     continue
                 }
@@ -1899,15 +1898,8 @@ extension MessagesEngine {
     func sweepTokens(ending: Bool = false) throws {
         let live = !ending && session.map { !$0.invalid } == true
         let session = session
-        try vault.sweep(owner: { Self.owner(of: $0, in: session) }, liveSession: live, nowMs: nowMs)
-    }
-
-    /// The account a token is this phone's session's, when the session's file names that token:
-    /// a file from an older build (no token id), or one another session left behind (a write
-    /// that failed), names no owner, and the server says whose it is (review rx-adv16).
-    static func owner(of raw: Data, in session: StoredSession?) -> ID16? {
-        guard let session, let bound = session.tokenID, bound == PendingSignOuts.id(of: raw)?.hex else { return nil }
-        return ID16(uuidString: session.accountID)
+        let item = try? config.secrets.read(.session)
+        try vault.sweep(holder: { Self.holder(for: $0, session: session, item: item) }, liveSession: live, nowMs: nowMs)
     }
 
     /// At each start: the ended tokens the vault still has to ask about, and the "Sign in again"
@@ -1954,7 +1946,7 @@ extension MessagesEngine {
             // (review rx-adv10).
             do {
                 guard try raw == check || vault.holds(raw) else { continue }
-                try vault.record(raw, verdictHere(error, account: nil, token: raw), nowMs: now)
+                try vault.record(raw, .answered(Self.word(error, bare: .no), holder(for: raw)), nowMs: now)
             } catch {
                 Self.logFailure("messages.resetProof", error)
                 continue

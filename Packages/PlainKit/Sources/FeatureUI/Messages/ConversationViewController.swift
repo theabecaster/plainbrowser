@@ -290,6 +290,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     private(set) var measuresNotShownForTests: [String] = []
     /// Tests: arrivals that rose into place (the appended rows' motion started).
     private(set) var risesForTests = 0
+    /// When the last rise of new rows began (the still-finger report says how long before each
+    /// touch).
+    private var lastRiseAt: ContinuousClock.Instant?
     /// Tests: the main thread's time for the last rows shown (`apply`) and the last model change.
     private(set) var lastApply: Duration = .zero
     private(set) var lastModelChange: Duration = .zero
@@ -669,6 +672,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         // Nothing took or gave room: the rows' own changes place the view (`apply`). Otherwise the
         // keyboard, the composer growing or emptying, the suggestions or a reply's line did.
         var paused: Glide?
+        #if DEBUG
+        if taken != 0 { noteStill("h\(Int(lastBoundsHeight.rounded()))>\(Int(height.rounded()))") }
+        #endif
         if taken != 0, hasShownFirstRows {
             paused = pauseGlide()
             let maxOffset = max(0, layout.contentHeight - height)
@@ -1273,6 +1279,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                 let rise = handoff ? 0 : Motion.rowRise
                 #if DEBUG
                 risesForTests += 1
+                lastRiseAt = .now
                 #endif
                 for cell in cells {
                     let isNew = collectionView.indexPath(for: cell).map(fresh.contains) ?? false
@@ -1700,38 +1707,45 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         collectionView.accessibilityValue = "drift=\(holdDrift) changes=\(changesUnderHold) seen=\(stillDrift) rows=\(stillRowsDrift)"
             + " moving=\(stillMovingFrames) skipped=\(stillSkipped) caught=\(motionsCaught) frames=\(stillFrames)"
             + " cellLag=\(stillWorst.cell) offsetLag=\(stillWorst.offset) modelMove=\(stillWorst.model) eyeIndexFromEnd=\(stillWorst.fromEnd)"
-            + " foreignMoves=\(foreignMoves) foreignMoved=\(foreignMoved) mover=\(foreignMover)"
+            + " events=\(stillEvents.isEmpty ? "none" : stillEvents.joined(separator: ";"))"
     }
 
-    /// Under a still finger, the offset moves that no code of this screen made (no frame of
-    /// this class under `scrollViewDidScroll` in the stack): how many, how far in all, and the
-    /// stack of the largest (the busy group at 02839fc1c: the offset itself moved 7 to 14 pt over
-    /// 6 or 7 frames with no change of rows and the scroll indicator hidden).
-    private var foreignMoves = 0
-    private var foreignMoved: CGFloat = 0
-    private var foreignLargest: CGFloat = 0
-    private var foreignMover = "none"
+    /// Under a still finger, in order (at most 60, each with its frame count): each move of the
+    /// offset with who made it (`o`: the first frame of this class in the stack, else UIKit's),
+    /// each change of the history's height (`h`), each change of rows (`v`), and each frame the
+    /// row at the eye stood elsewhere than the frame before (`m`). The busy group at 02839fc1c and
+    /// ba2ba95e9: the row at the eye went 7 to 215 pt with no change of rows and no move from
+    /// UIKit, the indicator hidden.
+    private var stillEvents: [String] = []
     private var lastSeenOffset: CGFloat?
+    private var lastEyeTop: CGFloat?
+    private var stillPressEvents = 0
 
-    private func noteForeignMove() {
+    private func noteStill(_ event: String) {
+        guard stillWatch != nil, stillEvents.count < 60 else { return }
+        stillEvents.append("\(event)@\(stillFrames + stillSkipped)")
+        reportHold()
+    }
+
+    private func noteOffsetMove() {
         guard Self.reportsHoldDrift else { return }
         let y = collectionView.contentOffset.y
         defer { lastSeenOffset = y }
-        guard let last = lastSeenOffset, hold != nil, hold?.dragging != true, fingerOn, abs(y - last) > 0.01 else { return }
+        guard stillWatch != nil, let last = lastSeenOffset, abs(y - last) > 0.01 else { return }
         let frames = Thread.callStackSymbols.dropFirst(2).map { line -> String in
             // "3   UIKitCore   0x… -[UIScrollView _smoothScrollWithUpdateTime:] + 123"
             guard let address = line.range(of: " 0x") else { return line }
             let rest = line[address.upperBound...].drop { $0 != " " }.dropFirst()
             return String(rest.split(separator: " + ").first ?? "")
         }
-        guard !frames.prefix(40).contains(where: { $0.contains("ConversationViewController") }) else { return }
-        foreignMoves += 1
-        foreignMoved += abs(y - last)
-        if abs(y - last) > foreignLargest {
-            foreignLargest = abs(y - last)
-            foreignMover = frames.prefix(10).map { $0.replacingOccurrences(of: " ", with: "_") }.joined(separator: "|")
+        let caller: String
+        if let own = frames.first(where: { $0.contains("ConversationViewController") && !$0.contains("scrollViewDidScroll") }),
+           let range = own.range(of: "ConversationViewController") {
+            caller = String(own[range.upperBound...].prefix(40))
+        } else {
+            caller = (frames.first ?? "?").replacingOccurrences(of: " ", with: "_")
         }
-        reportHold()
+        noteStill("o\(Int((y - last).rounded()))/\(caller.replacingOccurrences(of: ";", with: ",").replacingOccurrences(of: "=", with: "~"))")
     }
 
     /// Under a still finger, where the rows on screen at the touch show, frame by frame, as the
@@ -1773,10 +1787,12 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             let id = rows[index].id.message
             stillTops[id] = seenTop(of: id)
             if let cell = collectionView.cellForItem(at: IndexPath(item: index, section: 0)), let seen = cell.layer.presentation()?.frame,
-               abs(seen.minY - cell.frame.minY) > 0.5 {
+               abs(seen.minY - cell.frame.minY) > 0.5 || Self.transformMoves(cell) {
                 moving = true
             }
         }
+        let riseAge = lastRiseAt.map { ContinuousClock.now - $0 }.map { Int($0.components.seconds * 1000 + $0.components.attoseconds / 1_000_000_000_000_000) }
+        if stillEvents.count < 40 { stillEvents.append("t\(riseAge.map(String.init) ?? "-")/\(moving ? 1 : 0)@\(stillFrames + stillSkipped)") }
         if moving { motionsCaught += 1 }
         stillEye = rowAtTheEye()?.0
         if let eye = stillEye, let index = indexByMessage[eye], let frame = layout.frame(at: index) {
@@ -1787,16 +1803,24 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         let watch = CADisplayLink(target: self, selector: #selector(lookStill))
         watch.add(to: .main, forMode: .common)
         stillWatch = watch
+        stillPressEvents = stillEvents.count
+        lastSeenOffset = collectionView.contentOffset.y
     }
 
     @objc private func lookStill() {
         guard fingerOn, hold?.dragging != true else { return stopStillWatch() }
         guard stillVersion == rowsVersion else {
             stillVersion = rowsVersion
+            noteStill("v\(rows.count)")
             stillSkipped += 1
             return
         }
         stillFrames += 1
+        if let eye = stillEye, let index = indexByMessage[eye], let frame = layout.frame(at: index) {
+            let top = frame.minY - collectionView.contentOffset.y
+            if let last = lastEyeTop, abs(top - last) > 0.25 { noteStill("m\(Int((top - last).rounded()))") }
+            lastEyeTop = top
+        }
         var farthest: CGFloat = 0
         for (id, start) in stillTops {
             guard let top = seenTop(of: id) else { continue }
@@ -1820,6 +1844,11 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     }
 
     private func stopStillWatch() {
+        // Only the presses under which the row at the eye moved keep their events.
+        if stillWatch != nil, !stillEvents[stillPressEvents...].contains(where: { $0.hasPrefix("m") }) {
+            stillEvents.removeSubrange(stillPressEvents...)
+        }
+        lastEyeTop = nil
         stillWatch?.invalidate()
         stillWatch = nil
         stillTops = [:]
@@ -2173,7 +2202,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
         #if DEBUG
-        noteForeignMove()
+        noteOffsetMove()
         #endif
         // The sent message comes into sight by any scroll (a glide, the finger): its signpost ends.
         if sendInterval != nil { endSendIntervalIfShown() }

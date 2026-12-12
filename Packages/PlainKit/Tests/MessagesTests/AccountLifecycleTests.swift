@@ -464,4 +464,49 @@ import Testing
         await other.engine.setActive(false)
         await probe.stop()
     }
+
+    /// Reinstall after reinstall on the same phone (owner, 2026-12-12): each one replaces the
+    /// last, whose app never signed out; the list never holds more than the phones in use.
+    @Test func reinstallsNeverPileUpInTheList() async throws {
+        let keychain = InMemorySecretStore()
+        let cloud = InMemorySecretStore()
+        let first = await TestDevice.make(transport: server, baseURL: Self.base, secret: "x", secrets: keychain, cloud: cloud)
+        try await first.signUp(name: "ana", handle: "ana")
+        let other = await device(cloud: cloud)
+        try await other.engine.signInForDevelopment(name: "ana")
+        try await eventually("the other phone is ready") { await other.probe.account.isReady }
+        var previous = try #require(await first.engine.own?.device)
+        await first.engine.setActive(false)
+
+        for round in 1...3 {
+            // Plain deleted (without signing out) and installed again: a new folder and
+            // defaults, the same Keychain.
+            let directory = FileManager.default.temporaryDirectory.appending(path: "plain-reinstall-\(UUID().uuidString)")
+            defer { try? FileManager.default.removeItem(at: directory) }
+            let suite = "AccountLifecycleTests.\(UUID().uuidString)"
+            let defaults = try #require(UserDefaults(suiteName: suite))
+            defer { defaults.removePersistentDomain(forName: suite) }
+            var config = MessagesEngineConfiguration(
+                server: .dev, directory: directory, clientHeader: "ios/1/1",
+                secrets: FreshInstallSecrets(SyncedSecretStore(local: keychain, cloud: cloud), defaults: defaults, directory: directory),
+                transport: server, devAuthSecret: "x"
+            )
+            config.accountKeyWait = 0.4
+            config.accountKeyPoll = 0.05
+            config.enrollRetryDelay = nil
+            config.baseURL = Self.base
+            let engine = MessagesEngine(config)
+            let probe = Probe()
+            await probe.attach(engine)
+            try await engine.signInForDevelopment(name: "ana")
+            try await eventually("reinstall \(round) is ready") { await probe.account.isReady }
+            let devices = await server.devicesOf("ana")
+            #expect(!devices.contains(previous), "round \(round)")
+            #expect(devices.count == 2, "round \(round)")
+            previous = try #require(await engine.own?.device)
+            await engine.setActive(false)
+            await probe.stop()
+        }
+        await other.engine.setActive(false)
+    }
 }

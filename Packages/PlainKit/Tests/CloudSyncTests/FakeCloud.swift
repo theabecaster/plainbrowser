@@ -206,6 +206,20 @@ final class FakeHost: SyncHost, Sendable {
     }
 }
 
+/// The Keychain item that outlives the app, in memory.
+final class FakeInstallID: SyncInstallIDStore {
+    private let value = Mutex<String?>(nil)
+    func read() -> String? { value.withLock { $0 } }
+    func write(_ id: String) { value.withLock { $0 = id } }
+}
+
+/// A clock the test moves.
+final class FakeClock: Sendable {
+    private let date = Mutex(Date())
+    var now: Date { date.withLock { $0 } }
+    func advance(_ seconds: TimeInterval) { date.withLock { $0 = $0.addingTimeInterval(seconds) } }
+}
+
 /// One simulated device: its database, coordinator and engine stand-in.
 struct FakeDevice {
     let name: String
@@ -214,11 +228,15 @@ struct FakeDevice {
     let coordinator: SyncCoordinator
     let transport = FakeTransport()
 
-    init(_ name: String, server: FakeServer, now: @escaping @Sendable () -> Date = { Date() }) throws {
+    init(
+        _ name: String, server: FakeServer, installID: (any SyncInstallIDStore)? = nil, database: AppDatabase? = nil,
+        now: @escaping @Sendable () -> Date = { Date() }
+    ) throws {
         self.name = name
-        database = try AppDatabase.inMemory()
-        host = FakeHost(main: database)
-        coordinator = SyncCoordinator(main: database, host: host, device: SyncDeviceInfo(name: name, kind: .phone), now: now)
+        self.database = try database ?? AppDatabase.inMemory()
+        host = FakeHost(main: self.database)
+        coordinator = SyncCoordinator(
+            main: self.database, host: host, device: SyncDeviceInfo(name: name, kind: .phone), installID: installID, now: now)
         server.register(name)
     }
 

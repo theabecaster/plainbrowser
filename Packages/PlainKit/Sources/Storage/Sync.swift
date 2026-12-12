@@ -137,13 +137,23 @@ public struct OtherDevice: Hashable, Sendable, Identifiable {
     public var updatedAt: Date
     /// Most recently active first.
     public var tabs: [DeviceTab]
+    /// Sent by a build from before each install kept its record across reinstalls: nothing
+    /// refreshes it, and it may be a deleted install's (`FixedChoices.legacyOtherDeviceLifetime`).
+    public var isLegacy: Bool
 
-    public init(id: String, name: String, kind: Kind, updatedAt: Date, tabs: [DeviceTab]) {
+    public init(id: String, name: String, kind: Kind, updatedAt: Date, tabs: [DeviceTab], isLegacy: Bool = false) {
         self.id = id
         self.name = name
         self.kind = kind
         self.updatedAt = updatedAt
         self.tabs = tabs
+        self.isLegacy = isLegacy
+    }
+
+    /// How long after its last send the device still counts: never past this, it is a device
+    /// no longer used or an install deleted from its phone.
+    public var lifetime: TimeInterval {
+        isLegacy ? FixedChoices.legacyOtherDeviceLifetime : FixedChoices.otherDeviceLifetime
     }
 }
 
@@ -353,16 +363,48 @@ extension AppDatabase {
 
     /// This install's device id, made once and kept across sign-outs.
     public func syncDeviceID() async throws -> String {
+        try await syncDeviceID(kept: nil).id
+    }
+
+    /// This install's device id. `kept`: the id this phone keeps outside the app (the Keychain,
+    /// which outlives a deletion of Plain), so a reinstall takes over its earlier record instead
+    /// of adding a device. It wins over the one stored here; then the record this install sent
+    /// under another name (`replaced`) is forgotten here and goes from iCloud, and this
+    /// device's tabs go again under the kept name. Without one: the stored id, else a new one.
+    public func syncDeviceID(kept: String?) async throws -> (id: String, replaced: String?) {
         try await writer.write { db in
-            if let data = try Data.fetchOne(
-                db, sql: "SELECT value FROM \(Schema.syncState) WHERE key = ?", arguments: [SyncSchema.deviceIDKey]),
-                let id = String(data: data, encoding: .utf8) {
-                return id
+            let stored = try Data.fetchOne(
+                db, sql: "SELECT value FROM \(Schema.syncState) WHERE key = ?", arguments: [SyncSchema.deviceIDKey]
+            ).flatMap { String(data: $0, encoding: .utf8) }
+            let kept = kept.flatMap { UUID(uuidString: $0) != nil ? $0 : nil }
+            let id = kept ?? stored ?? UUID().uuidString
+            if id != stored {
+                try db.execute(
+                    sql: "INSERT OR REPLACE INTO \(Schema.syncState) (key, value) VALUES (?, ?)",
+                    arguments: [SyncSchema.deviceIDKey, Data(id.utf8)])
             }
-            let id = UUID().uuidString
-            try db.execute(
-                sql: "INSERT INTO \(Schema.syncState) (key, value) VALUES (?, ?)", arguments: [SyncSchema.deviceIDKey, Data(id.utf8)])
-            return id
+            let device = SyncEntity(.device, "")
+            let replaced = try String.fetchOne(
+                db, sql: "SELECT recordName FROM \(Schema.syncRecord) WHERE kind = ? AND key = ? AND recordName != ?",
+                arguments: [device.kind.rawValue, device.key, id])
+            if let replaced {
+                try db.execute(sql: "DELETE FROM \(Schema.syncRecord) WHERE recordName = ?", arguments: [replaced])
+                try db.execute(
+                    sql: "INSERT OR IGNORE INTO \(Schema.syncOutbox) (kind, key, changedAt) VALUES (?, ?, ?)",
+                    arguments: [device.kind.rawValue, device.key, Date()])
+            }
+            // Its own record is never another device here.
+            try db.execute(sql: "DELETE FROM \(Schema.syncDevice) WHERE id = ?", arguments: [id])
+            return (id, replaced)
+        }
+    }
+
+    /// When this device's tabs last reached iCloud (its record's last save); nil: never.
+    public func syncDeviceSentAt() async throws -> Date? {
+        try await writer.read { db in
+            try Date.fetchOne(
+                db, sql: "SELECT modifiedAt FROM \(Schema.syncRecord) WHERE kind = ? AND key = '' AND systemFields IS NOT NULL",
+                arguments: [SyncKind.device.rawValue])
         }
     }
 
@@ -1012,19 +1054,47 @@ extension AppDatabase {
                 sql: "INSERT OR REPLACE INTO \(Schema.syncDevice) (id, name, kind, updatedAt, tabs) VALUES (?, ?, ?, ?, ?)",
                 arguments: [device.id, device.name, device.kind.rawValue, device.updatedAt, tabs]
             )
+            var legacy = try Self.legacyDevices(in: db)
+            if device.isLegacy { legacy.insert(device.id) } else { legacy.remove(device.id) }
+            try Self.storeLegacyDevices(legacy, in: db)
         }
     }
 
     public func removeOtherDevice(id: String) async throws {
         try await writer.write { db in
             try db.execute(sql: "DELETE FROM \(Schema.syncDevice) WHERE id = ?", arguments: [id])
+            var legacy = try Self.legacyDevices(in: db)
+            if legacy.remove(id) != nil { try Self.storeLegacyDevices(legacy, in: db) }
         }
     }
 
-    /// Other devices that sent their tabs in `FixedChoices.otherDeviceLifetime`, most recently
-    /// updated first, each with its tabs of `profile` (all profiles when nil) that has any.
+    /// Forgets the other devices past their lifetime (`OtherDevice.lifetime`) and returns their
+    /// ids, whose records then go from iCloud: an install deleted from its phone never sends
+    /// again, so without this its entry would stay for good.
+    public func expireOtherDevices(now: Date = Date()) async throws -> [String] {
+        try await writer.write { db in
+            var legacy = try Self.legacyDevices(in: db)
+            let rows = try Row.fetchAll(db, sql: "SELECT id, updatedAt FROM \(Schema.syncDevice)")
+            let expired: [String] = rows.compactMap { row in
+                let id: String = row["id"]
+                let updatedAt: Date = row["updatedAt"]
+                let lifetime = legacy.contains(id) ? FixedChoices.legacyOtherDeviceLifetime : FixedChoices.otherDeviceLifetime
+                return updatedAt < now.addingTimeInterval(-lifetime) ? id : nil
+            }
+            for id in expired {
+                try db.execute(sql: "DELETE FROM \(Schema.syncDevice) WHERE id = ?", arguments: [id])
+                legacy.remove(id)
+            }
+            if !expired.isEmpty { try Self.storeLegacyDevices(legacy, in: db) }
+            return expired
+        }
+    }
+
+    /// Other devices within their lifetime (`OtherDevice.lifetime`), most recently updated
+    /// first, each with its tabs of `profile` (all profiles when nil) that has any.
     public func otherDevices(profile: ProfileID? = nil, now: Date = Date()) async throws -> [OtherDevice] {
         try await writer.read { db in
+            let legacy = try Self.legacyDevices(in: db)
             let rows = try Row.fetchAll(
                 db, sql: "SELECT * FROM \(Schema.syncDevice) WHERE updatedAt >= ? ORDER BY updatedAt DESC",
                 arguments: [now.addingTimeInterval(-FixedChoices.otherDeviceLifetime)]
@@ -1034,10 +1104,30 @@ extension AppDatabase {
                 var tabs = (try? decoder.decode([DeviceTab].self, from: row["tabs"] as Data)) ?? []
                 if let profile { tabs.removeAll { $0.profileID != profile } }
                 guard !tabs.isEmpty else { return nil }
-                return OtherDevice(
+                let device = OtherDevice(
                     id: row["id"], name: row["name"], kind: OtherDevice.Kind(rawValue: row["kind"]) ?? .phone,
-                    updatedAt: row["updatedAt"], tabs: tabs.sorted { $0.lastActiveAt > $1.lastActiveAt })
+                    updatedAt: row["updatedAt"], tabs: tabs.sorted { $0.lastActiveAt > $1.lastActiveAt },
+                    isLegacy: legacy.contains(row["id"]))
+                return device.updatedAt >= now.addingTimeInterval(-device.lifetime) ? device : nil
             }
+        }
+    }
+
+    /// The ids of other devices whose record a build from before kept records sent
+    /// (`OtherDevice.isLegacy`). In `syncState`, so it goes with the rest of the account's state.
+    private static func legacyDevices(in db: Database) throws -> Set<String> {
+        let data = try Data.fetchOne(
+            db, sql: "SELECT value FROM \(Schema.syncState) WHERE key = ?", arguments: [SyncSchema.legacyDevicesKey])
+        return Set(data.flatMap { try? JSONDecoder().decode([String].self, from: $0) } ?? [])
+    }
+
+    private static func storeLegacyDevices(_ ids: Set<String>, in db: Database) throws {
+        if ids.isEmpty {
+            try db.execute(sql: "DELETE FROM \(Schema.syncState) WHERE key = ?", arguments: [SyncSchema.legacyDevicesKey])
+        } else {
+            try db.execute(
+                sql: "INSERT OR REPLACE INTO \(Schema.syncState) (key, value) VALUES (?, ?)",
+                arguments: [SyncSchema.legacyDevicesKey, try JSONEncoder().encode(ids.sorted())])
         }
     }
 

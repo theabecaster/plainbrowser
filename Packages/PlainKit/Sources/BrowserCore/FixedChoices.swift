@@ -1980,6 +1980,16 @@ public enum FixedChoices {
     /// A device that has not sent its tabs for this long is no longer shown (an old phone, a
     /// device signed out): Chrome hides devices idle for two weeks too.
     public static let otherDeviceLifetime: TimeInterval = 14 * 24 * 3600
+    /// A device in use sends its record at least this often, even with no tab changed, so
+    /// `otherDeviceLifetime` only ever ends a device that is gone (an install deleted from its
+    /// phone never sends again). Daily: one small save per day of use.
+    public static let otherDeviceRefreshInterval: TimeInterval = 24 * 3600
+    /// A record from a build before each install kept its record across reinstalls (every
+    /// reinstall added a device) ends after this: those builds never refresh it, so most such
+    /// entries are deleted installs, and a device still on such a build comes back when it next
+    /// sends its tabs. Two days: an old entry is gone soon after the update, and a device used
+    /// every day or two never blinks out.
+    public static let legacyOtherDeviceLifetime: TimeInterval = 2 * 24 * 3600
     /// Records per batch sent to iCloud: CloudKit takes at most 400 per request.
     public static let syncBatchSize = 300
 }

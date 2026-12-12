@@ -377,8 +377,11 @@ if (( ui )); then
       xcodebuild -project Plain.xcodeproj -scheme Plain -testPlan $plan -destination "id=$udid" \
       -derivedDataPath build/sim $timeouts test-without-building $only $skip
     # One booted simulator at a time: the machine is shared.
-    xcrun simctl shutdown "$udid" 2>/dev/null || true
+    if ! _sim_set_shutdown "$udid"; then
+      note "FAIL shutdown $simname ($udid)"
+      print -u2 "test.sh: failed to shut down $simname ($udid)"
+      exit 1
+    fi
   done
 fi
-[[ $pkg_ios != none && -n ${sim_udids[${devices[1]}]:-} ]] && { xcrun simctl shutdown "${sim_udids[${devices[1]}]}" 2>/dev/null || true; }
 exit $failed

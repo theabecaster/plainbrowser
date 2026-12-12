@@ -58,7 +58,9 @@ typeset -g +x SIM_SET SIM_SET_FD SIM_SET_USED SIM_SET_EXTRA_FDS _SIM_SET_SHUTDOW
 
 # The udid of the simulator with this exact name, or nothing.
 sim_udid() {
-  xcrun simctl list devices -j | jq -r --arg n "$1" '[.devices[][] | select(.name == $n)][0].udid // empty'
+  local json
+  json=$(with_timeout 30 xcrun simctl list devices -j) || return 1
+  jq -r --arg n "$1" '[.devices[][] | select(.name == $n)][0].udid // empty' <<<"$json"
 }
 
 # Runs a command with a time limit (seconds). macOS has no `timeout`; the alarm survives exec.
@@ -69,41 +71,88 @@ with_timeout() {
 
 # Boots <udid> and waits until it has finished booting (at most 10 minutes).
 sim_boot() {
-  xcrun simctl boot $1 2>/dev/null || true
-  with_timeout 600 xcrun simctl bootstatus $1 >/dev/null
+  with_timeout 60 xcrun simctl boot "$1" 2>/dev/null || true
+  with_timeout 600 xcrun simctl bootstatus "$1" >/dev/null
 }
 
 # --- Pin file helpers ---
 
-_sim_set_pin_sets() {
-  local n=2
-  if [[ -f $SIM_SET_PIN ]]; then
-    n=$(jq -r 'if type == "object" then (.sets // 2) else 2 end' "$SIM_SET_PIN" 2>/dev/null || print 2)
+# Prints the pin file's compact JSON object if it exists and is valid, prints nothing (returns 0)
+# if no pin file exists yet, and prints an error and returns 1 on read or parse failure.
+_sim_set_pin_read() {
+  [[ -e $SIM_SET_PIN || -L $SIM_SET_PIN ]] || return 0
+  local raw parsed rc=0
+  if ! raw=$(cat -- "$SIM_SET_PIN"); then
+    print -u2 "sim-set: failed to read pin file ($SIM_SET_PIN)"
+    return 1
   fi
-  [[ $n =~ '^[1-9][0-9]*$' ]] || n=2
-  print -r -- $n
+  if [[ -z ${raw//[[:space:]]/} ]]; then
+    print -u2 "sim-set: invalid pin file ($SIM_SET_PIN): empty"
+    return 1
+  fi
+  parsed=$(jq -s -e -c 'if length == 1 and (.[0] | type == "object") then .[0] else false end' <<<"$raw" 2>&1) || rc=$?
+  if (( rc != 0 )) || [[ $parsed != \{*\} ]]; then
+    print -u2 "sim-set: invalid or unreadable pin file ($SIM_SET_PIN)"
+    return 1
+  fi
+  print -r -- "$parsed"
+}
+
+_sim_set_pin_sets() {
+  local pin_json n
+  pin_json=$(_sim_set_pin_read) || return 1
+  if [[ -z $pin_json ]]; then
+    print -r -- 2
+    return 0
+  fi
+  n=$(jq -r 'if has("sets") and .sets != null then (.sets | tostring) else "2" end' <<<"$pin_json") || {
+    print -u2 "sim-set: failed to read set count from pin file ($SIM_SET_PIN)"
+    return 1
+  }
+  [[ $n =~ '^[1-9][0-9]*$' ]] || {
+    print -u2 "sim-set: invalid sets value in pin file ($SIM_SET_PIN): $n"
+    return 1
+  }
+  print -r -- "$n"
 }
 
 _sim_set_pin_get() {
-  [[ -f $SIM_SET_PIN ]] || return 0
-  jq -r --arg s "$1" --arg t "$2" \
-    'if type == "object" and (.[$s] | type == "object") then (.[$s][$t] // empty) else empty end' \
-    "$SIM_SET_PIN" 2>/dev/null || true
+  local pin_json
+  pin_json=$(_sim_set_pin_read) || return 1
+  [[ -n $pin_json ]] || return 0
+  jq -r --arg s "$1" --arg t "$2" '
+    if (.[$s] == null) then empty
+    elif (.[$s] | type == "object") then
+      if (.[$s][$t] == null) then empty
+      elif (.[$s][$t] | type == "string") then .[$s][$t]
+      else error("invalid pin value") end
+    else error("invalid set entry") end
+  ' <<<"$pin_json"
 }
 
-# Returns 0 when no other [set][type] entry in the pin file maps to <udid>.
+# Checks whether no other [set][type] entry in the pin file maps to <udid>. Optional 4th arg:
+# pre-read pin JSON. Returns 0 if unique (or no pin file), 3 if duplicate, 1 on operational error.
 _sim_set_pin_is_unique() {
-  local set=$1 type=$2 udid=$3
-  [[ -f $SIM_SET_PIN ]] || return 0
+  local set=$1 type=$2 udid=$3 pin_json=${4:-}
+  if (( $# < 4 )); then
+    pin_json=$(_sim_set_pin_read) || return 1
+  fi
+  [[ -n $pin_json ]] || return 0
+  local rc=0
   jq -e --arg s "$set" --arg t "$type" --arg u "$udid" '
-    type == "object" and (
-      [to_entries[]
-       | select(.key != "sets" and (.value | type == "object"))
-       | .key as $k
-       | .value | to_entries[]
-       | select(.value == $u and ($k != $s or .key != $t))] | length == 0
-    )
-  ' "$SIM_SET_PIN" >/dev/null 2>&1
+    [to_entries[]
+     | select(.key != "sets" and (.value | type == "object"))
+     | .key as $k
+     | .value | to_entries[]
+     | select(.value == $u and ($k != $s or .key != $t))] | length == 0
+  ' <<<"$pin_json" >/dev/null || rc=$?
+  if (( rc == 0 )); then
+    return 0
+  elif (( rc == 1 )); then
+    return 3
+  fi
+  print -u2 "sim-set: failed to check pin uniqueness for $set/$type -> $udid"
+  return 1
 }
 
 # Pins [set][type] -> <udid>. Returns 0 on success, 3 if <udid> is already pinned under another
@@ -128,13 +177,34 @@ _sim_set_pin_put() {
     pin=$1 setn=$2 type=$3 udid=$4 jq_conflict=$5 jq_put=$6
     mkdir -p "${pin:h}"
     cur="{}"
-    if [[ -f $pin ]]; then
-      if [[ -s $pin ]] && jq -e "type == \"object\"" "$pin" >/dev/null 2>&1 \
-         && jq -se "length == 1" "$pin" >/dev/null 2>&1; then
-        cur=$(jq -c "." "$pin")
+    if [[ -e $pin || -L $pin ]]; then
+      if ! raw=$(cat -- "$pin"); then
+        print -u2 "sim-set: failed to read pin file ($pin)"
+        exit 1
+      fi
+      corrupt=0
+      if [[ -z ${raw//[[:space:]]/} ]]; then
+        corrupt=1
       else
+        val_rc=0
+        parsed=$(jq -s -e -c "if length == 1 and (.[0] | type == \"object\") then .[0] else false end" <<<"$raw" 2>&1) || val_rc=$?
+        if (( val_rc == 0 )) && [[ $parsed == \{*\} ]]; then
+          cur=$parsed
+        elif (( val_rc == 1 )) && [[ $parsed == false ]]; then
+          corrupt=1
+        elif (( val_rc == 4 || val_rc == 5 )) && [[ $parsed == *"parse error:"* ]]; then
+          corrupt=1
+        else
+          print -u2 "sim-set: failed to validate pin file ($pin): $parsed"
+          exit 1
+        fi
+      fi
+      if (( corrupt )); then
         bad="${pin}.bad-${EPOCHSECONDS:-$(date +%s)}"
-        mv -f "$pin" "$bad" 2>/dev/null || true
+        if ! mv -f "$pin" "$bad"; then
+          print -u2 "sim-set: could not move invalid pin file aside ($pin -> $bad)"
+          exit 1
+        fi
         print -u2 "sim-set: invalid pin file moved aside to $bad"
         cur="{}"
       fi
@@ -152,8 +222,7 @@ _sim_set_pin_put() {
       rm -f -- "$tmp"
       exit 1
     fi
-    if [[ ! -s $tmp ]] || ! jq -e "type == \"object\"" "$tmp" >/dev/null 2>&1 \
-       || ! jq -se "length == 1" "$tmp" >/dev/null 2>&1; then
+    if [[ ! -s $tmp ]] || ! jq -s -e "length == 1 and (.[0] | type == \"object\")" "$tmp" >/dev/null 2>&1; then
       rm -f -- "$tmp"
       exit 1
     fi
@@ -175,13 +244,34 @@ sim_set_set_count() {
     pin=$1 n=$2
     mkdir -p "${pin:h}"
     cur="{}"
-    if [[ -f $pin ]]; then
-      if [[ -s $pin ]] && jq -e "type == \"object\"" "$pin" >/dev/null 2>&1 \
-         && jq -se "length == 1" "$pin" >/dev/null 2>&1; then
-        cur=$(jq -c "." "$pin")
+    if [[ -e $pin || -L $pin ]]; then
+      if ! raw=$(cat -- "$pin"); then
+        print -u2 "sim-set: failed to read pin file ($pin)"
+        exit 1
+      fi
+      corrupt=0
+      if [[ -z ${raw//[[:space:]]/} ]]; then
+        corrupt=1
       else
+        val_rc=0
+        parsed=$(jq -s -e -c "if length == 1 and (.[0] | type == \"object\") then .[0] else false end" <<<"$raw" 2>&1) || val_rc=$?
+        if (( val_rc == 0 )) && [[ $parsed == \{*\} ]]; then
+          cur=$parsed
+        elif (( val_rc == 1 )) && [[ $parsed == false ]]; then
+          corrupt=1
+        elif (( val_rc == 4 || val_rc == 5 )) && [[ $parsed == *"parse error:"* ]]; then
+          corrupt=1
+        else
+          print -u2 "sim-set: failed to validate pin file ($pin): $parsed"
+          exit 1
+        fi
+      fi
+      if (( corrupt )); then
         bad="${pin}.bad-${EPOCHSECONDS:-$(date +%s)}"
-        mv -f "$pin" "$bad" 2>/dev/null || true
+        if ! mv -f "$pin" "$bad"; then
+          print -u2 "sim-set: could not move invalid pin file aside ($pin -> $bad)"
+          exit 1
+        fi
         print -u2 "sim-set: invalid pin file moved aside to $bad"
         cur="{}"
       fi
@@ -192,8 +282,7 @@ sim_set_set_count() {
       rm -f -- "$tmp"
       exit 1
     fi
-    if [[ ! -s $tmp ]] || ! jq -e "type == \"object\"" "$tmp" >/dev/null 2>&1 \
-       || ! jq -se "length == 1" "$tmp" >/dev/null 2>&1; then
+    if [[ ! -s $tmp ]] || ! jq -s -e "length == 1 and (.[0] | type == \"object\")" "$tmp" >/dev/null 2>&1; then
       rm -f -- "$tmp"
       exit 1
     fi
@@ -203,18 +292,24 @@ sim_set_set_count() {
 }
 
 _sim_device_runtime() {
-  xcrun simctl list devices -j | jq -r --arg u "$1" \
-    '[.devices | to_entries[] | select(any(.value[]; .udid == $u)) | .key][0] // empty'
+  local json
+  json=$(with_timeout 30 xcrun simctl list devices -j) || return 1
+  jq -r --arg u "$1" \
+    '[.devices | to_entries[] | select(any(.value[]; .udid == $u)) | .key][0] // empty' <<<"$json"
 }
 
 _sim_device_name() {
-  with_timeout 30 xcrun simctl list devices -j | jq -r --arg u "$1" \
-    '[.devices[][] | select(.udid == $u) | .name][0] // empty'
+  local json
+  json=$(with_timeout 30 xcrun simctl list devices -j) || return 1
+  jq -r --arg u "$1" \
+    '[.devices[][] | select(.udid == $u) | .name][0] // empty' <<<"$json"
 }
 
 _sim_device_state() {
-  with_timeout 30 xcrun simctl list devices -j 2>/dev/null | jq -r --arg u "$1" \
-    '[.devices[][] | select(.udid == $u) | .state][0] // empty' 2>/dev/null || true
+  local json
+  json=$(with_timeout 30 xcrun simctl list devices -j 2>/dev/null) || return 1
+  jq -r --arg u "$1" \
+    '[.devices[][] | select(.udid == $u) | .state][0] // empty' <<<"$json" 2>/dev/null || return 1
 }
 
 # Shuts down <udid> and waits up to 120 s until simctl reports state "Shutdown".
@@ -224,7 +319,7 @@ _sim_set_shutdown() {
   [[ -n $udid ]] || { _SIM_SET_SHUTDOWN_FAILED=1; return 1; }
   with_timeout 30 xcrun simctl shutdown "$udid" 2>/dev/null || true
   while true; do
-    state=$(_sim_device_state "$udid")
+    state=$(_sim_device_state "$udid") || state=""
     [[ $state == Shutdown ]] && return 0
     elapsed=$(( EPOCHSECONDS - start ))
     if (( elapsed >= 120 )); then
@@ -244,22 +339,43 @@ _sim_set_shutdown() {
 # Shuts down any simulator pinned to <set> that was left non-Shutdown by an earlier job.
 _sim_set_reconcile() {
   local set=$1
-  [[ -f $SIM_SET_PIN ]] || return 0
-  local -a pins=()
-  pins=(${(f)"$(jq -r --arg s "$set" '
-    if type == "object" and (.[$s] | type == "object") then
-      .[$s] | to_entries[]
-      | select(.value | type == "string")
-      | [.key, .value] | join("\u001f")
-    else empty end
-  ' "$SIM_SET_PIN" 2>/dev/null || true)"})
-  (( ${#pins} )) || return 0
+  local pin_json
+  pin_json=$(_sim_set_pin_read) || return 1
+  [[ -n $pin_json ]] || return 0
 
-  local devices_json pin type u info state name devtype avail expected_name
-  devices_json=$(with_timeout 30 xcrun simctl list devices -j 2>/dev/null) || {
+  local pins_out
+  pins_out=$(jq -r --arg s "$set" '
+    if (.[$s] == null) then empty
+    elif (.[$s] | type == "object") then
+      .[$s] | to_entries[]
+      | if (.value | type == "string") then [.key, .value] | join("\u001f")
+        else error("invalid pin entry") end
+    else error("invalid set entry") end
+  ' <<<"$pin_json") || {
+    print -u2 "sim-set: invalid pin data for set $set ($SIM_SET_PIN)"
+    return 1
+  }
+  [[ -n $pins_out ]] || return 0
+  local -a pins=(${(f)pins_out})
+
+  local devices_json devicetypes_json pin type u info state name devtype avail base expected_name uniq_rc
+  devices_json=$(with_timeout 30 xcrun simctl list devices -j) || {
     print -u2 "sim-set: failed to list simulators during reconcile (set $set)"
     return 1
   }
+  jq -e '.devices | type == "object"' <<<"$devices_json" >/dev/null || {
+    print -u2 "sim-set: invalid simulator list during reconcile (set $set)"
+    return 1
+  }
+  devicetypes_json=$(with_timeout 30 xcrun simctl list devicetypes -j) || {
+    print -u2 "sim-set: failed to list device types during reconcile (set $set)"
+    return 1
+  }
+  jq -e '.devicetypes | type == "array"' <<<"$devicetypes_json" >/dev/null || {
+    print -u2 "sim-set: invalid device types list during reconcile (set $set)"
+    return 1
+  }
+
   for pin in $pins; do
     [[ -n $pin ]] || continue
     IFS=$'\x1f' read -r type u <<<"$pin"
@@ -268,12 +384,30 @@ _sim_set_reconcile() {
       [.devices[][] | select(.udid == $u)
        | [(.state // ""), (.name // ""), (.deviceTypeIdentifier // ""), (.isAvailable | tostring)]
        | join("\u001f")][0] // empty
-    ' <<<"$devices_json")
+    ' <<<"$devices_json") || {
+      print -u2 "sim-set: failed to read simulator info during reconcile (set $set)"
+      return 1
+    }
     [[ -n $info ]] || continue
     IFS=$'\x1f' read -r state name devtype avail <<<"$info"
-    expected_name=$(sim_set_name "$set" "$type" 2>/dev/null) || expected_name=""
+    base=$(jq -r --arg id "$type" \
+      '[.devicetypes[] | select(.identifier == $id) | .name][0] // empty' \
+      <<<"$devicetypes_json") || {
+      print -u2 "sim-set: failed to resolve device type during reconcile ($type)"
+      return 1
+    }
+    if [[ -n $base ]]; then
+      if (( set == 1 )); then expected_name=$base; else expected_name="$base ($set)"; fi
+    else
+      expected_name=""
+    fi
+    uniq_rc=0
+    _sim_set_pin_is_unique "$set" "$type" "$u" "$pin_json" || uniq_rc=$?
+    if (( uniq_rc != 0 && uniq_rc != 3 )); then
+      return 1
+    fi
     if [[ -z $expected_name || $name != "$expected_name" || $devtype != "$type" || $avail != true ]] \
-       || ! _sim_set_pin_is_unique "$set" "$type" "$u"; then
+       || (( uniq_rc == 3 )); then
       print -u2 "sim-set: pin $set/$type -> $u does not match; ignored"
       continue
     fi
@@ -285,32 +419,64 @@ _sim_set_reconcile() {
   return 0
 }
 
+# Prints "<runtime> <buildversion>" (returns 0), returns 1 if not installed, 2 on operational error.
 _sim_runtime_stamp() {
-  local rt=$1 bv
-  bv=$(xcrun simctl list runtimes -j | jq -r --arg id "$rt" \
-    '[.runtimes[] | select(.identifier == $id) | .buildversion][0] // empty')
+  local rt=$1 json=${2:-} bv
+  if (( $# < 2 )); then
+    json=$(with_timeout 30 xcrun simctl list runtimes -j) || return 2
+  fi
+  bv=$(jq -r --arg id "$rt" \
+    '[.runtimes[] | select(.identifier == $id) | .buildversion][0] // empty' <<<"$json") || return 2
   [[ -n $bv ]] || return 1
   print -r -- "$rt $bv"
 }
 
+# Returns 0 when <udid>'s saved clean copy exists and matches <runtime>'s build stamp,
+# 1 when missing or stale, 3 when <runtime> is not installed, and 2 on operational error.
+_sim_set_clean_ok() {
+  local udid=$1 runtime=$2
+  local devdir=$SIM_SET_DEVICES/$udid
+  local stamp ready="" rc=0
+  if (( $# >= 3 )); then
+    stamp=$(_sim_runtime_stamp "$runtime" "$3") || rc=$?
+  else
+    stamp=$(_sim_runtime_stamp "$runtime") || rc=$?
+  fi
+  if (( rc == 2 )); then
+    return 2
+  elif (( rc != 0 )); then
+    return 3
+  fi
+  [[ -d $devdir/plain-clean && -f $devdir/plain-clean-ready ]] || return 1
+  ready=$(cat -- "$devdir/plain-clean-ready") || return 2
+  [[ $ready == "$stamp" ]]
+}
+
 _sim_set_of_udid() {
-  [[ -f $SIM_SET_PIN ]] || return 0
+  local pin_json
+  pin_json=$(_sim_set_pin_read) || return 1
+  [[ -n $pin_json ]] || return 0
   jq -r --arg u "$1" '
-    if type == "object" then
-      [to_entries[] | select(.key != "sets" and (.value | type == "object"))
-       | .key as $k | .value | to_entries[] | select(.value == $u) | $k][0] // empty
-    else empty end
-  ' "$SIM_SET_PIN" 2>/dev/null || true
+    [to_entries[] | select(.key != "sets" and (.value | type == "object"))
+     | .key as $k | .value | to_entries[] | select(.value == $u) | $k][0] // empty
+  ' <<<"$pin_json"
 }
 
 # --- Simulator sets ---
 
 # Plain name for <set> <device type id>: "iPhone 17" for set 1, "iPhone 17 (n)" for set n > 1.
 sim_set_name() {
-  local set=$1 type=$2 base
+  local set=$1 type=$2 json base
   [[ $set =~ '^[1-9][0-9]*$' ]] || { print -u2 "sim_set_name: invalid set: $set"; return 1; }
-  base=$(xcrun simctl list devicetypes -j | jq -r --arg id "$type" \
-    '[.devicetypes[] | select(.identifier == $id) | .name][0] // empty')
+  json=$(with_timeout 30 xcrun simctl list devicetypes -j) || {
+    print -u2 "sim_set_name: failed to list device types"
+    return 1
+  }
+  base=$(jq -r --arg id "$type" \
+    '[.devicetypes[] | select(.identifier == $id) | .name][0] // empty' <<<"$json") || {
+    print -u2 "sim_set_name: failed to parse device types"
+    return 1
+  }
   [[ -n $base ]] || { print -u2 "sim_set_name: unknown device type: $type"; return 1; }
   if (( set == 1 )); then
     print -r -- "$base"
@@ -339,7 +505,7 @@ sim_set_claim() {
       }
       sets=$PLAIN_SIM_SETS
     else
-      sets=$(_sim_set_pin_sets)
+      sets=$(_sim_set_pin_sets) || return 1
     fi
     for (( n = 1; n <= sets; n++ )); do candidates+=($n); done
   fi
@@ -425,22 +591,34 @@ sim_set_device_in() {
     return 1
   fi
 
-  local name devices_json pinned pinned_info p_rt p_avail p_type p_name found udid
+  local name devices_json pinned pinned_info p_rt p_avail p_type p_name uniq_rc matches_out found udid
   name=$(sim_set_name "$set" "$type") || return 1
   [[ $name != plain-* ]] || { print -u2 "sim_set_device_in: refusing plain-* name: $name"; return 1; }
-  devices_json=$(xcrun simctl list devices -j) || return 1
+  devices_json=$(with_timeout 30 xcrun simctl list devices -j) || {
+    print -u2 "sim_set_device_in: failed to list simulators"
+    return 1
+  }
+  jq -e '.devices | type == "object"' <<<"$devices_json" >/dev/null || {
+    print -u2 "sim_set_device_in: invalid simulator list"
+    return 1
+  }
 
   # (i) Pinned UDID for [set][type], if exact name, type, runtime, available and unique in the pin file.
-  pinned=$(_sim_set_pin_get "$set" "$type")
+  pinned=$(_sim_set_pin_get "$set" "$type") || return 1
   if [[ -n $pinned ]]; then
     pinned_info=$(jq -r --arg u "$pinned" '
       [.devices | to_entries[] | .key as $rt | .value[] | select(.udid == $u)
        | [$rt, (.isAvailable | tostring), (.deviceTypeIdentifier // ""), (.name // "")] | join("\u001f")][0] // empty
-    ' <<<"$devices_json")
+    ' <<<"$devices_json") || return 1
     if [[ -n $pinned_info ]]; then
       IFS=$'\x1f' read -r p_rt p_avail p_type p_name <<<"$pinned_info"
-      if [[ $p_avail == true && $p_rt == $runtime && $p_type == $type && $p_name == $name ]] \
-         && _sim_set_pin_is_unique "$set" "$type" "$pinned"; then
+      uniq_rc=0
+      _sim_set_pin_is_unique "$set" "$type" "$pinned" || uniq_rc=$?
+      if (( uniq_rc != 0 && uniq_rc != 3 )); then
+        return 1
+      fi
+      if [[ $p_avail == true && $p_rt == "$runtime" && $p_type == "$type" && $p_name == "$name" ]] \
+         && (( uniq_rc == 0 )); then
         print -r -- "$pinned"
         return 0
       fi
@@ -449,12 +627,15 @@ sim_set_device_in() {
 
   # (ii) Available device with exact name, type and runtime (adopts Xcode's stock devices as set 1).
   local -a matches=()
-  matches=(${(f)"$(jq -r --arg n "$name" --arg t "$type" --arg rt "$runtime" '
+  matches_out=$(jq -r --arg n "$name" --arg t "$type" --arg rt "$runtime" '
     (.devices[$rt] // [])[]
     | select(.name == $n and (.name | startswith("plain-") | not)
              and .deviceTypeIdentifier == $t and .isAvailable == true)
     | .udid
-  ' <<<"$devices_json")"})
+  ' <<<"$devices_json") || return 1
+  if [[ -n $matches_out ]]; then
+    matches=(${(f)matches_out})
+  fi
   local put_rc
   for found in $matches; do
     [[ -n $found ]] || continue
@@ -469,7 +650,7 @@ sim_set_device_in() {
   done
 
   # (iii) Create and pin. Unavailable same-named devices are left alone (jobs never delete).
-  udid=$(xcrun simctl create "$name" "$type" "$runtime") || return 1
+  udid=$(with_timeout 60 xcrun simctl create "$name" "$type" "$runtime") || return 1
   _sim_set_pin_put "$set" "$type" "$udid" || return 1
   print -r -- "$udid"
 }
@@ -497,14 +678,14 @@ sim_set_prime() {
   }
   local devdir=$SIM_SET_DEVICES/$udid
   local runtime stamp
-  runtime=$(_sim_device_runtime "$udid")
+  runtime=$(_sim_device_runtime "$udid") || { print -u2 "sim_set_prime: failed to list simulators"; return 1; }
   [[ -n $runtime ]] || { print -u2 "sim_set_prime: simulator $udid not found"; return 1; }
   stamp=$(_sim_runtime_stamp "$runtime") || { print -u2 "sim_set_prime: runtime $runtime not found"; return 1; }
 
   _sim_set_shutdown "$udid" || return 1
   _sim_set_drop_clean "$devdir" || return 1
-  xcrun simctl erase "$udid" || return 1
-  if ! xcrun simctl boot "$udid" || ! with_timeout 900 xcrun simctl bootstatus "$udid" -b >/dev/null; then
+  with_timeout 120 xcrun simctl erase "$udid" || return 1
+  if ! with_timeout 60 xcrun simctl boot "$udid" || ! with_timeout 900 xcrun simctl bootstatus "$udid" -b >/dev/null; then
     _sim_set_shutdown "$udid" || true
     return 1
   fi
@@ -514,19 +695,19 @@ sim_set_prime() {
   # Background daemons no job needs (SIM_QUIET_LABELS): off in the clean copy and every restore.
   local l id posters disabled_list
   for l in $SIM_QUIET_LABELS; do
-    xcrun simctl spawn "$udid" launchctl disable "system/$l" >/dev/null 2>&1 || true
+    with_timeout 60 xcrun simctl spawn "$udid" launchctl disable "system/$l" >/dev/null 2>&1 || true
   done
   # The wallpaper ("poster") extensions: in the 27.2 runtime PosterBoard keeps relaunching them
   # (MercuryPoster, GradientPoster, CollectionsPoster, AegirPoster...), about 3 cores in all on
   # a booted simulator. pluginkit -e ignore turns them off; the choice survives reboots and
   # restores. PosterBoard itself, SpringBoard and the Home Screen stay.
-  posters=$(xcrun simctl spawn "$udid" pluginkit -m -A 2>/dev/null | { grep -i poster || true; } | sed -E 's/^[^A-Za-z]*//; s/\(.*//') || posters=""
+  posters=$(with_timeout 60 xcrun simctl spawn "$udid" pluginkit -m -A 2>/dev/null | { grep -i poster || true; } | sed -E 's/^[^A-Za-z]*//; s/\(.*//') || posters=""
   for id in ${(f)posters}; do
     [[ -n $id ]] || continue
-    xcrun simctl spawn "$udid" pluginkit -e ignore -i "$id" >/dev/null 2>&1 || true
+    with_timeout 60 xcrun simctl spawn "$udid" pluginkit -e ignore -i "$id" >/dev/null 2>&1 || true
   done
   # What took, kept beside the clean copy for a reader (a label a later runtime renamed is skipped).
-  disabled_list=$(xcrun simctl spawn "$udid" launchctl print-disabled system 2>/dev/null | grep -F "=> disabled" || true)
+  disabled_list=$(with_timeout 60 xcrun simctl spawn "$udid" launchctl print-disabled system 2>/dev/null | grep -F "=> disabled" || true)
 
   _sim_set_shutdown "$udid" || return 1
   if [[ -n $disabled_list ]]; then
@@ -538,10 +719,12 @@ sim_set_prime() {
   # documented workaround removes them from the source device.
   find "$devdir/data" -name "*.sb-????????-??????" -delete 2>/dev/null || true
 
+  # Stage and publish directly in the claiming shell (never a subshell or pipeline).
   local stage="$devdir/plain-clean.new.$$"
-  local -a stale_stages=("$devdir"/plain-clean.new.*(N))
+  local ready_stage="$devdir/plain-clean-ready.new.$$"
+  local -a stale_stages=("$devdir"/plain-clean.new.*(N) "$devdir"/plain-clean-ready.new.*(N))
   if (( ${#stale_stages} )); then
-    rm -rf -- $stale_stages 2>/dev/null || true
+    rm -rf -- $stale_stages || return 1
   fi
   if ! cp -cR "$devdir/data" "$stage" \
      || ! _sim_set_drop_clean "$devdir" \
@@ -550,8 +733,9 @@ sim_set_prime() {
     _sim_set_drop_clean "$devdir" 2>/dev/null || true
     return 1
   fi
-  if ! print -r -- "$stamp" >"$devdir/plain-clean-ready"; then
-    rm -f "$devdir/plain-clean-ready" 2>/dev/null || true
+  if ! print -r -- "$stamp" >"$ready_stage" \
+     || ! mv -f "$ready_stage" "$devdir/plain-clean-ready"; then
+    rm -f "$ready_stage" "$devdir/plain-clean-ready" 2>/dev/null || true
     return 1
   fi
 }
@@ -576,29 +760,35 @@ sim_set_reset() {
   local start=$EPOCHSECONDS
   local devdir=$SIM_SET_DEVICES/$udid
   local name set_num
-  name=$(_sim_device_name "$udid")
+  name=$(_sim_device_name "$udid") || {
+    print -u2 "sim_set_reset: failed to list simulators"
+    return 1
+  }
   [[ -n $name ]] || name=$udid
-  set_num=$(_sim_set_of_udid "$udid")
+  set_num=$(_sim_set_of_udid "$udid") || return 1
   [[ -n $set_num ]] || set_num=${SIM_SET:-?}
 
   _sim_set_shutdown "$udid" || return 1
 
   local -a stale_dirs=("$devdir"/data.restore.*(N) "$devdir"/data.old.*(N))
   if (( ${#stale_dirs} )); then
-    rm -rf -- $stale_dirs 2>/dev/null || true
+    rm -rf -- $stale_dirs || {
+      print -u2 "sim-set: $name: failed to remove stale restore dir"
+      return 1
+    }
   fi
 
   local used_mode=$mode
   if [[ $used_mode == restore ]]; then
-    local stamp ready=""
-    stamp=$(_sim_runtime_stamp "$runtime") || {
+    local clean_rc=0
+    _sim_set_clean_ok "$udid" "$runtime" || clean_rc=$?
+    if (( clean_rc == 2 )); then
+      print -u2 "sim_set_reset: failed to verify clean copy ($runtime)"
+      return 1
+    elif (( clean_rc == 3 )); then
       print -u2 "sim_set_reset: unknown runtime $runtime"
       return 1
-    }
-    if [[ -f $devdir/plain-clean-ready ]]; then
-      ready=$(<"$devdir/plain-clean-ready")
-    fi
-    if [[ ! -d $devdir/plain-clean || $ready != $stamp ]]; then
+    elif (( clean_rc != 0 )); then
       local free_kb
       free_kb=$(df -k "$SIM_SET_DEVICES" | awk 'NR == 2 { print $4 }')
       if (( ${free_kb:-0} < 25 * 1024 * 1024 )); then
@@ -616,15 +806,27 @@ sim_set_reset() {
       fi
     fi
     if [[ $used_mode == restore ]]; then
-      local stage="$devdir/data.restore.$$" old="$devdir/data.old.$$" err=""
-      # Publish by moving data/ aside, moving stage into place, then deleting the old copy.
-      # Every reset publishes a fresh full copy of plain-clean/, so a device whose data/ is
-      # partial or missing after a kill is fully repaired by the next reset.
-      if ! err=$( {
-        cp -cR "$devdir/plain-clean" "$stage" \
-          && { [[ ! -e $devdir/data && ! -L $devdir/data ]] || mv "$devdir/data" "$old"; } \
-          && mv "$stage" "$devdir/data"
-      } 2>&1 ); then
+      local stage="$devdir/data.restore.$$" old="$devdir/data.old.$$" errfile="" err="" restore_ok=1
+      errfile=$(mktemp "${TMPDIR:-/tmp}/plain-simset-err.XXXXXX") || {
+        print -u2 "sim-set: $name: could not create temp file for restore"
+        return 1
+      }
+      # Publish directly in the claiming shell (never a subshell or pipeline): clone plain-clean/
+      # to stage, move live data/ aside, move stage into place, then remove the old copy. Every
+      # reset publishes a fresh full copy of plain-clean/, so a device whose data/ is partial or
+      # missing after a kill is fully repaired by the next reset.
+      if ! cp -cR "$devdir/plain-clean" "$stage" 2>"$errfile"; then
+        restore_ok=0
+      elif [[ -e $devdir/data || -L $devdir/data ]] && ! mv "$devdir/data" "$old" 2>>"$errfile"; then
+        restore_ok=0
+      elif ! mv "$stage" "$devdir/data" 2>>"$errfile"; then
+        restore_ok=0
+      fi
+      if [[ -f $errfile ]]; then
+        err=$(<"$errfile") || err=""
+      fi
+      rm -f "$errfile" 2>/dev/null || true
+      if (( ! restore_ok )); then
         rm -rf "$stage" 2>/dev/null || true
         if [[ ! -e $devdir/data && ! -L $devdir/data && ( -e $old || -L $old ) ]]; then
           mv "$old" "$devdir/data" 2>/dev/null || rm -rf "$old" 2>/dev/null || true
@@ -634,14 +836,17 @@ sim_set_reset() {
         print -u2 "sim-set: $name: restore copy failed (${err:-error}); erasing and dropping clean copy"
         _sim_set_drop_clean "$devdir" 2>/dev/null || true
         used_mode=erase
-      else
-        rm -rf "$old" 2>/dev/null || true
+      elif [[ -e $old || -L $old ]]; then
+        if ! rm -rf "$old"; then
+          print -u2 "sim-set: $name: failed to remove old data dir ($old)"
+          return 1
+        fi
       fi
     fi
   fi
 
   if [[ $used_mode == erase ]]; then
-    xcrun simctl erase "$udid" || return 1
+    with_timeout 120 xcrun simctl erase "$udid" || return 1
   fi
 
   print -u2 "sim-set: $name (set $set_num): reset by $used_mode in $(( EPOCHSECONDS - start )) s"

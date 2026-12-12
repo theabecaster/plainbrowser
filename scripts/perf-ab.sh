@@ -117,26 +117,29 @@ simulator SDK $(xcrun --sdk iphonesimulator --show-sdk-build-version)"
 
   # --measure: both of the host's slots held (PLAIN_REMOTE_SLOTS=2), so no other queued job runs.
   source $T/sim.zsh
-  PLAIN_SIM_SET=1 sim_set_claim
+  PLAIN_SIM_SET=1 sim_set_claim || { print -u2 "perf-ab: failed to claim simulator set 1"; exit 2; }
   if [[ -n ${PLAIN_SIM_SETS:-} ]]; then
     [[ $PLAIN_SIM_SETS =~ '^[1-9][0-9]*$' ]] || { print -u2 "perf-ab: PLAIN_SIM_SETS must be a positive integer: $PLAIN_SIM_SETS"; exit 2; }
     sim_sets=$PLAIN_SIM_SETS
   else
-    sim_sets=$(_sim_set_pin_sets)
+    sim_sets=$(_sim_set_pin_sets) || { print -u2 "perf-ab: failed to read simulator set count"; exit 2; }
   fi
   if (( sim_sets >= 2 )); then
-    sim_set_claim_extra 2
+    sim_set_claim_extra 2 || { print -u2 "perf-ab: failed to claim simulator set 2"; exit 2; }
   fi
   trap sim_set_release_devices EXIT
   trap 'exit 130' INT; trap 'exit 143' TERM; trap 'exit 129' HUP
   duo_type=com.apple.CoreSimulator.SimDeviceType.iPhone-Duo
   duo_runtime=com.apple.CoreSimulator.SimRuntime.iOS-27-2-iPhone19-4
-  udid=$(sim_set_device $duo_type $duo_runtime)
+  udid=$(sim_set_device $duo_type $duo_runtime) || { print -u2 "perf-ab: failed to resolve iPhone Duo simulator"; exit 2; }
   print -r -- $udid >$D/out/udid
-  sim_set_reset $udid $duo_runtime
-  sim_boot $udid
-  runtime=$(xcrun simctl list devices -j | jq -r --arg u $udid '[.devices | to_entries[] | select(any(.value[]; .udid == $u)) | .key][0]')
-  xcrun simctl list runtimes -j | jq -r --arg id $runtime '.runtimes[] | select(.identifier == $id) | "iOS \(.version) (\(.buildversion))"' >$D/out/os.txt
+  sim_set_reset $udid $duo_runtime || { print -u2 "perf-ab: failed to reset simulator $udid"; exit 2; }
+  sim_boot $udid || { print -u2 "perf-ab: failed to boot simulator $udid"; exit 2; }
+  runtime=$(_sim_device_runtime "$udid") || { print -u2 "perf-ab: failed to read simulator runtime ($udid)"; exit 2; }
+  [[ -n $runtime ]] || { print -u2 "perf-ab: simulator $udid not found in simctl"; exit 2; }
+  runtimes_json=$(with_timeout 30 xcrun simctl list runtimes -j) || { print -u2 "perf-ab: failed to list simulator runtimes"; exit 2; }
+  jq -r --arg id "$runtime" '.runtimes[] | select(.identifier == $id) | "iOS \(.version) (\(.buildversion))"' <<<"$runtimes_json" >$D/out/os.txt \
+    || { print -u2 "perf-ab: failed to parse simulator runtime ($runtime)"; exit 2; }
 
   ncpu=$(sysctl -n hw.ncpu)
   max_load=$(jq -r --argjson n $ncpu '.simAb.maxLoadPerCore * $n' $B)
@@ -261,6 +264,12 @@ rounds=${rounds:-$(jq -r .simAb.rounds $BUDGETS)}
 max_rounds=${max_rounds:-$(jq -r .simAb.maxRounds $BUDGETS)}
 [[ $rounds == <-> && $max_rounds == <-> ]] && (( rounds >= 2 )) || { print -u2 -- "--rounds must be 2 or more"; exit 2; }
 (( max_rounds >= rounds )) || max_rounds=$rounds
+if [[ -n ${PLAIN_SIM_RESET:-} ]]; then
+  [[ $PLAIN_SIM_RESET == (restore|erase) ]] || {
+    print -u2 "perf-ab: PLAIN_SIM_RESET must be restore or erase (got $PLAIN_SIM_RESET)"
+    exit 2
+  }
+fi
 
 # What the diff can move. App code (simAb.appCode) is what goes into the measured app; a diff
 # without any measures nothing (exit 0). App code inside simAb.launchOnly can move only the
@@ -351,6 +360,9 @@ git archive $cand_sha | tmo 600 ssh $ssh_opts $ssh_host "tar -x -C ~/$dir/cand"
 {
   print -r -- "export AB_DIR=\$HOME/$dir AB_HOST=$host AB_ROUNDS=$rounds AB_MAX_ROUNDS=$max_rounds AB_BASE_SHA=$base_sha"
   print -r -- "export AB_TESTS=${(q)${(j: :)tests}} AB_METRICS=${(q)${(F)metrics}}"
+  if [[ -n ${PLAIN_SIM_RESET:-} ]]; then
+    print -r -- "export PLAIN_SIM_RESET=$PLAIN_SIM_RESET"
+  fi
 } >$out/env.zsh
 tmo 120 scp -q -o ConnectTimeout=10 scripts/lib/perf_ab.py scripts/lib/sim.zsh $BUDGETS $out/env.zsh $ssh_host:$dir/tool/
 tmo 120 scp -q -o ConnectTimeout=10 $SELF $ssh_host:$dir/tool/perf-ab.sh

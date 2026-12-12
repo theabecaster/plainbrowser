@@ -418,13 +418,16 @@ create, delete or boot simulators by hand, and never delete set devices.
   `/tmp/plain-simset-maint.lock` shared while acquiring its set lock so `--cleanup-old` cannot race
   a new claim. On claim, any device pinned to that set (validated for exact name, device type,
   availability and sole ownership) that was left booted by an earlier job is shut down
-  (`_sim_set_shutdown`) before use. On exit (including `INT`, `TERM` and `HUP`),
+  (`_sim_set_shutdown`) before use. Operational errors reading the pin file or querying `simctl`
+  fail the claim and release the set lock. On exit (including `INT`, `TERM` and `HUP`),
   `sim_set_release_devices` shuts down every device the job used (reporting any failure on stderr
-  while preserving exit status). If a job is killed, the kernel frees the set lock when the claiming
+  while preserving exit status). Every script shutdown uses `_sim_set_shutdown` (bounded and
+  checked) or `sim_set_release_devices` on exit. If a job is killed, the kernel frees the set lock when the claiming
   shell exits; orphaned children do not hold the lock and are stopped by the next claim's shutdown.
 - **Reset by restore (erase fallback).** Before touching a device's folder, `sim_set_reset` confirms
   it is shut down (`_sim_set_shutdown`, polling `simctl` up to 120 s with 30 s per-call timeouts;
-  the job fails if shutdown is not confirmed). It removes stale `data.restore.*` and `data.old.*`
+  the job fails if shutdown is not confirmed). All device-folder file operations run directly in the
+  claiming shell, never inside a subshell, pipeline or background job. It removes stale `data.restore.*` and `data.old.*`
   folders, clones `plain-clean/` into `data.restore.<pid>` with `cp -cR`, moves live `data/` aside
   to `data.old.<pid>`, moves the staged copy into `data/`, and then removes `data.old.<pid>`, so a
   kill mid-publish is fully repaired by the next reset while keeping stable UDIDs and no extra
@@ -445,7 +448,7 @@ create, delete or boot simulators by hand, and never delete set devices.
 - **Overrides.** `PLAIN_SIM_SET=<n>` claims only set `n`; `PLAIN_SIM_SETS=<n>` overrides the set
   count; `PLAIN_SIM_RESET=restore|erase` picks the reset mode (default `restore`).
 - **Managing sets.** `scripts/sim-set.sh --list` shows this Mac's sets (set, name, UDID, state,
-  primed); `--sets <n>` writes the set count to the pin file; `--cleanup-old` holds all four queue
+  primed: `yes`, `stale`, or `no` via `_sim_set_clean_ok`); `--sets <n>` writes the set count to the pin file; `--cleanup-old` holds all four queue
   slot locks unconditionally, takes `/tmp/plain-simset-maint.lock` exclusive, and holds every set
   lock for the whole check and deletion (refusing if any lock is held or any `plain-*` device is
   booted), and deletes legacy `plain-*` simulators only.

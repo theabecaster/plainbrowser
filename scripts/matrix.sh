@@ -220,6 +220,15 @@ if (( sheets_only )); then
   exit ${failed:-0}
 fi
 
+sim_reset_env=""
+if [[ -n ${PLAIN_SIM_RESET:-} ]]; then
+  [[ $PLAIN_SIM_RESET == (restore|erase) ]] || {
+    print -u2 "matrix.sh: PLAIN_SIM_RESET must be restore or erase (got $PLAIN_SIM_RESET)"
+    exit 1
+  }
+  sim_reset_env="PLAIN_SIM_RESET=$PLAIN_SIM_RESET "
+fi
+
 # --host local, or auto:<name> while one of this Mac's shared slots is free: the same matrix here,
 # nice'd, in that slot (scripts/lib/remote.zsh), then the build output removed. Otherwise, on a
 # test Mac: sync this checkout there, run the same matrix in one of its job slots, bring the
@@ -229,7 +238,7 @@ if [[ ${PLAIN_MATRIX_ON_HOST:-0} != 1 ]] && (( ! local_run )); then
   source scripts/lib/remote.zsh
   [[ -n $host ]] || host=$(remote_default_host)
   if [[ $host == local || $host == auto:* ]]; then
-    here="PLAIN_MATRIX_ON_HOST=1 scripts/matrix.sh ${(j: :)${(@q)forward}} --out ${(q)out}; r=\$?; rm -rf build/sim build/build.log; exit \$r"
+    here="${sim_reset_env}PLAIN_MATRIX_ON_HOST=1 scripts/matrix.sh ${(j: :)${(@q)forward}} --out ${(q)out}; r=\$?; rm -rf build/sim build/build.log; exit \$r"
     rc=0
     if [[ $host == local ]]; then
       print "== matrix on this Mac (local slot)"
@@ -250,7 +259,7 @@ if [[ ${PLAIN_MATRIX_ON_HOST:-0} != 1 ]] && (( ! local_run )); then
     print "== matrix on $host (lane $lane)"
     rc=0
     remote_run $host $lane \
-      "rm -rf $remote_out; PLAIN_MATRIX_ON_HOST=1 scripts/matrix.sh ${(j: :)${(@q)forward}} --out $remote_out" \
+      "rm -rf $remote_out; ${sim_reset_env}PLAIN_MATRIX_ON_HOST=1 scripts/matrix.sh ${(j: :)${(@q)forward}} --out $remote_out" \
       || rc=$?
     rm -rf $out
     mkdir -p $out
@@ -293,9 +302,11 @@ cleanup() {
     pkill -f "appResize start --device $u" 2>/dev/null || true
   done
   if [[ -n $duo_open ]]; then
-    scripts/duo-fold.sh "$duo_open" Closed >/dev/null 2>&1 \
-      || print -u2 "matrix: could not fold $duo_open back Closed on exit"
-    duo_open=""
+    if scripts/duo-fold.sh "$duo_open" Closed >/dev/null 2>&1; then
+      duo_open=""
+    else
+      print -u2 "matrix: could not fold $duo_open back Closed on exit"
+    fi
   fi
   sim_set_release_devices
 }
@@ -303,13 +314,26 @@ trap cleanup EXIT
 trap 'exit 130' INT; trap 'exit 143' TERM; trap 'exit 129' HUP
 sim_set_claim
 
+close_duo() {
+  local row_id=$1 sim_name=$2 log=$3
+  if scripts/duo-fold.sh "$sim_name" Closed >>"$log" 2>&1 \
+     || scripts/duo-fold.sh "$sim_name" Closed >>"$log" 2>&1; then
+    duo_open=""
+    return 0
+  fi
+  note "$row_id: could not fold Duo back Closed after retry (see $row_id/duo-fold.log)"
+  print -u2 "matrix: $row_id: could not fold $sim_name back Closed after retry (see $row_id/duo-fold.log)"
+  failed=1
+  return 1
+}
+
 # Keeps the app in the simulator's resizable window at the given size while the tests run,
 # starting a new appResize session each time the tests relaunch the app.
 keep_resized() {
   local udid=$1 size=$2 last="" pid session=""
   while true; do
     # awk reads to the end: an early exit can SIGPIPE simctl, and pipefail with set -e ends the loop.
-    pid=$(xcrun simctl spawn $udid launchctl list 2>/dev/null | awk '/UIKitApplication:dev\.abrahamgonzalez\.plainbrowser\[/ && !found {print $1; found = 1}')
+    pid=$(with_timeout 60 xcrun simctl spawn $udid launchctl list 2>/dev/null | awk '/UIKitApplication:dev\.abrahamgonzalez\.plainbrowser\[/ && !found {print $1; found = 1}') || pid=""
     # A new app (the tests relaunched it), or a session that ended without taking the app.
     [[ -n $session ]] && ! kill -0 $session 2>/dev/null && last=""
     if [[ -n $pid && $pid != - && $pid != $last ]]; then
@@ -340,20 +364,20 @@ for row in $rows; do
   # Every row resets the device, even when two rows share a device type, so settings never leak.
   sim_set_reset $udid $runtime
   sim_boot $udid
-  xcrun simctl ui $udid appearance $appearance
-  xcrun simctl ui $udid content_size $size
+  with_timeout 60 xcrun simctl ui $udid appearance $appearance
+  with_timeout 60 xcrun simctl ui $udid content_size $size
   # A new simulator's keyboard first shows its slide-to-type introduction over the keys.
-  xcrun simctl spawn $udid defaults write com.apple.Preferences DidShowContinuousPathIntroduction -bool true
+  with_timeout 60 xcrun simctl spawn $udid defaults write com.apple.Preferences DidShowContinuousPathIntroduction -bool true
   # iOS 27 still showed it with that key alone (keyboard pass, 2026-12-05): the keyboard's own
   # domain and the gesture keyboard's key too.
-  xcrun simctl spawn $udid defaults write com.apple.keyboard.preferences DidShowContinuousPathIntroduction -bool true
-  xcrun simctl spawn $udid defaults write com.apple.Preferences DidShowGestureKeyboardIntroduction -bool true
+  with_timeout 60 xcrun simctl spawn $udid defaults write com.apple.keyboard.preferences DidShowContinuousPathIntroduction -bool true
+  with_timeout 60 xcrun simctl spawn $udid defaults write com.apple.Preferences DidShowGestureKeyboardIntroduction -bool true
   if [[ $motion == reduce ]]; then
-    xcrun simctl spawn $udid defaults write com.apple.Accessibility ReduceMotionEnabled -bool true
+    with_timeout 60 xcrun simctl spawn $udid defaults write com.apple.Accessibility ReduceMotionEnabled -bool true
   elif [[ $motion == contrast ]]; then
-    xcrun simctl ui $udid increase_contrast enabled
+    with_timeout 60 xcrun simctl ui $udid increase_contrast enabled
   elif [[ $motion == transparency ]]; then
-    xcrun simctl spawn $udid defaults write com.apple.Accessibility EnhancedBackgroundContrastEnabled -bool true
+    with_timeout 60 xcrun simctl spawn $udid defaults write com.apple.Accessibility EnhancedBackgroundContrastEnabled -bool true
   fi
 
   orientation=portrait extra="" how="" held="" duo_opened=0
@@ -367,13 +391,20 @@ for row in $rows; do
     *)  # The Duo: a fold state, then a rotation for the inner portrait rows.
       how="Device Hub"
       for step in ${(s:+:)screen}; do
-        if (( resizable )) || ! scripts/duo-fold.sh "$name" "$step" >>$dir/duo-fold.log 2>&1; then
+        if (( resizable )); then
           how=""
           break
         fi
-        if [[ $step == Open ]]; then
+        if [[ $step != Closed ]]; then
           duo_opened=1
           duo_open=$name
+        fi
+        if ! scripts/duo-fold.sh "$name" "$step" >>$dir/duo-fold.log 2>&1; then
+          how=""
+          break
+        fi
+        if [[ $step == Closed && $duo_open == "$name" ]]; then
+          duo_open=""
         fi
         sleep 2
       done
@@ -386,11 +417,13 @@ for row in $rows; do
         print -r -- "matrix: $id NOT captured: $why" >&2
         failed=1
         if (( duo_opened )); then
-          scripts/duo-fold.sh "$name" Closed >>$dir/duo-fold.log 2>&1 \
-            || note "$id: could not fold Duo back Closed (see $id/duo-fold.log)"
-          duo_open=""
+          close_duo "$id" "$name" "$dir/duo-fold.log" || true
         fi
-        xcrun simctl shutdown $udid 2>/dev/null || true
+        if ! _sim_set_shutdown "$udid"; then
+          note "$id: failed to shut down $name ($udid)"
+          print -u2 "matrix: failed to shut down $name ($udid)"
+          exit 1
+        fi
         continue
       elif [[ -z $how && $screen == Open* ]]; then
         how="the resizable window (--resizable), not the Duo's inner screen"
@@ -464,17 +497,19 @@ for row in $rows; do
   note "$id: $verdict${counts:+ ($counts)}$([[ -f $result/Info.plist ]] || print ' (no complete result bundle)'); log: $id/xcodebuild.log"
   # The idle probe's log is in the app's container, which goes with the simulator: keep it first.
   if (( ${app_args[(I)-PlainIdleProbe]} )); then
-    container=$(xcrun simctl get_app_container $udid dev.abrahamgonzalez.plainbrowser data 2>/dev/null) \
+    container=$(with_timeout 60 xcrun simctl get_app_container $udid dev.abrahamgonzalez.plainbrowser data 2>/dev/null) \
       && cp $container/tmp/plain-idle-probe.log $dir/ 2>/dev/null \
       || note "$id: no idle probe log"
   fi
   if (( duo_opened )); then
-    scripts/duo-fold.sh "$name" Closed >>$dir/duo-fold.log 2>&1 \
-      || note "$id: could not fold Duo back Closed (see $id/duo-fold.log)"
-    duo_open=""
+    close_duo "$id" "$name" "$dir/duo-fold.log" || true
   fi
   # One booted simulator at a time: the machine is shared and often loaded.
-  xcrun simctl shutdown $udid 2>/dev/null || true
+  if ! _sim_set_shutdown "$udid"; then
+    note "$id: failed to shut down $name ($udid)"
+    print -u2 "matrix: failed to shut down $name ($udid)"
+    exit 1
+  fi
 done
 
 make_sheets

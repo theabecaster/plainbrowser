@@ -132,10 +132,20 @@ q=$(jq -r '.quarantined | length' <<<$plan)
 # The job: one queued command, every test.sh run in it, whatever fails.
 # First line: the tree the lane holds (plain-remote snapshots what it copied), so the result is
 # recorded only for exactly that content.
+# Forward PLAIN_SIM_RESET to remote runs; never forward PLAIN_SIM_SET or PLAIN_SIM_SETS
+# (jobs that need a specific set say so themselves).
+sim_reset_env=""
+if [[ -n ${PLAIN_SIM_RESET:-} ]]; then
+  [[ $PLAIN_SIM_RESET == (restore|erase) ]] || {
+    print -u2 "check.sh: PLAIN_SIM_RESET must be restore or erase (got $PLAIN_SIM_RESET)"
+    exit 2
+  }
+  sim_reset_env="PLAIN_SIM_RESET=$PLAIN_SIM_RESET "
+fi
 cmd="print -r -- \"plain-check tree \$(git rev-parse 'HEAD^{tree}' 2>/dev/null)\"; rm -rf build/test && mkdir -p build/test && rc=0"
 for r in ${(f)"$(jq -c '.runs[]' <<<$plan)"}; do
   args=(${(qq)${(f)"$(jq -r '.[]' <<<$r)"}})
-  cmd+="; scripts/test.sh ${(j: :)args} || rc=1"
+  cmd+="; ${sim_reset_env}scripts/test.sh ${(j: :)args} || rc=1"
 done
 cmd+='; exit $rc'
 # The job's kind for the queue: build when no run starts a simulator (macOS package tests only),

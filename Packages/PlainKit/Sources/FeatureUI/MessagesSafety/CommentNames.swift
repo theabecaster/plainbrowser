@@ -53,9 +53,10 @@ public final class PassportNamesModel {
     /// A removal the server refused: the row is back, and the alert says so.
     public var removalFailed = false
 
-    /// The Passport row's value: "None", the count, or blank while it loads.
+    /// The Passport row's value: "None", the count, or blank while it loads or while any removal
+    /// is outstanding (Codex round 51, item 7).
     public var value: String? {
-        guard phase == .loaded, !countStale, let count else { return nil }
+        guard phase == .loaded, !countStale, removing.isEmpty, let count else { return nil }
         return count == 0 ? String(localized: "None") : count.formatted()
     }
 
@@ -84,8 +85,10 @@ public final class PassportNamesModel {
     /// Removals still out, and removals the server took (keyed by `readStarted` when the removal
     /// settled), for this account: a read started at or before the removal settled never shows
     /// that row again, while a fresh read started afterwards can show a new comment reusing the id
-    /// (independent round 31, item 2; Codex round 44, item 2).
-    @ObservationIgnored private var removing: [UUID: CommentNameRow] = [:]
+    /// (independent round 31, item 2; Codex round 44, item 2). Tracked by Observation so `value`
+    /// hides the count as soon as a removal starts and restores it when all settle (Codex round
+    /// 51, item 7).
+    private var removing: [UUID: CommentNameRow] = [:]
     @ObservationIgnored private var removed: [UUID: Int] = [:]
     /// A first page is being read: paging waits for its cursor (Codex round 35, item 1).
     @ObservationIgnored private var readsFirstPage = false
@@ -313,9 +316,9 @@ public final class PassportNamesModel {
     public func remove(_ row: CommentNameRow) async {
         guard let index = rows.firstIndex(of: row) else { return }
         rows.remove(at: index)
+        removing[row.commentID] = row
         if let count { self.count = max(0, count - 1) }
         let mine = epoch
-        removing[row.commentID] = row
         let outcome: Result<Void, CommentsError>
         do {
             try await source.removeMyName(fromComment: row.commentID, as: account)
@@ -324,7 +327,6 @@ public final class PassportNamesModel {
             outcome = .failure(error)
         }
         guard mine == epoch else { return }
-        removing[row.commentID] = nil
         settled += 1
         switch outcome {
         case .success:
@@ -343,9 +345,15 @@ public final class PassportNamesModel {
             Haptic.failed.play()
         }
         // The count a reread gave while removals were out is read again once all have settled.
-        if removing.isEmpty, countUnsure {
+        // Mark `countStale` before clearing the last entry in `removing` so `value` stays nil
+        // without flashing a stale count (Codex round 51, item 7).
+        let needsRefresh = removing.count == 1 && removing[row.commentID] != nil && countUnsure
+        if needsRefresh {
             countUnsure = false
             countStale = true
+        }
+        removing[row.commentID] = nil
+        if needsRefresh {
             Task { await load() }
         }
     }

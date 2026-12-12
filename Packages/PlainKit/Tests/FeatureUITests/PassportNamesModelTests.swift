@@ -730,6 +730,45 @@ import Testing
         #expect(service.canListNames)
     }
 
+    /// Codex round 51, item 7: the displayed count is suppressed from the moment a removal starts,
+    /// including before any refresh, so swiping Remove My Name on the last row never exposes
+    /// "None" while a removal is still in flight.
+    @Test func row_c51_7_displayedCountSuppressedImmediatelyWhenRemovalStarts() async {
+        let source = Source()
+        source.pages = [.success(CommentNamesPage(rows: [Self.row(1)], count: 1))]
+        source.removals = [.failure(.offline), .success(())]
+        let refusedGate = Gate()
+        source.removalGates = [Self.row(1).commentID: refusedGate]
+
+        let model = PassportNamesModel(source: source)
+        await model.load()
+        #expect(model.value == "1")
+
+        // Start a held removal on the last row without triggering any refresh.
+        let refused = Task { await model.remove(Self.row(1)) }
+        await until { source.removed.count == 1 }
+        #expect(model.rows.isEmpty)
+        #expect(model.value == nil, "count suppressed immediately while removal is outstanding")
+
+        // When refused, the row and count return without ever showing "None".
+        refusedGate.release()
+        await refused.value
+        #expect(model.rows == [Self.row(1)])
+        #expect(model.value == "1")
+        #expect(model.removalFailed)
+
+        // When accepted, the count stays suppressed while held and becomes "None" only once settled.
+        let acceptedGate = Gate()
+        source.removalGates = [Self.row(1).commentID: acceptedGate]
+        let accepted = Task { await model.remove(Self.row(1)) }
+        await until { source.removed.count == 2 }
+        #expect(model.value == nil, "count suppressed while accepted removal is in flight")
+        acceptedGate.release()
+        await accepted.value
+        #expect(model.rows.isEmpty)
+        #expect(model.value == "None")
+    }
+
     #if os(iOS)
     /// Independent round 45, item 3: opening Passport for the first time runs one first-page read
     /// (started by `startFollowing()`), and opening it again after it has loaded or failed refreshes.

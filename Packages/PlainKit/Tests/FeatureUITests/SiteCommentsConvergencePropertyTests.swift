@@ -41,6 +41,11 @@ import Testing
         var value: (comment: SiteComment, parent: SiteComment?)?
     }
 
+    nonisolated struct LikeAnswer: Sendable {
+        var isLiked: Bool
+        var count: Int
+    }
+
     enum DeleteMode {
         case deleted
         case pendingConfirm
@@ -62,6 +67,7 @@ import Testing
             case replies(parent: UUID, cursor: String?)
             case one(UUID)
             case post(SiteComment, parent: UUID?, replyTo: String?, mentioning: SiteCommentMentionPost?, mode: PostMode)
+            case setLiked(UUID, Bool, fails: Bool)
             case deleteWithinWindow(UUID, mode: DeleteMode)
             case deleteOutside(UUID, fails: Bool)
             case removeMyName(UUID, account: String)
@@ -73,6 +79,7 @@ import Testing
         var deliverReplies: ((Result<SiteCommentsPage, SiteCommentsActionError>) -> Void)?
         var deliverOne: ((Result<OneAnswer, SiteCommentsReadError>) -> Void)?
         var deliverPost: ((Result<SiteComment, SiteCommentsPostFailure>) -> Void)?
+        var deliverLike: ((Result<LikeAnswer, SiteCommentsActionError>) -> Void)?
         var deliverDeleteWindow: ((SiteCommentDeleteOutcome) -> Void)?
         var deliverDeleteOutside: ((Result<Void, SiteCommentsActionError>) -> Void)?
         var deliverRemoveName: ((Result<Void, SiteCommentsActionError>) -> Void)?
@@ -91,11 +98,17 @@ import Testing
         var roots: [SiteComment] = []
         var replies: [UUID: [SiteComment]] = [:]
         var blocked: Set<String> = []
+        var likedByMe: Set<UUID> = []
         var commentsDeleting: Set<UUID> = []
         var pendingDeletes: [PendingDelete] = []
+        /// Refusal events emitted by `MessagesEngine` alongside `.notDeleted` so both delivery
+        /// orders race with held rereads (Codex round 51, item 4).
+        var pendingRefusalEvents: [UUID] = []
         var calls: [Call] = []
+        var pageSize: Int? = nil
         var nextPostMode: PostMode = .succeeds
         var nextDeleteMode: DeleteMode = .deleted
+        var nextLikeFails = false
         var outsideDeleteFails: [UUID: Bool] = [:]
         var nextCreated = Date(timeIntervalSince1970: 1_800_000_000)
         var unannouncedRootChange = false
@@ -120,6 +133,7 @@ import Testing
         func forViewer(_ comment: SiteComment) -> SiteComment {
             var copy = comment
             copy.isOwn = copy.state != .deleted && copy.authorID?.lowercased() == SiteCommentsConvergencePropertyTests.me
+            copy.isLiked = copy.state == .visible && likedByMe.contains(copy.id)
             return copy
         }
 
@@ -131,13 +145,17 @@ import Testing
             (replies[parent] ?? []).filter { !isHidden($0) }.map(forViewer)
         }
 
+        /// Production `/one` semantics (`server/internal/comments/read.go:343-353`): returns nil
+        /// for a non-visible root (including deleted roots with surviving replies), while
+        /// returning a visible reply paired with its (possibly deleted) parent (Codex round 51,
+        /// item 1).
         func freshOne(_ id: UUID) -> (comment: SiteComment, parent: SiteComment?)? {
             if let root = roots.first(where: { $0.id == id }) {
-                return isHidden(root) ? nil : (forViewer(root), nil)
+                return root.state == .visible ? (forViewer(root), nil) : nil
             }
             for (parentID, list) in replies {
                 if let reply = list.first(where: { $0.id == id }), let parent = roots.first(where: { $0.id == parentID }) {
-                    guard !isHidden(reply), !isHidden(parent) else { return nil }
+                    guard reply.state == .visible else { return nil }
                     return (forViewer(reply), forViewer(parent))
                 }
             }
@@ -147,8 +165,11 @@ import Testing
         // MARK: Server mutations (matching server rules in docs/research/comment-mentions-design.md)
 
         func applyPost(_ comment: SiteComment, parent: UUID?, replyTo: String?, mentioning: SiteCommentMentionPost?) -> Result<SiteComment, SiteCommentsPostFailure> {
-            // Idempotent retry by comment id.
-            if let existing = freshOne(comment.id) { return .success(existing.comment) }
+            // Idempotent retry by comment id (matches `server/internal/comments/write.go:169`).
+            if let existing = roots.first(where: { $0.id == comment.id }) { return .success(forViewer(existing)) }
+            for list in replies.values {
+                if let existing = list.first(where: { $0.id == comment.id }) { return .success(forViewer(existing)) }
+            }
             if let parent {
                 guard let rootIndex = roots.firstIndex(where: { $0.id == parent }), !isHidden(roots[rootIndex]) else {
                     return .failure(.changed(.gone))
@@ -185,6 +206,7 @@ import Testing
         }
 
         func applyDelete(_ id: UUID) {
+            likedByMe.remove(id)
             if let index = roots.firstIndex(where: { $0.id == id }) {
                 let hasReplies = !(replies[id]?.isEmpty ?? true)
                 if hasReplies {
@@ -193,6 +215,8 @@ import Testing
                     roots[index].handle = nil
                     roots[index].body = ""
                     roots[index].isOwn = false
+                    roots[index].isLiked = false
+                    roots[index].likeCount = 0
                     roots[index].mentions = []
                     roots[index].replyCount = replies[id]?.count ?? 0
                 } else {
@@ -252,12 +276,32 @@ import Testing
         }
 
         func applyUnblock(_ account: String) {
-            let account = account.lowercased()
-            blocked.remove(account)
-            if roots.contains(where: { $0.authorID?.lowercased() == account }) { unannouncedRootChange = true }
-            for (parentID, list) in replies where list.contains(where: { $0.authorID?.lowercased() == account }) {
-                unannouncedReplyChange.insert(parentID)
+            blocked.remove(account.lowercased())
+        }
+
+        func applySetLiked(_ liked: Bool, comment id: UUID) -> Result<LikeAnswer, SiteCommentsActionError> {
+            if let index = roots.firstIndex(where: { $0.id == id }) {
+                guard roots[index].state == .visible else { return .failure(.changed(.gone)) }
+                if liked {
+                    if likedByMe.insert(id).inserted { roots[index].likeCount += 1 }
+                } else if likedByMe.remove(id) != nil {
+                    roots[index].likeCount = max(0, roots[index].likeCount - 1)
+                }
+                return .success(LikeAnswer(isLiked: liked, count: roots[index].likeCount))
             }
+            for (parentID, var list) in replies {
+                if let index = list.firstIndex(where: { $0.id == id }) {
+                    guard list[index].state == .visible else { return .failure(.changed(.gone)) }
+                    if liked {
+                        if likedByMe.insert(id).inserted { list[index].likeCount += 1 }
+                    } else if likedByMe.remove(id) != nil {
+                        list[index].likeCount = max(0, list[index].likeCount - 1)
+                    }
+                    replies[parentID] = list
+                    return .success(LikeAnswer(isLiked: liked, count: list[index].likeCount))
+                }
+            }
+            return .failure(.changed(.gone))
         }
 
         func applyRemotePost(by author: String, parent: UUID?, text: String, mentioning target: String?) {
@@ -317,6 +361,14 @@ import Testing
             return await withCheckedContinuation { done in call.deliverPost = { done.resume(returning: $0) } }
         }
 
+        func enqueueSetLiked(_ liked: Bool, comment id: UUID) async -> Result<LikeAnswer, SiteCommentsActionError> {
+            let fails = nextLikeFails
+            nextLikeFails = false
+            let call = Call(.setLiked(id, liked, fails: fails))
+            calls.append(call)
+            return await withCheckedContinuation { done in call.deliverLike = { done.resume(returning: $0) } }
+        }
+
         func enqueueDeleteWithinWindow(_ id: UUID) async -> SiteCommentDeleteOutcome {
             let mode = nextDeleteMode
             nextDeleteMode = .deleted
@@ -342,14 +394,24 @@ import Testing
 
         func process(_ call: Call) {
             switch call.kind {
-            case .read:
-                call.processed = Result<SiteCommentsPage, SiteCommentsReadError>.success(
-                    SiteCommentsPage(comments: freshRoots(), next: nil, isReadOnly: false, mentionsOn: true)
-                )
+            case .read(let cursor):
+                let all = roots.map(forViewer)
+                if let pageSize {
+                    let start = cursor.flatMap(Int.init) ?? 0
+                    let slice = start < all.count ? Array(all[start..<min(start + pageSize, all.count)]) : []
+                    let next = start + pageSize < all.count ? String(start + pageSize) : nil
+                    call.processed = Result<SiteCommentsPage, SiteCommentsReadError>.success(
+                        SiteCommentsPage(comments: slice, next: next, isReadOnly: false, mentionsOn: true)
+                    )
+                } else {
+                    call.processed = Result<SiteCommentsPage, SiteCommentsReadError>.success(
+                        SiteCommentsPage(comments: all, next: nil, isReadOnly: false, mentionsOn: true)
+                    )
+                }
             case .replies(let parent, _):
-                if roots.contains(where: { $0.id == parent && !isHidden($0) }) {
+                if roots.contains(where: { $0.id == parent }) {
                     call.processed = Result<SiteCommentsPage, SiteCommentsActionError>.success(
-                        SiteCommentsPage(comments: freshReplies(for: parent), next: nil, isReadOnly: false, mentionsOn: true)
+                        SiteCommentsPage(comments: (replies[parent] ?? []).map(forViewer), next: nil, isReadOnly: false, mentionsOn: true)
                     )
                 } else {
                     call.processed = Result<SiteCommentsPage, SiteCommentsActionError>.failure(.changed(.gone))
@@ -366,6 +428,12 @@ import Testing
                     _ = applyPost(comment, parent: parent, replyTo: replyTo, mentioning: mentioning)
                     call.processed = Result<SiteComment, SiteCommentsPostFailure>.failure(.offline)
                 }
+            case .setLiked(let id, let liked, let fails):
+                if fails {
+                    call.processed = Result<LikeAnswer, SiteCommentsActionError>.failure(.offline)
+                } else {
+                    call.processed = applySetLiked(liked, comment: id)
+                }
             case .deleteWithinWindow(let id, let mode):
                 switch mode {
                 case .deleted:
@@ -380,6 +448,9 @@ import Testing
                     pendingDeletes.append(PendingDelete(id: id, confirm: false))
                     call.processed = SiteCommentDeleteOutcome.pending
                 case .notDeleted:
+                    // Production MessagesEngine emits `commentDeleteRefused` and returns
+                    // `.notDeleted` (Codex round 51, item 4).
+                    pendingRefusalEvents.append(id)
                     call.processed = SiteCommentDeleteOutcome.notDeleted(.server)
                 case .outsideWindowSucceeds:
                     outsideDeleteFails[id] = false
@@ -412,6 +483,8 @@ import Testing
                 call.deliverOne?(call.processed as! Result<OneAnswer, SiteCommentsReadError>)
             case .post:
                 call.deliverPost?(call.processed as! Result<SiteComment, SiteCommentsPostFailure>)
+            case .setLiked:
+                call.deliverLike?(call.processed as! Result<LikeAnswer, SiteCommentsActionError>)
             case .deleteWithinWindow:
                 call.deliverDeleteWindow?(call.processed as! SiteCommentDeleteOutcome)
             case .deleteOutside:
@@ -508,8 +581,16 @@ import Testing
             let roll = random.below(100)
             switch roll {
             case ..<14:
-                // Local Post (root or reply, with or without a mention of an unblocked friend).
+                // Local Post, or an unchanged Try Again retry after a failed Post (including lost
+                // responses where the server stored the comment; Codex round 51, item 3).
                 guard !model.isPosting else { continue }
+                if model.postFailure != nil, model.canPost, random.chance(70) {
+                    let postModeRoll = random.below(100)
+                    server.nextPostMode = postModeRoll < 60 ? .succeeds : (postModeRoll < 80 ? .failsNotStored : .failsAfterStored)
+                    log.append("retryPost(\(server.nextPostMode))")
+                    model.post()
+                    break
+                }
                 model.cancelReply()
                 let visibleRoots = model.threads.map(\.root).filter { $0.state == .visible && !$0.isPending && $0.handle != nil }
                 if !visibleRoots.isEmpty, random.chance(45) {
@@ -530,12 +611,12 @@ import Testing
                     field.onChange(field.text)
                 }
                 let postModeRoll = random.below(100)
-                server.nextPostMode = postModeRoll < 70 ? .succeeds : (postModeRoll < 85 ? .failsNotStored : .failsAfterStored)
+                server.nextPostMode = postModeRoll < 60 ? .succeeds : (postModeRoll < 78 ? .failsNotStored : .failsAfterStored)
                 log.append("post(\(server.nextPostMode))")
                 model.post()
 
-            case ..<26:
-                // Local Delete of an own loaded comment.
+            case ..<25:
+                // Local Delete of an own loaded comment (including roots with surviving replies).
                 let own = allLoaded().filter { model.canDelete($0) }
                 guard !own.isEmpty else { continue }
                 let target = own[random.below(own.count)]
@@ -545,22 +626,28 @@ import Testing
                 log.append("delete \(short(target.id)) \(mode)")
                 model.delete(target)
 
-            case ..<34:
-                // Settle one pending Delete (possibly before `.pending` itself was delivered!).
-                guard !server.pendingDeletes.isEmpty else { continue }
-                let pending = server.pendingDeletes.remove(at: random.below(server.pendingDeletes.count))
-                server.commentsDeleting.remove(pending.id)
-                model.deletingChanged(server.commentsDeleting)
-                if pending.confirm {
-                    server.applyDelete(pending.id)
-                    log.append("deleteConfirmed \(short(pending.id))")
-                    model.deleteConfirmed(pending.id)
-                } else {
-                    log.append("deleteRefused \(short(pending.id))")
-                    model.deleteRefused(pending.id)
+            case ..<33:
+                // Settle one pending Delete or deliver a queued refusal event (both orders with
+                // direct `.notDeleted` and held rereads; Codex round 51, item 4).
+                if !server.pendingRefusalEvents.isEmpty, server.pendingDeletes.isEmpty || random.chance(50) {
+                    let id = server.pendingRefusalEvents.remove(at: random.below(server.pendingRefusalEvents.count))
+                    log.append("refusalEvent \(short(id))")
+                    model.deleteRefused(id)
+                } else if !server.pendingDeletes.isEmpty {
+                    let pending = server.pendingDeletes.remove(at: random.below(server.pendingDeletes.count))
+                    server.commentsDeleting.remove(pending.id)
+                    model.deletingChanged(server.commentsDeleting)
+                    if pending.confirm {
+                        server.applyDelete(pending.id)
+                        log.append("deleteConfirmed \(short(pending.id))")
+                        model.deleteConfirmed(pending.id)
+                    } else {
+                        log.append("deleteRefused \(short(pending.id))")
+                        model.deleteRefused(pending.id)
+                    }
                 }
 
-            case ..<42:
+            case ..<41:
                 // Remove My Name (local or external from Passport/Messages).
                 let mentioningMe = allLoaded().filter { model.canRemoveMyName($0) }
                 guard !mentioningMe.isEmpty else { continue }
@@ -574,8 +661,19 @@ import Testing
                     model.nameRemoved(from: target.id, account: Self.me)
                 }
 
-            case ..<52:
-                // Block or unblock a friend (from the sheet or from outside).
+            case ..<49:
+                // Like or unlike a loaded comment (interleaved with rereads, name removals, blocks
+                // and deletes; Codex round 51, item 6).
+                let likeable = allLoaded().filter { model.showsHeart($0) }
+                guard !likeable.isEmpty else { continue }
+                let target = likeable[random.below(likeable.count)]
+                server.nextLikeFails = random.chance(20)
+                log.append("toggleLike \(short(target.id))")
+                model.toggleLike(target)
+
+            case ..<59:
+                // Block or unblock a friend (from the sheet or from outside, including unblocks
+                // with hidden comments in the no-refresh suite; Codex round 51, item 2).
                 let friendID = random.chance(60) ? Self.robin : Self.leo
                 if !server.blocked.contains(friendID) {
                     let byFriend = allLoaded().filter { $0.state == .visible && !$0.isPending && $0.authorID?.lowercased() == friendID }
@@ -588,16 +686,17 @@ import Testing
                         model.friendsChanged(blocksChanged: [friendID])
                     }
                 } else {
-                    let hasHiddenComments = server.roots.contains { $0.authorID?.lowercased() == friendID }
-                        || server.replies.values.contains { $0.contains { $0.authorID?.lowercased() == friendID } }
-                    if allowUnannouncedRemote || !hasHiddenComments {
-                        server.applyUnblock(friendID)
-                        log.append("unblock \(Self.handles[friendID]!)")
+                    server.applyUnblock(friendID)
+                    if random.chance(50) {
+                        log.append("outsideUnblock \(Self.handles[friendID]!)")
                         model.friendsChanged(blocksChanged: [friendID])
+                    } else {
+                        log.append("sheetUnblock \(Self.handles[friendID]!)")
+                        model.friendsChanged()
                     }
                 }
 
-            case ..<60:
+            case ..<66:
                 // Remote delete of own comment (another sheet) or remote post/delete by others.
                 if random.chance(40) {
                     let own = (server.roots + server.replies.values.flatMap { $0 }).filter {
@@ -634,7 +733,7 @@ import Testing
                     }
                 }
 
-            case ..<68:
+            case ..<73:
                 // Page read (top-level refresh or replies load).
                 if random.chance(50) {
                     log.append("load")
@@ -682,9 +781,9 @@ import Testing
             await yieldTurns()
         }
 
-        // If unannounced remote mutations (posts/deletes by others, or unblocks of hidden comments)
-        // happened after the last page read, start a page read WHILE earlier delayed answers are
-        // still held so the new read races them rather than masking bugs after settling.
+        // If unannounced remote mutations (posts/deletes by others) happened after the last page
+        // read, start a page read WHILE earlier delayed answers are still held so the new read
+        // races them rather than masking bugs after settling.
         let expandedWithUnannounced = model.threads.contains { $0.didLoadReplies && server.unannouncedReplyChange.contains($0.id) }
         if allowUnannouncedRemote, server.unannouncedRootChange || expandedWithUnannounced {
             log.append("settle overlapping load")
@@ -692,9 +791,16 @@ import Testing
             await yieldTurns()
         }
 
-        // Release all held calls and any newly spawned rereads in random order until completely idle.
-        for _ in 0..<800 {
+        // Release all held calls, refusal events and newly spawned rereads in random order until
+        // completely idle.
+        for _ in 0..<1_000 {
             await yieldTurns()
+            if !server.pendingRefusalEvents.isEmpty, server.calls.isEmpty || random.chance(35) {
+                let id = server.pendingRefusalEvents.remove(at: random.below(server.pendingRefusalEvents.count))
+                log.append("settle refusalEvent \(short(id))")
+                model.deleteRefused(id)
+                continue
+            }
             if server.calls.isEmpty {
                 // Also handle any pendingDeletes spawned while processing late `.pending` deletes.
                 if !server.pendingDeletes.isEmpty {
@@ -718,8 +824,8 @@ import Testing
         }
         await yieldTurns()
         defer { model.close() }
-        guard server.calls.isEmpty, server.pendingDeletes.isEmpty else {
-            return "seed \(seed): never settled (\(server.calls.count) calls, \(server.pendingDeletes.count) pending deletes)\nsteps: \(log.joined(separator: "; "))"
+        guard server.calls.isEmpty, server.pendingDeletes.isEmpty, server.pendingRefusalEvents.isEmpty else {
+            return "seed \(seed): never settled (\(server.calls.count) calls, \(server.pendingDeletes.count) pending deletes, \(server.pendingRefusalEvents.count) refusal events)\nsteps: \(log.joined(separator: "; "))"
         }
 
         // Verify the sheet's rows equal a fresh read of the server truth.
@@ -729,12 +835,200 @@ import Testing
         return nil
     }
 
+    /// Seeded run for a shared reply whose parent is outside the first page, racing a held
+    /// `/one(reply)` response against Passport name removal on that parent, parent deletion,
+    /// likes, blocks/unblocks and paging (Codex round 51, item 5).
+    private func runSharedReplyOutsideFirstPage(seed: UInt64) async -> String? {
+        var random = Random(state: seed)
+        let server = Server()
+        server.pageSize = 2
+        seedServer(server)
+        let meM0 = SiteCommentMention(accountID: Self.me, handle: "me", start: 0, length: 3, name: "Me")
+        let deleteParentScenario = random.chance(25)
+        let root4 = SiteComment(
+            authorID: deleteParentScenario ? Self.me : Self.ana,
+            handle: deleteParentScenario ? "me" : "ana",
+            isOwn: deleteParentScenario,
+            body: deleteParentScenario ? "my page 2 parent" : "@me on page 2",
+            created: server.stamp(),
+            replyCount: 2,
+            mentions: deleteParentScenario ? [] : [meM0]
+        )
+        let reply4 = SiteComment(authorID: Self.leo, handle: "leo", isOwn: false, body: "shared reply", created: server.stamp())
+        let reply5 = SiteComment(authorID: Self.robin, handle: "robin", isOwn: false, body: "robin reply", created: server.stamp())
+        server.roots.append(root4)
+        server.replies[root4.id] = [reply4, reply5]
+
+        let client = SiteCommentsConvergenceClient(server: server)
+        let model = SiteCommentsModel(
+            host: Self.host, account: .signedIn(handle: "me", hasConversations: true), client: client,
+            openAt: reply4.id, tintHold: .milliseconds(1)
+        )
+        model.mentionFriends = { server.friends() }
+        model.ownAccountID = { Self.me }
+        model.isDeleting = { server.commentsDeleting.contains($0) }
+        model.isBlocked = { server.blocked.contains($0.lowercased()) }
+        model.onBlock = { comment in
+            if let author = comment.authorID { server.applyBlock(author) }
+            return true
+        }
+        _ = model.field
+        var log: [String] = []
+
+        func yieldTurns() async { for _ in 0..<20 { await Task.yield() } }
+
+        let initialLoad = Task { await model.load() }
+        // Deliver the first top-level page (which excludes `root4`).
+        for _ in 0..<40 {
+            await yieldTurns()
+            if let readCall = server.calls.first(where: { if case .read = $0.kind { true } else { false } }) {
+                server.process(readCall)
+                server.deliver(readCall)
+                log.append("page1")
+                break
+            }
+        }
+        // Wait for `open(at: reply4.id)` to issue `/one(reply4)` and snapshot the stale parent.
+        var heldReplyOne: Call?
+        for _ in 0..<40 {
+            await yieldTurns()
+            if let oneCall = server.calls.first(where: { if case .one(let id) = $0.kind { id == reply4.id } else { false } }) {
+                server.process(oneCall)
+                heldReplyOne = oneCall
+                log.append("hold one(reply4)")
+                break
+            }
+        }
+        guard let heldReplyOne else { model.close(); return "seed \(seed): open(at:) never asked for one(reply4)" }
+
+        // While `/one(reply4)` is held, mutate `root4` externally (Passport name removal or another
+        // sheet's delete) and optionally let its newer parent reread finish first.
+        if deleteParentScenario {
+            server.applyDelete(root4.id)
+            log.append("deleteConfirmed(root4)")
+            model.deleteConfirmed(root4.id)
+        } else {
+            server.applyRemoveName(from: root4.id, account: Self.me)
+            log.append("nameRemoved(root4)")
+            model.nameRemoved(from: root4.id, account: Self.me)
+        }
+        await yieldTurns()
+        if random.chance(60) {
+            for _ in 0..<20 {
+                await yieldTurns()
+                let parentCalls = server.calls.filter { $0 !== heldReplyOne }
+                guard let call = parentCalls.first else { break }
+                if call.processed == nil { server.process(call) }
+                server.deliver(call)
+                log.append("early \(describe(call))")
+            }
+        }
+
+        // Mix random actions (likes, robin blocks/unblocks, loadMore, call deliveries including
+        // releasing `heldReplyOne`) before settling.
+        for _ in 0..<25 {
+            let roll = random.below(100)
+            switch roll {
+            case ..<18:
+                let likeable = model.threads.flatMap { [$0.root] + $0.replies }.filter { model.showsHeart($0) }
+                if !likeable.isEmpty {
+                    let target = likeable[random.below(likeable.count)]
+                    log.append("toggleLike \(short(target.id))")
+                    model.toggleLike(target)
+                }
+            case ..<34:
+                if !server.blocked.contains(Self.robin) {
+                    server.applyBlock(Self.robin)
+                    log.append("block robin")
+                    model.friendsChanged(blocksChanged: [Self.robin])
+                } else {
+                    server.applyUnblock(Self.robin)
+                    log.append("unblock robin")
+                    model.friendsChanged(blocksChanged: [Self.robin])
+                }
+            case ..<44:
+                if model.hasMore {
+                    log.append("loadMore")
+                    model.loadMore()
+                }
+            default:
+                guard !server.calls.isEmpty else { continue }
+                let call = server.calls[random.below(server.calls.count)]
+                if call.processed == nil {
+                    server.process(call)
+                    log.append("process \(describe(call))")
+                    if random.chance(40) { server.deliver(call); log.append("  deliver") }
+                } else {
+                    server.deliver(call)
+                    log.append("deliver \(describe(call))")
+                }
+            }
+            await yieldTurns()
+        }
+
+        for _ in 0..<600 {
+            await yieldTurns()
+            guard !server.calls.isEmpty else { break }
+            let call = server.calls[random.below(server.calls.count)]
+            if call.processed == nil { server.process(call) }
+            server.deliver(call)
+            log.append("settle \(describe(call))")
+        }
+        await initialLoad.value
+        await yieldTurns()
+        defer { model.close() }
+        guard server.calls.isEmpty else {
+            return "seed \(seed): never settled (\(server.calls.count) calls)\nsteps: \(log.joined(separator: "; "))"
+        }
+
+        // Verify unique ids and that every loaded row matches server truth, including `root4`
+        // having its updated mentions/placeholder and `reply4` placed beneath it.
+        guard model.phase == .thread else { return "seed \(seed): phase \(model.phase)" }
+        let expectedRoots = server.freshRoots()
+        let expectedByID = Dictionary(uniqueKeysWithValues: expectedRoots.map { ($0.id, $0) })
+        var allIDs: Set<UUID> = []
+        for thread in model.threads {
+            if !allIDs.insert(thread.id).inserted { return "seed \(seed): duplicate id \(short(thread.id))\nsteps: \(log.joined(separator: "; "))" }
+            guard let expected = expectedByID[thread.id] else {
+                return "seed \(seed): unexpected root \(short(thread.id))\nsteps: \(log.joined(separator: "; "))"
+            }
+            if let diff = compareComment(thread.root, expected, label: "root \(short(thread.id))") {
+                return "seed \(seed): \(diff)\nsteps: \(log.joined(separator: "; "))"
+            }
+            let expectedReplies = server.freshReplies(for: thread.id)
+            let expectedReplyByID = Dictionary(uniqueKeysWithValues: expectedReplies.map { ($0.id, $0) })
+            for reply in thread.replies {
+                if !allIDs.insert(reply.id).inserted { return "seed \(seed): duplicate id \(short(reply.id))\nsteps: \(log.joined(separator: "; "))" }
+                guard let expectedReply = expectedReplyByID[reply.id] else {
+                    return "seed \(seed): unexpected reply \(short(reply.id))\nsteps: \(log.joined(separator: "; "))"
+                }
+                if let diff = compareComment(reply, expectedReply, label: "reply \(short(reply.id))") {
+                    return "seed \(seed): \(diff)\nsteps: \(log.joined(separator: "; "))"
+                }
+            }
+        }
+        if !model.hasMore, Set(model.threads.map(\.id)) != Set(expectedRoots.map(\.id)) {
+            return "seed \(seed): full roots mismatch\nsteps: \(log.joined(separator: "; "))"
+        }
+        guard let placed = model.threads.first(where: { $0.id == root4.id }) else {
+            return "seed \(seed): opened parent root4 missing\nsteps: \(log.joined(separator: "; "))"
+        }
+        if !placed.replies.contains(where: { $0.id == reply4.id }) {
+            return "seed \(seed): opened reply4 missing under root4\nsteps: \(log.joined(separator: "; "))"
+        }
+        return nil
+    }
+
     private func compare(model: SiteCommentsModel, server: Server) -> String? {
         guard model.phase == .thread else { return "phase is \(model.phase), expected .thread" }
         let expectedRoots = server.freshRoots()
         let actualRootIDs = model.threads.map(\.id)
-        if Set(actualRootIDs).count != actualRootIDs.count {
-            return "duplicate root ids: \(actualRootIDs.map(short))"
+        var allIDs: Set<UUID> = []
+        for thread in model.threads {
+            if !allIDs.insert(thread.id).inserted { return "duplicate id across threads: \(short(thread.id))" }
+            for reply in thread.replies {
+                if !allIDs.insert(reply.id).inserted { return "duplicate id across threads: \(short(reply.id))" }
+            }
         }
         if Set(actualRootIDs) != Set(expectedRoots.map(\.id)) {
             return "root ids mismatch: sheet=\(actualRootIDs.map(short)) truth=\(expectedRoots.map(\.id).map(short))"
@@ -776,6 +1070,8 @@ import Testing
         if actual.handle != expected.handle { return "\(label) handle \(String(describing: actual.handle)) != \(String(describing: expected.handle))" }
         if actual.mentions != expected.mentions { return "\(label) mentions \(actual.mentions) != \(expected.mentions)" }
         if actual.isOwn != expected.isOwn { return "\(label) isOwn \(actual.isOwn) != \(expected.isOwn)" }
+        if actual.isLiked != expected.isLiked { return "\(label) isLiked \(actual.isLiked) != \(expected.isLiked)" }
+        if actual.likeCount != expected.likeCount { return "\(label) likeCount \(actual.likeCount) != \(expected.likeCount)" }
         return nil
     }
 
@@ -787,6 +1083,7 @@ import Testing
         case .replies(let parent, _): "replies(\(short(parent)))"
         case .one(let id): "one(\(short(id)))"
         case .post(let c, _, _, _, let mode): "post(\(short(c.id)), \(mode))"
+        case .setLiked(let id, let liked, let fails): "like(\(short(id)), \(liked), fails:\(fails))"
         case .deleteWithinWindow(let id, let mode): "delWin(\(short(id)), \(mode))"
         case .deleteOutside(let id, let fails): "delOut(\(short(id)), fails:\(fails))"
         case .removeMyName(let id, _): "removeName(\(short(id)))"
@@ -808,6 +1105,17 @@ import Testing
         var failures: [String] = []
         for seed in UInt64(1001)...1250 {
             if let failure = await run(seed: seed, steps: 45, allowUnannouncedRemote: true) {
+                failures.append(failure)
+                if failures.count >= 3 { break }
+            }
+        }
+        #expect(failures.isEmpty, "\(failures.joined(separator: "\n\n"))")
+    }
+
+    @Test func sharedReplyOutsideFirstPageConverges() async {
+        var failures: [String] = []
+        for seed in UInt64(2001)...2250 {
+            if let failure = await runSharedReplyOutsideFirstPage(seed: seed) {
                 failures.append(failure)
                 if failures.count >= 3 { break }
             }
@@ -846,7 +1154,10 @@ private nonisolated struct SiteCommentsConvergenceClient: SiteCommentsClient {
         try await server.enqueuePost(comment, parent: parent, replyTo: replyTo, mentioning: mentioning).get()
     }
 
-    func setLiked(_ liked: Bool, comment: UUID) async throws(SiteCommentsActionError) -> (isLiked: Bool, count: Int) { (liked, 0) }
+    func setLiked(_ liked: Bool, comment: UUID) async throws(SiteCommentsActionError) -> (isLiked: Bool, count: Int) {
+        let answer = try await server.enqueueSetLiked(liked, comment: comment).get()
+        return (answer.isLiked, answer.count)
+    }
 
     func delete(_ comment: UUID) async throws(SiteCommentsActionError) {
         try await server.enqueueDeleteOutside(comment).get()

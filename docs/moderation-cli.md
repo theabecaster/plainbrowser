@@ -736,25 +736,35 @@ right before its commit, so on the same state the two cannot disagree.
 `--expect-effects <digest>` on the write binds it to a dry run. The write computes its own effects
 in its own transaction and, when the digest differs, rolls back and is refused `wrong_effects`
 (`refused: the change would not do what its dry run said (run the dry run again). Nothing
-changed`). Nothing commits. `ban`, `unban` and `appeals reverse` check it before their fence and
-before any bucket change (their bucket change comes after every other change of their
-transaction); their claim is abandoned as after any refusal, so the token is used up. A digest not
-of the form (64 of `0-9`, `a-f`) is `invalid`.
+changed`). The write's change never commits, and the bucket is never touched. `ban`, `unban` and
+`appeals reverse` check it before their fence and before any bucket change (their bucket change
+comes after every other change of their transaction). The one row that does change is their
+claim's, as after any refusal: a claim no attempt marked is abandoned (it becomes an `ops cancel`
+row, note `abandoned: <command>`, `changed` false), so the token is used up; a marked one stays
+pending, as it was. The message's "Nothing changed" means the write's own change. A digest not of
+the form (64 of `0-9`, `a-f`) is `invalid`.
 
 A claim (`ban`, `unban`, `appeals reverse`) keeps the effects it was confirmed with: the
 `--expect-effects` digest of its first attempt, or none when that attempt was sent without one.
 A resume (the same command sent again with a pending op's token) must send the same
 `--expect-effects`. Another digest, or none while the claim has one, is refused `wrong_effects`
 under the op's lock, before any mark, fence or bucket change: that attempt never touches the
-bucket and writes no final row. A claim an attempt marked stays pending (send the resume again
-with its digest); one no attempt marked is abandoned, as after any refusal. The digest stays out
-of the op's arguments (other arguments are still `invalid`): it is compared on its own. A claim
-stored without one (an older client) resumes as before, with or without the flag.
+bucket and writes no final row. The digest stays out of the op's arguments (other arguments are
+still `invalid`): it is compared on its own.
 
-What binds a resume is the confirmed digest, not the resume's own effects: once an attempt
-marked the claim, the resume's effects may rightly differ (its bucket step may be done already),
-so they are not compared. A resume of a claim no attempt marked also checks its own effects, as a
-new write does. Either way its object gives its own `effects` and `effects_digest`.
+A resume sent with the confirmed digest then computes its own effects, in its own transaction,
+and compares them with it as any write does: at its bucket step, before its fence, and before its
+commit. A mismatch (what the change would do now differs from what was confirmed, for example
+`PLAIN_MOD_NOTICES` changed since) is refused `wrong_effects` the same way. There is no exception
+for a claim an attempt marked: its first attempt's database change rolled back, so the resume
+takes the same path and reports the same effects, its bucket step included (the `banned/` object
+written or removed again, which is harmless).
+
+After a refused resume: a claim an attempt marked stays pending and marked, with no new row
+(send the resume again with its digest once what it would do is what was confirmed); a claim no
+attempt marked is abandoned, its row becoming an `ops cancel` row (`abandoned: <command>`,
+`changed` false). A claim stored without a digest (an older client) resumes as before, and a
+resume of it that sends `--expect-effects` has its own effects checked against that.
 
 ## Receiving mail at plainbrowser.com (for `PLAIN_REPORT_ALERT_EMAIL`)
 

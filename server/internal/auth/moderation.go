@@ -12,6 +12,7 @@ import (
 
 	"plainbrowser.com/server/internal/bucket"
 	"plainbrowser.com/server/internal/db"
+	"plainbrowser.com/server/internal/effects"
 	"plainbrowser.com/server/internal/ids"
 	"plainbrowser.com/server/internal/modevents"
 )
@@ -218,9 +219,10 @@ func (s *Service) ban(ctx context.Context, tx pgx.Tx, resp *BanResult, touched *
 				if a.BanRule != rule {
 					return fmt.Errorf("refused: already banned under rule %d; unban first to change the rule. Nothing changed", a.BanRule)
 				}
-				wrote, err := s.rewriteBanObject(ctx, tx, a, handle, fence)
-				if wrote {
-					res.Rewrote, *touched = true, true
+				wrote, did, err := s.rewriteBanObject(ctx, tx, a, handle, fence)
+				res.Rewrote = wrote
+				if did {
+					*touched = true
 				}
 				return err
 			}
@@ -333,20 +335,6 @@ func (s *Service) ban(ctx context.Context, tx pgx.Tx, resp *BanResult, touched *
 				return errors.New("refused: the report is gone or changed since it was read (read it again). Nothing changed")
 			}
 		}
-		// 4. The deletion-list object, written before the commit: a failure
-		// rolls the ban back; a crash after it leaves an object that ban
-		// (a repeat) or unban settles.
-		obj := BannedObject{V: 1, AccountID: id, At: now.UnixMilli(), Rule: rule, Handle: handle, HandleTag: handleTag, Tags: []B64{}}
-		for _, t := range tags {
-			obj.Tags = append(obj.Tags, t)
-		}
-		if err := runFence(ctx, fence); err != nil {
-			return err
-		}
-		*touched = true // a failed put may have landed too
-		if err := s.putObject(ctx, bannedKey(id), obj); err != nil {
-			return errors.New("the bucket did not confirm the write; nothing changed in the database. The write may have landed: run status")
-		}
 		if _, err := tx.Exec(ctx, `DELETE FROM pending_cases WHERE account_id = $1`, id); err != nil {
 			return err
 		}
@@ -364,6 +352,23 @@ func (s *Service) ban(ctx context.Context, tx pgx.Tx, resp *BanResult, touched *
 				return err
 			}
 		}
+		// 4. The deletion-list object, written before the commit and after
+		// every other change the ban makes (so every effect a person sees is
+		// known before the bucket changes: a write checked against a dry
+		// run is refused before it): a failure rolls the ban back; a crash
+		// after it leaves an object that ban (a repeat) or unban settles.
+		obj := BannedObject{V: 1, AccountID: id, At: now.UnixMilli(), Rule: rule, Handle: handle, HandleTag: handleTag, Tags: []B64{}}
+		for _, t := range tags {
+			obj.Tags = append(obj.Tags, t)
+		}
+		if _, err := bucketStep(ctx, tx, effects.BucketPut, fence, touched, func() error {
+			if err := s.putObject(ctx, bannedKey(id), obj); err != nil {
+				return errors.New("the bucket did not confirm the write; nothing changed in the database. The write may have landed: run status")
+			}
+			return nil
+		}); err != nil {
+			return err
+		}
 		if log != nil {
 			return log(ctx, tx)
 		}
@@ -375,36 +380,38 @@ func (s *Service) ban(ctx context.Context, tx pgx.Tx, resp *BanResult, touched *
 // missing (a crash between the object and the commit, or a bucket that
 // lost it), from the database's record. An object that exists is left as
 // it is.
-// wrote: the object was written (or its write tried: it may have landed).
-func (s *Service) rewriteBanObject(ctx context.Context, tx pgx.Tx, a *account, handle string, fence func(context.Context) error) (wrote bool, err error) {
+// wrote: the object is missing, so the repair writes it (a dry run says so
+// and leaves the bucket alone); did: its write was tried (it may have
+// landed).
+func (s *Service) rewriteBanObject(ctx context.Context, tx pgx.Tx, a *account, handle string, fence func(context.Context) error) (wrote, did bool, err error) {
 	gctx, cancel := context.WithTimeout(ctx, bucketTimeout)
 	defer cancel()
 	_, err = s.Bucket.Get(gctx, bannedKey(a.ID))
 	if err == nil {
-		return false, nil
+		return false, false, nil
 	}
 	if !errors.Is(err, bucket.ErrNotFound) {
-		return false, fmt.Errorf("the bucket did not answer; run status: %w", err)
+		return false, false, fmt.Errorf("the bucket did not answer; run status: %w", err)
 	}
 	var at time.Time
 	if err := tx.QueryRow(ctx, `SELECT banned_at FROM accounts WHERE id = $1`, a.ID).Scan(&at); err != nil {
-		return false, err
+		return false, false, err
 	}
 	tags, _, err := s.methodTags(ctx, tx, a.ID)
 	if err != nil {
-		return false, err
+		return false, false, err
 	}
 	obj := BannedObject{V: 1, AccountID: a.ID, At: at.UnixMilli(), Rule: a.BanRule, Handle: handle, Tags: []B64{}}
 	for _, t := range tags {
 		obj.Tags = append(obj.Tags, t)
 	}
-	if err := runFence(ctx, fence); err != nil {
-		return false, err
-	}
-	if err := s.putObject(ctx, bannedKey(a.ID), obj); err != nil {
-		return true, errors.New("the bucket did not confirm the write; run status")
-	}
-	return true, nil
+	did, err = bucketStep(ctx, tx, effects.BucketPut, fence, &did, func() error {
+		if err := s.putObject(ctx, bannedKey(a.ID), obj); err != nil {
+			return errors.New("the bucket did not confirm the write; run status")
+		}
+		return nil
+	})
+	return err == nil || did, did, err
 }
 
 // Unbanning is what the operator believes and asks (design §5).
@@ -455,8 +462,9 @@ type UnbanResult struct {
 	BucketChanged bool
 }
 
-// Unban lifts a ban (moderation 7.6): the object goes first, then the
-// database, and the ban's decision is reversed (E7, A3 for a waiting
+// Unban lifts a ban (moderation 7.6): the database's changes, then the
+// object (before the commit, so a failure of either rolls the unban back),
+// and the ban's decision is reversed (E7, A3 for a waiting
 // appeal; with Mistake and nothing told yet, retracted: E8). It works for
 // a deleted account too (only tombstones exist). An account that is not
 // banned changes nothing: no record, nobody told, so a repeat is safe. The
@@ -526,12 +534,13 @@ func (s *Service) unban(ctx context.Context, tx pgx.Tx, resp *UnbanResult, touch
 			gctx, cancel := context.WithTimeout(ctx, bucketTimeout)
 			defer cancel()
 			if _, err := s.Bucket.Get(gctx, bannedKey(id)); err == nil {
-				if err := runFence(ctx, u.Fence); err != nil {
+				if _, err := bucketStep(ctx, tx, effects.BucketDelete, u.Fence, touched, func() error {
+					if err := s.Bucket.Delete(gctx, bannedKey(id)); err != nil && !errors.Is(err, bucket.ErrNotFound) {
+						return errors.New("the bucket did not confirm; nothing changed")
+					}
+					return nil
+				}); err != nil {
 					return err
-				}
-				*touched = true // a failed delete may have landed too
-				if err := s.Bucket.Delete(gctx, bannedKey(id)); err != nil && !errors.Is(err, bucket.ErrNotFound) {
-					return errors.New("the bucket did not confirm; nothing changed")
 				}
 				res.Result = "not banned; a leftover banned/ object was removed"
 			} else if !errors.Is(err, bucket.ErrNotFound) {
@@ -578,15 +587,6 @@ func (s *Service) unban(ctx context.Context, tx pgx.Tx, resp *UnbanResult, touch
 				return err
 			}
 		}
-		dctx, cancel := context.WithTimeout(ctx, bucketTimeout)
-		defer cancel()
-		if err := runFence(ctx, u.Fence); err != nil {
-			return err
-		}
-		*touched = true // a failed delete may have landed too
-		if err := s.Bucket.Delete(dctx, bannedKey(id)); err != nil && !errors.Is(err, bucket.ErrNotFound) {
-			return errors.New("the bucket did not confirm; nothing changed")
-		}
 		if _, err := tx.Exec(ctx, `UPDATE accounts SET banned_at = NULL, ban_rule = NULL WHERE id = $1`, id); err != nil {
 			return err
 		}
@@ -610,6 +610,19 @@ func (s *Service) unban(ctx context.Context, tx pgx.Tx, resp *UnbanResult, touch
 			if _, err = modevents.Reverse(ctx, tx, ev, modevents.Reversal{By: u.By, Note: u.Note, Now: now}); err != nil {
 				return err
 			}
+		}
+		// The object goes before the commit and after every other change the
+		// unban makes (so every effect a person sees is known before the
+		// bucket changes): a failure rolls the unban back.
+		dctx, cancel := context.WithTimeout(ctx, bucketTimeout)
+		defer cancel()
+		if _, err := bucketStep(ctx, tx, effects.BucketDelete, u.Fence, touched, func() error {
+			if err := s.Bucket.Delete(dctx, bannedKey(id)); err != nil && !errors.Is(err, bucket.ErrNotFound) {
+				return errors.New("the bucket did not confirm; nothing changed")
+			}
+			return nil
+		}); err != nil {
+			return err
 		}
 		if u.Log != nil {
 			return u.Log(ctx, tx, res.Note)
@@ -718,6 +731,23 @@ func (s *Service) ApplyBanObject(ctx context.Context, tx pgx.Tx, obj BannedObjec
 		}
 	}
 	return nil
+}
+
+// bucketStep is every bucket change of a ban or an unban: reported to the
+// command's effects first (a dry run leaves the bucket alone; a write
+// checked against its dry run is refused here when its effects differ),
+// then its fence, then the change. touched is set once the change was
+// tried (a failed one may have landed too); did says the same.
+func bucketStep(ctx context.Context, tx pgx.Tx, step string, fence func(context.Context) error, touched *bool, change func() error) (did bool, err error) {
+	skip, err := effects.Bucket(ctx, tx, step)
+	if err != nil || skip {
+		return false, err
+	}
+	if err := runFence(ctx, fence); err != nil {
+		return false, err
+	}
+	*touched = true
+	return true, change()
 }
 
 // runFence runs a bucket change's fence, when there is one.

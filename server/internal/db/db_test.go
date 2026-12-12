@@ -499,7 +499,7 @@ func TestUpgradeFromProduction(t *testing.T) {
 	if _, err := pool.Exec(ctx, `DELETE FROM accounts WHERE id = $1`, other); err != nil {
 		t.Fatalf("the old build's delete with group_declines rows: %v", err)
 	}
-	// 0035 during the overlap (a new device's journey): the old build's enrollment insert leaves
+	// 0036 during the overlap (a new device's journey): the old build's enrollment insert leaves
 	// supports_joins at its default, and a Start Fresh notice or a join of an account never holds
 	// the old build's delete (no foreign keys; the new build's delete removes them).
 	third := [16]byte{0xAC, 3}

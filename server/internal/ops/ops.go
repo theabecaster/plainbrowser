@@ -25,6 +25,7 @@ import (
 	"plainbrowser.com/server/internal/clock"
 	"plainbrowser.com/server/internal/db"
 	"plainbrowser.com/server/internal/devices"
+	"plainbrowser.com/server/internal/effects"
 	"plainbrowser.com/server/internal/httpx"
 	"plainbrowser.com/server/internal/ids"
 	"plainbrowser.com/server/internal/modevents"
@@ -151,10 +152,11 @@ plain-server testers [--invites n] [name ...]   (dev only: owner invites and the
 plain-server review status|setup|unlock   (App Review's accounts: @plain.review and its friend @plain.team)
 Free text may be given as --note-b64 or --reason-b64 <base64url of UTF-8> (with --json, text that starts with "--" must be).
 reports close, comments hold|remove|restore, ban, unban and appeals uphold|reverse take
-    --json --op <token> [--expect-env <env>] [--expect-tells <app,push,email|none>]: one JSON object on stdout,
+    --json --op <token> [--expect-env <env>] [--expect-tells <app,push,email|none>] [--expect-effects <digest>]: one JSON object on stdout,
     errors included; with it no flag's value starts with "--". The token is YYYYMMDD-<16 to 48 of a-z, 0-9>, dated 30 days before to 1 day after the
     server's date (UTC); it is recorded with the write and used once. ban, unban and appeals reverse sent
     again with a pending op's token and the same arguments resume it.
+    --json --dry-run instead of --op runs the write and keeps nothing: it says what the write would do (effects, effects_digest).
 `
 
 // ReadOnlyCommand reports whether args name a command that only reads.
@@ -182,7 +184,7 @@ func ReadOnlyCommand(args []string) bool {
 }
 
 // switches are the flags that take no value.
-var switches = map[string]bool{"json": true, "silent": true, "mistake": true}
+var switches = map[string]bool{"json": true, "silent": true, "mistake": true, "dry-run": true}
 
 // parse splits args into positionals and --flag value pairs. A flag given
 // twice is refused: a repeated word must never pick one of two values.
@@ -259,10 +261,13 @@ func (e *Env) Run(ctx context.Context, args []string) error {
 	if _, ok := flags["op"]; ok && pos[0] != "log" && writeCommand(pos) != "ops cancel" {
 		return errors.New("--op is for a write with --json (" + jsonWrites + "), log and ops cancel")
 	}
-	for _, f := range []string{"expect-env", "expect-tells"} {
+	for _, f := range []string{"expect-env", "expect-tells", "expect-effects"} {
 		if _, ok := flags[f]; ok {
 			return errors.New("--" + f + " is only with --json --op on " + jsonWrites)
 		}
+	}
+	if _, ok := flags["dry-run"]; ok {
+		return errors.New("--dry-run is only with --json on " + jsonWrites)
 	}
 	e.JSON = flags["json"] == "1"
 	if e.JSON && (!ReadOnlyCommand(pos) || pos[0] == "status") {
@@ -705,8 +710,15 @@ func (e *Env) insertLog(ctx context.Context, q db.Querier, accountSQL, command s
 	insert := `INSERT INTO ops_log (at, command, account_id, report_id, rule, note, op_id)
 		SELECT $1::timestamptz, $2::text, ` + accountSQL + `, $4::uuid, $5::integer, $6::text, $7::text FROM own`
 	op := e.opOf(command)
+	if e.op != nil && e.op.primary(command) {
+		// The write's own transaction: its effects are the write's.
+		e.op.rec.Main(q)
+	}
 	if op == nil {
 		_, err := q.Exec(ctx, ownLog+insert, e.Clock.Now(), command, account, report, rule, note, op)
+		if err == nil && e.op != nil && e.op.dry && e.op.primary(command) {
+			e.opWritten(0, true)
+		}
 		return err
 	}
 	var id int64
@@ -883,6 +895,7 @@ func (e *Env) closeReport(ctx context.Context, c closing, outcome, note string, 
 		if err := tx.QueryRow(ctx, `UPDATE `+c.table+` SET `+set+` WHERE `+c.idColumn+` = $1 RETURNING rev`, args...).Scan(&after); err != nil {
 			return err
 		}
+		effects.Closed(ctx, tx, 1)
 		if c.reporter != nil {
 			if err := modevents.ReportOutcome(ctx, tx, c.kind(), *c.reporter, c.id, c.received, c.host, outcome == "banned", now); err != nil {
 				return err

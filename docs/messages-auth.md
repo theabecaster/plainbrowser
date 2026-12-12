@@ -928,7 +928,7 @@ account's before the first of them, and someone who has only the email inbox mus
   account key's holder binds one) and that the run's first Start Fresh ended. The server holds
   it already: `ended_sessions` keeps each ended token's hash with `ended_at`, the same clock
   value as the Start Fresh's `retired_account_keys.retired_at`, and now `bound` (migration
-  0036). The phone that made the first Start Fresh keeps its session and never has one; nor
+  0037). The phone that made the first Start Fresh keeps its session and never has one; nor
   does any session that came later, or one that never had Messages set up.
 - **The phone.** A `session_invalid` answer with `reason` `device_replaced` adds `"proof": true`
   and the session's `"account"` for exactly such a token. One type, `ResetProofVault`, owns every

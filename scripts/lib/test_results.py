@@ -3,6 +3,12 @@
 
     test_results.py xcresult-failed <bundle.xcresult>      -only-testing ids that failed, one per line
     test_results.py xcresult-count <bundle.xcresult>       "<passed> <failed> <skipped> <seconds>"
+    test_results.py xcresult-unpassed <bundle.xcresult> <id>...
+                                                            the ids (as given) the run did not pass:
+                                                            "<id> failed|skipped|not run", one per line
+    test_results.py xcresult-missing <bundle.xcresult> <list.json>
+                                                            -only-testing ids the -enumerate-tests list
+                                                            holds that the run never reached
     test_results.py swift-failed <swift.log> <xunit.xml>... swift test --filter ids that failed (escaped)
     test_results.py swift-count <swift.log> <xunit.xml>...  "<run> <failed>"
     test_results.py swift-unpassed <ids file> <swift.log> <xunit.xml>...
@@ -35,7 +41,7 @@ def xcresult_tests(path):
             bundle = node.get("name", bundle)
         if kind == "Test Case":
             ident = node.get("nodeIdentifier") or node.get("name", "")
-            cases.append((f"{bundle}/{ident}", node.get("result", "")))
+            cases.append((f"{bundle}/{ident}", node.get("result", ""), node.get("nodeIdentifierURL", "")))
             return
         for child in node.get("children", []):
             walk(child, bundle)
@@ -45,13 +51,42 @@ def xcresult_tests(path):
     return cases
 
 
-def only_testing_id(ident):
-    # XCTest takes Target/Class/test; Swift Testing keeps its function's parentheses.
-    target, _, rest = ident.partition("/")
-    cls, _, test = rest.rpartition("/")
-    if test.startswith("test") and test.endswith("()"):
-        test = test[:-2]
-    return f"{target}/{cls}/{test}" if cls else f"{target}/{test}"
+def only_testing_id(ident, url):
+    # The result names every test with parentheses. Swift Testing selects only that form; XCTest
+    # takes it or Target/Class/test (xcodebuild, Xcode 26.6: build/check-retry-proof). The name
+    # cannot tell the kinds apart (a Swift Testing function may be called test...()), the result's
+    # URL can: an XCTest case's URL ends without them. XCTest keeps its usual form; anything else,
+    # or a result with no URL, keeps the parentheses, which select either kind.
+    if ident.endswith("()") and url and not url.endswith(")"):
+        return ident[:-2]
+    return ident
+
+
+def test_key(ident):
+    # One key for both spellings of a test's id: XCTest's with or without "()".
+    return ident[:-2] if ident.endswith("()") else ident
+
+
+def listed_tests(path):
+    # The tests the -enumerate-tests list asks for, by their listed ids. Plain's plans have one
+    # configuration each, so a test is listed once; a list that names a test twice (a second
+    # configuration) or an entry with no id cannot be checked test by test: it is unreadable.
+    with open(path) as f:
+        listed = json.load(f)
+    ids = []
+    for value in listed.get("values", []):
+        for test in value.get("enabledTests", []):
+            ident = test.get("identifier") or ""
+            if not ident:
+                sys.exit("a listed test has no id")
+            ids.append(ident)
+    if len({test_key(i) for i in ids}) != len(ids):
+        sys.exit("a test is listed more than once (several configurations)")
+    return ids
+
+
+# A test case's result once it ended; any other value (unknown, or none) means it never finished.
+ENDED = ("Passed", "Failed", "Skipped", "Expected Failure")
 
 
 def swift_cases(paths, skipped_too=False):
@@ -111,16 +146,37 @@ def swift_all(args):
 def main():
     cmd, args = sys.argv[1], sys.argv[2:]
     if cmd == "xcresult-failed":
-        for ident, result in xcresult_tests(args[0]):
+        for ident, result, url in xcresult_tests(args[0]):
             if result == "Failed":
-                print(only_testing_id(ident))
+                print(only_testing_id(ident, url))
+    elif cmd == "xcresult-unpassed":
+        # A retry by id that selects nothing runs nothing and still ends cleanly: every asked id
+        # is named, failed or not run, so a missing one can never read as passed. A test reported
+        # more than once (a restart) passed only when every report of it passed.
+        results = {}
+        for ident, result, _ in xcresult_tests(args[0]):
+            results.setdefault(test_key(ident), []).append(result)
+        for ident in dict.fromkeys(args[1:]):
+            reports = results.get(test_key(ident), [])
+            bad = [r for r in reports if r not in ("Passed", "Expected Failure")]
+            if reports and not bad:
+                continue
+            print(f"{ident} {(bad[0] or 'unknown').lower() if bad else 'not run'}")
+    elif cmd == "xcresult-missing":
+        # The listed tests the run has no ended result for: what a crash or a stopped runner took
+        # with it. Matched by the whole id, target included. The list names both kinds with
+        # parentheses, the form that selects either.
+        ended = {test_key(ident) for ident, result, _ in xcresult_tests(args[0]) if result in ENDED}
+        for ident in listed_tests(args[1]):
+            if test_key(ident) not in ended:
+                print(ident)
     elif cmd == "xcresult-count":
         cases = xcresult_tests(args[0])
         summary = json.loads(subprocess.run(
             ["xcrun", "xcresulttool", "get", "test-results", "summary", "--path", args[0]],
             capture_output=True, text=True, check=True).stdout)
         seconds = int((summary.get("finishTime", 0) or 0) - (summary.get("startTime", 0) or 0))
-        count = lambda r: sum(1 for _, x in cases if x == r)
+        count = lambda r: sum(1 for _, x, _ in cases if x == r)
         print(count("Passed") + count("Expected Failure"), count("Failed"), count("Skipped"), seconds)
     elif cmd == "swift-failed":
         for ident in sorted({i for i, failed, _ in swift_all(args) if failed}):

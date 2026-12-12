@@ -25,6 +25,7 @@ from the log's "Test Case '-[Module.Class test]' passed|failed|skipped" lines.
 """
 import json
 import re
+from collections import Counter
 import subprocess
 import sys
 import xml.etree.ElementTree as ET
@@ -60,6 +61,27 @@ def only_testing_id(ident, url):
     if ident.endswith("()") and url and not url.endswith(")"):
         return ident[:-2]
     return ident
+
+
+def test_key(ident):
+    # One key for both spellings of a test's id: XCTest's with or without "()".
+    return ident[:-2] if ident.endswith("()") else ident
+
+
+def listed_tests(path):
+    # How many runs of each test, by its listed id, the -enumerate-tests list asks for (one per
+    # configuration).
+    # An entry with no id cannot be named or retried: the list is then unreadable.
+    with open(path) as f:
+        listed = json.load(f)
+    counts = Counter()
+    for value in listed.get("values", []):
+        for test in value.get("enabledTests", []):
+            ident = test.get("identifier") or ""
+            if not ident:
+                sys.exit("a listed test has no id")
+            counts[ident] += 1
+    return counts
 
 
 def swift_cases(paths, skipped_too=False):
@@ -124,30 +146,33 @@ def main():
                 print(only_testing_id(ident, url))
     elif cmd == "xcresult-unpassed":
         # A retry by id that selects nothing runs nothing and still ends cleanly: every asked id
-        # is named, failed or not run, so a missing one can never read as passed.
-        # A test the run reports more than once (configurations, a restart) passed only when
-        # every report of it passed; one that did not names the result.
+        # is named, failed or not run, so a missing one can never read as passed. A test the
+        # plan runs more than once (one report per configuration in the list) passed only when
+        # it was reported as often as listed and every report passed.
+        listed = Counter()
+        if args[1:2] == ["--list"]:
+            listed = Counter()
+            for ident, count in listed_tests(args[2]).items():
+                listed[test_key(ident)] += count
+            args = [args[0]] + args[3:]
         results = {}
-        for ident, result, url in xcresult_tests(args[0]):
-            for key in {ident, only_testing_id(ident, url)}:
-                results.setdefault(key, []).append(result)
+        for ident, result, _ in xcresult_tests(args[0]):
+            results.setdefault(test_key(ident), []).append(result)
         for ident in dict.fromkeys(args[1:]):
-            reports = results.get(ident, [])
+            reports = results.get(test_key(ident), [])
             bad = [r for r in reports if r not in ("Passed", "Expected Failure")]
-            if reports and not bad:
+            if not bad and len(reports) >= max(1, listed[test_key(ident)]):
                 continue
             print(f"{ident} {bad[0].lower() if bad else 'not run'}")
     elif cmd == "xcresult-missing":
-        # The enumerated tests the run has no result for: what a crash or a stopped runner took
-        # with it. The list names both kinds with parentheses, the form that selects either.
-        reached = {ident for ident, _, _ in xcresult_tests(args[0])}
-        with open(args[1]) as f:
-            listed = json.load(f)
-        for value in listed.get("values", []):
-            for test in value.get("enabledTests", []):
-                ident = test.get("identifier", "")
-                if ident and ident not in reached and not any(r.endswith("/" + ident) for r in reached):
-                    print(ident)
+        # The listed tests the run has fewer reports of than the list has entries: what a crash
+        # or a stopped runner took with it. Matched by the whole id, target included. The list
+        # names both kinds with parentheses, the form that selects either.
+        listed = listed_tests(args[1])
+        reached = Counter(test_key(ident) for ident, _, _ in xcresult_tests(args[0]))
+        for ident, count in listed.items():
+            if reached[test_key(ident)] < count:
+                print(ident)
     elif cmd == "xcresult-count":
         cases = xcresult_tests(args[0])
         summary = json.loads(subprocess.run(

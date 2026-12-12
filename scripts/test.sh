@@ -239,7 +239,7 @@ run_tests() {
   # Every asked test, as it ended on the second try: failed again, skipped, or not run at all (a
   # retry by id that selects nothing ends cleanly with 0 tests, 2026-12-11).
   local unpassed=() notrun=()
-  if [[ -d ${bundle:r}-rerun.xcresult ]] && out=$(python3 $results xcresult-unpassed ${bundle:r}-rerun.xcresult $asked); then
+  if [[ -d ${bundle:r}-rerun.xcresult ]] && out=$(python3 $results xcresult-unpassed ${bundle:r}-rerun.xcresult --list ${bundle:r}-list.json $asked); then
     unpassed=(${(f)out})
   else
     # No results, or results that cannot be read: nothing asked is known to have passed.

@@ -652,9 +652,12 @@ private final class DebugDrawnMotion {
 
 /// `DebugDrawnMotion`'s opacity rule: no step faster than 12 a second over its `long`. One
 /// sample read a frame late is let through with its catch-up: the frame before moved less than
-/// half the trend's step and never against the step, the catch-up goes the trend's way, and both
-/// frames together stay under the limit (17-motion probe, 2026-12-11: .63, .64, .86 at even
-/// progress). A step against the trend, or a fast one with no lag before it, is still a pop.
+/// half the trend's step and never against the step, the catch-up goes the trend's way, both
+/// frames together stay under the limit, and together they move no more than two of the trend's
+/// steps (a 20 % margin): a late read only shifts a step, it adds none (17-motion probe,
+/// 2026-12-11: .63, .64, .86 at even progress). A step against the trend, a fast one with no lag
+/// before it, or a jump bigger than the steps it caught up (.20, .30, .30, .70: Codex r73) is
+/// still a pop.
 struct DebugOpacityRate {
     static let limit: CGFloat = 12
     /// The last three frames' opacities, and the `long` of the step into each.
@@ -684,8 +687,9 @@ struct DebugOpacityRate {
         guard opacities.count == 3 else { return true }
         let lag = before - opacities[1], trend = opacities[1] - opacities[0]
         let lagged = trend * step > 0 && lag * step >= 0 && abs(lag) < abs(trend) / 2
-        let together = abs(opacity - opacities[1]) / (long + longs[2])
-        return !(lagged && together <= Self.limit)
+        let together = abs(opacity - opacities[1])
+        let caughtUp = together <= 2 * abs(trend) * 1.2
+        return !(lagged && caughtUp && together / (long + longs[2]) <= Self.limit)
     }
 }
 #endif

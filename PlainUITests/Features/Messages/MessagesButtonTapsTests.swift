@@ -493,12 +493,14 @@ final class MessagesButtonTapsTests: XCTestCase {
         // it while it stayed up 25 s): its OK is looked for in the app and in SpringBoard, as an
         // alert's button or any button, and both trees are attached once after the Undo.
         // On an iPad the tip is UIKit's paged "Productivity Gestures" sheet, its button Continue
-        // (ipad-mini-motion row, 2026-12-11): any button the system's tips use, never one of
-        // Plain's (they all have an identifier), tapped until no tip is left.
+        // (ipad-mini-motion row, 2026-12-11): a button the system's tips use, without an
+        // identifier, and only while a tip's own words show (a page's alert OK has none either:
+        // Codex r73), tapped until no tip is left.
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         let tipLabels = NSPredicate(format: "label IN %@ AND identifier == ''", ["OK", "Continue", "Done"])
+        let tipWords = NSPredicate(format: "label == 'Productivity Gestures' OR label CONTAINS[c] 'three fingers'")
         func tipOK() -> XCUIElement? {
-            for root in [app, springboard] as [XCUIApplication] {
+            for root in [app, springboard] as [XCUIApplication] where root.staticTexts.matching(tipWords).firstMatch.exists {
                 for candidate in [root.alerts.buttons.matching(tipLabels).firstMatch, root.buttons.matching(tipLabels).firstMatch]
                 where candidate.exists {
                     return candidate

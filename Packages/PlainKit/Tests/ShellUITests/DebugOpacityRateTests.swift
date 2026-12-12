@@ -22,6 +22,11 @@ struct DebugOpacityRateTests {
         #expect(pops([0.34, 0.48, 0.63, 0.64, 0.40]) == 1)
     }
 
+    /// A held frame then a jump bigger than the two steps it would catch up (Codex r73): a pop.
+    @Test func aJumpBiggerThanItsCatchUpIsAPop() {
+        #expect(pops([0.20, 0.30, 0.30, 0.70]) == 1)
+    }
+
     /// A step past the limit with no lagging frame before it: still a pop.
     @Test func aFastStepWithNoLagIsAPop() {
         #expect(pops([0.34, 0.48, 0.63, 0.86]) == 1)

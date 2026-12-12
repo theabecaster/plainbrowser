@@ -125,15 +125,18 @@ def main():
     elif cmd == "xcresult-unpassed":
         # A retry by id that selects nothing runs nothing and still ends cleanly: every asked id
         # is named, failed or not run, so a missing one can never read as passed.
+        # A test the run reports more than once (configurations, a restart) passed only when
+        # every report of it passed; one that did not names the result.
         results = {}
         for ident, result, url in xcresult_tests(args[0]):
-            for key in (ident, only_testing_id(ident, url)):
-                results.setdefault(key, result)
-        for ident in args[1:]:
-            result = results.get(ident)
-            if result in ("Passed", "Expected Failure"):
+            for key in {ident, only_testing_id(ident, url)}:
+                results.setdefault(key, []).append(result)
+        for ident in dict.fromkeys(args[1:]):
+            reports = results.get(ident, [])
+            bad = [r for r in reports if r not in ("Passed", "Expected Failure")]
+            if reports and not bad:
                 continue
-            print(f"{ident} {'not run' if result is None else result.lower()}")
+            print(f"{ident} {bad[0].lower() if bad else 'not run'}")
     elif cmd == "xcresult-missing":
         # The enumerated tests the run has no result for: what a crash or a stopped runner took
         # with it. The list names both kinds with parentheses, the form that selects either.

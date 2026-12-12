@@ -188,55 +188,61 @@ run_tests() {
     return
   fi
   fails=(${(f)"$(python3 $results xcresult-failed $bundle)"})
-  if (( ! ${#fails} )); then
+  if (( ! retry )); then
+    failed=1
+    if (( ${#fails} )); then
+      note "FAIL $label: $f failed, $p passed ($bundle)"
+      print -l -- ${fails/#/  } | tee -a $summary
+    else
+      note "FAIL $label: $p passed, but the run failed without a failed test (crash or timeout?) ($log)"
+      grep -E 'error:|failed|encountered an error' $log | sort -u | head -15 || true
+    fi
+    return
+  fi
+  # The tests the run should have reached, to name the ones it never did (a crash or a stopped
+  # runner took them): by id, never by count (a test reported twice hid one never run).
+  local listargs=() missing=() a
+  for a in "$@"; do [[ $a == test ]] && listargs+=test-without-building || listargs+=$a; done
+  # xcodebuild will not write over an earlier run's list: it fails, and every run then looked
+  # stopped early and lost its retry.
+  rm -f ${bundle:r}-list.json
+  local listed=0
+  if "${listargs[@]}" -enumerate-tests -test-enumeration-style flat -test-enumeration-format json \
+      -test-enumeration-output-path ${bundle:r}-list.json > ${log:r}-list.log 2>&1; then
+    listed=$(jq '[.. | objects | select(has("enabledTests")) | .enabledTests[]] | length' ${bundle:r}-list.json 2>/dev/null || print 0)
+  fi
+  local out=
+  if (( listed == 0 )) || ! out=$(python3 $results xcresult-missing $bundle ${bundle:r}-list.json); then
+    failed=1
+    note "FAIL $label: $f failed, and the run's test list could not be read, so the tests it never reached cannot be named ($bundle)"
+    print -l -- ${fails/#/  } | tee -a $summary
+    return
+  fi
+  missing=(${(f)out})
+  if (( ! ${#fails} && ! ${#missing} )); then
     failed=1
     note "FAIL $label: $p passed, but the run failed without a failed test (crash or timeout?) ($log)"
     grep -E 'error:|failed|encountered an error' $log | sort -u | head -15 || true
     return
   fi
-  # A second try of the failures alone is fair only when the first run reached every test.
-  local listargs=() expected=0 a
-  for a in "$@"; do [[ $a == test ]] && listargs+=test-without-building || listargs+=$a; done
-  # xcodebuild will not write over an earlier run's list: it fails, and every run then looked
-  # stopped early ("N of 0 tests ran") and lost its retry.
-  rm -f ${bundle:r}-list.json
-  if "${listargs[@]}" -enumerate-tests -test-enumeration-style flat -test-enumeration-format json \
-      -test-enumeration-output-path ${bundle:r}-list.json > ${log:r}-list.log 2>&1; then
-    expected=$(jq '[.. | objects | select(has("enabledTests")) | .enabledTests[]] | length' ${bundle:r}-list.json 2>/dev/null || print 0)
-  fi
-  # Tests the first run never reached (a crash or a stopped runner took them) are named and go
-  # to the second try with the failures, so every test ends up run.
-  local missing=()
-  (( retry && expected > p + f + s )) && missing=(${(f)"$(python3 $results xcresult-missing $bundle ${bundle:r}-list.json)"})
-  if (( retry && (expected == 0 || p + f + s + ${#missing} < expected) )); then
-    failed=1
-    note "FAIL $label: $f failed, and $(( p + f + s )) of ${expected:-?} tests ran: the run stopped early, and the tests it missed cannot be named ($bundle)"
-    print -l -- ${fails/#/  } | tee -a $summary
-    return
-  fi
   if (( ${#missing} )); then
-    note "$label: $(( p + f + s )) of $expected tests ran; the ${#missing} not reached go to the second try:"
+    note "$label: ${#missing} of $listed tests not reached; they go to the second try:"
     print -l -- ${missing/#/  } | tee -a $summary
-  fi
-  if (( ! retry )); then
-    failed=1
-    note "FAIL $label: $f failed, $p passed ($bundle)"
-    print -l -- ${fails/#/  } | tee -a $summary
-    return
   fi
   # Only the failures, once. The args that chose tests go; these ids choose instead.
   local args=()
   for a in "$@"; do [[ $a == -only-testing:* || $a == -skip-testing:* ]] || args+=$a; done
   args=(${args:/test/test-without-building})
   local rerun_rc=0
-  local asked=($fails $missing)
+  local asked=(${(u)fails} ${(u)missing})
   "${args[@]}" ${^asked/#/-only-testing:} -resultBundlePath ${bundle:r}-rerun.xcresult > ${log:r}-rerun.log 2>&1 || rerun_rc=$?
   # Every asked test, as it ended on the second try: failed again, skipped, or not run at all (a
   # retry by id that selects nothing ends cleanly with 0 tests, 2026-12-11).
   local unpassed=() notrun=()
-  if [[ -d ${bundle:r}-rerun.xcresult ]]; then
-    unpassed=(${(f)"$(python3 $results xcresult-unpassed ${bundle:r}-rerun.xcresult $asked)"})
+  if [[ -d ${bundle:r}-rerun.xcresult ]] && out=$(python3 $results xcresult-unpassed ${bundle:r}-rerun.xcresult $asked); then
+    unpassed=(${(f)out})
   else
+    # No results, or results that cannot be read: nothing asked is known to have passed.
     unpassed=(${^asked}' not run')
   fi
   notrun=(${(M)unpassed:#* not run})

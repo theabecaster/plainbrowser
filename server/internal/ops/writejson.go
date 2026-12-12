@@ -296,10 +296,9 @@ type opRun struct {
 	rec     *effects.Recorder
 	effects map[string]any
 	digest  string
-	// expect is --expect-effects; skipExpect: the recomputed effects are not checked, as the op
-	// resumes a claim an attempt marked (its bucket may have changed).
-	expect     string
-	skipExpect bool
+	// expect is --expect-effects: the write's own effects must have that
+	// digest (settle), a resume's too.
+	expect string
 }
 
 // claimIs names an attempt's claim whole, still pending: $1 to $5 are
@@ -862,21 +861,22 @@ func (e *Env) jsonWrite(ctx context.Context, args []string, r *opRun) (map[strin
 			// The effects the claim was confirmed with, compared under the
 			// op's lock before any mark, fence or bucket change: a resume
 			// sends the same --expect-effects, or none when the claim has
-			// none (an older client). A refusal leaves a marked claim pending
-			// and abandons an unmarked one, as any refusal does.
-			var marked bool
+			// none (an older client). Then the resume's own effects are
+			// compared with that digest as any write's are (settle): at its
+			// bucket step, before its fence, and before its commit. A marked
+			// claim's resume makes the same effects as the first attempt
+			// did: its database change rolled back, so it takes the same
+			// path, the bucket step included (writing or removing the
+			// banned/ object again is harmless); no exception is needed. A
+			// refusal leaves a marked claim pending and abandons an unmarked
+			// one, as any refusal does.
 			var confirmed *string
-			if err := e.Pool.QueryRow(ctx, `SELECT coalesce(op_bucket, false), op_effects FROM ops_log WHERE id = $1`, row.ID).Scan(&marked, &confirmed); err != nil {
+			if err := e.Pool.QueryRow(ctx, `SELECT op_effects FROM ops_log WHERE id = $1`, row.ID).Scan(&confirmed); err != nil {
 				return err
 			}
 			if confirmed != nil && *confirmed != r.expect {
 				refused = coded("wrong_effects", wrongEffectsMsg)
 			}
-			// A claim an attempt marked may have changed the bucket: its
-			// own effects may differ from the first attempt's (the bucket
-			// step done), so the resume is bound by the confirmed digest
-			// alone. An unmarked one is checked as a new write is.
-			r.skipExpect = marked
 		} else if claims[r.command] {
 			var confirmed *string
 			if r.expect != "" {

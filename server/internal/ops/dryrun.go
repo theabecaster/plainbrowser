@@ -50,7 +50,7 @@ func (e *Env) track(ctx context.Context, r *opRun) context.Context {
 		if r.dry {
 			return true, nil
 		}
-		if r.expect == "" || r.skipExpect {
+		if r.expect == "" {
 			return false, nil
 		}
 		// Every effect a person sees is made before the bucket step:
@@ -81,7 +81,7 @@ func (e *Env) settle(ctx context.Context, q db.Querier) error {
 	if err != nil {
 		return err
 	}
-	if !r.dry && r.expect != "" && !r.skipExpect && digest != r.expect {
+	if !r.dry && r.expect != "" && digest != r.expect {
 		return coded("wrong_effects", wrongEffectsMsg)
 	}
 	r.effects, r.digest = obj, digest

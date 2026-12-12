@@ -492,6 +492,10 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         // A UI test's still press at the history's right edge would grab UIKit's scroll indicator,
         // which then moves the history itself (ChatSendScrollTests).
         if ProcessInfo.processInfo.arguments.contains("-PlainHideScrollIndicator") { collectionView.showsVerticalScrollIndicator = false }
+        if Self.reportsHoldDrift {
+            Self.watchAnimatedScrolls()
+            Self.stillScreen = self
+        }
         #endif
         // Rows a little past the screen are ready before they scroll in.
         collectionView.isPrefetchingEnabled = true
@@ -1449,8 +1453,12 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                 // A face that moved with the new rows (someone wrote, so their face left the
                 // message it stood under) leaves from where it was on screen.
                 let glide = isGroup ? startSeenGlide(from: facesBefore, shift: shift) : nil
-                // No bounce: nothing threw the new message (docs/ui-motion.md §3).
-                Motion.animate(Motion.content) {
+                // No bounce: nothing threw the new message (docs/ui-motion.md §3). A Core Animation
+                // spring (`Motion.content`'s curve): a finger that comes down stops the rows where
+                // they are drawn (`freezeRowMotion`). Stepped by UIKit as a SwiftUI animation, a
+                // value set over it did not stop it, and rising rows went on 7.7 pt under a still
+                // finger (UI test at 073293dc2).
+                Motion.animate(spring: Motion.contentSpring) {
                     for cell in cells {
                         cell.alpha = 1
                         cell.transform = .identity
@@ -1508,6 +1516,11 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             Signposts.signposter.endInterval(Signposts.messagesLoadEarlier, earlierInterval)
         }
         shownExpanded = plan.expanded
+        // Under a still finger nothing moves the history: an animation of the offset UIKit runs
+        // after the change stops where it is (the busy group at 073293dc2: after each change of
+        // rows under a still press, UIKit's scroll animation moved the offset 1 to 22 pt a frame,
+        // the row at the eye up to 102 pt).
+        if let held = hold, !held.dragging, !held.coasting, fingerOn { stopScrollAnimation() }
         if let glide {
             // A jump to a message the change held: on to where its message is now.
             startGlide(glide)
@@ -1610,7 +1623,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             typingView.bubbleView.transform = typingView.foldedTransform()
         }
         let interval = Signposts.signposter.beginInterval(Signposts.messagesTypingBubble, "in")
-        Motion.animate(Motion.content) {
+        Motion.animate(spring: Motion.contentSpring) {
             for cell in cells { cell.transform = .identity }
             self.typingView.alpha = 1
             self.typingView.transform = .identity
@@ -1678,7 +1691,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             if shift != 0, !Motion.prefersCrossfade {
                 for cell in cells { cell.transform = CGAffineTransform(translationX: 0, y: shift) }
             }
-            Motion.animate(Motion.content) {
+            Motion.animate(spring: Motion.contentSpring) {
                 for cell in cells { cell.transform = .identity }
             } completion: {
                 Signposts.signposter.endInterval(Signposts.messagesTypingBubble, interval)
@@ -1901,6 +1914,53 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         reportHold()
     }
 
+    /// The screen the still-finger report watches, for the animated scrolls below.
+    private nonisolated(unsafe) static weak var stillScreen: ConversationViewController?
+    private nonisolated(unsafe) static var scrollsWatched = false
+    /// The last animated scroll asked of the history (`setContentOffset(_:animated:)`,
+    /// `scrollRectToVisible(_:animated:)` with animation), when and from where: under a still
+    /// finger its start is an event (`A`), and each touch says how long before it the last began.
+    private var lastAnimatedScroll: (at: ContinuousClock.Instant, from: String)?
+
+    /// `-PlainReportHoldDrift` only: UIScrollView's animated scrolls report who asked for them.
+    private static func watchAnimatedScrolls() {
+        guard !scrollsWatched else { return }
+        scrollsWatched = true
+        let offset = #selector(UIScrollView.setContentOffset(_:animated:))
+        if let method = class_getInstanceMethod(UIScrollView.self, offset) {
+            typealias Original = @convention(c) (UIScrollView, Selector, CGPoint, Bool) -> Void
+            let original = unsafeBitCast(method_getImplementation(method), to: Original.self)
+            let replaced: @convention(block) (UIScrollView, CGPoint, Bool) -> Void = { view, point, animated in
+                if animated { MainActor.assumeIsolated { noteAnimatedScroll(view, "setContentOffset") } }
+                original(view, offset, point, animated)
+            }
+            method_setImplementation(method, imp_implementationWithBlock(replaced))
+        }
+        let rect = #selector(UIScrollView.scrollRectToVisible(_:animated:))
+        if let method = class_getInstanceMethod(UIScrollView.self, rect) {
+            typealias Original = @convention(c) (UIScrollView, Selector, CGRect, Bool) -> Void
+            let original = unsafeBitCast(method_getImplementation(method), to: Original.self)
+            let replaced: @convention(block) (UIScrollView, CGRect, Bool) -> Void = { view, target, animated in
+                if animated { MainActor.assumeIsolated { noteAnimatedScroll(view, "scrollRectToVisible") } }
+                original(view, rect, target, animated)
+            }
+            method_setImplementation(method, imp_implementationWithBlock(replaced))
+        }
+    }
+
+    private static func noteAnimatedScroll(_ view: UIScrollView, _ kind: String) {
+        guard let screen = stillScreen, view === screen.collectionView else { return }
+        let frames = Thread.callStackSymbols.dropFirst(3).prefix(6).map { line -> String in
+            guard let address = line.range(of: " 0x") else { return line }
+            let rest = line[address.upperBound...].drop { $0 != " " }.dropFirst()
+            return String(String(rest.split(separator: " + ").first ?? "").prefix(60))
+        }
+        let from = (kind + "," + frames.joined(separator: ","))
+            .replacingOccurrences(of: " ", with: "_").replacingOccurrences(of: ";", with: ",").replacingOccurrences(of: "=", with: "~")
+        screen.lastAnimatedScroll = (.now, from)
+        screen.noteStill("A/\(from)")
+    }
+
     private func noteOffsetMove() {
         guard Self.reportsHoldDrift else { return }
         let y = collectionView.contentOffset.y
@@ -1970,7 +2030,10 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             }
         }
         let riseAge = lastRiseAt.map { ContinuousClock.now - $0 }.map { Int($0.components.seconds * 1000 + $0.components.attoseconds / 1_000_000_000_000_000) }
-        if stillEvents.count < 40 { stillEvents.append("t\(riseAge.map(String.init) ?? "-")/\(moving ? 1 : 0)@\(stillFrames + stillSkipped)") }
+        let scrollAge = lastAnimatedScroll.map { ContinuousClock.now - $0.at }.map { Int($0.components.seconds * 1000 + $0.components.attoseconds / 1_000_000_000_000_000) }
+        if stillEvents.count < 40 {
+            stillEvents.append("t\(riseAge.map(String.init) ?? "-")/\(moving ? 1 : 0)/a\(scrollAge.map(String.init) ?? "-")\(scrollAge.map { $0 < 3000 } == true ? "/" + String((lastAnimatedScroll?.from ?? "").prefix(160)) : "")@\(stillFrames + stillSkipped)")
+        }
         if moving { motionsCaught += 1 }
         stillEye = rowAtTheEye()?.0
         if let eye = stillEye, let index = indexByMessage[eye], let frame = layout.frame(at: index) {
@@ -2209,7 +2272,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         let cells = collectionView.visibleCells.filter { cell in
             collectionView.indexPath(for: cell).map { rows.indices.contains($0.item) && ids[rows[$0.item].id] != nil } ?? false
         }
-        Motion.animate(Motion.content) {
+        Motion.animate(spring: Motion.contentSpring) {
             for cell in cells { cell.transform = .identity }
             if typing { self.typingView.transform = .identity }
         }

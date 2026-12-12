@@ -59,6 +59,8 @@ protocol MessagesBackend: Sendable {
     /// goes only while it is signed in. Nil: the account signed in when it reaches Messages.
     func deleteComment(_ id: UUID, host: String, tappedAt: Date, account: String?) async -> CommentDeleteOutcome
     func removeMyName(fromComment id: UUID, account: String?) async -> Result<Void, CommentsError>
+    /// Your Name in Comments (design §1.4a): a page of the comments that show the account's name.
+    func namesInComments(cursor: String?, account: String?) async -> Result<CommentNamesPage, CommentsError>
     func commentMentionTarget(for tap: CommentMentionTap) async -> CommentMentionTarget?
     /// A fresh catch-up for a mention row's tap: the queue, the block list, the settings and the
     /// history log, read now. False when the server could not be reached.
@@ -226,6 +228,8 @@ extension MessagesBackend {
     func deleteComment(_ id: UUID, host: String, tappedAt: Date, account: String?) async -> CommentDeleteOutcome { .outsideWindow }
 
     func removeMyName(fromComment id: UUID, account: String?) async -> Result<Void, CommentsError> { .success(()) }
+
+    func namesInComments(cursor: String?, account: String?) async -> Result<CommentNamesPage, CommentsError> { .success(CommentNamesPage(rows: [], count: 0)) }
 
     func commentMentionTarget(for tap: CommentMentionTap) async -> CommentMentionTarget? { nil }
 

@@ -15173,11 +15173,14 @@ tab." Design: docs/research/comment-mentions-design.md. The owner answered on 20
 - **D4 (not asked):** no switch to refuse mentions; mute or block the friend.
 - **D5, deleting the comment:** a Delete tapped within 2 minutes of the comment's post takes back
   its mention cards (durably, through the existing unsend); later the friend keeps the copy.
-- **Server:** migration 0045 (provisional, renumbered at merge), behind `PLAIN_COMMENT_MENTIONS=1`,
-  off by default. Off: mentions are ignored and readers see `@robin` plain.
-- **Privacy:** the mentions sentence (design §7, item 1) is approved as written (owner,
-  2026-12-10); it goes into the policy when the flag turns on. The Messages item's added line
-  (§7, item 2) is still open; until it is answered, the flag stays off.
+- **Server:** migration 0045 (provisional, renumbered at merge). No flag: the feature is simply
+  on (owner, 2026-12-11: no feature ships switched off, and no flags or off switches unless he
+  asks for one). The `PLAIN_COMMENT_MENTIONS` flag that the lane first built is gone.
+- **Your Name in Comments (Passport, design §1.4a):** Q1 = yes (owner, 2026-12-11). Every comment
+  that shows your name (site, who wrote it, when) with Remove My Name, served only to your own
+  account (`GET /v1/comments/mentions`). It ships in the same merge as the mentions.
+- **Privacy:** both texts (design §7: the Site Comments sentences, owner 2026-12-10; the Messages
+  item's added line, owner 2026-12-11) are in `docs/privacy.md` with this merge.
 
 ## The bar's collapse follows the finger (2026-12-09, bar-scroll-stutter)
 

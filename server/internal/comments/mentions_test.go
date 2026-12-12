@@ -23,11 +23,6 @@ import (
 // Mentions of friends (docs/research/comment-mentions-design.md §1, tests
 // S1 to S15).
 
-func newMentionsEnv(t *testing.T) *env {
-	t.Helper()
-	return newEnvWith(t, func(c *config.Config, _ *app.Deps) { c.CommentMentions = true })
-}
-
 // friends makes a and b friends as the server counts them: each accepted
 // the other, and both are accepted members of a DM.
 func (e *env) friends(a, b *user) ids.ID {
@@ -114,7 +109,7 @@ func idOf(r resp) ids.ID {
 // S1, S7: a mention of a friend is stored and answered, with the current
 // handle, in the post's answer and every read.
 func TestMentionOfFriend(t *testing.T) {
-	e := newMentionsEnv(t)
+	e := newEnv(t)
 	ana, rob, host := e.old("ana"), e.old("robin"), "example.com"
 	e.friends(ana, rob)
 	body := "look @robin, this one"
@@ -154,7 +149,7 @@ func TestMentionOfFriend(t *testing.T) {
 
 // S2, S9a: only friends; anyone else is dropped and the comment stored.
 func TestMentionNotFriendDropped(t *testing.T) {
-	e := newMentionsEnv(t)
+	e := newEnv(t)
 	ana, host := e.old("ana"), "example.com"
 	cases := map[string]func(b *user){
 		"none": func(b *user) {},
@@ -216,7 +211,7 @@ func TestMentionNotFriendDropped(t *testing.T) {
 // S3: the range must spell "@" and the current handle, at a handle's
 // boundaries, outside a link.
 func TestMentionRangeMustSpellHandle(t *testing.T) {
-	e := newMentionsEnv(t)
+	e := newEnv(t)
 	ana, rob, host := e.old("ana"), e.old("robin"), "example.com"
 	e.friends(ana, rob)
 	for _, c := range []struct{ body, words string }{
@@ -254,7 +249,7 @@ func TestMentionRangeMustSpellHandle(t *testing.T) {
 
 // S4: structural faults are 400 malformed; S4a: ranges move with the trim.
 func TestMentionStructure(t *testing.T) {
-	e := newMentionsEnv(t)
+	e := newEnv(t)
 	ana, host := e.old("ana"), "example.com"
 	var people []*user
 	for _, h := range []string{"aa", "bb", "cc", "dd", "ee", "ff"} {
@@ -328,7 +323,6 @@ func TestMentionStructure(t *testing.T) {
 // name is dropped without asking the filter.
 func TestMentionNameFiltered(t *testing.T) {
 	e := newEnvWith(t, func(c *config.Config, _ *app.Deps) {
-		c.CommentMentions = true
 		c.BlockedWords = wordlist.List{Source: wordlist.SourceEnv, Entries: []string{"frobnitz"}}
 	})
 	ana, rob, host := e.old("ana"), e.old("robin"), "example.com"
@@ -384,7 +378,7 @@ func TestMentionNameFiltered(t *testing.T) {
 
 // S6: a retry of the same id answers the stored comment and mentions.
 func TestMentionRetry(t *testing.T) {
-	e := newMentionsEnv(t)
+	e := newEnv(t)
 	ana, rob, host := e.old("ana"), e.old("robin"), "example.com"
 	e.friends(ana, rob)
 	body := "hi @robin"
@@ -420,7 +414,7 @@ func TestMentionRetry(t *testing.T) {
 
 // S8, S11: Delete Account and deleted comments take the rows with them.
 func TestMentionRowsGo(t *testing.T) {
-	e := newMentionsEnv(t)
+	e := newEnv(t)
 	ana, rob, cy, host := e.old("ana"), e.old("robin"), e.old("cy"), "example.com"
 	e.friends(ana, rob)
 	e.friends(cy, rob)
@@ -478,7 +472,7 @@ func (e *env) deleteAccount(u *user) {
 // S9, S10: a block deletes for good (and an unblock deletes a raced row);
 // a ban hides while it stands.
 func TestMentionBlockAndBan(t *testing.T) {
-	e := newMentionsEnv(t)
+	e := newEnv(t)
 	ana, rob, host := e.old("ana"), e.old("robin"), "example.com"
 	e.friends(ana, rob)
 	body := "hi @robin"
@@ -533,7 +527,7 @@ func (e *env) dropBetween(a, b *user) {
 
 // S12: Remove My Name.
 func TestRemoveMyName(t *testing.T) {
-	e := newMentionsEnv(t)
+	e := newEnv(t)
 	ana, rob, cy, host := e.old("ana"), e.old("robin"), e.old("cy"), "example.com"
 	e.friends(ana, rob)
 	e.friends(ana, cy)
@@ -561,35 +555,9 @@ func TestRemoveMyName(t *testing.T) {
 	}
 }
 
-// S13: the flag off: mentions ignored, absent from answers.
-func TestMentionsOff(t *testing.T) {
-	e := newEnv(t)
-	ana, rob, host := e.old("ana"), e.old("robin"), "example.com"
-	e.friends(ana, rob)
-	body := "hi @robin"
-	r := e.want(e.postMentions(ana, host, body, mention(rob, body, "@robin", "R")), 201, "")
-	if _, ok := mentionsOf(r.Body); ok {
-		t.Fatalf("answer has mentions: %s", r.Raw)
-	}
-	// Even a malformed list is ignored, whatever its type.
-	e.want(e.postMentions(ana, host, "x @robin", map[string]any{"account_id": rob.id, "s": 0, "l": 99}), 201, "")
-	e.want(e.postMentions(ana, host, "y @robin", map[string]any{"account_id": rob.id, "s": "zero", "l": true}), 201, "")
-	for i, odd := range []any{"anything", 7, map[string]any{"a": 1}} {
-		b := postBody(ids.NewV7(e.clock.Now()), host, fmt.Sprintf("odd %d", i), nil, nil)
-		b["mentions"] = odd
-		e.want(e.call("POST", "/v1/comments", ana.token, b), 201, "")
-	}
-	if e.count(`SELECT count(*) FROM comment_mentions`) != 0 {
-		t.Fatal("rows stored with the flag off")
-	}
-	if _, ok := mentionsOf(e.read(host).list("comments")[0]); ok {
-		t.Fatal("read has mentions")
-	}
-}
-
 // S14: a report keeps the words and a snapshot of the mentions.
 func TestMentionReportSnapshot(t *testing.T) {
-	e := newMentionsEnv(t)
+	e := newEnv(t)
 	ana, rob, ben, host := e.old("ana"), e.old("robin"), e.old("ben"), "example.com"
 	e.friends(ana, rob)
 	body := "hi @robin"
@@ -642,7 +610,7 @@ func TestMentionReportSnapshot(t *testing.T) {
 // post waits on the friend's row, then finds no friend; no row survives
 // and no deadlock is reported.
 func TestMentionRacesDeleteAccount(t *testing.T) {
-	e := newMentionsEnv(t)
+	e := newEnv(t)
 	ana, rob, host := e.old("ana"), e.old("robin"), "example.com"
 	e.friends(ana, rob)
 	ctx := context.Background()
@@ -695,7 +663,7 @@ func TestMentionRacesDeleteAccount(t *testing.T) {
 // comment is read, the comment is held and Robin unbanned before the
 // mentions are read.
 func TestMentionsReadInOneMoment(t *testing.T) {
-	e := newMentionsEnv(t)
+	e := newEnv(t)
 	ana, rob, host := e.old("ana"), e.old("robin"), "example.com"
 	e.friends(ana, rob)
 	body := "hi @robin"
@@ -730,7 +698,7 @@ func TestMentionsReadInOneMoment(t *testing.T) {
 // (with or without replies), false for anyone else's, and it works while
 // banned.
 func TestMine(t *testing.T) {
-	e := newMentionsEnv(t)
+	e := newEnv(t)
 	ana, ben, host := e.old("ana"), e.old("ben"), "example.com"
 	mine := func(u *user, id ids.ID) bool {
 		r := e.want(e.call("GET", "/v1/comments/"+id.String()+"/mine", u.token, nil), 200, "")
@@ -771,26 +739,16 @@ func TestMine(t *testing.T) {
 	e.want(e.call("GET", "/v1/comments/"+kept.String()+"/mine", "", nil), 401, "session_invalid")
 }
 
-// S18: a thread's answer says whether the server takes mentions, even with
-// no comment yet: "mentions": true on read and one with the feature on,
-// absent with it off.
-func TestMentionsThreadFlag(t *testing.T) {
-	on := newMentionsEnv(t)
-	if on.read("example.org").Body["mentions"] != true {
-		t.Fatal("empty thread: no flag")
+// S18: a thread's answer says the server takes mentions, even with no
+// comment yet: "mentions": true on read and one.
+func TestMentionsThreadMark(t *testing.T) {
+	e := newEnv(t)
+	if e.read("example.org").Body["mentions"] != true {
+		t.Fatal("empty thread: no mark")
 	}
-	ana := on.old("ana")
-	id := on.post(ana, "example.com", "hi")
-	if on.want(on.one("example.com", id), 200, "").Body["mentions"] != true {
-		t.Fatal("one: no flag")
-	}
-	off := newEnv(t)
-	if _, ok := off.read("example.org").Body["mentions"]; ok {
-		t.Fatal("flag off: member present")
-	}
-	bob := off.old("bob")
-	id = off.post(bob, "example.com", "hi")
-	if _, ok := off.want(off.one("example.com", id), 200, "").Body["mentions"]; ok {
-		t.Fatal("flag off: member present on one")
+	ana := e.old("ana")
+	id := e.post(ana, "example.com", "hi")
+	if e.want(e.one("example.com", id), 200, "").Body["mentions"] != true {
+		t.Fatal("one: no mark")
 	}
 }

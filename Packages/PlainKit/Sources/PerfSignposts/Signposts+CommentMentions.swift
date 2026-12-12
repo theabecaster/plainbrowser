@@ -19,6 +19,9 @@ extension Signposts {
     public static let commentsMentionLeaveOutPage: StaticString = "comments.mention.leaveOutPage"
     /// Remove My Name: the menu tap until the server's answer (interval).
     public static let commentsMentionRemove: StaticString = "comments.mention.remove"
+    /// Your Name in Comments (Passport, design §1.4a): the list opened, until its first rows
+    /// (interval).
+    public static let commentsNamesList: StaticString = "comments.names.list"
     /// A Delete within the window, from its answer until every unsend is queued (interval;
     /// message: the count).
     public static let commentsMentionUnsend: StaticString = "comments.mention.unsend"

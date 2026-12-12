@@ -1,6 +1,7 @@
 #if os(iOS)
 import DesignSystem
 import Messages
+import MessagesCore
 import SwiftUI
 import UIKit
 
@@ -21,16 +22,23 @@ public struct MessagesSafetyEntry: Identifiable {
     /// The row's value ("On", "3"), read each time the Passport shows; observable, so the row
     /// updates once the first read lands.
     public var value: (@MainActor () -> String?)?
+    /// Whether the row shows now (observable); nil: always.
+    public var isShown: (@MainActor () -> Bool)?
     public var makeViewController: @MainActor () -> UIViewController
 }
 
 extension MessagesSafety {
-    /// Blocked, Read Receipts and Notifications, as the Passport's rows.
+    /// Blocked, Your Name in Comments, Read Receipts and Notifications, as the Passport's rows.
     /// Each opens its own sheet. Call it each time the Passport opens: it reads the values anew.
-    public static func passportEntries(messages: MessagesService) -> [MessagesSafetyEntry] {
+    /// - Parameter openComment: a Your Name in Comments row tapped: the comment where it stands
+    ///   (the shell's mention route, as a card's tap with no page).
+    public static func passportEntries(
+        messages: MessagesService, openComment: @escaping @MainActor (CommentMentionTarget) -> Void = { _ in }
+    ) -> [MessagesSafetyEntry] {
         let safety = MessagesSafety(engine: messages)
         let model = safety.privacyModel()
         Task { await model.load() }
+        let names = namesEntry(messages: messages, openComment: openComment)
         var entries = [
             MessagesSafetyEntry(
                 id: "messages.blocked", title: String(localized: "Blocked"), systemImage: Glyph.block.rawValue,
@@ -39,6 +47,7 @@ extension MessagesSafety {
                     sheet { dismiss in BlockedPeopleView(model: model.blocked, onDone: dismiss) }
                 }
             ),
+            names,
             MessagesSafetyEntry(
                 id: "messages.readReceipts", title: String(localized: "Read Receipts"), systemImage: "checkmark.message",
                 value: { model.readReceiptsLoaded ? (model.readReceipts ? String(localized: "On") : String(localized: "Off")) : nil },
@@ -56,6 +65,23 @@ extension MessagesSafety {
             }
         ))
         return entries
+    }
+
+    /// Your Name in Comments (design §1.4a): "None", the count, or blank while it loads; not
+    /// there when the server has no list. The Passport's ban notice shows the same row.
+    public static func namesEntry(
+        messages: some CommentNamesSource, openComment: @escaping @MainActor (CommentMentionTarget) -> Void
+    ) -> MessagesSafetyEntry {
+        let names = PassportNamesModel(source: messages)
+        names.onOpen = openComment
+        Task { await names.load() }
+        return MessagesSafetyEntry(
+            id: "messages.names", title: String(localized: "Your Name in Comments"), systemImage: "at",
+            value: { names.value }, isShown: { names.isAvailable },
+            makeViewController: {
+                sheet { dismiss in CommentNamesView(model: names, onDone: dismiss) }
+            }
+        )
     }
 
     /// A paper sheet whose Done dismisses it.

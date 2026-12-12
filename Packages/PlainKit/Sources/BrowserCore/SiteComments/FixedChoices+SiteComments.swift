@@ -48,6 +48,9 @@ extension FixedChoices {
     /// an offline phone asks rarely and a short outage still ends with the comment back.
     public static let commentRestoreRetryFirst = Duration.seconds(2)
     public static let commentRestoreRetryCap = Duration.seconds(60)
+    /// Your Name in Comments shows the system spinner only once its first page has taken this
+    /// long: a quick answer never flashes a spinner.
+    public static let commentNamesSpinnerDelay = Duration.milliseconds(300)
     /// A pending comment's opacity until the server answers.
     public static let commentPendingOpacity = 0.6
     /// The text column's widest, as the summary's: a line a reader's eye can follow on an iPad.

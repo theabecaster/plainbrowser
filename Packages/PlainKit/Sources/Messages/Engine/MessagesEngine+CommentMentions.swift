@@ -62,6 +62,7 @@ protocol CommentMentionsRemote: Sendable {
     /// Nil: no answer (offline, a session that could not be used).
     func mine(_ id: UUID) async -> Bool?
     func removeMention(_ id: UUID) async -> Result<Void, CommentsError>
+    func names(cursor: String?) async -> Result<CommentNamesPage, CommentsError>
 }
 
 /// The reads' session: where the API is, and nothing signed in. A read never carries the
@@ -1221,6 +1222,39 @@ extension MessagesEngine {
         guard let conversations = written else { return result }
         for conversation in conversations { emit(.messagesChanged(conversationID: conversation)) }
         return result
+    }
+
+    // MARK: Your Name in Comments (design §1.4a)
+
+    /// A page of the comments that show the account's name. Bound to the account that opened
+    /// the list, as every comment write is: the read goes only while it is signed in, and an
+    /// answer that comes back after a Sign Out or an account switch is not that account's, so
+    /// it is not given.
+    func namesInComments(cursor: String?, account: String?) async -> Result<CommentNamesPage, CommentsError> {
+        await boot()
+        guard isSignedIn(as: account), let session = commentWorkSession() else { return .failure(.notSignedIn) }
+        let result = await fetchNames(cursor: cursor)
+        guard isCurrent(session) else { return .failure(.notSignedIn) }
+        return result
+    }
+
+    func fetchNames(cursor: String?) async -> Result<CommentNamesPage, CommentsError> {
+        if let commentsRemote { return await commentsRemote.names(cursor: cursor) }
+        guard let token else { return .failure(.notSignedIn) }
+        var path = "/v1/comments/mentions"
+        if let cursor, let escaped = cursor.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(.init(charactersIn: "-_"))) {
+            path += "?cursor=" + escaped
+        }
+        let request = api.request("GET", path, token: token)
+        let data: Data, response: HTTPURLResponse
+        do { (data, response) = try await config.transport.data(for: request) } catch { return .failure(.offline) }
+        guard response.statusCode == 200 else {
+            if response.statusCode >= 500 { return .failure(.offline) }
+            handleSessionError(MessagesAPI.error(status: response.statusCode, data: data, response: response), token: token)
+            return .failure(CommentsWire.error(status: response.statusCode, body: data))
+        }
+        guard let names = try? JSONDecoder().decode(CommentsWire.Names.self, from: data) else { return .failure(.server) }
+        return .success(names.page)
     }
 
     // MARK: The tap's check (design §3 step 3)

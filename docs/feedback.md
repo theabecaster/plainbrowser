@@ -12,10 +12,11 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   Messages chat, no server mention push; D3 the exact page is shown above the field and sent
   unless removed; D5 deleting the comment within 2 minutes takes the card back, later the friend
   keeps it; D4 (not asked) no switch, mute or block. Consequences: the server stores the public
-  mention (account, range, name) behind a flag that is off; only friends can be mentioned
-  (server-checked); anyone mentioned can Remove My Name. The privacy sentence for mentions
-  (design §7, item 1) is **approved as written** (owner, 2026-12-10); it goes into the policy when
-  the flag turns on. The Messages item's added line (§7, item 2) is still open. Decision: "Site Comments: mentions of friends".
+  mention (account, range, name); only friends can be mentioned (server-checked); anyone
+  mentioned can Remove My Name. **Owner (2026-12-11):** Q1 yes, the Passport lists every comment
+  that shows your name, with Remove My Name; no feature ships switched off and no flags unless he
+  asks, so the mentions, the list and both approved policy texts (design §7) ship together, with
+  no flag. Decision: "Site Comments: mentions of friends".
 
 - **The bottom bar stutters while scrolling, on a regular iPhone (owner, 2026-12-09, a TestFlight
   tester's video beside Basement Browser):** "it is sort of the handling of the conversion of the

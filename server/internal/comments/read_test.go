@@ -135,7 +135,7 @@ func TestReadPagesIndexAndGet(t *testing.T) {
 
 	// An empty thread: an empty list and an empty index.
 	empty := e.read("example.org")
-	if empty.Raw != `{"comments":[],"index":"","mode":"open"}` {
+	if empty.Raw != `{"comments":[],"index":"","mentions":true,"mode":"open"}` {
 		t.Fatalf("empty thread: %s", empty.Raw)
 	}
 

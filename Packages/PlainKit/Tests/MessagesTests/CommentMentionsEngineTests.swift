@@ -56,6 +56,10 @@ import Testing
         var mineGate: Gate?
         /// Runs as a DELETE is answered (the clock moving meanwhile).
         var onDelete: (@Sendable () -> Void)?
+        /// What Your Name in Comments answers, and a gate that holds each read until set.
+        private var namesAnswer: Result<CommentNamesPage, CommentsError> = .success(CommentNamesPage(rows: [], count: 0))
+        var namesGate: Gate?
+        func setNames(_ value: Result<CommentNamesPage, CommentsError>) { lock.withLock { namesAnswer = value } }
 
         func keep(_ comment: Messages.Comment) { lock.withLock { stored[comment.id] = comment } }
         func script(deletes: [CommentDeleteResult]) { lock.withLock { self.deletes = deletes } }
@@ -92,6 +96,15 @@ import Testing
                 return removeAnswer
             }
             if let gate = removeGate { await gate.wait() }
+            return answer
+        }
+
+        func names(cursor: String?) async -> Result<CommentNamesPage, CommentsError> {
+            let answer = lock.withLock {
+                asked["names", default: 0] += 1
+                return namesAnswer
+            }
+            if let gate = namesGate { await gate.wait() }
             return answer
         }
     }
@@ -626,7 +639,7 @@ import Testing
         let stored = comment(id, by: me, mentioning: [ben.id])
         await post(ana, draft(id, friends)) { .success(stored) }
         #expect(await states(ana, id) == [ben.id: .queued, cy.id: .cancelled])
-        // An answer without `mentions` (the flag turned off between the read and Post): none.
+        // An answer without `mentions` (an older server answered the Post): none.
         let off = newComment()
         let plain = comment(off, by: me, mentioning: nil)
         await post(ana, draft(off, friends)) { .success(plain) }
@@ -780,6 +793,47 @@ import Testing
         let result = await remove.value
         #expect({ if case .failure(.notSignedIn) = result { true } else { false } }(), "no success for Ben's request")
         #expect(await removedMarks(ben.device).isEmpty, "nothing in Cara's store")
+        await stop([ana, ben.device])
+    }
+
+    /// Your Name in Comments (design §1.4a): the read is bound to the account that opened the
+    /// list. Its answer goes back to it; once Cara is signed in, a read as Ben is never sent.
+    @Test func test14a_theNamesListReadsAsTheAccountThatOpenedIt() async throws {
+        let (ana, friends, _) = try await scene()
+        let ben = friends[0]
+        let benRemote = Remote()
+        let row = CommentNameRow(commentID: newComment(), host: Self.host, authorHandle: "ana", createdAt: Date(timeIntervalSince1970: 1))
+        benRemote.setNames(.success(CommentNamesPage(rows: [row], cursor: "next", count: 7)))
+        await ben.device.engine.setCommentsRemote(benRemote)
+        let page = try await ben.device.engine.namesInComments(cursor: nil, account: ben.id).get()
+        #expect(page == CommentNamesPage(rows: [row], cursor: "next", count: 7))
+        try await switchToCara(ben.device)
+        let asBen = await ben.device.engine.namesInComments(cursor: nil, account: ben.id)
+        #expect({ if case .failure(.notSignedIn) = asBen { true } else { false } }(), "not Ben's to read as Cara")
+        #expect(benRemote.count("names") == 1, "nothing sent as Cara")
+        await stop([ana, ben.device])
+    }
+
+    /// A Sign Out while the list's read is out: its answer is not given (it was Ben's), and the
+    /// read reports not signed in.
+    @Test func test14a_aSignOutMidReadGivesNoAnswer() async throws {
+        let (ana, friends, _) = try await scene()
+        let ben = friends[0]
+        let benRemote = Remote()
+        let gate = Gate()
+        benRemote.namesGate = gate
+        benRemote.setNames(.success(CommentNamesPage(rows: [
+            CommentNameRow(commentID: newComment(), host: Self.host, authorHandle: "ana", createdAt: Date(timeIntervalSince1970: 1)),
+        ], count: 1)))
+        await ben.device.engine.setCommentsRemote(benRemote)
+        let engine = ben.device.engine
+        let read = Task { await engine.namesInComments(cursor: nil, account: ben.id) }
+        try await eventually("the read is on its way") { benRemote.count("names") == 1 }
+        await engine.signOut()
+        await engine.leavingTask?.value
+        await gate.open()
+        let result = await read.value
+        #expect({ if case .failure(.notSignedIn) = result { true } else { false } }(), "no rows after the Sign Out")
         await stop([ana, ben.device])
     }
 

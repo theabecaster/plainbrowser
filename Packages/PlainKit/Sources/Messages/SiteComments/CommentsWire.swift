@@ -114,7 +114,7 @@ public struct CommentsReadAnswer: Sendable {
     public var mentionsOn = false
 }
 
-/// `one`'s answer: the comment, its parent for a reply, and the thread's mentions flag.
+/// `one`'s answer: the comment, its parent for a reply, and the thread's mentions mark (`"mentions": true`; an older server's answer has none).
 public struct CommentsOneAnswer: Sendable {
     public var comment: Comment
     public var parent: Comment?
@@ -145,7 +145,63 @@ public enum CommentsError: Error, Hashable, Sendable {
     case limited(seconds: Int)
 }
 
+/// One comment that shows this account's name (design §1.4a): its site, who wrote it (the
+/// public handle) and when. Never the words, a page or a name.
+public struct CommentNameRow: Identifiable, Equatable, Hashable, Sendable {
+    public var commentID: UUID
+    public var host: String
+    public var authorHandle: String
+    public var createdAt: Date
+    public var id: UUID { commentID }
+
+    public init(commentID: UUID, host: String, authorHandle: String, createdAt: Date) {
+        self.commentID = commentID
+        self.host = host
+        self.authorHandle = authorHandle
+        self.createdAt = createdAt
+    }
+}
+
+/// A page of Your Name in Comments: its rows, the next page's cursor, and (first page only) how
+/// many there are in all.
+public struct CommentNamesPage: Equatable, Sendable {
+    public var rows: [CommentNameRow]
+    public var cursor: String?
+    public var count: Int?
+
+    public init(rows: [CommentNameRow], cursor: String? = nil, count: Int? = nil) {
+        self.rows = rows
+        self.cursor = cursor
+        self.count = count
+    }
+}
+
 enum CommentsWire {
+    /// `GET /v1/comments/mentions`'s answer.
+    struct Names: Decodable {
+        struct Row: Decodable {
+            let comment_id: String
+            let host: String
+            let author_handle: String
+            let created_at: Int64
+        }
+        let mentions: [Row]
+        let cursor: String?
+        let count: Int?
+
+        var page: CommentNamesPage {
+            CommentNamesPage(
+                rows: mentions.compactMap { row in
+                    UUID(uuidString: row.comment_id).map {
+                        CommentNameRow(commentID: $0, host: row.host, authorHandle: row.author_handle,
+                                       createdAt: Date(timeIntervalSince1970: Double(row.created_at) / 1000))
+                    }
+                },
+                cursor: cursor, count: count
+            )
+        }
+    }
+
     struct Author: Decodable {
         let account_id: String
         let handle: String?

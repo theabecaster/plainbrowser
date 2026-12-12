@@ -19,6 +19,7 @@ struct PassportBannedView: View {
             leaving: leaving, line: home.leaveLine,
             // Each asks from its own button (on a wide screen, a popover pointing at it).
             questions: .init(signOut: home.signOutMessage(device: deviceName), deleteAccount: PassportHomeModel.deleteMessage),
+            names: names,
             onSignOut: { Task { await home.signOut() } },
             onDeleteAccount: { Task { await home.deleteAccount() } }
         )
@@ -27,6 +28,12 @@ struct PassportBannedView: View {
         .task { await coordinator.service.refreshBan() }
         // An email account confirms with a fresh code (docs/messages-auth.md §4A).
         .modifier(PassportEmailCodeAlert(home: home, deviceName: deviceName))
+    }
+
+    /// Your Name in Comments, the same row the signed-in Passport lists (its entry).
+    private var names: BannedNoticeView.NamesRow? {
+        guard let entry = coordinator.entries.first(where: { $0.id == "messages.names" }), entry.isShown?() ?? true else { return nil }
+        return BannedNoticeView.NamesRow(value: entry.value?()) { coordinator.entry = entry }
     }
 
     private var leaving: BannedNoticeView.Leaving? {

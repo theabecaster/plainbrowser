@@ -5,8 +5,7 @@
 -- [s, s + l) in UTF-16 code units of the body, mention the account, and
 -- holds the name the writer's phone showed (NULL: the handle is shown).
 -- No foreign key to accounts (0011's lock order): Delete Account, a block
--- and Remove My Name delete the rows themselves. Behind
--- PLAIN_COMMENT_MENTIONS=1.
+-- and Remove My Name delete the rows themselves.
 CREATE TABLE comment_mentions (
     comment_id uuid NOT NULL REFERENCES comments (id) ON DELETE CASCADE,
     account_id uuid NOT NULL,

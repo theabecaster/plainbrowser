@@ -2,6 +2,7 @@
 import BrowserCore
 import DesignSystem
 import Messages
+import MessagesCore
 import Nearby
 import PerfSignposts
 import SwiftUI
@@ -301,7 +302,11 @@ public final class PassportHost {
     /// Review account: no email, its fixed code 731942), `delete-apple`, `delete-slow` (every call
     /// takes 5 s), `delete-offline` (the code can't be sent). `setup-list`: a phone without the
     /// account key, installed but not shown, for the Messages list's Start Fresh to open.
+    /// Your Name in Comments on a scripted list: `names` (the list open), `names-empty`,
+    /// `names-banned` (the ban notice's row). A row's tap goes to `debugOpenComment`.
     public static let debugArgument = "-PlainPassport"
+    /// The shell's open for a Your Name in Comments row in the debug scenarios.
+    public var debugOpenComment: @MainActor (CommentMentionTarget) -> Void = { _ in }
     public static let listDebugScenario = "setup-list"
 
     public static var debugScenario: String? {
@@ -322,7 +327,7 @@ public final class PassportHost {
         let signedOut = ["offer", "offer-closed", "email", "email-typo", "email-code", "email-wrong", "email-late", "email-retry",
                          "handle", "handle-taken", "print",
                          "again-replaced", "again-email", "deleted", "switch", "motion-in", "motion-return"].contains(name)
-        let service = name == "banned" ? PassportFixtureService.banned()
+        let service = name == "banned" || name == "names-banned" ? PassportFixtureService.banned()
             : signedOut ? PassportFixtureService() : name == "comments" ? Self.debugCommenters() : PassportFixtureService.signedIn()
         // `-PlainFixturePhotos`: friends' made-up photos, and the user's own.
         FixturePhotos.installIfRequested()
@@ -346,6 +351,18 @@ public final class PassportHost {
             case "delete-slow": service.script.delay = .seconds(5)
             case "delete-offline": service.script.failOn["emailReauthStart"] = .offline
             default: break
+            }
+        }
+        // Your Name in Comments, scripted: the Passport's row, and the ban notice's.
+        if name.hasPrefix("names") {
+            let source = CommentNamesFixtureSource(empty: name == "names-empty")
+            let open = debugOpenComment
+            entries = {
+                let entry = MessagesSafety.namesEntry(messages: source, openComment: open)
+                return [PassportEntry(
+                    id: entry.id, title: entry.title, systemImage: entry.systemImage, value: entry.value, isShown: entry.isShown,
+                    makeViewController: entry.makeViewController
+                )]
             }
         }
         // As a Release build shows it: no test sign-in.
@@ -402,6 +419,8 @@ public final class PassportHost {
             case "add-setup":
                 if let account = service.account.account { service.show(.settingUp(account), setup: .waitingForKey) }
                 coordinator.open(.addFriends)
+            case "names", "names-empty":
+                if let entry = coordinator.entries.first(where: { $0.id == "messages.names" }) { coordinator.entry = entry }
             case "find": coordinator.open(.find(argument))
             case "find-typing":
                 coordinator.open(.addFriends)

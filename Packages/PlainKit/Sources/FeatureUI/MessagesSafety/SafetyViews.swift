@@ -194,6 +194,19 @@ public struct BannedNoticeView: View {
     let onSignOut: () -> Void
     let onDeleteAccount: () -> Void
     let questions: Questions?
+    /// Your Name in Comments above Sign Out (design §1.4a: a banned account can still remove its
+    /// name, and the cards are out of reach behind the notice). Nil: no row.
+    let names: NamesRow?
+
+    /// The row: its value ("None", a count, nil while it loads) and what a tap opens.
+    public struct NamesRow {
+        public var value: String?
+        public var open: () -> Void
+        public init(value: String?, open: @escaping () -> Void) {
+            self.value = value
+            self.open = open
+        }
+    }
 
     /// The confirmations' titles, the sentences that name the loss. Each hangs on the button
     /// that asks, outside its `.disabled` (a dialog takes the enabled state of the view it hangs
@@ -215,8 +228,9 @@ public struct BannedNoticeView: View {
     ///   (`PassportEnvironment.supportURL`): Plain Dev's never points at production.
     public init(
         rule: Int?, supportURL: URL, leaving: Leaving? = nil, line: String? = nil, questions: Questions? = nil,
-        onSignOut: @escaping () -> Void, onDeleteAccount: @escaping () -> Void
+        names: NamesRow? = nil, onSignOut: @escaping () -> Void, onDeleteAccount: @escaping () -> Void
     ) {
+        self.names = names
         self.rule = rule
         self.supportURL = supportURL
         self.leaving = leaving
@@ -252,6 +266,19 @@ public struct BannedNoticeView: View {
                 .tint(Style.accent)
                 .accessibilityIdentifier("banned.support")
                 VStack(spacing: Spacing.s) {
+                    if let names {
+                        Button(action: names.open) {
+                            HStack(spacing: Spacing.s) {
+                                Text(String(localized: "Your Name in Comments")).foregroundStyle(Style.ink)
+                                if let value = names.value { Text(value).foregroundStyle(Style.inkSecondary) }
+                                Image(glyph: .disclosure).font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+                            }
+                            .frame(minHeight: Metrics.tapTarget)
+                        }
+                        .buttonStyle(.borderless)
+                        .disabled(leaving != nil)
+                        .accessibilityIdentifier("banned.names")
+                    }
                     Button { tapped(.signOut) } label: {
                         HStack(spacing: Spacing.s) {
                             if leaving == .signOut { ProgressView().controlSize(.small) }

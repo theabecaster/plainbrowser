@@ -1,0 +1,88 @@
+#if DEBUG
+import XCTest
+
+/// Passport > Your Name in Comments (docs/research/comment-mentions-design.md §1.4a) on a
+/// scripted list (`-PlainPassport names`): the rows, Remove My Name, a row opening the comment
+/// where it stands (the scripted thread, `-PlainTestComments shared`), the empty list, and the
+/// ban notice's row. Captures on every matrix row (`attachEveryScreen`).
+@MainActor
+final class CommentNamesTests: XCTestCase {
+    override func setUp() async throws {
+        continueAfterFailure = false
+    }
+
+    private func launch(_ scene: String) -> XCUIApplication {
+        let app = XCUIApplication.introSeen()
+        app.launchArguments += [
+            "-PlainPassport", scene,
+            "-PlainTestComments", "shared", "-PlainTestCommentsHost", "nytimes.com", "-PlainTestCommentsTintHold", "30",
+        ]
+        app.launch()
+        return app
+    }
+
+    private func list(_ app: XCUIApplication) -> XCUIElement {
+        app.descendants(matching: .any)["commentNames"].firstMatch
+    }
+
+    private func rows(_ app: XCUIApplication) -> XCUIElementQuery {
+        app.descendants(matching: .any).matching(identifier: "commentNames.row")
+    }
+
+    /// The list: site, who wrote it and when, newest first; Remove My Name on a swipe takes the
+    /// row at once, and the row's menu offers it too.
+    func testTheListShowsEachCommentAndRemovesAName() {
+        let app = launch("names")
+        XCTAssertTrue(list(app).waitFor(timeout: 15), "the list opens")
+        XCTAssertTrue(waitUntil(timeout: 10) { self.rows(app).count == 3 }, "three comments")
+        let first = rows(app).element(boundBy: 0)
+        XCTAssertTrue(first.label.hasPrefix("nytimes.com, by @ana,"), "site, author and time: \(first.label)")
+        XCTAssertTrue(app.staticTexts["theverge.com"].exists)
+        attachEveryScreen("names-list")
+
+        let verge = rows(app).element(boundBy: 1)
+        verge.swipeLeft()
+        let remove = app.buttons["Remove My Name"].firstMatch
+        XCTAssertTrue(remove.waitFor(timeout: 5), "Remove My Name on the swipe")
+        remove.tap()
+        XCTAssertTrue(waitUntil(timeout: 10) { self.rows(app).count == 2 }, "the row leaves at once")
+        XCTAssertFalse(app.staticTexts["theverge.com"].exists)
+
+        rows(app).element(boundBy: 1).press(forDuration: 1.0)
+        XCTAssertTrue(app.buttons["Remove My Name"].firstMatch.waitFor(timeout: 5), "and in the row's menu")
+        attachEveryScreen("names-menu")
+    }
+
+    /// A tap opens the comment where it stands: the Passport gives way, a tab at the site, the
+    /// sheet at the comment.
+    func testARowOpensTheCommentWhereItStands() {
+        let app = launch("names")
+        XCTAssertTrue(waitUntil(timeout: 15) { self.rows(app).count == 3 }, "the list")
+        rows(app).element(boundBy: 0).tap()
+        let sheet = app.descendants(matching: .any)["siteCommentsSheet"].firstMatch
+        XCTAssertTrue(sheet.waitFor(timeout: 30), "the thread opens")
+        let comment = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Long reads are better in Reader here")).firstMatch
+        XCTAssertTrue(comment.waitFor(timeout: 30), "at the comment")
+        XCTAssertFalse(list(app).exists, "the Passport gave way")
+        attachEveryScreen("names-opened")
+    }
+
+    func testAnEmptyListSaysSo() {
+        let app = launch("names-empty")
+        XCTAssertTrue(app.staticTexts["No comments show your name."].waitFor(timeout: 15))
+        attachEveryScreen("names-empty")
+    }
+
+    /// The ban notice carries the row above Sign Out: a banned account can still remove its name.
+    func testTheBanNoticeHasTheRow() {
+        let app = launch("names-banned")
+        let row = app.buttons["banned.names"].firstMatch
+        XCTAssertTrue(row.waitFor(timeout: 15), "Your Name in Comments on the ban notice")
+        let signOut = app.buttons["banned.signOut"].firstMatch
+        XCTAssertTrue(signOut.exists && row.frame.maxY <= signOut.frame.minY, "above Sign Out")
+        attachEveryScreen("names-banned")
+        row.tap()
+        XCTAssertTrue(waitUntil(timeout: 15) { self.rows(app).count == 3 }, "the list over the notice")
+    }
+}
+#endif

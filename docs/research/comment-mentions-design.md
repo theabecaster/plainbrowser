@@ -144,7 +144,8 @@ words.
   commits, then lets the post run, and checks that no row survives and no deadlock is reported.
 
 **Server storage** (provisional migration `0045_comment_mentions.sql`; the lead renumbers at
-merge), behind `PLAIN_COMMENT_MENTIONS=1` (off by default):
+merge). No flag or switch: the feature is simply on (owner, 2026-12-11: no feature ships switched
+off, and no flags unless he asks for one):
 
 ```sql
 CREATE TABLE comment_mentions (
@@ -158,10 +159,9 @@ CREATE TABLE comment_mentions (
 CREATE INDEX comment_mentions_account ON comment_mentions (account_id);
 ```
 
-Flag off: a post ignores `mentions` whatever it holds (the server keeps the member raw and reads it
-only with the flag on; the comment is stored with its words), answers carry no
-`mentions`, and readers see `@robin` plain: the feature as it would be without D1. The removal
-route works whatever the flag (a privacy action never waits on a switch).
+An older server (one without this change) answers with no `mentions` and no thread mark: the app
+offers no mentions on it, and readers see `@robin` plain. The removal route answers in every mode
+(a privacy action never waits on anything).
 
 ### 1.2 What readers see over time
 
@@ -213,7 +213,7 @@ lives with the card: the engine's upkeep deletes a mark once this device holds n
 card names that comment (the message or the chat deleted, history trimmed); Clear History and
 Data, Sign Out and Delete Account delete every mark. A failure (offline, a server error) shows "Couldn't remove your name." with OK,
 the same form as "Couldn't delete.", and the item stays. A card exists only for a mention the
-server stored (2.2), so with the flag off there is no card to offer it on.
+server stored (2.2), so on an older server there is no card to offer it on.
 
 Why this rule: it is the smallest action that gives the friend back control of the one new thing
 D1 publishes (their name tied to their account), with no request to the writer, no moderation step
@@ -224,7 +224,7 @@ Server: `DELETE /v1/comments/{id}/mention`, signed in, no body; deletes the row
 `(id, the session's account)`; 204 also when there is none (a repeat, a comment that is gone), so
 the route tells nobody which comments mention whom.
 
-### 1.4a Your Name in Comments (Q1 = yes, owner 2026-12-11; approved by the lead 2026-12-11, second merge after the lane)
+### 1.4a Your Name in Comments (Q1 = yes, owner 2026-12-11; approved by the lead 2026-12-11; ships in the lane's one merge, owner 2026-12-11)
 
 Why: D1 publishes a friend's name, and a modified client can mention without sending the card.
 This list is the one place a person finds every comment that shows their name and removes it.
@@ -232,8 +232,8 @@ This list is the one place a person finds every comment that shows their name an
 **Where.** Passport → the privacy rows, a new section right after Blocked: a navigation row
 "Your Name in Comments" with its value on the trailing side, as Blocked has: "None", or the count
 (blank while it loads). The row shows only while the account is signed in and this phone is
-ready, and only while the server serves the list (flag on); with the flag off the route answers
-404 and the row is not there. While the account is banned, the ban notice (which stands in place of
+ready, and only while the server serves the list: an older server answers 404 and the row is not
+there. While the account is banned, the ban notice (which stands in place of
 all of Messages) carries the same row above Sign Out: §1.4 lets a banned account remove its name,
 and the cards are out of reach behind the notice. No footer, no hint (owner rule).
 
@@ -264,8 +264,7 @@ author is banned, is not listed (listing it would tell this person about moderat
 else's comment); its name shows nowhere while hidden, and it comes back into the list if it shows
 again. Its row stays stored, as today (§7).
 
-**The endpoint.** `GET /v1/comments/mentions?cursor=<opaque>`, behind `PLAIN_COMMENT_MENTIONS=1`
-(not registered when off: 404).
+**The endpoint.** `GET /v1/comments/mentions?cursor=<opaque>`.
 - Auth: the Messages session (`auth.Need{Banned: true}`: a banned account can still find and remove
   its name, as `DELETE …/mention` allows). The account is the session's only; there is no account
   parameter, so it can list nobody else's.
@@ -286,7 +285,7 @@ screen). Signposts: `commentsNamesList` (open to first rows) and the existing
 
 **Tests.** Server: own rows only, paging and cursor, every filter (block either way, banned author
 or root author, expired root, held/removed/deleted comment, gone account), banned session reads,
-flag off 404, bad cursor 400. Engine: account binding, a Sign Out mid-read. FeatureUI: model states
+no session 401, bad cursor 400. FeatureUI: an older server's 404 hides the row. Engine: account binding, a Sign Out mid-read. FeatureUI: model states
 (loading, empty, failed, paging, a removal and its failure, and a removal whose comment was deleted
 or hidden between the list's load and the swipe: the row goes and no error shows). UI: open the list, remove a name, open
 a comment; captures on every matrix row, Duo inner included.
@@ -430,11 +429,11 @@ comment id includes that person again.
    never written down.
 2. **On the server's answer** (`201`, or a retry's `201` with the stored comment), in one
    transaction, each `waiting` row is checked for **safety only**: still a friend, not blocked by
-   you, and **in the answer's `mentions`**. An answer without the member (flag off, an older server)
+   you, and **in the answer's `mentions`**. An answer without the member (an older server)
    authorizes **no** card: every row is `cancelled`, since the server stored no mention and readers
    see plain words. (The field offers mentions only while the thread's last answer carried
-   `mentions: true` at its top level, so this happens only when the flag turns off between the read
-   and Post.) A row that
+   `mentions: true` at its top level, so this happens only when an older server answers the Post.)
+   A row that
    fails is `cancelled`; nobody is added or promoted. Each row that passes becomes
    one outbox card (`queued`). The recheck (the reservation still `waiting`, still eligible, no
    retraction of the comment, not cleared), the fresh `client_id`, the outbox row and `queued`
@@ -744,7 +743,7 @@ Server
        ──▶ store comment; per mention: eligible ──▶ row   ·   not eligible ──▶ dropped (words stay)
        ──▶ 201 with stored mentions
   POST ──filtered name──▶ name dropped, mention_name_dropped +1 · counter full ──▶ every name dropped
-  Read ──▶ mentions shown unless: account banned · block either way (until deleted) · flag off
+  Read ──▶ mentions shown unless: account banned · block either way (until deleted)
   DELETE …/mention (the mentioned account) ──▶ row gone, 204 (also when none)
   Block or unblock either way ──▶ the rows between the two deleted
 Author's phone (engine)
@@ -806,7 +805,7 @@ Friend's device
 | 16 | Answer lost, retry returns the stored comment | One card per recipient | engine |
 | 17 | Sheet closed while posting | Delivery continues | engine |
 | 18 | Answer's `mentions` lacks a frozen recipient | That row `cancelled` | engine |
-| 18a | Answer without `mentions` (flag off, an older server) | No card; every row `cancelled` (2.2 step 2) | engine |
+| 18a | Answer without `mentions` (an older server) | No card; every row `cancelled` (2.2 step 2) | engine |
 | 19 | Card body | `url`, `caption` = stored body, `mention.page` as kept | unit, encoder |
 | 20 | Page capsule removed; other host key; `http`; over 2,048 bytes; too long for 3 lines | No `page`; no capsule when it fails a rule | unit, model |
 | 20a | The tab commits a new address while the capsule shows | Crossfade; Post sends the string on screen | model |
@@ -863,11 +862,17 @@ Friend's device
 | S10 | Server: friend banned, then unbanned | Hidden, then shown; the route still removes it while banned | server |
 | S11 | Server: comment deleted (no replies / with replies), author deletes account | Rows gone; "Deleted comment" has none | server |
 | S12 | Server: `DELETE …/mention` by the mentioned account; by anyone else; repeat; gone comment; every mode | Row gone / nothing / 204 each time | server |
-| S13 | Server: flag off | `mentions` ignored on post whatever its type, absent in answers; removal still works | server |
+| S13 | (Gone with the flag, owner 2026-12-11: the feature is always on) | | |
 | S14 | Server: report of a comment with mentions, then Remove My Name | `body_copy` the words; `mentions_copy` keeps account, handle, range, name; `reports show`, the report alert and `comments show` print them | server |
 | S15 | Server: the friend's row held by a second transaction (barrier) that deletes the account; the post waits, then runs | No row survives; no deadlock | server, `-race` |
 | S16 | Server: `GET /v1/comments/{id}/mine`: own, held, deleted (with and without replies), deleted while held, someone else's, unknown, banned, signed out | true / true / false / false / false / false / works / 401 | server |
-| S18 | Server: thread answers (`read`, `one`), an empty thread included, flag on / off | `"mentions": true` / absent | server |
+| S18 | Server: thread answers (`read`, `one`), an empty thread included | `"mentions": true` | server |
+| S19 | Server: `GET /v1/comments/mentions`: own rows only, newest first, site, author's handle, time; nothing else; count on the first page; removed rows leave | As listed | server |
+| S20 | Server: 53 rows | 50, then 3 with the cursor; count 53 on the first page only | server |
+| S21 | Server: block either way, author or root author banned, held, removed, expired root, deleted, author gone; the account's own ban | Not listed while hidden, back when shown; gone stays gone; own ban hides nothing | server |
+| S22 | Server: a banned session reads its list | 200 | server |
+| S23 | Server: no session; a bad cursor; another query; two cursors | 401; 400 each | server |
+| 14a | Your Name in Comments: model states (loading, empty, failed, an older server's 404, paging and its failure, a removal, its refusal, a removal of a comment deleted or hidden since the load, a tap, a stale read); the engine's read bound to the account that opened it, a Sign Out mid-read; the UI test (open, remove, open a comment) | As §1.4a says | model, engine, UI |
 | S17 | Server: the comment held, or its author banned, between the comments read and the mentions read | No mentions in that answer | server |
 | 49 | Reader: mention drawn, tappable; signed out → sign-in; own → Passport; other → card with `@handle`, never the comment's name | As listed | unit, model |
 | 50 | Reader: own mention in any thread | Semibold accent, no wash | unit |
@@ -889,7 +894,7 @@ Friend's device
 | 52f | Unknown outcome (offline, lost answer, killed); later online | No "Couldn't delete."; the engine sends DELETE again until `204` or a refusal; then as 52 / 52e | engine, model |
 | 52f2 | First DELETE still in flight while the retry runs | Both end `204`; cards taken back once | engine |
 | 52f3 | Unknown outcome, then the retry is refused (banned, session) or never leaves | `GET …/mine` after 10 min: false → cards taken back; true → comment back, "Couldn't delete.", cards stay; failure → asked next run | engine, model |
-| 52f4 | Flag turned off between the read and Post (answer without `mentions`) | No card; rows `cancelled` | engine |
+| 52f4 | An older server answers the Post (answer without `mentions`) | No card; rows `cancelled` | engine |
 | 52g | Killed in `confirmed` before the unsends | Next run: the unsends; no second DELETE | engine |
 | 52h | Sign Out with a row in either phase | Rows end with the account's data | engine |
 | 53 | Delete tapped after 2 min; card delivered late for an old comment; held by moderation with no Delete | Nothing taken back | engine |
@@ -897,8 +902,7 @@ Friend's device
 
 ### Build plan (small steps)
 
-1. **Server** (flag off): migration `0045_comment_mentions.sql` (provisional), `Service.Mentions`
-   from `PLAIN_COMMENT_MENTIONS`, post validation and storage (1.1), the read join for every
+1. **Server:** migration `0045_comment_mentions.sql` (provisional), post validation and storage (1.1), the read join for every
    answer, `DELETE /v1/comments/{id}/mention`, Delete Account, deleted-comment and report copy
    changes, the mentions in `plain-server` and the report alert; tests S1 to S15 with `-race`.
 2. **MessagesCore:** `CardData.mention` (`page`), the parser rules (2.1), fixtures.
@@ -922,10 +926,6 @@ Friend's device
 - Removing the words `@handle` too on Remove My Name: it would rewrite someone else's comment.
 - Marking the card read from the tap: read positions are per chat.
 - Taking back cards after 2 minutes (D5).
-- A list of "comments that mention you" (Q1, §8): the owner said yes (2026-12-11); it is the
-  lane's next step, and the flag stays off until it has shipped. A friend on a modified client can
-  mention without sending the card, so without the list the named person has no sure way to find
-  every comment to remove their name from.
 - A switch to refuse mentions: mute or block the friend (D4).
 - Android and Mac.
 
@@ -952,8 +952,8 @@ least 7 days after such a hold is released (moderation §9). Database history ke
 **The policy changes in two places.**
 
 1. Site Comments item, new sentences (replacing the 2026-12-09 draft's). **Approved by the owner
-   as written (2026-12-10).** They go into `docs/privacy.md` when the flag is turned on for
-   everyone, not before (the policy describes what ships):
+   as written (2026-12-10).** They are in `docs/privacy.md`, in the same merge as the feature
+   (the policy describes what ships):
 
 > When you mention a friend in a comment, everyone who reads it, Plain's server included, sees your
 > friend's name and can tell that you two are friends. Only friends can be mentioned, and anyone you
@@ -973,8 +973,8 @@ clear") gains the same exception.
 ## 8. Owner decisions (2026-12-10)
 
 - **D1. What the public sees:** the friend's **display name**, shown as a mention to everyone. (Not
-  the draft's recommendation, plain-text `@username`.) Consequence: section 1, a server change
-  behind a flag, and the privacy cost in section 7.
+  the draft's recommendation, plain-text `@username`.) Consequence: section 1, a server change,
+  and the privacy cost in section 7.
 - **D2. How the friend is told:** an encrypted chat card in the DM; no server mention push and no
   server record of the alert. Note: D1 itself needs the server to store the public mention with the
   comment (1.1); that record is public content, not a notification.
@@ -987,8 +987,8 @@ clear") gains the same exception.
   the Messages item's added line approved as written (owner, 2026-12-11).
 - **Q1 = yes (owner, 2026-12-11): build the "Your name in comments" list in the Passport.** Every
   comment that shows your name (site, who wrote it, when), Remove My Name on each, served only to
-  your own account. Built as the next step of this lane; the flag turns on, and both policy texts
-  go into `docs/privacy.md`, only once the list has shipped. The question as asked:
+  your own account. Built in this lane and shipped in its one merge, with no flag (owner,
+  2026-12-11: no feature ships switched off); both policy texts are in `docs/privacy.md`. The question as asked:
   "Your name in comments": D1 publishes a friend's name, and a modified client could
   mention someone without sending the card, so the person would never know. Should the Passport
   list every comment that shows your name (site, who wrote it, when) with Remove My Name on each,

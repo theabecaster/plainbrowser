@@ -26,9 +26,8 @@ import (
 // comment's words hold "@handle"; beside them the server keeps, per
 // mentioned account, the range of those words and the name the writer's
 // phone showed. Every reader sees the name as a mention. Only friends can
-// be mentioned; anyone mentioned can remove their mention. Behind
-// Service.Mentions (PLAIN_COMMENT_MENTIONS=1), off by default: off, a post's
-// mentions are ignored and answers carry none.
+// be mentioned; anyone mentioned can remove their mention, and finds every
+// comment that shows their name in one list (HandleNames).
 
 const (
 	maxMentions        = 5  // a comment to more people is a broadcast
@@ -305,10 +304,9 @@ func insideLink(links []Link, s, l int) bool {
 	return false
 }
 
-// attachMentions fills each comment's mentions, with the feature on: the
-// rows of comments that show a body, minus those whose account is gone or
-// banned, or with a block either way between the comment's author and the
-// account. With it off, the member stays absent.
+// attachMentions fills each comment's mentions: the rows of comments that
+// show a body, minus those whose account is gone or banned, or with a block
+// either way between the comment's author and the account.
 //
 // The comments were read in an earlier statement, so this one checks again,
 // in its own snapshot, that each comment is still shown (visible, its
@@ -317,9 +315,6 @@ func insideLink(links []Link, s, l int) bool {
 // and the mention were readable. A comment hidden in between keeps its
 // words with no mentions in this answer.
 func (s *Service) attachMentions(ctx context.Context, q db.Querier, list ...*Comment) error {
-	if !s.Mentions {
-		return nil
-	}
 	var want []ids.ID
 	byID := map[ids.ID]*Comment{}
 	for _, c := range list {
@@ -396,7 +391,7 @@ func dropClearedMentions(ctx context.Context, tx pgx.Tx, comment *ids.ID) error 
 
 // HandleRemoveMention is DELETE /v1/comments/{id}/mention: Remove My Name
 // (§1.4). The signed-in account's mention in the comment goes, for good.
-// It works in every mode, flag included, and for a banned account; it
+// It works in every mode and for a banned account; it
 // answers 204 whether or not there was one, so it tells nobody which
 // comments mention whom.
 func (s *Service) HandleRemoveMention(w http.ResponseWriter, r *http.Request) error {
@@ -416,6 +411,112 @@ func (s *Service) HandleRemoveMention(w http.ResponseWriter, r *http.Request) er
 		return err
 	}
 	noContent(w)
+	return nil
+}
+
+// namesPageSize is how many rows one page of GET /v1/comments/mentions holds.
+const namesPageSize = 50
+
+// NameRow is one comment that shows the session's account's name, as the
+// Passport's "Your Name in Comments" lists it (§1.4a): the comment, its
+// site, who wrote it (the public handle) and when. Never a body, a page
+// address or a name.
+type NameRow struct {
+	CommentID    ids.ID `json:"comment_id"`
+	Host         string `json:"host"`
+	AuthorHandle string `json:"author_handle"`
+	CreatedAt    int64  `json:"created_at"`
+}
+
+// namesShown is the list's rule: exactly the mentions a reader of the
+// thread sees now (attachMentions), for the account $1, read at $2. The
+// account's own ban does not hide its rows from itself.
+const namesShown = `FROM comment_mentions m
+		JOIN comments c ON c.id = m.comment_id
+		JOIN accounts au ON au.id = c.account_id
+		JOIN comments r ON r.id = coalesce(c.parent_id, c.id)
+		LEFT JOIN accounts ra ON ra.id = r.account_id
+		WHERE m.account_id = $1
+		AND c.state = 'visible' AND c.body IS NOT NULL AND au.banned_at IS NULL
+		AND r.state IN ('visible', 'deleted') AND r.expires_at > $2 AND ra.banned_at IS NULL
+		AND NOT EXISTS (SELECT 1 FROM blocks b WHERE (b.blocker = c.account_id AND b.blocked = m.account_id)
+			OR (b.blocker = m.account_id AND b.blocked = c.account_id))`
+
+// HandleNames is GET /v1/comments/mentions: every comment that shows the
+// session's account's name, newest first, 50 a page (§1.4a). The account is
+// the session's only, so it lists nobody else's; a banned account can read
+// it, as it can remove its name. Optional query cursor: the "cursor" of
+// the page before. The first page also says how many there are ("count").
+// Limited as the reads, per account.
+func (s *Service) HandleNames(w http.ResponseWriter, r *http.Request) error {
+	ctx := r.Context()
+	sess, err := s.Auth.Authenticate(ctx, r, auth.Need{Banned: true})
+	if err != nil {
+		return err
+	}
+	if err := noBody(w, r); err != nil {
+		return err
+	}
+	q := r.URL.Query()
+	var cursor *string
+	if v, has := q["cursor"]; has {
+		if len(v) != 1 || len(q) != 1 {
+			return httpx.ErrMalformed
+		}
+		cursor = &v[0]
+	} else if len(q) != 0 {
+		return httpx.ErrMalformed
+	}
+	after, afterID, err := parseCursor(cursor)
+	if err != nil {
+		return err
+	}
+	if ok, wait := s.reads.allow(idKey(sess.Account), s.now()); !ok {
+		return httpx.RateLimited(wait)
+	}
+	type row struct {
+		NameRow
+		at time.Time
+	}
+	var list []row
+	count := -1
+	err = db.Tx(ctx, s.Pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+		now := s.now()
+		rows, err := tx.Query(ctx, `SELECT c.id, c.host, au.handle, c.created_at `+namesShown+`
+			AND ($3::timestamptz IS NULL OR (c.created_at, c.id) < ($3, $4))
+			ORDER BY c.created_at DESC, c.id DESC LIMIT $5`, sess.Account, now, after, afterID, namesPageSize+1)
+		if err != nil {
+			return err
+		}
+		list, err = pgx.CollectRows(rows, func(r pgx.CollectableRow) (row, error) {
+			var x row
+			err := r.Scan(&x.CommentID, &x.Host, &x.AuthorHandle, &x.at)
+			x.CreatedAt = x.at.UnixMilli()
+			return x, err
+		})
+		if err != nil || cursor != nil {
+			return err
+		}
+		return tx.QueryRow(ctx, `SELECT count(*)::int `+namesShown, sess.Account, now).Scan(&count)
+	})
+	if err != nil {
+		return err
+	}
+	out := map[string]any{"cursor": nil}
+	if len(list) > namesPageSize {
+		list = list[:namesPageSize]
+		last := list[len(list)-1]
+		out["cursor"] = cursorOf(&Comment{ID: last.CommentID, created: last.at})
+	}
+	names := make([]NameRow, len(list))
+	for i, x := range list {
+		names[i] = x.NameRow
+	}
+	out["mentions"] = names
+	if count >= 0 {
+		out["count"] = count
+	}
+	httpx.WriteJSON(w, http.StatusOK, out)
 	return nil
 }
 
@@ -447,12 +548,11 @@ func (s *Service) HandleMine(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
-// markMentions adds "mentions": true to a thread's answer (read, one) with
-// the feature on, so the field can offer mentions on a thread with no
-// comment yet; the comments' own members say nothing there. Off: absent.
+// markMentions adds "mentions": true to a thread's answer (read, one), so
+// the field can offer mentions on a thread with no comment yet; the
+// comments' own members say nothing there. An older server's answer lacks
+// it, and the app offers no mentions there.
 func (s *Service) markMentions(out map[string]any) map[string]any {
-	if s.Mentions {
-		out["mentions"] = true
-	}
+	out["mentions"] = true
 	return out
 }

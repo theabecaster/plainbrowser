@@ -266,7 +266,7 @@ struct PassportHomeView: View {
 
                 if !coordinator.entries.isEmpty || notificationsValue != nil {
                     Section {
-                        ForEach(coordinator.entries) { entry in
+                        ForEach(coordinator.entries.filter { $0.isShown?() ?? true }) { entry in
                             Button { coordinator.entry = entry } label: {
                                 LabeledContent {
                                     HStack(spacing: Spacing.xs) {

@@ -73,7 +73,7 @@ public actor CommentsClient {
         try await oneAnswer(host: host, id: id).map { ($0.comment, $0.parent) }
     }
 
-    /// `one`, with the thread's mentions flag (comment mentions, design §1.1).
+    /// `one`, with the thread's mentions mark (comment mentions, design §1.1).
     public func oneAnswer(host: String, id: UUID) async throws(CommentsError) -> CommentsOneAnswer? {
         do {
             let answer: CommentsWire.One = try await read("/v1/comments/one", ["host": host, "id": id.uuidString.lowercased()])

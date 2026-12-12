@@ -18,16 +18,19 @@ public struct PassportEntry: Identifiable {
     public var systemImage: String
     /// The row's value ("On", "3"), read each time the Passport shows.
     public var value: (@MainActor () -> String?)?
+    /// Whether the row shows now (observable); nil: always.
+    public var isShown: (@MainActor () -> Bool)?
     public var makeViewController: @MainActor () -> UIViewController
 
     public init(
         id: String, title: String, systemImage: String, value: (@MainActor () -> String?)? = nil,
-        makeViewController: @escaping @MainActor () -> UIViewController
+        isShown: (@MainActor () -> Bool)? = nil, makeViewController: @escaping @MainActor () -> UIViewController
     ) {
         self.id = id
         self.title = title
         self.systemImage = systemImage
         self.value = value
+        self.isShown = isShown
         self.makeViewController = makeViewController
     }
 }

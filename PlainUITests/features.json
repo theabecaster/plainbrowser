@@ -700,7 +700,8 @@
         "CommentPersonCaptureTests",
         "MessagesListOrderTests",
         "CommentMentionsTests",
-        "CommentMentionTapTests"
+        "CommentMentionTapTests",
+        "CommentNamesTests"
       ]
     },
     "autofill": {

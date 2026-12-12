@@ -113,6 +113,7 @@ func (a *App) routes() http.Handler {
 	app("DELETE /v1/comments/{id}/like", cm.HandleUnlike)
 	app("DELETE /v1/comments/{id}/mention", cm.HandleRemoveMention)
 	app("GET /v1/comments/{id}/mine", cm.HandleMine)
+	app("GET /v1/comments/mentions", cm.HandleNames)
 	app("GET /v1/comments/liked", cm.HandleLiked)
 	app("POST /v1/comments/{id}/report", cm.HandleReport)
 	// AI summary reports: anonymous, no session read (docs/privacy.md).

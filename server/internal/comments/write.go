@@ -147,7 +147,7 @@ func (s *Service) HandlePost(w http.ResponseWriter, r *http.Request) error {
 	// of a stored one gets the stored comment, whatever it sends (§1.1).
 	var mentions []mentionIn
 	var mentionsErr error
-	if s.Mentions && bodyOK && len(req.Mentions) > 0 {
+	if bodyOK && len(req.Mentions) > 0 {
 		mentions, mentionsErr = parseMentions(req.Body, body, req.Mentions)
 	}
 	var out *Comment

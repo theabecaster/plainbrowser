@@ -4,7 +4,7 @@ import Foundation
 import Testing
 
 /// The comments wire's mentions (docs/research/comment-mentions-design.md §1.1, §1.4, §2.2 step
-/// 5): a post's `mentions`, the answers' mentions and thread flag, Remove My Name and `mine`.
+/// 5): a post's `mentions`, the answers' mentions and thread mark, Remove My Name and `mine`.
 @Suite(.serialized) struct CommentMentionsWireTests {
     /// Answers the client's read session with one canned answer.
     final class Reads: URLProtocol, @unchecked Sendable {
@@ -68,7 +68,7 @@ import Testing
         #expect(second["mentions"] == nil)
     }
 
-    @Test func answersCarryMentionsAndTheThreadFlag() async throws {
+    @Test func answersCarryMentionsAndTheThreadMark() async throws {
         let good: [[String: Any]] = [
             ["account_id": Self.sam, "handle": "Sam", "s": 14, "l": 4],
             ["account_id": Self.robin.uppercased(), "handle": "robin", "s": 3, "l": 6, "name": "Robin García"],
@@ -87,7 +87,7 @@ import Testing
         #expect(mentions[0].name == "Robin García" && mentions[0].handle == "robin" && mentions[0].range == NSRange(location: 3, length: 6))
         #expect(mentions[1].name == nil && mentions[1].handle == "sam")
 
-        // Flag off (or an older server): no flag, no member.
+        // An older server: no mark, no member.
         Reads.set(200, Self.json(["mode": "open", "comments": [Self.comment(mentions: nil)]]))
         let off = try await client.read(host: "nytimes.com", cursor: nil)
         #expect(!off.mentionsOn && off.comments.first?.mentions == nil)

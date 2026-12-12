@@ -107,6 +107,14 @@ extension MessagesService {
         try await backend.removeMyName(fromComment: id, account: account).get()
     }
 
+    /// Your Name in Comments (design §1.4a): one page of the comments that show this account's
+    /// name, newest first. `cursor`: the page before's (nil: the first page). `account`: the
+    /// account that opened the list; the read goes only while it is signed in, and an answer
+    /// that comes back after a Sign Out or an account switch is not given.
+    public func namesInComments(cursor: String? = nil, as account: String? = nil) async throws(CommentsError) -> CommentNamesPage {
+        try await backend.namesInComments(cursor: cursor, account: account).get()
+    }
+
     /// The tap's check (design §3 step 3): the stored card a mention row names, when it is still
     /// a mention card this account may open (the same account; there, not unsent, hidden or
     /// under Hide Media; an accepted DM, not a request; the sender not blocked). Nil sends the

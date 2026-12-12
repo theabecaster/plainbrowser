@@ -31,6 +31,8 @@ import Observation
     private var isActive = true
     /// What the field's people were last worked out from.
     private var people: People?
+    /// Comments Messages was last seen deleting, so changes hide rows already loaded in this sheet.
+    private var deleting: Set<UUID>?
     /// This sheet's place in Messages' refusals; nil once it stopped.
     private var refusalReader: UUID?
 
@@ -64,6 +66,7 @@ import Observation
         refusalReader = messages.beginReadingCommentDeleteRefusals()
         followPage()
         followPeople()
+        followDeleting()
         followRefusals()
     }
 
@@ -99,6 +102,17 @@ import Observation
         // The sheet's first read works out the people itself.
         if let people, people != now { model.friendsChanged() }
         people = now
+    }
+
+    private func followDeleting() {
+        guard isActive, let model, let messages else { return }
+        let now = withObservationTracking { messages.commentsDeleting } onChange: { [weak self] in
+            Task { @MainActor in self?.followDeleting() }
+        }
+        // Reads filter `commentsDeleting` themselves; observing changes hides already-loaded rows
+        // in other open sheets on the same thread (independent round 43, item 2).
+        if let deleting, deleting != now { model.deletingChanged(now) }
+        deleting = now
     }
 
     private func followRefusals() {

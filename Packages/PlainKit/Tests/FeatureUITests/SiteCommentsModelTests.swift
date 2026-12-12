@@ -627,5 +627,49 @@ import Testing
         #expect(SiteCommentsWording.spokenAge(of: now.addingTimeInterval(-30), now: now) == "now")
         #expect(SiteCommentsWording.spokenAge(of: now.addingTimeInterval(-7200), now: now) == "2 hours ago")
     }
+
+    /// Independent round 43, item 2: a delete started in one open sheet hides the already-loaded
+    /// row (root, root with replies, or reply) in another open sheet on the same thread, and a
+    /// later refusal puts it back with its reply count intact.
+    @Test func row_i43_2_aDeleteInAnotherSheetHidesTheLoadedRow() async {
+        let client = Client()
+        let rootWithReply = SiteComment(authorID: "me", handle: "me", isOwn: true, body: "parent", created: Date(), replyCount: 1)
+        let ownReply = SiteComment(authorID: "me", handle: "me", isOwn: true, body: "reply", created: Date())
+        let lone = SiteComment(authorID: "me", handle: "me", isOwn: true, body: "solo", created: Date())
+        client.pages = [nil: SiteCommentsPage(comments: [rootWithReply, lone])]
+        client.replyPages = [nil: SiteCommentsPage(comments: [ownReply])]
+
+        let first = model(client)
+        let second = model(client)
+        defer { first.close(); second.close() }
+        await first.load()
+        await second.load()
+        second.toggleReplies(of: rootWithReply.id)
+        await until { second.threads[0].didLoadReplies }
+        #expect(second.threads.map(\.id) == [rootWithReply.id, lone.id])
+
+        // Deleting the lone root in another sheet removes it from the loaded second sheet.
+        second.deletingChanged([lone.id])
+        #expect(second.threads.map(\.id) == [rootWithReply.id])
+        #expect(second.deleteRefused(lone.id))
+        #expect(second.threads.map(\.id) == [rootWithReply.id, lone.id])
+        #expect(second.toast == String(localized: "Couldn't delete."))
+
+        // Deleting a reply removes it and decrements the parent's replyCount; refusal restores both.
+        second.deletingChanged([ownReply.id])
+        #expect(second.threads[0].replies.isEmpty)
+        #expect(second.threads[0].root.replyCount == 0)
+        #expect(second.deleteRefused(ownReply.id))
+        #expect(second.threads[0].replies.map(\.id) == [ownReply.id])
+        #expect(second.threads[0].root.replyCount == 1)
+
+        // Deleting a root with replies keeps its place as `.deleted`; refusal restores its body.
+        second.deletingChanged([rootWithReply.id])
+        #expect(second.threads[0].root.state == .deleted)
+        #expect(second.threads[0].root.body.isEmpty)
+        #expect(second.deleteRefused(rootWithReply.id))
+        #expect(second.threads[0].root.state == .visible)
+        #expect(second.threads[0].root.body == "parent")
+    }
 }
 #endif

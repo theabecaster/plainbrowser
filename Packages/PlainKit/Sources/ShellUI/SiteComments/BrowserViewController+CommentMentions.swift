@@ -109,16 +109,24 @@ extension BrowserViewController: CommentMentionWindow {
         }
     }
 
-    /// The card in the chat (design §3, "The card in the chat"): a mention card (the engine set
-    /// `commentMention` only where 2.1's rules (a) to (c) hold) opens its kept page instead of
-    /// the site's root. Nil for any other card, a comment card in a group or a request included,
-    /// whose `page` is never used.
+    /// The card in the chat (design §3, "The card in the chat"): a mention card opens its kept
+    /// page only while its chat is, right now, an accepted DM whose peer is not blocked (Codex
+    /// round 46, item 2); otherwise it still opens the comment at the site's root (`page: nil`).
+    /// Nil for any other card.
+    static func mentionCardTarget(
+        _ card: MessageCard, in conversationID: String, service: MessagesService
+    ) -> (host: String, comment: UUID, page: URL?)? {
+        guard let mention = card.commentMention, let named = SiteCommentLink.target(of: card.url) else { return nil }
+        let allowed = CommentMentionRoute.Environment.unblockedAcceptedDM(conversationID: conversationID, in: service) != nil
+        let page = allowed ? mention.page.flatMap { CommentMentionRules.page($0.absoluteString, host: named.host) } : nil
+        return (named.host, named.comment, page)
+    }
+
     func messagesMentionCard(_ post: MessagesPost) -> (host: String, comment: UUID, page: URL?)? {
         guard let model = messagesModel as? MessagesServiceModel,
               let item = model.engineMessage(post.message, in: post.conversation),
-              case .card(let card, _) = item.content, let mention = card.commentMention,
-              let named = SiteCommentLink.target(of: card.url) else { return nil }
-        return (named.host, named.comment, mention.page.flatMap { CommentMentionRules.page($0.absoluteString, host: named.host) })
+              case .card(let card, _) = item.content else { return nil }
+        return Self.mentionCardTarget(card, in: item.conversationID, service: model.service)
     }
 }
 #endif

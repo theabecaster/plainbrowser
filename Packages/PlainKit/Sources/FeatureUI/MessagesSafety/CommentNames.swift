@@ -20,7 +20,9 @@ public protocol CommentNamesSource: AnyObject {
 
 extension MessagesService: CommentNamesSource {
     public var canListNames: Bool {
-        account.isReady || (bannedRule != nil && sessionAccountID != nil)
+        // The ban is recorded before its rule is read; a failed rule lookup must not hide the
+        // list from a banned account (Codex round 46, item 4).
+        account.isReady || (account == .banned && sessionAccountID != nil)
     }
 }
 

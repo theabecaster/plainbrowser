@@ -55,15 +55,17 @@ type mentionIn struct {
 	Name      *string `json:"name"`
 }
 
-// parseMentions reads a post's raw mentions member (null or absent: none)
-// and applies §1.1's structural rules. raw is the text the post sent and
-// body the text as it is stored: CleanBody only trims white space at the
-// ends, so each range moves by what the leading trim took. It returns the
-// mentions, moved, in order of their start. A fault is 400 malformed: an
-// honest client never sends one.
+// parseMentions reads a post's raw mentions member (absent means none; the
+// caller skips parseMentions when no member was sent) and applies §1.1's
+// structural rules: anything other than a JSON list, null included, is 400
+// malformed (Codex round 46, item 5). raw is the text the post sent and body
+// the text as it is stored: CleanBody only trims white space at the ends, so
+// each range moves by what the leading trim took. It returns the mentions,
+// moved, in order of their start. A fault is 400 malformed: an honest client
+// never sends one.
 func parseMentions(raw, body string, member jsontext.Value) ([]mentionIn, error) {
-	if member.Kind() == 'n' {
-		return nil, nil
+	if member.Kind() != '[' {
+		return nil, httpx.ErrMalformed
 	}
 	// s and l are required numbers: absent or null is malformed, never a
 	// zero that would pass as a mention at the body's start (Codex round

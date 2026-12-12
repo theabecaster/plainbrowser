@@ -98,9 +98,10 @@ public enum SiteCommentsFixture: String, CaseIterable, Sendable {
     /// The sheet's model for a scenario, set up to show it once the first read answers.
     /// - Parameter tintHold: how long a shared comment keeps its tint (longer for a still capture).
     /// - Parameter routed: the comment a route opens the sheet at (a mention row's tap). The
-    ///   scenario's own target takes its id: Mira's reply in `sharedReply`, no comment in
-    ///   `sharedGone`, Jules's comment otherwise. So the sheet opens at the route's comment only
-    ///   when the route passed it.
+    ///   scenario's own target takes its id: Mira's reply in `sharedReply` (only when `routed`
+    ///   arrives; without one `sharedReply` opens with no target), no comment in `sharedGone`,
+    ///   Jules's comment otherwise. So the sheet opens at the route's comment only when the route
+    ///   passed it.
     /// - Parameter fixedTarget: Jules's comment keeps this id whatever the route passes, and the
     ///   sheet opens at nothing by itself: only a route that passed exactly this id marks it
     ///   (a test of the routing itself, `-PlainTestCommentsTarget <id>`).
@@ -138,7 +139,8 @@ public enum SiteCommentsFixture: String, CaseIterable, Sendable {
         case .toast: script.likeFails = true
         case .shared: openAt = data.jules
         case .sharedReply:
-            openAt = data.miraReply
+            // Do not fall back to Mira's reply when no routed id arrives: a dropped id must not
+            // make `shared-reply` UI tests pass (independent round 43, item 5).
             script.shared = (data.replies[data.ana]![1], data.roots[0])
         case .sharedGone: openAt = UUID()
         case .mentions:

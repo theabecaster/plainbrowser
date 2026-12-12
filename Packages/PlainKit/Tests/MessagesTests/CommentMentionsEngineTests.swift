@@ -2336,6 +2336,66 @@ import Testing
         #expect(await ana.engine.commentPostsInFlight.isEmpty)
         await stop([ana, friends[0].device])
     }
+
+    /// Codex round 46, item 1: an incoming unsend bumps the conversation's `messageChangeCount`
+    /// as soon as the row commits, before the queue acknowledgement completes, so a waiting
+    /// mention tap cannot open the unsent card's page.
+    @Test func aChangeCountMovesWhenAnUnsendIsWrittenNotWhenItIsAcknowledged() async throws {
+        let (ana, friends, remote) = try await scene()
+        let ben = friends[0]
+        let service = await MainActor.run { MessagesService(backend: ben.device.engine) }
+        let thread = await MainActor.run { service.thread(for: ben.dm) }
+        try await eventually("ben's thread loaded") {
+            await MainActor.run { thread.isLoaded && service.conversations.contains { $0.id == ben.dm } }
+        }
+        let id = newComment()
+        let stored = comment(id, by: await ana.accountID, mentioning: [ben.id])
+        remote.keep(stored)
+        await post(ana, draft(id, friends)) { .success(stored) }
+        try await eventually("ana has the card") { await cards(ana, in: ben.dm).first?.id != nil }
+        let cardID = try #require(await cards(ana, in: ben.dm).first?.id)
+        // Wait until the card's batch finished acknowledging and `.messagesChanged` reloaded the
+        // thread, so nothing from the card's delivery can bump the count afterwards.
+        try await eventually("ben's thread has the card") {
+            await MainActor.run { thread.messages.contains { $0.id == cardID } }
+        }
+        try await eventually("queues acked before unsend") {
+            let benQueued = await server.queuedEnvelopes("ben")
+            let anaQueued = await server.queuedEnvelopes("ana")
+            return benQueued == 0 && anaQueued == 0
+        }
+        let before = await MainActor.run { service.messageChangeCount(for: ben.dm) }
+        await server.holdAnswers("/v1/queue/ack")
+        do {
+            try await ana.engine.unsend(messageID: cardID, conversationID: ben.dm)
+            try await eventually("ben committed the unsend and blocked on ack") {
+                let unsent = await unsentCount(ben.device, in: ben.dm)
+                let waiting = await server.answersWaiting("/v1/queue/ack")
+                return unsent == 1 && waiting >= 1
+            }
+            try await eventually("change count moved while ack is held", seconds: 5) {
+                await MainActor.run { service.messageChangeCount(for: ben.dm) > before }
+            }
+            #expect(await server.answersWaiting("/v1/queue/ack") >= 1, "the change count moved before the ack returned")
+            let afterCommit = await MainActor.run { service.messageChangeCount(for: ben.dm) }
+            await server.releaseAnswers("/v1/queue/ack")
+            try await eventually("messagesChanged bumps again and reloads") {
+                await MainActor.run {
+                    service.messageChangeCount(for: ben.dm) > afterCommit
+                        && thread.messages.contains { item in
+                            guard item.id == cardID else { return false }
+                            if case .unsent = item.content { return true }
+                            return false
+                        }
+                }
+            }
+            await stop([ana, ben.device])
+        } catch {
+            await server.releaseAnswers("/v1/queue/ack")
+            await stop([ana, ben.device])
+            throw error
+        }
+    }
 }
 
 extension MessagesEngine {

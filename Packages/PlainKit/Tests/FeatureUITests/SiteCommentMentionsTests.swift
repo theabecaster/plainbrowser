@@ -104,17 +104,57 @@ import Testing
     @Test func i42_2_anUnnamedTokenKeepsASpaceBeforeHandleCharactersAndShiftsLaterMentions() {
         for (suffix, expected) in [("hello", "@robin hello"), ("123", "@robin 123"), ("_x", "@robin _x"), ("!", "@robin!")] {
             let text = "Robin García" + suffix
-            let sent = SiteCommentMentions.posted(text, tokens: [token(robin, "Robin García", in: text)], unnamed: [Self.robinID])
+            let draft = SiteCommentMentions.unnamedDraft(text, tokens: [token(robin, "Robin García", in: text)], unnamed: [Self.robinID])
+            let sent = SiteCommentMentions.posted(draft.text, tokens: draft.tokens)
             #expect(sent.body == expected)
             #expect(sent.mentions.isEmpty)
         }
         let both = "Robin Garcíahello @leo"
-        let sent = SiteCommentMentions.posted(
+        let draft = SiteCommentMentions.unnamedDraft(
             both, tokens: [token(robin, "Robin García", in: both), token(leo, "@leo", in: both)], unnamed: [Self.robinID]
         )
+        let sent = SiteCommentMentions.posted(draft.text, tokens: draft.tokens)
         #expect(sent.body == "@robin hello @leo")
         #expect(sent.mentions.map(\.accountID) == [Self.leoID])
         #expect(spelled(sent) == ["@leo"], "later mention range shifts with the inserted space")
+    }
+
+    /// Codex round 46, item 3: `unnamedDraft` turns unnamed tokens (case-insensitive) into spaced
+    /// plain `@handle` text and shifts every remaining token's UTF-16 range to match.
+    @Test func c46_3_unnamedDraftSpacesAdjacentWordsShiftsTokensAndHandlesEnds() {
+        // Adjacent words on both sides get spaces.
+        let bothSides = "xRobin Garcíahello"
+        let spaced = SiteCommentMentions.unnamedDraft(
+            bothSides, tokens: [token(robin, "Robin García", in: bothSides)], unnamed: [Self.robinID.uppercased()]
+        )
+        #expect(spaced.text == "x @robin hello")
+        #expect(spaced.tokens.isEmpty)
+
+        // Start and end of text.
+        let atStart = "Robin Garcíahello"
+        #expect(SiteCommentMentions.unnamedDraft(atStart, tokens: [token(robin, "Robin García", in: atStart)], unnamed: [Self.robinID]).text == "@robin hello")
+        let atEnd = "hiRobin García"
+        #expect(SiteCommentMentions.unnamedDraft(atEnd, tokens: [token(robin, "Robin García", in: atEnd)], unnamed: [Self.robinID]).text == "hi @robin")
+        let alone = "Robin García"
+        #expect(SiteCommentMentions.unnamedDraft(alone, tokens: [token(robin, "Robin García", in: alone)], unnamed: [Self.robinID]).text == "@robin")
+
+        // Other tokens before and after shift to match (including emoji UTF-16 units).
+        let sam = CommentFriend(accountID: "00000000-0000-7000-8000-000000000005", handle: "sam", name: "Sam")
+        let mixed = "👋🏽 @leo and xRobin Garcíahello Sam!"
+        let tokens = [token(leo, "@leo", in: mixed), token(robin, "Robin García", in: mixed), token(sam, "Sam", in: mixed)]
+        let shifted = SiteCommentMentions.unnamedDraft(mixed, tokens: tokens, unnamed: [Self.robinID])
+        #expect(shifted.text == "👋🏽 @leo and x @robin hello Sam!")
+        let ns = shifted.text as NSString
+        #expect(shifted.tokens.map(\.friend.accountID) == [Self.leoID, sam.accountID])
+        #expect(shifted.tokens.map { ns.substring(with: $0.range) } == ["@leo", "Sam"])
+        let posted = SiteCommentMentions.posted(shifted.text, tokens: shifted.tokens)
+        #expect(posted.body == "👋🏽 @leo and x @robin hello @sam!")
+        #expect(spelled(posted) == ["@leo", "@sam"])
+
+        // A link right before an unnamed token gets a space so the link does not swallow `@handle`.
+        let linked = "https://nytimes.com/a/Robin García"
+        let unlinked = SiteCommentMentions.unnamedDraft(linked, tokens: [token(robin, "Robin García", in: linked)], unnamed: [Self.robinID])
+        #expect(unlinked.text == "https://nytimes.com/a/ @robin")
     }
 
     @Test func row4e_row51e_aNameThatFailsTheRulesGoesWithoutAName() {

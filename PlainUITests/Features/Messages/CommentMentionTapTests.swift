@@ -112,14 +112,28 @@ final class CommentMentionTapTests: XCTestCase {
         XCTAssertTrue(waitUntil(timeout: 10) { cards.count == 1 }, "the fallback tab took the page")
     }
 
-    /// Row 37: a mentioned reply opens under its parent.
+    /// Row 37: a mentioned reply opens under its parent. `shared-reply` opens with no target when
+    /// no routed id arrives (independent round 43, item 5), so `siteComment.openedAt` appears on
+    /// Mira's reply only when the route delivered its id.
     func test37_aColdTapOnAReplyOpensItUnderItsParent() throws {
         let app = launch(thread: "shared-reply")
         XCTAssertTrue(sheet(app).waitFor(timeout: 60), "the thread opens over the new tab")
-        let reply = app.descendants(matching: .any).matching(
+        let opened = app.descendants(matching: .any)["siteComment.openedAt"].firstMatch
+        XCTAssertTrue(opened.waitFor(timeout: 30), "the routed reply carries the opened-at marker")
+        let reply = opened.descendants(matching: .any).matching(
             NSPredicate(format: "label CONTAINS %@", "Turn off its animations in the puzzle's settings.")
         ).firstMatch
-        XCTAssertTrue(reply.waitFor(timeout: 30), "the reply shows, under its parent")
+        XCTAssertTrue(reply.exists, "the opened-at row is Mira's reply")
+        let parent = app.descendants(matching: .any).matching(
+            NSPredicate(format: "label CONTAINS %@", "The crossword page finally loads fast on a phone.")
+        ).firstMatch
+        XCTAssertTrue(parent.waitFor(timeout: 10), "the parent comment shows")
+        XCTAssertTrue(
+            waitUntil(timeout: 10) {
+                !parent.frame.isEmpty && !opened.frame.isEmpty && parent.frame.minY < opened.frame.minY
+            },
+            "the reply sits under its parent: parent \(parent.frame), reply \(opened.frame)"
+        )
         attachEveryScreen("cold-reply")
     }
 

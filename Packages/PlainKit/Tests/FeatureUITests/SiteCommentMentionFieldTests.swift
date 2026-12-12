@@ -56,6 +56,9 @@ import UIKit
         private var _windowDeletes: [UUID] = []
         var page = SiteCommentsPage(comments: [], mentionsOn: true)
         var nextPage: SiteCommentsPage?
+        var nextPageStarted: Hold?
+        var nextPageHold: Hold?
+        var repliesPage: SiteCommentsPage?
         var postFailure: SiteCommentsPostFailure?
         var removeFails = false
         /// Holds each Remove My Name until opened.
@@ -82,10 +85,15 @@ import UIKit
 
         func makeID() -> UUID { UUID() }
         func read(host: String, cursor: String?) async throws(SiteCommentsReadError) -> SiteCommentsPage {
-            cursor == nil ? page : (nextPage ?? page)
+            if cursor != nil {
+                if let nextPageStarted { await nextPageStarted.open() }
+                if let nextPageHold { await nextPageHold.wait() }
+                return nextPage ?? page
+            }
+            return page
         }
         func replies(to parent: UUID, host: String, cursor: String?) async throws(SiteCommentsActionError) -> SiteCommentsPage {
-            SiteCommentsPage(comments: [])
+            repliesPage ?? SiteCommentsPage(comments: [])
         }
 
         func post(_ comment: SiteComment, host: String, parent: UUID?, replyTo: String?) async throws(SiteCommentsPostFailure) -> SiteComment {
@@ -851,6 +859,47 @@ import UIKit
         let post = try #require(client.posts.first)
         #expect(post.body == "@robin hello", "separating space preserved (closes: \(closes))")
         #expect(post.mentioning == nil, "Robin is at the limit: no mention (closes: \(closes))")
+    }
+
+    /// Codex round 46, item 3: when an over-limit friend goes as plain `@handle` and the post's
+    /// answer is lost, the restored draft keeps the over-limit friend as spaced plain words and
+    /// the remaining friend as a name, so an unchanged retry matches `failedPost`, excludes this
+    /// comment's own reservation from the daily count, and sends the same comment id with the
+    /// remaining friend still a recipient.
+    @Test func row_c46_3_aLostAnswerRetriesAsTheSamePost() async throws {
+        let client = Client()
+        let (model, field, window) = await sheet(client)
+        defer { window.isHidden = true; model.close() }
+        let limit = FixedChoices.commentMentionsPerFriendPerDay
+        var reserved: [(id: UUID, account: String)] = []
+        var excludedSeen: [UUID?] = []
+        model.mentionCounts = { _, excluding in
+            excludedSeen.append(excluding)
+            let leoReserved = reserved.filter { $0.account == Self.leoID && $0.id != excluding }.count
+            return [Self.robinID: limit, Self.leoID: (limit - 1) + leoReserved]
+        }
+        type("hi @ro", in: field)
+        field.mentions.pick(robin, how: "test")
+        backspace(field)
+        type("hello @le", in: field)
+        field.mentions.pick(leo, how: "test")
+        client.postFailure = .offline
+        model.post()
+        await until { client.posts.count == 1 && !model.isPosting }
+        let first = try #require(client.posts.first)
+        #expect(first.body == "hi @robin hello @leo")
+        #expect(first.mentioning?.recipients == [Self.leoID])
+        for recipient in first.mentioning?.recipients ?? [] { reserved.append((first.id, recipient)) }
+        #expect(field.text == "hi @robin hello @leo ")
+        #expect(field.tokens.map(\.friend.accountID) == [Self.leoID])
+        client.postFailure = nil
+        model.post()
+        await until { client.posts.count == 2 && !model.isPosting }
+        let second = client.posts[1]
+        #expect(excludedSeen.contains(first.id), "the retry is recognized as the same post")
+        #expect(second.id == first.id, "the same comment id is sent")
+        #expect(second.body == first.body)
+        #expect(second.mentioning?.recipients == [Self.leoID], "Leo stayed a recipient")
     }
 
     /// Review C5 item 1 (both reviewers): Post reads the daily counts first, and the account
@@ -1636,6 +1685,67 @@ import UIKit
         await until { !client.deletes.isEmpty }
         #expect(client.deletes == [own.id])
         model.close()
+    }
+
+    /// Independent round 43, item 4: blocking a mentioned friend strips their mentions from the
+    /// signed-in writer's own loaded comments, loaded replies and in-flight reads while keeping
+    /// the comment's words and other people's mentions intact.
+    @Test func row_i43_4_aBlockedFriendLeavesYourOwnCommentsMentions() async {
+        let client = Client()
+        let robinMention = SiteCommentMention(accountID: Self.robinID, handle: "robin", start: 3, length: 6, name: "Robin García")
+        let leoMention = SiteCommentMention(accountID: Self.leoID, handle: "leo", start: 14, length: 4, name: nil)
+        let ownRoot = SiteComment(
+            authorID: Self.me, handle: "me", isOwn: true, body: "hi @robin and @leo", created: Date(), replyCount: 1,
+            mentions: [robinMention, leoMention]
+        )
+        let ownReply = SiteComment(
+            authorID: Self.me, handle: "me", isOwn: true, body: "yo @robin", created: Date(),
+            mentions: [SiteCommentMention(accountID: Self.robinID, handle: "robin", start: 3, length: 6, name: "Robin García")]
+        )
+        let otherComment = SiteComment(
+            authorID: "00000000-0000-7000-8000-000000000099", handle: "ana", isOwn: false, body: "hi @robin", created: Date(),
+            mentions: [robinMention]
+        )
+        let robinComment = SiteComment(authorID: Self.robinID, handle: "robin", isOwn: false, body: "from robin", created: Date())
+        let lateOwn = SiteComment(
+            authorID: Self.me, handle: "me", isOwn: true, body: "hi @robin later", created: Date(),
+            mentions: [robinMention]
+        )
+        let started = Hold(), hold = Hold()
+        client.page = SiteCommentsPage(comments: [ownRoot, otherComment, robinComment], next: "p2", mentionsOn: true)
+        client.repliesPage = SiteCommentsPage(comments: [ownReply], mentionsOn: true)
+        client.nextPage = SiteCommentsPage(comments: [lateOwn], mentionsOn: true)
+        client.nextPageStarted = started
+        client.nextPageHold = hold
+
+        let (model, _, window) = await sheet(client)
+        defer { window.isHidden = true; model.close() }
+        model.toggleReplies(of: ownRoot.id)
+        await until { model.threads.first { $0.id == ownRoot.id }?.didLoadReplies == true }
+
+        // Start a second page read before blocking Robin; it lands after the block succeeds.
+        model.loadMore()
+        await started.wait()
+
+        model.onBlock = { _ in true }
+        model.block(robinComment)
+        await until { !model.threads.contains { $0.id == robinComment.id } }
+
+        let updatedRoot = model.threads.first { $0.id == ownRoot.id }?.root
+        #expect(updatedRoot?.body == "hi @robin and @leo", "own comment keeps its words")
+        #expect(updatedRoot?.mentions == [leoMention], "Robin's mention is stripped; Leo's stays")
+        let updatedReply = model.threads.first { $0.id == ownRoot.id }?.replies.first
+        #expect(updatedReply?.body == "yo @robin", "own reply keeps its words")
+        #expect(updatedReply?.mentions.isEmpty == true, "Robin's mention is stripped from own reply")
+        let updatedOther = model.threads.first { $0.id == otherComment.id }?.root
+        #expect(updatedOther?.mentions == [robinMention], "another author's comment keeps its mention")
+
+        // The in-flight page read arrives after the block: Robin's mention on the own comment is filtered.
+        await hold.open()
+        await until { model.threads.contains { $0.id == lateOwn.id } }
+        let updatedLate = model.threads.first { $0.id == lateOwn.id }?.root
+        #expect(updatedLate?.body == "hi @robin later")
+        #expect(updatedLate?.mentions.isEmpty == true, "in-flight read drops blocked mention on own comment")
     }
 }
 

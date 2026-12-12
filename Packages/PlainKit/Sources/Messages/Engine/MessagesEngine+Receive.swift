@@ -263,6 +263,11 @@ extension MessagesEngine {
             }
             cursor = row.q
         }
+        if !touched.isEmpty {
+            // Move each touched chat's change count as soon as the rows commit, before the network
+            // acknowledgement (Codex round 46, item 1).
+            emit(.messagesCommitted(conversationIDs: touched.map(\.uuidString)))
+        }
         await ackCommitted(through: cursor)
         await flushReceipts()
         // What this batch accepted goes to the account's history log, with the batches after it.

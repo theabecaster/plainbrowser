@@ -559,13 +559,14 @@ public struct SiteCommentPerson: Identifiable {
     func blockFromCard(_ shown: SiteCommentPerson) {
         let comment = shown.comment
         guard let handle = comment.handle else { return }
+        let asker = accountKey
         Task {
             guard await onBlock(comment) else {
                 shown.card.say(String(localized: "Couldn't block @\(handle)."))
                 return
             }
             guard !isClosed else { return }
-            hideAuthor(of: comment)
+            hideAuthor(of: comment, blockedBy: asker)
         }
     }
 
@@ -1077,14 +1078,22 @@ public struct SiteCommentPerson: Identifiable {
         as handle: String, account poster: String?, text raw: String, tokens: [CommentToken], unnamed: Set<String> = [],
         to destination: PostDestination, page shownPage: String?
     ) {
-        let sent = SiteCommentMentions.posted(raw, tokens: tokens, unnamed: unnamed)
+        // Turn over-limit friends into spaced plain `@handle` text once so the posted body and
+        // any restored draft agree, letting an unchanged retry match `failedPost` (Codex round
+        // 46, item 3).
+        let draft = SiteCommentMentions.unnamedDraft(raw, tokens: tokens, unnamed: unnamed)
+        let sent = SiteCommentMentions.posted(draft.text, tokens: draft.tokens)
         let text = sent.body
-        guard !text.isEmpty, text.unicodeScalars.count <= FixedChoices.commentBodyLimit, !isLimited else { return }
+        guard !text.isEmpty, text.unicodeScalars.count <= FixedChoices.commentBodyLimit, !isLimited else {
+            if !unnamed.isEmpty, !isClosed { setDraft(draft.text, tokens: draft.tokens) }
+            return
+        }
         let target = destination.target
         let (replyTo, replyToAccount) = (destination.replyTo, destination.replyToAccount)
         // The comment it answers left the sheet while Post waited: the reply goes nowhere else.
         // The words stay in the field; the sheet says the comment is gone.
         if let target, !isClosed, !threads.contains(where: { $0.id == target.thread }) {
+            if !unnamed.isEmpty { setDraft(draft.text, tokens: draft.tokens) }
             withAnimation(SiteCommentsMotion.quick) { replyTarget = nil }
             apply(.gone)
             focusRequests += 1
@@ -1105,7 +1114,7 @@ public struct SiteCommentPerson: Identifiable {
         let mentioning = recipients.isEmpty ? nil : SiteCommentMentionPost(mentions: sent.mentions, recipients: recipients, page: sentPage)
         let shownMentions = sent.mentions.map { out in
             SiteCommentMention(
-                accountID: out.accountID, handle: tokens.first { $0.friend.accountID == out.accountID }?.friend.handle,
+                accountID: out.accountID, handle: draft.tokens.first { $0.friend.accountID == out.accountID }?.friend.handle,
                 start: out.start, length: out.length, name: out.name
             )
         }
@@ -1163,8 +1172,9 @@ public struct SiteCommentPerson: Identifiable {
             self.pendingText = nil
             switch result {
             case .success(let stored):
+                let shown = self.accountKey == asker ? self.withoutRemovedName(stored) : stored
                 withAnimation(SiteCommentsMotion.quick) {
-                    self.update(pending.id) { $0 = stored }
+                    self.update(pending.id) { $0 = shown }
                     // Posted as the account that tapped; another account (or none) since then
                     // sees it as someone else's, as `accountChanged` made the pending row
                     // (independent round 40, item 1).
@@ -1192,8 +1202,10 @@ public struct SiteCommentPerson: Identifiable {
                 withAnimation(SiteCommentsMotion.reflow) {
                     self.remove(pending.id)
                     self.isPosting = false
-                    // The draft comes back with its names (design §1.6).
-                    self.setDraft(raw, tokens: tokens)
+                    // The draft comes back with its remaining names and over-limit friends as
+                    // spaced `@handle` words so an unchanged retry matches `failedPost` (design
+                    // §1.6; Codex round 46, item 3).
+                    self.setDraft(draft.text, tokens: draft.tokens)
                     self.replyTarget = target
                     // A changed thread or account is shown in the composer's place, not as a line.
                     if case .changed = failure {} else { self.postFailure = failure }
@@ -1353,6 +1365,7 @@ public struct SiteCommentPerson: Identifiable {
 
     /// A deleted comment that is still there comes back where it was, and nothing else changes.
     private func putBack(_ stored: SiteComment, removed: SiteCommentThread?, root: UUID, at place: Int, isReply: Bool, keptPlace: Bool, counted: Bool = true) {
+        let stored = withoutRemovedName(stored)
         withAnimation(keptPlace ? SiteCommentsMotion.inPlace : SiteCommentsMotion.reflow) {
             if let index = self.threads.firstIndex(where: { $0.id == root }) {
                 if isReply {
@@ -1368,7 +1381,9 @@ public struct SiteCommentPerson: Identifiable {
                     self.threads[index].root.replyCount = replyCount
                 }
             } else if !isReply {
-                self.threads.insert(removed ?? SiteCommentThread(root: stored), at: min(place, self.threads.count))
+                var thread = removed ?? SiteCommentThread(root: stored)
+                thread.root = stored
+                self.threads.insert(thread, at: min(place, self.threads.count))
             }
         }
     }
@@ -1404,23 +1419,46 @@ public struct SiteCommentPerson: Identifiable {
     }
 
     /// Blocks the author (the Messages block): once the block has gone through, their comments
-    /// and replies leave the view. A failed block hides nothing (the shell says it failed).
+    /// and replies leave the view, and their mentions leave the signed-in account's own loaded
+    /// comments (independent round 43, item 4). A failed block hides nothing (the shell says it
+    /// failed).
     public func block(_ comment: SiteComment) {
         guard comment.handle != nil else { return }
+        let asker = accountKey
         Task {
             guard await onBlock(comment), !isClosed else { return }
-            hideAuthor(of: comment)
+            hideAuthor(of: comment, blockedBy: asker)
         }
     }
 
-    private func hideAuthor(of comment: SiteComment) {
+    private func hideAuthor(of comment: SiteComment, blockedBy asker: String?) {
         guard let handle = comment.handle else { return }
+        let blocked = comment.authorID?.lowercased()
+        if let blocked, let asker { blockedMentions[asker, default: []].insert(blocked) }
+        let stripMentions = blocked != nil && asker != nil && accountKey == asker
         withAnimation(SiteCommentsMotion.reflow) {
             threads.removeAll { $0.root.handle == handle }
             for index in threads.indices {
                 let before = threads[index].replies.count
                 threads[index].replies.removeAll { $0.handle == handle }
                 threads[index].root.replyCount = max(0, threads[index].root.replyCount - (before - threads[index].replies.count))
+                if stripMentions, let blocked {
+                    // The server already deleted mentions of the blocked account from the
+                    // blocker's own comments; strip them from loaded rows too (independent round
+                    // 43, item 4).
+                    if isOwnComment(threads[index].root) {
+                        threads[index].root.mentions.removeAll { $0.accountID == blocked }
+                    }
+                    for reply in threads[index].replies.indices where isOwnComment(threads[index].replies[reply]) {
+                        threads[index].replies[reply].mentions.removeAll { $0.accountID == blocked }
+                    }
+                }
+            }
+            if stripMentions, let blocked {
+                for (id, var copy) in deletingCopies where isOwnComment(copy.comment) {
+                    copy.comment.mentions.removeAll { $0.accountID == blocked }
+                    deletingCopies[id] = copy
+                }
             }
             if let target = replyTarget, target.handle == handle || !threads.contains(where: { $0.id == target.thread }) {
                 replyTarget = nil
@@ -1703,17 +1741,38 @@ public struct SiteCommentPerson: Identifiable {
     /// The names removed in this sheet (Remove My Name answered): the comment and the account
     /// whose name it was, lowercased.
     @ObservationIgnored private var namesRemoved: Set<String> = []
+    /// Accounts blocked since this sheet opened, keyed by the blocking account's `accountKey`:
+    /// incoming reads strip those mentions from that account's own comments (independent round 43,
+    /// item 4).
+    @ObservationIgnored private var blockedMentions: [String: Set<String>] = [:]
+
+    /// Whether `comment` belongs to the signed-in account now.
+    private func isOwnComment(_ comment: SiteComment) -> Bool {
+        guard case .signedIn(let handle, _) = account else { return false }
+        if let own = ownAccountID()?.lowercased(), let author = comment.authorID?.lowercased() {
+            return author == own
+        }
+        if comment.isOwn { return true }
+        return comment.handle?.lowercased() == handle.lowercased()
+    }
 
     private static func removedKey(_ comment: UUID, _ account: String) -> String {
         comment.uuidString.lowercased() + "|" + account.lowercased()
     }
 
-    /// A comment as a read gives it, without any name removed from it in this sheet.
+    /// A comment as a read gives it, without any name removed from it in this sheet or any
+    /// mention of an account blocked since the sheet opened on the signed-in account's own
+    /// comments (independent round 43, item 4).
     private func withoutRemovedName(_ comment: SiteComment) -> SiteComment {
-        guard !namesRemoved.isEmpty else { return comment }
+        let blocked = accountKey.flatMap { blockedMentions[$0] } ?? []
+        let filterBlocked = !blocked.isEmpty && isOwnComment(comment)
+        guard !namesRemoved.isEmpty || filterBlocked else { return comment }
         var comment = comment
         let id = comment.id, removed = namesRemoved
-        comment.mentions.removeAll { removed.contains(Self.removedKey(id, $0.accountID)) }
+        comment.mentions.removeAll { mention in
+            removed.contains(Self.removedKey(id, mention.accountID))
+                || (filterBlocked && blocked.contains(mention.accountID))
+        }
         return comment
     }
 
@@ -1748,6 +1807,37 @@ public struct SiteCommentPerson: Identifiable {
             out.append(deleted)
         }
         return out
+    }
+
+    /// Messages' pending-delete set changed (`MessagesService.commentsDeleting`): hides any
+    /// already-loaded row in `ids` so another open sheet on the same thread does not keep showing
+    /// a comment deleted elsewhere, keeping its copy for a later refusal (independent round 43,
+    /// item 2). A sheet that did the delete itself has already removed or marked the row, so its
+    /// own state is untouched.
+    public func deletingChanged(_ ids: Set<UUID>) {
+        guard !isClosed, !ids.isEmpty else { return }
+        for id in ids {
+            guard let (thread, reply) = position(of: id) else { continue }
+            let stored = reply.map { threads[thread].replies[$0] } ?? threads[thread].root
+            guard stored.state != .deleted, !stored.isPending else { continue }
+            let root = threads[thread].id
+            let keepsPlace = reply == nil && (stored.replyCount > 0 || !threads[thread].replies.isEmpty)
+            if deletingCopies[id] == nil {
+                deletingCopies[id] = (stored, root, reply ?? thread, keepsPlace, true)
+            }
+            refusalsShown.remove(id)
+            if keepsPlace {
+                withAnimation(SiteCommentsMotion.inPlace) {
+                    threads[thread].root.state = .deleted
+                    threads[thread].root.handle = nil
+                    threads[thread].root.body = ""
+                    threads[thread].root.isOwn = false
+                    threads[thread].root.mentions = []
+                }
+            } else {
+                withAnimation(SiteCommentsMotion.reflow) { remove(id) }
+            }
+        }
     }
 
     /// Messages' repeated Delete was refused (`MessagesService.readCommentDeleteRefusals`): the

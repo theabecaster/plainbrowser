@@ -406,5 +406,79 @@ private final class Session: SiteCommentsSession, @unchecked Sendable {
         service.commentDeleteRefused(UUID())
         #expect(service.commentDeleteRefusals.isEmpty)
     }
+
+    /// Codex round 46, item 2: a mention card in a cached chat opens its kept page only while its
+    /// chat is an accepted DM whose peer is not blocked; blocking the peer (or listing them in
+    /// `blockedAccountIDs`), a group, or a request drops `page` so a tap opens the site's root.
+    @Test func mentionCardOpensItsPageOnlyInAnUnblockedAcceptedDM() async throws {
+        let service = MessagesService.preview()
+        await until { service.conversations.contains { $0.peer?.id == Self.ana } }
+        let anaChat = try #require(service.conversations.first { $0.peer?.id == Self.ana })
+        let group = try #require(service.conversations.first { $0.kind == .group })
+        let request = try #require(service.requests.first)
+        let url = try #require(SiteCommentLink.url(host: Self.host, comment: Self.comment))
+        var card = MessageCard(url: url, title: Self.host, caption: "@abe look", handle: "ana")
+        card.commentMention = CommentMentionCard(page: URL(string: Self.page))
+
+        let open = try #require(BrowserViewController.mentionCardTarget(card, in: anaChat.id, service: service))
+        #expect(open.host == Self.host && open.comment == Self.comment)
+        #expect(open.page?.absoluteString == Self.page)
+
+        // Listed in `blockedAccountIDs` before `peer.isBlocked` catches up: no page.
+        service.apply(.blocked([Self.ana]))
+        let inBlockedSet = try #require(BrowserViewController.mentionCardTarget(card, in: anaChat.id, service: service))
+        #expect(inBlockedSet.host == Self.host && inBlockedSet.comment == Self.comment && inBlockedSet.page == nil)
+
+        // Blocked through the service (`peer.isBlocked` and `blockedAccountIDs`): no page.
+        try await service.block(accountID: Self.ana)
+        await until { service.conversations.first { $0.id == anaChat.id }?.peer?.isBlocked == true }
+        let blocked = try #require(BrowserViewController.mentionCardTarget(card, in: anaChat.id, service: service))
+        #expect(blocked.host == Self.host && blocked.comment == Self.comment && blocked.page == nil)
+
+        // Unblocked again: the page comes back.
+        try await service.unblock(accountID: Self.ana)
+        await until {
+            service.conversations.first { $0.id == anaChat.id }?.peer?.isBlocked == false
+                && !service.blockedAccountIDs.contains(Self.ana)
+        }
+        let unblocked = try #require(BrowserViewController.mentionCardTarget(card, in: anaChat.id, service: service))
+        #expect(unblocked.page?.absoluteString == Self.page)
+
+        // A group or a request never yields the page.
+        #expect(BrowserViewController.mentionCardTarget(card, in: group.id, service: service)?.page == nil)
+        #expect(BrowserViewController.mentionCardTarget(card, in: request.id, service: service)?.page == nil)
+    }
+
+    /// Independent round 43, item 2: two wired sheets already loaded on the same thread; when a
+    /// delete becomes pending in `MessagesService.commentsDeleting`, the second sheet hides the
+    /// loaded row at once, and a later refusal brings it back.
+    @Test func wiringHidesAlreadyLoadedRowsWhenCommentsDeletingChanges() async throws {
+        let service = MessagesService.preview()
+        Reads.set("/v1/comments/read", ["mode": "open", "mentions": true, "comments": [Self.wire(Self.comment, body: "mine")]])
+        func sheet() -> (model: SiteCommentsModel, wiring: SiteCommentsMentionWiring) {
+            let model = SiteCommentsModel(
+                host: Self.host, account: .signedIn(handle: "abe", hasConversations: true),
+                client: LiveSiteCommentsClient(feed: feed(Session()), mentions: service)
+            )
+            return (model, SiteCommentsMentionWiring(model: model, messages: service) { (nil, false) })
+        }
+        let first = sheet()
+        defer { first.wiring.stop() }
+        let second = sheet()
+        defer { second.wiring.stop() }
+        await first.model.load()
+        await second.model.load()
+        #expect(first.model.threads.map(\.id) == [Self.comment])
+        #expect(second.model.threads.map(\.id) == [Self.comment])
+
+        service.commentsDeleting = [Self.comment]
+        await until { second.model.threads.isEmpty }
+        #expect(second.model.threads.isEmpty)
+
+        service.commentDeleteRefused(Self.comment)
+        await until { second.model.threads.map(\.id) == [Self.comment] }
+        #expect(second.model.threads.map(\.id) == [Self.comment])
+        #expect(second.model.toast == String(localized: "Couldn't delete."))
+    }
 }
 #endif

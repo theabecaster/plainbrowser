@@ -545,6 +545,17 @@ extension CommentMentionRoute.Environment {
         }
     }
 
+    /// The conversation when it is, right now, an accepted DM whose peer is not blocked (design
+    /// §3, "The card in the chat"; Codex round 46, item 2). Nil for a group, a request, a DM
+    /// waiting for an accept, or a blocked peer.
+    static func unblockedAcceptedDM(conversationID: String, in service: MessagesService) -> ConversationSummary? {
+        let id = conversationID.lowercased()
+        guard let chat = service.conversations.first(where: { $0.id.lowercased() == id }), chat.kind == .dm, !chat.isWaitingForAccept,
+              let peer = chat.peer, !peer.isBlocked, !service.blockedAccountIDs.contains(where: { CommentMentionRoute.same($0, peer.id) })
+        else { return nil }
+        return chat
+    }
+
     /// The check again from what the service has published (design §3 step 3, "again in the
     /// opening turn"): the same account; the DM still in the list, accepted, not waiting for an
     /// accept; its peer not blocked; no Hide Media on it and the card not hidden, as stored or
@@ -552,8 +563,7 @@ extension CommentMentionRoute.Environment {
     static func stillValid(_ tap: CommentMentionTap, in service: MessagesService) -> Bool {
         guard case .ready(let account) = service.account, CommentMentionRoute.same(account.id, tap.accountID) else { return false }
         let id = tap.conversationID.lowercased()
-        guard let chat = service.conversations.first(where: { $0.id.lowercased() == id }), chat.kind == .dm, !chat.isWaitingForAccept,
-              let peer = chat.peer, !peer.isBlocked, !service.blockedAccountIDs.contains(where: { CommentMentionRoute.same($0, peer.id) }),
+        guard let chat = unblockedAcceptedDM(conversationID: id, in: service),
               !chat.hidesMedia, service.hidesMediaAhead.first(where: { $0.key.lowercased() == id })?.value != true
         else { return false }
         let message = tap.messageID.lowercased()

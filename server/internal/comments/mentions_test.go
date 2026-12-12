@@ -278,6 +278,14 @@ func TestMentionStructure(t *testing.T) {
 	e.want(e.postMentions(ana, host, "@aa", map[string]any{"account_id": people[0].id, "l": 3}), 400, "malformed")
 	e.want(e.postMentions(ana, host, "@aa", map[string]any{"account_id": people[0].id, "s": nil, "l": 3}), 400, "malformed")
 	e.want(e.postMentions(ana, host, "@aa", map[string]any{"account_id": people[0].id, "s": 0}), 400, "malformed")
+	// mentions must be a list: explicit null or any non-list is 400 malformed on
+	// a new comment (Codex round 46, item 5).
+	for _, nonList := range []any{nil, "anything", map[string]any{}} {
+		e.clock.Advance(time.Second)
+		b := postBody(ids.NewV7(e.clock.Now()), host, "@aa", nil, nil)
+		b["mentions"] = nonList
+		e.want(e.call("POST", "/v1/comments", ana.token, b), 400, "malformed")
+	}
 	// A name that breaks a name rule is dropped, never a fault: the post
 	// is stored and the handle shows (a friend may pick "Robin.dev").
 	// Each case has its own writer, so no duplicate or posting limit of
@@ -401,6 +409,7 @@ func TestMentionRetry(t *testing.T) {
 		[]map[string]any{{"account_id": rob.id, "s": 0, "l": 99}},
 		[]map[string]any{mention(rob, body, "@robin", "a\nb")},
 		"anything",
+		nil,
 	} {
 		b["mentions"] = bad
 		r = e.want(e.call("POST", "/v1/comments", ana.token, b), 201, "")
@@ -408,11 +417,14 @@ func TestMentionRetry(t *testing.T) {
 			t.Fatalf("retry with %v: %s", bad, r.Raw)
 		}
 	}
-	// The same fault on a new comment is refused.
+	// The same fault on a new comment is refused; explicit null is malformed too
+	// (Codex round 46, item 5), while an absent member means none.
 	b2 := postBody(ids.NewV7(e.clock.Now()), host, "hey @robin", nil, nil)
 	b2["mentions"] = []map[string]any{{"account_id": rob.id, "s": 0, "l": 99}}
 	e.want(e.call("POST", "/v1/comments", ana.token, b2), 400, "malformed")
 	b2["mentions"] = nil
+	e.want(e.call("POST", "/v1/comments", ana.token, b2), 400, "malformed")
+	delete(b2, "mentions")
 	e.want(e.call("POST", "/v1/comments", ana.token, b2), 201, "")
 }
 

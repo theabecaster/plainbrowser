@@ -81,7 +81,8 @@ public final class MessagesService {
 
     @ObservationIgnored let backend: any MessagesBackend
     @ObservationIgnored private var threads: [String: WeakThread] = [:]
-    /// How many times each conversation's messages changed (`messagesChanged`), by lowercase id.
+    /// How many times each conversation's messages changed (`messagesCommitted` and
+    /// `messagesChanged`), by lowercase id.
     @ObservationIgnored private var messageChanges: [String: Int] = [:]
     /// Lists received so far: a hide set ahead ends only with a list received after it (`settle`).
     @ObservationIgnored private var listGeneration = 0
@@ -104,7 +105,7 @@ public final class MessagesService {
 
     isolated deinit { pump?.cancel() }
 
-    private func apply(_ event: MessagesBackendEvent) {
+    func apply(_ event: MessagesBackendEvent) {
         switch event {
         case .account(let state):
             if account != state { account = state }
@@ -145,6 +146,10 @@ public final class MessagesService {
             if setupStep != step { setupStep = step }
         case .sessionEnd(let end):
             if sessionEnd != end { sessionEnd = end }
+        case .messagesCommitted(let ids):
+            // Mark the committed batch before the network acknowledgement returns (Codex round 46,
+            // item 1); the thread reload still waits for `.messagesChanged`.
+            for id in ids { messageChanges[id.lowercased(), default: 0] += 1 }
         case .messagesChanged(let id):
             messageChanges[id.lowercased(), default: 0] += 1
             threads[id]?.thread?.reload()

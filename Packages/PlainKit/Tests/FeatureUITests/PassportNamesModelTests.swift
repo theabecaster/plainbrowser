@@ -1,5 +1,5 @@
 import Foundation
-import Messages
+@testable import Messages
 import Observation
 import MessagesCore
 import Testing
@@ -386,12 +386,16 @@ import Testing
             if refusalFirst {
                 removal.release(); await removing.value
                 reread.release(); await reading.value
+                // Wait for the overlap's follow-up reread to settle in both orders (Codex round
+                // 46, item 6).
+                await until { source.reads.count == 3 && model.phase == .loaded && model.value == "2" }
             } else {
                 reread.release(); await reading.value
                 #expect(model.rows == [Self.row(2)], "the reread keeps the row out while it is removed")
                 removal.release(); await removing.value
-                await until { source.reads.count == 3 && model.rows == [Self.row(2)] }
+                await until { source.reads.count == 3 && model.phase == .loaded && model.value == "1" }
             }
+            #expect(source.reads.count == 3)
             if refusalFirst {
                 #expect(model.rows == [Self.row(1), Self.row(2)], "refused: back, once")
                 #expect(model.value == "2")
@@ -702,5 +706,27 @@ import Testing
         await until { source.reads.count == 3 && model.value == "1" }
         #expect(model.value == "1")
         #expect(model.rows == [Self.row(2)])
+    }
+
+    /// Codex round 46, item 4: a banned account with a session account id can still list and
+    /// remove its name even when the ban's rule lookup failed (`bannedRule == nil`).
+    @Test func aBannedSessionWithNoRuleCanListNames() async {
+        let service = MessagesService.preview(signedIn: false)
+        while service.account != .signedOut {
+            await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+                withObservationTracking {
+                    _ = service.account
+                } onChange: {
+                    done.resume()
+                }
+            }
+        }
+        #expect(!service.canListNames)
+        service.apply(.account(.banned))
+        service.apply(.bannedRule(nil))
+        #expect(!service.canListNames, "no session account id")
+        service.apply(.sessionAccountID("00000000-0000-7000-8000-000000000001"))
+        #expect(service.bannedRule == nil)
+        #expect(service.canListNames)
     }
 }

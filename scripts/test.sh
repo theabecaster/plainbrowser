@@ -134,7 +134,7 @@ if [[ $swift != none ]]; then
       note "FAIL $label: no test ran (build/test/swift.log)"
     elif ! counts=$(swift_complete); then
       failed=1
-      note "FAIL $label: $run tests passed, but not every test the filter selects was reached (${counts:-no list}; build/test/swift.log)"
+      note "FAIL $label: $(( run - ${#skipped} )) passed, ${#skipped} skipped, but not every test the filter selects was reached (${counts:-no list}; build/test/swift.log)"
     elif (( ${#skipped} >= run )); then
       # Every test asked skipped itself: not a failure, never a pass; named.
       note "SKIPPED $label: all $run tests skipped themselves (build/test/swift.log)"
@@ -215,18 +215,21 @@ run_tests() {
   # xcodebuild will not write over an earlier run's list: it fails, and every run then looked
   # stopped early and lost its retry.
   rm -f ${bundle:r}-list.json
-  local listed=0 try
-  # Twice before giving up: on a loaded host the list can fail once.
+  local listed=0 try out= read_ok=0
+  # Twice before giving up: on a loaded host the list can fail once (or come back unreadable).
   for try in 1 2; do
     rm -f ${bundle:r}-list.json
+    listed=0
     if "${listargs[@]}" -enumerate-tests -test-enumeration-style flat -test-enumeration-format json \
         -test-enumeration-output-path ${bundle:r}-list.json >> ${log:r}-list.log 2>&1; then
       listed=$(jq '[.. | objects | select(has("enabledTests")) | .enabledTests[]] | length' ${bundle:r}-list.json 2>/dev/null || print 0)
     fi
-    (( listed > 0 )) && break
+    if (( listed > 0 )) && out=$(python3 $results xcresult-missing $bundle ${bundle:r}-list.json); then
+      read_ok=1
+      break
+    fi
   done
-  local out=
-  if (( listed == 0 )) || ! out=$(python3 $results xcresult-missing $bundle ${bundle:r}-list.json); then
+  if (( ! read_ok )); then
     failed=1
     if (( rc == 0 )); then
       note "FAIL $label: $p passed, but the run's test list could not be read, so it is not known that every test asked ran ($bundle)"

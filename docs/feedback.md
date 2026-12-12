@@ -4,6 +4,20 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **Site Comments: empty-page paging budget stops before a visible page (lead, comment-mentions
+  review round 55, 2026-12-12):** Automatic top-level paging stops after its page budget when the
+  first seven pages contain only blocked authors and a later page holds a visible comment, so the
+  sheet can show its empty state although a continuation cursor exists, with no last row or control
+  to continue. Proposed fix: show a continuation control whenever the empty-page budget expires
+  while more pages remain. (Independent round 49, item 5.)
+
+- **Site Comments: block/unblock mention deletion test coverage (lead, comment-mentions review
+  round 55, 2026-12-12):** `server/internal/comments/mentions_test.go`'s block/unblock test calls
+  the deletion helper directly and edits the block table itself, so removing the production
+  `DropMentionsBetween` calls in `devices/requests.go` would leave the test passing. Proposed fix:
+  exercise the real block and unblock handlers and verify permanent deletion after both.
+  (Independent round 49, item 6.)
+
 - **Site Comments: Clear History during an in-flight Delete (lead, comment-mentions review round 54,
   2026-12-12):** A DELETE has left the phone, Clear History and Data drops its retraction row,
   another open sheet re-reads before the server commits the deletion, and the DELETE then succeeds;

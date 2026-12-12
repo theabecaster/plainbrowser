@@ -373,9 +373,11 @@ public struct SiteCommentPerson: Identifiable {
     /// The post that failed: Try Again with the same words sends the same id (the retry key), so
     /// a post whose answer was lost is never stored twice.
     @ObservationIgnored private var failedPost: (id: UUID, text: String, thread: UUID?, replyTo: String?, mentions: [CommentMentionOut])?
-    /// The optimistic row of a Post still in flight, kept across window replaces until its answer
-    /// arrives (window re-read, lead decision).
-    @ObservationIgnored private var pendingPost: SiteCommentsWindow.PendingPost?
+    /// Own posts (pending or confirmed in this sheet) kept locally until a window read contains
+    /// them or shows their parent gone (Codex round 55, items 1–3).
+    @ObservationIgnored private var ownPosts: [UUID: SiteCommentsWindow.OwnPost] = [:]
+    @ObservationIgnored private var nextOwnPostOrder = 0
+    @ObservationIgnored private var snapshotParentIDs: Set<UUID> = []
     /// The post on its way: its words (each name as `@handle`) go back to the draft if the sheet
     /// closes before the answer.
     @ObservationIgnored private var pendingText: String?
@@ -416,10 +418,8 @@ public struct SiteCommentPerson: Identifiable {
     @ObservationIgnored private var loadedReplyPages: [UUID: Int] = [:]
     /// Navigation target from `openAt` or `startAt`, kept while the sheet may re-read it.
     @ObservationIgnored private var cardTarget: SiteCommentsWindow.CardTarget?
-    @ObservationIgnored private var cardTargetPinned = false
+    @ObservationIgnored private var cardPin = SiteCommentsWindow.CardPin()
     @ObservationIgnored private var didMarkCardTarget = false
-    /// Newly confirmed reply waiting for a window re-read to extend through its position (Codex round 54, item 5).
-    @ObservationIgnored private var postedReplySeek: (parent: UUID, id: UUID)?
     /// Friends last seen blocked in `mentionFriends()` (nil until the first `friendsChanged()`),
     /// so direct `friendsChanged()` calls detect friend block/unblock transitions.
     @ObservationIgnored private var knownBlockedFriends: Set<String>?
@@ -468,8 +468,7 @@ public struct SiteCommentPerson: Identifiable {
         if let pendingText, draft.isEmpty { draft = pendingText }
         countsRead?.cancel()
         pendingText = nil
-        pendingPost = nil
-        postedReplySeek = nil
+        (ownPosts, snapshotParentIDs, cardPin) = ([:], [], .init())
         spinner?.cancel()
         toastTask?.cancel()
         highlightTask?.cancel()
@@ -640,7 +639,8 @@ public struct SiteCommentPerson: Identifiable {
         let identityChanged = !SiteCommentsWindow.sameAccountIdentity(self.account, account)
         // Clear in-flight like state only on an identity change, not for `hasConversations` (Codex round 54, item 2).
         if identityChanged {
-            (likesInFlight, confirmedLikes, postedReplySeek) = ([:], [:], nil)
+            (likesInFlight, confirmedLikes, snapshotParentIDs) = ([:], [:], [])
+            ownPosts = ownPosts.filter { $0.value.comment.isPending }
             (hiddenDeletes, settledDeletes, handledDeleteRefusals, deletingTarget) = ([], [], [], nil)
         }
         withAnimation(SiteCommentsMotion.quick) {
@@ -681,7 +681,10 @@ public struct SiteCommentPerson: Identifiable {
             if case .banned = account { return }
             accountChanged(.banned(rule: nil))
         case .gone:
-            if let comment { withAnimation(SiteCommentsMotion.reflow) { remove(comment) } }
+            if let comment {
+                ownPosts = ownPosts.filter { $0.key != comment && $0.value.parentID != comment }
+                withAnimation(SiteCommentsMotion.reflow) { remove(comment) }
+            }
             show(toast: SiteCommentsWording.gone)
         }
     }
@@ -725,7 +728,8 @@ public struct SiteCommentPerson: Identifiable {
         (phase, moreFailed, showsSpinner, isLoadingMore) = (.loading, false, false, false)
         (loadingReplies, loadedTopPages, nextCursor, hasMore, loadedReplyPages) = ([], 0, nil, false, [:])
         cardTarget = openAt.map { .init(id: $0, marks: true) } ?? startAt.map { .init(id: $0, marks: false) }
-        (openAt, startAt, cardTargetPinned, didMarkCardTarget, postedReplySeek) = (nil, nil, false, false, nil)
+        (openAt, startAt, cardPin, didMarkCardTarget, snapshotParentIDs) = (nil, nil, .init(), false, [])
+        ownPosts = ownPosts.filter { $0.value.comment.isPending }
         spinner?.cancel()
         spinner = Task { [weak self] in
             try? await Task.sleep(for: FixedChoices.commentsLoadingDelay)
@@ -759,18 +763,30 @@ public struct SiteCommentPerson: Identifiable {
 
     private var blockedFriendIDs: Set<String> { Set(mentionFriends().filter(\.isBlocked).map { $0.id.lowercased() }) }
 
-    private func pageContext(for comments: [SiteComment] = []) -> SiteCommentsWindow.PageContext {
-        var (blocked, deleting) = (blockedFriendIDs, Set<UUID>())
-        for comment in comments {
-            if comment.state != .deleted, let author = comment.authorID?.lowercased(), isBlocked(author) { blocked.insert(author) }
-            if isPendingDelete(comment.id) { deleting.insert(comment.id) }
+    private var orderedOwnPosts: [SiteCommentsWindow.OwnPost] { ownPosts.values.sorted { $0.order < $1.order } }
+
+    private func pageContext(
+        for comments: [SiteComment] = [], authors: Set<String> = [], ids: Set<UUID> = [], blockedFriends: Set<String>? = nil
+    ) -> SiteCommentsWindow.PageContext {
+        var (allAuthors, allIDs) = (authors, ids)
+        for comment in comments + ownPosts.values.compactMap(\.parent) {
+            if comment.state != .deleted, let author = comment.authorID?.lowercased() { allAuthors.insert(author) }
+            allIDs.insert(comment.id)
         }
-        if let id = pendingPost?.comment.id, isPendingDelete(id) { deleting.insert(id) }
-        return .init(blocked: blocked, deleting: deleting, pendingPost: pendingPost, account: account, ownID: ownAccountID()?.lowercased())
+        allIDs.formUnion(ownPosts.keys)
+        let blocked = Set(allAuthors.filter { isBlocked($0) }).union(blockedFriends ?? blockedFriendIDs)
+        let deleting = Set(allIDs.filter { isPendingDelete($0) })
+        return .init(blocked: blocked, deleting: deleting, ownPosts: orderedOwnPosts, account: account, ownID: ownAccountID()?.lowercased())
     }
 
     private func finishPage(_ applied: SiteCommentsWindow.PageResult) {
-        if applied.pinnedResolved { cardTargetPinned = false }
+        if applied.pinnedResolved { cardPin.replyID = nil }
+        if let rootID = cardPin.rootID, applied.resolvedRoots.contains(rootID) { cardPin.rootID = nil }
+        snapshotParentIDs.subtract(applied.resolvedRoots)
+        snapshotParentIDs.formUnion(applied.snapshotParents)
+        for id in applied.serverIDs where ownPosts[id]?.parentID.map({ !snapshotParentIDs.contains($0) }) ?? true {
+            ownPosts[id] = nil
+        }
         hiddenDeletes.formUnion(applied.hiddenByDelete)
         if let failed = failedPost, applied.presentIDs.contains(failed.id), comment(failed.id)?.isPending == false { reconcileFailedPost(failed.id) }
     }
@@ -783,10 +799,10 @@ public struct SiteCommentPerson: Identifiable {
         case .failure(.failed(let failure)): .failed(failure)
         case .failure(.off(let off)): .off(off)
         }
-        (loadingReplies, isLoadingMore, loadedReplyPages) = ([], false, [:])
+        (loadingReplies, isLoadingMore, loadedReplyPages, snapshotParentIDs) = ([], false, [:], [])
         if next != .thread {
             (likesInFlight, confirmedLikes, loadedTopPages, nextCursor, hasMore) = ([:], [:], 0, nil, false)
-            (showsGoneNotice, cardTarget, cardTargetPinned, deletingTarget, postedReplySeek) = (false, nil, false, nil, nil)
+            (showsGoneNotice, cardTarget, cardPin, deletingTarget, ownPosts) = (false, nil, .init(), nil, [:])
         }
         // From nothing the state fades in; from another state, the old one leaves first.
         let applied: SiteCommentsWindow.PageResult? = withAnimation(wasLoading ? SiteCommentsMotion.arrive : SiteCommentsMotion.stateLeave) {
@@ -839,7 +855,8 @@ public struct SiteCommentPerson: Identifiable {
                 if mentionsChanged { self.mentionsOn = page.mentionsOn }
                 let applied = withAnimation(SiteCommentsMotion.arrive) {
                     let res = SiteCommentsWindow.applyTopPage(
-                        page, to: &self.threads, replacing: false, pinnedRootID: self.cardTargetPinned ? self.cardTarget?.id : nil,
+                        page, to: &self.threads, replacing: false,
+                        pinnedRootID: self.cardPin.rootID, snapshotParentIDs: self.snapshotParentIDs,
                         context: self.pageContext(for: page.comments)
                     )
                     (self.hasMore, self.nextCursor, self.loadedTopPages) = (page.hasMore, page.next, startTopPages + 1)
@@ -879,7 +896,7 @@ public struct SiteCommentPerson: Identifiable {
             .init(comment: found.comment, parent: found.parent), into: &threads,
             context: pageContext(for: found.parent.map { [$0] } ?? [])
         )
-        cardTargetPinned = placed.pinned
+        cardPin = placed.pin
         hiddenDeletes.formUnion(placed.hiddenByDelete)
         applyCardOutcome(.found(found.comment.id))
     }
@@ -900,7 +917,7 @@ public struct SiteCommentPerson: Identifiable {
             if !didMarkCardTarget, let target = cardTarget { showsGoneNotice = target.marks }
         case .gone:
             if !didMarkCardTarget, let target = cardTarget { showsGoneNotice = target.marks }
-            (cardTarget, cardTargetPinned) = (nil, false)
+            (cardTarget, cardPin) = (nil, .init())
         }
     }
 
@@ -954,10 +971,10 @@ public struct SiteCommentPerson: Identifiable {
                     (self.threads[index].didLoadReplies, self.threads[index].earlierReplies) = (true, 0)
                     return self.refreshWindow()
                 }
-                let pinned = self.cardTargetPinned ? self.cardTarget.flatMap { t in self.threads[index].replies.first { $0.id == t.id } } : nil
+                let pinned = self.cardPin.replyID.flatMap { replyID in self.threads[index].replies.first { $0.id == replyID } }
                 let context = self.pageContext(for: rawReplies.comments + self.threads[index].replies)
                 let applied = withAnimation(SiteCommentsMotion.reflow) {
-                    SiteCommentsWindow.applyReplies(rawReplies, to: &self.threads[index], replacing: fromStart, pinnedReply: pinned, context: context)
+                    SiteCommentsWindow.applyReplies(rawReplies, to: &self.threads[index], replacing: fromStart, pinnedReply: pinned, includeOwnPosts: true, context: context)
                 }
                 self.loadedReplyPages[id] = startPages + rawReplies.pages
                 self.finishPage(applied)
@@ -1172,7 +1189,10 @@ public struct SiteCommentPerson: Identifiable {
             scroll(to: pending.id, atTop: target == nil)
             return
         }
-        pendingPost = SiteCommentsWindow.PendingPost(comment: pending, parentID: target?.thread)
+        var parentSnapshot = target.flatMap { t in threads.first { $0.id == t.thread }?.root }
+        parentSnapshot?.replyCount += 1
+        nextOwnPostOrder += 1
+        ownPosts[pending.id] = .init(comment: pending, parent: parentSnapshot, order: nextOwnPostOrder)
         withAnimation(SiteCommentsMotion.reflow) {
             if position(of: pending.id) == nil {
                 if let target, let index = threads.firstIndex(where: { $0.id == target.thread }) {
@@ -1215,10 +1235,12 @@ public struct SiteCommentPerson: Identifiable {
             Signposts.signposter.endInterval(Signposts.commentsPost, interval)
             guard !self.isClosed else { return }
             self.pendingText = nil
-            let wasPending = self.pendingPost?.comment.id == pending.id
-            if wasPending { self.pendingPost = nil }
+            let wasPending = self.ownPosts[pending.id]?.comment.isPending == true
             switch result {
             case .success(let stored):
+                if wasPending, let entry = self.ownPosts.removeValue(forKey: pending.id), self.accountKey == asker, !self.hiddenDeletes.contains(pending.id) {
+                    self.ownPosts[stored.id] = .init(comment: stored, parent: entry.parent, order: entry.order)
+                }
                 withAnimation(SiteCommentsMotion.quick) {
                     if wasPending, !self.hiddenDeletes.contains(pending.id), self.comment(pending.id)?.isPending == true {
                         self.update(pending.id) { $0 = self.ownComment(stored) }
@@ -1235,10 +1257,9 @@ public struct SiteCommentPerson: Identifiable {
                 Haptic.success.play()
                 // The post's cards count against today's limit.
                 if mentioning != nil { self.readCounts() }
-                // Extend the reply window through the accepted reply so it stays visible (Codex round 54, item 5).
-                if let parentID = target?.thread { self.postedReplySeek = (parentID, stored.id) }
                 self.refreshWindow()
             case .failure where self.accountKey != asker:
+                self.ownPosts[pending.id] = nil
                 // Another account (or none) since the tap, and the post was refused for it
                 // (Messages sends a post only as the account that tapped): the words come back
                 // as plain words, with no names of the old account's friends and no line; the
@@ -1258,6 +1279,7 @@ public struct SiteCommentPerson: Identifiable {
                 }
                 self.refreshWindow()
             case .failure(let failure):
+                self.ownPosts[pending.id] = nil
                 // A concurrent read already confirmed the comment is stored: keep it and do not
                 // restore a retry draft (Codex round 51, item 3).
                 if let existing = self.comment(pending.id), !existing.isPending {
@@ -1402,8 +1424,8 @@ public struct SiteCommentPerson: Identifiable {
         hiddenDeletes.remove(id)
         if isDeleting(id) { settledDeletes.insert(id) }
         if confirmed {
-            if cardTarget?.id == id { (cardTarget, cardTargetPinned) = (nil, false) }
-            if postedReplySeek?.id == id { postedReplySeek = nil }
+            if cardTarget?.id == id { (cardTarget, cardPin) = (nil, .init()) }
+            ownPosts[id] = nil
             refreshWindow()
         }
         return true
@@ -1860,15 +1882,12 @@ public struct SiteCommentPerson: Identifiable {
                 guard !isClosed else { return }
                 wait = gen != windowGeneration ? restoreRetry : min(wait * 2, FixedChoices.commentRestoreRetryCap)
             case .fetched(let raw):
-                let blocked = Set(raw.authorIDs.filter { isBlocked($0) }).union(plan.blockedFriends)
-                let deleting = Set(raw.commentIDs.filter { isPendingDelete($0) })
-                let built = await SiteCommentsWindow.build(
-                    raw: raw, plan: plan, blockedAuthors: blocked, pendingDeleteIDs: deleting,
-                    pendingPost: pendingPost, previous: threads
-                )
+                let ctx = pageContext(authors: raw.authorIDs, ids: raw.commentIDs, blockedFriends: plan.blockedFriends)
+                let built = await SiteCommentsWindow.build(raw: raw, plan: plan, context: ctx, previous: threads)
                 guard !isClosed else { return }
                 if gen != windowGeneration { wait = restoreRetry; continue }
-                if raw.commentIDs.contains(where: { isPendingDelete($0) && !deleting.contains($0) }) { windowDirty = true; continue }
+                let trackedIDs = raw.commentIDs.union(ownPosts.keys).union(ownPosts.values.compactMap(\.parentID))
+                if trackedIDs.contains(where: { isPendingDelete($0) && !ctx.deleting.contains($0) }) { windowDirty = true; continue }
                 wait = restoreRetry
                 applyWindow(built)
             }
@@ -1883,10 +1902,6 @@ public struct SiteCommentPerson: Identifiable {
         if let failedThread = failedPost?.thread {
             replyPlans[failedThread] = .init(pages: max(1, loadedReplyPages[failedThread] ?? 1), exhausted: true)
         }
-        if let seek = postedReplySeek {
-            let base = replyPlans[seek.parent] ?? .init(pages: max(1, loadedReplyPages[seek.parent] ?? 1), exhausted: false)
-            replyPlans[seek.parent] = .init(pages: base.pages, exhausted: base.exhausted, untilID: seek.id)
-        }
         return .init(
             host: host, topPages: max(1, loadedTopPages), topExhausted: loadedTopPages > 0 && !hasMore,
             replyPlans: replyPlans, expandedIDs: Set(threads.filter(\.isExpanded).map(\.id)),
@@ -1898,7 +1913,13 @@ public struct SiteCommentPerson: Identifiable {
     private func applyWindow(_ built: SiteCommentsWindow.Built) {
         let wasLoading = phase == .loading
         if wasLoading { spinner?.cancel() }
-        let (updated, present) = SiteCommentsWindow.finalizeWindow(built, current: threads, context: pageContext())
+        // Drop local own posts once a window read contains their id or shows their parent gone (Codex round 55, items 1–3).
+        ownPosts = ownPosts.filter { !built.dropsOwnPost($0.value) }
+        let (updated, present, snapshots) = SiteCommentsWindow.finalizeWindow(built, current: threads, context: pageContext())
+        for (id, post) in ownPosts {
+            if let parentID = post.parentID, built.readRootIDs.contains(parentID), !isPendingDelete(parentID),
+               let freshParent = updated.first(where: { $0.id == parentID })?.root { ownPosts[id]?.parent = freshParent }
+        }
         hiddenDeletes.formUnion(built.hiddenByDelete)
         let (mentionsChanged, readOnlyChanged) = (built.mentionsOn != mentionsOn, built.isReadOnly != isReadOnly)
         if mentionsChanged { mentionsOn = built.mentionsOn }
@@ -1914,7 +1935,7 @@ public struct SiteCommentPerson: Identifiable {
         }
         if changed { windowVersion += 1 }
         loadedReplyPages = built.replyPages.filter { id, _ in threads.contains { $0.id == id } }
-        (cardTargetPinned, postedReplySeek) = (built.cardTargetPinned, nil)
+        (cardPin, snapshotParentIDs) = (built.cardPin, snapshots)
         windowReadsForTesting += 1
         applyCardOutcome(built.cardOutcome)
         if let failed = failedPost, present.contains(failed.id), let shown = comment(failed.id), !shown.isPending {
@@ -1998,10 +2019,9 @@ public struct SiteCommentPerson: Identifiable {
         handledDeleteRefusals.remove(id)
         if isDeleting(id) { settledDeletes.insert(id) }
         if failedPost?.id == id { failedPost = nil }
-        if pendingPost?.comment.id == id { pendingPost = nil }
+        ownPosts[id] = nil
         if deletingTarget == id { deletingTarget = nil }
-        if cardTarget?.id == id { (cardTarget, cardTargetPinned) = (nil, false) }
-        if postedReplySeek?.id == id { postedReplySeek = nil }
+        if cardTarget?.id == id { (cardTarget, cardPin) = (nil, .init()) }
         if let place = position(of: id), comment(id)?.state != .deleted { hideForDelete(id, at: place) }
         refreshWindow()
     }
@@ -2062,6 +2082,7 @@ public struct SiteCommentPerson: Identifiable {
     }
 
     private func update(_ id: UUID, _ change: (inout SiteComment) -> Void) {
+        if ownPosts[id] != nil { change(&ownPosts[id]!.comment) }
         guard let (thread, reply) = position(of: id) else { return }
         if let reply { change(&threads[thread].replies[reply]) } else { change(&threads[thread].root) }
     }

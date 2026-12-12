@@ -409,8 +409,9 @@ import Testing
         SiteCommentsModel(host: "nytimes.com", account: account, client: client, openAt: openAt)
     }
 
-    private func until(_ condition: @MainActor () -> Bool) async {
+    private func until(sourceLocation: SourceLocation = #_sourceLocation, _ condition: @MainActor () -> Bool) async {
         for _ in 0..<400 where !condition() { try? await Task.sleep(for: .milliseconds(5)) }
+        if !condition() { Issue.record("Timed out waiting for condition", sourceLocation: sourceLocation) }
     }
 
     @Test func pagesAndRepliesFollowTheServersCursors() async {
@@ -2362,26 +2363,31 @@ import Testing
         // Load the first 20 replies, then trigger a window re-read.
         model.moreReplies(of: parent.id)
         await until { model.threads[0].didLoadReplies && model.isIdleForTesting }
+        #expect(model.threads[0].didLoadReplies && model.isIdleForTesting)
         #expect(model.threads[0].hasMoreReplies)
 
         model.nameRemoved(from: parent.id, account: "me")
         await until { model.windowReadsForTesting >= 1 && model.isIdleForTesting }
+        #expect(model.windowReadsForTesting >= 1 && model.isIdleForTesting, "window re-read completed before checking order (Codex round 55, item 5)")
         #expect(model.threads[0].replies.map(\.id) == replies[0..<20].map(\.id) + [target.id])
 
         // Tap More Replies twice: pinned reply 45 stays after 1–40, then settles into 1–50.
         model.moreReplies(of: parent.id)
         await until { model.threads[0].replies.count == 41 && model.isIdleForTesting }
+        #expect(model.isIdleForTesting)
         #expect(model.threads[0].replies.map(\.id) == replies[0..<40].map(\.id) + [target.id])
         #expect(model.threads[0].hasMoreReplies)
 
         model.moreReplies(of: parent.id)
         await until { model.threads[0].replies.count == 50 && model.isIdleForTesting }
+        #expect(model.isIdleForTesting)
         #expect(model.threads[0].replies.map(\.id) == replies.map(\.id), "settled order matches a fresh read 1–50")
         #expect(!model.threads[0].hasMoreReplies)
     }
 
-    /// Codex round 54, item 5: posting a reply under a root with 40 existing replies while only
-    /// the first 20 are loaded extends the ensuing re-read through the new reply so it stays visible.
+    /// Codex round 54, item 5 / round 55, items 1 & 5: posting a reply under a root with 40 existing
+    /// replies while only the first 20 are loaded keeps the confirmed reply locally across re-reads
+    /// without seeking, and drops the local copy once paging reaches it.
     @Test func row_c54_5_confirmedReplyInLongThreadStaysVisibleAfterReread() async {
         let client = Client()
         let base = Date(timeIntervalSince1970: 1_700_000_000)
@@ -2402,6 +2408,7 @@ import Testing
         await model.load()
         model.toggleReplies(of: parent.id)
         await until { model.threads[0].didLoadReplies && model.isIdleForTesting }
+        #expect(model.threads[0].didLoadReplies && model.isIdleForTesting)
         #expect(model.threads[0].replies.map(\.id) == replies[0..<20].map(\.id))
         #expect(model.threads[0].hasMoreReplies)
 
@@ -2411,15 +2418,303 @@ import Testing
         model.draft = "reply 41"
         model.post()
         await until { !model.isPosting && model.windowReadsForTesting >= 1 && model.isIdleForTesting }
-        #expect(model.threads[0].replies.map(\.id) == replies.map(\.id) + [postedID], "confirmed reply stays visible after re-read")
+        #expect(!model.isPosting && model.windowReadsForTesting >= 1 && model.isIdleForTesting)
+        #expect(model.threads[0].replies.map(\.id) == replies[0..<20].map(\.id) + [postedID], "confirmed reply stays visible after re-read")
         #expect(model.threads[0].replies.last?.isPending == false)
         #expect(model.threads[0].replies.last?.body == "reply 41")
-        #expect(!model.threads[0].hasMoreReplies)
+        #expect(model.threads[0].hasMoreReplies)
 
-        // A later window re-read keeps the extended reply window and the new reply visible.
+        // A later window re-read keeps the confirmed reply visible until paging reaches it.
         model.friendsChanged(blocksChanged: ["other"])
         await until { model.windowReadsForTesting >= 2 && model.isIdleForTesting }
+        #expect(model.windowReadsForTesting >= 2 && model.isIdleForTesting)
+        #expect(model.threads[0].replies.map(\.id) == replies[0..<20].map(\.id) + [postedID])
+
+        // Paging through the remaining replies settles into server order without duplicating `postedID`.
+        model.moreReplies(of: parent.id)
+        await until { model.threads[0].replies.count == 41 && model.isIdleForTesting }
+        #expect(model.isIdleForTesting)
         #expect(model.threads[0].replies.map(\.id) == replies.map(\.id) + [postedID])
+
+        model.moreReplies(of: parent.id)
+        await until { !model.threads[0].hasMoreReplies && model.isIdleForTesting }
+        #expect(!model.threads[0].hasMoreReplies && model.isIdleForTesting)
+        #expect(model.threads[0].replies.map(\.id) == replies.map(\.id) + [postedID])
+    }
+
+    /// Codex round 55, item 1: posting reply 1,001 under a 1,000-reply thread with only the first
+    /// page loaded keeps the confirmed reply visible across window re-reads without a 50-page seek.
+    @Test func row_c55_1_reply1001Under1000ReplyThreadStaysVisibleAfterReread() async {
+        let client = Client()
+        let base = Date(timeIntervalSince1970: 1_700_000_000)
+        let parent = SiteComment(authorID: "a", handle: "ana", body: "long root", created: base, replyCount: 1000)
+        let replies = (1...1000).map { i in
+            SiteComment(authorID: "u\(i)", handle: "u\(i)", body: "reply \(i)", created: base.addingTimeInterval(TimeInterval(i)))
+        }
+        var replyPages: [String?: SiteCommentsPage] = [:]
+        for pageIndex in 0..<50 {
+            let start = pageIndex * 20
+            let key: String? = pageIndex == 0 ? nil : "\(start)"
+            let next: String? = pageIndex == 49 ? nil : "\(start + 20)"
+            replyPages[key] = SiteCommentsPage(comments: Array(replies[start..<(start + 20)]), next: next)
+        }
+        client.pages = [nil: SiteCommentsPage(comments: [parent])]
+        client.repliesByParent = [parent.id: replyPages]
+
+        let model = model(client)
+        defer { model.close() }
+        await model.load()
+        model.toggleReplies(of: parent.id)
+        await until { model.threads[0].didLoadReplies && model.isIdleForTesting }
+        #expect(model.threads[0].didLoadReplies && model.isIdleForTesting)
+        #expect(model.threads[0].replies.map(\.id) == replies[0..<20].map(\.id))
+
+        let postedID = UUID()
+        client.enqueueID(postedID)
+        model.reply(to: model.threads[0].root)
+        model.draft = "reply 1001"
+        model.post()
+        await until { !model.isPosting && model.windowReadsForTesting >= 1 && model.isIdleForTesting }
+        #expect(!model.isPosting && model.windowReadsForTesting >= 1 && model.isIdleForTesting)
+        #expect(model.threads[0].replies.map(\.id) == replies[0..<20].map(\.id) + [postedID])
+        #expect(model.threads[0].replies.last?.isPending == false)
+        #expect(model.threads[0].replies.last?.body == "reply 1001")
+        #expect(model.threads[0].hasMoreReplies)
+        #expect(client.replyReads.count == 2, "only loaded page 1 was read initially and on re-read")
+
+        // A later window re-read still keeps reply 1,001 visible.
+        model.friendsChanged(blocksChanged: ["other"])
+        await until { model.windowReadsForTesting >= 2 && model.isIdleForTesting }
+        #expect(model.windowReadsForTesting >= 2 && model.isIdleForTesting)
+        #expect(model.threads[0].replies.map(\.id) == replies[0..<20].map(\.id) + [postedID])
+        #expect(model.threads[0].replies.last?.isPending == false)
+    }
+
+    /// Codex round 55, item 2: posting under parent A while holding its re-read, then posting under
+    /// parent B keeps both confirmed replies visible when the coalesced replacement re-read lands.
+    @Test func row_c55_2_twoParentsHeldFirstRereadKeepsBothConfirmedReplies() async {
+        let client = Client()
+        let base = Date(timeIntervalSince1970: 1_700_000_000)
+        let parentA = SiteComment(authorID: "a", handle: "ana", body: "root A", created: base, replyCount: 40)
+        let parentB = SiteComment(authorID: "b", handle: "ben", body: "root B", created: base.addingTimeInterval(1), replyCount: 40)
+        let repliesA = (1...40).map { i in
+            SiteComment(authorID: "ua\(i)", handle: "ua\(i)", body: "A \(i)", created: base.addingTimeInterval(TimeInterval(i)))
+        }
+        let repliesB = (1...40).map { i in
+            SiteComment(authorID: "ub\(i)", handle: "ub\(i)", body: "B \(i)", created: base.addingTimeInterval(TimeInterval(i)))
+        }
+        client.pages = [nil: SiteCommentsPage(comments: [parentA, parentB])]
+        client.repliesByParent = [
+            parentA.id: [
+                nil: SiteCommentsPage(comments: Array(repliesA[0..<20]), next: "20"),
+                "20": SiteCommentsPage(comments: Array(repliesA[20..<40]), next: nil),
+            ],
+            parentB.id: [
+                nil: SiteCommentsPage(comments: Array(repliesB[0..<20]), next: "20"),
+                "20": SiteCommentsPage(comments: Array(repliesB[20..<40]), next: nil),
+            ],
+        ]
+
+        let model = model(client)
+        defer { model.close() }
+        await model.load()
+        model.toggleReplies(of: parentA.id)
+        model.toggleReplies(of: parentB.id)
+        await until { model.threads[0].didLoadReplies && model.threads[1].didLoadReplies && model.isIdleForTesting }
+        #expect(model.threads[0].didLoadReplies && model.threads[1].didLoadReplies && model.isIdleForTesting)
+
+        // Hold the first post's window re-read so post B supersedes it while in flight.
+        let firstRereadStarted = ReadGate(), firstRereadHold = ReadGate()
+        client.holdNextRead(cursor: nil, started: firstRereadStarted, hold: firstRereadHold, snapshotBeforeHold: false)
+
+        let postedA = UUID()
+        client.enqueueID(postedA)
+        model.reply(to: model.threads[0].root)
+        model.draft = "reply A 41"
+        model.post()
+        await firstRereadStarted.wait()
+        await until { !model.isPosting }
+        #expect(!model.isPosting)
+
+        let postedB = UUID()
+        client.enqueueID(postedB)
+        model.reply(to: model.threads[1].root)
+        model.draft = "reply B 41"
+        model.post()
+        await until { !model.isPosting && client.posts.count == 2 }
+        #expect(!model.isPosting && client.posts.count == 2)
+
+        await firstRereadHold.open()
+        await until { model.windowReadsForTesting >= 1 && model.isIdleForTesting }
+        #expect(model.windowReadsForTesting >= 1 && model.isIdleForTesting)
+        #expect(model.threads[0].replies.map(\.id) == repliesA[0..<20].map(\.id) + [postedA], "parent A keeps its confirmed reply")
+        #expect(model.threads[0].replies.last?.isPending == false)
+        #expect(model.threads[1].replies.map(\.id) == repliesB[0..<20].map(\.id) + [postedB], "parent B keeps its confirmed reply")
+        #expect(model.threads[1].replies.last?.isPending == false)
+
+        // A follow-up re-read keeps both confirmed replies visible.
+        model.friendsChanged(blocksChanged: ["other"])
+        await until { model.windowReadsForTesting >= 2 && model.isIdleForTesting }
+        #expect(model.windowReadsForTesting >= 2 && model.isIdleForTesting)
+        #expect(model.threads[0].replies.map(\.id) == repliesA[0..<20].map(\.id) + [postedA])
+        #expect(model.threads[1].replies.map(\.id) == repliesB[0..<20].map(\.id) + [postedB])
+    }
+
+    /// Codex round 55, item 3: when a nonfriend's root moves beyond the loaded top-level pages
+    /// while our reply posts, both the parent snapshot and confirmed reply stay visible after the
+    /// loaded rows, then move into the parent's server position once paging reaches it.
+    @Test func row_c55_3_parentMovingPastLoadedPagesKeepsParentAndConfirmedReply() async {
+        let client = Client()
+        let base = Date(timeIntervalSince1970: 1_700_000_000)
+        let other = SiteComment(authorID: "o", handle: "otto", body: "top", created: base)
+        let parent = SiteComment(authorID: "a", handle: "ana", body: "boundary parent", created: base.addingTimeInterval(1), replyCount: 1)
+        let newerRoot = SiteComment(authorID: "n", handle: "nora", body: "newer root", created: base.addingTimeInterval(2))
+        client.pages = [
+            nil: SiteCommentsPage(comments: [other, parent], next: "p2"),
+            "p2": SiteCommentsPage(comments: [sam], next: nil),
+        ]
+        client.repliesByParent = [parent.id: [nil: SiteCommentsPage(comments: [leo], next: nil)]]
+
+        let model = model(client)
+        defer { model.close() }
+        await model.load()
+        model.toggleReplies(of: parent.id)
+        await until { model.threads[1].didLoadReplies && model.isIdleForTesting }
+        #expect(model.threads[1].didLoadReplies && model.isIdleForTesting)
+
+        // Hold Post so a newer top-level comment shifts `parent` onto page 2 before the re-read.
+        let postStarted = ReadGate(), postHold = ReadGate()
+        client.postStarted = postStarted
+        client.postHold = postHold
+        let postedID = UUID()
+        client.enqueueID(postedID)
+        model.reply(to: model.threads[1].root)
+        model.draft = "reply across boundary"
+        model.post()
+        await postStarted.wait()
+
+        client.pages = [
+            nil: SiteCommentsPage(comments: [newerRoot, other], next: "p2"),
+            "p2": SiteCommentsPage(comments: [parent, sam], next: nil),
+        ]
+        client.postStarted = nil
+        client.postHold = nil
+        await postHold.open()
+
+        await until { !model.isPosting && model.windowReadsForTesting >= 1 && model.isIdleForTesting }
+        #expect(!model.isPosting && model.windowReadsForTesting >= 1 && model.isIdleForTesting)
+        #expect(model.threads.map(\.id) == [newerRoot.id, other.id, parent.id], "absent parent snapshot shows after loaded rows")
+        #expect(model.threads[2].replies.map(\.id) == [postedID], "confirmed reply stays visible under parent snapshot")
+        #expect(model.threads[2].replies[0].isPending == false)
+        #expect(model.threads[2].earlierReplies == 1)
+
+        // Paging to page 2 moves `parent` into its server position before `sam`, then loading its
+        // replies settles to server truth and drops the local copy.
+        model.loadMore()
+        await until { !model.hasMore && model.isIdleForTesting }
+        #expect(!model.hasMore && model.isIdleForTesting)
+        #expect(model.threads.map(\.id) == [newerRoot.id, other.id, parent.id, sam.id])
+        #expect(model.threads[2].replies.map(\.id) == [postedID])
+
+        model.moreReplies(of: parent.id)
+        await until { model.threads[2].didLoadReplies && model.isIdleForTesting }
+        #expect(model.threads[2].didLoadReplies && model.isIdleForTesting)
+        #expect(model.threads[2].replies.map(\.id) == [leo.id, postedID])
+
+        model.friendsChanged(blocksChanged: ["other"])
+        await until { model.windowReadsForTesting >= 2 && model.isIdleForTesting }
+        #expect(model.windowReadsForTesting >= 2 && model.isIdleForTesting)
+        #expect(model.threads.map(\.id) == [newerRoot.id, other.id, parent.id, sam.id])
+        #expect(model.threads[2].replies.map(\.id) == [leo.id, postedID])
+    }
+
+    /// Codex round 55, item 4 / independent round 49, item 1: opening a card for a reply whose
+    /// parent is on top-level page 2 and whose reply is on reply page 2 resolves each pinned
+    /// position independently when paging reaches them, in either order.
+    @Test func row_c55_4_cardPinnedParentOnPageTwoMovesToServerPosition() async {
+        func makeFixture() -> (Client, SiteComment, SiteComment, SiteComment, SiteComment, [SiteComment], SiteComment) {
+            let client = Client()
+            let base = Date(timeIntervalSince1970: 1_700_000_000)
+            let page1Root = SiteComment(authorID: "p1", handle: "pat", body: "page 1", created: base)
+            let beforeParent = SiteComment(authorID: "b1", handle: "ben", body: "page 2 first", created: base.addingTimeInterval(1))
+            let parent = SiteComment(authorID: "a", handle: "ana", body: "page 2 parent", created: base.addingTimeInterval(2), replyCount: 25)
+            let afterParent = SiteComment(authorID: "a2", handle: "ari", body: "page 2 last", created: base.addingTimeInterval(3))
+            let replies = (1...25).map { i in
+                SiteComment(authorID: "u\(i)", handle: "u\(i)", body: "reply \(i)", created: base.addingTimeInterval(TimeInterval(10 + i)))
+            }
+            let target = replies[24]
+            client.pages = [
+                nil: SiteCommentsPage(comments: [page1Root], next: "p2"),
+                "p2": SiteCommentsPage(comments: [beforeParent, parent, afterParent], next: nil),
+            ]
+            client.repliesByParent = [
+                parent.id: [
+                    nil: SiteCommentsPage(comments: Array(replies[0..<20]), next: "20"),
+                    "20": SiteCommentsPage(comments: Array(replies[20..<25]), next: nil),
+                ],
+            ]
+            client.stored = [target.id: (target, parent), parent.id: (parent, nil)]
+            return (client, page1Root, beforeParent, parent, afterParent, replies, target)
+        }
+
+        // Order 1: top-level page 2 loads first, moving the parent, then reply pages 1–2 resolve the reply.
+        do {
+            let (client, page1Root, beforeParent, parent, afterParent, replies, target) = makeFixture()
+            let model = model(client, openAt: target.id)
+            defer { model.close() }
+            await model.load()
+            #expect(model.threads.map(\.id) == [parent.id, page1Root.id], "parent starts pinned at top")
+            #expect(model.threads[0].replies.map(\.id) == [target.id])
+            #expect(model.threads[0].earlierReplies == 24)
+
+            model.loadMore()
+            await until { !model.hasMore && model.isIdleForTesting }
+            #expect(!model.hasMore && model.isIdleForTesting)
+            #expect(model.threads.map(\.id) == [page1Root.id, beforeParent.id, parent.id, afterParent.id], "parent moves into its page-2 server position")
+            #expect(model.threads[2].replies.map(\.id) == [target.id], "pinned reply stays attached")
+
+            model.moreReplies(of: parent.id)
+            await until { model.threads[2].didLoadReplies && model.isIdleForTesting }
+            #expect(model.threads[2].didLoadReplies && model.isIdleForTesting)
+            #expect(model.threads[2].replies.map(\.id) == replies[0..<20].map(\.id) + [target.id])
+
+            model.moreReplies(of: parent.id)
+            await until { model.threads[2].replies.count == 25 && model.isIdleForTesting }
+            #expect(model.isIdleForTesting)
+            #expect(model.threads[2].replies.map(\.id) == replies.map(\.id))
+            #expect(!model.threads[2].hasMoreReplies)
+
+            model.friendsChanged(blocksChanged: ["other"])
+            await until { model.windowReadsForTesting >= 1 && model.isIdleForTesting }
+            #expect(model.windowReadsForTesting >= 1 && model.isIdleForTesting)
+            #expect(model.threads.map(\.id) == [page1Root.id, beforeParent.id, parent.id, afterParent.id])
+            #expect(model.threads[2].replies.map(\.id) == replies.map(\.id))
+        }
+
+        // Order 2: reply pages 1–2 resolve the reply first, then top-level page 2 still moves the parent.
+        do {
+            let (client, page1Root, beforeParent, parent, afterParent, replies, target) = makeFixture()
+            let model = model(client, openAt: target.id)
+            defer { model.close() }
+            await model.load()
+            #expect(model.threads.map(\.id) == [parent.id, page1Root.id])
+
+            model.moreReplies(of: parent.id)
+            await until { model.threads[0].didLoadReplies && model.isIdleForTesting }
+            #expect(model.threads[0].didLoadReplies && model.isIdleForTesting)
+            #expect(model.threads[0].replies.map(\.id) == replies[0..<20].map(\.id) + [target.id])
+
+            model.moreReplies(of: parent.id)
+            await until { model.threads[0].replies.count == 25 && model.isIdleForTesting }
+            #expect(model.isIdleForTesting)
+            #expect(model.threads[0].replies.map(\.id) == replies.map(\.id))
+
+            model.loadMore()
+            await until { !model.hasMore && model.isIdleForTesting }
+            #expect(!model.hasMore && model.isIdleForTesting)
+            #expect(model.threads.map(\.id) == [page1Root.id, beforeParent.id, parent.id, afterParent.id], "parent still moves after reply already settled")
+            #expect(model.threads[2].replies.map(\.id) == replies.map(\.id))
+        }
     }
 }
 #endif

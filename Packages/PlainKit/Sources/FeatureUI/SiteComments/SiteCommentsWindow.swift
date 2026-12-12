@@ -10,9 +10,19 @@ nonisolated enum SiteCommentsWindow {
         var marks: Bool
     }
 
-    struct PendingPost: Sendable {
+    /// A comment posted in this sheet (pending or confirmed) kept locally until a window read
+    /// contains it or shows its parent gone (Codex round 55, items 1–3).
+    struct OwnPost: Sendable {
         var comment: SiteComment
-        var parentID: UUID?
+        var parent: SiteComment?
+        var order: Int
+        var parentID: UUID? { parent?.id }
+    }
+
+    /// Tracks a card-pinned root and reply separately so paging resolves each independently (Codex round 55, item 4).
+    struct CardPin: Equatable, Sendable {
+        var rootID: UUID?
+        var replyID: UUID?
     }
 
     struct CardFound: Sendable {
@@ -23,8 +33,6 @@ nonisolated enum SiteCommentsWindow {
     struct ReplyPlan: Sendable {
         var pages: Int
         var exhausted: Bool
-        /// Follow reply cursors until this reply id appears or the list ends (Codex round 54, item 5).
-        var untilID: UUID? = nil
     }
 
     struct Plan: Sendable {
@@ -54,6 +62,7 @@ nonisolated enum SiteCommentsWindow {
         var replies: [UUID: RawReplies]
         var cardFound: CardFound?
         var cardLookedUp: Bool
+        var goneParents: Set<UUID>
         var authorIDs: Set<String>
         var commentIDs: Set<UUID>
         var lastTopPageIDs: Set<UUID>
@@ -85,16 +94,26 @@ nonisolated enum SiteCommentsWindow {
         var hiddenByDelete: Set<UUID>
         var forceExpanded: Set<UUID>
         var cardOutcome: CardOutcome
-        var cardTargetPinned: Bool
+        var cardPin: CardPin
         var presentIDs: Set<UUID>
+        var readIDs: Set<UUID>
+        var readRootIDs: Set<UUID>
+        var goneParents: Set<UUID>
+        var snapshotParentIDs: Set<UUID>
         var lastTopPageHadVisible: Bool
         var exhaustedEmptyBudget: Bool
+
+        /// True once this read already contains `post` or proves its parent gone (Codex round 55, items 1–3).
+        func dropsOwnPost(_ post: OwnPost) -> Bool {
+            readIDs.contains(post.comment.id)
+                || post.parentID.map { goneParents.contains($0) || (topNext == nil && !readRootIDs.contains($0)) } == true
+        }
     }
 
     struct PageContext: Sendable {
         var blocked: Set<String>
         var deleting: Set<UUID>
-        var pendingPost: PendingPost?
+        var ownPosts: [OwnPost]
         var account: SiteCommentsAccount
         var ownID: String?
     }
@@ -104,55 +123,39 @@ nonisolated enum SiteCommentsWindow {
         var hiddenByDelete: Set<UUID>
         var presentIDs: Set<UUID>
         var pinnedResolved: Bool
+        var resolvedRoots: Set<UUID> = []
+        var serverIDs: Set<UUID> = []
+        var snapshotParents: Set<UUID> = []
     }
 
     /// Reads the loaded top-level pages, every expanded reply list through its loaded cursor, and
     /// the card navigation target (if outside the loaded pages) off the main actor.
     static func fetch(_ plan: Plan, client: any SiteCommentsClient) async -> FetchResult {
-        var topComments: [SiteComment] = []
-        var topPages = 0
-        var cursor: String?
-        var lastTop: SiteCommentsPage?
-        var seenTop: Set<UUID> = []
-        var lastTopPageIDs: Set<UUID> = []
-        var lastPageHadVisible = false
-        var emptyLeft = 5
+        var (topComments, topPages, cursor, lastTop) = ([SiteComment](), 0, Optional<String>.none, Optional<SiteCommentsPage>.none)
+        var (seenTop, lastTopPageIDs, lastPageHadVisible, emptyLeft) = (Set<UUID>(), Set<UUID>(), false, 5)
         let maxTop = plan.topExhausted ? max(plan.topPages + 10, 50) : plan.topPages + 6
         while topPages < maxTop {
             if Task.isCancelled { return .failed(.server) }
             let page: SiteCommentsPage
-            do throws(SiteCommentsReadError) {
-                page = try await client.read(host: plan.host, cursor: cursor)
-            } catch {
+            do throws(SiteCommentsReadError) { page = try await client.read(host: plan.host, cursor: cursor) } catch {
                 switch error {
                 case .off(let off): return .off(off)
                 case .failed(let failure): return .failed(failure)
                 }
             }
             topComments.append(contentsOf: page.comments)
-            var pageNewIDs: Set<UUID> = []
-            var pageHasVisible = false
+            var (pageNewIDs, pageHasVisible) = (Set<UUID>(), false)
             for comment in page.comments where seenTop.insert(comment.id).inserted {
                 pageNewIDs.insert(comment.id)
                 if !isHidden(comment, plan.blockedFriends) { pageHasVisible = true }
             }
-            lastTopPageIDs = pageNewIDs
-            lastPageHadVisible = pageHasVisible
-            lastTop = page
-            topPages += 1
+            (lastTopPageIDs, lastPageHadVisible, lastTop, topPages) = (pageNewIDs, pageHasVisible, page, topPages + 1)
             guard let next = page.next, next != cursor else { break }
-            if plan.topExhausted {
-                cursor = next
-                continue
-            }
+            if plan.topExhausted { cursor = next; continue }
             if topPages >= plan.topPages {
                 // Judge visibility on the newly requested page so paging does not stall behind a
                 // blocked page after a nonempty earlier page (Codex round 53, item 5).
-                if !pageHasVisible, emptyLeft > 0 {
-                    emptyLeft -= 1
-                    cursor = next
-                    continue
-                }
+                if !pageHasVisible, emptyLeft > 0 { emptyLeft -= 1; cursor = next; continue }
                 break
             }
             cursor = next
@@ -160,9 +163,7 @@ nonisolated enum SiteCommentsWindow {
         guard let lastTop else { return .failed(.server) }
         let exhaustedEmptyBudget = !lastPageHadVisible && lastTop.next != nil && (emptyLeft == 0 || topPages >= maxTop)
 
-        var replies: [UUID: RawReplies] = [:]
-        var goneParents: Set<UUID> = []
-        var fetchedParents: Set<UUID> = []
+        var (replies, goneParents, fetchedParents) = ([UUID: RawReplies](), Set<UUID>(), Set<UUID>())
         for comment in topComments where plan.replyPlans[comment.id] != nil && fetchedParents.insert(comment.id).inserted {
             guard let rPlan = plan.replyPlans[comment.id] else { continue }
             switch await fetchReplies(of: comment.id, host: plan.host, plan: rPlan, blocked: plan.blockedFriends, client: client) {
@@ -174,51 +175,42 @@ nonisolated enum SiteCommentsWindow {
         }
         if !goneParents.isEmpty { topComments.removeAll { goneParents.contains($0.id) } }
 
-        var cardFound: CardFound?
-        var cardLookedUp = false
-        if let target = plan.cardTarget {
-            let inTop = topComments.contains { $0.id == target.id }
-            let inReplies = !inTop && replies.values.contains { $0.comments.contains { $0.id == target.id } }
-            if !inTop, !inReplies {
-                cardLookedUp = true
-                do throws(SiteCommentsReadError) {
-                    if let found = try await client.one(target.id, host: plan.host) {
-                        cardFound = CardFound(comment: found.comment, parent: found.parent)
-                    }
-                } catch {
-                    switch error {
-                    case .off(let off): return .off(off)
-                    case .failed(let failure): return .failed(failure)
-                    }
+        var (cardFound, cardLookedUp) = (Optional<CardFound>.none, false)
+        if let target = plan.cardTarget,
+           !topComments.contains(where: { $0.id == target.id }),
+           !replies.values.contains(where: { $0.comments.contains { $0.id == target.id } })
+        {
+            cardLookedUp = true
+            do throws(SiteCommentsReadError) {
+                if let found = try await client.one(target.id, host: plan.host) {
+                    cardFound = CardFound(comment: found.comment, parent: found.parent)
                 }
-                let pinnedRoot = cardFound?.parent?.id ?? cardFound?.comment.id
-                if let rootID = pinnedRoot, !fetchedParents.contains(rootID), let rPlan = plan.replyPlans[rootID] {
-                    switch await fetchReplies(of: rootID, host: plan.host, plan: rPlan, blocked: plan.blockedFriends, client: client) {
-                    case .success(let rawReplies): replies[rootID] = rawReplies
-                    case .failure(.changed(.off)): return .offReadNeeded
-                    case .failure(.changed(.gone)): cardFound = nil
-                    case .failure(let error): return .failed(error == .offline ? .offline : .server)
-                    }
+            } catch {
+                switch error {
+                case .off(let off): return .off(off)
+                case .failed(let failure): return .failed(failure)
+                }
+            }
+            if let rootID = cardFound?.parent?.id ?? cardFound?.comment.id, !fetchedParents.contains(rootID), let rPlan = plan.replyPlans[rootID] {
+                switch await fetchReplies(of: rootID, host: plan.host, plan: rPlan, blocked: plan.blockedFriends, client: client) {
+                case .success(let rawReplies): replies[rootID] = rawReplies
+                case .failure(.changed(.off)): return .offReadNeeded
+                case .failure(.changed(.gone)): cardFound = nil; goneParents.insert(rootID)
+                case .failure(let error): return .failed(error == .offline ? .offline : .server)
                 }
             }
         }
 
-        var authorIDs: Set<String> = []
-        var commentIDs: Set<UUID> = []
-        func record(_ comment: SiteComment) {
+        var (authorIDs, commentIDs) = (Set<String>(), Set<UUID>())
+        let allComments = topComments + replies.values.flatMap(\.comments) + (cardFound.map { [$0.comment] + ($0.parent.map { [$0] } ?? []) } ?? [])
+        for comment in allComments {
             commentIDs.insert(comment.id)
             if comment.state != .deleted, let author = comment.authorID?.lowercased() { authorIDs.insert(author) }
-        }
-        for comment in topComments { record(comment) }
-        for rawReplies in replies.values { for reply in rawReplies.comments { record(reply) } }
-        if let cardFound {
-            record(cardFound.comment)
-            if let parent = cardFound.parent { record(parent) }
         }
         return .fetched(Raw(
             topComments: topComments, topPages: topPages, topNext: lastTop.next,
             isReadOnly: lastTop.isReadOnly, mentionsOn: lastTop.mentionsOn,
-            replies: replies, cardFound: cardFound, cardLookedUp: cardLookedUp,
+            replies: replies, cardFound: cardFound, cardLookedUp: cardLookedUp, goneParents: goneParents,
             authorIDs: authorIDs, commentIDs: commentIDs,
             lastTopPageIDs: lastTopPageIDs, exhaustedEmptyBudget: exhaustedEmptyBudget
         ))
@@ -235,43 +227,26 @@ nonisolated enum SiteCommentsWindow {
         of parent: UUID, host: String, from startCursor: String? = nil, plan: ReplyPlan,
         blocked: Set<String>, client: any SiteCommentsClient
     ) async -> Result<RawReplies, SiteCommentsActionError> {
-        var comments: [SiteComment] = []
-        var pages = 0
-        var cursor = startCursor
-        var last: SiteCommentsPage?
-        var seen: Set<UUID> = []
-        var foundTarget = false
-        var emptyLeft = 5
-        let maxPages = (plan.exhausted || plan.untilID != nil) ? max(plan.pages + 10, 50) : plan.pages + 6
+        var (comments, pages, cursor, last) = ([SiteComment](), 0, startCursor, Optional<SiteCommentsPage>.none)
+        var (seen, emptyLeft) = (Set<UUID>(), 5)
+        let maxPages = plan.exhausted ? max(plan.pages + 10, 50) : plan.pages + 6
         while pages < maxPages {
             if Task.isCancelled { return .failure(.server) }
             let page: SiteCommentsPage
-            do throws(SiteCommentsActionError) {
-                page = try await client.replies(to: parent, host: host, cursor: cursor)
-            } catch {
-                return .failure(error)
-            }
+            do throws(SiteCommentsActionError) { page = try await client.replies(to: parent, host: host, cursor: cursor) }
+            catch { return .failure(error) }
             comments.append(contentsOf: page.comments)
             var pageHasVisible = false
             for comment in page.comments where seen.insert(comment.id).inserted {
-                if comment.id == plan.untilID { foundTarget = true }
                 if !isHidden(comment, blocked) { pageHasVisible = true }
             }
-            last = page
-            pages += 1
+            (last, pages) = (page, pages + 1)
             guard let next = page.next, next != cursor else { break }
-            if plan.exhausted || (plan.untilID != nil && !foundTarget) {
-                cursor = next
-                continue
-            }
+            if plan.exhausted { cursor = next; continue }
             if pages >= plan.pages {
                 // Judge visibility on the newly requested reply page so paging continues past
                 // empty blocked pages while demand remains (Codex round 53, item 5).
-                if !pageHasVisible, emptyLeft > 0 {
-                    emptyLeft -= 1
-                    cursor = next
-                    continue
-                }
+                if !pageHasVisible, emptyLeft > 0 { emptyLeft -= 1; cursor = next; continue }
                 break
             }
             cursor = next
@@ -281,192 +256,137 @@ nonisolated enum SiteCommentsWindow {
 
     /// Assembles and diffs the sheet's threads off the main actor (window re-read, lead decision).
     static func build(
-        raw: Raw, plan: Plan, blockedAuthors: Set<String>, pendingDeleteIDs: Set<UUID>,
-        pendingPost: PendingPost?, previous: [SiteCommentThread]
+        raw: Raw, plan: Plan, context: PageContext, previous: [SiteCommentThread]
     ) async -> Built {
-        var seenIDs: Set<UUID> = []
-        var hiddenByDelete: Set<UUID> = []
-        var forceExpanded: Set<UUID> = []
-        var threads: [SiteCommentThread] = []
+        var (seenIDs, hiddenByDelete, forceExpanded) = (Set<UUID>(), Set<UUID>(), Set<UUID>())
+        var (readRootIDs, threads) = (Set(raw.topComments.map(\.id)), [SiteCommentThread]())
 
-        for comment in raw.topComments where !isHidden(comment, blockedAuthors) && seenIDs.insert(comment.id).inserted {
-            let root: SiteComment
-            if pendingDeleteIDs.contains(comment.id) {
+        for comment in raw.topComments where !isHidden(comment, context.blocked) && seenIDs.insert(comment.id).inserted {
+            if context.deleting.contains(comment.id) {
                 hiddenByDelete.insert(comment.id)
-                guard comment.replyCount > 0 || pendingPost?.parentID == comment.id else { continue }
-                root = deletedPlaceholder(from: comment)
-            } else {
-                root = ownComment(comment, account: plan.account, ownID: plan.ownAccountID)
+                guard comment.replyCount > 0 || context.ownPosts.contains(where: { $0.parentID == comment.id && !context.deleting.contains($0.comment.id) }) else { continue }
             }
-            var thread = SiteCommentThread(root: root)
-            thread.isExpanded = plan.expandedIDs.contains(root.id)
-            if let rawReplies = raw.replies[root.id] {
-                applyReplies(
-                    rawReplies, to: &thread, seenIDs: &seenIDs, hiddenByDelete: &hiddenByDelete,
-                    blockedAuthors: blockedAuthors, pendingDeleteIDs: pendingDeleteIDs,
-                    account: plan.account, ownID: plan.ownAccountID
-                )
+            var thread = SiteCommentThread(root: rootRow(comment, context: context, hidden: &hiddenByDelete))
+            thread.isExpanded = plan.expandedIDs.contains(thread.id)
+            if let rawReplies = raw.replies[thread.id] {
+                let res = applyReplies(rawReplies, to: &thread, context: context)
+                seenIDs.formUnion(res.presentIDs); hiddenByDelete.formUnion(res.hiddenByDelete)
             }
             threads.append(thread)
         }
 
-        var cardOutcome: CardOutcome = .none
-        var cardTargetPinned = false
+        var (cardOutcome, cardPin) = (CardOutcome.none, CardPin())
         if let target = plan.cardTarget {
             if !raw.cardLookedUp {
                 let rawComment = raw.topComments.first { $0.id == target.id }
                     ?? raw.replies.values.lazy.flatMap(\.comments).first { $0.id == target.id }
-                if let rawComment {
-                    if rawComment.state == .deleted || isHidden(rawComment, blockedAuthors) {
-                        cardOutcome = .gone
-                    } else if pendingDeleteIDs.contains(rawComment.id) {
-                        hiddenByDelete.insert(rawComment.id)
-                        cardOutcome = .pendingDelete(rawComment.id)
-                    } else {
-                        cardOutcome = .found(rawComment.id)
-                    }
-                } else {
-                    cardOutcome = .gone
-                }
+                if let rawComment, rawComment.state != .deleted, !isHidden(rawComment, context.blocked) {
+                    if context.deleting.contains(rawComment.id) { hiddenByDelete.insert(rawComment.id); cardOutcome = .pendingDelete(rawComment.id) }
+                    else { cardOutcome = .found(rawComment.id) }
+                } else { cardOutcome = .gone }
             } else if let found = raw.cardFound, found.comment.state != .deleted,
-                      !isHidden(found.comment, blockedAuthors), found.parent.map({ !isHidden($0, blockedAuthors) }) ?? true {
-                if pendingDeleteIDs.contains(found.comment.id) {
-                    hiddenByDelete.insert(found.comment.id)
-                    cardOutcome = .pendingDelete(found.comment.id)
+                      !isHidden(found.comment, context.blocked), found.parent.map({ !isHidden($0, context.blocked) }) ?? true {
+                readRootIDs.insert(found.parent?.id ?? found.comment.id)
+                if context.deleting.contains(found.comment.id) {
+                    hiddenByDelete.insert(found.comment.id); cardOutcome = .pendingDelete(found.comment.id)
                 } else {
                     cardOutcome = .found(found.comment.id)
-                    cardTargetPinned = placeCard(
-                        found, into: &threads, seenIDs: &seenIDs, hiddenByDelete: &hiddenByDelete,
-                        forceExpanded: &forceExpanded, pendingDeleteIDs: pendingDeleteIDs,
-                        account: plan.account, ownID: plan.ownAccountID,
-                        repliesByParent: raw.replies, blockedAuthors: blockedAuthors, expandedIDs: plan.expandedIDs
-                    )
+                    let placed = placeCard(found, into: &threads, repliesByParent: raw.replies, expandedIDs: plan.expandedIDs, context: context)
+                    cardPin = placed.pin
+                    seenIDs.formUnion(placed.seenIDs); hiddenByDelete.formUnion(placed.hiddenByDelete); forceExpanded.formUnion(placed.forceExpanded)
                 }
-            } else {
-                cardOutcome = .gone
-            }
+            } else { cardOutcome = .gone }
         }
 
-        if let pending = pendingPost, !pendingDeleteIDs.contains(pending.comment.id), !seenIDs.contains(pending.comment.id) {
-            if let parentID = pending.parentID { forceExpanded.insert(parentID) }
-            insertPending(pending, into: &threads, seenIDs: &seenIDs, account: plan.account, ownID: plan.ownAccountID)
-        }
-
-        let replyPages = raw.replies.mapValues(\.pages)
-        let lastTopPageHadVisible = threads.contains { raw.lastTopPageIDs.contains($0.id) }
+        let readIDs = seenIDs.union(hiddenByDelete)
+        var snapshotParentIDs: Set<UUID> = []
+        insertOwnPosts(
+            into: &threads, seenIDs: &seenIDs, hiddenByDelete: &hiddenByDelete, forceExpanded: &forceExpanded,
+            snapshotParentIDs: &snapshotParentIDs, goneParents: raw.goneParents, topExhausted: raw.topNext == nil,
+            readRootIDs: readRootIDs, context: context
+        )
         return Built(
             threads: threads, changed: threads != previous, topPages: raw.topPages, topNext: raw.topNext,
-            isReadOnly: raw.isReadOnly, mentionsOn: raw.mentionsOn, replyPages: replyPages,
+            isReadOnly: raw.isReadOnly, mentionsOn: raw.mentionsOn, replyPages: raw.replies.mapValues(\.pages),
             hiddenByDelete: hiddenByDelete, forceExpanded: forceExpanded, cardOutcome: cardOutcome,
-            cardTargetPinned: cardTargetPinned, presentIDs: seenIDs,
-            lastTopPageHadVisible: lastTopPageHadVisible, exhaustedEmptyBudget: raw.exhaustedEmptyBudget
+            cardPin: cardPin, presentIDs: seenIDs, readIDs: readIDs, readRootIDs: readRootIDs,
+            goneParents: raw.goneParents, snapshotParentIDs: snapshotParentIDs,
+            lastTopPageHadVisible: threads.contains { raw.lastTopPageIDs.contains($0.id) },
+            exhaustedEmptyBudget: raw.exhaustedEmptyBudget
         )
     }
 
-    static func placeCard(
-        _ found: CardFound, into threads: inout [SiteCommentThread], context: PageContext
-    ) -> (pinned: Bool, hiddenByDelete: Set<UUID>) {
-        var seen = Set(threads.flatMap { [$0.id] + $0.replies.map(\.id) })
-        var (hidden, forceExpanded): (Set<UUID>, Set<UUID>) = ([], [])
-        let pinned = placeCard(
-            found, into: &threads, seenIDs: &seen, hiddenByDelete: &hidden, forceExpanded: &forceExpanded,
-            pendingDeleteIDs: context.deleting, account: context.account, ownID: context.ownID,
-            repliesByParent: [:], blockedAuthors: context.blocked, expandedIDs: []
-        )
-        return (pinned, hidden)
-    }
-
-    /// Preserves the sheet's current expand/collapse choices and any still-pending post when
-    /// applying a freshly built window onto the main actor.
+    /// Preserves the sheet's current expand/collapse choices and any local own posts when applying
+    /// a freshly built window onto the main actor.
     static func finalizeWindow(
         _ built: Built, current: [SiteCommentThread], context: PageContext
-    ) -> (threads: [SiteCommentThread], present: Set<UUID>) {
+    ) -> (threads: [SiteCommentThread], present: Set<UUID>, snapshotParents: Set<UUID>) {
         let currentExpanded = Dictionary(current.map { ($0.id, $0.isExpanded) }, uniquingKeysWith: { first, _ in first })
         var updated = built.threads
         for i in updated.indices where !built.forceExpanded.contains(updated[i].id) {
             if let expanded = currentExpanded[updated[i].id] { updated[i].isExpanded = expanded }
         }
-        var present = built.presentIDs
-        if let pending = context.pendingPost, !context.deleting.contains(pending.comment.id), !present.contains(pending.comment.id) {
-            insertPending(pending, into: &updated, seenIDs: &present, account: context.account, ownID: context.ownID)
-        }
-        return (updated, present)
+        var (present, hidden, forceExpanded, snapshots) = (built.presentIDs, Set<UUID>(), Set<UUID>(), built.snapshotParentIDs)
+        insertOwnPosts(
+            into: &updated, seenIDs: &present, hiddenByDelete: &hidden, forceExpanded: &forceExpanded,
+            snapshotParentIDs: &snapshots, goneParents: built.goneParents, topExhausted: built.topNext == nil,
+            readRootIDs: built.readRootIDs, context: context
+        )
+        return (updated, present, snapshots)
     }
 
     @discardableResult
     static func placeCard(
-        _ found: CardFound, into threads: inout [SiteCommentThread], seenIDs: inout Set<UUID>,
-        hiddenByDelete: inout Set<UUID>, forceExpanded: inout Set<UUID>, pendingDeleteIDs: Set<UUID>,
-        account: SiteCommentsAccount, ownID: String?, repliesByParent: [UUID: RawReplies],
-        blockedAuthors: Set<String>, expandedIDs: Set<UUID>
-    ) -> Bool {
-        let comment = ownComment(found.comment, account: account, ownID: ownID)
-        if let parent = found.parent {
-            let parentRoot: SiteComment
-            if pendingDeleteIDs.contains(parent.id) {
-                hiddenByDelete.insert(parent.id)
-                parentRoot = deletedPlaceholder(from: parent)
-            } else {
-                parentRoot = ownComment(parent, account: account, ownID: ownID)
+        _ found: CardFound, into threads: inout [SiteCommentThread],
+        repliesByParent: [UUID: RawReplies] = [:], expandedIDs: Set<UUID> = [], context: PageContext
+    ) -> (pin: CardPin, seenIDs: Set<UUID>, hiddenByDelete: Set<UUID>, forceExpanded: Set<UUID>) {
+        var (seenIDs, hiddenByDelete, forceExpanded) = (Set(threads.flatMap { [$0.id] + $0.replies.map(\.id) }), Set<UUID>(), Set<UUID>())
+        let comment = ownComment(found.comment, account: context.account, ownID: context.ownID)
+        guard let parent = found.parent else {
+            guard !threads.contains(where: { $0.id == comment.id }), seenIDs.insert(comment.id).inserted else {
+                return (CardPin(), seenIDs, hiddenByDelete, forceExpanded)
             }
-            if let index = threads.firstIndex(where: { $0.id == parent.id }) {
-                var updated = parentRoot
-                updated.replyCount += threads[index].replies.filter(\.isPending).count
-                threads[index].root = updated
-                var pinned = false
-                if threads[index].didLoadReplies {
-                    if !threads[index].replies.contains(where: { $0.id == comment.id }), seenIDs.insert(comment.id).inserted {
-                        insertPinnedReply(comment, into: &threads[index].replies)
-                        pinned = true
-                    }
-                } else if seenIDs.insert(comment.id).inserted {
-                    let pending = threads[index].replies.filter { $0.isPending && $0.id != comment.id }
-                    threads[index].replies = [comment] + pending
-                    threads[index].earlierReplies = max(0, threads[index].root.replyCount - threads[index].replies.count)
-                    pinned = true
-                }
-                threads[index].isExpanded = true
-                forceExpanded.insert(parent.id)
-                return pinned
-            } else {
-                seenIDs.insert(parent.id)
-                var thread = SiteCommentThread(root: parentRoot)
-                var pinned = false
-                if let rawReplies = repliesByParent[parent.id] {
-                    applyReplies(
-                        rawReplies, to: &thread, seenIDs: &seenIDs, hiddenByDelete: &hiddenByDelete,
-                        blockedAuthors: blockedAuthors, pendingDeleteIDs: pendingDeleteIDs,
-                        account: account, ownID: ownID
-                    )
-                    if !thread.replies.contains(where: { $0.id == comment.id }), seenIDs.insert(comment.id).inserted {
-                        insertPinnedReply(comment, into: &thread.replies)
-                        pinned = true
-                    }
-                } else {
-                    seenIDs.insert(comment.id)
-                    thread.replies = [comment]
-                    thread.earlierReplies = max(0, thread.root.replyCount - 1)
-                    pinned = true
-                }
-                thread.isExpanded = true
-                forceExpanded.insert(parent.id)
-                threads.insert(thread, at: 0)
-                return pinned
-            }
-        } else if !threads.contains(where: { $0.id == comment.id }), seenIDs.insert(comment.id).inserted {
             var thread = SiteCommentThread(root: comment)
             if let rawReplies = repliesByParent[comment.id] {
-                applyReplies(
-                    rawReplies, to: &thread, seenIDs: &seenIDs, hiddenByDelete: &hiddenByDelete,
-                    blockedAuthors: blockedAuthors, pendingDeleteIDs: pendingDeleteIDs,
-                    account: account, ownID: ownID
-                )
+                let res = applyReplies(rawReplies, to: &thread, context: context)
+                seenIDs.formUnion(res.presentIDs); hiddenByDelete.formUnion(res.hiddenByDelete)
             }
             thread.isExpanded = expandedIDs.contains(comment.id)
             threads.insert(thread, at: 0)
-            return true
+            return (CardPin(rootID: comment.id), seenIDs, hiddenByDelete, forceExpanded)
         }
-        return false
+        let parentRoot = rootRow(parent, context: context, hidden: &hiddenByDelete)
+        func attachReply(to thread: inout SiteCommentThread, seenIDs: inout Set<UUID>, forceExpanded: inout Set<UUID>) -> UUID? {
+            var pinnedReplyID: UUID?
+            if thread.didLoadReplies {
+                if !thread.replies.contains(where: { $0.id == comment.id }), seenIDs.insert(comment.id).inserted {
+                    insertPinnedReply(comment, into: &thread.replies); pinnedReplyID = comment.id
+                }
+            } else if seenIDs.insert(comment.id).inserted {
+                let pending = thread.replies.filter { $0.isPending && $0.id != comment.id }
+                thread.replies = [comment] + pending
+                thread.earlierReplies = max(0, thread.root.replyCount - thread.replies.count)
+                pinnedReplyID = comment.id
+            }
+            thread.isExpanded = true; forceExpanded.insert(parent.id)
+            return pinnedReplyID
+        }
+        if let index = threads.firstIndex(where: { $0.id == parent.id }) {
+            var updated = parentRoot
+            updated.replyCount += threads[index].replies.filter(\.isPending).count
+            threads[index].root = updated
+            let replyID = attachReply(to: &threads[index], seenIDs: &seenIDs, forceExpanded: &forceExpanded)
+            return (CardPin(replyID: replyID), seenIDs, hiddenByDelete, forceExpanded)
+        }
+        seenIDs.insert(parent.id)
+        var thread = SiteCommentThread(root: parentRoot)
+        if let rawReplies = repliesByParent[parent.id] {
+            let res = applyReplies(rawReplies, to: &thread, context: context)
+            seenIDs.formUnion(res.presentIDs); hiddenByDelete.formUnion(res.hiddenByDelete)
+        }
+        let replyID = attachReply(to: &thread, seenIDs: &seenIDs, forceExpanded: &forceExpanded)
+        threads.insert(thread, at: 0)
+        return (CardPin(rootID: parent.id, replyID: replyID), seenIDs, hiddenByDelete, forceExpanded)
     }
 
     private static func insertPinnedReply(_ comment: SiteComment, into replies: inout [SiteComment]) {
@@ -474,135 +394,152 @@ nonisolated enum SiteCommentsWindow {
         replies.insert(comment, at: at)
     }
 
-    static func insertPending(
-        _ pending: PendingPost, into threads: inout [SiteCommentThread], seenIDs: inout Set<UUID>,
-        account: SiteCommentsAccount, ownID: String?
+    /// Inserts local own posts (pending or confirmed) absent from the read, placing replies under
+    /// their parent or appending a parent snapshot after loaded rows (Codex round 55, items 1–3).
+    static func insertOwnPosts(
+        into threads: inout [SiteCommentThread], seenIDs: inout Set<UUID>,
+        hiddenByDelete: inout Set<UUID>, forceExpanded: inout Set<UUID>, snapshotParentIDs: inout Set<UUID>,
+        goneParents: Set<UUID>, topExhausted: Bool, readRootIDs: Set<UUID>, context: PageContext
     ) {
-        let row = ownComment(pending.comment, account: account, ownID: ownID)
-        if let parentID = pending.parentID, let index = threads.firstIndex(where: { $0.id == parentID }) {
-            seenIDs.insert(row.id)
-            threads[index].replies.append(row)
-            threads[index].posted.insert(row.id)
-            threads[index].root.replyCount += 1
-            threads[index].isExpanded = true
-        } else if pending.parentID == nil {
-            seenIDs.insert(row.id)
-            threads.insert(SiteCommentThread(root: row), at: 0)
+        for post in context.ownPosts where !context.deleting.contains(post.comment.id)
+            && !isHidden(post.comment, context.blocked) && !seenIDs.contains(post.comment.id)
+        {
+            let row = ownComment(post.comment, account: context.account, ownID: context.ownID)
+            guard let parent = post.parent else {
+                seenIDs.insert(row.id)
+                threads.insert(SiteCommentThread(root: row), at: 0)
+                continue
+            }
+            if goneParents.contains(parent.id) || (topExhausted && !readRootIDs.contains(parent.id)) { continue }
+            if let index = threads.firstIndex(where: { $0.id == parent.id }) {
+                seenIDs.insert(row.id)
+                threads[index].replies.append(row)
+                threads[index].posted.insert(row.id)
+                if row.isPending { threads[index].root.replyCount += 1; forceExpanded.insert(parent.id) }
+                else {
+                    if snapshotParentIDs.contains(parent.id) { threads[index].root.replyCount = max(threads[index].root.replyCount, parent.replyCount) }
+                    threads[index].root.replyCount = max(threads[index].root.replyCount, threads[index].replies.count)
+                }
+                if !threads[index].didLoadReplies && (!row.isPending || threads[index].earlierReplies > 0) {
+                    threads[index].earlierReplies = max(0, threads[index].root.replyCount - threads[index].replies.count)
+                }
+                threads[index].isExpanded = true
+            } else if !isHidden(parent, context.blocked) {
+                var thread = SiteCommentThread(root: rootRow(parent, context: context, hidden: &hiddenByDelete))
+                thread.replies = [row]; thread.posted = [row.id]; thread.isExpanded = true
+                thread.root.replyCount = max(thread.root.replyCount, 1)
+                thread.earlierReplies = max(0, thread.root.replyCount - 1)
+                if row.isPending { forceExpanded.insert(parent.id) }
+                seenIDs.insert(parent.id); seenIDs.insert(row.id); snapshotParentIDs.insert(parent.id)
+                threads.append(thread)
+            }
         }
     }
 
     /// Applies fetched reply pages onto a thread in server order, merging any card-pinned reply
-    /// into its server position and keeping an in-flight pending reply last (Codex round 54, item 3).
-    static func applyReplies(
-        _ rawReplies: RawReplies, to thread: inout SiteCommentThread, replacing: Bool,
-        pinnedReply: SiteComment?, context: PageContext
-    ) -> PageResult {
-        var (seenIDs, hiddenByDelete): (Set<UUID>, Set<UUID>) = ([], [])
-        return applyReplies(
-            rawReplies, to: &thread, replacing: replacing, pinnedReply: pinnedReply,
-            pendingPost: context.pendingPost, seenIDs: &seenIDs, hiddenByDelete: &hiddenByDelete,
-            blockedAuthors: context.blocked, pendingDeleteIDs: context.deleting,
-            account: context.account, ownID: context.ownID
-        )
-    }
-
+    /// into its server position and keeping local own replies last (Codex round 55, items 1–2).
     @discardableResult
-    private static func applyReplies(
+    static func applyReplies(
         _ rawReplies: RawReplies, to thread: inout SiteCommentThread, replacing: Bool = true,
-        pinnedReply: SiteComment? = nil, pendingPost: PendingPost? = nil,
-        seenIDs: inout Set<UUID>, hiddenByDelete: inout Set<UUID>,
-        blockedAuthors: Set<String>, pendingDeleteIDs: Set<UUID>,
-        account: SiteCommentsAccount, ownID: String?
+        pinnedReply: SiteComment? = nil, includeOwnPosts: Bool = false, context: PageContext
     ) -> PageResult {
-        var list: [SiteComment] = []
-        var omittedByDelete = 0
+        let ownReplyIDs = includeOwnPosts ? Set(context.ownPosts.filter { $0.parentID == thread.id }.map(\.comment.id)) : []
+        var (seenIDs, hiddenByDelete, list, serverIDs, omittedByDelete) = (Set<UUID>(), Set<UUID>(), [SiteComment](), Set<UUID>(), 0)
         if !replacing {
-            for reply in thread.replies where !reply.isPending && reply.id != pinnedReply?.id && !isHidden(reply, blockedAuthors) && seenIDs.insert(reply.id).inserted {
-                if pendingDeleteIDs.contains(reply.id) {
-                    hiddenByDelete.insert(reply.id)
-                    omittedByDelete += 1
-                    continue
-                }
+            for reply in thread.replies where !reply.isPending && !ownReplyIDs.contains(reply.id)
+                && reply.id != pinnedReply?.id && !isHidden(reply, context.blocked) && seenIDs.insert(reply.id).inserted
+            {
+                if context.deleting.contains(reply.id) { hiddenByDelete.insert(reply.id); omittedByDelete += 1; continue }
                 list.append(reply)
             }
         }
         let beforeIncoming = list.count
-        for reply in rawReplies.comments where !isHidden(reply, blockedAuthors) && seenIDs.insert(reply.id).inserted {
-            if pendingDeleteIDs.contains(reply.id) {
-                hiddenByDelete.insert(reply.id)
-                omittedByDelete += 1
-                continue
-            }
-            list.append(ownComment(reply, account: account, ownID: ownID))
+        for reply in rawReplies.comments where !isHidden(reply, context.blocked) && seenIDs.insert(reply.id).inserted {
+            serverIDs.insert(reply.id)
+            if context.deleting.contains(reply.id) { hiddenByDelete.insert(reply.id); omittedByDelete += 1; continue }
+            list.append(ownComment(reply, account: context.account, ownID: context.ownID))
         }
         let addedVisible = list.count > beforeIncoming
         var pinnedResolved = false
         if let pinnedReply {
             if seenIDs.contains(pinnedReply.id) || rawReplies.next == nil {
                 pinnedResolved = true
-            } else if !isHidden(pinnedReply, blockedAuthors), !pendingDeleteIDs.contains(pinnedReply.id), seenIDs.insert(pinnedReply.id).inserted {
-                insertPinnedReply(ownComment(pinnedReply, account: account, ownID: ownID), into: &list)
+            } else if !isHidden(pinnedReply, context.blocked), !context.deleting.contains(pinnedReply.id), seenIDs.insert(pinnedReply.id).inserted {
+                insertPinnedReply(ownComment(pinnedReply, account: context.account, ownID: context.ownID), into: &list)
             }
         }
         var posted: Set<UUID> = []
-        if let pending = pendingPost, pending.parentID == thread.id,
-           !pendingDeleteIDs.contains(pending.comment.id), seenIDs.insert(pending.comment.id).inserted {
-            let row = ownComment(pending.comment, account: account, ownID: ownID)
-            list.append(row)
-            posted.insert(row.id)
+        if includeOwnPosts {
+            for post in context.ownPosts where post.parentID == thread.id && !context.deleting.contains(post.comment.id)
+                && !isHidden(post.comment, context.blocked) && seenIDs.insert(post.comment.id).inserted
+            {
+                let row = ownComment(post.comment, account: context.account, ownID: context.ownID)
+                list.append(row); posted.insert(row.id)
+            }
         }
-        thread.replies = list
-        thread.posted = posted
-        thread.hasMoreReplies = rawReplies.next != nil
-        thread.cursor = rawReplies.next
-        thread.didLoadReplies = true
-        thread.earlierReplies = 0
-        if omittedByDelete > 0 {
-            thread.root.replyCount = max(list.count, thread.root.replyCount - omittedByDelete)
-        }
-        return PageResult(addedVisible: addedVisible, hiddenByDelete: hiddenByDelete, presentIDs: seenIDs, pinnedResolved: pinnedResolved)
+        (thread.replies, thread.posted, thread.hasMoreReplies, thread.cursor, thread.didLoadReplies, thread.earlierReplies)
+            = (list, posted, rawReplies.next != nil, rawReplies.next, true, 0)
+        if omittedByDelete > 0 { thread.root.replyCount = max(list.count, thread.root.replyCount - omittedByDelete) }
+        return PageResult(addedVisible: addedVisible, hiddenByDelete: hiddenByDelete, presentIDs: seenIDs, pinnedResolved: pinnedResolved, serverIDs: serverIDs)
     }
 
-    /// Applies a top-level page onto the sheet's threads, moving any card-pinned root into its
-    /// server position once paging reaches it (Codex round 54, item 3).
+    /// Applies a top-level page onto the sheet's threads, moving any card-pinned root or local
+    /// parent snapshot into its server position once paging reaches it (Codex round 55, items 3–4).
     static func applyTopPage(
         _ page: SiteCommentsPage, to threads: inout [SiteCommentThread], replacing: Bool,
-        pinnedRootID: UUID?, context: PageContext
+        pinnedRootID: UUID?, snapshotParentIDs: Set<UUID> = [], context: PageContext
     ) -> PageResult {
-        var hiddenByDelete: Set<UUID> = []
-        var pinnedThread: SiteCommentThread?
-        var pinnedResolved = false
-        if !replacing, let pinnedRootID,
-           let idx = threads.firstIndex(where: { $0.id == pinnedRootID }),
-           page.comments.contains(where: { $0.id == pinnedRootID && !isHidden($0, context.blocked) && !context.deleting.contains($0.id) }) {
-            pinnedThread = threads.remove(at: idx)
-            pinnedResolved = true
+        var (hiddenByDelete, movable, resolvedRoots, trailingSnapshots) = (Set<UUID>(), [UUID: SiteCommentThread](), Set<UUID>(), [SiteCommentThread]())
+        if !replacing {
+            let pageIDs = Set(page.comments.filter { !isHidden($0, context.blocked) && !context.deleting.contains($0.id) }.map(\.id))
+            let topOwnIDs = Set(context.ownPosts.filter { $0.parent == nil }.map(\.comment.id))
+            for id in snapshotParentIDs.union(topOwnIDs).union(pinnedRootID.map { [$0] } ?? []).intersection(pageIDs) {
+                if let idx = threads.firstIndex(where: { $0.id == id }) {
+                    movable[id] = threads.remove(at: idx); resolvedRoots.insert(id)
+                }
+            }
+            let remaining = snapshotParentIDs.subtracting(resolvedRoots)
+            if !remaining.isEmpty {
+                trailingSnapshots = threads.filter { remaining.contains($0.id) }
+                threads.removeAll { remaining.contains($0.id) }
+            }
         }
-        var seenIDs = replacing ? Set<UUID>() : Set(threads.map(\.id))
-        var incoming: [SiteCommentThread] = []
+        var (seenIDs, incoming, serverIDs) = (replacing ? Set<UUID>() : Set(threads.map(\.id)), [SiteCommentThread](), Set<UUID>())
         for comment in page.comments where !isHidden(comment, context.blocked) && seenIDs.insert(comment.id).inserted {
+            serverIDs.insert(comment.id)
             if context.deleting.contains(comment.id) {
                 hiddenByDelete.insert(comment.id)
-                guard comment.replyCount > 0 || context.pendingPost?.parentID == comment.id else { continue }
-                incoming.append(SiteCommentThread(root: deletedPlaceholder(from: comment)))
-                continue
+                guard comment.replyCount > 0 || context.ownPosts.contains(where: { $0.parentID == comment.id && !context.deleting.contains($0.comment.id) }) else { continue }
             }
-            let own = ownComment(comment, account: context.account, ownID: context.ownID)
-            if var pinned = pinnedThread, pinned.id == comment.id {
-                pinned.root = own
-                incoming.append(pinned)
+            let own = rootRow(comment, context: context, hidden: &hiddenByDelete)
+            if var moved = movable[comment.id] {
+                moved.root = own
+                moved.root.replyCount += moved.replies.filter(\.isPending).count
+                if moved.earlierReplies > 0 { moved.earlierReplies = max(0, moved.root.replyCount - moved.replies.count) }
+                incoming.append(moved)
             } else {
                 incoming.append(SiteCommentThread(root: own))
             }
         }
-        if replacing { threads = incoming } else { threads += incoming }
-        if replacing, let pending = context.pendingPost, !context.deleting.contains(pending.comment.id), !seenIDs.contains(pending.comment.id) {
-            insertPending(pending, into: &threads, seenIDs: &seenIDs, account: context.account, ownID: context.ownID)
-        }
+        var snapshots: Set<UUID> = []
+        if replacing {
+            threads = incoming
+            var forceExpanded: Set<UUID> = []
+            insertOwnPosts(
+                into: &threads, seenIDs: &seenIDs, hiddenByDelete: &hiddenByDelete, forceExpanded: &forceExpanded,
+                snapshotParentIDs: &snapshots, goneParents: [], topExhausted: page.next == nil,
+                readRootIDs: Set(page.comments.map(\.id)), context: context
+            )
+        } else { threads += incoming + trailingSnapshots }
         return PageResult(
-            addedVisible: !incoming.isEmpty, hiddenByDelete: hiddenByDelete,
-            presentIDs: seenIDs, pinnedResolved: pinnedResolved
+            addedVisible: !incoming.isEmpty, hiddenByDelete: hiddenByDelete, presentIDs: seenIDs,
+            pinnedResolved: false, resolvedRoots: resolvedRoots, serverIDs: serverIDs, snapshotParents: snapshots
         )
+    }
+
+    private static func rootRow(_ comment: SiteComment, context: PageContext, hidden: inout Set<UUID>) -> SiteComment {
+        if context.deleting.contains(comment.id) { hidden.insert(comment.id); return deletedPlaceholder(from: comment) }
+        return ownComment(comment, account: context.account, ownID: context.ownID)
     }
 
     static func isHidden(_ comment: SiteComment, _ blocked: Set<String>) -> Bool {

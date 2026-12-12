@@ -116,7 +116,7 @@ public final class MessagesFixtureModel: MessagesUIModel {
     /// Each of Trail Crew's own items' place in `galleryOnly`, by id.
     @ObservationIgnored var galleryOnlyPlaces: [UUID: [String: Int]] = [:]
     /// Each history message's place, by id, per chat (`historyMessage`).
-    @ObservationIgnored var historyPlaces: [UUID: (revision: Int, places: [UUID: Int])] = [:]
+    @ObservationIgnored var historyPlaces: [UUID: (count: Int, places: [UUID: Int])] = [:]
     @ObservationIgnored var galleryPhotoFiles: [URL] = []
     @ObservationIgnored var galleryFilesTask: Task<Void, Never>?
     /// Uploads and downloads in progress, by message.
@@ -819,6 +819,7 @@ public final class MessagesFixtureModel: MessagesUIModel {
     /// Tests: a conversation's whole history, as the store would hand it.
     func replaceHistory(_ messages: [ChatMessage], in conversation: UUID) {
         history[conversation] = messages
+        historyPlaces[conversation] = nil
         refreshSummary(conversation)
     }
 

@@ -265,6 +265,13 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
 
     /// Gone at once, with nothing flying back (its message covered): playback stops, the
     /// conversation's chrome and the source tile come back.
+    /// Stops every page at once (their decodes and playback), before the close that follows when
+    /// UIKit allows it (the gallery's lease, revoked during a transition).
+    func silenceNow() {
+        for case let page as MediaViewerPage in pages.visibleCells { page.silence() }
+        loadMore = nil
+    }
+
     func closeNow(then closed: (() -> Void)? = nil) {
         let page = pages.cellForItem(at: IndexPath(item: index, section: 0)) as? MediaViewerPage
         page?.stop()
@@ -796,6 +803,13 @@ final class MediaViewerPage: UICollectionViewCell, UIScrollViewDelegate {
         player = controller
         playButton.isHidden = true
         controller.player?.play()
+    }
+
+    /// Ends everything the page does now: its full picture's decode and its playback (the
+    /// viewer's lease revoked: nothing more is decoded or played for what it held).
+    func silence() {
+        fullTicket?.cancel()
+        stop()
     }
 
     func stop() {

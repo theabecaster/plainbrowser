@@ -633,6 +633,24 @@ import UIKit
         try await settle(60)
     }
 
+    /// A photo the visit covers before Info hears of it (the visit's change reaches Info on a
+    /// later turn) has no picture made: each decode asks as it begins (independent review 13).
+    @MainActor @Test func aDecodeAsksTheVisitAsItBegins() async throws {
+        let model = MessagesFixtureModel(.hidden)
+        let chat = MessagesFixtureModel.MediaConversation.ivy
+        let host = StubHost()
+        host.hidesMedia = false
+        let (controller, window) = try await openInfo(model, chat, host: host)
+        defer { window.isHidden = true }
+        let item = try #require(controller.listedForTest.first { $0.media != nil })
+        let media = try #require(item.media)
+        #expect(controller.mayDecodeForTest(media.id), "listed and shown: its picture may be made")
+        // Covered in the visit; Info not told yet.
+        host.covered = [item.message]
+        #expect(!controller.mayDecodeForTest(media.id), "covered before Info heard: no picture")
+        #expect(!controller.mayDecodeForTest("not-listed"), "never listed: no picture")
+    }
+
     /// Saves issued in a random run, and their answers.
     @MainActor final class SaveLog {
         var entries: [(id: String, goneThen: Bool, answer: Bool?)] = []

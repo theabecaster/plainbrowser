@@ -98,6 +98,8 @@ final class ChatInfoOpenLease {
         holds = nil
         tab = nil
         for controller in chain(from: presented) { controller.view.alpha = 0 }
+        // The viewer stops decoding and playing now, not at its close (independent review 13).
+        (presented as? MediaViewerController)?.silenceNow()
         dismissWhenStill()
     }
 

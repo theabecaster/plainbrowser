@@ -170,6 +170,14 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         collectionView.addSubview(tabsBar)
         notice.attach(to: view)
         linkPictures.totalCostLimit = 8 * 1024 * 1024
+        // A picture is made only for an item listed and not covered by the visit now: the visit
+        // may cover it before Info hears (independent review 13).
+        let mayStart: (String) -> Bool = { [weak self] mediaID in
+            guard let self, let id = self.byMedia[mediaID], let item = self.byID[id] else { return false }
+            return !(self.host?.galleryIsCovered(self.liveQuery(item)) ?? false)
+        }
+        pictures.mayStart = mayStart
+        viewerPictures.mayStart = mayStart
         host?.galleryObserveVisit { [weak self] in self?.update() }
         MessagesObservation.track(self) { [weak self] in self?.update() }
     }
@@ -326,9 +334,12 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
                 return false
             }
             self.pageTasks[tab] = nil
-            // Joined in place: a copy of the tab's list taken out and put back would copy every
-            // item loaded on the main thread (review code-15).
-            self.tabs[tab]?.items.append(contentsOf: page.items)
+            // Joined off the main thread: the list may still be shared with a plan being worked
+            // out, and joining it here would copy every item loaded (review code-15, code-16).
+            let joined = await Self.joined(self.tabs[tab]?.items ?? [], page.items)
+            guard self.tabs[tab]?.generation == generation else { return false }
+            Self.releaseLater(self.tabs[tab]?.items)
+            self.tabs[tab]?.items = joined
             self.tabs[tab]?.next = page.next
             self.tabs[tab]?.loading = false
             guard let data = self.tabs[tab] else { return false }
@@ -492,6 +503,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             if current.isBeingDismissed || current.isMovingFromParent {
                 closed = true
                 refuseHeld()
+                resumeListApplyWaiters()
                 if !handingOff { host?.galleryNote([]) }
                 return
             }
@@ -516,6 +528,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         pinMotion = nil
         openWhenHere = nil
         lease.revoke()
+        resumeListApplyWaiters()
         pictures.cancelAll()
         for ticket in linkTickets.values { ticket.cancel() }
         linkTickets = [:]
@@ -525,6 +538,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         for (tab, data) in tabs { tabs[tab] = TabData(generation: data.generation + 1) }
         byID = [:]
         byMedia = [:]
+        loadingIDs = []
         refuseHeld()
         if !handingOff { host?.galleryNote([]) }
     }
@@ -698,6 +712,9 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         var shownIDs: Set<String> = []
         var left: [ChatGalleryItem] = []
         var anyLoading = false
+        /// The listed items on their way (a download, an upload): the only ones a transfer tick
+        /// reads (review code-16).
+        var loadingIDs: [String] = []
         /// The change from the list last applied, section by section, when the sections are the
         /// same (a read again that moved a pin, a download): only the sections that changed are
         /// applied, each diffed alone, so a landing on a large gallery never diffs the whole list
@@ -747,6 +764,13 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             structure: structure, tab: selectedTab, data: tabs[selectedTab] ?? TabData(), cover: coverNow(), before: byID, shownItems: shownItems,
             applied: appliedSnapshot, basis: listApplies
         )
+    }
+
+    @concurrent
+    nonisolated static func joined(_ items: [ChatGalleryItem], _ page: [ChatGalleryItem]) async -> [ChatGalleryItem] {
+        var all = items
+        all.append(contentsOf: page)
+        return all
     }
 
     /// A large value a landing replaces (the old list, its lookups, its snapshot) is let go off
@@ -820,7 +844,8 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             return drawn != item
         }
         snapshot.reconfigureItems(changed)
-        plan.anyLoading = byID.values.contains(where: isLoading)
+        plan.loadingIDs = byID.values.filter(isLoading).map(\.id)
+        plan.anyLoading = !plan.loadingIDs.isEmpty
         plan.snapshot = snapshot
         plan.byID = byID
         for item in byID.values { if let media = item.media { plan.byMedia[media.id] = item.id } }
@@ -930,6 +955,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         Self.releaseLater((byID, byMedia, appliedSnapshot))
         byID = plan.byID
         byMedia = plan.byMedia
+        loadingIDs = plan.loadingIDs
         let steps = plan.basis == listApplies ? plan.steps : nil
         listApplies += 1
         appliedSnapshot = plan.snapshot
@@ -943,6 +969,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         shownItems = byID
         guard !plan.empty else {
             dataSource.apply(plan.snapshot, animatingDifferences: false)
+            resumeListApplyWaiters()
             return
         }
         if plan.anyLoading { followTransfers() }
@@ -991,6 +1018,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         listAppliesForTest.append((ContinuousClock.now - listStarted, steps != nil))
         #endif
         lease.check(key.tab, ids: plan.shownIDs, left: plan.left)
+        resumeListApplyWaiters()
         #if DEBUG
         changedForTest()
         #endif
@@ -1002,6 +1030,19 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         placeTabs()
         reportFold()
         endOpenInterval()
+    }
+
+    /// Waits for the list's next apply (or Info's end).
+    private func nextListApply() async {
+        await withCheckedContinuation { listApplyWaiters.append($0) }
+    }
+
+    private var listApplyWaiters: [CheckedContinuation<Void, Never>] = []
+
+    private func resumeListApplyWaiters() {
+        let waiting = listApplyWaiters
+        listApplyWaiters = []
+        for waiter in waiting { waiter.resume() }
     }
 
     /// Items listed now whose content changed, drawn again in place in their cells (the list's
@@ -1023,6 +1064,8 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     private var redrawOnShow = Set<String>()
 
     private var shownItems: [String: ChatGalleryItem] = [:]
+    /// The listed items on their way (`ListPlan.loadingIDs`).
+    private var loadingIDs: [String] = []
     /// The listed item of each photo or video, by media id (`ListPlan.byMedia`).
     private var byMedia: [String: String] = [:]
     /// Show All was tapped: the items it shows crossfade in when the visit lets them.
@@ -1416,7 +1459,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     /// listed item on its way, so a change to any of them runs this again; with none left it
     /// reads nothing, and the following ends until one starts.
     private func updateTransfers() {
-        let loading = byID.values.filter(Self.isLoading)
+        let loading = loadingIDs.compactMap { byID[$0] }.filter(Self.isLoading)
         fileRings = fileRings.filter { id, _ in loading.contains { $0.id == id && $0.file != nil } }
         guard !loading.isEmpty else {
             tracksTransfers = false
@@ -1473,8 +1516,9 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             defer { self?.linkDecodeEndedForTest() }
             if let self, self.holdsLinkDecodesForTest { await withCheckedContinuation { self.heldLinkDecodes.append($0) } }
             #endif
-            // Covered or gone before the decode began: none (review round 5).
-            guard self?.byID[id] != nil else {
+            // Covered or gone before the decode began, the visit's cover included before Info
+            // heard of it: none (review round 5, independent review 13).
+            guard let listed = self?.byID[id], let query = self?.liveQuery(listed), !(self?.host?.galleryIsCovered(query) ?? false) else {
                 if self?.linkTickets[id] === ticket { self?.linkTickets[id] = nil }
                 return
             }
@@ -1684,10 +1728,12 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
                 guard let task = self.loadMore(.media) else {
                     // No page to read now: the tab's end, or a read again under way.
                     // A photo or video still downloading (or not asked for yet) may join later.
-                    let coming = self.shown(.media).items.contains { $0.media?.state == .loading || $0.media?.state == .remote }
+                    let coming = self.byID.values.contains { $0.media?.state == .loading || $0.media?.state == .remote }
                     return self.tabs[.media]?.next == nil && self.tabs[.media]?.loading != true && !coming ? nil : []
                 }
                 guard await task.value else { continue }
+                // The page's items join the viewer once the list has applied them.
+                await self.nextListApply()
                 let fresh = Self.after(delivered, in: self.viewerOrder())
                 if !fresh.isEmpty {
                     delivered.ids.formUnion(fresh.map(\.media.id))
@@ -1711,14 +1757,25 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     }
 
     /// The Media tab's photos and videos the viewer can show, in the gallery's order.
+    /// The viewer's pages: the photos and videos as listed now, in the list's order. Only what
+    /// the list has applied, never a page still being planned: what the viewer holds is always
+    /// something whose leaving the list reports (review code-16, independent 13).
     private func viewerOrder() -> [MediaViewerItem] {
-        let shown = shown(.media)
+        guard selectedTab == .media, let list = appliedSnapshot else { return [] }
         let summary = model.summary(conversation)
         let hidesMedia = summary?.hidesMedia ?? false
         let marks = summary?.hiddenMessageIDs
-        return ChatGalleryRules.groups(pinned: shown.pinned, items: shown.items).flatMap(\.1).compactMap {
-            Self.viewerItem($0, hidesMedia: hidesMedia, marks: marks)
+        var order = [MediaViewerItem]()
+        for section in list.sectionIdentifiers {
+            switch section {
+            case .pinned(.media), .month(.media, _): break
+            default: continue
+            }
+            for case .gallery(let id) in list.itemIdentifiers(inSection: section) {
+                if let item = byID[id], let page = Self.viewerItem(item, hidesMedia: hidesMedia, marks: marks) { order.append(page) }
+            }
         }
+        return order
     }
 
     /// A hidden item's, and every one in a Hide Media chat: never to picture in picture, which
@@ -2111,6 +2168,8 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     var leaseForTest: (holds: ChatInfoOpenLease.Holds?, isOpen: Bool, presenting: Bool) { (lease.holds, lease.isOpen, lease.presenting) }
     /// The viewer open now, if any.
     var viewerForTest: MediaViewerController? { presentedViewController as? MediaViewerController }
+    /// Whether a picture of this photo or video may be made now (asked as each decode begins).
+    func mayDecodeForTest(_ mediaID: String) -> Bool { pictures.mayStart?(mediaID) ?? true }
     /// What the last Share did: presented, or why not.
     private(set) var shareOutcomeForTest = ""
     /// A page was asked for while the tab on show is read again, and waits for its landing.

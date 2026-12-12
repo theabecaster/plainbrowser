@@ -101,6 +101,10 @@ final class ChatMediaPictures {
     }
 
     /// The item's picture at bubble size; nil when it has no file yet or it is no picture.
+    /// Asked as each decode begins, by media id: false and none starts (the gallery asks its
+    /// visit, which may have covered the item before the gallery heard; independent review 13).
+    var mayStart: ((String) -> Bool)?
+
     func load(_ item: ChatMedia, then done: @escaping (UIImage?) -> Void) {
         guard let file = item.file else { return done(nil) }
         let key = Self.key(item)
@@ -119,8 +123,15 @@ final class ChatMediaPictures {
             guard let self else { return }
             running += 1
             Task { [weak self] in
-                // Nobody waits any more (cancelled before the decode began): none starts.
-                guard let self, self.waiting[key] != nil else {
+                // Nobody waits any more (cancelled before the decode began), or the owner says the
+                // picture may not be made now (covered since it was asked for, before the owner
+                // heard): none starts.
+                guard let self, self.waiting[key] != nil, self.mayStart?(item.id) ?? true else {
+                    if let self, self.waiting[key] != nil {
+                        ticket.cancel()
+                        if self.tickets[key] === ticket { self.tickets[key] = nil }
+                        for callback in self.waiting.removeValue(forKey: key) ?? [] { callback(nil) }
+                    }
                     self?.running -= 1
                     self?.startQueued()
                     return

@@ -72,17 +72,20 @@ extension MessagesFixtureModel {
         return nil
     }
 
-    /// A message of a chat's history by its place. The places are worked out once per change of
-    /// the chat (its gallery revision), as a store keeps its index on write: a read, found or not,
-    /// costs the same whatever the chat holds (review code-15).
+    /// A message of a chat's history by its place. The places are worked out again only when
+    /// messages come or go (the history's length), as a store keeps its index on write; an edit,
+    /// a pin or a download changes no place, and a read, found or not, costs the same whatever
+    /// the chat holds (review code-15, code-16).
     private func historyMessage(_ id: UUID, in conversation: UUID) -> ChatMessage? {
         guard let messages = history[conversation] else { return nil }
-        let revision = galleryRevision(of: conversation)
-        if historyPlaces[conversation]?.revision != revision {
-            historyPlaces[conversation] = (revision, Dictionary(messages.enumerated().map { ($0.element.id, $0.offset) }, uniquingKeysWith: { _, last in last }))
+        if historyPlaces[conversation]?.count != messages.count {
+            historyPlaces[conversation] = (messages.count, Dictionary(messages.enumerated().map { ($0.element.id, $0.offset) }, uniquingKeysWith: { _, last in last }))
         }
-        guard let at = historyPlaces[conversation]?.places[id], messages.indices.contains(at), messages[at].id == id else { return nil }
-        return messages[at]
+        guard let at = historyPlaces[conversation]?.places[id] else { return nil }
+        if messages.indices.contains(at), messages[at].id == id { return messages[at] }
+        // Moved by a write that kept the length (a sort): the places once more.
+        historyPlaces[conversation] = nil
+        return historyMessage(id, in: conversation)
     }
 
     public func setGalleryPinned(_ pinned: Bool, item: ChatGalleryItem, in conversation: UUID) {
@@ -125,12 +128,20 @@ extension MessagesFixtureModel {
             load(item.message, item: item.index, in: conversation)
             return
         }
-        // Trail Crew's own: here after a moment.
-        guard galleryOnly[conversation]?.contains(where: { $0.id == item.id }) == true else { return }
+        // Trail Crew's own: on its way (its ring, as a download shows), then here after a moment.
+        guard let at = galleryOnlyPlaces[conversation]?[item.id], var own = galleryOnly[conversation], own.indices.contains(at) else { return }
         let id = item.id
+        if case .media(var media) = own[at].content, media.state == .remote {
+            media.state = .loading
+            own[at].content = .media(media)
+            galleryOnly[conversation] = own
+            transfers[item.message] = 0.3
+            galleryRevisions[conversation, default: 0] += 1
+        }
         Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(800))
-            guard let self, var items = self.galleryOnly[conversation], let at = items.firstIndex(where: { $0.id == id }) else { return }
+            guard let self, var items = self.galleryOnly[conversation], let at = self.galleryOnlyPlaces[conversation]?[id], items.indices.contains(at) else { return }
+            self.transfers[items[at].message] = nil
             switch items[at].content {
             case .media(var media):
                 media.state = .ready

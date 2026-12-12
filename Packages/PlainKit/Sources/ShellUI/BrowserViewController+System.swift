@@ -69,7 +69,7 @@ extension BrowserViewController {
                 self.endAddressEditing()
                 // With nothing to switch to, the gallery has no cards and stays shut: the search
                 // field, where Plain starts, is what shows.
-                if self.presentGallery(source: "system", allowsOverMessagesSurface: !cause.isUser) == nil, !self.isShowingGallery {
+                if self.presentGallery(source: "system", allowsOverMessagesSurface: !cause.isUser) == nil {
                     self.beginAddressEditing()
                 }
             case .open:
@@ -111,7 +111,7 @@ extension BrowserViewController {
         sidePaneUI.finish(LateWork(ticket: ticket), door: "system.showTabs", content: {
             guard !self.isShowingGallery else { return }
             self.endAddressEditing()
-            if self.presentGallery(source: "system", allowsOverMessagesSurface: true) == nil, !self.isShowingGallery {
+            if self.presentGallery(source: "system", allowsOverMessagesSurface: true) == nil {
                 self.beginAddressEditing()
             }
         }, pane: {

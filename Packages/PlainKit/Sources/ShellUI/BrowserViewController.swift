@@ -1306,6 +1306,9 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
 
     /// Opens the search sheet with the field focused (a new tab, the last tab closed).
     func beginAddressEditing() {
+        #if DEBUG
+        focusUI.debugBeginAddressEditingCount += 1
+        #endif
         // Locked private tabs open nothing until they are unlocked.
         guard !isPrivateLocked else { return }
         // The user took the tab: it no longer closes for an app, and a late app answer is dropped.

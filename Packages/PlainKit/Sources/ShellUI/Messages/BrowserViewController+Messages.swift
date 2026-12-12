@@ -115,10 +115,6 @@ enum MessagesSurfaceMotion {
 final class MessagesShellState {
     /// The full-screen surface (phones), made the first time Messages opens.
     var surface: MessagesViewController?
-    /// Conversation destination recorded before either Messages controller (`surface` or side
-    /// pane) has been created in this window (e.g. a stale notification or Passport conversation
-    /// open; C5). Consumed the first time `makeMessagesController(style:)` builds a controller.
-    var pendingConversation: UUID?
     /// What the surface was last drawn for (`renderMessagesSurface`): where its motion is heading.
     /// Not the state: whether Messages is open is `BrowserViewController.isMessagesOpen`, and
     /// this follows it.
@@ -145,6 +141,8 @@ final class MessagesShellState {
     /// Web link checks started and answered by `openWebLink`, read by the tap script's report.
     var debugLinkCheckStarts = 0
     var debugLinkCheckAnswers = 0
+    /// Doors dropped via `dropStalePaneIntent(door:)` on this window (unit tests).
+    var debugDroppedPaneDoors: [String] = []
     #endif
     /// Over the surface while it arrives: it takes the touches, so a second fast tap meant for
     /// the bar's button (now under the rising surface) never lands on whatever row or button of
@@ -221,14 +219,37 @@ extension BrowserViewController {
     /// Emits the stale-intent signpost when deferred work outside `ShellUI` drops its pane effect
     /// (e.g. a notification whose wait finished in a different window).
     public func dropStalePaneIntent(door: StaticString) {
+        #if DEBUG
+        messagesUI.debugDroppedPaneDoors.append("\(door)")
+        #endif
         Signposts.signposter.emitEvent(Signposts.staleIntentDropped, "\(door, privacy: .public)")
     }
 
-    /// Selects and loads `conversationID` in this window's Messages model/controllers without
-    /// changing side-pane state (used when a late notification or Passport dismissal drops its pane
-    /// effect while still opening its conversation content; F1, F5, C5). If neither Messages
-    /// controller has been created yet, records the destination on `messagesUI.pendingConversation`
-    /// so the first controller built opens on it.
+    /// Prepares a deferred Passport sign-in or sign-up Messages delivery: captures the originating
+    /// browser and its side-pane ticket synchronously when the action starts, and at delivery
+    /// resolves `frontBrowser()` (matching dev's window choice), using `.late(ticket, door: "passport")`
+    /// when the originating window is still in front or calling
+    /// `openMessagesDroppingPane(door: "passport.otherWindow")` on the front browser otherwise.
+    public static func preparePassportSignDelivery(
+        frontBrowser: @escaping @MainActor () -> BrowserViewController?,
+        beforeOpen: (@MainActor () -> Void)? = nil
+    ) -> (@MainActor () -> Void) {
+        let origin = frontBrowser()
+        let ticket = origin?.sidePaneTicket()
+        return { [weak origin] in
+            beforeOpen?()
+            guard let browser = frontBrowser() else { return }
+            guard browser === origin, let ticket else {
+                browser.openMessagesDroppingPane(door: "passport.otherWindow")
+                return
+            }
+            _ = browser.openMessages(cause: .late(ticket, door: "passport"))
+        }
+    }
+
+    /// Selects and loads `conversationID` in the Messages controller for the current layout
+    /// without changing side-pane state (used when a late notification or Passport dismissal drops
+    /// its pane effect while still opening its conversation content; F1, F5, C5).
     public func selectMessagesConversation(_ conversationID: String) {
         guard let id = UUID(uuidString: conversationID) else { return }
         selectMessagesConversation(id)
@@ -236,14 +257,11 @@ extension BrowserViewController {
 
     private func selectMessagesConversation(_ id: UUID) {
         _ = messagesModel?.messages(in: id)
-        let pane = sidePaneUI.controller?.messages
-        let surface = messagesUI.surface
-        if pane != nil || surface != nil {
-            messagesUI.pendingConversation = nil
-            pane?.open(id, animated: false)
-            surface?.open(id, animated: false)
+        if currentRules().messagesInSidePane {
+            guard duo.layout?.sidePaneAvailable == true else { return }
+            makeSidePaneIfNeeded().prepareMessages()?.open(id, animated: false)
         } else {
-            messagesUI.pendingConversation = id
+            makeMessagesSurfaceIfNeeded()?.open(id, animated: false)
         }
     }
 
@@ -257,8 +275,8 @@ extension BrowserViewController {
     }
 
     /// Dev's `showMessages(opening:)` flow with only the pane/surface step gated by `pane`:
-    /// conversation selection (or `pendingConversation` when no controller exists yet; C5),
-    /// post-viewer dismissal, and signed-out Passport presentation always run.
+    /// conversation selection in the current layout's controller, post-viewer dismissal, and
+    /// signed-out Passport presentation always run.
     @discardableResult
     private func showMessages(opening conversation: UUID? = nil, pane: MessagesPaneAction) -> Bool {
         guard let model = messagesModel else {
@@ -276,22 +294,26 @@ extension BrowserViewController {
             return false
         }
         (model as? MessagesServiceModel).map(noteMessagesActive)
-        if let conversation { selectMessagesConversation(conversation) }
-        switch pane {
-        case .drop(let door):
-            dropStalePaneIntent(door: door)
-            return false
-        case .cause(let cause):
-            if currentRules().messagesInSidePane {
+        if currentRules().messagesInSidePane {
+            if let conversation {
+                _ = model.messages(in: conversation)
+                if duo.layout?.sidePaneAvailable == true {
+                    makeSidePaneIfNeeded().prepareMessages()?.open(conversation, animated: false)
+                }
+            }
+            switch pane {
+            case .drop(let door):
+                dropStalePaneIntent(door: door)
+                return false
+            case .cause(let cause):
                 let opened = openSidePane(.messages, cause: cause)
                 if opened, let conversation {
-                    messagesUI.pendingConversation = nil
                     sidePaneUI.controller?.messages?.open(conversation, animated: false)
                 }
                 return opened
             }
-            return showMessagesSurface(opening: conversation, animated: true, cause: cause)
         }
+        return showMessagesSurface(opening: conversation, animated: true, pane: pane)
     }
 
     /// Opens a conversation by the engine's id (the Passport's `prepareOpenConversation`, a
@@ -517,10 +539,6 @@ extension BrowserViewController {
         // §3.4): their person card, from this phone's own lists, as a commenter's name opens it;
         // no request. Nil until the Passport is installed: the group's Info instead.
         controller.makePersonCard = { account, handle in PassportHost.shared.commenterCard(accountID: account, handle: handle) }
-        if let pending = messagesUI.pendingConversation {
-            messagesUI.pendingConversation = nil
-            controller.open(pending, animated: false)
-        }
         return controller
     }
 
@@ -615,14 +633,7 @@ extension BrowserViewController {
         let changed = wanted != state.surfaceTarget
         guard changed || motion != .animated else { return }
         if wanted, state.surface == nil {
-            guard let made = makeMessagesController(style: .fullScreen) else { return }
-            addChild(made)
-            made.view.frame = view.bounds
-            made.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-            made.view.isHidden = true
-            view.addSubview(made.view)
-            made.didMove(toParent: self)
-            state.surface = made
+            guard makeMessagesSurfaceIfNeeded() != nil else { return }
         }
         state.surfaceTarget = wanted
         #if DEBUG
@@ -824,19 +835,65 @@ extension BrowserViewController {
         UIAccessibility.post(notification: .screenChanged, argument: state.surfaceTarget ? surface.view : nil)
     }
 
+    /// Builds and attaches the hidden full-screen Messages surface once, matching dev's creation
+    /// in `showMessagesSurface`, without showing it or changing side-pane state.
+    private func makeMessagesSurfaceIfNeeded() -> MessagesViewController? {
+        if let existing = messagesUI.surface { return existing }
+        guard let made = makeMessagesController(style: .fullScreen) else { return nil }
+        made.isShown = false
+        addChild(made)
+        made.view.frame = view.bounds
+        made.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        made.view.isHidden = true
+        view.addSubview(made.view)
+        made.didMove(toParent: self)
+        messagesUI.surface = made
+        return made
+    }
+
     /// Asks for Messages over the whole window (a phone, the Duo closed). Refused while a card's
     /// zoom runs, under the switcher and under a sheet that is not the page sheet: then nothing
     /// changes, the button included.
     @discardableResult
     private func showMessagesSurface(opening conversation: UUID?, animated: Bool, cause: PaneCause) -> Bool {
-        guard sidePaneUI.allows(cause) else { return false }
+        showMessagesSurface(opening: conversation, animated: animated, pane: .cause(cause))
+    }
+
+    /// Dev's `showMessagesSurface(opening:animated:)` flow with only the surface-showing step
+    /// gated by `pane`: creating the hidden surface and opening `conversation` in it still run
+    /// when the pane step is dropped.
+    @discardableResult
+    private func showMessagesSurface(opening conversation: UUID?, animated: Bool, pane: MessagesPaneAction) -> Bool {
         let state = messagesUI
-        guard hasMessages, state.zoom == nil, !isShowingGallery else { return false }
-        if presentedViewController != nil, !(presentedViewController is PageSheetController) { return false }
-        if isEditingAddress { endAddressEditing() }
-        let opened = setMessagesOpen(true, motion: animated ? .animated : .instant, cause: cause)
-        if opened, let conversation { state.surface?.open(conversation, animated: false) }
-        return opened
+        guard hasMessages, state.zoom == nil, !isShowingGallery else {
+            switch pane {
+            case .cause(let cause): _ = sidePaneUI.allows(cause)
+            case .drop(let door): dropStalePaneIntent(door: door)
+            }
+            return false
+        }
+        if presentedViewController != nil, !(presentedViewController is PageSheetController) {
+            switch pane {
+            case .cause(let cause): _ = sidePaneUI.allows(cause)
+            case .drop(let door): dropStalePaneIntent(door: door)
+            }
+            return false
+        }
+        if let conversation {
+            _ = messagesModel?.messages(in: conversation)
+            makeMessagesSurfaceIfNeeded()?.open(conversation, animated: false)
+        }
+        switch pane {
+        case .drop(let door):
+            dropStalePaneIntent(door: door)
+            return false
+        case .cause(let cause):
+            guard sidePaneUI.allows(cause) else { return false }
+            if isEditingAddress { endAddressEditing() }
+            let opened = setMessagesOpen(true, motion: animated ? .animated : .instant, cause: cause)
+            if opened, let conversation { state.surface?.open(conversation, animated: false) }
+            return opened
+        }
     }
 
     /// Asks for the page back from the full-screen Messages. Beside the page (the pane) Messages
@@ -1768,7 +1825,7 @@ final class SidePaneMessages: UIViewController, SidePaneContent {
         } else {
             fills()
         }
-        if isShown { messages.isShown = true }
+        messages.isShown = isShown
     }
 
     func sectionDidShow() {

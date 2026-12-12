@@ -237,14 +237,13 @@ public final class PassportHost {
         coordinator.onSignedUp = { [weak self] in
             guard let self else { return }
             if onClosed != nil { return self.dismiss() }
-            guard let deliver = self.prepareSignedUp?() ?? self.onSignedUp else { return }
-            self.dismiss { deliver() }
+            guard let onSignedUp = self.onSignedUp else { return }
+            self.dismiss { onSignedUp() }
         }
         coordinator.onSignedIn = { [weak self] in
             guard let self else { return }
             if onClosed != nil { return self.dismiss() }
-            let deliver = self.prepareSignedIn?() ?? self.onSignedIn
-            self.dismiss { deliver?() }
+            self.dismiss { self.onSignedIn?() }
         }
         if let safety {
             coordinator.onReportRequest = { [weak self] request in

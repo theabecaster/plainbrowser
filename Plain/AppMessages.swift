@@ -60,20 +60,14 @@ extension AppServices {
         PassportNotificationsAsk.shared.start()
         // Signed in or up from the chip's Passport: capture the originating browser and its
         // side-pane ticket synchronously when the action starts (before authentication, readiness,
-        // notification permission, and dismissal); delivery opens Messages in the originating
-        // browser if it still exists (with `.late`), else in dev's `frontBrowser` dropping only
-        // the pane step.
+        // notification permission, and dismissal); delivery targets `frontBrowser` as on dev,
+        // using `.late` when the originating window is still in front or dropping only the pane
+        // step (`passport.otherWindow`) on the front browser otherwise.
         let prepareMessagesAfterSign: () -> (@MainActor () -> Void) = { [weak self] in
-            let origin = self?.frontBrowser
-            let ticket = origin?.sidePaneTicket()
-            return { [weak self, weak origin] in
-                UpdateIntroGate.markSeen(.messages)
-                if let origin, let ticket {
-                    _ = origin.openMessages(cause: .late(ticket, door: "passport"))
-                    return
-                }
-                self?.frontBrowser?.openMessagesDroppingPane(door: "passport.otherWindow")
-            }
+            BrowserViewController.preparePassportSignDelivery(
+                frontBrowser: { [weak self] in self?.frontBrowser },
+                beforeOpen: { UpdateIntroGate.markSeen(.messages) }
+            )
         }
         PassportHost.shared.prepareSignedIn = prepareMessagesAfterSign
         PassportHost.shared.prepareSignedUp = prepareMessagesAfterSign

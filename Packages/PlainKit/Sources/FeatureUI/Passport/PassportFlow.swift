@@ -294,8 +294,15 @@ public final class PassportFlow {
         if service.account.account == nil {
             printingAccount = nil
             askingNotifications = nil
+            if stage == .home || stage == .name {
+                // Terminal account transition after an account had arrived (sign-out / session
+                // ended): stop waiting and drop any prepared sign-in delivery.
+                awaitingSignIn = false
+            }
             if busy == nil {
-                pendingSignInDelivery = nil
+                // Keep a prepared sign-in delivery while `awaitingSignIn` is true so an account
+                // event arriving past `sessionWait` still uses the original ticket.
+                if !awaitingSignIn { pendingSignInDelivery = nil }
                 pendingSignUpDelivery = nil
             }
         }
@@ -503,10 +510,10 @@ public final class PassportFlow {
     /// device's messages for the old one are erased.
     public var asksAccountSwitch: Bool { failure == .differentAccount }
 
-    public func confirmAccountSwitch() async {
+    public func confirmAccountSwitch(preparedDelivery: (@MainActor () -> Void)? = nil) async {
         guard failure == .differentAccount else { return }
         failure = nil
-        await signIn(.email, "switch") { try await service.confirmAccountSwitch() }
+        await signIn(.email, "switch", preparedDelivery: preparedDelivery) { try await service.confirmAccountSwitch() }
     }
 
     public func cancelAccountSwitch() async {
@@ -552,6 +559,7 @@ public final class PassportFlow {
             }
         }
         handleCheck?.cancel()
+        awaitingSignIn = false
         pendingSignInDelivery = nil
         pendingSignUpDelivery = nil
         // Closed on the Turn On card: no answer is counted, and nothing more is asked here.
@@ -630,16 +638,56 @@ public final class PassportFlow {
         codeResent = false
         if failure == .codeWrong || failure == .codeExpired { failure = nil }
         if digits.count == 6, busy == nil {
-            if sentTo != nil, pendingSignInDelivery == nil { pendingSignInDelivery = prepareSignedIn?() }
-            Task { await submitCode() }
+            let delivery = sentTo != nil ? prepareSignInDelivery() : nil
+            Task { await submitCode(preparedDelivery: delivery) }
         }
     }
 
     // MARK: Sign in
 
-    private func signIn(_ kind: Busy, _ name: String, _ work: () async throws -> Void) async {
+    /// Synchronously prepares the sign-in delivery at the user's action before scheduling a `Task`,
+    /// so the side-pane ticket is captured before any turn boundary. Returns `nil` while busy.
+    func prepareSignInDelivery() -> (@MainActor () -> Void)? {
+        guard busy == nil else { return nil }
+        return prepareSignedIn?()
+    }
+
+    /// Synchronously prepares the sign-up delivery for Return on the username field before
+    /// scheduling a `Task`. Returns `nil` when Return will not submit.
+    func prepareSubmitHandleDelivery() -> (@MainActor () -> Void)? {
+        guard busy == nil else { return nil }
+        switch handleStatus {
+        case .available, .checking, .failed:
+            return pendingSignUpDelivery ?? prepareSignedUp?()
+        case .empty, .problem:
+            return nil
+        }
+    }
+
+    /// Synchronously prepares the sign-up delivery for Continue on the username step before
+    /// scheduling a `Task`. Returns `nil` when Continue cannot run.
+    func prepareSetHandleDelivery() -> (@MainActor () -> Void)? {
+        guard canSetHandle else { return nil }
+        return pendingSignUpDelivery ?? prepareSignedUp?()
+    }
+
+    /// Synchronously prepares the sign-in delivery for Continue on the name step when sign-in is
+    /// waiting and no delivery is already held.
+    func prepareSaveNameDelivery() -> (@MainActor () -> Void)? {
+        guard stage == .name, canSaveName, awaitingSignIn, pendingSignInDelivery == nil else { return nil }
+        return prepareSignedIn?()
+    }
+
+    private func signIn(
+        _ kind: Busy, _ name: String, preparedDelivery: (@MainActor () -> Void)? = nil,
+        _ work: () async throws -> Void
+    ) async {
         guard busy == nil else { return }
-        if pendingSignInDelivery == nil { pendingSignInDelivery = prepareSignedIn?() }
+        if let preparedDelivery {
+            pendingSignInDelivery = preparedDelivery
+        } else if pendingSignInDelivery == nil {
+            pendingSignInDelivery = prepareSignedIn?()
+        }
         busy = kind
         failure = nil
         let interval = Signposts.signposter.beginInterval(Signposts.passportSignIn, "\(name, privacy: .public)")
@@ -688,8 +736,8 @@ public final class PassportFlow {
         }
     }
 
-    public func continueWithApple() async {
-        await signIn(.apple, "apple") {
+    public func continueWithApple(preparedDelivery: (@MainActor () -> Void)? = nil) async {
+        await signIn(.apple, "apple", preparedDelivery: preparedDelivery) {
             let nonce = try await service.appleNonce(.signIn)
             try stillOpen()
             // Apple sends the name only on this app's first sign-in with that Apple Account: kept
@@ -825,10 +873,10 @@ public final class PassportFlow {
 
     public var canSubmitCode: Bool { busy == nil && codeText.count == 6 }
 
-    public func submitCode() async {
+    public func submitCode(preparedDelivery: (@MainActor () -> Void)? = nil) async {
         guard canSubmitCode, let email = sentTo else { return }
         let code = codeText
-        await signIn(.code, "email") {
+        await signIn(.code, "email", preparedDelivery: preparedDelivery) {
             try await service.emailSignInFinish(email: email, code: code)
         }
     }
@@ -842,9 +890,9 @@ public final class PassportFlow {
     }
 
     /// Plain Dev against the dev server: an account without Apple, for the simulator.
-    public func signInForDevelopment() async {
+    public func signInForDevelopment(preparedDelivery: (@MainActor () -> Void)? = nil) async {
         guard service.allowsDevelopmentSignIn else { return }
-        await signIn(.development, "development") {
+        await signIn(.development, "development", preparedDelivery: preparedDelivery) {
             try await service.signInForDevelopment(name: Self.developmentAccountName())
         }
     }
@@ -931,7 +979,11 @@ public final class PassportFlow {
             // Return during the check: Continue now that the answer is in, or the line says why not.
             if self.continuesWhenChecked {
                 self.continuesWhenChecked = false
-                if status == .available { await self.setHandle() }
+                if status == .available {
+                    await self.setHandle()
+                } else {
+                    self.pendingSignUpDelivery = nil
+                }
             }
         }
     }
@@ -939,16 +991,24 @@ public final class PassportFlow {
     /// Return on the username: Continue when it can run. While the name is being checked, Continue
     /// runs as soon as it is free; after a failed check, the check runs again first. Otherwise the
     /// line under the field already says why, and the haptic says the key was heard.
-    public func submitHandle() async {
+    public func submitHandle(preparedDelivery: (@MainActor () -> Void)? = nil) async {
         switch handleStatus {
         case .available:
-            await setHandle()
+            await setHandle(preparedDelivery: preparedDelivery)
         case .checking:
-            if pendingSignUpDelivery == nil { pendingSignUpDelivery = prepareSignedUp?() }
+            if let preparedDelivery {
+                pendingSignUpDelivery = preparedDelivery
+            } else if pendingSignUpDelivery == nil {
+                pendingSignUpDelivery = prepareSignedUp?()
+            }
             continuesWhenChecked = true
         case .failed:
             retryHandleCheck()
-            if pendingSignUpDelivery == nil { pendingSignUpDelivery = prepareSignedUp?() }
+            if let preparedDelivery {
+                pendingSignUpDelivery = preparedDelivery
+            } else if pendingSignUpDelivery == nil {
+                pendingSignUpDelivery = prepareSignedUp?()
+            }
             continuesWhenChecked = true
         case .empty, .problem:
             Haptic.nothingThere.play()
@@ -960,9 +1020,13 @@ public final class PassportFlow {
 
     public var canSetHandle: Bool { busy == nil && handleStatus == .available }
 
-    public func setHandle() async {
+    public func setHandle(preparedDelivery: (@MainActor () -> Void)? = nil) async {
         guard canSetHandle else { return }
-        if pendingSignUpDelivery == nil { pendingSignUpDelivery = prepareSignedUp?() }
+        if let preparedDelivery {
+            pendingSignUpDelivery = preparedDelivery
+        } else if pendingSignUpDelivery == nil {
+            pendingSignUpDelivery = prepareSignedUp?()
+        }
         let handle = handleText
         busy = .handle
         failure = nil
@@ -1017,9 +1081,11 @@ public final class PassportFlow {
 
     /// Continue on the name step: the name (empty is an answer too) becomes the account's
     /// profile, and the account goes on to its conversations.
-    public func saveName() async {
+    public func saveName(preparedDelivery: (@MainActor () -> Void)? = nil) async {
         guard stage == .name, canSaveName else { return }
-        if pendingSignInDelivery == nil { pendingSignInDelivery = prepareSignedIn?() }
+        if awaitingSignIn, pendingSignInDelivery == nil {
+            pendingSignInDelivery = preparedDelivery ?? prepareSignedIn?()
+        }
         busy = .name
         failure = nil
         let interval = Signposts.signposter.beginInterval(Signposts.passportProfileSave, "name")
@@ -1043,7 +1109,7 @@ public final class PassportFlow {
     public func finishPrint() {
         guard printingAccount != nil else { return }
         printingAccount = nil
-        let delivery = pendingSignUpDelivery ?? prepareSignedUp?()
+        let delivery = pendingSignUpDelivery
         pendingSignUpDelivery = nil
         music?.resolve()
         musicStage = .home

@@ -101,8 +101,7 @@ extension BrowserViewController: GalleryHost {
         // On direct user input (bar tap, swipe up, key command), Messages over the whole window is
         // the screen (arriving too): no switcher from under it; Done or the Messages button goes
         // back to the page first. A deferred Show Tabs (`allowsOverMessagesSurface == true`) whose
-        // pane step was dropped still presents the gallery as dev does instead of falling back to
-        // address editing.
+        // pane step was dropped still presents the gallery behind Messages as dev does.
         guard allowsOverMessagesSurface || !isMessagesSurfaceOpen else { return nil }
         // The post viewer over Messages is the screen: no switcher from under it. Beside the
         // chat (the page area) the bar is still there, and the switcher takes the viewer's place.

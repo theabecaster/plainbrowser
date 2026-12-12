@@ -430,6 +430,25 @@ final class SidePaneController: UIViewController {
         }
     }
 
+    /// Builds the hidden Messages section without changing `section` or showing the side pane, so
+    /// a deferred conversation open whose pane step is dropped can open its conversation in the
+    /// wide layout's controller directly.
+    func prepareMessages() -> MessagesViewController? {
+        loadViewIfNeeded()
+        let controller = sections[.messages] ?? makeSection(.messages)
+        sections[.messages] = controller
+        if controller.parent == nil {
+            addChild(controller)
+            controller.view.frame = content.bounds
+            controller.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            controller.view.isHidden = section != .messages
+            content.addSubview(controller.view)
+            controller.didMove(toParent: self)
+        }
+        (controller as? SidePaneMessages)?.attachIfNeeded()
+        return messages
+    }
+
     /// Messages in the pane, once its section has been shown.
     var messages: MessagesViewController? {
         (sections[.messages] as? SidePaneMessages)?.messages

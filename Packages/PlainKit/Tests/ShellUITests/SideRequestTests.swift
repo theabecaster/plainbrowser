@@ -13,7 +13,7 @@ struct SideRequestTests {
         var seen: [(Bool, SidePaneSection)] = []
         state.onChange = { seen.append((state.isRequested, state.section)) }
         // Open on Messages from closed on Reader: never "open on Reader" on the way.
-        state.set(requested: true, section: .messages)
+        state.set(requested: true, section: .messages, cause: .user)
         #expect(seen.count == 1)
         #expect(seen.first?.0 == true)
         #expect(seen.first?.1 == .messages)
@@ -21,13 +21,13 @@ struct SideRequestTests {
 
     @Test func askingForWhatIsTellsNothing() {
         let state = SidePaneUIState()
-        state.set(requested: true, section: .history)
+        state.set(requested: true, section: .history, cause: .user)
         var told = 0
         state.onChange = { told += 1 }
-        state.set(requested: true)
-        state.set(section: .history)
-        state.set(requested: true, section: .history)
-        state.set()
+        state.set(requested: true, cause: .user)
+        state.set(section: .history, cause: .user)
+        state.set(requested: true, section: .history, cause: .user)
+        state.set(cause: .user)
         #expect(told == 0)
     }
 
@@ -40,7 +40,7 @@ struct SideRequestTests {
             state.onChange = { told += 1 }
             for _ in 0..<count {
                 let open = state.isRequested && state.section == .messages
-                state.set(requested: !open, section: open ? nil : .messages)
+                state.set(requested: !open, section: open ? nil : .messages, cause: .user)
             }
             #expect((state.isRequested && state.section == .messages) == (count % 2 == 1))
             #expect(told == count)
@@ -49,8 +49,8 @@ struct SideRequestTests {
 
     @Test func closedKeepsTheSectionForTheNextOpen() {
         let state = SidePaneUIState()
-        state.set(requested: true, section: .find)
-        state.set(requested: false)
+        state.set(requested: true, section: .find, cause: .user)
+        state.set(requested: false, cause: .user)
         #expect(!state.isRequested)
         #expect(state.section == .find)
     }

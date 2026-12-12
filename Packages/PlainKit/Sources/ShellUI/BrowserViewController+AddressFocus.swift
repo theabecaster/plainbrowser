@@ -48,6 +48,10 @@ final class AddressFocusState {
     var shownTabMatches: [OpenTabSearch.Candidate]?
     /// The field's inline completion, made once the pill is wired (`installInlineCompletion`).
     var completion: InlineCompletionController?
+    #if DEBUG
+    /// Number of times `beginAddressEditing()` was invoked on this window (unit tests).
+    var debugBeginAddressEditingCount = 0
+    #endif
 }
 
 // MARK: - The focused field's content

@@ -177,7 +177,7 @@ func newEnvWith(t *testing.T, realDevices bool) *env {
 				continue
 			}
 			seen[s] = struct{}{}
-			if line, n := findSecretInLogs(logs, s); n > 0 {
+			if line, n := findSecretInLogs(logs, s, secrets...); n > 0 {
 				t.Errorf("X1: log holds a secret (len=%d, %d matching line(s)): %s", len(s), n, line)
 			}
 		}
@@ -362,7 +362,7 @@ func (e *env) invite() string {
 	if err != nil {
 		e.t.Fatal(err)
 	}
-	return code
+	return e.secret(code)
 }
 
 // --- Apple ---
@@ -397,6 +397,7 @@ func (e *env) appleBody(purpose, sub, token string, over map[string]any) map[str
 	n := e.codeN
 	e.mu.Unlock()
 	code := e.secret(fmt.Sprintf("authcode-%d-%s", n, enc.EncodeToString([]byte(sub))))
+	e.secret("refresh-" + code)
 	e.apple.AddCode(code, e.claims(sub, nonce, nil))
 	e.secret(sub)
 	return map[string]any{"purpose": purpose, "nonce": nonce,

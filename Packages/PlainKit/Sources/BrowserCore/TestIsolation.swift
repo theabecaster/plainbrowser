@@ -70,6 +70,36 @@ public nonisolated enum TestIsolation {
     public static let disablesMenuDrag = isActive
         && ProcessInfo.processInfo.arguments.contains("-PlainUITestNoMenuDrag")
 
+    /// Isolated Debug runs: the app's test marker counts each moment a UI test waits on, so the
+    /// test waits for the moment itself, not for the screen to change within a guessed time
+    /// (`note`). Set by the app; nil otherwise.
+    @MainActor public static var noted: ((String) -> Void)?
+
+    /// A moment a UI test waits on happened ("pageLoaded", "postView", "postFrameLoaded",
+    /// "postFrameSamePost"). Does nothing outside isolated runs, or where the app set no counter
+    /// (Release builds).
+    @MainActor public static func note(_ event: String) {
+        guard isActive else { return }
+        noted?(event)
+    }
+
+    /// `-PlainHoldTabSwitch`, isolated Debug runs only (`TabSwipe` reads it behind a Debug-only
+    /// guard): holds the first slide of a Next Tab / Previous Tab switch at its end until another
+    /// press queues behind it (or `tabSwitchHoldLimit` passes), so queued-press tests overlap
+    /// deterministically even on a loaded simulator or under Reduce Motion. Never active in Release.
+    public static let holdsTabSwitch = isActive
+        && ProcessInfo.processInfo.arguments.contains("-PlainHoldTabSwitch")
+
+    /// Upper bound for `-PlainHoldTabSwitch`: if a test fails to queue a second press, the held
+    /// slide still hands over after 30 s rather than stalling indefinitely.
+    public static let tabSwitchHoldLimit: Duration = .seconds(30)
+
+    /// Embed load deadline under isolated test runs (`PostFrame`): a loaded simulator can take
+    /// longer than the production 15 s deadline (`FixedChoices.postFrameLoadWait`) to deliver a
+    /// local test-site embed, so tests that wait up to 60 s for `postFrameLoaded` do not fall back
+    /// early. Never active outside isolated runs.
+    public static let postFrameLoadWaitUnderTest: Duration = .seconds(60)
+
     /// `-PlainResetStore` with `-PlainTestStore`.
     public static let resetRequested = mode == .testStore
         && ProcessInfo.processInfo.arguments.contains(resetArgument)

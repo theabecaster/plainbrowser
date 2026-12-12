@@ -406,6 +406,10 @@ public enum Signposts {
     /// Event right after `tab.swipe` ends: where it landed, "switched" (the neighbour tab),
     /// "stayed", "newTab" (past the last tab) or "cancelled".
     public static let tabSwipeEnd: StaticString = "tab.swipeEnd"
+    /// Event: Previous Tab or Next Tab picked from the tabs menu ("previous" or "next").
+    public static let tabsMenuSwitch: StaticString = "tab.menuSwitch"
+    /// Event: Previous Tab or Next Tab run from the pill's accessibility actions ("previous" or "next").
+    public static let pillAccessibilitySwitch: StaticString = "tab.pillAccessibilitySwitch"
     /// Event: the tab gallery opened from the tabs button ("button") or a swipe up from the address
     /// bar ("swipe"); the page then zooms into its card under `gallery.show`.
     public static let galleryOpen: StaticString = "gallery.open"

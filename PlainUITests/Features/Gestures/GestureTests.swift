@@ -64,8 +64,12 @@ final class GestureTests: XCTestCase {
         app.waitForPage("Page C")
         try app.typeKeyReachingPlain(XCUIKeyboardKey.tab.rawValue, modifierFlags: [.control, .shift])
         app.waitForPage("Page B")
+        // Page B counts as shown when the slide starts (its live view is attached then): wait for
+        // the slide to end, so the next key starts a switch of its own.
+        XCTAssertTrue(app.waitForTabSwitchEnd(), "⌃⇧Tab's slide ends")
         try app.typeKeyReachingPlain(XCUIKeyboardKey.tab.rawValue, modifierFlags: .control)
         app.waitForPage("Page C")
+        XCTAssertTrue(app.waitForTabSwitchEnd(), "⌃Tab's slide ends")
 
         // ⌘W closes the tab; ⌘⇧T brings it back.
         try app.typeKeyReachingPlain("w", modifierFlags: .command)
@@ -91,6 +95,51 @@ final class GestureTests: XCTestCase {
         // never reaches a key command or a field; check it with a keyboard on the device.
     }
 
+    /// Two quick ⌃Tab presses move two tabs, as in Safari: the second waits for the first's
+    /// slide instead of being dropped. `-PlainHoldTabSwitch` holds the first slide at its end
+    /// until another press queues (up to `TestIsolation.tabSwitchHoldLimit`), so the overlap is
+    /// deterministic even on a loaded simulator or under Reduce Motion.
+    func testTwoQuickNextTabPressesMoveTwoTabs() throws {
+        let app = try launch(["-PlainHoldTabSwitch"])
+        try openNotedPage(app, to: "/a", heading: "Page A")
+        try newTabWithKeys(app, to: "/b", heading: "Page B", waitForLoadNote: true)
+        try newTabWithKeys(app, to: "/c", heading: "Page C", waitForLoadNote: true)
+        settleForKeys(app)
+        // ⌘1: A, B, C in that order (each new tab opened next to the one before it).
+        try app.typeKeyReachingPlain("1", modifierFlags: .command)
+        app.waitForPage("Page A")
+        XCTAssertTrue(app.waitForTabSwitchEnd(), "no switch runs")
+        let queued = try XCTUnwrap(app.tabSwitchPressesQueued, "the marker counts queued presses")
+        try app.typeKeyReachingPlain(XCUIKeyboardKey.tab.rawValue, modifierFlags: .control)
+        XCTAssertTrue(app.waitForTabSwitchStart(), "the first slide runs")
+        try app.typeKeyReachingPlain(XCUIKeyboardKey.tab.rawValue, modifierFlags: .control)
+        XCTAssertEqual(app.tabSwitchPressesQueued, queued + 1, "the second press waited behind the first slide")
+        XCTAssertTrue(app.waitForTabSwitchEnd(timeout: 20), "both slides end")
+        app.waitForPage("Page C")
+    }
+
+    /// Starting on the first tab, ⌃Tab then ⌃⇧Tab while the slide runs still queues Previous
+    /// instead of rejecting it against the outgoing tab's neighbours, so the browser returns to
+    /// the first tab.
+    func testNextThenPreviousDuringSlideReturnsToFirstTab() throws {
+        let app = try launch(["-PlainHoldTabSwitch"])
+        try openNotedPage(app, to: "/a", heading: "Page A")
+        try newTabWithKeys(app, to: "/b", heading: "Page B", waitForLoadNote: true)
+        try newTabWithKeys(app, to: "/c", heading: "Page C", waitForLoadNote: true)
+        settleForKeys(app)
+        try app.typeKeyReachingPlain("1", modifierFlags: .command)
+        app.waitForPage("Page A")
+        XCTAssertTrue(app.waitForTabSwitchEnd(), "no switch runs")
+        let queued = try XCTUnwrap(app.tabSwitchPressesQueued, "the marker counts queued presses")
+        try app.typeKeyReachingPlain(XCUIKeyboardKey.tab.rawValue, modifierFlags: .control)
+        XCTAssertTrue(app.waitForTabSwitchStart(), "the first slide runs")
+        try app.typeKeyReachingPlain(XCUIKeyboardKey.tab.rawValue, modifierFlags: [.control, .shift])
+        XCTAssertEqual(app.tabSwitchPressesQueued, queued + 1, "Previous waited behind Next's slide")
+        XCTAssertTrue(app.waitForTabSwitchEnd(timeout: 20), "both slides end")
+        app.waitForPage("Page A")
+        XCTAssertFalse(app.webViews.staticTexts["Page B"].exists, "ended on the first tab, not the second")
+    }
+
     func testCommandRReloads() throws {
         let app = try launch()
         app.go(to: server.address("/count"), heading: "Load 1")
@@ -106,13 +155,30 @@ final class GestureTests: XCTestCase {
         RunLoop.current.run(until: Date().addingTimeInterval(0.6))
     }
 
+    /// Submits `path` and waits for the app's `pageLoaded` note before checking `heading`, so
+    /// setup does not rely on a 10 s screen wait alone under simulator load.
+    private func openNotedPage(_ app: XCUIApplication, to path: String, heading: String,
+                               file: StaticString = #filePath, line: UInt = #line) throws {
+        let loads = try XCTUnwrap(app.noted("pageLoaded"), "the test marker notes page loads", file: file, line: line)
+        app.submit(server.address(path), file: file, line: line)
+        XCTAssertTrue(app.waitForNote("pageLoaded", after: loads), "page \"\(heading)\" loaded", file: file, line: line)
+        app.waitForPage(heading, file: file, line: line)
+    }
+
     /// ⌘T, then `path` in the new tab's field once it has the keys.
-    private func newTabWithKeys(_ app: XCUIApplication, to path: String, heading: String) throws {
+    private func newTabWithKeys(_ app: XCUIApplication, to path: String, heading: String,
+                                waitForLoadNote: Bool = false) throws {
         settleForKeys(app)
         try app.typeKeyReachingPlain("t", modifierFlags: .command)
         let field = app.textFields["searchField"]
         wait({ field.exists && field.hasKeyboardFocus }, timeout: 6, "⌘T opens the field")
-        field.typeText(server.address(path) + "\n")
+        if waitForLoadNote {
+            let loads = try XCTUnwrap(app.noted("pageLoaded"), "the test marker notes page loads")
+            field.typeText(server.address(path) + "\n")
+            XCTAssertTrue(app.waitForNote("pageLoaded", after: loads), "page \"\(heading)\" loaded")
+        } else {
+            field.typeText(server.address(path) + "\n")
+        }
         app.waitForPage(heading)
     }
 

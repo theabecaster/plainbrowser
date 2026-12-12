@@ -115,7 +115,12 @@ public final class PostFrame: EmbedObserver {
             }
         }
         loadWait = Task { [weak self] in
-            try? await Task.sleep(for: FixedChoices.postFrameLoadWait)
+            #if DEBUG
+            let wait = TestIsolation.isActive ? TestIsolation.postFrameLoadWaitUnderTest : FixedChoices.postFrameLoadWait
+            #else
+            let wait = FixedChoices.postFrameLoadWait
+            #endif
+            try? await Task.sleep(for: wait)
             guard !Task.isCancelled, let self else { return }
             self.change { $0.noteNoAnswer() }
         }
@@ -179,6 +184,7 @@ public final class PostFrame: EmbedObserver {
     private func leave(to url: URL?) {
         if PostViewRules.isSamePost(url, as: post.link) {
             Signposts.signposter.emitEvent(Signposts.postViewSamePost)
+            TestIsolation.note("postFrameSamePost")
             surface?.drawAttentionToWebsite()
             return
         }
@@ -226,6 +232,7 @@ public final class PostFrame: EmbedObserver {
             return
         }
         surface?.postFrameDidChange()
+        if phase == .shown { TestIsolation.note("postFrameLoaded") }
     }
 
     private func endTabLoad() {

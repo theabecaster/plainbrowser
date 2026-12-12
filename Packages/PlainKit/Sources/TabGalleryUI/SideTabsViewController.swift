@@ -60,6 +60,10 @@ public final class SideTabsViewController: UIViewController, UICollectionViewDel
     public var allTabsMenu: UIMenu? {
         didSet { allTabsButton.menu = allTabsMenu }
     }
+    /// The context menu interaction backing `allTabsMenu`, so the shell can refresh it while open.
+    public var allTabsMenuInteraction: UIContextMenuInteraction? {
+        allTabsButton.contextMenuInteraction
+    }
     /// The rows shown, by id: a tab's id, or a split's (one row two tabs tall).
     var items: [UUID: TabListEntry] = [:]
     /// The row a dragged tab is onto now, to become one split with it (`SideTabsCombine`).

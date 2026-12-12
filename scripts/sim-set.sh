@@ -107,12 +107,17 @@ sim_lib=$1
 source "$sim_lib"
 
 maint_fd=""
-{ [[ -e $SIM_SET_MAINT_LOCK ]] || : >>"$SIM_SET_MAINT_LOCK"; } 2>/dev/null || {
-  print -u2 "sim-set: refusing --cleanup-old: cannot create maintenance lock ($SIM_SET_MAINT_LOCK)"
+{ : >>"$SIM_SET_MAINT_LOCK"; } 2>/dev/null || {
+  print -u2 "sim-set: cannot create $SIM_SET_MAINT_LOCK"
   exit 1
 }
-if ! zsystem flock -t 0 -f maint_fd "$SIM_SET_MAINT_LOCK" 2>/dev/null; then
+rc=0
+zsystem flock -t 1 -f maint_fd "$SIM_SET_MAINT_LOCK" 2>/dev/null || rc=$?
+if (( rc == 2 )); then
   print -u2 "sim-set: refusing --cleanup-old: maintenance lock is held ($SIM_SET_MAINT_LOCK)"
+  exit 1
+elif (( rc != 0 )); then
+  print -u2 "sim-set: --cleanup-old: failed to lock $SIM_SET_MAINT_LOCK (status $rc)"
   exit 1
 fi
 
@@ -141,12 +146,18 @@ done
 
 typeset -a held_fds=()
 for lock in $set_locks; do
-  { [[ -e $lock ]] || : >>"$lock"; } 2>/dev/null || {
-    print -u2 "sim-set: refusing --cleanup-old: cannot create set lock ($lock)"
+  { : >>"$lock"; } 2>/dev/null || {
+    print -u2 "sim-set: cannot create $lock"
     exit 1
   }
-  if ! zsystem flock -t 0 -f fd "$lock" 2>/dev/null; then
+  fd=""
+  rc=0
+  zsystem flock -t 1 -f fd "$lock" 2>/dev/null || rc=$?
+  if (( rc == 2 )); then
     print -u2 "sim-set: refusing --cleanup-old: simulator set lock is held ($lock)"
+    exit 1
+  elif (( rc != 0 )); then
+    print -u2 "sim-set: --cleanup-old: failed to lock $lock (status $rc)"
     exit 1
   fi
   held_fds+=("$fd")

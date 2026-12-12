@@ -77,9 +77,9 @@ else
   sim_set_claim
   trap sim_set_release_devices EXIT
   trap 'exit 130' INT; trap 'exit 143' TERM; trap 'exit 129' HUP
-  udid=$(sim_set_device $SIM_TYPE $SIM_RUNTIME)
+  udid=$(sim_set_device $SIM_TYPE $SIM_RUNTIME) || exit 1
   # Numbers after this change start a new baseline in docs/perf-log.md (the device is now a primed set device, not a fresh one).
-  sim_set_reset $udid $SIM_RUNTIME
+  sim_set_reset $udid $SIM_RUNTIME || exit 1
   destination="id=$udid"
 fi
 
@@ -92,10 +92,14 @@ if [[ $MODE == device ]]; then
     | jq -r '.result.deviceProperties | select(.osVersionNumber != null) | "iOS \(.osVersionNumber) (\(.osBuildUpdate // "?"))"' 2>/dev/null || true)
 else
   # The runtime of the simulator this run uses (an existing one may have another than SIM_RUNTIME).
-  runtime=$(xcrun simctl list devices -j | jq -r --arg u $udid \
-    '[.devices | to_entries[] | select(any(.value[]; .udid == $u)) | .key][0] // empty' 2>/dev/null || true)
-  os_build=$(xcrun simctl list runtimes -j | jq -r --arg id ${runtime:-$SIM_RUNTIME} \
-    '.runtimes[] | select(.identifier == $id) | "iOS \(.version) (\(.buildversion))"' 2>/dev/null || true)
+  runtime=$(_sim_device_runtime "$udid" 2>/dev/null) || runtime=""
+  runtimes_json=$(with_timeout 30 xcrun simctl list runtimes -j 2>/dev/null) || runtimes_json=""
+  if [[ -n $runtimes_json ]]; then
+    os_build=$(jq -r --arg id "${runtime:-$SIM_RUNTIME}" \
+      '[.runtimes[] | select(.identifier == $id) | "iOS \(.version) (\(.buildversion))"][0] // empty' <<<"$runtimes_json" 2>/dev/null) || os_build=""
+  else
+    os_build=""
+  fi
 fi
 [[ -n $os_build ]] || os_build="iOS unknown"
 

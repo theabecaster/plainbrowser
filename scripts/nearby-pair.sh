@@ -56,18 +56,18 @@ fi
 
 type=com.apple.CoreSimulator.SimDeviceType.iPhone-17 runtime=com.apple.CoreSimulator.SimRuntime.iOS-27-2
 PLAIN_SIM_SET=1 sim_set_claim
-sim_set_claim_extra 2
+sim_set_claim_extra 2 || exit 1
 typeset -A udids
 cleanup() {
   sim_set_release_devices
 }
 trap cleanup EXIT
 trap 'exit 130' INT; trap 'exit 143' TERM; trap 'exit 129' HUP
-udids[a]=$(sim_set_device_in 1 $type $runtime)
-udids[b]=$(sim_set_device_in 2 $type $runtime)
+udids[a]=$(sim_set_device_in 1 $type $runtime) || exit 1
+udids[b]=$(sim_set_device_in 2 $type $runtime) || exit 1
 for r in a b; do
-  sim_set_reset ${udids[$r]} $runtime
-  sim_boot ${udids[$r]}
+  sim_set_reset ${udids[$r]} $runtime || exit 1
+  sim_boot ${udids[$r]} || exit 1
 done
 
 # The run: fresh accounts each time (a..z and digits only, the dev sign-in's rule).

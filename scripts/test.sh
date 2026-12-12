@@ -87,9 +87,9 @@ sim_for() {
   local key=$1 type runtime
   read -r type runtime <<<"${TYPES[$key]}"
   if [[ -z ${sim_udids[$key]:-} ]]; then
-    sim_udids[$key]=$(sim_set_device "$type" "$runtime")
-    sim_names[$key]=$(sim_set_name "$SIM_SET" "$type")
-    sim_set_reset "${sim_udids[$key]}" "$runtime"
+    sim_udids[$key]=$(sim_set_device "$type" "$runtime") || exit 1
+    sim_names[$key]=$(sim_set_name "$SIM_SET" "$type") || exit 1
+    sim_set_reset "${sim_udids[$key]}" "$runtime" || exit 1
   fi
   udid=${sim_udids[$key]}
   simname=${sim_names[$key]}
@@ -357,7 +357,7 @@ timeouts=(-test-timeouts-enabled YES -default-test-execution-time-allowance 120 
 
 # --- PlainKit on an iOS simulator ---
 if [[ $pkg_ios != none ]]; then
-  sim_for ${devices[1]}
+  sim_for ${devices[1]} || exit 1
   targets=()
   [[ $pkg_ios != all ]] && targets=(${^${(s:,:)pkg_ios}/#/-only-testing:})
   # The package builds into its own derived data: its scheme is not the app's.
@@ -371,17 +371,17 @@ fi
 if (( ui )); then
   scripts/build.sh
   for d in $devices; do
-    sim_for $d
+    sim_for $d || exit 1
     run_tests "UI $plan on $simname${only:+ (${#only} ids)}" \
       build/test/$plan-$d.xcresult build/test/$plan-$d.log \
       xcodebuild -project Plain.xcodeproj -scheme Plain -testPlan $plan -destination "id=$udid" \
       -derivedDataPath build/sim $timeouts test-without-building $only $skip
     # One booted simulator at a time: the machine is shared.
-    if ! _sim_set_shutdown "$udid"; then
+    _sim_set_shutdown "$udid" || {
       note "FAIL shutdown $simname ($udid)"
       print -u2 "test.sh: failed to shut down $simname ($udid)"
       exit 1
-    fi
+    }
   done
 fi
 exit $failed

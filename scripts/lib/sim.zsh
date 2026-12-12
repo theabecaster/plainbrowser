@@ -510,18 +510,32 @@ sim_set_claim() {
     for (( n = 1; n <= sets; n++ )); do candidates+=($n); done
   fi
 
-  local deadline=$(( EPOCHSECONDS + 21600 )) f mfd
+  local deadline=$(( EPOCHSECONDS + 21600 )) f mfd rc
   while true; do
     for n in $candidates; do
       [[ -n ${SIM_SET_EXTRA_FDS[$n]:-} ]] && continue
-      { [[ -e $SIM_SET_MAINT_LOCK ]] || : >>"$SIM_SET_MAINT_LOCK"; } 2>/dev/null || true
+      { : >>"$SIM_SET_MAINT_LOCK"; } 2>/dev/null || {
+        print -u2 "sim-set: cannot create $SIM_SET_MAINT_LOCK"
+        return 1
+      }
       mfd=""
-      if ! zsystem flock -r -t 0 -f mfd "$SIM_SET_MAINT_LOCK" 2>/dev/null; then
+      rc=0
+      zsystem flock -r -t 1 -f mfd "$SIM_SET_MAINT_LOCK" 2>/dev/null || rc=$?
+      if (( rc == 2 )); then
         break
+      elif (( rc != 0 )); then
+        print -u2 "sim-set: failed to lock $SIM_SET_MAINT_LOCK (status $rc)"
+        return 1
       fi
       f="/tmp/plain-simset-$n.lock"
-      { [[ -e $f ]] || : >>"$f"; } 2>/dev/null || true
-      if zsystem flock -t 0 -f SIM_SET_FD "$f" 2>/dev/null; then
+      if ! { : >>"$f"; } 2>/dev/null; then
+        zsystem flock -u "$mfd" 2>/dev/null || true
+        print -u2 "sim-set: cannot create $f"
+        return 1
+      fi
+      rc=0
+      zsystem flock -t 1 -f SIM_SET_FD "$f" 2>/dev/null || rc=$?
+      if (( rc == 0 )); then
         zsystem flock -u "$mfd" 2>/dev/null || true
         SIM_SET=$n
         if ! _sim_set_reconcile "$n"; then
@@ -533,6 +547,10 @@ sim_set_claim() {
         return 0
       fi
       zsystem flock -u "$mfd" 2>/dev/null || true
+      if (( rc != 2 )); then
+        print -u2 "sim-set: failed to lock $f (status $rc)"
+        return 1
+      fi
     done
     if (( EPOCHSECONDS >= deadline )); then
       print -u2 "sim_set_claim: no free simulator set after 6 hours"
@@ -552,13 +570,25 @@ sim_set_claim_extra() {
   [[ $n =~ '^[1-9][0-9]*$' ]] || { print -u2 "sim_set_claim_extra: invalid set: $n"; return 1; }
   [[ ${SIM_SET:-} == $n || -n ${SIM_SET_EXTRA_FDS[$n]:-} ]] && return 0
 
-  local deadline=$(( EPOCHSECONDS + 21600 )) waited=0 fd mfd f="/tmp/plain-simset-$n.lock"
+  local deadline=$(( EPOCHSECONDS + 21600 )) waited=0 fd mfd rc f="/tmp/plain-simset-$n.lock"
   while true; do
-    { [[ -e $SIM_SET_MAINT_LOCK ]] || : >>"$SIM_SET_MAINT_LOCK"; } 2>/dev/null || true
+    { : >>"$SIM_SET_MAINT_LOCK"; } 2>/dev/null || {
+      print -u2 "sim-set: cannot create $SIM_SET_MAINT_LOCK"
+      return 1
+    }
     mfd=""
-    if zsystem flock -r -t 0 -f mfd "$SIM_SET_MAINT_LOCK" 2>/dev/null; then
-      { [[ -e $f ]] || : >>"$f"; } 2>/dev/null || true
-      if zsystem flock -t 0 -f fd "$f" 2>/dev/null; then
+    rc=0
+    zsystem flock -r -t 1 -f mfd "$SIM_SET_MAINT_LOCK" 2>/dev/null || rc=$?
+    if (( rc == 0 )); then
+      if ! { : >>"$f"; } 2>/dev/null; then
+        zsystem flock -u "$mfd" 2>/dev/null || true
+        print -u2 "sim-set: cannot create $f"
+        return 1
+      fi
+      fd=""
+      rc=0
+      zsystem flock -t 1 -f fd "$f" 2>/dev/null || rc=$?
+      if (( rc == 0 )); then
         zsystem flock -u "$mfd" 2>/dev/null || true
         SIM_SET_EXTRA_FDS[$n]=$fd
         if ! _sim_set_reconcile "$n"; then
@@ -569,6 +599,13 @@ sim_set_claim_extra() {
         return 0
       fi
       zsystem flock -u "$mfd" 2>/dev/null || true
+      if (( rc != 2 )); then
+        print -u2 "sim-set: failed to lock $f (status $rc)"
+        return 1
+      fi
+    elif (( rc != 2 )); then
+      print -u2 "sim-set: failed to lock $SIM_SET_MAINT_LOCK (status $rc)"
+      return 1
     fi
     if (( EPOCHSECONDS >= deadline )); then
       print -u2 "sim_set_claim_extra: simulator set $n not free after 6 hours"

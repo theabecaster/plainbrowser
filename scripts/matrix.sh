@@ -295,17 +295,27 @@ note() { print -r -- "$*" | tee -a $summary; }
 
 background=()
 duo_open=""
+duo_open_udid=""
 cleanup() {
-  local pid u
+  local pid u state=""
   for pid in $background; do kill $pid 2>/dev/null || true; done
   for u in $SIM_SET_USED; do
     pkill -f "appResize start --device $u" 2>/dev/null || true
   done
   if [[ -n $duo_open ]]; then
-    if scripts/duo-fold.sh "$duo_open" Closed >/dev/null 2>&1; then
-      duo_open=""
-    else
-      print -u2 "matrix: could not fold $duo_open back Closed on exit"
+    if [[ -n $duo_open_udid ]]; then
+      state=$(_sim_device_state "$duo_open_udid") || state=""
+    fi
+    if [[ -z $duo_open_udid || $state == Booted ]]; then
+      if scripts/duo-fold.sh "$duo_open" Closed >/dev/null 2>&1 \
+         || scripts/duo-fold.sh "$duo_open" Closed >/dev/null 2>&1; then
+        duo_open=""
+        duo_open_udid=""
+      else
+        print -u2 "matrix: could not fold $duo_open back Closed on exit"
+        duo_open=""
+        duo_open_udid=""
+      fi
     fi
   fi
   sim_set_release_devices
@@ -319,25 +329,37 @@ close_duo() {
   if scripts/duo-fold.sh "$sim_name" Closed >>"$log" 2>&1 \
      || scripts/duo-fold.sh "$sim_name" Closed >>"$log" 2>&1; then
     duo_open=""
+    duo_open_udid=""
     return 0
   fi
   note "$row_id: could not fold Duo back Closed after retry (see $row_id/duo-fold.log)"
   print -u2 "matrix: $row_id: could not fold $sim_name back Closed after retry (see $row_id/duo-fold.log)"
   failed=1
+  duo_open=""
+  duo_open_udid=""
   return 1
 }
 
 # Keeps the app in the simulator's resizable window at the given size while the tests run,
 # starting a new appResize session each time the tests relaunch the app.
 keep_resized() {
-  local udid=$1 size=$2 last="" pid session=""
+  local udid=$1 size=$2 owner=$3 last="" pid session="" state=""
   while true; do
+    if ! kill -0 "$owner" 2>/dev/null; then
+      [[ -n $session ]] && kill "$session" 2>/dev/null || true
+      return 0
+    fi
+    state=$(_sim_device_state "$udid") || state=""
+    if [[ $state != Booted ]]; then
+      [[ -n $session ]] && kill "$session" 2>/dev/null || true
+      return 0
+    fi
     # awk reads to the end: an early exit can SIGPIPE simctl, and pipefail with set -e ends the loop.
     pid=$(with_timeout 60 xcrun simctl spawn $udid launchctl list 2>/dev/null | awk '/UIKitApplication:dev\.abrahamgonzalez\.plainbrowser\[/ && !found {print $1; found = 1}') || pid=""
     # A new app (the tests relaunched it), or a session that ended without taking the app.
     [[ -n $session ]] && ! kill -0 $session 2>/dev/null && last=""
     if [[ -n $pid && $pid != - && $pid != $last ]]; then
-      [[ -n $session ]] && kill $session 2>/dev/null
+      [[ -n $session ]] && kill "$session" 2>/dev/null || true
       sleep 1
       xcrun devicectl device appResize start --device $udid --preferred-size $size >/dev/null 2>&1 &
       session=$!
@@ -359,11 +381,11 @@ for row in $rows; do
   runtime=$RUNTIME
   [[ $type == iPhone-Duo ]] && runtime=$DUO_RUNTIME
   devtype=com.apple.CoreSimulator.SimDeviceType.$type
-  udid=$(sim_set_device $devtype $runtime)
-  name=$(sim_set_name $SIM_SET $devtype)
+  udid=$(sim_set_device $devtype $runtime) || exit 1
+  name=$(sim_set_name $SIM_SET $devtype) || exit 1
   # Every row resets the device, even when two rows share a device type, so settings never leak.
-  sim_set_reset $udid $runtime
-  sim_boot $udid
+  sim_set_reset $udid $runtime || exit 1
+  sim_boot $udid || exit 1
   with_timeout 60 xcrun simctl ui $udid appearance $appearance
   with_timeout 60 xcrun simctl ui $udid content_size $size
   # A new simulator's keyboard first shows its slide-to-type introduction over the keys.
@@ -398,6 +420,7 @@ for row in $rows; do
         if [[ $step != Closed ]]; then
           duo_opened=1
           duo_open=$name
+          duo_open_udid=$udid
         fi
         if ! scripts/duo-fold.sh "$name" "$step" >>$dir/duo-fold.log 2>&1; then
           how=""
@@ -405,6 +428,7 @@ for row in $rows; do
         fi
         if [[ $step == Closed && $duo_open == "$name" ]]; then
           duo_open=""
+          duo_open_udid=""
         fi
         sleep 2
       done
@@ -419,18 +443,18 @@ for row in $rows; do
         if (( duo_opened )); then
           close_duo "$id" "$name" "$dir/duo-fold.log" || true
         fi
-        if ! _sim_set_shutdown "$udid"; then
+        _sim_set_shutdown "$udid" || {
           note "$id: failed to shut down $name ($udid)"
           print -u2 "matrix: failed to shut down $name ($udid)"
           exit 1
-        fi
+        }
         continue
       elif [[ -z $how && $screen == Open* ]]; then
         how="the resizable window (--resizable), not the Duo's inner screen"
         extra="-PlainIgnoreOcclusions"
         window=951x669
         [[ $screen == *Rotate* ]] && window=669x951
-        keep_resized $udid $window &
+        keep_resized $udid $window $$ &
         background+=$!
       elif [[ -z $how ]]; then
         how="the simulator's default (closed); Device Hub not driven"
@@ -505,11 +529,11 @@ for row in $rows; do
     close_duo "$id" "$name" "$dir/duo-fold.log" || true
   fi
   # One booted simulator at a time: the machine is shared and often loaded.
-  if ! _sim_set_shutdown "$udid"; then
+  _sim_set_shutdown "$udid" || {
     note "$id: failed to shut down $name ($udid)"
     print -u2 "matrix: failed to shut down $name ($udid)"
     exit 1
-  fi
+  }
 done
 
 make_sheets

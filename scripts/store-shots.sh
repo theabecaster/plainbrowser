@@ -48,13 +48,23 @@ mkdir -p $out/raw $out/framed
 sim_set_claim
 server=""
 duo_open=""
+duo_open_udid=""
 cleanup() {
-  local u
+  local u state=""
   if [[ -n $duo_open ]]; then
-    if scripts/duo-fold.sh "$duo_open" Closed >/dev/null 2>&1; then
-      duo_open=""
-    else
-      print -u2 "store-shots: could not fold $duo_open back Closed on exit"
+    if [[ -n $duo_open_udid ]]; then
+      state=$(_sim_device_state "$duo_open_udid") || state=""
+    fi
+    if [[ -z $duo_open_udid || $state == Booted ]]; then
+      if scripts/duo-fold.sh "$duo_open" Closed >/dev/null 2>&1 \
+         || scripts/duo-fold.sh "$duo_open" Closed >/dev/null 2>&1; then
+        duo_open=""
+        duo_open_udid=""
+      else
+        print -u2 "store-shots: could not fold $duo_open back Closed on exit"
+        duo_open=""
+        duo_open_udid=""
+      fi
     fi
   fi
   for u in $SIM_SET_USED; do
@@ -81,10 +91,13 @@ close_duo() {
   if scripts/duo-fold.sh "$sim_name" Closed >> "$out/raw/duo-fold.log" 2>&1 \
      || scripts/duo-fold.sh "$sim_name" Closed >> "$out/raw/duo-fold.log" 2>&1; then
     duo_open=""
+    duo_open_udid=""
     return 0
   fi
   print -u2 "duo: could not fold Duo back Closed after retry (see $out/raw/duo-fold.log)"
   failed=1
+  duo_open=""
+  duo_open_udid=""
   return 1
 }
 nl=$'\n'
@@ -92,10 +105,10 @@ for key in ${(s:,:)only}; do
   [[ -n ${devices[$key]:-} ]] || { print -u2 "unknown size: $key"; exit 2; }
   read -r type runtime fw fh corner wide <<<"${devices[$key]}"
   devtype=com.apple.CoreSimulator.SimDeviceType.$type
-  udid=$(sim_set_device $devtype $runtime)
-  name=$(sim_set_name $SIM_SET $devtype)
-  sim_set_reset $udid $runtime
-  sim_boot $udid
+  udid=$(sim_set_device $devtype $runtime) || exit 1
+  name=$(sim_set_name $SIM_SET $devtype) || exit 1
+  sim_set_reset $udid $runtime || exit 1
+  sim_boot $udid || exit 1
   with_timeout 60 xcrun simctl ui $udid appearance light
   with_timeout 60 xcrun simctl keychain $udid add-root-cert $out/cert/ca.pem
   # Apple's own screenshots' status bar: 9:41, full signal, a full battery.
@@ -103,15 +116,16 @@ for key in ${(s:,:)only}; do
     --cellularMode active --cellularBars 4 --operatorName "" --batteryState discharging --batteryLevel 100
   if [[ $key == duo ]]; then
     duo_open=$name
+    duo_open_udid=$udid
     if ! scripts/duo-fold.sh "$name" Open > $out/raw/duo-fold.log 2>&1; then
       print -u2 "duo: Device Hub could not open the fold (see $out/raw/duo-fold.log); skipped"
       failed=1
       close_duo "$name" || true
       with_timeout 60 xcrun simctl status_bar "$udid" clear 2>/dev/null || true
-      if ! _sim_set_shutdown "$udid"; then
+      _sim_set_shutdown "$udid" || {
         print -u2 "store-shots: failed to shut down $name ($udid)"
         exit 1
-      fi
+      }
       continue
     fi
     sleep 3
@@ -138,10 +152,10 @@ for key in ${(s:,:)only}; do
     close_duo "$name" || true
   fi
   with_timeout 60 xcrun simctl status_bar "$udid" clear 2>/dev/null || true
-  if ! _sim_set_shutdown "$udid"; then
+  _sim_set_shutdown "$udid" || {
     print -u2 "store-shots: failed to shut down $name ($udid)"
     exit 1
-  fi
+  }
 
   # Frame each capture. The Duo's shots name the screen (<id>-<w>x<h>, in points): the inner
   # screen is the larger; its capture comes in the panel's portrait axes, so it turns a quarter

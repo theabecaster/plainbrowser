@@ -408,17 +408,19 @@ create, delete or boot simulators by hand, and never delete set devices.
   device with the same plain name is created and pinned instead.
 - **Pin file.** `~/Library/Developer/plain-sim-set.json` holds the set count (`sets`, default 2)
   and each pinned UDID per set and device type, written atomically under `/tmp/plain-simset-pin.lock`
-  after validating the JSON before and after writing (a corrupt or empty file is moved aside to
-  `plain-sim-set.json.bad-<epoch>`). A pinned UDID is accepted only when its exact name, device
-  type, runtime and availability match and no other set or type pins it; the locked writer refuses
-  a UDID already pinned to another set or type.
+  after validating the JSON before and after writing. A broken (corrupt or empty) pin file makes
+  claims fail closed; recover with `scripts/sim-set.sh --sets <n>`, which moves the broken file
+  aside to `plain-sim-set.json.bad-<epoch>` and writes a new one (pins are then re-found by name
+  on the next job). A pinned UDID is accepted only when its exact name, device type, runtime and
+  availability match and no other set or type pins it; the locked writer refuses a UDID already
+  pinned to another set or type.
 - **Claim lock and reconcile.** A job calls `sim_set_claim`, which holds an exclusive `zsystem flock`
   on `/tmp/plain-simset-<n>.lock` for the life of the shell (`sim_set_claim_extra <n>` claims a
   second set for two-device jobs such as `nearby-pair.sh`). Each claim attempt takes
   `/tmp/plain-simset-maint.lock` shared while acquiring its set lock so `--cleanup-old` cannot race
-  a new claim. On claim, any device pinned to that set (validated for exact name, device type,
-  availability and sole ownership) that was left booted by an earlier job is shut down
-  (`_sim_set_shutdown`) before use. Operational errors reading the pin file or querying `simctl`
+  a new claim. Lock creation or open errors fail the job at once; only a held lock waits. On claim,
+  any device pinned to that set (validated for exact name, device type, availability and sole
+  ownership) that was left booted by an earlier job is shut down (`_sim_set_shutdown`) before use. Operational errors reading the pin file or querying `simctl`
   fail the claim and release the set lock. On exit (including `INT`, `TERM` and `HUP`),
   `sim_set_release_devices` shuts down every device the job used (reporting any failure on stderr
   while preserving exit status). Every script shutdown uses `_sim_set_shutdown` (bounded and

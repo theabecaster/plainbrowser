@@ -83,8 +83,12 @@ final class CommentNamesTests: XCTestCase {
         XCTAssertFalse(list(app).exists, "the Passport gave way")
         XCTAssertTrue(sheet.waitForStableFrame(timeout: 5), "the sheet has settled")
         XCTAssertTrue(opened.waitForStableFrame(timeout: 5), "the opened comment has settled")
-        let header = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Public comments from people who use Plain")).firstMatch
-        XCTAssertTrue(header.waitFor(timeout: 5), "the thread header is visible")
+        // On iPhone the sheet opens at medium height scrolled to the comment, so the thread header
+        // sits above the visible rows; check the opened comment itself is on screen so the sheet is
+        // not blank when captured.
+        let visibleComment = sheet.descendants(matching: .any)
+            .matching(NSPredicate(format: "label CONTAINS %@", "Long reads are better in Reader here")).firstMatch
+        XCTAssertTrue(waitUntil(timeout: 5) { visibleComment.exists && visibleComment.isHittable }, "the opened comment shows")
         attachEveryScreen("names-opened")
     }
 

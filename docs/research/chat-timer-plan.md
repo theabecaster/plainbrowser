@@ -1820,7 +1820,17 @@ disagree, the model says what Plain does, and the prose is fixed.
   late grace), and a record consumed with no cause fails `consumedStaysConsumed`, which also
   requires a reminder that rang to be recorded consumed. `Wants`, `Armable`, `CardKept` and
   `CardStartable` in the properties come from the history oracle and those facts (regression test
-  `ghostFactsNotDecisions`: a reducer that decided gone or consumed on its own fails).
+  `ghostFactsNotDecisions`: a reducer that decided gone or consumed on its own fails). The stop's
+  checks too (`stopActsAtOnce`, `noCardAfterCant`): the stop is the history's (the Can't in the
+  tap log, its moment the intake), and each exemption is a witness written at its events, never
+  the reducer's stop intents, op kinds or record: R1 (1) a removal issued and not yet applied
+  (counted at the issue and the landing); R1 (2) a request no running Plain has seen since iOS
+  added it; an add on its way when the stop was taken (marked by the Can't's intake, carried by
+  the call to the request) whose continuation still waits for its second mark check; R1 (3) the
+  crash event found the request pending with no removal issued while a ring would be wrong (the
+  oracle's `ringWrong`, which also judges every ring); a card's end decided or called. Regression
+  test `stopExemptionsFromEvents`: a reducer that skips the stop's removal or a card's end keeps
+  its own stop intent open and still fails.
 
 **Results, round 2 (2026-12-10, commit with this text; GitHub Actions, the slow tier, the
 explorer clean in 31 minutes).** Every property held. Iterative deepening with a cap of 4 million

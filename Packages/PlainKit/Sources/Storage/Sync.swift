@@ -349,6 +349,20 @@ extension AppDatabase {
         }
     }
 
+    /// Records the purge marker and deletes any pending device outbox entry in one write, so
+    /// neither a pre-purge outbox entry nor the daily refresh sends it until a later tab change.
+    public func recordDevicePurge() async throws {
+        let device = SyncEntity(.device, "")
+        try await writer.write { db in
+            try db.execute(
+                sql: "INSERT OR REPLACE INTO \(Schema.syncState) (key, value) VALUES (?, ?)",
+                arguments: [SyncSchema.devicePurgedKey, Data([1])])
+            try db.execute(
+                sql: "DELETE FROM \(Schema.syncOutbox) WHERE kind = ? AND key = ?",
+                arguments: [device.kind.rawValue, device.key])
+        }
+    }
+
     private static func stopTracking(flags: SyncFlags, markDevicePurged: Bool, in db: Database) throws {
         try Self.forgetAccountState(in: db)
         if markDevicePurged {

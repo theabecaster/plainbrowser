@@ -1350,10 +1350,109 @@ import Testing
         try await b.database.writer.write { db in
             try db.execute(sql: "DROP TRIGGER fail_syncState_insert")
         }
+        await b.coordinator.purged()
         await b.coordinator.willEnterBackground()
         await b.transport.send(b.coordinator, to: server, as: b.name)
+        #expect(try await b.database.syncState(AppDatabase.syncDevicePurgedKey) != nil)
         #expect(try await b.database.pendingSyncChange(SyncEntity(.device, "")) == nil)
         #expect(server.saveCount(for: id) == savesBefore)
+        #expect(deviceRecords.isEmpty)
+    }
+
+    @Test func aPurgedUpgradeSaveNeverGoesAfterRelaunches() async throws {
+        let clock = FakeClock()
+        let database = try AppDatabase.inMemory()
+        let oldID = "A1B2C3D4-E5F6-4789-ABCD-EF0123456789"
+        let oldRecordID = CKRecord.ID(recordName: oldID, zoneID: SyncZone.plain)
+        try await database.insertTestTab(url: url("page"), title: "Page")
+        try await database.startSyncTracking(account: "account-1", now: clock.now)
+        try await database.setSyncState(AppDatabase.syncAccountsSeenKey, try JSONEncoder().encode(["account-1"]))
+        try await database.setSyncState(SyncSchema.deviceIDKey, Data(oldID.utf8))
+        let payload = try #require(try await database.syncPayload(for: SyncEntity(.device, ""), now: clock.now))
+        let oldRecord = SyncRecordCodec.record(
+            for: payload, id: oldRecordID, type: SyncRecordType.device, modifiedAt: clock.now, systemFields: nil,
+            device: SyncDeviceInfo(name: "A", kind: .phone))
+        server.save(oldRecord, from: "A")
+        _ = try await database.syncRecordName(for: SyncEntity(.device, ""), creating: true, proposed: oldID)
+        try await database.saveSyncSystemFields(
+            SyncRecordCodec.encodeSystemFields(oldRecord), recordName: oldID, hash: payload.fingerprint, modifiedAt: clock.now)
+        try await database.markSyncSent(SyncEntity(.device, ""), revision: nil)
+
+        // Start on the pre-fix database with sending held, leaving the upgrade's device outbox entry unsent.
+        let keychain = FakeInstallID()
+        do {
+            let upgraded = try FakeDevice("A", server: server, installID: keychain, database: database, now: { clock.now })
+            await upgraded.start()
+        }
+        let keptID = try #require(try keychain.read())
+        let newRecordID = CKRecord.ID(recordName: keptID, zoneID: SyncZone.plain)
+        #expect(!OtherDevice.isPreFixDeviceRecordName(keptID))
+        #expect(try await database.pendingSyncChange(SyncEntity(.device, "")) != nil)
+        #expect(server.saveCount(for: newRecordID) == 0)
+
+        // The user deletes Plain's iCloud data and a new coordinator gets `.purged` before start.
+        server.deleteZone(SyncZone.plain, from: "elsewhere")
+        do {
+            let purged = try FakeDevice("A", server: server, installID: keychain, database: database, now: { clock.now })
+            await purged.coordinator.purged()
+        }
+        #expect(try await database.syncState(AppDatabase.syncDevicePurgedKey) != nil)
+        #expect(try await database.pendingSyncChange(SyncEntity(.device, "")) == nil)
+
+        // Relaunch twice, starting and backgrounding each time: no device save reaches the server.
+        var latest: FakeDevice?
+        for _ in 0..<2 {
+            clock.advance(FixedChoices.otherDeviceRefreshInterval + 3600)
+            let relaunched = try FakeDevice("A", server: server, installID: keychain, database: database, now: { clock.now })
+            await relaunched.start()
+            await relaunched.coordinator.willEnterBackground()
+            await relaunched.transport.send(relaunched.coordinator, to: server, as: relaunched.name)
+            #expect(try await database.pendingSyncChange(SyncEntity(.device, "")) == nil)
+            #expect(server.saveCount(for: newRecordID) == 0)
+            #expect(deviceRecords.isEmpty)
+            latest = relaunched
+        }
+
+        // After a tab change, the record is saved and the purge marker clears.
+        let active = try #require(latest)
+        try await database.insertTestTab(url: url("after"), title: "After")
+        await active.send(to: server)
+        #expect(server.saveCount(for: newRecordID) == 1)
+        #expect(deviceRecords.map(\.recordID) == [newRecordID])
+        #expect(try await database.syncState(AppDatabase.syncDevicePurgedKey) == nil)
+    }
+
+    @Test func aProfileMadeAfterAPurgeSyncsItsFavorites() async throws {
+        let clock = FakeClock()
+        let keychain = FakeInstallID()
+        let a = try FakeDevice("A", server: server, installID: keychain, now: { clock.now })
+        await a.start()
+        try await a.database.insertTestTab(url: url("before"), title: "Before")
+        await a.sync(server)
+
+        // The user deletes Plain's iCloud data and CKSyncEngine delivers `.purged` before start.
+        server.deleteZone(SyncZone.plain, from: "elsewhere")
+        let relaunched = try FakeDevice("A", server: server, installID: keychain, database: a.database, now: { clock.now })
+        await relaunched.coordinator.purged()
+        await relaunched.start()
+
+        // A new profile created after the early purge gets a favorite before its first push.
+        let work = UUID()
+        try await relaunched.database.insertTestProfile(id: work, name: "Work", position: 1)
+        relaunched.host.addProfile(work)
+        let workDatabase = try #require(await relaunched.host.database(for: work))
+        try await workDatabase.addFavorite(url: url("work-fav"), title: "Work Fav")
+
+        await relaunched.send(to: server)
+
+        let workEntity = SyncEntity(.favorite, url("work-fav").absoluteString)
+        let workSnapshot = try await workDatabase.syncSnapshot(for: workEntity, recordName: nil, now: clock.now)
+        if case .value = workSnapshot.value {} else {
+            Issue.record("expected new profile favorite not to be excluded after purge")
+        }
+        let favoriteRecord = try #require(server.records(ofType: SyncRecordType.favorite).first)
+        #expect(favoriteRecord.recordID.zoneID == SyncZone.profile(work))
+        #expect(favoriteRecord.encryptedValues["url"] as? String == url("work-fav").absoluteString)
         #expect(deviceRecords.isEmpty)
     }
 

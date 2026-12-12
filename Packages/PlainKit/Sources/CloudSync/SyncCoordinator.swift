@@ -82,13 +82,9 @@ public actor SyncCoordinator {
     private var serverTime: Date?
     /// This device's record goes even if its tabs are what iCloud holds (a refresh).
     private var deviceRefreshDue = false
-    /// A purge arrived in this launch: suppresses daily refresh and holds back pre-purge device
-    /// sends even if writing the durable marker failed, until a post-purge tab change saves this
-    /// device's record or sync stops.
+    /// In-memory twin of the purge marker, suppressing daily refresh, early-deletion resends and
+    /// failed-save re-marks until a device save succeeds or sync stops.
     private var devicePurged = false
-    /// The device outbox revision present when `purged()` ran (`0` when none was queued, `nil`
-    /// while a purge is in progress or its outbox could not be read); only a newer revision goes.
-    private var purgedDeviceRevision: Int64?
     /// In the fetch under way: the Plain zone, which holds every device's record, came in whole.
     /// Only then (and when no fetched change failed to store, `!mustRefetch`) does this device
     /// know the others well enough to prune stale local rows (`pruneOtherDevices`).
@@ -190,10 +186,6 @@ public actor SyncCoordinator {
             try await main.setSyncState(
                 AppDatabase.syncAccountsSeenKey, try JSONEncoder().encode(Array(seen.union([account])).sorted()))
             guard generation == stopGeneration else { return }
-            if devicePurged && !resetting {
-                try await main.setSyncState(AppDatabase.syncDevicePurgedKey, Data([1]))
-                guard generation == stopGeneration else { return }
-            }
             id = try await main.syncDeviceID(kept: kept, keychainAvailable: installID != nil).id
             guard generation == stopGeneration else { return }
             if let installID, kept != id {
@@ -213,10 +205,7 @@ public actor SyncCoordinator {
         deviceID = id
         serverTime = resetting ? nil : storedServerTime
         retiredDeviceIDs = Set(retired)
-        if resetting {
-            devicePurged = false
-            purgedDeviceRevision = nil
-        }
+        if resetting { devicePurged = false }
         // Reconcile any Device fetches or deletions that arrived before this phone knew its own id.
         let earlyDeletions = earlyDeviceDeletions
         earlyDeviceDeletions = []
@@ -289,7 +278,7 @@ public actor SyncCoordinator {
         guard generation == stopGeneration, self.account == account else { return nil }
         var marked = 0
         if started != account || !database.isSyncTracking {
-            let marking = !devicePurged && (started == account || (started == nil && previouslySeen.isSubset(of: [account])))
+            let marking = started == account || (started == nil && previouslySeen.isSubset(of: [account]))
             do {
                 marked = try await database.startSyncTracking(
                     account: account, markingExisting: marking, resetting: started != account && (started != nil || database.isSyncTracking), now: now())
@@ -327,7 +316,6 @@ public actor SyncCoordinator {
         serverTime = nil
         deviceRefreshDue = false
         devicePurged = false
-        purgedDeviceRevision = nil
         plainZoneFetched = false
         retiredDeviceIDs = []
         earlyDeviceDeletions = []
@@ -383,8 +371,7 @@ public actor SyncCoordinator {
 
     /// Hands every database's outbox to the engine: a save for each thing that holds a value, a
     /// delete for each that is gone. This device's tabs go at most every
-    /// `FixedChoices.deviceTabsPublishInterval` unless `deviceNow`, and while a purge arrived in
-    /// this launch a device entry is held back until a tab change writes a newer outbox revision.
+    /// `FixedChoices.deviceTabsPublishInterval` unless `deviceNow`.
     public func pushOutbox(deviceNow: Bool = false) async {
         guard isRunning, let transport else { return }
         for (profile, database) in await databases() {
@@ -396,9 +383,6 @@ public actor SyncCoordinator {
             var zoneDeletes: [CKRecordZone.ID] = []
             for change in changes {
                 let entity = change.entity
-                if entity.kind == .device, isDeviceHeldBackByPurge(change: change) {
-                    continue
-                }
                 if entity.kind == .device, !deviceNow, !deviceIsDue() {
                     scheduleDeviceSend()
                     continue
@@ -443,22 +427,11 @@ public actor SyncCoordinator {
                     deletes += losers.map { CKRecord.ID(recordName: $0, zoneID: zone) }
                     continue
                 }
-                if entity.kind == .device, isDeviceHeldBackByPurge(change: change) {
-                    continue
-                }
                 saves.append(id)
             }
             transport.addPending(saves: saves, deletes: deletes)
             if !zoneDeletes.isEmpty { transport.addPending(zoneSaves: [], zoneDeletes: zoneDeletes) }
         }
-    }
-
-    /// Whether a device send is held back by a purge in this launch: true until a tab change
-    /// writes a newer `syncOutbox` revision than the one present when `purged()` ran.
-    private func isDeviceHeldBackByPurge(change: SyncChange?) -> Bool {
-        guard devicePurged else { return false }
-        guard let change, let baseline = purgedDeviceRevision else { return true }
-        return change.revision <= baseline || change.changedAt <= Date(timeIntervalSince1970: 0)
     }
 
     /// This device's record goes again once `FixedChoices.otherDeviceRefreshInterval` has passed
@@ -539,10 +512,6 @@ public actor SyncCoordinator {
         // The value, its change and the server's fields from one read: the send acknowledges
         // exactly the change it carries.
         guard let snapshot = try? await database.syncSnapshot(for: entity, recordName: id.recordName, now: now()) else { return nil }
-        if entity.kind == .device, isDeviceHeldBackByPurge(change: snapshot.pending) {
-            transport?.removePending(saves: [id])
-            return nil
-        }
         let payload: SyncPayload
         switch snapshot.value {
         case .value(let value): payload = value
@@ -582,7 +551,6 @@ public actor SyncCoordinator {
                     lastDeviceSend = now()
                     deviceRefreshDue = false
                     devicePurged = false
-                    purgedDeviceRevision = nil
                     do { try await main.setSyncState(AppDatabase.syncDevicePurgedKey, nil) } catch { WriteFailures.note("sync.devicePurged", error) }
                     if let modified = record.modificationDate { await noteServerTime(modified) }
                 }
@@ -910,32 +878,22 @@ public actor SyncCoordinator {
     }
 
     /// The user deleted Plain's data in iCloud (Settings > Apple Account > iCloud): it stays
-    /// deleted there. This device keeps its data and syncs only what changes from now on. The
-    /// purge marker is recorded with the reset (or on its own if sync has not started yet), any
-    /// queued save of this device's record is dropped, and a main-database purge failure sets
-    /// `mustRefetch` and falls back to `stopSyncTracking()` so every database is still reset.
+    /// deleted there. This device keeps its data and syncs only what changes from now on. Recording
+    /// the purge marker drops any pending device outbox entry in the same write and drops any
+    /// queued transport save, falling back to `stopSyncTracking()` on failure with `mustRefetch`.
     public func purged() async {
         let generation = stopGeneration
         devicePurged = true
         deviceRefreshDue = false
-        purgedDeviceRevision = nil
         if let deviceID {
             transport?.removePending(saves: [CKRecord.ID(recordName: deviceID, zoneID: SyncZone.plain)])
         }
         guard isRunning else {
             do {
-                try await main.setSyncState(AppDatabase.syncDevicePurgedKey, Data([1]))
+                try await main.recordDevicePurge()
             } catch {
                 WriteFailures.note("sync.devicePurged", error)
                 if isSameRun(generation: generation) { mustRefetch = true }
-            }
-            if isSameRun(generation: generation), devicePurged {
-                do {
-                    let pending = try await main.pendingSyncChange(SyncEntity(.device, ""))
-                    if isSameRun(generation: generation), devicePurged {
-                        purgedDeviceRevision = pending?.revision ?? 0
-                    }
-                } catch {}
             }
             return
         }
@@ -951,13 +909,6 @@ public actor SyncCoordinator {
                 WriteFailures.note("sync.stopTracking", error)
             }
         }
-        guard isRunning, isSameRun(generation: generation) else { return }
-        do {
-            let pending = try await main.pendingSyncChange(SyncEntity(.device, ""))
-            if isSameRun(generation: generation), devicePurged {
-                purgedDeviceRevision = pending?.revision ?? 0
-            }
-        } catch {}
         guard isRunning, isSameRun(generation: generation) else { return }
         for (profile, database) in await databases() where profile != Profile.defaultID {
             do { try await database.stopSyncTracking() } catch { WriteFailures.note("sync.stopTracking", error) }

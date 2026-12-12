@@ -195,7 +195,7 @@ private final class NoticesModel {
         let clock = self.clock
         center = NoticesCenter(client: NoticesClient(transport: server, now: { clock.now }), now: { clock.now })
         center.askDelay = .zero
-        center.willAcknowledge = { [weak self] ids in self?.deciding(ids) }
+        center.willAcknowledge = { [weak self] purpose, keys in self?.deciding(purpose, keys) }
         for route in ["list", "seen", "one", "appeal"] { await server.hold(route, at: [.arrived, .answered]) }
         launch("open") { center in await center.becameActive() }
         await settle()
@@ -441,15 +441,28 @@ private final class NoticesModel {
 
     // MARK: Invariants
 
-    /// L3, at the moment the app decides each acknowledgment (`willAcknowledge`, review 104-5):
-    /// every entry it names is on screen now, or is an entry that deserves a toast while a claim
-    /// runs and nothing covers the page.
-    private func deciding(_ ids: [String]) {
+    /// L3, at the moment the app decides each acknowledgment (`willAcknowledge`, review 104-5,
+    /// 134-6): every entry a screen acknowledges is on screen now; an off-screen key is accepted
+    /// only for a toast claim while a claim runs and nothing covers the page, and only when the
+    /// exact key matches a present entry eligible for a toast (`toast`, not `seen`, toast kind).
+    private func deciding(_ purpose: NoticesCenter.AcknowledgePurpose, _ keys: [ModerationNotice.Key]) {
         let shown = rows.union(placeholders)
-        for id in ids where !shown.contains(id) {
-            let toast = center.notice(id).map { NoticeRules.toastKind($0) != nil } ?? true
-            if !(claims > 0 && free && toast) {
-                fail("L3: an acknowledgment names \(id), which nobody can see")
+        for key in keys {
+            switch purpose {
+            case .shown:
+                if !shown.contains(key.id) {
+                    fail("L3: a screen acknowledgment names \(key.id)@\(key.rev), which nobody can see")
+                }
+            case .toastClaim:
+                guard claims > 0, free,
+                      let entry = center.notice(key.id),
+                      entry.rev == key.rev,
+                      entry.toast,
+                      !entry.seen,
+                      NoticeRules.toastKind(entry) != nil else {
+                    fail("L3: a toast claim names \(key.id)@\(key.rev), which is not an eligible toast candidate")
+                    continue
+                }
             }
         }
     }

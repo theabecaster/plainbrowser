@@ -236,6 +236,8 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     /// (docs/research/update-intro.md; `SceneDelegate+UpdateIntro`).
     var updateIntroWindow: UIWindow?
     var updateIntroController: IntroViewController?
+    /// The scene currently marked covered by this scene's update intro window.
+    var updateIntroCoveredScene: ObjectIdentifier?
     /// A splash that ended before the scene was active (a missed one, before the first frame):
     /// the update intro hears of it once the scene is.
     var updateIntroEndingWaitsForActive: String?
@@ -705,6 +707,10 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         launchSplash?.sceneDidLeave()
         if showedIntro || showedUpdateIntro { IntroMusic.introSceneDisconnected() }
         UpdateIntroAttempt.shared.sceneDisconnected(self)
+        if let sceneID = updateIntroCoveredScene {
+            updateIntroCoveredScene = nil
+            BrowserViewController.setSceneCover(.updateIntro, in: sceneID, covered: false)
+        }
         if let replayObserver { NotificationCenter.default.removeObserver(replayObserver) }
         CommandInbox.shared.handler = nil
         browser?.privateSceneDidLeave()

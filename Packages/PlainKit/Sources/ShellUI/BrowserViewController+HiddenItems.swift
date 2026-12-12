@@ -1,6 +1,7 @@
 #if canImport(UIKit)
 import BrowserCore
 import DesignSystem
+import Observation
 import PerfSignposts
 import UIKit
 import WebEngine
@@ -11,7 +12,8 @@ import WebKit
 /// One window's Hide Distracting Items: the session on the page, the loop that waits for its
 /// taps, and the bar that stands in for the chrome meanwhile. One stored property on
 /// `BrowserViewController`.
-final class HiddenItemsUIState {
+final class HiddenItemsUIState: Observable {
+    private let observation = ObservationRegistrar()
     var session: HiddenItemsSession?
     /// The tab the session picks on: anything else on screen ends it.
     var tabID: UUID?
@@ -20,6 +22,18 @@ final class HiddenItemsUIState {
     var resignObserver: (any NSObjectProtocol)?
     /// Between the tap on the menu item and the page answering.
     var isStarting = false
+    private var _isBarShown = false
+    /// Whether the Hide Items bar is showing (observed without allocating the lazy bar view).
+    var isBarShown: Bool {
+        get {
+            observation.access(self, keyPath: \.isBarShown)
+            return _isBarShown
+        }
+        set {
+            guard _isBarShown != newValue else { return }
+            observation.withMutation(of: self, keyPath: \.isBarShown) { _isBarShown = newValue }
+        }
+    }
     lazy var bar = HideItemsBar()
 }
 
@@ -61,6 +75,7 @@ extension BrowserViewController {
     }
 
     var isHidingItems: Bool { hiddenItemsUI.session != nil || hiddenItemsUI.isStarting }
+    var isShowingHideItemsBar: Bool { hiddenItemsUI.isBarShown }
 
     /// Starts picking on the page on screen: the bar stands aside (as for Find) and the pick bar
     /// takes its place; a tap on the page hides the item under it.
@@ -148,6 +163,7 @@ extension BrowserViewController {
         if let observer = hiddenItemsUI.resignObserver { NotificationCenter.default.removeObserver(observer) }
         hiddenItemsUI.resignObserver = nil
         hiddenItemsUI.bar.hide()
+        hiddenItemsUI.isBarShown = false
         setChromeHiddenForFind(false)
         updateButtons()
     }
@@ -187,6 +203,7 @@ extension BrowserViewController {
         // The bar stands aside as it does for Find, and the pick bar takes its place.
         setChromeHiddenForFind(true)
         bar.show()
+        hiddenItemsUI.isBarShown = true
         updateButtons()
     }
 }

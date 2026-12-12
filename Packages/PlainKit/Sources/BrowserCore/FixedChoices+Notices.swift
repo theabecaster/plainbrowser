@@ -75,4 +75,7 @@ extension FixedChoices {
     /// draft is worth keeping, and a kill within half a second of a keystroke loses at most that
     /// keystroke's change. Backgrounding, sending, clearing and signing out write at once.
     public static let noticesDraftSaveDelay = Duration.milliseconds(500)
+    /// Even without a pause in typing, dirty appeal drafts are written at least this often:
+    /// continuous typing across a crash or kill loses at most two seconds of words (review 135-5).
+    public static let noticesDraftSaveMaxInterval = Duration.seconds(2)
 }

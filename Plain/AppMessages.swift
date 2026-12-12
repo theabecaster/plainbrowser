@@ -114,7 +114,7 @@ extension AppServices {
         )
         if let notices {
             browser.attachNotices(notices) { [weak self, weak browser] in
-                self?.offerOpenToast(in: browser)
+                self?.offerOpenToast(in: browser, isRetry: true)
             }
         }
         browser.startMessagesIfNeeded()
@@ -187,8 +187,10 @@ extension AppServices {
 
     /// The one toast-offer path for this open, shared by activation, account changes and a
     /// blocked offer's retry: reads the list fresh, then asks the window to claim and show the
-    /// open's toast (owner, 127-2).
-    private func offerOpenToast(in browser: BrowserViewController? = nil, force: Bool = false) {
+    /// open's toast (owner, 127-2). On a page-free retry (`isRetry`), claims only after a
+    /// successful fresh read; if the read fails, nothing is claimed and `retryOwed` stays set for
+    /// a later free moment in this open (review 134-5).
+    private func offerOpenToast(in browser: BrowserViewController? = nil, force: Bool = false, isRetry: Bool = false) {
         guard let service = messages, let notices, Self.canOfferNotices(for: service) else { return }
         if !force, noticeOffer != nil { return }
         noticeOfferID &+= 1
@@ -199,7 +201,8 @@ extension AppServices {
             }
             await notices.refresh(force: true)
             guard let self, self.noticeOfferID == mine else { return }
-            await (browser ?? self.frontBrowser)?.offerNoticeToast(notices)
+            if isRetry, !notices.hasFreshList { return }
+            await (browser ?? self.frontBrowser)?.offerNoticeToast(notices, requireFresh: isRetry)
         }
     }
 
@@ -266,11 +269,17 @@ extension AppServices {
         }
     }
 
-    /// The window the user is in: where a notification's conversation and a finished sign-in show.
+    /// The window the user is in: where a notification's conversation, Notices, and a finished
+    /// sign-in show. Prefers an active scene first (on multi-scene iPads a background scene's
+    /// window can still report `isKeyWindow`).
     private var frontBrowser: BrowserViewController? {
         let all = browsers.allObjects
-        return all.first { $0.view.window?.isKeyWindow == true }
-            ?? all.first { $0.view.window?.windowScene?.activationState == .foregroundActive }
+        let active = all.filter { $0.viewIfLoaded?.window?.windowScene?.activationState == .foregroundActive }
+        return active.first { $0.viewIfLoaded?.window?.isKeyWindow == true && !SceneCover.shared.isCovered($0.viewIfLoaded?.window?.windowScene) }
+            ?? active.first { $0.viewIfLoaded?.window?.isKeyWindow == true }
+            ?? active.first { !SceneCover.shared.isCovered($0.viewIfLoaded?.window?.windowScene) }
+            ?? active.first
+            ?? all.first { $0.viewIfLoaded?.window?.isKeyWindow == true }
             ?? all.first
     }
 }

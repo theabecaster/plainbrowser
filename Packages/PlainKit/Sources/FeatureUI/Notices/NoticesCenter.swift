@@ -144,9 +144,17 @@ public final class NoticesCenter {
     /// (`call`): the model test waits until each one is held at the server, so its schedule is
     /// the same on every run (review 104-6).
     @ObservationIgnored private(set) var callsUnderWay = 0
+    /// Why an acknowledgment batch is being sent (the model test checks L3 against it, review 134-6).
+    enum AcknowledgePurpose: Equatable, Sendable {
+        /// A screen acknowledging what it is showing (rows, placeholders, the ban, appeal updates).
+        case shown
+        /// A toast claim acknowledging the candidate it is about to show.
+        case toastClaim
+    }
+
     /// Hears each acknowledgment batch as it is decided, before it is asked (the model test checks
-    /// L3 at that moment, review 104-5). Never set in the app.
-    @ObservationIgnored var willAcknowledge: (@MainActor ([String]) -> Void)?
+    /// L3 at that moment, review 104-5, 134-6). Never set in the app.
+    @ObservationIgnored var willAcknowledge: (@MainActor (AcknowledgePurpose, [ModerationNotice.Key]) -> Void)?
     @ObservationIgnored private let now: () -> Date
     /// Where a toast not yet shown is kept across a quit (nil: in memory only).
     @ObservationIgnored private let defaults: UserDefaults?
@@ -167,8 +175,9 @@ public final class NoticesCenter {
     /// The last page could not load: its row offers Try Again instead of a spinner.
     public private(set) var pageFailed = false
     /// One toast per open (design §7): set when the shell actually shows a toast (`didShow`), or
-    /// when the account push was tapped (`noToastThisOpen`, `notificationTapped`). Cleared by
-    /// `beginOpen` and `reset`.
+    /// when the account push was tapped (`noToastThisOpen`, `notificationTapped`). Cleared only by
+    /// `beginOpen`, never by `reset` (signing out or switching accounts inside an open does not
+    /// grant a second toast; reviews 134-3, 135-1).
     @ObservationIgnored private var toldThisOpen = false
     /// This open's toast offer was blocked (page not free, `eligible()` false, or shell held a
     /// claimed toast), so the page coming free retries the offer (owner, 127-2). Cleared when an
@@ -205,8 +214,15 @@ public final class NoticesCenter {
     }
     /// How long after the last draft edit before drafts are written to defaults (tests may shorten).
     @ObservationIgnored var draftSaveDelay: Duration = FixedChoices.noticesDraftSaveDelay
+    /// At most this long while a draft is dirty before it is written even without a pause (tests
+    /// may shorten).
+    @ObservationIgnored var draftSaveMaxInterval: Duration = FixedChoices.noticesDraftSaveMaxInterval
+    /// Injectable wait for draft save timers (tests replace with a deterministic clock).
+    @ObservationIgnored var draftSleep: @MainActor @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
     @ObservationIgnored private let draftCleanup = DraftCleanup()
     @ObservationIgnored private var draftsDirty = false
+    /// Tests only: whether either draft save timer is currently scheduled.
+    var hasPendingDraftSave: Bool { draftCleanup.hasPendingTasks }
     @ObservationIgnored private var initialized = false
     /// Entries the screen asked to acknowledge as they came on screen, sent together.
     @ObservationIgnored private var asked: Set<String> = []
@@ -286,25 +302,39 @@ public final class NoticesCenter {
     }
 
     /// Coalesces draft writes across keystrokes so typing does not rebuild and write every draft
-    /// on each keystroke (review 133-7).
+    /// on each keystroke (review 133-7), while still flushing at least every
+    /// `draftSaveMaxInterval` during continuous typing (review 135-5).
     private func scheduleDraftSave() {
         guard initialized, defaults != nil else { return }
         draftsDirty = true
         let delay = draftSaveDelay
-        draftCleanup.setTask(Task { [weak self] in
+        let sleep = draftSleep
+        draftCleanup.setPauseTask(Task { [weak self] in
             do {
-                try await Task.sleep(for: delay)
+                try await sleep(delay)
             } catch {
                 return
             }
             guard !Task.isCancelled else { return }
             self?.flushDrafts()
         })
+        if !draftCleanup.hasMaxTask {
+            let maxInterval = draftSaveMaxInterval
+            draftCleanup.setMaxTask(Task { [weak self] in
+                do {
+                    try await sleep(maxInterval)
+                } catch {
+                    return
+                }
+                guard !Task.isCancelled else { return }
+                self?.flushDrafts()
+            })
+        }
     }
 
     /// Writes any pending draft edits to defaults at once (backgrounding, send, clear, reset).
     public func flushDrafts() {
-        draftCleanup.setTask(nil)
+        draftCleanup.cancelAllTasks()
         guard draftsDirty else { return }
         draftsDirty = false
         saveDrafts()
@@ -312,7 +342,9 @@ public final class NoticesCenter {
 
     /// Waits for the coalesced draft save under way, if any (tests: the event, not a pause).
     func draftsSaved() async {
-        await draftCleanup.currentTask()?.value
+        let tasks = draftCleanup.currentTasks()
+        await tasks.pause?.value
+        await tasks.max?.value
     }
 
     /// Flushes pending draft saves whenever any of `notifications` posts.
@@ -484,6 +516,10 @@ public final class NoticesCenter {
     /// The read the account push's tap started (the tests wait on it).
     @ObservationIgnored private(set) var tapRead: Task<Void, Never>?
 
+    /// Whether the last read in this open succeeded and Notices are available (used by the retry
+    /// path so a failed retry read claims nothing and keeps `retryOwed` set; review 134-5).
+    public var hasFreshList: Bool { listFresh && availability == .available }
+
     /// Reads the first page; inside the app (the Passport, the screen) at most every 30 s.
     /// `force` reads anyway (an activation, Try Again, a push).
     public func refresh(force: Bool = false) async {
@@ -543,8 +579,9 @@ public final class NoticesCenter {
                 askSoon()
             }
         } catch {
-            guard generation == self.generation, !Task.isCancelled else { return }
+            guard generation == self.generation else { return }
             listFresh = false
+            guard !Task.isCancelled else { return }
             handle(error, line: true, at: started)
             return
         }
@@ -725,7 +762,6 @@ public final class NoticesCenter {
         probing.values.forEach { $0.cancel() }
         probing = [:]
         setKept([])
-        toldThisOpen = false
         retryOwed = false
         typingIn = nil
         tapOpensNext = nil
@@ -903,7 +939,8 @@ public final class NoticesCenter {
     /// `acknowledge`'s rounds, with the server's last word on each entry asked (`said`): what the
     /// last answer that named it said, or nothing when it left the entry out.
     private func acknowledging(
-        _ entries: [ModerationNotice], stillShown: (@MainActor (String) -> Bool)?, asking: (([ModerationNotice.Key]) -> Void)?
+        _ entries: [ModerationNotice], purpose: AcknowledgePurpose = .shown,
+        stillShown: (@MainActor (String) -> Bool)?, asking: (([ModerationNotice.Key]) -> Void)?
     ) async -> (agreed: Bool, said: [String: ModerationNotice]) {
         let generation = self.generation
         var pending = entries.map(\.key)
@@ -926,7 +963,7 @@ public final class NoticesCenter {
                 var batch = Array(pending[start..<min(start + FixedChoices.noticesSeenBatch, pending.count)])
                 if let stillShown { batch.removeAll { !stillShown($0.id) } }
                 if batch.isEmpty { continue }
-                willAcknowledge?(batch.map(\.id))
+                willAcknowledge?(purpose, batch)
                 if let asking { asking(batch) } else { owed = owe(batch, replacing: owed) }
                 let answer: [ModerationNotice]
                 let started = ledger.start()
@@ -1016,8 +1053,14 @@ public final class NoticesCenter {
     /// retracted, and never again once seen. Nil when there is none or the server did not agree.
     /// Does not mark the open told: the shell calls `didShow(_:)` when it actually shows the toast,
     /// or `hold(_:)` if something covered the page meanwhile.
-    public func claimToast(eligible: @escaping @MainActor () -> Bool = { true }) async -> Toast? {
+    /// - Parameter requireFresh: set by the page-free retry path so nothing is claimed (and
+    ///   `retryOwed` stays set) when the retry's fresh read failed (review 134-5).
+    public func claimToast(
+        eligible: @escaping @MainActor () -> Bool = { true },
+        requireFresh: Bool = false
+    ) async -> Toast? {
         guard availability == .available, !toldThisOpen, !claiming else { return nil }
+        if requireFresh, !hasFreshList { return nil }
         guard eligible() else {
             retryOwed = true
             return nil
@@ -1036,6 +1079,7 @@ public final class NoticesCenter {
         // revision stands as the held candidate, while each stays kept until it is delivered (so
         // Notices showing it meanwhile drops it).
         var standingHeld: Toast?
+        var unknownGravity = Int.max
         for held in kept {
             let standing = await stillStands(held)
             guard generation == self.generation else { return nil }
@@ -1048,9 +1092,10 @@ public final class NoticesCenter {
             case .stands:
                 standingHeld = held
             case .unknown:
-                // Couldn't ask now (offline, the server failing, a list not read in this open):
-                // every one keeps waiting, and nothing new is claimed on top of them.
-                return nil
+                // Couldn't ask now (its page failed, or offline): keep waiting, and stop checking
+                // less-grave held entries — `kept` is sorted gravest-first, so only an already-known
+                // strictly graver unseen entry may still be claimed this open (review 135-3).
+                unknownGravity = min(unknownGravity, NoticeRules.toastGravity(held.kind))
             case .notYet:
                 // Not counted seen yet: the call that may count it could still be on its way, so
                 // it stays owed. Unseen, the entry is claimed as any other; its claim, or its row
@@ -1060,12 +1105,22 @@ public final class NoticesCenter {
                 release(held)
                 continue
             }
-            if standingHeld != nil { break }
+            if standingHeld != nil || unknownGravity < Int.max { break }
         }
         // A graver unseen entry (for example a ban over a held removal) wins this open while the
-        // held toast stays kept for a later open (review 133-5).
-        let heldGravity = standingHeld.map { NoticeRules.toastGravity($0.kind) } ?? Int.max
-        let unseenCandidate: ModerationNotice? = heldGravity > 0 ? await toastCandidate() : nil
+        // held toast stays kept for a later open (review 133-5, 135-3).
+        let heldGravity = min(standingHeld.map { NoticeRules.toastGravity($0.kind) } ?? Int.max, unknownGravity)
+        let unseenCandidate: ModerationNotice?
+        if heldGravity == 0 {
+            unseenCandidate = nil
+        } else if unknownGravity < Int.max {
+            // A held entry's standing could not be checked: without paging further, still let an
+            // already-known, strictly graver candidate from this open's fresh list be claimed
+            // (review 135-3).
+            unseenCandidate = listFresh ? knownToastCandidate() : nil
+        } else {
+            unseenCandidate = await toastCandidate()
+        }
         guard generation == self.generation else { return nil }
         let graverCandidate = unseenCandidate.flatMap { entry in
             NoticeRules.toastGravity(NoticeRules.toastKind(entry)) < heldGravity ? entry : nil
@@ -1111,7 +1166,7 @@ public final class NoticesCenter {
         // on its way stops the newer revision's acknowledgment (its window would start unseen).
         // A newer revision that gets no toast (`toast == false`, already drawable, or no toast
         // kind) is not acknowledged by the claim: nobody sees it here (review 118-2, 132-1, 132-2).
-        let answer = await acknowledging([candidate], stillShown: { [self] id in
+        let answer = await acknowledging([candidate], purpose: .toastClaim, stillShown: { [self] id in
             guard !toldThisOpen else { return false }
             guard eligible() else {
                 blockedDuringAck = true
@@ -1324,6 +1379,11 @@ public final class NoticesCenter {
             guard ledger.listedCount > before else { break }
             pages += 1
         }
+        return knownToastCandidate()
+    }
+
+    /// The gravest already-known unseen entry that deserves a toast, without paging further.
+    private func knownToastCandidate() -> ModerationNotice? {
         // A revision already drawn here is not told again: the ban shown while its
         // acknowledgment was owed is unseen on the server, yet the person read it (review 122-1).
         // Drawn before a relaunch too (review 124-2).
@@ -1449,37 +1509,23 @@ public final class NoticesCenter {
             guard generation == self.generation else { return }
             switch error {
             case .changed(let moved):
-                // A new decision: show it once acknowledged, and keep the draft; the field stays
-                // open if the new decision can be appealed.
-                apply(.entry(moved), at: started)
-                // Only while the entry is in view: an answer that comes after the person left
-                // starts no window unseen (the next look at it acknowledges it).
-                let asked = await acknowledge([moved], stillShown: { [weak self] in self?.isShown($0) ?? false })
-                guard generation == self.generation else { return }
-                // Not asked for (the person had left) is not acknowledged: drawn is the proof.
-                let shown = asked && (ledger.entry(id).map { isDrawable($0) } ?? true)
-                if let now = ledger.entry(id), now.canAppeal, let phase = now.appealPhase {
-                    targets[id] = (phase, now.rev)
-                    flushDrafts()
-                    appeals[id] = .editing
-                } else if !shown {
-                    // The new decision couldn't be acknowledged yet: the field and its words stay,
-                    // and the arrow asks again (the server answers `changed` until it is shown).
-                    appeals[id] = .failed(.couldNotSend)
-                } else {
-                    // The words stay, still naming the decision they were written for: a later
-                    // field opens with them against it, so the server says `changed` before they
-                    // are spent on another decision (review 111-1).
-                    if (drafts[id] ?? "").isEmpty { targets[id] = nil }
-                    appeals[id] = nil
-                }
+                await handleChanged(moved, id: id, at: started, generation: generation)
             case .appealExists(let entry):
                 // A lost answer: the appeal is in, on the decision the words were sent against
-                // (the server checks the decision first). An answer about another decision or with
-                // an impossible appeal state is not used: the words stay and the arrow tries again
-                // (review 115-2, 133-3).
-                guard entry.id == id, entry.rev == rev, entry.appealPhase == phase,
-                      NoticeRules.appealAnswerIsConsistent(entry) else {
+                // (the server checks the decision first). At the same revision only a waiting
+                // appeal is accepted — answering bumps the revision, so any other state at the
+                // same revision keeps the words and offers Try Again (review 115-2, 133-3, 135-2).
+                // A newer revision means the decision moved on and follows `changed` handling.
+                guard entry.id == id else {
+                    appeals[id] = .failed(.couldNotSend)
+                    return
+                }
+                if entry.rev > rev {
+                    await handleChanged(entry, id: id, at: started, generation: generation)
+                    return
+                }
+                guard entry.rev == rev, entry.appealPhase == phase,
+                      entry.appeal?.state == .waiting, NoticeRules.appealAnswerIsConsistent(entry) else {
                     appeals[id] = .failed(.couldNotSend)
                     return
                 }
@@ -1576,6 +1622,35 @@ public final class NoticesCenter {
             case .server:
                 appeals[id] = .failed(.couldNotSend)
             }
+        }
+    }
+
+    /// Applies a newer decision returned on a `409 changed` (or a newer-revision `409 appeal_exists`),
+    /// acknowledges it while in view, and keeps the draft while updating or closing the field.
+    private func handleChanged(_ moved: ModerationNotice, id: String, at started: Int, generation: Int) async {
+        // A new decision: show it once acknowledged, and keep the draft; the field stays open if
+        // the new decision can be appealed.
+        apply(.entry(moved), at: started)
+        // Only while the entry is in view: an answer that comes after the person left starts no
+        // window unseen (the next look at it acknowledges it).
+        let asked = await acknowledge([moved], stillShown: { [weak self] in self?.isShown($0) ?? false })
+        guard generation == self.generation else { return }
+        // Not asked for (the person had left) is not acknowledged: drawn is the proof.
+        let shown = asked && (ledger.entry(id).map { isDrawable($0) } ?? true)
+        if let now = ledger.entry(id), now.canAppeal, let phase = now.appealPhase {
+            targets[id] = (phase, now.rev)
+            flushDrafts()
+            appeals[id] = .editing
+        } else if !shown {
+            // The new decision couldn't be acknowledged yet: the field and its words stay, and the
+            // arrow asks again (the server answers `changed` until it is shown).
+            appeals[id] = .failed(.couldNotSend)
+        } else {
+            // The words stay, still naming the decision they were written for: a later field opens
+            // with them against it, so the server says `changed` before they are spent on another
+            // decision (review 111-1).
+            if (drafts[id] ?? "").isEmpty { targets[id] = nil }
+            appeals[id] = nil
         }
     }
 
@@ -1801,21 +1876,53 @@ extension NoticesCenter.AppealFailure {
 /// requiring `isolated deinit` (which has a newer macOS deployment target than the package).
 private nonisolated final class DraftCleanup: @unchecked Sendable {
     private let lock = NSLock()
-    private var task: Task<Void, Never>?
+    private var pauseTask: Task<Void, Never>?
+    private var maxTask: Task<Void, Never>?
     private var observers: [(center: NotificationCenter, token: any NSObjectProtocol)] = []
 
-    func setTask(_ next: Task<Void, Never>?) {
+    func setPauseTask(_ next: Task<Void, Never>?) {
         lock.lock()
-        let previous = task
-        task = next
+        let previous = pauseTask
+        pauseTask = next
         lock.unlock()
         previous?.cancel()
     }
 
-    func currentTask() -> Task<Void, Never>? {
+    var hasMaxTask: Bool {
         lock.lock()
         defer { lock.unlock() }
-        return task
+        return maxTask != nil
+    }
+
+    func setMaxTask(_ next: Task<Void, Never>?) {
+        lock.lock()
+        let previous = maxTask
+        maxTask = next
+        lock.unlock()
+        previous?.cancel()
+    }
+
+    func cancelAllTasks() {
+        lock.lock()
+        let pause = pauseTask
+        let max = maxTask
+        pauseTask = nil
+        maxTask = nil
+        lock.unlock()
+        pause?.cancel()
+        max?.cancel()
+    }
+
+    func currentTasks() -> (pause: Task<Void, Never>?, max: Task<Void, Never>?) {
+        lock.lock()
+        defer { lock.unlock() }
+        return (pauseTask, maxTask)
+    }
+
+    var hasPendingTasks: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return pauseTask != nil || maxTask != nil
     }
 
     func addObserver(_ token: any NSObjectProtocol, in center: NotificationCenter) {
@@ -1826,12 +1933,15 @@ private nonisolated final class DraftCleanup: @unchecked Sendable {
 
     deinit {
         lock.lock()
-        let task = self.task
+        let pause = pauseTask
+        let max = maxTask
         let observers = self.observers
-        self.task = nil
+        pauseTask = nil
+        maxTask = nil
         self.observers = []
         lock.unlock()
-        task?.cancel()
+        pause?.cancel()
+        max?.cancel()
         for observer in observers { observer.center.removeObserver(observer.token) }
     }
 }

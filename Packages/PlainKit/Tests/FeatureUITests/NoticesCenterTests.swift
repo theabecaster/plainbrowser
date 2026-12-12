@@ -1,6 +1,7 @@
 import BrowserCore
 import Foundation
 import Messages
+import Observation
 import Testing
 @testable import FeatureUI
 
@@ -3072,6 +3073,266 @@ import Testing
         #expect(NoticeWording.banRule("Spam and scams", basis: .account) == "Spam and scams on this account")
         #expect(NoticeWording.banReason(rule: "Harassment", basis: .unknown("x")) == "Reason: Harassment.")
     }
+
+    // MARK: Reviews 134 and 135 (Codex)
+
+    /// Signing out or switching accounts inside an open never grants a second toast: only
+    /// `beginOpen()` renews the open's allowance (reviews 134-3, 135-1).
+    @Test func aSignOutInsideAnOpenGivesNoSecondToast() async throws {
+        let (server, center) = Self.make()
+        await server.add(Self.removed(id: "r1"), toast: true)
+        await center.becameActive()
+        let first = try #require(await center.claimToast())
+        #expect(first.id == "r1")
+        center.didShow(first)
+
+        // Sign out and sign into another account in the same open (no `beginOpen()`).
+        center.reset()
+        await server.add(Self.removed(id: "r2"), toast: true)
+        await center.refresh(force: true)
+        #expect(await center.claimToast() == nil, "reset does not renew the open's toast allowance")
+        #expect(await server.entry("r2")?.seen == false, "nothing acknowledged for the new account")
+
+        // The next open renews the allowance and shows the new account's toast.
+        center.beginOpen()
+        await center.refresh(force: true)
+        let second = try #require(await center.claimToast())
+        #expect(second.id == "r2")
+    }
+
+    /// A scene covered by another Plain window (the private shield or update intro) is not front,
+    /// per scene and per cover, and clearing the last cover notifies Observation watchers
+    /// (review 134-1).
+    @Test func aCoveredSceneIsNotFront() {
+        let cover = SceneCover()
+        let tokenA = NSObject()
+        let tokenB = NSObject()
+        let sceneA = ObjectIdentifier(tokenA)
+        let sceneB = ObjectIdentifier(tokenB)
+
+        #expect(!cover.isCovered(sceneA))
+        #expect(cover.isFront(active: true, scene: sceneA))
+        #expect(!cover.isFront(active: false, scene: sceneA))
+        #expect(!cover.isFront(active: true, scene: nil))
+
+        cover.set(.privateShield, in: sceneA, covered: true)
+        #expect(cover.isCovered(sceneA))
+        #expect(!cover.isFront(active: true, scene: sceneA))
+        #expect(!cover.isCovered(sceneB), "another scene is unaffected")
+        #expect(cover.isFront(active: true, scene: sceneB))
+
+        // Overlapping covers in one scene stay covered until every cover clears.
+        cover.set(.updateIntro, in: sceneA, covered: true)
+        cover.set(.privateShield, in: sceneA, covered: false)
+        #expect(cover.isCovered(sceneA))
+        #expect(!cover.isFront(active: true, scene: sceneA))
+
+        let notified = Flag(false)
+        withObservationTracking {
+            _ = cover.isCovered(sceneA)
+        } onChange: {
+            MainActor.assumeIsolated { notified.value = true }
+        }
+        cover.set(.updateIntro, in: sceneA, covered: false)
+        #expect(notified.value, "clearing the last cover wakes Observation watchers")
+        #expect(!cover.isCovered(sceneA))
+        #expect(cover.isFront(active: true, scene: sceneA))
+
+        // Redundant clear does not spuriously fire Observation.
+        let spurious = Flag(false)
+        withObservationTracking {
+            _ = cover.isCovered(sceneA)
+        } onChange: {
+            MainActor.assumeIsolated { spurious.value = true }
+        }
+        cover.set(.updateIntro, in: sceneA, covered: false)
+        #expect(!spurious.value)
+    }
+
+    /// On the page-free retry path, a failed fresh read claims nothing and keeps `retryOwed` set
+    /// for a later free moment in this open (review 134-5).
+    @Test func aFailedRetryReadClaimsNothingAndStaysOwed() async throws {
+        let (server, center) = Self.make()
+        await server.add(Self.removed(), toast: true)
+        await center.becameActive()
+        #expect(await center.claimToast(eligible: { false }) == nil)
+        #expect(center.retryOwed)
+
+        // Retry triggers while offline: fresh read fails, nothing is claimed, retry stays owed.
+        await server.fail("list", with: .offline)
+        await center.refresh(force: true)
+        #expect(!center.hasFreshList)
+        #expect(await center.claimToast(eligible: { true }, requireFresh: true) == nil)
+        #expect(center.retryOwed, "retry stays owed after a failed fresh read")
+        #expect(await server.acknowledged.isEmpty, "no seen sent without a fresh read")
+
+        // A later free moment reads fresh and claims the toast.
+        await center.refresh(force: true)
+        #expect(center.hasFreshList)
+        let toast = try #require(await center.claimToast(eligible: { true }, requireFresh: true))
+        #expect(toast.id == "r1")
+        #expect(!center.retryOwed)
+    }
+
+    /// A `409 appeal_exists` naming the same revision is accepted only with a `.waiting` appeal;
+    /// any other appeal state at the same revision keeps the words and draft and offers Try Again.
+    /// A newer revision follows the existing `changed` handling (review 135-2).
+    @Test func aSameRevisionAppealExistsWithoutWaitingKeepsTheWords() async throws {
+        let sameRevisionBodies = [
+            // Upheld on active decision (consistent state, but answering bumps rev — invalid at rev 1).
+            #"{"error":"appeal_exists","message":"x","notice":{"id":"r1","rev":1,"kind":"comment","phase":"removed","rule":6,"auto":false,"basis":null,"at":0,"changed_at":0,"host":"example.com","text":"Buy now","state":"active","restored":null,"outcome":null,"appeal":{"state":"upheld","at":0,"answered_at":0,"answer":"kept","note":null},"can_appeal":false,"appeal_until":null,"seen":true,"toast":false,"claimed":true}}"#,
+            // Reversed on reversed decision at the same revision.
+            #"{"error":"appeal_exists","message":"x","notice":{"id":"r1","rev":1,"kind":"comment","phase":"removed","rule":6,"auto":false,"basis":null,"at":0,"changed_at":0,"host":"example.com","text":"Buy now","state":"reversed","restored":true,"outcome":null,"appeal":{"state":"reversed","at":0,"answered_at":0,"answer":null,"note":null},"can_appeal":false,"appeal_until":null,"seen":true,"toast":false,"claimed":true}}"#,
+            // Withdrawn on closed decision at the same revision.
+            #"{"error":"appeal_exists","message":"x","notice":{"id":"r1","rev":1,"kind":"comment","phase":"removed","rule":6,"auto":false,"basis":null,"at":0,"changed_at":0,"host":"example.com","text":"Buy now","state":"closed","restored":null,"outcome":null,"appeal":{"state":"withdrawn","at":0,"answered_at":0,"answer":null,"note":null},"can_appeal":false,"appeal_until":null,"seen":true,"toast":false,"claimed":true}}"#,
+            // No appeal at all at the same revision.
+            #"{"error":"appeal_exists","message":"x","notice":{"id":"r1","rev":1,"kind":"comment","phase":"removed","rule":6,"auto":false,"basis":null,"at":0,"changed_at":0,"host":"example.com","text":"Buy now","state":"active","restored":null,"outcome":null,"appeal":null,"can_appeal":true,"appeal_until":null,"seen":true,"toast":false,"claimed":true}}"#,
+        ]
+        for body in sameRevisionBodies {
+            let (defaults, name) = Self.scratchDefaults()
+            defer { defaults.removePersistentDomain(forName: name) }
+            let server = NoticesFixtureServer(now: { Self.now })
+            await server.add(Self.removed(), seen: true)
+            let center = NoticesCenter(
+                client: NoticesClient(transport: OtherAppeal(server: server, status: 409, body: body), now: { Self.now }),
+                now: { Self.now }, defaults: defaults
+            )
+            await center.refresh(force: true)
+            center.rowAppeared("r1")
+            center.startAppeal("r1")
+            center.drafts["r1"] = "It was my own shop, not spam."
+            center.flushDrafts()
+            await center.sendAppeal("r1")
+            #expect(center.drafts["r1"] == "It was my own shop, not spam.")
+            #expect(Self.relaunch(server, defaults).drafts["r1"] == "It was my own shop, not spam.")
+            #expect(center.appeals["r1"] == .failed(.couldNotSend))
+            #expect(center.canSend("r1"))
+        }
+
+        // A newer revision on `409 appeal_exists` follows `changed` handling: updates the entry
+        // while keeping the draft.
+        let (defaults, name) = Self.scratchDefaults()
+        defer { defaults.removePersistentDomain(forName: name) }
+        let server = NoticesFixtureServer(now: { Self.now })
+        await server.add(Self.removed(), seen: true)
+        let newer = #"{"error":"appeal_exists","message":"x","notice":{"id":"r1","rev":2,"kind":"comment","phase":"removed","rule":6,"auto":false,"basis":null,"at":0,"changed_at":60,"host":"example.com","text":"Buy now","state":"active","restored":null,"outcome":null,"appeal":{"state":"upheld","at":0,"answered_at":60,"answer":"kept","note":null},"can_appeal":false,"appeal_until":null,"seen":true,"toast":false,"claimed":true}}"#
+        let center = NoticesCenter(
+            client: NoticesClient(transport: OtherAppeal(server: server, status: 409, body: newer), now: { Self.now }),
+            now: { Self.now }, defaults: defaults
+        )
+        await center.refresh(force: true)
+        center.rowAppeared("r1")
+        center.startAppeal("r1")
+        center.drafts["r1"] = "It was my own shop, not spam."
+        center.flushDrafts()
+        await center.sendAppeal("r1")
+        #expect(center.notice("r1")?.rev == 2)
+        #expect(center.drafts["r1"] == "It was my own shop, not spam.")
+        #expect(center.appeals["r1"] == nil)
+    }
+
+    /// When a held toast's standing is `.unknown` because its page failed, keep it in `kept` and
+    /// still let an already-known, strictly graver candidate be claimed for this open (review 135-3).
+    @Test func anUnknownHeldToastLetsAGraverEntryShow() async throws {
+        let (server, center) = Self.make()
+        await server.setPageSize(2)
+        await server.add(ModerationNotice(
+            id: "r1", rev: 1, kind: .comment, phase: .removed, rule: 6,
+            at: Self.now.addingTimeInterval(-3600), host: "example.com", text: "Buy now"
+        ), toast: true)
+        await center.becameActive()
+        let removal = try #require(await center.claimToast())
+        center.hold(removal)
+
+        // Push `r1` past page 1 while placing an unseen ban `b1` on page 1.
+        await server.add(ModerationNotice(
+            id: "s1", rev: 1, kind: .comment, phase: .hidden, auto: true,
+            at: Self.now.addingTimeInterval(-60), host: "example.com", text: "Old"
+        ), seen: true)
+        await server.add(ModerationNotice(
+            id: "s2", rev: 1, kind: .comment, phase: .hidden, auto: true,
+            at: Self.now, host: "example.com", text: "Newer"
+        ), seen: true)
+        await server.add(ModerationNotice(
+            id: "b1", rev: 1, kind: .ban, rule: 3, basis: .messages, at: Self.now
+        ), toast: true)
+
+        await center.becameActive()
+        #expect(center.notice("b1") != nil && center.notice("r1") == nil)
+        // Page 2 fails when checking whether held `r1` still stands -> `.unknown`.
+        await server.fail("list", with: .server)
+        let shown = try #require(await center.claimToast())
+        #expect(shown.id == "b1" && shown.kind == .closed)
+        center.didShow(shown)
+        #expect(center.heldToast?.id == "r1", "unknown held removal stays kept for a later open")
+
+        // An entry that is NOT strictly graver (another removal, same gravity) does not show
+        // while held `r1` is `.unknown`.
+        await server.add(ModerationNotice(
+            id: "r2", rev: 1, kind: .comment, phase: .removed, rule: 6,
+            at: Self.now.addingTimeInterval(60), host: "example.org", text: "Another"
+        ), toast: true)
+        await center.becameActive()
+        #expect(center.notice("r2") != nil && center.notice("r1") == nil)
+        await server.fail("list", with: .server)
+        #expect(await center.claimToast() == nil)
+        #expect(center.heldToast?.id == "r1")
+        #expect(await server.entry("r2")?.seen == false)
+
+        // Once page 2 succeeds on the next open, held `r1` is delivered.
+        await center.becameActive()
+        let next = try #require(await center.claimToast())
+        #expect(next.id == "r1" && next.kind == .removed)
+    }
+
+    /// Continuous typing that never pauses for the 0.5 s debounce delay is still flushed by the
+    /// 2 s ceiling (`FixedChoices.noticesDraftSaveMaxInterval`), and no timer runs when nothing
+    /// is dirty (review 135-5).
+    @Test func aDraftTypedWithoutPauseIsSavedByTheCeiling() async throws {
+        let name = "plain.tests.notices.\(UUID().uuidString)"
+        let defaults = CountingDefaults(suiteName: name, watching: NoticesCenter.draftsKey)!
+        defer { defaults.removePersistentDomain(forName: name) }
+        let server = NoticesFixtureServer(now: { Self.now })
+        await server.add(Self.removed(), seen: true)
+        let center = Self.relaunch(server, defaults)
+        let clock = VirtualDraftClock()
+        center.draftSleep = { [clock] duration in try await clock.sleep(for: duration) }
+
+        #expect(center.draftSaveDelay == FixedChoices.noticesDraftSaveDelay)
+        #expect(center.draftSaveMaxInterval == FixedChoices.noticesDraftSaveMaxInterval)
+        #expect(!center.hasPendingDraftSave && clock.activeWaiters == 0)
+
+        await center.becameActive()
+        center.startAppeal("r1")
+
+        // Seven edits spaced 300 ms apart (0.0 s through 1.8 s): every edit resets the 500 ms
+        // pause timer before it fires, while the 2 s ceiling keeps counting from the first edit.
+        for step in 0..<7 {
+            center.drafts["r1"] = "continuous draft step \(step)"
+            await clock.settle()
+            #expect(defaults.draftWrites == 0, "step \(step): neither pause nor ceiling reached yet")
+            #expect(center.hasPendingDraftSave)
+            await clock.advance(by: step < 6 ? .milliseconds(300) : .milliseconds(200))
+        }
+
+        // At 2.0 s the ceiling flushed once and left no timer running.
+        #expect(defaults.draftWrites == 1, "ceiling flushes continuous typing at 2 s")
+        #expect(!center.hasPendingDraftSave, "no timer scheduled once clean")
+        #expect(clock.activeWaiters == 0, "no live waiter when nothing is dirty")
+        #expect(Self.relaunch(server, defaults).drafts["r1"] == "continuous draft step 6")
+
+        // Staying clean schedules nothing and writes nothing more.
+        await clock.advance(by: .seconds(5))
+        #expect(defaults.draftWrites == 1)
+
+        // A later edit followed by a 0.5 s pause still uses the pause timer and cleans up both.
+        center.drafts["r1"] = "after pause edit"
+        await clock.settle()
+        await clock.advance(by: .milliseconds(500))
+        #expect(defaults.draftWrites == 2)
+        #expect(!center.hasPendingDraftSave && clock.activeWaiters == 0)
+        #expect(Self.relaunch(server, defaults).drafts["r1"] == "after pause edit")
+    }
 }
 
 /// A clock a test moves on.
@@ -3307,5 +3568,58 @@ private final class CountingDefaults: UserDefaults {
             lock.unlock()
         }
         super.removeObject(forKey: defaultName)
+    }
+}
+
+/// Deterministic virtual clock for draft-save timer tests (no real wall-clock `Task.sleep`).
+@MainActor private final class VirtualDraftClock {
+    private struct Waiter {
+        let id: Int
+        let deadline: Duration
+        let continuation: CheckedContinuation<Void, any Error>
+    }
+
+    private(set) var now: Duration = .zero
+    private var nextID = 0
+    private var waiters: [Waiter] = []
+    var activeWaiters: Int { waiters.count }
+
+    func sleep(for duration: Duration) async throws {
+        let id = nextID
+        nextID += 1
+        let deadline = now + duration
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                if Task.isCancelled {
+                    continuation.resume(throwing: CancellationError())
+                    return
+                }
+                waiters.append(Waiter(id: id, deadline: deadline, continuation: continuation))
+            }
+        } onCancel: {
+            Task { @MainActor [weak self] in self?.cancel(id) }
+        }
+    }
+
+    private func cancel(_ id: Int) {
+        guard let index = waiters.firstIndex(where: { $0.id == id }) else { return }
+        let waiter = waiters.remove(at: index)
+        waiter.continuation.resume(throwing: CancellationError())
+    }
+
+    func settle() async {
+        for _ in 0..<8 { await Task.yield() }
+    }
+
+    func advance(by delta: Duration) async {
+        now += delta
+        while true {
+            let due = waiters.filter { $0.deadline <= now }
+            guard !due.isEmpty else { break }
+            waiters.removeAll { $0.deadline <= now }
+            for waiter in due { waiter.continuation.resume() }
+            await settle()
+        }
+        await settle()
     }
 }

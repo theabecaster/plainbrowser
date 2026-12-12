@@ -77,6 +77,39 @@ private final class IntroPassportMusic: PassportMusic {
 public final class PassportHost {
     public static let shared = PassportHost()
 
+    /// Scene identity and active state of a controller's window, used to decide whether an
+    /// already-presented Passport can be reused in place or must move to the requesting front
+    /// scene (reviews 134-4, 135-4).
+    struct ScenePlacement: Equatable {
+        var id: ObjectIdentifier
+        var isActive: Bool
+
+        static func of(_ controller: UIViewController) -> ScenePlacement? {
+            guard let scene = controller.viewIfLoaded?.window?.windowScene else { return nil }
+            return ScenePlacement(id: ObjectIdentifier(scene), isActive: scene.activationState == .foregroundActive)
+        }
+
+        /// Reuse an existing presentation only when it lives in the same `.foregroundActive` scene
+        /// as the requesting presenter.
+        static func canReuse(existing: ScenePlacement?, requesting: ScenePlacement?) -> Bool {
+            guard let existing, let requesting else { return false }
+            return existing.isActive && existing.id == requesting.id
+        }
+    }
+
+    init() {}
+
+    /// Tests only: overrides UIKit scene lookup and modal presentation/dismissal where unit tests
+    /// have no `UIWindowScene` hierarchy. Production uses the UIKit defaults.
+    var scenePlacement: @MainActor (UIViewController) -> ScenePlacement? = ScenePlacement.of
+    var presenterOf: @MainActor (UIViewController) -> UIViewController? = { $0.presentingViewController }
+    var presentSheet: @MainActor (UIViewController, UIViewController, Bool, (@MainActor () -> Void)?) -> Void = { presenter, sheet, animated, completion in
+        presenter.present(sheet, animated: animated, completion: completion)
+    }
+    var dismissSheet: @MainActor (UIViewController, Bool, (@MainActor () -> Void)?) -> Void = { presenter, animated, completion in
+        presenter.dismiss(animated: animated, completion: completion)
+    }
+
     /// A conversation to open (Add, Message, Accept). The
     /// Passport has closed by the time this runs.
     public var onOpenConversation: ((String) -> Void)?
@@ -137,7 +170,9 @@ public final class PassportHost {
         self.service = service
         self.authorizer = authorizer
         self.presenter = presenter
-        PassportLinkCenter.shared.handler = { [weak self] link in self?.present(link: link) }
+        if self === Self.shared {
+            PassportLinkCenter.shared.handler = { [weak self] link in self?.present(link: link) }
+        }
     }
 
     /// Shows the Passport: signed out, the offer; signed in, the card. With a link, its found
@@ -146,19 +181,80 @@ public final class PassportHost {
     /// - Parameter onClosed: the caller's own way on (Site Comments' sheet under it): called once
     ///   the Passport has gone, signed in or not. A finished sign-in then closes the Passport and
     ///   goes back to the caller; `onSignedUp` and `onSignedIn` are not called.
-    /// - Parameter route: a screen to open on the signed-in Passport (Add a Friend, Requests).
+    /// - Parameter route: a screen to open on the signed-in Passport (Add a Friend, Requests,
+    ///   Notices).
+    /// - Parameter from: the requesting scene's presenter (e.g. a toast's own window in Split
+    ///   View); nil asks the installed front-window presenter.
     @discardableResult
     public func present(
-        link: PassportLink? = nil, route: PassportRoute? = nil, onClosed: (@MainActor () -> Void)? = nil
+        link: PassportLink? = nil, route: PassportRoute? = nil,
+        onClosed: (@MainActor () -> Void)? = nil, from: UIViewController? = nil
     ) -> PassportCoordinator? {
-        if let coordinator, presented?.presentingViewController != nil {
-            if let link { coordinator.receive(link) }
-            if let route { coordinator.open(route) }
-            return coordinator
+        if let existingCoordinator = coordinator, let existing = presented,
+           let existingPresenting = presenterOf(existing) {
+            let target = from ?? presenter?()
+            let existingScene = scenePlacement(existing) ?? scenePlacement(existingPresenting)
+            let targetScene = target.flatMap(scenePlacement)
+            if !existing.isBeingDismissed, ScenePlacement.canReuse(existing: existingScene, requesting: targetScene) {
+                if let link { existingCoordinator.receive(link) }
+                if let route { existingCoordinator.open(route) }
+                return existingCoordinator
+            }
+            // Existing presentation is in another scene or not `.foregroundActive`: dismiss it
+            // without animation and present fresh in the requesting front scene (134-4, 135-4).
+            guard let service, let authorizer, let target else { return nil }
+            emailDraft = existingCoordinator.flow.emailDraft ?? emailDraft
+            existingCoordinator.flow.closing()
+            existingCoordinator.home.closing()
+            self.coordinator = nil
+            self.presented = nil
+            let next = makeCoordinator(service: service, authorizer: authorizer, link: link, route: route)
+            let sameScene = (existingScene != nil && existingScene?.id == targetScene?.id) || existingPresenting === target
+            if sameScene {
+                self.coordinator = next
+                dismissSheet(existingPresenting, false) { [weak self, weak target] in
+                    guard let self, self.coordinator === next, let target else { return }
+                    let top = Self.topPresenter(from: target)
+                    (authorizer as? PassportAuthorizer)?.anchor = top.viewIfLoaded?.window
+                    top.viewIfLoaded?.window?.endEditing(true)
+                    self.show(next, over: top, onClosed: onClosed)
+                }
+                return next
+            }
+            dismissSheet(existingPresenting, false, nil)
+            let top = Self.topPresenter(from: target)
+            (authorizer as? PassportAuthorizer)?.anchor = top.viewIfLoaded?.window
+            top.viewIfLoaded?.window?.endEditing(true)
+            show(next, over: top, onClosed: onClosed)
+            return next
         }
-        guard let service, let authorizer, var top = presenter?() else { return nil }
+        guard let service, let authorizer, let target = from ?? presenter?() else { return nil }
+        if let pending = coordinator {
+            emailDraft = pending.flow.emailDraft ?? emailDraft
+            pending.flow.closing()
+            pending.home.closing()
+            coordinator = nil
+        }
+        let top = Self.topPresenter(from: target)
+        (authorizer as? PassportAuthorizer)?.anchor = top.viewIfLoaded?.window
+        let coordinator = makeCoordinator(service: service, authorizer: authorizer, link: link, route: route)
+        // A field left focused under it (the address field, up at a cold launch into search)
+        // would keep its keyboard over the sheet on a wide screen: it lets go first (design
+        // review, 2026-12-07: the keyboard covered Name and Photo on the Duo's inner screen).
+        top.viewIfLoaded?.window?.endEditing(true)
+        show(coordinator, over: top, onClosed: onClosed)
+        return coordinator
+    }
+
+    private static func topPresenter(from root: UIViewController) -> UIViewController {
+        var top = root
         while let next = top.presentedViewController, !next.isBeingDismissed { top = next }
-        (authorizer as? PassportAuthorizer)?.anchor = top.view.window
+        return top
+    }
+
+    private func makeCoordinator(
+        service: any PassportService, authorizer: any PassportAuthorizing, link: PassportLink?, route: PassportRoute?
+    ) -> PassportCoordinator {
         // No music: it plays only in the intros, and in a sign-up an intro leads to (owner,
         // 2026-12-05, "keep to intros, not any other screen"). The intros run this flow in place on
         // their own Messages step and never open this sheet, so every sheet here is reached from
@@ -170,11 +266,6 @@ public final class PassportHost {
         emailDraft = nil
         if let link { coordinator.receive(link) }
         if let route { coordinator.open(route) }
-        // A field left focused under it (the address field, up at a cold launch into search)
-        // would keep its keyboard over the sheet on a wide screen: it lets go first (design
-        // review, 2026-12-07: the keyboard covered Name and Photo on the Duo's inner screen).
-        top.view.window?.endEditing(true)
-        show(coordinator, over: top, onClosed: onClosed)
         return coordinator
     }
 
@@ -228,18 +319,19 @@ public final class PassportHost {
         }
         let host = PassportSheetController(rootView: PassportView(coordinator: coordinator) { [weak self] in self?.dismiss() })
         // Gone by Done, a swipe, or a finished sign-in: the caller goes on, once.
-        host.onGone = { [weak self, weak coordinator] in
+        host.onGone = { [weak self, weak coordinator, weak host] in
             coordinator?.home.closing()
-            if let self, let coordinator {
+            if let self, let coordinator, self.coordinator === coordinator {
                 self.emailDraft = coordinator.flow.emailDraft
-                if self.coordinator === coordinator { self.coordinator = nil }
+                self.coordinator = nil
+                if self.presented === host { self.presented = nil }
             }
             onClosed?()
         }
         host.modalPresentationStyle = .formSheet
         host.view.accessibilityIdentifier = "passportSheet"
         presented = host
-        top.present(host, animated: true) { [weak host] in
+        presentSheet(top, host, true) { [weak host] in
             Signposts.signposter.endInterval(Signposts.passportOpen, interval)
             #if DEBUG
             // UI tests tap a field only once the sheet is up: UIKit drops a touch that lands while
@@ -278,7 +370,7 @@ public final class PassportHost {
 
     /// What is on top of the Passport's sheet now: where a request's report or block shows.
     private func topOfPassport() -> UIViewController? {
-        guard var top = presented, top.presentingViewController != nil else { return nil }
+        guard var top = presented, presenterOf(top) != nil else { return nil }
         while let next = top.presentedViewController, !next.isBeingDismissed { top = next }
         return top
     }
@@ -289,15 +381,20 @@ public final class PassportHost {
     }
 
     public func dismiss(completion: (() -> Void)? = nil) {
-        guard let presented, presented.presentingViewController != nil else {
+        if let coordinator {
+            emailDraft = coordinator.flow.emailDraft ?? emailDraft
+            coordinator.flow.closing()
+            coordinator.home.closing()
+            self.coordinator = nil
+        }
+        guard let presented, let presenting = presenterOf(presented) else {
+            self.presented = nil
             completion?()
             return
         }
-        coordinator?.flow.closing()
-        coordinator?.home.closing()
-        coordinator = nil
+        self.presented = nil
         // The sheets over the Passport (a found card, the scanner) go with it.
-        (presented.presentingViewController ?? presented).dismiss(animated: true, completion: completion)
+        dismissSheet(presenting, true, completion)
     }
 
     // MARK: Debug

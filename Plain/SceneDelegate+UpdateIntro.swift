@@ -111,6 +111,12 @@ extension SceneDelegate: UpdateIntroHost {
         TestIsolationMarker.install(in: introWindow)
         updateIntroWindow = introWindow
         updateIntroController = controller
+        let sceneID = ObjectIdentifier(windowScene)
+        if let previous = updateIntroCoveredScene, previous != sceneID {
+            BrowserViewController.setSceneCover(.updateIntro, in: previous, covered: false)
+        }
+        updateIntroCoveredScene = sceneID
+        BrowserViewController.setSceneCover(.updateIntro, in: sceneID, covered: true)
         // Its music (and the ending's ring) is this scene's to cut if the scene goes.
         showedUpdateIntro = true
     }
@@ -146,6 +152,10 @@ extension SceneDelegate: UpdateIntroHost {
         guard updateIntroWindow === introWindow else { return }
         updateIntroWindow = nil
         updateIntroController = nil
+        if let sceneID = updateIntroCoveredScene {
+            updateIntroCoveredScene = nil
+            BrowserViewController.setSceneCover(.updateIntro, in: sceneID, covered: false)
+        }
     }
 
     // MARK: Replay (Plain Dev and Debug)

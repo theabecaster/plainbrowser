@@ -3,6 +3,7 @@ import BrowserCore
 import Foundation
 import Messages
 import Testing
+import UIKit
 @testable import FeatureUI
 
 /// Messages' safety on the Passport (review package 4): the ban notice's way out, requests'
@@ -153,6 +154,108 @@ import Testing
         let signedOut = make(PassportFixtureService())
         signedOut.open(.addFriends)
         #expect(signedOut.root == .home)
+    }
+
+    /// When a Passport is already presented in another or inactive scene, presenting a route
+    /// (`.notices` from an account push or a toast's Show) dismisses the old presentation without
+    /// animation and presents fresh in the requesting front scene; same-scene active reuse and
+    /// explicit dismiss stay intact (reviews 134-4, 135-4).
+    @Test func routesLandInTheFrontScene() throws {
+        struct Event: Equatable {
+            var action: String
+            var presenter: ObjectIdentifier
+            var animated: Bool
+        }
+        @MainActor final class Harness {
+            let sceneA = UIViewController()
+            let sceneB = UIViewController()
+            let sceneAToken = NSObject()
+            let sceneBToken = NSObject()
+            var activeA = true
+            let activeB = true
+            var front: UIViewController
+            var presentedBy: [ObjectIdentifier: UIViewController] = [:]
+            var presentedIn: [ObjectIdentifier: UIViewController] = [:]
+            var events: [Event] = []
+
+            init() { front = sceneA }
+        }
+
+        let host = PassportHost()
+        let service = PassportFixtureService.signedIn()
+        host.notices = NoticesCenter(client: NoticesClient(transport: NoticesFixtureServer(now: { Date() })))
+        let harness = Harness()
+
+        host.install(service: service, authorizer: ScriptedAuthorizer()) { harness.front }
+        host.scenePlacement = { controller in
+            let owner = harness.presentedBy[ObjectIdentifier(controller)] ?? controller
+            if owner === harness.sceneA { return .init(id: ObjectIdentifier(harness.sceneAToken), isActive: harness.activeA) }
+            if owner === harness.sceneB { return .init(id: ObjectIdentifier(harness.sceneBToken), isActive: harness.activeB) }
+            return nil
+        }
+        host.presenterOf = { sheet in harness.presentedBy[ObjectIdentifier(sheet)] }
+        host.presentSheet = { presenter, sheet, animated, completion in
+            harness.presentedBy[ObjectIdentifier(sheet)] = presenter
+            harness.presentedIn[ObjectIdentifier(presenter)] = sheet
+            harness.events.append(Event(action: "present", presenter: ObjectIdentifier(presenter), animated: animated))
+            completion?()
+        }
+        host.dismissSheet = { presenter, animated, completion in
+            harness.events.append(Event(action: "dismiss", presenter: ObjectIdentifier(presenter), animated: animated))
+            if let sheet = harness.presentedIn.removeValue(forKey: ObjectIdentifier(presenter)) {
+                harness.presentedBy.removeValue(forKey: ObjectIdentifier(sheet))
+            }
+            completion?()
+        }
+
+        // First presentation in active scene A.
+        let first = try #require(host.present())
+        #expect(harness.events == [Event(action: "present", presenter: ObjectIdentifier(harness.sceneA), animated: true)])
+
+        // Same active scene A reuses the existing coordinator in place.
+        let reused = try #require(host.present(route: .notices))
+        #expect(reused === first)
+        #expect(reused.path == [.notices])
+        #expect(harness.events.count == 1, "same active scene reuses without dismissing")
+
+        // Push arrives while scene B is the front scene: scene A is dismissed without animation
+        // and Notices opens fresh in scene B.
+        harness.front = harness.sceneB
+        harness.activeA = false
+        let movedToB = try #require(host.present(route: .notices))
+        #expect(movedToB !== first)
+        #expect(movedToB.path == [.notices])
+        #expect(Array(harness.events.suffix(2)) == [
+            Event(action: "dismiss", presenter: ObjectIdentifier(harness.sceneA), animated: false),
+            Event(action: "present", presenter: ObjectIdentifier(harness.sceneB), animated: true),
+        ])
+
+        // Toast Show in Split View (both scenes active, explicit `from: sceneA`): dismisses
+        // scene B without animation and opens Notices in scene A.
+        harness.activeA = true
+        let backToA = try #require(host.present(route: .notices, from: harness.sceneA))
+        #expect(backToA !== movedToB)
+        #expect(backToA.path == [.notices])
+        #expect(Array(harness.events.suffix(2)) == [
+            Event(action: "dismiss", presenter: ObjectIdentifier(harness.sceneB), animated: false),
+            Event(action: "present", presenter: ObjectIdentifier(harness.sceneA), animated: true),
+        ])
+
+        // Existing presentation in an inactive scene is replaced even for the same scene.
+        harness.front = harness.sceneA
+        harness.activeA = false
+        let replacedInactive = try #require(host.present(route: .notices))
+        #expect(replacedInactive !== backToA)
+        #expect(replacedInactive.path == [.notices])
+        #expect(Array(harness.events.suffix(2)) == [
+            Event(action: "dismiss", presenter: ObjectIdentifier(harness.sceneA), animated: false),
+            Event(action: "present", presenter: ObjectIdentifier(harness.sceneA), animated: true),
+        ])
+
+        // Explicit dismiss stays intact.
+        host.dismiss()
+        #expect(harness.events.last == Event(action: "dismiss", presenter: ObjectIdentifier(harness.sceneA), animated: true))
+        #expect(harness.presentedIn.isEmpty)
     }
 }
 #endif

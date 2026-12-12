@@ -477,15 +477,23 @@ import Testing
         try await eventually("the other phone is ready") { await other.probe.account.isReady }
         var previous = try #require(await first.engine.own?.device)
         await first.engine.setActive(false)
+        // Each install's folder and defaults stay until the end: an engine still finishing work
+        // must never find its own install's mark gone and take itself for a new install.
+        var folders: [URL] = []
+        var suites: [String] = []
+        defer {
+            for folder in folders { try? FileManager.default.removeItem(at: folder) }
+            for suite in suites { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+        }
 
         for round in 1...3 {
             // Plain deleted (without signing out) and installed again: a new folder and
             // defaults, the same Keychain.
             let directory = FileManager.default.temporaryDirectory.appending(path: "plain-reinstall-\(UUID().uuidString)")
-            defer { try? FileManager.default.removeItem(at: directory) }
+            folders.append(directory)
             let suite = "AccountLifecycleTests.\(UUID().uuidString)"
+            suites.append(suite)
             let defaults = try #require(UserDefaults(suiteName: suite))
-            defer { defaults.removePersistentDomain(forName: suite) }
             var config = MessagesEngineConfiguration(
                 server: .dev, directory: directory, clientHeader: "ios/1/1",
                 secrets: FreshInstallSecrets(SyncedSecretStore(local: keychain, cloud: cloud), defaults: defaults, directory: directory),

@@ -413,6 +413,12 @@
   },
   {
     "plan" : [
+      "SEARCH syncRecord USING INDEX sqlite_autoindex_syncRecord_2 (kind=? AND key=?)"
+    ],
+    "sql" : "SELECT recordName FROM syncRecord WHERE kind = ? AND key = ? AND recordName != ?"
+  },
+  {
+    "plan" : [
       "SCAN syncOutbox"
     ],
     "sql" : "SELECT revision, kind, key, changedAt FROM syncOutbox ORDER BY revision LIMIT ?"

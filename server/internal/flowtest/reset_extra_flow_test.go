@@ -237,3 +237,69 @@ func TestARequestRacingTheFirstStartFreshStillGetsTheProof(t *testing.T) {
 		t.Fatalf("recheck details %v, want the reason, the proof, the account and when it ended", answer.Details)
 	}
 }
+
+// A replacement retiring a key another account retired earlier still writes
+// this account's row in retired_account_keys, so it counts in this account's
+// run and daily limit (review round 23).
+func TestAReplacementRetiringAKeyRetiredElsewhereStillCounts(t *testing.T) {
+	e := newDeviceEnv(t)
+	ana, owner := e.emailPerson("ana@example.com", "ana")
+	pub := pub32(ana.accountKey)
+	if e.count(`SELECT count(*) FROM account_identity WHERE account_id = $1 AND account_key = $2`, ana.account, pub[:]) != 1 {
+		t.Fatal("setup: account_identity does not hold ana's key")
+	}
+	other := ids.NewV4()
+	e.exec(`INSERT INTO retired_account_keys (account_key, account_id, retired_at) VALUES ($1, $2, $3)`,
+		pub[:], other, e.clock.Now())
+	before := e.count(`SELECT count(*) FROM retired_account_keys WHERE account_id = $1`, ana.account)
+	_, r := ana.replaceKey(e.signInLater("ana@example.com"))
+	e.want(r, 200, "")
+	after := e.count(`SELECT count(*) FROM retired_account_keys WHERE account_id = $1`, ana.account)
+	if after != before+1 {
+		t.Fatalf("retired rows for ana = %d, want %d", after, before+1)
+	}
+	if !e.endedWithProof(owner.token, ana.account) {
+		t.Fatal("ana's owner was not told to keep its token after the replacement")
+	}
+}
+
+// A proof row older than auth.BoundLife that SweepEnded has not removed yet
+// is neither reported as a proof by endedAnswer nor accepted by provesRunStart
+// (review round 23).
+func TestAProofPastBoundLifeIsIgnoredEvenBeforeSweep(t *testing.T) {
+	e := newDeviceEnv(t)
+	ana, owner := e.emailPerson("ana@example.com", "ana")
+	_, r := ana.replaceKey(e.signInLater("ana@example.com"))
+	e.want(r, 200, "")
+	t1 := e.clock.Now()
+	if !e.endedWithProof(owner.token, ana.account) {
+		t.Fatal("setup: want proof before boundLife")
+	}
+	// Keep the same run alive every 23 hours past 90 days (94 * 23h = 2162h > 2160h)
+	// without running SweepEnded, so t1 stays the run's first Start Fresh and the
+	// ended_sessions row stays in the table.
+	for i := 1; i <= 94; i++ {
+		k := make([]byte, 32)
+		k[0] = byte(i)
+		k[1] = 0xEE
+		e.exec(`INSERT INTO retired_account_keys (account_key, account_id, retired_at) VALUES ($1, $2, $3)`,
+			k, ana.account, t1.Add(time.Duration(i)*23*time.Hour))
+	}
+	e.clock.Advance(94*23*time.Hour + time.Hour)
+	if e.count(`SELECT count(*) FROM ended_sessions WHERE account_id = $1 AND bound AND ended_at = $2`, ana.account, t1) != 1 {
+		t.Fatal("setup: unswept ended_sessions row missing")
+	}
+	// endedAnswer ignores the expired row even before SweepEnded runs.
+	r = e.want(e.call("GET", "/v1/queue", owner.token, nil), 401, "session_invalid")
+	if proof, _ := r.Body["proof"].(bool); proof {
+		t.Fatalf("endedAnswer still reported proof past boundLife: %v", r.Body)
+	}
+	// Two more Start Freshes bring the last 24 hours to 3 (with row 94), still in the
+	// same run anchored at t1; provesRunStart must refuse owner.token past boundLife.
+	for i := 0; i < 2; i++ {
+		_, r = ana.replaceKey(e.signInLater("ana@example.com"))
+		e.want(r, 200, "")
+	}
+	_, r = ana.replaceKey(e.signInLater("ana@example.com"), owner.token)
+	e.want(r, 429, "rate_limited")
+}

@@ -648,20 +648,23 @@ struct ResetProofTests {
         }
     }
 
-    /// Signing in to another account clears the first account's tokens before the new session
-    /// is adopted (review rx-code8): a clean-up the Keychain refuses fails the sign-in, which
-    /// changes nothing, and works once the Keychain answers.
-    @Test func aSignInThatCannotClearAnotherAccountsTokensFails() async throws {
+    /// Signing in writes the new session before forgetting other accounts' proofs (review round 23):
+    /// a clean-up the Keychain refuses does not fail the sign-in, `startFreshTokens` still never
+    /// sends another account's proof, and the next start finishes the clean-up once the Keychain
+    /// answers.
+    @Test func aSignInWhoseCleanupFailsFinishesAtTheNextStart() async throws {
         let server = FakeServer()
         let (old, _) = try await phones(server)
-        let other = ID16.random()
-        try ResetProofVault(old.secrets).record(Crypto.random32(), .proof(other), nowMs: 1)
+        let account = try #require(ID16(uuidString: await old.accountID))
+        let other = ID16.random(), otherProof = Crypto.random32()
+        try ResetProofVault(old.secrets).record(otherProof, .proof(other), nowMs: 1)
         let token = try old.secrets.read(.session)
         old.secrets.refusesDelete = Self.refusing(["vault"])
-        await #expect(throws: (any Error).self) { try await old.engine.signInForDevelopment(name: "ana") }
-        #expect(try old.secrets.read(.session) == token, "the sign-in went ahead with the clean-up unfinished")
-        old.secrets.refusesDelete = nil
         try await old.engine.signInForDevelopment(name: "ana")
+        #expect(try old.secrets.read(.session) != token, "the sign-in failed after writing the session")
+        #expect(try !ResetProofVault(old.secrets).startFreshTokens(account, nowMs: 2).contains(otherProof), "another account's proof would be sent")
+        old.secrets.refusesDelete = nil
+        await old.engine.checkEndedAccount()
         #expect(try old.secrets.resetProofNames().allSatisfy { $0.account != other })
     }
 
@@ -1322,5 +1325,89 @@ struct ResetProofTests {
             #expect(ResetProofName(itemName: SecretItem.resetProof(name).account) == name)
         }
         #expect(ResetProofName(itemName: "kept-account-key.00") == nil)
+    }
+
+    /// Eight older proofs and nine tokens to ask about for the account, where the oldest to-ask
+    /// token is the current run's proof (review round 23): candidates exceed `sendLimit`, so Start
+    /// Fresh resolves the unresolved tokens first and sends the current run's token.
+    @Test func theCurrentTokenIsSentWhenTheCandidatesOverflow() async throws {
+        let server = FakeServer()
+        let (_, new) = try await phones(server)
+        let account = try #require(ID16(uuidString: await new.accountID))
+        let vault = ResetProofVault(new.secrets)
+        for i in 0..<ResetProofName.limit {
+            try vault.record(Crypto.random32(), .proof(account), nowMs: 1_000 + UInt64(i))
+        }
+        let current = Crypto.random32()
+        try vault.record(current, .unknown(account), nowMs: 2_000)
+        for i in 0..<8 {
+            try vault.record(Crypto.random32(), .unknown(account), nowMs: 2_001 + UInt64(i))
+        }
+        await server.endAsProof(Base64URL.encode(current), of: "ana")
+        try await new.engine.replaceAccountKey()
+        let sent = try #require(await server.replaceEnded.last ?? nil)
+        #expect(sent.count <= ResetProofName.sendLimit)
+        #expect(sent.contains(Base64URL.encode(current)), "the oldest to-ask token was omitted")
+    }
+
+    /// A live token in the vault is a sign-out that did not finish (review round 23): checking it
+    /// signs it out on the server so status checks do not extend its 90-day expiry, leaves it in
+    /// the vault until the next start hears `session_invalid`, and never signs out the phone's own
+    /// session.
+    @Test func aLiveTokenInTheVaultIsSignedOut() async throws {
+        let server = FakeServer()
+        let (old, new) = try await phones(server)
+        let account = try #require(ID16(uuidString: await new.accountID))
+        let stale = try #require(try old.secrets.read(.session))
+        let own = try #require(try new.secrets.read(.session))
+        #expect(stale != own)
+        try ResetProofVault(new.secrets).record(stale, .unknown(account), nowMs: 1_000)
+        await new.engine.checkEndedAccount()
+        func status(of raw: Data) async throws -> Int {
+            var request = URLRequest(url: Self.base.appending(path: "v1/account/status"))
+            request.setValue("Bearer " + Base64URL.encode(raw), forHTTPHeaderField: "Authorization")
+            return try await server.data(for: request).1.statusCode
+        }
+        #expect(try await status(of: stale) == 401, "the stale live session was not signed out")
+        #expect(try await status(of: own) == 200, "the phone's own session was signed out")
+        #expect(try ResetProofVault(new.secrets).holds(stale), "the token left the vault before the next start")
+        // Even if the phone's own session token sits in the vault, checking never signs it out;
+        // the next start drops the now-ended stale token.
+        try ResetProofVault(new.secrets).record(own, .unknown(account), nowMs: 2_000)
+        await new.engine.checkEndedAccount()
+        #expect(try await status(of: own) == 200, "the phone's own session was signed out from the vault")
+        #expect(try !ResetProofVault(new.secrets).holds(stale), "the signed-out token stayed after session_invalid")
+    }
+
+    /// Delete Account still removes `.accountKey(account)` even when listing the reset-proof vault
+    /// throws, and rethrows the error (review round 23).
+    @Test func deleteEverythingRemovesTheAccountKeyWhenTheVaultFails() throws {
+        let store = InMemorySecretStore()
+        let account = ID16.random()
+        try store.write(.accountKey(account), AccountKey().signing.seed)
+        try ResetProofVault(store).record(Crypto.random32(), .proof(account), nowMs: 1_000)
+        store.refusesListing = { true }
+        #expect(throws: SecretStoreError.keychain(-25308)) { try store.deleteEverything(account: account) }
+        store.refusesListing = nil
+        #expect(try store.read(.accountKey(account)) == nil, "the account key stayed behind after the vault failed")
+    }
+
+    /// Account A's proof stays in the vault when a sign-in to account B fails writing `.session`
+    /// (review round 23).
+    @Test func aSignInThatFailsKeepsTheOtherAccountsProofs() async throws {
+        let server = FakeServer()
+        let (old, new) = try await phones(server)
+        let account = try #require(ID16(uuidString: await old.accountID))
+        let oldToken = try #require(try old.secrets.read(.session))
+        await server.setProofOnReplace(true)
+        try await new.engine.replaceAccountKey()
+        try await signedOut(old)
+        try await old.engine.signOut()
+        await old.engine.leavingTask?.value
+        #expect(try proofs(old, account) == [oldToken])
+        old.secrets.refusesWrite = Self.refusing(["session"])
+        await #expect(throws: MessagesError.server(code: "keychain")) { try await old.engine.signInForDevelopment(name: "ben") }
+        old.secrets.refusesWrite = nil
+        #expect(try proofs(old, account) == [oldToken], "a failed sign-in to another account dropped A's proof")
     }
 }

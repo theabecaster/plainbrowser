@@ -162,11 +162,19 @@ public struct ResetProofVault: Sendable {
     /// out the current run's token not asked about yet (review rx-adv7): they fill at most half. A
     /// token signed in again a moment ago is sent before any start has asked (review rx-code6).
     public func startFreshTokens(_ account: ID16, nowMs: UInt64) throws -> [Data] {
+        let (proofs, toAsk) = try startFreshCandidates(account, nowMs: nowMs)
+        var seen = Set<Data>()
+        return (proofs + toAsk).filter { seen.insert($0).inserted }.prefix(ResetProofName.sendLimit).map { $0 }
+    }
+
+    /// The account's candidates for a Start Fresh, as `startFreshTokens` filters them: its proofs,
+    /// then the tokens not asked about yet that may be its (under it, or under no account yet),
+    /// each newest first.
+    public func startFreshCandidates(_ account: ID16, nowMs: UInt64) throws -> (proofs: [Data], toAsk: [Data]) {
         let names = try live(nowMs: nowMs)
         let proofs = try read(names.filter { $0.kind == .proof && $0.account == account })
         let toAsk = try read(names.filter { $0.kind == .toAsk && ($0.account == account || $0.account == Self.unknownAccount) })
-        var seen = Set<Data>()
-        return (proofs + toAsk).filter { seen.insert($0).inserted }.prefix(ResetProofName.sendLimit).map { $0 }
+        return (proofs, toAsk)
     }
 
     /// The account's proofs, newest first, as a Start Fresh sends them. A Keychain error throws:

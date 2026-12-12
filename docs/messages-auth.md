@@ -948,8 +948,10 @@ account's before the first of them, and someone who has only the email inbox mus
     file a reinstall deletes); a pending sign-out's token leaves only into the vault (the server
     answers a sign-out 204 for a session a Start Fresh ended a moment before); a reinstall's old
     session goes into the vault before anything else. A token whose account the phone no longer
-    knows is kept under a placeholder until the server names it. A live answer keeps a token to
-    ask again. A new install whose old session cannot be handed on yet reads and writes no secret
+    knows is kept under a placeholder until the server names it. A live answer (200) for a token
+    other than this phone's current session sends `POST /v1/auth/sign-out` for it and keeps it in
+    the vault until the next start hears `session_invalid`, so checking never extends its 90-day
+    expiry. A new install whose old session cannot be handed on yet reads and writes no secret
     until it can: a sign-in then fails with "Couldn't sign in. Try again." under the same
     buttons, and the same tap tries again (`SignedOutPassportTests`). A proof's place in
     the order is the server's `ended_ms`, a fact of the token: the eight kept are the eight newest
@@ -959,10 +961,15 @@ account's before the first of them, and someone who has only the email inbox mus
     token not asked about yet takes the place after every one kept (whatever the clock) and has
     no room: only this phone's own sessions make them, and each start's answers drain them. A
     Start Fresh sends the account's proofs (at most eight), then its newest tokens not asked
-    about yet, sixteen in all, read before anything of the Start Fresh is written.
+    about yet, sixteen in all, read before anything of the Start Fresh is written; when the
+    account's candidates exceed sixteen, it asks about its tokens not asked about yet first, then
+    reads the list to send.
     Each start asks about the proofs too, so one the server no longer takes goes on its word. An
     answer that says "proof" without whose, or cannot be read, keeps the token. A token in the
-    session's item with no session file to go with it is kept before a sign-in writes over it. An
+    session's item with no session file to go with it is kept before a sign-in writes over it. On
+    sign-in, the phone writes the new session before forgetting other accounts' proofs, so a failed
+    session write never drops them; if forgetting fails after the write, it is logged and retried
+    at each start. An
     answer that left before the vault was emptied (Delete Account, another account signed in)
     never writes into it. Until the vault has
     recorded it, the token stays where it was (the session's item, or a pending sign-out); a

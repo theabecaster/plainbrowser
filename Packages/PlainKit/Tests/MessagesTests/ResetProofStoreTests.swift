@@ -113,9 +113,20 @@ import Testing
                 let newer = afterProofs.filter { endedMs[$0]! > endedMs[t]! }.count
                 #expect(answeredProof && newer >= ResetProofName.limit, "a token to ask about lost: \(note)")
             }
+            if case .answered(.proof(let account, let e), .none)? = said, account == Self.a,
+               afterProofs.filter({ endedMs[$0]! > e }).count < ResetProofName.limit
+            {
+                #expect(afterProofs.contains(token), "a qualifying proof did not appear: \(note)")
+            }
             // A Start Fresh sends every proof and the newest to ask about.
             let sent = try vault.startFreshTokens(Self.a, nowMs: now)
             #expect(sent.count <= ResetProofName.sendLimit && afterProofs.isSubset(of: Set(sent)), "a proof went unsent: \(note)")
+            let askForA = Set(try store.resetProofNames()
+                .filter { $0.kind == .toAsk && ($0.account == Self.a || $0.account == ResetProofVault.unknownAccount) }
+                .compactMap { try store.read(.resetProof($0)) })
+            if afterProofs.count + askForA.count <= ResetProofName.sendLimit {
+                #expect(afterProofs.union(askForA).isSubset(of: Set(sent)), "a candidate that fit went unsent: \(note)")
+            }
         }
     }
 }

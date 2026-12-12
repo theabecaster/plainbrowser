@@ -304,15 +304,33 @@ public protocol SecretStore: Sendable {
 }
 
 extension SecretStore {
-    /// Delete Account (rule 4): the device items, and every account key too.
+    /// Delete Account (rule 4): the device items, and every account key too. Every deletion is
+    /// attempted even when an earlier one throws, so a refused vault listing or proof deletion
+    /// never leaves the account key behind; the first error is rethrown.
     public func deleteEverything(account: ID16) throws {
-        try deleteDeviceItems()
-        try deletePendingAccountKey(account)
-        try deleteLocalAccountKey(account)
-        for key in try syncedAccountKeyIDs(account) { try delete(.syncedAccountKey(account, key)) }
-        for key in try keptAccountKeyIDs(account) { try delete(.keptAccountKey(account, key)) }
-        try ResetProofVault(self).forget(except: nil)
-        try delete(.accountKey(account))
+        var first: (any Error)?
+        func attempt(_ body: () throws -> Void) {
+            do { try body() } catch { if first == nil { first = error } }
+        }
+        attempt { try deleteDeviceItems() }
+        attempt { try delete(.pendingAccountKey(account)) }
+        attempt { try delete(.pendingReplacedKey(account)) }
+        attempt { try delete(.localAccountKey(account)) }
+        attempt { try delete(.replacedAccountKey(account)) }
+        attempt { try delete(.madeAccountKeyID(account)) }
+        do {
+            for key in try syncedAccountKeyIDs(account) { attempt { try delete(.syncedAccountKey(account, key)) } }
+        } catch {
+            if first == nil { first = error }
+        }
+        do {
+            for key in try keptAccountKeyIDs(account) { attempt { try delete(.keptAccountKey(account, key)) } }
+        } catch {
+            if first == nil { first = error }
+        }
+        attempt { _ = try ResetProofVault(self).forget(except: nil) }
+        attempt { try delete(.accountKey(account)) }
+        if let first { throw first }
     }
 
     /// Keeps a key apart by its public key (`SecretItem.keptAccountKey`).

@@ -234,18 +234,21 @@ extension MessagesEngine {
         } catch {
             throw MessagesError.server(code: "keychain")
         }
-        // Reset proofs are this account's only (auth §7.8), cleared before the new session is
-        // adopted: a failed or partial clean-up fails the sign-in, which can be tried again
-        // (review rx-code8). An answer on its way about a token that went never brings it back.
+        // Write the new session before forgetting other accounts' proofs (auth §7.8): a refused
+        // session write then fails the sign-in without losing the previous account's proofs. If
+        // forgetting throws after the session is written, the sign-in still finishes, the failure
+        // is logged, `vaultGeneration` bumps so late answers never bring forgotten tokens back,
+        // and `checkEndedAccount` finishes the clean-up at the next start (`startFreshTokens`
+        // already filters by account).
+        do { try config.secrets.write(.session, raw) } catch { throw MessagesError.server(code: "keychain") }
         if let account = ID16(uuidString: accountID) {
             do {
                 if try vault.forget(except: account) > 0 { vaultGeneration += 1 }
             } catch {
+                Self.logFailure("messages.resetProof", error)
                 vaultGeneration += 1
-                throw MessagesError.server(code: "keychain")
             }
         }
-        do { try config.secrets.write(.session, raw) } catch { throw MessagesError.server(code: "keychain") }
         // Whatever ran under the session before (an enrollment, a late answer) stops here.
         sessionEpoch += 1
         forgetOwedBlocksSync()
@@ -408,9 +411,17 @@ extension MessagesEngine {
         // The tokens for one more Start Fresh a day (auth §7.8), which the server reads only at the
         // limit: read before anything changes (a device key, the enrollment's state), so a Keychain
         // that cannot say fails the Start Fresh with nothing written, never sends it without them
-        // (review rx-code7).
+        // (review rx-code7). When the candidates exceed `sendLimit`, ask about the unresolved ones
+        // first so the current run's token is not pushed past the cap.
         let endedTokens: [Data]?
         if replaceKey {
+            guard let candidates = try? vault.startFreshCandidates(account, nowMs: nowMs) else {
+                throw MessagesError.server(code: "keychain")
+            }
+            if Set(candidates.proofs).union(candidates.toAsk).count > ResetProofName.sendLimit {
+                await askAbout(candidates.toAsk, check: nil)
+                try stillCurrent(epoch, token)
+            }
             guard let read = try? vault.startFreshTokens(account, nowMs: nowMs) else { throw MessagesError.server(code: "keychain") }
             endedTokens = read
         } else {
@@ -1928,22 +1939,56 @@ extension MessagesEngine {
         } catch {
             Self.logFailure("messages.resetProof", error)
         }
+        // Finish an account switch's clean-up if Keychain refused it at sign-in (auth §7.8),
+        // only when the session file names the signed-in token (inventory row T9).
+        if let session, !session.invalid, let bound = session.tokenID,
+           let current = token.flatMap(Base64URL.decode) ?? (try? config.secrets.read(.session)),
+           PendingSignOuts.id(of: current)?.hex == bound,
+           let signedIn = ID16(uuidString: session.accountID)
+        {
+            do {
+                if try vault.forget(except: signedIn) > 0 { vaultGeneration += 1 }
+            } catch {
+                Self.logFailure("messages.resetProof", error)
+            }
+        }
         let now = nowMs
         var tokens = (try? vault.toCheck(nowMs: now)) ?? []
         let check = session?.invalid == true ? (try? vault.check()).flatMap { $0 } : nil
         if let check, !tokens.contains(check) { tokens.append(check) }
+        await askAbout(tokens, check: check)
+    }
+
+    /// Asks the server about each token in `tokens` with `GET /v1/account/status` and records the
+    /// answer in the vault (auth §7.8). A 200 for a token other than this phone's current session
+    /// is a sign-out that did not finish: it signs that token out so checking it does not extend
+    /// its 90-day expiry, leaving it in the vault for the next start to hear `session_invalid`.
+    private func askAbout(_ tokens: [Data], check: Data?) async {
+        let now = nowMs
         let account = session?.accountID
         let epoch = sessionEpoch
         let generation = vaultGeneration
         for raw in tokens {
-            let error: APIError
+            let encoded = Base64URL.encode(raw)
+            let error: APIError?
             do {
-                let _: AuthWire.Status = try await api.call("GET", "/v1/account/status", token: Base64URL.encode(raw))
-                // A live session answers: not ended yet (a Sign Out still on its way). It stays to
-                // ask again: a Start Fresh may still end it first.
-                continue
+                let _: AuthWire.Status = try await api.call("GET", "/v1/account/status", token: encoded)
+                error = nil
             } catch let failure {
                 error = failure
+            }
+            guard let error else {
+                // A live token in the vault is a sign-out that did not finish: sign it out unless
+                // it is this phone's current session, so checking it never extends its expiry.
+                // It stays in the vault and the next start hears `session_invalid`.
+                if token != encoded {
+                    do {
+                        if try config.secrets.read(.session) != raw {
+                            try? await api.run("POST", "/v1/auth/sign-out", token: encoded, body: MessagesAPI.Empty())
+                        }
+                    } catch {}
+                }
+                continue
             }
             guard error.code == "session_invalid" else { continue }
             // Emptied meanwhile (Delete Account, another account signed in): a late answer never

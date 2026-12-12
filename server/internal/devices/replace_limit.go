@@ -72,7 +72,7 @@ func replaceAllowed(ctx context.Context, tx pgx.Tx, account ids.ID, ended []stri
 	refused := httpx.RateLimited(max(1, int((wait+time.Second-1)/time.Second)))
 	// The proof is checked whatever else decides, so a refusal runs the same
 	// lookup whichever check refused it.
-	proved, err := provesRunStart(ctx, tx, account, ended)
+	proved, err := provesRunStart(ctx, tx, account, ended, now)
 	if err != nil {
 		return false, err
 	}
@@ -95,7 +95,7 @@ const maxProofs = 16
 // had Messages set up and that the first replacement of the account's
 // current run ended. Every candidate is compared in constant time, all of
 // them every time.
-func provesRunStart(ctx context.Context, tx pgx.Tx, account ids.ID, ended []string) (bool, error) {
+func provesRunStart(ctx context.Context, tx pgx.Tx, account ids.ID, ended []string, now time.Time) (bool, error) {
 	var start *time.Time
 	if err := tx.QueryRow(ctx, `SELECT max(retired_at) FROM (
 			SELECT retired_at, lag(retired_at) OVER (ORDER BY retired_at) AS prev
@@ -108,7 +108,8 @@ func provesRunStart(ctx context.Context, tx pgx.Tx, account ids.ID, ended []stri
 		return false, nil
 	}
 	rows, err := tx.Query(ctx, `SELECT token_hash FROM ended_sessions
-		WHERE account_id = $1 AND reason = $2 AND bound AND ended_at = $3`, account, auth.EndReplaced, *start)
+		WHERE account_id = $1 AND reason = $2 AND bound AND ended_at = $3 AND ended_at > $4`,
+		account, auth.EndReplaced, *start, now.Add(-auth.BoundLife))
 	if err != nil {
 		return false, err
 	}

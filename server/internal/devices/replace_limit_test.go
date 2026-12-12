@@ -89,6 +89,14 @@ func TestEveryRefusalAtTheLimitTakesTheSameWork(t *testing.T) {
 	wrong := make([]byte, 32)
 	three := []time.Time{now.Add(-3 * time.Hour), now.Add(-2 * time.Hour), now.Add(-time.Hour)}
 	four := append([]time.Time{now.Add(-4 * time.Hour)}, three...)
+	pad := func(n int) []string {
+		out := make([]string, n+1)
+		for i := 0; i < n; i++ {
+			out[i] = b64.EncodeToString(wrong)
+		}
+		out[n] = b64.EncodeToString(token)
+		return out
+	}
 	cases := []struct {
 		name    string
 		window  []time.Time
@@ -101,6 +109,8 @@ func TestEveryRefusalAtTheLimitTakesTheSameWork(t *testing.T) {
 		{"no list", three, []bool{false, false, false}, nil, false},
 		{"a wrong token", three, []bool{false, false, false}, []string{b64.EncodeToString(wrong)}, false},
 		{"the proof", three, []bool{false, false, false}, []string{b64.EncodeToString(token)}, true},
+		{"proof at 16", three, []bool{false, false, false}, pad(maxProofs - 1), true},
+		{"proof at 17", three, []bool{false, false, false}, pad(maxProofs), false},
 	}
 	var first []string
 	for _, c := range cases {

@@ -94,7 +94,7 @@ func (s *Service) authenticateHash(ctx context.Context, hash []byte, need Need) 
 		&sess.Device, &sess.AuthMethod, &lastSeen, &sess.ExpiresAt, &sess.State, &sess.Banned,
 		&sess.BanRule, &sess.AuthVersion)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, s.endedSession(ctx, hash)
+		return nil, s.endedSession(ctx, hash, now)
 	}
 	if err != nil {
 		return nil, err
@@ -291,7 +291,7 @@ func SessionStillLive(ctx context.Context, tx pgx.Tx, s *Session, now time.Time)
 	if errors.Is(err, pgx.ErrNoRows) {
 		// Ended since the request was authenticated (a Start Fresh that committed first): the
 		// phone learns why, and a reset proof's holder keeps it (§7.6, §7.8).
-		answer, lookup := endedAnswer(ctx, tx, s.TokenHash)
+		answer, lookup := endedAnswer(ctx, tx, s.TokenHash, now)
 		if lookup != nil {
 			return lookup
 		}
@@ -334,8 +334,8 @@ const (
 //
 // "proof": true, with "account", tells the phone to keep the token (auth §7.8): its session had Messages set up and was ended by the first Start
 // Fresh of a run, so it can later ask for the one more Start Fresh a day.
-func (s *Service) endedSession(ctx context.Context, hash []byte) error {
-	answer, err := endedAnswer(ctx, s.Pool, hash)
+func (s *Service) endedSession(ctx context.Context, hash []byte, now time.Time) error {
+	answer, err := endedAnswer(ctx, s.Pool, hash, now)
 	if err != nil {
 		// A lookup that failed says nothing about the token: the phone keeps it and asks again,
 		// where a bare session_invalid would read as a token that is no proof (review rx-adv4).
@@ -348,7 +348,7 @@ func (s *Service) endedSession(ctx context.Context, hash []byte) error {
 // endedAnswer is endedSession's answer, read through q (the pool, or a
 // transaction that found the session gone under its locks). err reports a
 // failed lookup; the answer is then a bare session_invalid.
-func endedAnswer(ctx context.Context, q db.Querier, hash []byte) (*httpx.Error, error) {
+func endedAnswer(ctx context.Context, q db.Querier, hash []byte, now time.Time) (*httpx.Error, error) {
 	var reason string
 	var proof bool
 	var account *ids.ID
@@ -357,7 +357,8 @@ func endedAnswer(ctx context.Context, q db.Querier, hash []byte) (*httpx.Error, 
 			SELECT 1 FROM retired_account_keys r WHERE r.account_id = e.account_id AND r.retired_at = e.ended_at
 				AND NOT EXISTS (SELECT 1 FROM retired_account_keys p WHERE p.account_id = r.account_id
 					AND p.retired_at < r.retired_at AND p.retired_at > r.retired_at - $3 * interval '1 second'))
-		FROM ended_sessions e WHERE e.token_hash = $1`, hash, EndReplaced, int64(ResetRunGap/time.Second)).Scan(&reason, &account, &ended, &proof)
+		FROM ended_sessions e WHERE e.token_hash = $1 AND e.ended_at > $4`,
+		hash, EndReplaced, int64(ResetRunGap/time.Second), now.Add(-boundLife)).Scan(&reason, &account, &ended, &proof)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			err = nil
@@ -378,6 +379,10 @@ func endedAnswer(ctx context.Context, q db.Querier, hash []byte) (*httpx.Error, 
 // ResetRunGap ends a run of Start Freshes (auth §7.8): one
 // that comes this long after the one before starts a new run.
 const ResetRunGap = 24 * time.Hour
+
+// BoundLife is how long a bound session and its ended_sessions row live
+// (auth §7.2, §7.7, §7.8), the same lifetime SweepEnded uses.
+const BoundLife = boundLife
 
 // recordEnded keeps the reason for each ended session's token (auth §7.7).
 // account is the sessions' account while it still exists (a device-list

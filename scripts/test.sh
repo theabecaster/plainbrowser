@@ -301,9 +301,14 @@ run_tests() {
     unpassed=(${^asked}' not run')
   fi
   notrun=(${(M)unpassed:#* not run})
-  # A test that skipped itself on the second try ran: it is not a failure. Only the others are.
-  local skippedagain=(${(M)unpassed:#* skipped})
-  unpassed=(${unpassed:#* skipped})
+  # A test the first run never reached that skipped itself on the second try ran: not a failure.
+  # A test that failed and then skipped stays a failure.
+  local kept=() line
+  for line in $unpassed; do
+    [[ $line == *' skipped' ]] && (( ! ${fails[(Ie)${line% skipped}]} )) && continue
+    kept+=$line
+  done
+  unpassed=($kept)
   local first="$f failed${missing:+, ${#missing} not reached}"
   # FLAKY only when the second run ended cleanly and passed every asked test.
   if (( rerun_rc || ${#unpassed} )); then

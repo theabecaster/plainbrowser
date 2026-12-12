@@ -128,7 +128,7 @@ if [[ $swift != none ]]; then
     read run bad <<<"$(python3 $results swift-count build/test/swift.log build/test/swift*.xml(N))"
     # A clean exit is a pass only when every test the filter selects was reached: a filter that
     # matches nothing, or a run cut short, ends cleanly too.
-    skipped=(${(f)"$(python3 $results swift-skipped build/test/swift.log build/test/swift*.xml(N))"})
+    skipped=(${(f)"$(python3 $results swift-skipped build/test/swift.log build/test/swift*.xml(N) || true)"})
     if (( ${run:-0} == 0 )); then
       failed=1
       note "FAIL $label: no test ran (build/test/swift.log)"
@@ -188,7 +188,7 @@ fi
 # failures, and its summary lines. The xcodebuild args come last, without the result bundle.
 run_tests() {
   local label=$1 bundle=$2 log=$3; shift 3
-  local rc=0 counts fails again
+  local rc=0 counts fails again out=
   rm -rf $bundle ${bundle:r}-rerun.xcresult
   "$@" -resultBundlePath $bundle > $log 2>&1 || rc=$?
   if [[ ! -d $bundle ]]; then
@@ -206,7 +206,12 @@ run_tests() {
     return
   fi
   fails=()
-  (( rc == 0 )) || fails=(${(f)"$(python3 $results xcresult-failed $bundle)"})
+  if (( rc )) && ! out=$(python3 $results xcresult-failed $bundle); then
+    failed=1
+    note "FAIL $label: the run failed and its results could not be read ($bundle)"
+    return
+  fi
+  (( rc == 0 )) || fails=(${(f)out})
   # The tests the run should have reached, to name the ones it never did (a crash or a stopped
   # runner took them): by id, never by count (a test reported twice hid one never run). A run
   # that ended cleanly is checked too: fewer tests than asked is never a pass.
@@ -215,7 +220,7 @@ run_tests() {
   # xcodebuild will not write over an earlier run's list: it fails, and every run then looked
   # stopped early and lost its retry.
   rm -f ${bundle:r}-list.json
-  local listed=0 try out= read_ok=0
+  local listed=0 try read_ok=0
   # Twice before giving up: on a loaded host the list can fail once (or come back unreadable).
   for try in 1 2; do
     rm -f ${bundle:r}-list.json

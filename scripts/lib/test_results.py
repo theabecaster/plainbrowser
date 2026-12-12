@@ -189,6 +189,8 @@ def main():
             # A whole bundle's own skipped tests are part of it passing; one asked test skipped is not.
             fine = ("Passed", "Expected Failure") + (("Skipped",) if is_bundle(ident) else ())
             bad = [r for r in reports if r not in fine]
+            if is_bundle(ident) and reports and all(r == "Skipped" for r in reports):
+                bad = ["Skipped"]  # every test of it skipped itself: named as skipped, not passed
             if reports and not bad:
                 continue
             print(f"{ident} {(bad[0] or 'unknown').lower() if bad else 'not run'}")

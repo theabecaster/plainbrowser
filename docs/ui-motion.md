@@ -288,7 +288,9 @@ on screen (lead, 2026-12-11: a bare gap teaches nothing). It stays well short of
   over. A tab put behind: once the act's menu has gone (`switcherHintWindow`, 1.5 s, for it to
   go). A tab brought to the front: once that tab's first page has loaded, however long the load
   takes (a slow network must not cost the lesson; the quiet-screen check protects the person), and
-  a failed load skips it. The arming lasts through a New Tab's field,
+  once a New Tab's sheet has finished closing into the pill (its spring's last frames can run past
+  a fast load; the bar's gestures wait for them too, within `switcherHintWindow`); a failed load
+  skips it. The arming lasts through a New Tab's field,
   typing and go, and the touches of the act (typing, a suggestion, a favourite) never skip it.
   Leaving that tab, closing it or opening the switcher first skips it. It starts then only
   on a quiet screen (`SwitcherHintMoment`): no finger anywhere on the screen, no scroll or glide,

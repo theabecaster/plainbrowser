@@ -18,7 +18,7 @@ import WebEngine
 ///   (`target=_blank`). Tabs restored at launch, synced or opened by a page by itself never do.
 /// - Its one moment is right after that act is over. A tab put behind the page: once the act's
 ///   menu has gone (`FixedChoices.switcherHintWindow` for it to go). A tab brought to the front:
-///   once that tab's first page has loaded. The arming lasts through the field, the typing and the
+///   once that tab's first page has loaded and a New Tab's sheet has closed into the pill. The arming lasts through the field, the typing and the
 ///   go of a New Tab, and the touches of the act (typing, a suggestion, a favourite) never skip
 ///   it. No clock on that load (lead, 2026-12-11: a slow network must not cost the lesson; the
 ///   quiet-screen check protects the person): it lasts until the load finishes or fails, and a
@@ -176,11 +176,13 @@ final class SwitcherHint {
         }
     }
 
-    /// Waits for the act's menu to go, then the settle, then decides once.
+    /// Waits for the act's menu to go (and, for a New Tab, its search sheet to finish closing
+    /// into the pill: its spring's last frames run past the page's load), then the settle, then
+    /// decides once.
     private func awaitMoment() async {
         guard let act = armed else { return }
         let deadline = ContinuousClock.now + .seconds(FixedChoices.switcherHintWindow)
-        while MenuPresence.isOpen {
+        while MenuPresence.isOpen || browser?.closingSearchSheet == true {
             guard ContinuousClock.now < deadline else { return skip(SwitcherHintMoment.Skip.covered.rawValue) }
             try? await Task.sleep(for: .milliseconds(50))
             if Task.isCancelled { return }

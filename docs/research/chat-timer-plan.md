@@ -428,8 +428,8 @@ launch.
   as **history incomplete** on this phone: no reminder, no card, and its
   bubble shows "Ended" once its end passes (a cancel stored as plain text in the gap cannot be
   recovered).
-  Migration `0034_countdowns.sql` (numbers assigned by the lead across lanes, 2026-12-09: 0034, and 0035 if a second is needed; renumber at
-  merge): `devices.activity_token`, `activity_token_at`, and a `countdowns` table (id, conversation,
+  Migration `0034_countdowns.sql` (numbers assigned by the lead across lanes; 2026-12-11: 0037, after mod-write-json 0033 and 0034,
+  new-device-journey 0035 and reset-extra 0036; the final number is set at merge time, when the file is renamed): `devices.activity_token`, `activity_token_at`, and a `countdowns` table (id, conversation,
   sender account, ends_at, channel id, state, expires).
 - **Capability.** Broadcast push notifications are enabled for the App ID on
   developer.apple.com (not in Xcode); channels are managed on `api-manage-broadcast.push.apple.com`

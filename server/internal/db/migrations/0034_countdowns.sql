@@ -6,6 +6,9 @@
 -- (whose last migration is 0030) the server refuses to start: this lands only after 0031 to
 -- 0033 are merged below it. Its tests ran as 0031 on the branch. It depends on nothing added
 -- after 0030; renumber again at merge if those numbers moved.
+-- 2026-12-11 (lead): it becomes 0037, after mod-write-json 0033 and 0034, new-device-journey
+-- 0035 and reset-extra 0036. The file is renamed when those are on dev; the final number is set
+-- at merge time.
 --
 -- Additive only: the old build never reads these columns or tables. During the deploy overlap
 -- the old build's bundles carry no countdown and its Delete Account leaves no row here that

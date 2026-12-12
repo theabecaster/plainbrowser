@@ -248,12 +248,16 @@ extension MessagesEngine {
         let task = Task { [weak self] () -> Bool in
             _ = await previous?.value
             guard let self else { return false }
-            // A page fetched as one account is never written into another's store.
-            if let expecting, self.token != expecting.token || self.store !== expecting.store { return false }
-            return await self.processNow(rows)
+            return await self.processIfCurrent(rows, expecting: expecting)
         }
         processGate = Task { _ = await task.value }
         return await task.value
+    }
+
+    private func processIfCurrent(_ rows: [Wire.QueueRow], expecting: (token: String, store: MessagesStore)?) async -> Bool {
+        // A page fetched as one account is never written into another's store.
+        if let expecting, token != expecting.token || store !== expecting.store { return false }
+        return await processNow(rows)
     }
 
     private func processNow(_ rows: [Wire.QueueRow]) async -> Bool {

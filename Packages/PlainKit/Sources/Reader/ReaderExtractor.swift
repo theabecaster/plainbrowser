@@ -114,6 +114,9 @@ import WebKit
     ///
     /// Each document gets a random token in the reader world, which a new document (a reload too)
     /// never has. A result counts only if the web view still shows the document it came from.
+    /// How many reads went to the page (Readability ran), not to what was kept: tests count it.
+    private(set) var extractions = 0
+
     public func article(in webView: WKWebView) async throws -> ReaderArticle? {
         let signposter = Signposts.signposter
         let state = signposter.beginInterval(Signposts.readerExtract)
@@ -125,6 +128,7 @@ import WebKit
            try await documentToken(in: webView) == entry.document {
             return entry.article
         }
+        extractions += 1
         let (document, article) = try await extract(in: webView)
         // The page navigated or reloaded while extracting: the result belongs to a page no longer shown.
         guard webView.url == url, try await documentToken(in: webView) == document else {

@@ -67,8 +67,9 @@ final class MessagesButtonTapsTests: XCTestCase {
 
     /// The app leaves the screen while Messages is on its way, and comes back: nothing is left
     /// half way, and the button still shows the state.
+    /// Every interrupted run must report the return (`away=0`).
     func testLeavingTheAppMidWay() throws {
-        runInterrupted(["14@220", "14@220"]) { app, _ in
+        runInterrupted(["14@220", "14@220"], requireReturn: true) { app, _ in
             leaveAppAndReturn(app)
         }
     }
@@ -781,6 +782,7 @@ final class MessagesButtonTapsTests: XCTestCase {
     private func runInterrupted(
         _ runs: [String],
         maxAttempts: Int = 3,
+        requireReturn: Bool = false,
         prepareRetry: (Int) -> Void = { _ in },
         interrupt: (XCUIApplication, Int) -> Void
     ) {
@@ -797,7 +799,7 @@ final class MessagesButtonTapsTests: XCTestCase {
             interrupt(app, index)
         }
         let text = finish(app, runs: script)
-        check(text)
+        check(text, requireReturn: requireReturn)
         app.terminate()
 
         let lines = text.split(separator: "\n").filter { $0 != "done" }.map(String.init)
@@ -815,7 +817,7 @@ final class MessagesButtonTapsTests: XCTestCase {
                               "run 1 starts")
                 interrupt(retryApp, index)
                 let retryText = finish(retryApp, runs: runScript)
-                check(retryText)
+                check(retryText, requireReturn: requireReturn)
                 retryApp.terminate()
                 lastLine = retryText.split(separator: "\n").first { $0 != "done" }.map(String.init) ?? ""
                 cut = cutValue(lastLine)
@@ -843,7 +845,7 @@ final class MessagesButtonTapsTests: XCTestCase {
 
     /// Every run: the last intent won; the button, the state and the screen agree; they agreed
     /// at every frame; the page takes touches once Messages is gone.
-    private func check(_ report: String) {
+    private func check(_ report: String, requireReturn: Bool = false) {
         for line in report.split(separator: "\n") where line != "done" {
             let parts = line.split(separator: " ")
             guard let run = parts.first else { continue }
@@ -855,7 +857,9 @@ final class MessagesButtonTapsTests: XCTestCase {
             XCTAssertEqual(value("shown"), value("owner"), "\(run): the screen shows the state (\(line))")
             XCTAssertEqual(value("mid"), "ok", "\(run): the button never differed from the state (\(line))")
             XCTAssertEqual(value("pops"), "0", "\(run): Messages never moved against the state, no flash (\(line))")
-            if let away = value("away"), away != "-" {
+            if requireReturn, value("cut") == "1" {
+                XCTAssertEqual(value("away"), "0", "\(run): the app came back with nothing of the side pane mid-slide (\(line))")
+            } else if let away = value("away"), away != "-" {
                 XCTAssertEqual(away, "0", "\(run): nothing of the side pane was mid-slide when the app came back (\(line))")
             }
             if value("owner") == "0" {

@@ -24,15 +24,6 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   - Logs: build/msg-button-taps-proof/matrix-rerun9a/duo-inner/xcodebuild.log, matrix-final9a/ipad-mini/xcodebuild.log, runs/bisect-duo-70a2ab92a.log, matrix-pops/ipad-mini/xcodebuild.log.
   - Next: rerun on a quiet host; if it shows there, find why the pane's open animation can skip ahead after a stalled frame.
 
-- **Duo inner simulator: the scene no longer gets background or size changes in UI tests (lead, msg-button-taps, 2026-12-12): ci-green owns it.**
-  - Before the `dev` `49a82fdd9` merge (`matrix-final6`, 2026-12-12 02:22, and every earlier duo-inner run), both interrupted tests had `cut=1`.
-  - After it (`dev`'s simulator sets: one fixed set per Mac, restore-based reset, the Duo folded from Device Hub), every duo-inner run had `cut=0`: `final9` and `rerun9` at `375ebf5cc`, 12 of 12 run lines at `70a2ab92a` (`runs/bisect-duo-70a2ab92a.log`), and `final10` at `6960e5b70` after 3 attempts per run.
-  - The XCUI timing did not change: "Pressing Home button" at t=6.52 s during a 3 s run starting at about t=6.5 s, and reactivation at t=13.24 s (`final6` had about 6.7 s as well). The press is not late; the app's scene no longer reports entering the background, and rotation does not change its bounds during the run.
-  - Every pane assertion passes on those runs (`pops=0`, `want=owner=button=shown`).
-  - `ci-green` owns the cause, since it may weaken every duo-inner test.
-  - `MessagesButtonTapsTests` records `cut=0` as a note (`cut-missed-duo-inner`) on duo-inner only until this is fixed.
-  - Logs: `build/msg-button-taps-proof/runs/final10.log`, `matrix-final10a/duo-inner/xcodebuild.log`, `matrix-final6/duo-inner/xcodebuild.log`.
-
 - **Show the page under Full Width or a covered split half (owner decision, 2026-12-10): open.**
   When Messages (or any side pane section) has the whole width, or a split's half is under the
   pane, and the user types an address, picks a tab, opens New Tab or uses Switch to Window, the
@@ -592,6 +583,7 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Done
 
+- **Duo simulator: `press(.home)` and `XCUIDevice.orientation` never reach the app in UI tests (2026-12-12):** fixed on branch `fix-duo-leave-app`. Earlier blamed on simulator sets after `msg-button-taps`, but a scene-lifecycle probe showed it is the Duo simulator itself (measured on both outer and inner screens; the earlier baseline never measured `cut`). Fixed with the shared `leaveAppAndReturn` helper (activates Settings and waits deterministically for background/foreground states), explicit `skipIfDuoRotation()` skips on rotation-dependent tests, and removing `MessagesButtonTapsTests`'s duo-inner `cut=0` exemption.
 - **Group chats get a photo, and any member changes it and the name (2026-12-09):** built on
   branch `group-photo`, not merged or shipped yet. Owner: "I should be able to give group chats a
   profile pic; any member should be able to change it, along with the name." In a group's Info

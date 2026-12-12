@@ -225,10 +225,8 @@ run_tests() {
     grep -E 'error:|failed|encountered an error' $log | sort -u | head -15 || true
     return
   fi
-  if (( ${#missing} )); then
-    note "$label: ${#missing} of $listed tests not reached; they go to the second try:"
-    print -l -- ${missing/#/  } | tee -a $summary
-  fi
+  # Named under the run's result line below; here only in the log.
+  (( ${#missing} )) && print -r -- "$label: ${#missing} of $listed tests not reached; they go to the second try"
   # Only the failures, once. The args that chose tests go; these ids choose instead.
   local args=()
   for a in "$@"; do [[ $a == -only-testing:* || $a == -skip-testing:* ]] || args+=$a; done
@@ -241,6 +239,14 @@ run_tests() {
     (( ${seen[(Ie)$k]} )) && continue
     seen+=$k; asked+=$id
   done
+  # Each id is an argument: far more than the plans hold would pass the system's limit, and the
+  # retry would never start. Past that, the run fails and names them.
+  if (( ${#asked} > 3000 )); then
+    failed=1
+    note "FAIL $label: $f failed${missing:+, ${#missing} not reached}: too many to try again by id (${#asked}) ($bundle)"
+    print -l -- ${asked/#/  } | tee -a $summary
+    return
+  fi
   "${args[@]}" ${^asked/#/-only-testing:} -resultBundlePath ${bundle:r}-rerun.xcresult > ${log:r}-rerun.log 2>&1 || rerun_rc=$?
   # Every asked test, as it ended on the second try: failed again, skipped, or not run at all (a
   # retry by id that selects nothing ends cleanly with 0 tests, 2026-12-11).

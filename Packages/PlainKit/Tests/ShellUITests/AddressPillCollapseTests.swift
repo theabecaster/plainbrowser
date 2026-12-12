@@ -1803,8 +1803,8 @@ struct AddressPillCollapseTests {
         let wide = try #require(pill.wideHostView as? HostLabel)
         #expect(!pill.hostSharedForTest, "at \(e): private Hebrew search must use the whole-crossfade fallback")
         #expect(pill.wideHostTailView == nil, "at \(e): hostReveal must stay hidden in the fallback")
-        #expect(content.subviews.compactMap { $0 as? HostReveal }.allSatisfy(\.isHidden),
-                "at \(e): every HostReveal must stay hidden in the fallback")
+        let revealsHidden = content.subviews.compactMap { $0 as? HostReveal }.allSatisfy { $0.isHidden }
+        #expect(revealsHidden, "at \(e): every HostReveal must stay hidden in the fallback")
         #expect(pill.hostRevealSourceForTest.part == .whole,
                 "at \(e): hostRevealSourceForTest must report no shared part")
         let frame = renderer.render(scale: scale)

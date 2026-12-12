@@ -296,6 +296,10 @@ func TestBannedSessionRoutes(t *testing.T) {
 		"POST /v1/auth/sign-out": true, "POST /v1/account/delete": true,
 		"GET /v1/account/notices": true, "GET /v1/account/notices/{id}": true,
 		"POST /v1/account/notices/seen": true, "POST /v1/account/notices/{id}/appeal": true,
+		// Comment mentions (docs/research/comment-mentions-design.md §1.4, §1.4a, S10,
+		// S16): a banned account still finds its name in comments and removes it.
+		"GET /v1/comments/mentions": true, "DELETE /v1/comments/{id}/mention": true,
+		"GET /v1/comments/{id}/mine": true,
 	}
 	// Routes that take no session: a banned token is not read there.
 	sessionless := map[string]bool{

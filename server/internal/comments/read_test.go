@@ -240,6 +240,15 @@ func TestLogsHoldNoHostOrText(t *testing.T) {
 	e.want(e.call("POST", "/v1/comments/"+root.String()+"/report", ben.token,
 		map[string]any{"report_id": ids.NewV7(e.clock.Now()), "category": 1, "note": sentinelText}), 202, "")
 	e.want(e.call("POST", "/v1/comments", ana.token, postBody(ids.NewV7(e.clock.Now()), sentinelHost, sentinelText, nil, nil)), 422, "duplicate")
+	// Mentions (comment mentions design row 47): no name, handle or page of a mention
+	// either, through the post, the list, the mine check and Remove My Name.
+	const sentinelName = "Sentinel-Name-ww"
+	e.friends(ana, ben)
+	mentionBody := sentinelText + " for @ben"
+	named := idOf(e.want(e.postMentions(ana, sentinelHost, mentionBody, mention(ben, mentionBody, "@ben", sentinelName)), 201, ""))
+	e.want(e.names(ben, nil), 200, "")
+	e.want(e.call("GET", "/v1/comments/"+named.String()+"/mine", ana.token, nil), 200, "")
+	e.want(e.call("DELETE", "/v1/comments/"+named.String()+"/mention", ben.token, nil), 204, "")
 	e.want(e.call("POST", "/v1/comments/read", "", map[string]any{"host": "www." + sentinelHost}), 400, "bad_host")
 	e.mustOps("comments", "optout", sentinelHost, "add")
 	e.read(sentinelHost)
@@ -248,7 +257,7 @@ func TestLogsHoldNoHostOrText(t *testing.T) {
 	if !strings.Contains(logs, `"route":"/v1/comments/read"`) || !strings.Contains(logs, `"route":"/v1/comments/{id}/report"`) {
 		t.Fatalf("the routes are not logged by template:\n%s", logs)
 	}
-	for _, s := range []string{sentinelHost, "sentinel", root.String(), rep.String(), ana.id.String(), "10.0.0."} {
+	for _, s := range []string{sentinelHost, "sentinel", "Sentinel", root.String(), rep.String(), named.String(), ana.id.String(), "10.0.0."} {
 		if strings.Contains(logs, s) {
 			t.Fatalf("the log holds %q", s)
 		}

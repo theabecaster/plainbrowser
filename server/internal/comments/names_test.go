@@ -197,4 +197,5 @@ func TestNamesRefusals(t *testing.T) {
 	e.want(e.names(rob, &bad), 400, "malformed")
 	e.want(e.call("GET", "/v1/comments/mentions?account=x", rob.token, nil), 400, "malformed")
 	e.want(e.call("GET", "/v1/comments/mentions?cursor=a&cursor=b", rob.token, nil), 400, "malformed")
+	e.want(e.call("GET", "/v1/comments/mentions?cursor=%ZZ", rob.token, nil), 400, "malformed")
 }

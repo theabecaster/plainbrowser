@@ -22,6 +22,9 @@ extension Signposts {
     /// Your Name in Comments (Passport, design §1.4a): the list opened, until its first rows
     /// (interval).
     public static let commentsNamesList: StaticString = "comments.names.list"
+    /// Your Name in Comments: the next page (its last rows on screen, or Try Again) until its
+    /// answer, failures included (interval).
+    public static let commentsNamesPage: StaticString = "comments.names.page"
     /// A Delete within the window, from its answer until every unsend is queued (interval;
     /// message: the count).
     public static let commentsMentionUnsend: StaticString = "comments.mention.unsend"

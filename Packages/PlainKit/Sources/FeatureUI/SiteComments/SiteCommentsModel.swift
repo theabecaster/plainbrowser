@@ -1166,6 +1166,10 @@ public struct SiteCommentPerson: Identifiable {
             case .success(let stored):
                 withAnimation(SiteCommentsMotion.quick) {
                     self.update(pending.id) { $0 = stored }
+                    // Posted as the account that tapped; another account (or none) since then
+                    // sees it as someone else's, as `accountChanged` made the pending row
+                    // (independent round 40, item 1).
+                    if self.accountKey != asker { self.markOwn() }
                     self.isPosting = false
                     // The page left out was for that draft, whether or not it still named
                     // anyone at Post; the next one shows it again.

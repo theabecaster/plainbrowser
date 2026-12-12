@@ -335,8 +335,9 @@ import Testing
     }
 
     /// Codex round 34, item 1, and independent round 31, item 1: a reopen while a page request
-    /// is out. Paging starts over with the new read; the old page's answer is dropped and the
-    /// list pages on.
+    /// is out. Paging starts over with the new read; the old page's answer is dropped. Codex
+    /// round 43, item 1: the list pages on by itself, with no second loadMore (the last row may
+    /// be the same one, already on screen, so its onAppear never comes again).
     @Test func aReopenWhilePagingKeepsPagingAlive() async {
         let source = Source()
         source.pages = [
@@ -352,14 +353,12 @@ import Testing
         let paging = Task { await model.loadMore() }
         await until { source.reads.count == 2 }
         await model.refresh()
-        #expect(!model.isPaging)
+        await until { model.rows.count == 3 }
+        #expect(source.reads.map(\.cursor) == [nil, "c1", nil, "c1b"], "the page went on the new cursor by itself")
         gate.release()
         await paging.value
-        #expect(model.rows == [Self.row(1)], "the old page's answer is dropped")
+        #expect(model.rows == [Self.row(1), Self.row(2), Self.row(3)], "the old page's answer is dropped")
         #expect(!model.isPaging)
-        await model.loadMore()
-        #expect(source.reads.last?.cursor == "c1b")
-        #expect(model.rows == [Self.row(1), Self.row(2), Self.row(3)])
     }
 
     /// Independent round 31, item 2, and Codex round 34, item 2: a reread while a removal is
@@ -430,27 +429,39 @@ import Testing
         #expect(model.rows == [Self.row(1), Self.row(2), Self.row(3)])
     }
 
-    /// Codex round 39, item 1: paging asked during a reread that fails goes on with the list's
-    /// own cursor, with nothing asked again.
-    @Test func pagingAskedDuringAFailedRereadGoesOn() async {
-        let source = Source()
-        source.pages = [
-            .success(CommentNamesPage(rows: [Self.row(1)], cursor: "c1", count: 2)),
-            .failure(.offline),
-            .success(CommentNamesPage(rows: [Self.row(2)], cursor: nil)),
-        ]
-        let model = PassportNamesModel(source: source)
-        await model.load()
-        let gate = Gate()
-        source.readGate = gate
-        let refreshing = Task { await model.refresh() }
-        await until { source.reads.count == 2 }
-        await model.loadMore()
-        gate.release()
-        await refreshing.value
-        await until { model.rows.count == 2 }
-        #expect(source.reads.map(\.cursor) == [nil, nil, "c1"])
-        #expect(model.rows == [Self.row(1), Self.row(2)])
+    /// Independent round 40, item 3 (design §1.4a, "Failed or offline"): a reread that fails says
+    /// so over a list kept from before, an empty one ("None") included, and paging asked
+    /// meanwhile waits for Try Again. Try Again reads the list anew.
+    @Test func aFailedRereadSaysSoOverAKeptList() async {
+        for empty in [false, true] {
+            let source = Source()
+            source.pages = [
+                .success(empty ? CommentNamesPage(rows: [], count: 0) : CommentNamesPage(rows: [Self.row(1)], cursor: "c1", count: 2)),
+                .failure(.offline),
+                .success(CommentNamesPage(rows: [Self.row(1)], cursor: "c2", count: 2)),
+                .success(CommentNamesPage(rows: [Self.row(2)], cursor: nil)),
+            ]
+            let model = PassportNamesModel(source: source)
+            await model.load()
+            #expect(model.value == (empty ? "None" : "2"))
+            let gate = Gate()
+            source.readGate = gate
+            let refreshing = Task { await model.refresh() }
+            await until { source.reads.count == 2 }
+            await model.loadMore()
+            gate.release()
+            await refreshing.value
+            #expect(model.phase == .failed, "Couldn't load. (empty: \(empty))")
+            #expect(model.value == nil, "no count it cannot vouch for (empty: \(empty))")
+            for _ in 0..<20 { await Task.yield() }
+            #expect(source.reads.count == 2, "no page asked on a failed read (empty: \(empty))")
+            // Try Again.
+            await model.load()
+            await until { model.rows.count == 2 }
+            #expect(model.phase == .loaded)
+            #expect(source.reads.map(\.cursor) == [nil, nil, nil, "c2"])
+            #expect(model.value == "2")
+        }
     }
 
     /// Codex round 35, item 2: the account changes and a refresh runs before the observer has.

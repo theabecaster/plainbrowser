@@ -6,6 +6,7 @@ import (
 	"encoding/json/jsontext"
 	"errors"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -64,9 +65,24 @@ func parseMentions(raw, body string, member jsontext.Value) ([]mentionIn, error)
 	if member.Kind() == 'n' {
 		return nil, nil
 	}
-	var in []mentionIn
-	if err := httpx.DecodeJSON(member, &in); err != nil {
+	// s and l are required numbers: absent or null is malformed, never a
+	// zero that would pass as a mention at the body's start (Codex round
+	// 43, item 2).
+	var wire []struct {
+		AccountID ids.ID  `json:"account_id"`
+		S         *int    `json:"s"`
+		L         *int    `json:"l"`
+		Name      *string `json:"name"`
+	}
+	if err := httpx.DecodeJSON(member, &wire); err != nil {
 		return nil, httpx.ErrMalformed
+	}
+	in := make([]mentionIn, 0, len(wire))
+	for _, m := range wire {
+		if m.S == nil || m.L == nil {
+			return nil, httpx.ErrMalformed
+		}
+		in = append(in, mentionIn{AccountID: m.AccountID, S: *m.S, L: *m.L, Name: m.Name})
 	}
 	if len(in) == 0 {
 		return nil, nil
@@ -457,7 +473,12 @@ func (s *Service) HandleNames(w http.ResponseWriter, r *http.Request) error {
 	if err := noBody(w, r); err != nil {
 		return err
 	}
-	q := r.URL.Query()
+	// A query that does not parse is malformed, never read as none (Codex
+	// round 43, item 3).
+	q, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		return httpx.ErrMalformed
+	}
 	var cursor *string
 	if v, has := q["cursor"]; has {
 		if len(v) != 1 || len(q) != 1 {

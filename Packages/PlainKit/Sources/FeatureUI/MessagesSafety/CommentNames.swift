@@ -209,6 +209,10 @@ public final class PassportNamesModel {
         let mine = generation
         let account = source.sessionAccountID
         self.account = account
+        // A next page still out is dropped with the old read, but not its demand: the new
+        // first page pages on by itself, as its last row may be the one already on screen
+        // (Codex round 43, item 1).
+        if isPaging { pagingWanted = true }
         isPaging = false
         pagingFailed = false
         readsFirstPage = true
@@ -245,13 +249,12 @@ public final class PassportNamesModel {
             phase = .unavailable
         } catch {
             guard mine == generation else { return }
-            if phase != .loaded { phase = .failed }
-            // The list on screen stands, and so does its cursor: paging asked meanwhile goes on
-            // with it (Codex round 39, item 1).
-            if phase == .loaded, pagingWanted {
-                pagingWanted = false
-                Task { await loadMore() }
-            }
+            // Failed or offline: "Couldn't load." with Try Again (design §1.4a), over a list
+            // kept from before too, so an old list (an old "None" above all) never stands as
+            // all there is (independent round 40, item 3). Paging asked meanwhile waits for
+            // the read that succeeds.
+            phase = .failed
+            pagingWanted = false
         }
     }
 
@@ -264,6 +267,8 @@ public final class PassportNamesModel {
         let mine = generation
         isPaging = true
         pagingFailed = false
+        let state = Signposts.signposter.beginInterval(Signposts.commentsNamesPage)
+        defer { Signposts.signposter.endInterval(Signposts.commentsNamesPage, state) }
         do {
             let page = try await source.namesInComments(cursor: cursor, as: account)
             guard mine == generation else { return }

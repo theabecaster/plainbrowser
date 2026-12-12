@@ -251,7 +251,8 @@ and the cards are out of reach behind the notice. No footer, no hint (owner rule
   the Passport.
 - Empty: "No comments show your name." centered, as "No one is blocked.".
 - Loading: the system spinner in the list's place after 0.3 s. Failed or offline: "Couldn't load."
-  with Try Again (the comment sheet's read failure). Paging: the next page loads as the last rows
+  with Try Again (the comment sheet's read failure), also when a list read before is on screen: an
+  old list, an old "None" above all, never stands as all there is. Paging: the next page loads as the last rows
   come on screen, a spinner row while it does.
 - VoiceOver: one element per row, "nytimes.com, by @ana, 2 hours ago", actions "Remove My Name" and
   the default (open).
@@ -280,8 +281,8 @@ again. Its row stays stored, as today (§7).
 **Client.** `MessagesService.namesInComments(cursor:)` → the engine's signed read (bound to the
 account that opened the list, as every comment write now is); `PassportNamesModel` (FeatureUI,
 `@Observable`) owns the rows, the paging and the removals; the view is SwiftUI (a low-frequency
-screen). Signposts: `commentsNamesList` (open to first rows) and the existing
-`commentsMentionRemove`.
+screen). Signposts: `commentsNamesList` (open to first rows), `commentsNamesPage` (a next page,
+failures included) and the existing `commentsMentionRemove`.
 
 **Tests.** Server: own rows only, paging and cursor, every filter (block either way, banned author
 or root author, expired root, held/removed/deleted comment, gone account), banned session reads,

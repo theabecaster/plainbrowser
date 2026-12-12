@@ -841,6 +841,32 @@ import UIKit
         #expect(field.tokens.isEmpty, "no names of the old account's friends")
     }
 
+    /// Independent round 40, item 1: the post was on its way when the account changed, and it
+    /// went (as the account that tapped). The new account's sheet shows it as someone else's:
+    /// no Delete, Report instead.
+    @Test func row2_i40_1_aPostThatWentAfterAnAccountChangeIsNotTheNewAccounts() async {
+        let client = Client()
+        let hold = Hold()
+        client.postHold = hold
+        let (model, field, window) = await sheet(client)
+        defer { window.isHidden = true; model.close() }
+        let owner = Owner(Self.me)
+        model.ownAccountID = { owner.id }
+        type("hi @ro", in: field)
+        field.mentions.pick(robin, how: "test")
+        model.post()
+        await until { client.postsAsked == 1 }
+        owner.id = Self.robinID
+        model.accountChanged(.signedIn(handle: "robin", hasConversations: true))
+        #expect(model.threads.first?.root.isOwn == false, "pending: someone else's already")
+        await hold.open()
+        await until { !model.isPosting }
+        await settle()
+        #expect(model.threads.count == 1, "the comment went and stays")
+        #expect(model.threads.first?.root.isPending == false)
+        #expect(model.threads.first?.root.isOwn == false, "posted: still someone else's")
+    }
+
     /// Review C6 item 1: the account that tapped Post goes with the post, with names, without
     /// them, and when the daily limit took every name at Post.
     @Test func row2_c6_1_everyPostCarriesTheAccountThatTappedPost() async {

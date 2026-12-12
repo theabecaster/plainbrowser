@@ -274,6 +274,10 @@ func TestMentionStructure(t *testing.T) {
 	e.want(e.postMentions(ana, host, "@aa", map[string]any{"account_id": people[0].id, "s": int64(9223372036854775807), "l": 2}), 400, "malformed")
 	e.want(e.postMentions(ana, host, "@aa", map[string]any{"account_id": people[0].id, "s": 0, "l": int64(9223372036854775807)}), 400, "malformed")
 	e.want(e.postMentions(ana, host, "@aa", map[string]any{"account_id": people[0].id, "s": -1, "l": 3}), 400, "malformed")
+	// s and l are required: absent or null is no zero (a mention at the start).
+	e.want(e.postMentions(ana, host, "@aa", map[string]any{"account_id": people[0].id, "l": 3}), 400, "malformed")
+	e.want(e.postMentions(ana, host, "@aa", map[string]any{"account_id": people[0].id, "s": nil, "l": 3}), 400, "malformed")
+	e.want(e.postMentions(ana, host, "@aa", map[string]any{"account_id": people[0].id, "s": 0}), 400, "malformed")
 	// A name that breaks a name rule is dropped, never a fault: the post
 	// is stored and the handle shows (a friend may pick "Robin.dev").
 	// Each case has its own writer, so no duplicate or posting limit of

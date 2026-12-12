@@ -1134,8 +1134,7 @@ import Testing
         #expect(deletedOne == nil)
 
         model.delete(parent)
-        await until { client.oneReads >= 2 && client.replyReads.count >= 2 }
-        try? await Task.sleep(for: .milliseconds(30))
+        await until { client.oneReads >= 2 && client.replyReads.count >= 2 && model.outstandingWorkForTesting == 0 }
         #expect(model.threads.map(\.id) == [parent.id, sam.id], "surviving replies keep the deleted placeholder")
         #expect(model.threads[0].root.state == .deleted)
         #expect(model.threads[0].root.body.isEmpty)
@@ -1228,7 +1227,7 @@ import Testing
             #expect(model.postFailure == nil, "recovery read cleared failed state")
             #expect(model.draft.isEmpty, "recovery read cleared the matching retry draft")
             model.post()
-            try? await Task.sleep(for: .milliseconds(25))
+            await until { !model.isPosting && model.outstandingWorkForTesting == 0 }
             #expect(client.posts.count == 1, "no duplicate post after recovery")
             #expect(Set(model.threads.map(\.id)).count == model.threads.count)
         }
@@ -1270,8 +1269,7 @@ import Testing
             client.postStarted = nil
             client.postHold = nil
             await retryHold.open()
-            await until { !model.isPosting }
-            try? await Task.sleep(for: .milliseconds(25))
+            await until { !model.isPosting && model.outstandingWorkForTesting == 0 }
             #expect(client.posts.map(\.id) == [postID, postID])
             #expect(model.threads.map(\.id) == [postID, ana.id], "no duplicate row after recovery and retry")
             #expect(Set(model.threads.map(\.id)).count == model.threads.count)
@@ -1311,7 +1309,7 @@ import Testing
             #expect(!model.deleteRefused(own.id), "direct answer already handled this attempt")
             await until { model.threads.map(\.id) == [own.id, ana.id] }
             await reread1Hold.open()
-            try? await Task.sleep(for: .milliseconds(25))
+            await until { model.outstandingWorkForTesting == 0 }
             #expect(model.threads.map(\.id) == [own.id, ana.id], "superseding reread kept restoration intent")
             #expect(model.threads[0].root.body == "keep me")
         }
@@ -1343,7 +1341,7 @@ import Testing
 
             // Direct `.notDeleted` arrives second and is a no-op.
             await delHold.open()
-            try? await Task.sleep(for: .milliseconds(25))
+            await until { model.outstandingWorkForTesting == 1 }
             #expect(client.oneReads == 1, "second path did not supersede the restoring reread")
 
             await reread1Hold.open()
@@ -1383,8 +1381,7 @@ import Testing
         // Passport removes our name from the absent parent and its newer reread finishes first.
         client.stored[parentWithMention.id] = (parentWithoutMention, nil)
         model.nameRemoved(from: parentWithMention.id, account: "me")
-        await until { client.oneReads >= 2 }
-        try? await Task.sleep(for: .milliseconds(25))
+        await until { client.oneReads >= 2 && model.outstandingWorkForTesting == 0 }
         #expect(model.threads.map(\.id) == [sam.id], "absent parent was not inserted by nameRemoved")
 
         // Release the older `/one(reply)` holding the stale parent with our mention.
@@ -1426,8 +1423,7 @@ import Testing
 
         // Complete Remove My Name while Like is still in flight: its reread carries `isLiked: false`.
         model.removeMyName(from: model.threads[0].root)
-        await until { client.oneReads >= 1 && model.threads[0].root.mentions.isEmpty }
-        try? await Task.sleep(for: .milliseconds(25))
+        await until { client.oneReads >= 1 && model.threads[0].root.mentions.isEmpty && model.outstandingWorkForTesting == 1 }
         #expect(model.threads[0].root.mentions.isEmpty, "reread applied the name removal")
         #expect(model.threads[0].root.isLiked, "reread preserved optimistic heart")
         #expect(model.threads[0].root.likeCount == 1)
@@ -1436,7 +1432,7 @@ import Testing
         client.likeStarted = nil
         client.likeHold = nil
         await likeHold.open()
-        try? await Task.sleep(for: .milliseconds(40))
+        await until { model.outstandingWorkForTesting == 0 }
         #expect(client.likes == [true], "only one Like request left")
         #expect(model.threads[0].root.isLiked)
         #expect(model.threads[0].root.likeCount == 1)

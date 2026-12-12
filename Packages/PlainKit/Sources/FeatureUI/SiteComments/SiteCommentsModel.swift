@@ -516,6 +516,10 @@ public struct SiteCommentPerson: Identifiable {
         }
     }
 
+    /// In-flight `run(_:)` tasks (rereads, posts, likes, deletes), for tests to wait on
+    /// completion without fixed sleeps.
+    var outstandingWorkForTesting: Int { work.count }
+
     // MARK: What can act (one predicate per action: the buttons, the menu and VoiceOver)
 
     private var isSignedIn: Bool {

@@ -179,6 +179,7 @@ public final class PostFrame: EmbedObserver {
     private func leave(to url: URL?) {
         if PostViewRules.isSamePost(url, as: post.link) {
             Signposts.signposter.emitEvent(Signposts.postViewSamePost)
+            TestIsolation.note("postFrameSamePost")
             surface?.drawAttentionToWebsite()
             return
         }
@@ -226,6 +227,7 @@ public final class PostFrame: EmbedObserver {
             return
         }
         surface?.postFrameDidChange()
+        if phase == .shown { TestIsolation.note("postFrameLoaded") }
     }
 
     private func endTabLoad() {
@@ -247,7 +249,6 @@ public final class PostFrame: EmbedObserver {
         guard let interval = loadInterval else { return }
         loadInterval = nil
         Signposts.signposter.endInterval(Signposts.postFrameLoad, interval, "\(how)")
-        TestIsolation.note("postFrameLoaded")
     }
 
     #if DEBUG

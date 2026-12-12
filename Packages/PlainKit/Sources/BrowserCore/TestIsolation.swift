@@ -75,8 +75,9 @@ public nonisolated enum TestIsolation {
     /// (`note`). Set by the app; nil otherwise.
     @MainActor public static var noted: ((String) -> Void)?
 
-    /// A moment a UI test waits on happened ("pageLoaded", "postView", "postFrameLoaded"). Does
-    /// nothing outside isolated runs, or where the app set no counter (Release builds).
+    /// A moment a UI test waits on happened ("pageLoaded", "postView", "postFrameLoaded",
+    /// "postFrameSamePost"). Does nothing outside isolated runs, or where the app set no counter
+    /// (Release builds).
     @MainActor public static func note(_ event: String) {
         guard isActive else { return }
         noted?(event)
@@ -87,6 +88,17 @@ public nonisolated enum TestIsolation {
     /// press, `TabSwipe`). Users' slides never change.
     public static let slowsTabSwitch = isActive
         && ProcessInfo.processInfo.arguments.contains("-PlainUITestSlowTabSwitch")
+
+    /// `-PlainHoldTabSwitch`, isolated Debug runs only (`TabSwipe` reads it behind a Debug-only
+    /// guard): holds the first slide of a Next Tab / Previous Tab switch at its end until another
+    /// press queues behind it (or `tabSwitchHoldLimit` passes), so queued-press tests overlap
+    /// deterministically even on a loaded simulator or under Reduce Motion. Never active in Release.
+    public static let holdsTabSwitch = isActive
+        && ProcessInfo.processInfo.arguments.contains("-PlainHoldTabSwitch")
+
+    /// Upper bound for `-PlainHoldTabSwitch`: if a test fails to queue a second press, the held
+    /// slide still hands over after 10 s rather than stalling indefinitely.
+    public static let tabSwitchHoldLimit: Duration = .seconds(10)
 
     /// `-PlainResetStore` with `-PlainTestStore`.
     public static let resetRequested = mode == .testStore

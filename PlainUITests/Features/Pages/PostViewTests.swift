@@ -73,8 +73,7 @@ final class PostViewTests: XCTestCase {
         shot("post-view")
 
         // The embed's own link to the same post: Post View stays (no wall).
-        embed.tap()
-        pause(1.5)
+        after(app, "postFrameSamePost", "a tap on the post itself was handled in Post View") { embed.tap() }
         XCTAssertTrue(postView(app).exists, "a tap on the post itself keeps Post View")
         XCTAssertFalse(app.webViews.staticTexts["Post Website ABC123"].exists)
 
@@ -96,10 +95,9 @@ final class PostViewTests: XCTestCase {
         XCTAssertFalse(postView(app).exists)
     }
 
-    /// History, opened: the list its rows are in.
+    /// History, opened: the list its rows are in. Callers wait for the visit's `pageLoaded` or
+    /// `postFrameLoaded` note first, and `ShellHistoryStore` flushes queued visits before reading.
     private func openHistory(_ app: XCUIApplication) -> XCUIElement {
-        // The history writer batches: give it a moment, then open History.
-        pause(1.5)
         app.buttons["more"].tap()
         let history = app.buttons["History"]
         XCTAssertTrue(history.waitFor(timeout: 3))
@@ -107,7 +105,6 @@ final class PostViewTests: XCTestCase {
         let pane = app.otherElements["sidePane"]
         let list: XCUIElement = pane.waitFor(timeout: 2) ? pane : app
         XCTAssertTrue(list.staticTexts["Post Links"].waitFor(timeout: 5), "History lists the visits")
-        pause(0.5)
         return list
     }
 
@@ -154,10 +151,12 @@ final class PostViewTests: XCTestCase {
               scheme.hasPrefix("plainbrowser") else { return XCTFail("PlainUITests/Info.plist has no PlainLinkScheme") }
         var link = URLComponents(string: "\(scheme)://open")!
         link.queryItems = [URLQueryItem(name: "url", value: "http://" + server.address("/post/www.instagram.com/p/ABC123/"))]
+        let loads = app.noted("pageLoaded") ?? 0
         XCUIDevice.shared.system.open(link.url!)
         let confirm = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons["Open"]
         if confirm.waitFor(timeout: 3) { confirm.tap() }
-        XCTAssertTrue(app.webViews.staticTexts["Post Website ABC123"].waitFor(timeout: 15), "the post's own page loads")
+        XCTAssertTrue(app.waitForNote("pageLoaded", after: loads), "the post's own page loaded")
+        XCTAssertTrue(app.webViews.staticTexts["Post Website ABC123"].waitFor(timeout: 5), "the post's own page loads")
         XCTAssertFalse(postView(app).exists, "no Post View for a link from outside")
         shot("outside-link")
 
@@ -259,8 +258,8 @@ final class PostViewTests: XCTestCase {
         app.buttons["back"].firstMatch.tap()
         XCTAssertTrue(app.webViews.links["Removed post"].waitFor(timeout: 10))
         pause(3)
-        app.webViews.links["Removed post"].tap()
-        XCTAssertTrue(app.webViews.staticTexts["Post Website GONE99"].waitFor(timeout: 15))
+        after(app, "pageLoaded", "the real page loaded") { app.webViews.links["Removed post"].tap() }
+        XCTAssertTrue(app.webViews.staticTexts["Post Website GONE99"].waitFor(timeout: 5))
         pause(3)
     }
 

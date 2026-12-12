@@ -568,6 +568,10 @@ extension BrowserViewController {
         if wasShown {
             if isEditingAddress { endAddressEditing() }
             clearPage()
+        } else if let target = tabsUI.swipe.targetTabID, closing.contains(where: { $0.id == target }) {
+            // The in-flight swipe's destination is closing: end the slide (and its queue) now so
+            // settlement can never hand over to a closed tab.
+            tabsUI.swipe.cancel()
         }
         for closed in closing {
             engineUI.crashedTabs.remove(closed.id)

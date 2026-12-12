@@ -133,6 +133,9 @@ public struct ChromeState: Sendable, Equatable {
     /// The bar swipe has a neighbour on that side in `list`.
     public var hasPrevious = false
     public var hasNext = false
+    /// A tab switch is running or presses are waiting behind it: Next/Previous Tab still reach the
+    /// queue and resolve against the tab on screen when their turn comes.
+    public var isSwitchingTabs = false
     /// The recently closed stack holds a batch.
     public var hasClosed = false
     /// The archive holds at least one tab.

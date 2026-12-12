@@ -258,6 +258,14 @@ extension XCUIApplication {
         return Int(value[range].dropFirst(5))
     }
 
+    /// Waits until a tab switch is running or waiting its turn: the isolation marker's `swiping:1`
+    /// (Debug builds, the ones UI tests run). False when the marker never says.
+    func waitForTabSwitchStart(timeout: TimeInterval = 10) -> Bool {
+        let marker = descendants(matching: .any).matching(identifier: IsolatedApplication.markerIdentifier).firstMatch
+        let started = NSPredicate { _, _ in (marker.value as? String)?.contains("swiping:1") == true }
+        return fastWait(for: [XCTNSPredicateExpectation(predicate: started, object: nil)], timeout: timeout) == .completed
+    }
+
     /// Waits until no tab switch runs or waits its turn: the isolation marker's `swiping:0`
     /// (Debug builds, the ones UI tests run). False when the marker never says.
     func waitForTabSwitchEnd(timeout: TimeInterval = 10) -> Bool {

@@ -145,4 +145,26 @@ import Testing
         pinned.closableInList = 1
         #expect(!ControlRules(pinned).menuCloseAllTabs, "pinned tabs stay, so one closable tab is Close Tab's job")
     }
+
+    @Test func nextAndPreviousAllowedWhileSwitchingTabs() {
+        var atStart = Self.page(hasNext: true, listCount: 3)
+        #expect(!ControlRules(atStart).allows(.previousTab))
+        #expect(ControlRules(atStart).allows(.nextTab))
+
+        // During a running or queued tab switch, both Next and Previous reach the queue and
+        // resolve against the tab on screen when their turn comes; other shortcuts are unchanged.
+        atStart.isSwitchingTabs = true
+        let switchingAtStart = ControlRules(atStart)
+        #expect(switchingAtStart.allows(.previousTab))
+        #expect(switchingAtStart.allows(.nextTab))
+        #expect(!switchingAtStart.allows(.back))
+        #expect(!switchingAtStart.allows(.findNext))
+
+        var atEnd = Self.page(hasNext: false, listCount: 3)
+        atEnd.hasPrevious = true
+        #expect(!ControlRules(atEnd).allows(.nextTab))
+        atEnd.isSwitchingTabs = true
+        #expect(ControlRules(atEnd).allows(.nextTab))
+        #expect(ControlRules(atEnd).allows(.previousTab))
+    }
 }

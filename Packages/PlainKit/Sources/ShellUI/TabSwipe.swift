@@ -36,6 +36,13 @@ final class TabSwipe: NSObject, UIGestureRecognizerDelegate {
     /// Set while a finished switch hands its page over: the handoff's own `cancel` (through
     /// `show`) must not drop the presses waiting behind it.
     private var handingOver = false
+    #if DEBUG
+    /// Unit tests only: holds the first slide's handoff without the launch argument.
+    var holdsEndForTests = false
+    /// Isolated Debug test hold: waits at the slide's end until a press queues or
+    /// `TestIsolation.tabSwitchHoldLimit` passes.
+    private var heldFinish: (swipe: Swipe, target: CGFloat, timer: Task<Void, Never>)?
+    #endif
     private var galleryTransition: TabGalleryTransition?
     /// The swipe up's commit line (`FixedChoices.gallerySwipeCommit`), both ways.
     private var galleryLatch = ThresholdLatch(
@@ -72,6 +79,11 @@ final class TabSwipe: NSObject, UIGestureRecognizerDelegate {
         var latch = ThresholdLatch(threshold: .infinity, hysteresis: FixedChoices.hapticThresholdHysteresis)
         /// The finger left and the page is settling toward `target`.
         var target: CGFloat?
+        #if DEBUG
+        /// Isolated Debug tests (`-PlainHoldTabSwitch`): hold at the slide's end until another
+        /// press queues or `TestIsolation.tabSwitchHoldLimit` passes. Never set on queued steps.
+        var holdsEnd = false
+        #endif
 
         init(current: Tab) {
             self.current = current
@@ -92,6 +104,10 @@ final class TabSwipe: NSObject, UIGestureRecognizerDelegate {
     }
 
     var isActive: Bool { swipe != nil || mode != .none }
+    /// A tab switch is running or presses are waiting behind it.
+    var isSwitchingTabs: Bool { swipe != nil || !queuedSteps.isEmpty }
+    /// The neighbour a running swipe is sliding toward, if any.
+    var targetTabID: TabID? { swipe?.neighbour?.id }
 
     /// The swipe works toward the next tab as the finger moves toward the leading edge: its
     /// offsets are along the reading direction, turned into the screen's x where the page and
@@ -237,6 +253,10 @@ final class TabSwipe: NSObject, UIGestureRecognizerDelegate {
     private func beginTabSwipe() {
         mode = .tabs
         if let swipe {
+            #if DEBUG
+            cancelHeldFinish()
+            swipe.holdsEnd = false
+            #endif
             // A finger on a settling page takes it from where it is on screen. With nothing beside
             // it (the New Tab card, or nothing) the page is rubber-banded while a finger holds it,
             // so the spot on screen is turned back into the finger travel that shows it there.
@@ -435,16 +455,56 @@ final class TabSwipe: NSObject, UIGestureRecognizerDelegate {
                 self.apply(swipe, browser: browser)
             }
         }, completion: { [weak self] in
-            self?.finish(at: target)
+            self?.slideEnded(at: target)
         })
     }
 
+    private func slideEnded(at target: CGFloat) {
+        #if DEBUG
+        if let swipe, swipe.holdsEnd, queuedSteps.isEmpty {
+            holdFinish(at: target, for: swipe)
+            return
+        }
+        #endif
+        finish(at: target)
+    }
+
+    #if DEBUG
+    private func holdFinish(at target: CGFloat, for swipe: Swipe) {
+        cancelHeldFinish()
+        let timer = Task { [weak self] in
+            try? await Task.sleep(for: TestIsolation.tabSwitchHoldLimit)
+            guard !Task.isCancelled else { return }
+            self?.releaseHeldFinish()
+        }
+        heldFinish = (swipe: swipe, target: target, timer: timer)
+    }
+
+    private func releaseHeldFinish() {
+        guard let held = heldFinish else { return }
+        heldFinish = nil
+        held.timer.cancel()
+        guard swipe === held.swipe else { return }
+        finish(at: held.target)
+    }
+
+    private func cancelHeldFinish() {
+        heldFinish?.timer.cancel()
+        heldFinish = nil
+    }
+    #endif
+
     private func finish(at target: CGFloat) {
+        #if DEBUG
+        cancelHeldFinish()
+        #endif
         guard let swipe, let browser else { return }
         self.swipe = nil
         defer { if !queuedSteps.isEmpty { runQueuedStep() } }
         let signposter = Signposts.signposter
-        if target != 0, let neighbour = swipe.neighbour {
+        let tabs = browser.session.tabs
+        if target != 0, let neighbour = swipe.neighbour,
+           tabs.entry(neighbour.id) != nil, tabs.store.windowID(of: neighbour.id) == tabs.windowID {
             // No haptic here: the release played it as the spring started (or the menu's Next
             // Tab, whose result is on screen, plays none).
             let cover = swipe.attachedLive ? nil : swipe.preview.subviews.first
@@ -460,7 +520,9 @@ final class TabSwipe: NSObject, UIGestureRecognizerDelegate {
             signposter.emitEvent(Signposts.tabSwipeEnd, "switched")
         } else if target != 0, swipe.isNewTabCard {
             reset(swipe, browser: browser, detachingNeighbour: false)
+            handingOver = true
             browser.openNewTabFromSwipe()
+            handingOver = false
             signposter.endInterval(Signposts.tabSwipe, swipe.interval)
             if let settle = swipe.settleInterval { signposter.endInterval(Signposts.tabSwipeSettle, settle) }
             signposter.emitEvent(Signposts.tabSwipeEnd, "newTab")
@@ -490,13 +552,14 @@ final class TabSwipe: NSObject, UIGestureRecognizerDelegate {
             queuedSteps.append(side)
             #if DEBUG
             BrowserWindow.tabSwitchQueued?()
+            releaseHeldFinish()
             #endif
             return
         }
         startSwitch(side: side)
     }
 
-    private func startSwitch(side: Int) {
+    private func startSwitch(side: Int, fromQueue: Bool = false) {
         guard let browser, browser.currentTab != nil else {
             queuedSteps = []
             return
@@ -504,6 +567,9 @@ final class TabSwipe: NSObject, UIGestureRecognizerDelegate {
         beginTabSwipe()
         mode = .none
         guard let swipe else { return }
+        #if DEBUG
+        swipe.holdsEnd = !fromQueue && (TestIsolation.holdsTabSwitch || holdsEndForTests)
+        #endif
         prepare(side: side)
         guard swipe.neighbour != nil else {
             finish(at: 0)
@@ -518,7 +584,7 @@ final class TabSwipe: NSObject, UIGestureRecognizerDelegate {
     private func runQueuedStep() {
         DispatchQueue.main.async { [weak self] in
             guard let self, self.swipe == nil, !self.queuedSteps.isEmpty else { return }
-            self.startSwitch(side: self.queuedSteps.removeFirst())
+            self.startSwitch(side: self.queuedSteps.removeFirst(), fromQueue: true)
         }
     }
 
@@ -529,7 +595,7 @@ final class TabSwipe: NSObject, UIGestureRecognizerDelegate {
     /// `swiping:`), so a UI test sends its next key once the last one's slide is over.
     private func reportSwitching() {
         #if DEBUG
-        let switching = swipe != nil || !queuedSteps.isEmpty
+        let switching = isSwitchingTabs
         guard switching != reportedSwitching else { return }
         reportedSwitching = switching
         BrowserWindow.tabSwitchChanged?(switching)
@@ -539,6 +605,9 @@ final class TabSwipe: NSObject, UIGestureRecognizerDelegate {
     /// Ends any swipe at once, where it would go back (the page is about to change under it).
     /// Presses waiting their turn go too.
     func cancel() {
+        #if DEBUG
+        cancelHeldFinish()
+        #endif
         if !handingOver { queuedSteps = [] }
         guard let swipe, let browser else { return }
         driver.stop()

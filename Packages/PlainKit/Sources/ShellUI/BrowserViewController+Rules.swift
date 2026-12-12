@@ -77,6 +77,7 @@ extension BrowserViewController {
         let neighbours = tabs.neighbours(of: tab.id)
         state.hasPrevious = neighbours.previous != nil
         state.hasNext = neighbours.next != nil
+        state.isSwitchingTabs = tabsUI.swipe.isSwitchingTabs
         state.isPostFrame = tab.showsPostFrame
         if let url = pageAddress {
             let scheme = url.scheme?.lowercased()

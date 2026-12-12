@@ -96,10 +96,11 @@ final class GestureTests: XCTestCase {
     }
 
     /// Two quick ⌃Tab presses move two tabs, as in Safari: the second waits for the first's
-    /// slide instead of being dropped. Slides take 3 s here (`-PlainUITestSlowTabSwitch`), so the
-    /// second press surely comes during the first, and the marker counts it as queued.
+    /// slide instead of being dropped. `-PlainHoldTabSwitch` holds the first slide at its end
+    /// until another press queues (up to `TestIsolation.tabSwitchHoldLimit`), so the overlap is
+    /// deterministic even on a loaded simulator or under Reduce Motion.
     func testTwoQuickNextTabPressesMoveTwoTabs() throws {
-        let app = try launch(["-PlainUITestSlowTabSwitch"])
+        let app = try launch(["-PlainHoldTabSwitch"])
         app.go(to: server.address("/a"), heading: "Page A")
         try newTabWithKeys(app, to: "/b", heading: "Page B")
         try newTabWithKeys(app, to: "/c", heading: "Page C")
@@ -110,10 +111,33 @@ final class GestureTests: XCTestCase {
         XCTAssertTrue(app.waitForTabSwitchEnd(), "no switch runs")
         let queued = try XCTUnwrap(app.tabSwitchPressesQueued, "the marker counts queued presses")
         try app.typeKeyReachingPlain(XCUIKeyboardKey.tab.rawValue, modifierFlags: .control)
+        XCTAssertTrue(app.waitForTabSwitchStart(), "the first slide runs")
         try app.typeKeyReachingPlain(XCUIKeyboardKey.tab.rawValue, modifierFlags: .control)
         XCTAssertEqual(app.tabSwitchPressesQueued, queued + 1, "the second press waited behind the first slide")
         XCTAssertTrue(app.waitForTabSwitchEnd(timeout: 20), "both slides end")
         app.waitForPage("Page C")
+    }
+
+    /// Starting on the first tab, ⌃Tab then ⌃⇧Tab while the slide runs still queues Previous
+    /// instead of rejecting it against the outgoing tab's neighbours, so the browser returns to
+    /// the first tab.
+    func testNextThenPreviousDuringSlideReturnsToFirstTab() throws {
+        let app = try launch(["-PlainHoldTabSwitch"])
+        app.go(to: server.address("/a"), heading: "Page A")
+        try newTabWithKeys(app, to: "/b", heading: "Page B")
+        try newTabWithKeys(app, to: "/c", heading: "Page C")
+        settleForKeys(app)
+        try app.typeKeyReachingPlain("1", modifierFlags: .command)
+        app.waitForPage("Page A")
+        XCTAssertTrue(app.waitForTabSwitchEnd(), "no switch runs")
+        let queued = try XCTUnwrap(app.tabSwitchPressesQueued, "the marker counts queued presses")
+        try app.typeKeyReachingPlain(XCUIKeyboardKey.tab.rawValue, modifierFlags: .control)
+        XCTAssertTrue(app.waitForTabSwitchStart(), "the first slide runs")
+        try app.typeKeyReachingPlain(XCUIKeyboardKey.tab.rawValue, modifierFlags: [.control, .shift])
+        XCTAssertEqual(app.tabSwitchPressesQueued, queued + 1, "Previous waited behind Next's slide")
+        XCTAssertTrue(app.waitForTabSwitchEnd(timeout: 20), "both slides end")
+        app.waitForPage("Page A")
+        XCTAssertFalse(app.webViews.staticTexts["Page B"].exists, "ended on the first tab, not the second")
     }
 
     func testCommandRReloads() throws {

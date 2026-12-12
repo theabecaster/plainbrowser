@@ -2064,6 +2064,49 @@ import WebEngine
         #expect(browser.currentTab === otherTab)
     }
 
+    // MARK: Background settle — in-flight side-pane open and close settle before returning
+
+    @Test func backgroundNotificationSettlesInFlightSidePaneOpenAndClose() throws {
+        let browser = try Self.makeBrowser()
+        let window = Self.makeWindow(frame: CGRect(x: 0, y: 0, width: 951, height: 669))
+        browser.traitOverrides.horizontalSizeClass = .regular
+        browser.traitOverrides.verticalSizeClass = .regular
+        window.rootViewController = browser
+        window.isHidden = false
+        defer {
+            browser.sheetUI.driver.jump(to: 0)
+            browser.messagesUI.surfaceDriver.jump(to: 0)
+            browser.sidePaneUI.divider?.cancel(relayout: false)
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+        browser.updateTraitsIfNeeded()
+        browser.updateDuoLayout()
+        browser.view.layoutIfNeeded()
+        #expect(browser.duo.layout?.sidePaneAvailable == true)
+
+        // 1. Opening animated leaves the slide in flight; entering background settles it open.
+        #expect(browser.openSidePane(.history, cause: .user))
+        let paneView = try #require(browser.sidePaneUI.controller?.view)
+        #expect(browser.sidePaneUI.isRequested)
+        #expect(browser.sidePaneUI.isAnimating)
+
+        NotificationCenter.default.post(name: UIApplication.didEnterBackgroundNotification, object: nil)
+        #expect(!browser.sidePaneUI.isAnimating)
+        #expect(!paneView.isHidden)
+        #expect(paneView.transform == .identity)
+
+        // 2. Closing animated leaves the slide in flight; entering background settles it hidden.
+        #expect(browser.closeSidePane(animated: true, cause: .user))
+        #expect(!browser.sidePaneUI.isRequested)
+        #expect(browser.sidePaneUI.isAnimating)
+
+        NotificationCenter.default.post(name: UIApplication.didEnterBackgroundNotification, object: nil)
+        #expect(!browser.sidePaneUI.isAnimating)
+        #expect(paneView.isHidden)
+        #expect(paneView.transform == .identity)
+    }
+
     // MARK: Helpers
 
     private static func makePost(url: URL, title: String = "Card Post") -> MessagesPost {

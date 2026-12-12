@@ -615,16 +615,28 @@ extension BrowserViewController {
     }
 
     /// Reconciles the side pane's visible presentation to the CURRENT `sidePaneUI.isRequested`
-    /// without changing `isRequested`, `section`, or `intents`. Called only by
-    /// `messagesFollowLayout` when a window resize moves Messages between surface and side pane.
+    /// without changing `isRequested`, `section`, or `intents`. Called by `messagesFollowLayout`
+    /// when a window resize moves Messages between surface and side pane, and by `settleSidePane`
+    /// when the app enters the background.
     func reconcileSidePanePresentation(open: Bool, animated: Bool = false) {
         guard let controller = sidePaneUI.controller else { return }
         animateSidePanePresentation(controller: controller, open: open, flicked: false, animated: animated, completion: nil)
     }
 
+    /// The app left the screen mid-way: the pane is put where the state says, so nothing comes
+    /// back half way.
+    @objc func settleSidePane() {
+        guard sidePaneUI.controller != nil, sidePaneUI.isAnimating,
+              sidePaneUI.dragColumn == nil, sidePaneUI.divider?.isActive != true else { return }
+        reconcileSidePanePresentation(open: sidePaneUI.isRequested, animated: false)
+    }
+
     private func animateSidePanePresentation(
         controller: SidePaneController, open: Bool, flicked: Bool, animated: Bool, completion: (() -> Void)?
     ) {
+        // Nothing is drawn in the background; a slide started there would come back already over,
+        // in one frame.
+        let animated = animated && view.window?.windowScene?.activationState != .background
         // Still on its way out (or in) from an earlier call: it turns around from there.
         let inFlight = sidePaneUI.isAnimating && !controller.view.isHidden
         sidePaneUI.motionGeneration += 1
@@ -679,7 +691,7 @@ extension BrowserViewController {
         guard animated else {
             // An open or close still sliding stops where the state puts it, not after its own end.
             controller.view.layer.removeAllAnimations()
-            changes()
+            UIView.performWithoutAnimation { changes() }
             done()
             return
         }

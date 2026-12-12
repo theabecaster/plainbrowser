@@ -246,6 +246,12 @@ public final class PassportNamesModel {
         } catch {
             guard mine == generation else { return }
             if phase != .loaded { phase = .failed }
+            // The list on screen stands, and so does its cursor: paging asked meanwhile goes on
+            // with it (Codex round 39, item 1).
+            if phase == .loaded, pagingWanted {
+                pagingWanted = false
+                Task { await loadMore() }
+            }
         }
     }
 

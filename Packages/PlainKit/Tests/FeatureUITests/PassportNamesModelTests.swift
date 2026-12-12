@@ -416,6 +416,29 @@ import Testing
         #expect(model.rows == [Self.row(1), Self.row(2), Self.row(3)])
     }
 
+    /// Codex round 39, item 1: paging asked during a reread that fails goes on with the list's
+    /// own cursor, with nothing asked again.
+    @Test func pagingAskedDuringAFailedRereadGoesOn() async {
+        let source = Source()
+        source.pages = [
+            .success(CommentNamesPage(rows: [Self.row(1)], cursor: "c1", count: 2)),
+            .failure(.offline),
+            .success(CommentNamesPage(rows: [Self.row(2)], cursor: nil)),
+        ]
+        let model = PassportNamesModel(source: source)
+        await model.load()
+        let gate = Gate()
+        source.readGate = gate
+        let refreshing = Task { await model.refresh() }
+        await until { source.reads.count == 2 }
+        await model.loadMore()
+        gate.release()
+        await refreshing.value
+        await until { model.rows.count == 2 }
+        #expect(source.reads.map(\.cursor) == [nil, nil, "c1"])
+        #expect(model.rows == [Self.row(1), Self.row(2)])
+    }
+
     /// Codex round 35, item 2: the account changes and a refresh runs before the observer has.
     /// The read is the new account's, and the old rows are gone even when it fails.
     @Test func aRefreshAfterAnAccountChangeForgetsTheOldList() async {

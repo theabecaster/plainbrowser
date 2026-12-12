@@ -101,12 +101,16 @@ public enum SiteCommentsFixture: String, CaseIterable, Sendable {
     ///   scenario's own target takes its id: Mira's reply in `sharedReply`, no comment in
     ///   `sharedGone`, Jules's comment otherwise. So the sheet opens at the route's comment only
     ///   when the route passed it.
+    /// - Parameter fixedTarget: Jules's comment keeps this id whatever the route passes, and the
+    ///   sheet opens at nothing by itself: only a route that passed exactly this id marks it
+    ///   (a test of the routing itself, `-PlainTestCommentsTarget <id>`).
     public static func model(
         for scenario: SiteCommentsFixture, host: String = host, tintHold: Duration = FixedChoices.commentSharedTintHold,
-        openAt routed: UUID? = nil
+        openAt routed: UUID? = nil, fixedTarget: UUID? = nil
     ) -> SiteCommentsModel {
         let now = Date()
-        let julesID = routed.flatMap { [SiteCommentsFixture.sharedReply, .sharedGone].contains(scenario) ? nil : $0 } ?? UUID()
+        let julesID = fixedTarget
+            ?? routed.flatMap { [SiteCommentsFixture.sharedReply, .sharedGone].contains(scenario) ? nil : $0 } ?? UUID()
         let miraID = routed.flatMap { scenario == .sharedReply ? $0 : nil } ?? UUID()
         let data = FakeThread(now: now, jules: julesID, miraReply: miraID)
         var script = ScriptedSiteComments.Script(page: SiteCommentsPage(comments: data.roots), replies: data.replies)
@@ -142,6 +146,7 @@ public enum SiteCommentsFixture: String, CaseIterable, Sendable {
             script.handles = Dictionary(uniqueKeysWithValues: friends.map { ($0.id, $0.handle) })
         default: break
         }
+        if fixedTarget != nil { openAt = nil }
         if let routed { openAt = routed }
         let model = SiteCommentsModel(
             host: host, account: account, client: ScriptedSiteComments(script: script), openAt: openAt, tintHold: tintHold,

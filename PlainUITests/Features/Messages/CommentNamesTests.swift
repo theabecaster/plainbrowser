@@ -11,12 +11,18 @@ final class CommentNamesTests: XCTestCase {
         continueAfterFailure = false
     }
 
-    private func launch(_ scene: String) -> XCUIApplication {
+    /// The first row's comment (`CommentNamesFixtureSource`).
+    private static let firstRowComment = "00000000-0000-7000-8000-0000000000CC"
+
+    /// - Parameter target: the scripted thread's comment keeps this id and the sheet opens at
+    ///   nothing by itself: only a route passing exactly it marks the comment.
+    private func launch(_ scene: String, target: String? = nil) -> XCUIApplication {
         let app = XCUIApplication.introSeen()
         app.launchArguments += [
             "-PlainPassport", scene,
             "-PlainTestComments", "shared", "-PlainTestCommentsHost", "nytimes.com", "-PlainTestCommentsTintHold", "30",
         ]
+        if let target { app.launchArguments += ["-PlainTestCommentsTarget", target] }
         app.launch()
         return app
     }
@@ -56,7 +62,9 @@ final class CommentNamesTests: XCTestCase {
     /// A tap opens the comment where it stands: the Passport gives way, a tab at the site, the
     /// sheet at the comment.
     func testARowOpensTheCommentWhereItStands() {
-        let app = launch("names")
+        // Codex round 39, item 2: the thread's comment has the first row's id, fixed, and is
+        // marked only when the route brings exactly that id.
+        let app = launch("names", target: Self.firstRowComment)
         XCTAssertTrue(waitUntil(timeout: 15) { self.rows(app).count == 3 }, "the list")
         rows(app).element(boundBy: 0).tap()
         let sheet = app.descendants(matching: .any)["siteCommentsSheet"].firstMatch

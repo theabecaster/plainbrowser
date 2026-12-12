@@ -621,7 +621,7 @@ mode change first and no opener.
 | The page moved, redirects, 404s | The tab shows what the site serves; the sheet stays on the card's host |
 | Wide layouts (Duo inner, iPad) | The centered form sheet; the page as a tab of its own, alone in the window, as any new tab from a split (docs/state-rules.md, "A split's focused pane"); a split stays an entry with both halves untouched (lead, 2026-12-11) |
 | Several windows (iPad) | The front window when the route runs |
-| Cold start | The route runs after the saved tabs load |
+| Cold start | The route runs once the saved tabs' restore has ended, with them or without (a failed read: the window's fallback tab takes the page) |
 | Signed out, or another account | The chat path |
 
 ## 4. Abuse and safety

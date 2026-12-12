@@ -27,6 +27,14 @@ import UIKit
         #expect(installer.opened.count == 1)
     }
 
+    /// Independent round 36, item 1: a restore that ended without the saved tabs (a failed
+    /// read) leaves the window ready for a mention row's tap; one still running does not.
+    @Test func aFailedRestoreStillLetsTheRouteOpen() {
+        #expect(BrowserViewController.isReadyForCommentMention(canOpenMessages: true, restoreDone: true))
+        #expect(!BrowserViewController.isReadyForCommentMention(canOpenMessages: true, restoreDone: false))
+        #expect(!BrowserViewController.isReadyForCommentMention(canOpenMessages: false, restoreDone: true))
+    }
+
     @Test func noFrontWindowOpensNothing() {
         let installer = Window()
         var front: UIViewController? = installer

@@ -377,7 +377,10 @@ extension BrowserViewController {
         #if DEBUG
         if let fixture = SiteCommentsFixtures.requested {
             let hold = Self.fixtureValue(after: "-PlainTestCommentsTintHold").flatMap(Double.init).map { Duration.seconds($0) }
-            return SiteCommentsFixtures.model(for: fixture, host: host, tintHold: hold ?? FixedChoices.commentSharedTintHold, openAt: openAt)
+            let target = Self.fixtureValue(after: "-PlainTestCommentsTarget").flatMap(UUID.init(uuidString:))
+            return SiteCommentsFixtures.model(
+                for: fixture, host: host, tintHold: hold ?? FixedChoices.commentSharedTintHold, openAt: openAt, fixedTarget: target
+            )
         }
         #endif
         return SiteCommentsModel(

@@ -11,7 +11,15 @@ import WebEngine
 
 extension BrowserViewController: CommentMentionWindow {
     public var isReadyForCommentMention: Bool {
-        canOpenMessages && session.tabs.isSessionLoaded
+        Self.isReadyForCommentMention(canOpenMessages: canOpenMessages, restoreDone: session.tabs.isRestoreDone)
+    }
+
+    /// Ready once Messages can open and the saved tabs' restore has ended, with them or without
+    /// (a failed read): a route never waits on a restore that will not come (independent round
+    /// 36, item 1). A window whose restore failed shows its fallback tab, which arriving content
+    /// takes; tabs read in late join the window's (`EngineTabs.sessionLoadedLate`).
+    nonisolated static func isReadyForCommentMention(canOpenMessages: Bool, restoreDone: Bool) -> Bool {
+        canOpenMessages && restoreDone
     }
 
     public func whenReadyForCommentMention(_ body: @escaping @MainActor () -> Void) {

@@ -57,32 +57,6 @@ final class NewDeviceJoinTests: XCTestCase {
         app.terminate()
     }
 
-    /// A change of the window's width class while the key comes in (the largest iPhone turned on
-    /// its side is a regular width) keeps the open code sheet as it was: still Bringing your
-    /// messages, never a new code. The Passport once rebuilt on a width change, and the sheet's
-    /// leaving stopped the join under way (matrix-r, `ScannerPresentation`). Proven on the `max`
-    /// row; where the width class does not change, it checks a turn alone.
-    func testAWidthChangeKeepsTheKeyComingIn() throws {
-        let app = launchPassport("join-lands")
-        addTeardownBlock { XCUIDevice.shared.orientation = .portrait }
-        let code = app.descendants(matching: .any)["joinCode"].firstMatch
-        let bringing = app.descendants(matching: .any)["joinBringing"].firstMatch
-        XCTAssertTrue(code.waitFor(timeout: 10), "no code picture")
-        Self.post("dev.plain.join.lands")
-        XCTAssertTrue(bringing.waitFor(timeout: 10), "no Bringing your messages")
-        for (orientation, wide) in [(UIDeviceOrientation.landscapeLeft, true), (.portrait, false)] {
-            XCUIDevice.shared.orientation = orientation
-            let window = app.windows.firstMatch
-            let turned = NSPredicate { _, _ in wide == (window.frame.width > window.frame.height) }
-            XCTAssertEqual(XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: turned, object: nil)], timeout: 10), .completed, "the window did not turn")
-            XCTAssertFalse(code.waitFor(timeout: 3), "the sheet came up again with a new code: the join stopped")
-            XCTAssertTrue(bringing.exists, "Bringing your messages is gone after the turn")
-        }
-        Self.post("dev.plain.join.ready")
-        XCTAssertTrue(app.descendants(matching: .any)["joinCodeTitle"].firstMatch.waitForNonExistence(timeout: 10), "the sheet stayed")
-        app.terminate()
-    }
-
     /// Too many devices: Try Again, and Start Fresh under it, which asks first (never a dead end).
     func testTooManyDevicesStillOffersStartFresh() throws {
         let app = launchPassport("setup-many")

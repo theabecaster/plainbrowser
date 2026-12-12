@@ -10,8 +10,9 @@ import UIKit
 /// and the new phone's code sheet, owned by the sign-in screen, came up again with a new code
 /// while the key was coming in. Here the window's width class is forced from unknown to regular
 /// and back, whatever a simulator's row would report, and the screen under the Passport's own
-/// wiring (`ScannerByWindowWidth`) must be the same one throughout. The UI test
-/// testAWidthChangeKeepsTheKeyComingIn is the second guard, on a device row.
+/// wiring (`ScannerByWindowWidth`) must be the same one throughout. Fails with 747382be3
+/// reverted (pkgwidth). The second guard is NewDeviceJoinTests.testTheScanLandsAndMessagesIsReady
+/// on the ipad-mini row (nofix-ipad); no UI test catches it on an iPhone row.
 @MainActor
 @Suite(.serialized) struct ScannerPresentationWidthTests {
     /// What the screen under the wiring went through.

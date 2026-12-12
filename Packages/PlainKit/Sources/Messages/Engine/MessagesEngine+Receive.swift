@@ -156,7 +156,8 @@ extension MessagesEngine {
                 if end == .revoked, !statusChecked { await streamRevoked(token: token) }
                 return
             case .dropped:
-                if let openedAt, Double(nowMs - min(nowMs, openedAt)) / 1000 >= FixedChoices.messagesStreamStableAfter {
+                let now = nowMs
+                if let openedAt, Double(now - min(now, openedAt)) / 1000 >= FixedChoices.messagesStreamStableAfter {
                     failures = 1
                 } else {
                     failures += 1

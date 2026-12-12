@@ -1161,6 +1161,7 @@ import Testing
         #expect(await server.exact("GET /v1/account/status") - statusBefore == 1)
 
         await joined.probe.stop()
+        try await owner.engine.closeForTest()
         await owner.probe.stop()
     }
 
@@ -1683,6 +1684,7 @@ import Testing
         #expect(await server.count("STREAM /v1/events") == connectsBefore)
 
         await joined.probe.stop()
+        try await owner.engine.closeForTest()
         await owner.probe.stop()
     }
 }

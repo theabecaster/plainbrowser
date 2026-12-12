@@ -423,14 +423,30 @@ extension MessagesEngine {
             return r.conversationID
         case .block(let r):
             blockChanges += 1
-            try await store.write { db in
+            let affectedDMs = try await store.write { db -> [String] in
                 if r.blocked {
                     try db.execute(sql: "INSERT OR IGNORE INTO block (account_id, blocked_at) VALUES (?, ?)", arguments: [r.accountID.uuidString, Int64(now)])
                     try Self.dropOwedAccepts(of: r.accountID.uuidString, in: db)
                 } else {
                     try db.execute(sql: "DELETE FROM block WHERE account_id = ?", arguments: [r.accountID.uuidString])
                 }
+                let dms = try String.fetchAll(
+                    db,
+                    sql: """
+                        SELECT c.server_id FROM conversation c JOIN contact p ON p.id = c.peer_contact_id
+                        WHERE c.kind = 0 AND p.account_id = ?
+                        """,
+                    arguments: [r.accountID.uuidString]
+                )
                 try self.commitQueue(r.q, in: db)
+                return dms
+            }
+            if !affectedDMs.isEmpty {
+                // Invalidate the affected DM immediately after the block commits, before any
+                // suspension, so a waiting mention tap cannot open the blocked sender's page
+                // (Codex round 50, item 1).
+                emit(.messagesCommitted(conversationIDs: affectedDMs))
+                if let hook = applyAfterCommit { await hook() }
             }
             // Blocked on another of the account's devices: their bubble leaves here too.
             if r.blocked { await typingEnded(byBlocked: r.accountID) }

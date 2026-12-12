@@ -1413,13 +1413,21 @@ public struct SiteCommentPerson: Identifiable {
                 return
             case .pending:
                 if self.isDeleted(comment.id, readAt: deleteAt) { return }
-                // No definite answer: it stays hidden while Messages repeats the delete; a
-                // refusal later puts it back (`deleteRefused`). Filter before saving so a block
-                // that landed while DELETE was in flight never survives in the copy (Codex round
-                // 49, item 3).
-                let copy = self.withoutRemovedName(stored, readAt: self.accountKey == asker ? deleteAt : nil)
-                self.deletingCopies[comment.id] = (copy, root, reply ?? thread, keepsPlace, true, deleteAt, asker)
-                return
+                if self.isRefused(comment.id, readAt: deleteAt) {
+                    // A refusal arrived before this `.pending` answer: honor it right away and do
+                    // not save a pending copy (Codex round 50, item 4).
+                    self.deletingCopies[comment.id] = nil
+                    if self.refusalsShown.remove(comment.id) != nil { return }
+                    failure = .server
+                } else {
+                    // No definite answer: it stays hidden while Messages repeats the delete; a
+                    // refusal later puts it back (`deleteRefused`). Filter before saving so a block
+                    // that landed while DELETE was in flight never survives in the copy (Codex round
+                    // 49, item 3).
+                    let copy = self.withoutRemovedName(stored, readAt: self.accountKey == asker ? deleteAt : nil)
+                    self.deletingCopies[comment.id] = (copy, root, reply ?? thread, keepsPlace, true, deleteAt, asker)
+                    return
+                }
             case .notDeleted(let error):
                 // Messages tells every open sheet of a refusal, this one too: whichever comes
                 // first puts the comment back, once, with one line.
@@ -2038,6 +2046,9 @@ public struct SiteCommentPerson: Identifiable {
         show(toast: String(localized: "Couldn't delete."))
         return true
     }
+
+    /// Whether this sheet holds a pending-delete copy for `id` (Codex round 50, item 4).
+    func hasPendingDeleteCopy(for id: UUID) -> Bool { deletingCopies[id] != nil }
 
     // MARK: Pieces
 

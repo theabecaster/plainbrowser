@@ -2725,6 +2725,86 @@ import Testing
             throw error
         }
     }
+
+    /// Codex round 50, item 1: a remote block row emits `.messagesCommitted` for the blocked
+    /// sender's DM right after the block commits, before any suspension or `publishAll`, so a
+    /// waiting mention tap cannot open the blocked sender's page.
+    @Test func aRemoteBlockMovesTheDMsChangeCountAtCommit() async throws {
+        let (ana, friends, remote) = try await scene()
+        let ben = friends[0]
+        let anaID = await ana.accountID
+        let ben2Secrets = InMemorySecretStore()
+        let benAccount = try #require(ID16(uuidString: ben.id))
+        try ben2Secrets.store(try #require(try ben.device.secrets.accountKey(benAccount)), account: benAccount)
+        let clock = clock
+        let ben2 = await TestDevice.make(
+            transport: server, baseURL: Pair.base, secret: "x", secrets: ben2Secrets,
+            sleep: MentionsEngineTests.fastSleep, now: { clock.now }
+        )
+        try await ben2.engine.signInForDevelopment(name: "ben")
+        try await eventually("ben2 ready") { await ben2.probe.account.isReady }
+        await ben2.engine.setActive(true)
+        try await eventually("ben2 connected with DM") {
+            let connected = await ben2.probe.connection == .connected
+            let hasDM = await ben2.probe.conversations.contains { $0.id == ben.dm }
+            return connected && hasDM
+        }
+
+        let service = await MainActor.run { MessagesService(backend: ben.device.engine) }
+        let thread = await MainActor.run { service.thread(for: ben.dm) }
+        try await eventually("ben's thread loaded") {
+            await MainActor.run { thread.isLoaded && service.conversations.contains { $0.id == ben.dm } }
+        }
+        let id = newComment()
+        let stored = comment(id, by: anaID, mentioning: [ben.id])
+        remote.keep(stored)
+        await post(ana, draft(id, friends)) { .success(stored) }
+        try await eventually("ana has the card") { await cards(ana, in: ben.dm).first?.id != nil }
+        let cardID = try #require(await cards(ana, in: ben.dm).first?.id)
+        try await eventually("ben's thread has the card") {
+            await MainActor.run { thread.messages.contains { $0.id == cardID } }
+        }
+        try await eventually("queues acked before remote block") {
+            let benQueued = await server.queuedEnvelopes("ben")
+            let anaQueued = await server.queuedEnvelopes("ana")
+            return benQueued == 0 && anaQueued == 0
+        }
+        let tap = CommentMentionTap(accountID: ben.id, conversationID: ben.dm, messageID: cardID, host: Self.host, comment: id)
+        #expect(await ben.device.engine.commentMentionTarget(for: tap) != nil)
+
+        let benEngine = ben.device.engine
+        let benStore = try #require(await benEngine.store)
+        let before = await MainActor.run { service.messageChangeCount(for: ben.dm) }
+        let committed = Gate(), release = Gate()
+        await benEngine.setApplyAfterCommit {
+            let blocked = (try? await benStore.read { db in
+                try db.int("SELECT 1 FROM block WHERE account_id = ?", [anaID]) != nil
+            }) ?? false
+            guard blocked else { return }
+            await benEngine.setApplyAfterCommit(nil)
+            await committed.open()
+            await release.wait()
+        }
+        do {
+            try await ben2.engine.setBlocked(true, accountID: anaID)
+            await committed.wait()
+            #expect(await benEngine.commentMentionTarget(for: tap) == nil, "the block row committed before any suspension")
+            try await eventually("change count moved while remote block is held at commit", seconds: 5) {
+                await MainActor.run { service.messageChangeCount(for: ben.dm) > before }
+            }
+            #expect(await MainActor.run { !service.blockedAccountIDs.contains(anaID) }, "publishAll has not run yet")
+            await release.open()
+            try await eventually("publishAll updates blockedAccountIDs") {
+                await MainActor.run { service.blockedAccountIDs.contains(anaID) }
+            }
+            await stop([ana, ben.device, ben2])
+        } catch {
+            await benEngine.setApplyAfterCommit(nil)
+            await release.open()
+            await stop([ana, ben.device, ben2])
+            throw error
+        }
+    }
 }
 
 extension MessagesEngine {

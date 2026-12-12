@@ -2064,17 +2064,56 @@ import UIKit
             await until { !model.threads.contains { $0.id == robinComment.id } }
 
             await deleteHold.open()
-            var refused = false
-            await until {
-                refused = refused || model.deleteRefused(own.id)
-                return refused
-            }
-            #expect(refused)
+            // Wait until `.pending` saves its hidden copy, then deliver the refusal once as
+            // production's single-delivery reader does (Codex round 50, item 4).
+            await until { model.hasPendingDeleteCopy(for: own.id) }
+            #expect(!model.threads.contains { $0.id == own.id })
+            #expect(model.deleteRefused(own.id))
+            #expect(!model.hasPendingDeleteCopy(for: own.id))
             let restored = try #require(model.threads.first { $0.id == own.id }?.root)
             #expect(restored.body == "hi @robin")
             #expect(restored.mentions.isEmpty, "pending Delete refused later never restores Robin's blocked name")
             #expect(model.toast == String(localized: "Couldn't delete."))
         }
+    }
+
+    /// Codex round 50, item 4: a refusal delivered once before the `.pending` answer lands is
+    /// still honored when `.pending` returns, restoring the comment right away without saving a
+    /// pending copy or restoring a blocked account's mention.
+    @Test func row_c50_4_aRefusalBeforeThePendingAnswerRestores() async throws {
+        let mention = SiteCommentMention(accountID: Self.robinID, handle: "robin", start: 3, length: 6, name: "Robin García")
+        let client = Client()
+        let own = SiteComment(authorID: Self.me, handle: "me", isOwn: true, body: "hi @robin", created: Date(), mentions: [mention])
+        let robinComment = SiteComment(authorID: Self.robinID, handle: "robin", isOwn: false, body: "from robin", created: Date())
+        client.page = SiteCommentsPage(comments: [own, robinComment], mentionsOn: true)
+        client.deleteOutcome = .pending
+        let deleteHold = Hold()
+        client.deleteHold = deleteHold
+        let (model, _, window) = await sheet(client)
+        defer { window.isHidden = true; model.close() }
+
+        model.delete(own)
+        await until { client.windowDeletes == [own.id] }
+        #expect(!model.threads.contains { $0.id == own.id })
+        #expect(!model.hasPendingDeleteCopy(for: own.id))
+
+        model.onBlock = { _ in true }
+        model.block(robinComment)
+        await until { !model.threads.contains { $0.id == robinComment.id } }
+
+        // Deliver the refusal once before `.pending` returns: it is recorded without restoring yet.
+        #expect(!model.deleteRefused(own.id))
+        #expect(!model.threads.contains { $0.id == own.id })
+
+        // Once `.pending` lands, it honors the recorded refusal and restores the comment without
+        // saving a pending copy.
+        await deleteHold.open()
+        await until { model.threads.contains { $0.id == own.id } }
+        #expect(!model.hasPendingDeleteCopy(for: own.id))
+        let restored = try #require(model.threads.first { $0.id == own.id }?.root)
+        #expect(restored.body == "hi @robin")
+        #expect(restored.mentions.isEmpty, "early refusal restored on `.pending` never restores Robin's blocked name")
+        #expect(model.toast == String(localized: "Couldn't delete."))
     }
 }
 

@@ -185,20 +185,31 @@ extension MessagesEngine {
 
     /// Pages the queue to its head. False when the server could not be reached.
     func drainQueue() async -> Bool {
-        guard let token else { return false }
+        guard let token, let startStore = store else { return false }
         while !Task.isCancelled {
             let cursor = await committedQueue()
+            // Stop before fetching if the session changed while reading the cursor.
+            guard self.token == token, self.store === startStore else { return false }
             let page: Wire.QueuePage
             do {
                 page = try await api.call("GET", "/v1/queue?after=\(cursor)&limit=\(FixedChoices.messagesQueuePage)", token: token)
             } catch {
                 handleSessionError(error, token: token)
-                if error.code == "ack_ahead" { await resetQueueCursor() }
+                // An ack_ahead for an older session never resets another account's cursor.
+                if error.code == "ack_ahead", self.token == token, self.store === startStore { await resetQueueCursor() }
                 return false
             }
+            // A page fetched as one account is never written into another's store.
+            guard self.token == token, self.store === startStore else { return false }
             await noteRetired(page.retiredPrekeys)
-            if cursor < page.expiredThrough { await skipExpired(through: page.expiredThrough) }
-            guard await process(page.rows) else { return false }
+            // Stop before skipExpired or process if the session changed while noting retired prekeys.
+            guard self.token == token, self.store === startStore else { return false }
+            if cursor < page.expiredThrough {
+                await skipExpired(through: page.expiredThrough)
+                // A page fetched as one account is never written into another's store.
+                guard self.token == token, self.store === startStore else { return false }
+            }
+            guard await process(page.rows, expecting: (token: token, store: startStore)) else { return false }
             if page.rows.isEmpty || (page.rows.last?.q ?? 0) >= page.head { break }
         }
         return true
@@ -231,12 +242,15 @@ extension MessagesEngine {
 
     /// Processes rows in order, then acknowledges. False: a row could not be processed now (the
     /// network was needed and missing); the cursor stays before it.
-    func process(_ rows: [Wire.QueueRow]) async -> Bool {
+    func process(_ rows: [Wire.QueueRow], expecting: (token: String, store: MessagesStore)? = nil) async -> Bool {
         // One batch at a time, in arrival order: the stream and a queue page never interleave.
         let previous = processGate
         let task = Task { [weak self] () -> Bool in
             _ = await previous?.value
-            return await self?.processNow(rows) ?? false
+            guard let self else { return false }
+            // A page fetched as one account is never written into another's store.
+            if let expecting, self.token != expecting.token || self.store !== expecting.store { return false }
+            return await self.processNow(rows)
         }
         processGate = Task { _ = await task.value }
         return await task.value

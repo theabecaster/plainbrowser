@@ -963,13 +963,16 @@ account's before the first of them, and someone who has only the email inbox mus
     Start Fresh sends the account's proofs (at most eight), then its newest tokens not asked
     about yet, sixteen in all, read before anything of the Start Fresh is written; when the
     account's candidates exceed sixteen, it asks about its tokens not asked about yet first, then
-    reads the list to send.
+    reads the list to send. If the candidates still exceed sixteen because the server could not be
+    asked, the Start Fresh fails and can be tried again before anything is written.
     Each start asks about the proofs too, so one the server no longer takes goes on its word. An
     answer that says "proof" without whose, or cannot be read, keeps the token. A token in the
     session's item with no session file to go with it is kept before a sign-in writes over it. On
     sign-in, the phone writes the new session before forgetting other accounts' proofs, so a failed
     session write never drops them; if forgetting fails after the write, it is logged and retried
-    at each start. An
+    at each start. The check credential goes only once the new session is written, so a failed
+    session write keeps it; if releasing it fails after the write, it is logged and retried at the
+    next start. An
     answer that left before the vault was emptied (Delete Account, another account signed in)
     never writes into it. Until the vault has
     recorded it, the token stays where it was (the session's item, or a pending sign-out); a

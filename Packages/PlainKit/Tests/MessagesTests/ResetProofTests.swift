@@ -656,7 +656,11 @@ struct ResetProofTests {
         let server = FakeServer()
         let (old, _) = try await phones(server)
         let account = try #require(ID16(uuidString: await old.accountID))
-        let other = ID16.random(), otherProof = Crypto.random32()
+        let ben = await TestDevice.make(transport: server, baseURL: Self.base, secret: "s", cloud: InMemorySecretStore())
+        try await ben.signUp(name: "ben", handle: "ben")
+        let other = try #require(ID16(uuidString: await ben.accountID))
+        let otherProof = Crypto.random32()
+        await server.endAsProof(Base64URL.encode(otherProof), of: "ben")
         try ResetProofVault(old.secrets).record(otherProof, .proof(other), nowMs: 1)
         let token = try old.secrets.read(.session)
         old.secrets.refusesDelete = Self.refusing(["vault"])
@@ -1409,5 +1413,78 @@ struct ResetProofTests {
         await #expect(throws: MessagesError.server(code: "keychain")) { try await old.engine.signInForDevelopment(name: "ben") }
         old.secrets.refusesWrite = nil
         #expect(try proofs(old, account) == [oldToken], "a failed sign-in to another account dropped A's proof")
+    }
+
+    /// When the candidates exceed `sendLimit` and every status check fails in transport (review
+    /// round 24), Start Fresh fails with `.offline` before writing any key or calling the server,
+    /// so the owner's qualifying token is never silently dropped past the cap.
+    @Test func anOverflowThatCannotBeAskedFailsBeforeAnyKey() async throws {
+        let server = FakeServer()
+        let (_, new) = try await phones(server)
+        let account = try #require(ID16(uuidString: await new.accountID))
+        let vault = ResetProofVault(new.secrets)
+        for i in 0..<ResetProofName.limit {
+            try vault.record(Crypto.random32(), .proof(account), nowMs: 1_000 + UInt64(i))
+        }
+        let current = Crypto.random32()
+        try vault.record(current, .unknown(account), nowMs: 2_000)
+        for i in 0..<8 {
+            try vault.record(Crypto.random32(), .unknown(account), nowMs: 2_001 + UInt64(i))
+        }
+        await server.endAsProof(Base64URL.encode(current), of: "ana")
+        let sent = await server.replaceEnded.count
+        let key = try new.secrets.deviceKey()?.publicKey
+        let enrollment = await new.engine.session?.enrollmentKey
+        await server.fail("/v1/account/status", times: 1_000)
+        await #expect(throws: MessagesError.offline) { try await new.engine.replaceAccountKey() }
+        #expect(await server.replaceEnded.count == sent, "a Start Fresh reached the server despite unresolved overflow")
+        #expect(try new.secrets.pendingAccountKey(account) == nil, "an account key was written")
+        #expect(try new.secrets.localAccountKey(account) == nil, "a local account key was written")
+        #expect(try new.secrets.accountKeys(account).isEmpty, "an iCloud account key was written")
+        #expect(try new.secrets.deviceKey()?.publicKey == key, "a device key was written")
+        #expect(await new.engine.session?.enrollmentKey == enrollment, "the enrollment's state changed")
+    }
+
+    /// An orphaned `.signOutToken(id)` Keychain item with no entry in the pending list (review
+    /// round 24): the pending retry never visits it, so `checkEndedAccount()` does not treat it
+    /// as pending and signs it out on the server instead of renewing its 90-day expiry.
+    @Test func anUnlistedPendingSignOutIsSignedOut() async throws {
+        let server = FakeServer()
+        let (old, new) = try await phones(server)
+        let account = try #require(ID16(uuidString: await new.accountID))
+        let orphan = try #require(try old.secrets.read(.session))
+        let id = try #require(PendingSignOuts.id(of: orphan))
+        try new.secrets.write(.signOutToken(id), orphan)
+        #expect(await new.engine.pendingSignOutIDs().isEmpty)
+        try ResetProofVault(new.secrets).record(orphan, .unknown(account), nowMs: 1_000)
+        await new.engine.checkEndedAccount()
+        var request = URLRequest(url: Self.base.appending(path: "v1/account/status"))
+        request.setValue("Bearer " + Base64URL.encode(orphan), forHTTPHeaderField: "Authorization")
+        let status = try await server.data(for: request).1.statusCode
+        #expect(status == 401, "the unlisted pending sign-out stayed live on the server")
+    }
+
+    /// A failed sign-in whose `.session` write is refused keeps the "Sign in again" check
+    /// credential (review round 24), so a later `account_deleted` can still erase local data;
+    /// once a sign-in succeeds, a check release that fails is retried at the next start.
+    @Test func aSignInWhoseSessionWriteFailsKeepsTheCheck() async throws {
+        let server = FakeServer()
+        let (old, new) = try await phones(server)
+        let oldToken = try #require(try old.secrets.read(.session))
+        await server.setProofOnReplace(true)
+        try await new.engine.replaceAccountKey()
+        try await signedOut(old)
+        let vault = ResetProofVault(old.secrets)
+        #expect(try vault.check() == oldToken, "the ended phone lacked its check credential")
+        old.secrets.refusesWrite = Self.refusing(["session"])
+        await #expect(throws: MessagesError.server(code: "keychain")) { try await old.engine.signInForDevelopment(name: "ana") }
+        old.secrets.refusesWrite = nil
+        #expect(try vault.check() == oldToken, "a failed sign-in dropped the check credential")
+        old.secrets.refusesDelete = Self.refusing(["check"])
+        try await old.engine.signInForDevelopment(name: "ana")
+        #expect(try vault.check() == oldToken, "the check delete was meant to fail")
+        old.secrets.refusesDelete = nil
+        await old.engine.checkEndedAccount()
+        #expect(try vault.check() == nil, "the leftover check credential was not released at the next start")
     }
 }

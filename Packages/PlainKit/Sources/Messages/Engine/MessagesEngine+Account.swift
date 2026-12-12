@@ -221,26 +221,28 @@ extension MessagesEngine {
         if let account = ID16(uuidString: accountID), forgetNotedJoinedKeys()?.contains(account) != false {
             throw MessagesError.server(code: "keychain")
         }
-        // The sweep before signing in again writes over the session's item and lets the check go
-        // (auth §7.8): the session's token, a live one too, which the server may have ended
-        // unheard (the next start asks), and every other place a build kept one. A Keychain that
-        // fails here fails the sign-in, which changes nothing and can be tried again. Another
-        // account's goes with its data (above).
+        // The sweep before signing in again writes over the session's item (auth §7.8): the
+        // session's token, a live one too, which the server may have ended unheard (the next start
+        // asks), and every other place a build kept one. A Keychain that fails here fails the
+        // sign-in, which changes nothing and can be tried again. Another account's goes with its
+        // data (above).
         do {
             try sweepTokens(ending: true)
-            // The old session's check credential (review N15) has done its work.
-            try vault.releaseCheck()
             if let old = try config.secrets.read(.session), old != raw { try vault.ensureHeld(old) }
         } catch {
             throw MessagesError.server(code: "keychain")
         }
-        // Write the new session before forgetting other accounts' proofs (auth §7.8): a refused
-        // session write then fails the sign-in without losing the previous account's proofs. If
-        // forgetting throws after the session is written, the sign-in still finishes, the failure
-        // is logged, `vaultGeneration` bumps so late answers never bring forgotten tokens back,
+        // Write the new session before releasing the check credential or forgetting other accounts'
+        // proofs (auth §7.8): a refused session write then fails the sign-in without losing the
+        // check credential or the previous account's proofs. If releasing or forgetting throws
+        // after the session is written, the sign-in still finishes, the failure is logged,
+        // `vaultGeneration` bumps on forget so late answers never bring forgotten tokens back,
         // and `checkEndedAccount` finishes the clean-up at the next start (`startFreshTokens`
         // already filters by account).
         do { try config.secrets.write(.session, raw) } catch { throw MessagesError.server(code: "keychain") }
+        // The old session's check credential (review N15) has done its work once the new session
+        // is written.
+        do { try vault.releaseCheck() } catch { Self.logFailure("messages.resetProof", error) }
         if let account = ID16(uuidString: accountID) {
             do {
                 if try vault.forget(except: account) > 0 { vaultGeneration += 1 }
@@ -412,7 +414,8 @@ extension MessagesEngine {
         // limit: read before anything changes (a device key, the enrollment's state), so a Keychain
         // that cannot say fails the Start Fresh with nothing written, never sends it without them
         // (review rx-code7). When the candidates exceed `sendLimit`, ask about the unresolved ones
-        // first so the current run's token is not pushed past the cap.
+        // first so the current run's token is not pushed past the cap; if they still exceed it
+        // because the server could not be asked, fail recoverably before writing anything.
         let endedTokens: [Data]?
         if replaceKey {
             guard let candidates = try? vault.startFreshCandidates(account, nowMs: nowMs) else {
@@ -421,6 +424,12 @@ extension MessagesEngine {
             if Set(candidates.proofs).union(candidates.toAsk).count > ResetProofName.sendLimit {
                 await askAbout(candidates.toAsk, check: nil)
                 try stillCurrent(epoch, token)
+                guard let remaining = try? vault.startFreshCandidates(account, nowMs: nowMs) else {
+                    throw MessagesError.server(code: "keychain")
+                }
+                if Set(remaining.proofs).union(remaining.toAsk).count > ResetProofName.sendLimit {
+                    throw MessagesError.offline
+                }
             }
             guard let read = try? vault.startFreshTokens(account, nowMs: nowMs) else { throw MessagesError.server(code: "keychain") }
             endedTokens = read
@@ -1939,6 +1948,10 @@ extension MessagesEngine {
         } catch {
             Self.logFailure("messages.resetProof", error)
         }
+        // Release any check credential left behind if sign-in could not delete it (auth §7.8).
+        if let session, !session.invalid {
+            do { try vault.releaseCheck() } catch { Self.logFailure("messages.resetProof", error) }
+        }
         // Finish an account switch's clean-up if Keychain refused it at sign-in (auth §7.8),
         // only when the session file names the signed-in token (inventory row T9).
         if let session, !session.invalid, let bound = session.tokenID,
@@ -1970,12 +1983,8 @@ extension MessagesEngine {
         let generation = vaultGeneration
         for raw in tokens {
             let encoded = Base64URL.encode(raw)
-            let wasPending: Bool
-            do {
-                wasPending = try PendingSignOuts.id(of: raw).flatMap { try config.secrets.read(.signOutToken($0)) } != nil
-            } catch {
-                wasPending = true
-            }
+            let pendingID = PendingSignOuts.id(of: raw)
+            let wasPending = pendingID.map { pendingSignOutIDs().contains($0) } ?? false
             let error: APIError?
             do {
                 let _: AuthWire.Status = try await api.call("GET", "/v1/account/status", token: encoded)
@@ -1986,17 +1995,20 @@ extension MessagesEngine {
             guard let error else {
                 // A live token in the vault is a sign-out that did not finish: sign it out unless
                 // it is this phone's current session, so checking it never extends its expiry.
-                // A pending sign-out's own retry signs it out, so the check leaves it alone.
-                // The pending state is read before and after the status call, since the pending
-                // retry may confirm and delete it meanwhile.
+                // A pending sign-out's own retry signs it out, so the check leaves it alone; the
+                // pending list, which the retry walks, decides (an orphaned item with no list
+                // entry is not pending and is signed out here). The list is read before and after
+                // the status call, since the pending retry may confirm and remove it meanwhile.
                 // It stays in the vault and the next start hears `session_invalid`.
                 if token != encoded, !wasPending {
-                    do {
-                        let isPending = try PendingSignOuts.id(of: raw).flatMap { try config.secrets.read(.signOutToken($0)) } != nil
-                        if !isPending, try config.secrets.read(.session) != raw {
-                            try? await api.run("POST", "/v1/auth/sign-out", token: encoded, body: MessagesAPI.Empty())
-                        }
-                    } catch {}
+                    let isPending = pendingID.map { pendingSignOutIDs().contains($0) } ?? false
+                    if !isPending {
+                        do {
+                            if try config.secrets.read(.session) != raw {
+                                try? await api.run("POST", "/v1/auth/sign-out", token: encoded, body: MessagesAPI.Empty())
+                            }
+                        } catch {}
+                    }
                 }
                 continue
             }

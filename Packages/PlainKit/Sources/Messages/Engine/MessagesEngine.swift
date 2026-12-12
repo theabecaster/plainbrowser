@@ -361,12 +361,16 @@ actor MessagesEngine: MessagesBackend {
     /// Token ids the server last said are live (200 on `/v1/account/status`), or live signed-out
     /// tokens whose pending sign-out could not be persisted yet (`AccountLifecycle.State`).
     var liveTokens: Set<ID16> = []
-    /// Accounts whose Delete Account (`deleteEverything`) did not finish yet, when there is no
-    /// folder to keep them in (tests).
-    var memoryPendingDeletes: Set<ID16> = []
+    /// Accounts whose Delete Account (`deleteEverything`) did not finish yet, with their scope,
+    /// when there is no folder to keep them in (tests).
+    var memoryPendingDeletes: [ID16: AccountLifecycle.DeletionScope] = [:]
     /// Pending sign-out token ids currently being signed out on the server, so concurrent passes
     /// never sign out the same token twice.
     var signingOutIDs: Set<ID16> = []
+    /// FIFO gate serializing local lifecycle transitions on this engine (`AccountLifecycle`).
+    let lifecycleGateID = UUID()
+    var lifecycleGateHeld = false
+    var lifecycleGateWaiters: [CheckedContinuation<Void, Never>] = []
     /// `forget-joined-key` where there is no folder to keep it in (tests).
     var joinedToForgetInMemory: Set<String> = []
     /// A sign-out's leftovers (`SignOutLeftovers`) by id, when there is no folder (tests).
@@ -590,7 +594,9 @@ actor MessagesEngine: MessagesBackend {
         // Read apart from a failure: only a token that is surely gone says the session is over.
         let read = Result { try config.secrets.read(.session) }
         let raw = (try? read.get()).flatMap { $0 }
-        let signingOut = raw.flatMap(PendingSignOuts.id(of:)).map { pendingSignOutIDs().contains($0) } ?? false
+        let signingOut = raw.flatMap(PendingSignOuts.id(of:)).map { id in
+            pendingSignOutIDs().contains(id) || ((try? config.secrets.signOutTokenIDs()) ?? []).contains(id)
+        } ?? false
         // A joined key noted to go (a sign-out the app stopped in, or one that met a locked
         // phone) goes now.
         forgetNotedJoinedKeys()
@@ -815,33 +821,21 @@ actor MessagesEngine: MessagesBackend {
             session?.invalid = true
             session?.ended = reason
             endNotice = reason
-            // The token goes to the vault (auth §7.8): a proof, or one to ask about at the next
-            // start when the answer could not say (a request racing a Start Fresh). It stays the
-            // check credential too (review N15): with a reason, it tells this phone of a later
-            // deletion. The session's item goes only once the vault has it: until then the token
-            // waits there, and the next start, sign-in or Sign Out records it
-            // (`sweepTokens`).
-            // The sweep comes first: the check this writes over may be an older build's proof
-            // (review rx-adv14), and is written over only once the vault holds it.
-            var recorded = false
-            if let token, let raw = Base64URL.decode(token), raw.count == 32 {
-                do {
-                    try sweepTokens()
-                    // Whose it is: `ResetProofVault.entry`, from the session's file and the answer.
-                    // A bare answer here could not say (a request racing a Start Fresh).
-                    try vault.record(raw, .answered(Self.word(error, bare: .cannotSay), holder(for: raw)), nowMs: nowMs)
-                    recorded = true
-                } catch {
-                    Self.logFailure("messages.resetProof", error)
-                }
-                do { try vault.keepCheck(raw) } catch { Self.logFailure("messages.endedSession", error) }
-            }
             // The end is on disk before the token goes: a session file that could not be written
             // still holds the session as it was, and the token kept beside it makes the next
-            // start hear the same answer again and finish this. The token is deleted only if it
-            // is still the one that failed (auth §7.3): `used` above, or a call that did not
-            // say, in which case the one token this process holds; and only once the vault has it.
-            if saveSession(), recorded { try? config.secrets.delete(.session) }
+            // start hear the same answer again and finish this.
+            let sessionSaved = saveSession()
+            // The token goes to the vault (auth §7.8) and becomes the check credential (review
+            // N15), planned by `AccountLifecycle` and executed synchronously with no suspension
+            // point: sweep any older check first, keep the check, record the server's answer (`.abort`),
+            // and delete `.session` only once the vault has recorded it and the session file saved.
+            if let token, let raw = Base64URL.decode(token), let tokenID = AccountLifecycle.tokenID(of: raw) {
+                let word = Self.word(error, bare: .cannotSay)
+                runLifecycleSync(
+                    .sessionEnded(tokenID: tokenID, word: word, sessionSaved: sessionSaved),
+                    endedTokenRaw: raw
+                )
+            }
             token = nil
             stopLoops()
             emitAccount()
@@ -987,4 +981,10 @@ enum PublishStage: Sendable { case beforeRead, afterRead }
 /// Whether the running task is inside a round of `publishAll`.
 enum PublishRound {
     @TaskLocal static var inside = false
+}
+
+/// Engine gate IDs currently held by the running task, so nested lifecycle runs on the same
+/// engine proceed inside the same turn without deadlocking.
+enum LifecycleGateContext {
+    @TaskLocal static var heldEngines: Set<UUID> = []
 }

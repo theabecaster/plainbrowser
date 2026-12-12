@@ -200,6 +200,60 @@ public struct ResetProofVault: Sendable {
         return gone
     }
 
+    /// Deletes every proof and token to ask about kept under `account` (an account-scoped Delete
+    /// Account retry after a later session took over this phone). Leaves other accounts' entries
+    /// and unknown-account entries untouched. Returns how many went.
+    @discardableResult
+    public func forget(account: ID16) throws -> Int {
+        var gone = 0
+        for names in Dictionary(grouping: try secrets.resetProofNames(), by: \.id).values {
+            guard let kept = Self.kept(names), kept.account == account else { continue }
+            try remove(names)
+            gone += 1
+        }
+        return gone
+    }
+
+    /// Every token currently held in the vault, reduced to one `Entry` per token id using `kept`.
+    public func entries() throws -> [ID16: Entry] {
+        Dictionary(grouping: try secrets.resetProofNames(), by: \.id).compactMapValues { group in
+            Self.kept(group).map { Entry($0.kind, $0.account) }
+        }
+    }
+
+    /// Reads the raw 32-byte token with id `id` from the vault's own items (the check credential
+    /// or any vault entry), returning nil if absent. Throws on a Keychain read or listing error
+    /// when the token could not be found in another readable item.
+    public func token(withID id: ID16) throws -> Data? {
+        var firstError: (any Error)?
+        do {
+            if let raw = try check(), ResetProofName.id(of: raw) == id { return raw }
+        } catch {
+            firstError = error
+        }
+        do {
+            let names = try secrets.resetProofNames().filter { $0.id == id }
+            let ordered: [ResetProofName] = if let kept = Self.kept(names) {
+                [kept] + names.filter { $0 != kept }
+            } else {
+                names
+            }
+            for name in ordered {
+                do {
+                    if let raw = try secrets.read(.resetProof(name)), ResetProofName.id(of: raw) == id {
+                        return raw
+                    }
+                } catch {
+                    if firstError == nil { firstError = error }
+                }
+            }
+        } catch {
+            if firstError == nil { firstError = error }
+        }
+        if let firstError { throw firstError }
+        return nil
+    }
+
     // MARK: The sweep (build/new-device-journey-proof/reset-extra-inventory.md)
 
     /// Every place a build of Plain has kept a session's token, each into the vault to ask about
@@ -272,7 +326,12 @@ public struct ResetProofVault: Sendable {
     /// Whether the vault still holds `token`, of either kind.
     public func holds(_ token: Data) throws -> Bool {
         guard let id = ResetProofName.id(of: token) else { return false }
-        return try secrets.resetProofNames().contains { $0.id == id }
+        return try holds(id: id)
+    }
+
+    /// Whether the vault still holds a token with id `id`, of either kind.
+    public func holds(id: ID16) throws -> Bool {
+        try secrets.resetProofNames().contains { $0.id == id }
     }
 
     /// Every name kept, one per token, the proofs at most the room: `plan` from one listing, and

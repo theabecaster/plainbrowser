@@ -304,15 +304,19 @@ public protocol SecretStore: Sendable {
 }
 
 extension SecretStore {
-    /// Delete Account (rule 4): the device items, and every account key too. Every deletion is
-    /// attempted even when an earlier one throws, so a refused vault listing or proof deletion
+    /// Delete Account (rule 4): the device items (when `wholeVault` is true), the account's keys,
+    /// and either the whole reset-proof vault (`wholeVault == true`) or only `account`'s vault
+    /// entries (`wholeVault == false`, after a later session took over this phone). Every deletion
+    /// is attempted even when an earlier one throws, so a refused vault listing or proof deletion
     /// never leaves the account key behind; the first error is rethrown.
-    public func deleteEverything(account: ID16) throws {
+    public func deleteEverything(account: ID16, wholeVault: Bool = true) throws {
         var first: (any Error)?
         func attempt(_ body: () throws -> Void) {
             do { try body() } catch { if first == nil { first = error } }
         }
-        attempt { try deleteDeviceItems() }
+        if wholeVault {
+            attempt { try deleteDeviceItems() }
+        }
         attempt { try delete(.pendingAccountKey(account)) }
         attempt { try delete(.pendingReplacedKey(account)) }
         attempt { try delete(.localAccountKey(account)) }
@@ -328,7 +332,11 @@ extension SecretStore {
         } catch {
             if first == nil { first = error }
         }
-        attempt { _ = try ResetProofVault(self).forget(except: nil) }
+        if wholeVault {
+            attempt { _ = try ResetProofVault(self).forget(except: nil) }
+        } else {
+            attempt { _ = try ResetProofVault(self).forget(account: account) }
+        }
         attempt { try delete(.accountKey(account)) }
         if let first { throw first }
     }
@@ -577,8 +585,12 @@ public final class InMemorySecretStore: SecretStore, @unchecked Sendable {
         }
     }
 
+    /// Tests: asked once per listing of pending sign-out token ids; true fails that listing.
+    public var refusesSignOutListing: (@Sendable () -> Bool)?
+
     public func signOutTokenIDs() throws -> [ID16] {
         if process == .appExtension { throw SecretStoreError.appOnly }
+        if (backing ?? self).refusesSignOutListing?() == true { throw SecretStoreError.keychain(-25308) }
         return withItems { items in
             items.keys.compactMap { if case .signOutToken(let id) = $0 { id } else { nil } }.sorted { $0.hex < $1.hex }
         }

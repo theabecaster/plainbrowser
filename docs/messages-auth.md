@@ -964,7 +964,9 @@ account's before the first of them, and someone who has only the email inbox mus
     about yet, sixteen in all, read before anything of the Start Fresh is written; when the
     account's candidates exceed sixteen, it asks about its tokens not asked about yet first, then
     reads the list to send. If the candidates still exceed sixteen because the server could not be
-    asked, the Start Fresh fails and can be tried again before anything is written.
+    asked, the Start Fresh fails with `.offline`; if the Keychain cannot be read, it fails with
+    the keychain error (`"keychain"`); in both cases nothing is written or sent and it can be
+    tried again.
     Each start asks about the proofs too, so one the server no longer takes goes on its word. An
     answer that says "proof" without whose, or cannot be read, keeps the token. A token in the
     session's item with no session file to go with it is kept before a sign-in writes over it. On
@@ -988,18 +990,31 @@ account's before the first of them, and someone who has only the email inbox mus
     every token to ask about with `GET /v1/account/status`.
   - **The lifecycle planner (`AccountLifecycle`).** One pure planner in `MessagesCore` owns the
     order of every session and account lifecycle transition (sign-in, account switch, Sign Out,
-    Delete Account, the Start Fresh token read, start checks, and pending sign-out retries);
-    `MessagesEngine` reads the durable state, calls `AccountLifecycle.plan`, and executes the
-    steps through one executor. Each step carries a failure policy: `.abort` stops the
-    transition before any destructive step runs, while `.continueAndOwe` logs and continues
-    because whatever it left undone stays visible in durable state. At each start,
-    `AccountLifecycle.owed` plans those unfinished cleanups from the state alone—forgetting
-    other accounts' entries once another account's session is written, releasing a check
-    credential beside a valid session, listing orphan pending sign-out items, queueing live
-    vault tokens through the single pending-sign-out retry path, and finishing an incomplete
-    `deleteEverything`.
+    Delete Account, local erase, ended-session handling, the Start Fresh token read, start checks,
+    and pending sign-out retries); `MessagesEngine` reads the durable state, calls
+    `AccountLifecycle.plan`, and executes the steps through one executor, with all ended-token
+    reads going through `ResetProofVault`. A FIFO gate on `MessagesEngine` serializes local
+    lifecycle phases atomically (nested runs inside a turn proceed without deadlocking, and Sign
+    Out's session-epoch check runs inside the gate), while network calls release the gate and
+    destructive steps and network continuations carry and revalidate their expected session token,
+    session epoch, and vault generation at the point of mutation. `State` records unreadable facts
+    separately from absent items: destructive plans abort first with the keychain error when any
+    fact they depend on is unknown, while `AccountLifecycle.owed` skips only steps whose facts are
+    unknown and keeps the rest. Delete Account persists its deletion debt as a checked `.abort`
+    step before erasing local state (so a write failure leaves the session file as a recoverable
+    reference); the debt starts whole-vault and every session write first turns any pending
+    deletion account-scoped (a checked `.abort` step), so a retry after a later session deletes
+    only the deleted account's keys and vault entries and never wipes device items or another
+    account's proofs. Each step carries a failure policy: `.abort` stops the transition before any
+    destructive step runs, while `.continueAndOwe` logs and continues because whatever it left
+    undone stays visible in durable state. At each start, `AccountLifecycle.owed` plans those
+    unfinished cleanups from the state alone—forgetting other accounts' entries once another
+    account's session is written, releasing a check credential beside a valid session, listing
+    orphan pending sign-out items, queueing live vault tokens through the single pending-sign-out
+    retry path, and finishing an incomplete erase or `deleteEverything` under its persisted scope.
   - Each Start Fresh sends the account's proofs as `ended` (base64url tokens, newest first),
-    read before anything changes: a Keychain that cannot read them fails the Start Fresh.
+    read before anything changes: an unresolved candidate overflow fails with `.offline`, and a
+    Keychain that cannot read them fails with the keychain error; in both cases nothing is sent.
   - `ResetProofModelTests` checks the rule as a property for one account and its one proof:
     seeded random runs over hearing, the start, a restart, signing in again, Sign Out, a reinstall,
     the network, Keychain refusals of each item, an answer launched beside Sign Out or a sign-in

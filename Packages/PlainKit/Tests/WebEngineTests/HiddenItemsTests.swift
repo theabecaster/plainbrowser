@@ -369,6 +369,34 @@ struct HiddenItemsTests {
         #expect(abs(rect.minY - 2000) < 0.01 && abs(rect.width - 260) < 0.01 && abs(rect.height - 2000.0 / 3 * 0.7) < 0.01)
     }
 
+    /// Returns once the web view's scroll view shows CSS pixel `y` at its top: it hears of a scroll
+    /// the page made after the page itself does. Its own change notices (KVO), not a poll.
+    private func scrollViewReaches(_ y: Double, in webView: WKWebView) async throws {
+        let height = try await webView.evaluateJavaScript("document.documentElement.scrollHeight") as? Double ?? 0
+        try #require(height > 0)
+        let scroll = webView.scrollView
+        let reached = { () -> Bool in
+            guard scroll.contentSize.height > 0 else { return false }
+            let points = scroll.contentSize.height / height
+            return abs(scroll.contentOffset.y + scroll.adjustedContentInset.top - y * points) < 2 * points
+        }
+        let (changes, change) = AsyncStream<Void>.makeStream()
+        let offset = scroll.observe(\.contentOffset) { _, _ in change.yield() }
+        let size = scroll.observe(\.contentSize) { _, _ in change.yield() }
+        defer { offset.invalidate(); size.invalidate(); change.finish() }
+        if reached() { return }
+        let deadline = Task {
+            try await ContinuousClock().sleep(for: .seconds(10))
+            change.finish()
+        }
+        defer { deadline.cancel() }
+        for await _ in changes where reached() { return }
+        guard reached() else {
+            throw Timeout(what: "scrollView to reach y=\(y) (contentOffset=\(scroll.contentOffset), adjustedContentInset=\(scroll.adjustedContentInset), contentSize=\(scroll.contentSize), scrollHeight=\(height))")
+        }
+        try Task.checkCancellation()
+    }
+
     /// At 100%, and at a page zoom either side of it (Zoom − % +), the editor opens on what was on screen.
     @Test(arguments: [1.0, 0.85, 1.5])
     func fullPageIsTheWholePageWithTheVisiblePartLocated(zoom: Double) async throws {
@@ -379,11 +407,46 @@ struct HiddenItemsTests {
         try await harness.load("/numbers", in: tab)
         let webView = try #require(harness.pool.existingWebView(for: tab))
         harness.pool.setPageZoom(zoom, for: tab)
-        try await Task.sleep(for: .milliseconds(300))
-        _ = try await webView.evaluateJavaScript("window.scrollTo(0, 4000); 0")
-        try await Task.sleep(for: .milliseconds(300))
-        let scrollY = try await webView.evaluateJavaScript("window.scrollY") as? Double ?? 0
-        #expect(abs(scrollY - 4000) < 2, "scrolled to line 100 at \(zoom)")
+        // Events, not guessed times (a loaded host laid the zoom out after the scroll, which then
+        // moved, batch b57): the page's CSS width says the zoom is laid out, the scroll's own
+        // frames say it landed, and the scroll view (where `FullPagePDF.viewport` reads the place)
+        // says it heard of it.
+        let cssWidth = webView.bounds.width / zoom
+        let scrollY = try await webView.callAsyncJavaScript("""
+            await new Promise((done, fail) => {
+                const laidOut = () => Math.abs(window.innerWidth - width) < 2;
+                if (laidOut()) return done();
+                const check = () => {
+                    if (laidOut()) {
+                        clearTimeout(timer);
+                        removeEventListener("resize", check);
+                        done();
+                    }
+                };
+                const timer = setTimeout(() => {
+                    removeEventListener("resize", check);
+                    fail(new Error(`resize timed out: innerWidth=${window.innerWidth}, expected=${width}, scrollY=${window.scrollY}`));
+                }, 10000);
+                addEventListener("resize", check);
+            });
+            window.scrollTo(0, 4000);
+            await new Promise((done, fail) => {
+                let raf = 0;
+                const timer = setTimeout(() => {
+                    cancelAnimationFrame(raf);
+                    fail(new Error(`animation frames timed out: innerWidth=${window.innerWidth}, expected=${width}, scrollY=${window.scrollY}`));
+                }, 5000);
+                raf = requestAnimationFrame(() => {
+                    raf = requestAnimationFrame(() => {
+                        clearTimeout(timer);
+                        done();
+                    });
+                });
+            });
+            return window.scrollY;
+            """, arguments: ["width": cssWidth], contentWorld: .page) as? Double ?? 0
+        try #require(abs(scrollY - 4000) < 2, "scrolled to line 100 at \(zoom): got \(scrollY)")
+        try await scrollViewReaches(4000, in: webView)
         let made = try #require(await FullPagePDF.make(from: webView, viewport: FullPagePDF.viewport(of: webView)))
         let document = try #require(PDFDocument(data: made.data))
         #expect((document.string ?? "").contains("Line 399"), "the whole page")

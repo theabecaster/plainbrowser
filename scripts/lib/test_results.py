@@ -86,8 +86,13 @@ def listed_tests(path):
                 if not ident:
                     sys.exit("a listed test has no id")
                 ids.append(ident)
+            # Everything else, the entries' own members included, exactly as jq's `..` walks it.
             for key, child in node.items():
-                if key != "enabledTests":
+                if key == "enabledTests":
+                    for test in child or []:
+                        if isinstance(test, dict):
+                            walk({k: v for k, v in test.items() if k != "identifier"})
+                else:
                     walk(child)
         elif isinstance(node, list):
             for child in node:

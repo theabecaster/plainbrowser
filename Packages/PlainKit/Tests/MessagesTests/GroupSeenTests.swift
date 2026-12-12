@@ -112,10 +112,13 @@ import Testing
     @Test func aReadGoesOncePerPosition() async throws {
         let ana = try await person("ana"), ben = try await person("ben"), cy = try await person("cy")
         let group = try await group(of: ana, with: [ben, cy])
-        _ = await ana.send("one", in: group)
-        _ = await cy.send("two", in: group)
-        _ = await ana.send("three", in: group)
-        try await eventually("all three") { await ben.said(in: group).count == 3 }
+        // One at a time: a send returns once it is queued, so Cy's "two" and Ana's "three" went
+        // up together and, under load, "two" reached the server last. Ben's read then rightly
+        // sat under "two", and the check for "three" timed out.
+        for (who, text) in [(ana, "one"), (cy, "two"), (ana, "three")] {
+            _ = await who.send(text, in: group)
+            try await eventually(text) { await ben.said(in: group).contains(text) }
+        }
 
         await server.holdBundles(of: "ben", true)
         await ben.engine.markRead(conversationID: group)

@@ -14,7 +14,7 @@ Xcode 27.2+, XcodeGen (`brew install xcodegen`) and `jq`. Every script runs from
 | `scripts/perf-gate.sh` | The perf tests (Perf test plan, Release). `--device` for the phone: the device gate, once at the end of a body of work, on the spare test iPhone. The simulator mode (the default) is trend only since 2026-12-04. Appends a row to `docs/perf-log.md`. See below. |
 | `scripts/install-duo.sh [--no-launch] [build]` | Release build for the device as "Plain Dev" (`dev.abrahamgonzalez.plainbrowser.dev`), installed beside the TestFlight app, never over it, then launch. `perf-gate.sh --device` uses the same id. Best effort: an install that fails (phone locked or unreachable) prints a note and exits 0; launch is skipped on a locked phone. `--no-launch` installs only. |
 | `scripts/matrix.sh [--quick\|--full] [--rows <ids>] [--out <dir>] [--host <name>\|--local] [-only-testing:<test>]` | The device matrix (`docs/device-matrix.md`): the capture tests, and the UI tests you name, on one `plain-matrix-<lane>-<row>` simulator per screen class and setting, one at a time; a contact sheet per screen in `<out>/sheets/`. Runs on the test Mac (`PLAIN_TEST_HOST`) when one is set; see "Test Macs". |
-| `scripts/ci.sh [--tests '<test> ...'] [--matrix quick\|full] [--rows <ids>] [--no-smoke] [--no-unit]` | The same checks on GitHub's free hosted runners instead of a test Mac: `swift test`, the Smoke plan sharded over several runners on the Duo and iPhone 17 simulators, and, when asked, matrix rows (one runner each; sheets made here in `build/ci-matrix`). Pushes HEAD's tree as one parentless commit to `ci/<lane>`, waits, then deletes the branch and the run when it passed (a run that did not pass is kept, with its URL printed). See "GitHub Actions". |
+| `scripts/ci.sh` | Not used since 2026-12-11: it pushed a `ci/**` branch to start a run on GitHub's hosted runners, and that push starts nothing now (`docs/testing.md`, "CI"). |
 | `scripts/shot.sh <name>` | Screenshots every active display of the device into `build/shots/<name>-<display>.png` (the Duo's two, or a single-display iPhone's one). |
 
 Package tests: `scripts/check.sh` picks and runs them. A bare `swift test` runs on macOS only and
@@ -187,51 +187,10 @@ The test Macs need Xcode with the iOS 27.2 runtimes (and the Duo's), XcodeGen an
 
 ## GitHub Actions
 
-`.github/workflows/ci.yml` runs on GitHub's standard hosted runners (`xcode-27`: Xcode 27.2,
-the iOS 27.2 and iPhone Duo runtimes, 3-core M1, 7 GB). They are free for a public repository;
-never use a larger runner label (`-large`, `-xlarge`), which is billed. Why and the numbers:
-`docs/research/build-test-speed.md`.
-
-- It runs on a push to `dev` (tier 2: `swift test`, the package tests on iOS, the Check plan),
-  nightly on `dev` (tier 3; GitHub starts schedules only from `main`), and on a push to a `ci/**`
-  branch. See `docs/testing.md`, "CI". Never on pull requests, so a fork can't start it, and it
-  has no secrets: nothing there signs, uploads or reaches the device.
-- `scripts/ci.sh` is the way in. It pushes one commit with no parents (HEAD's tree, plus
-  `.github/ci-request.json` with the options) by "Plain CI" to `ci/<lane>`, so no history and no
-  author email goes up; uncommitted changes are not included. It waits for the run, prints each
-  job's result and the Smoke tests' times, lists per device the tests that did not pass (failed,
-  timed out, or never ran), brings matrix rows back into `build/ci-matrix` (sheets
-  made here). When the run passed it deletes the branch and the run (`--keep` keeps them). A run
-  that did not pass (failed, cancelled, interrupted, or not confirmed) is kept so its logs can be
-  read; ci.sh prints its URL and the two commands that delete it and the branch once you are done.
-  The branch is the lane's (`ci/<lane>`): the lane's next ci.sh run replaces it, the run stays.
-- The default run: `swift test`, then the Smoke plan on the Duo and the iPhone 17, three runners
-  each (`scripts/lib/smoke-shards.zsh` splits it by test class and checks that every class is in
-  exactly one shard). The same tests as `scripts/test.sh` with no options, with the runners' own
-  time limits (300 s a test, 600 s at most, against 120 s and 300 s on a test Mac: the 3-core
-  runners are about twice as slow). `--tests` runs only the
-  tests you name; `--matrix quick|full` (with `--rows`, `--matrix-tests`) adds matrix rows.
-- A hosted pass counts (nothing is retried). A hosted failure does
-  not yet: the 3-core runners fail about 20 Smoke tests a run on timeouts and launches that pass
-  on a test Mac. Rerun the listed ones there (`-only-testing:`) before calling them failures.
-  Known (2026-12-08, lane ci-smoke): the Check plan's `DownloadsTests/testAttachmentsAndUnshowableTypesDownload`,
-  `EngineTests/testReaderOpensOnAnArticleAndBackReturnsToThePage`, `PrivateLockTests/testLocksAfterLeavingAndUnlocks`
-  and `PrivateModeTests/testEveryCloseStaysPrivate` (and now and then `GestureTests/testLeadingEdgeSwipeReturnsToTheOpener`)
-  fail on every hosted run since CI began on 2026-12-06 (`7d24ded3`), alone too, and pass on
-  the test Macs. On the runner a WebKit load sometimes never finishes: the attachment stays
-  loading, the reader's web view never finishes its load (the pill already says Reader), the
-  private page or the opener never shows. The runner's spindump shows three of Plain's Swift
-  task threads blocked for minutes in a system call that waits on Plain itself, which on 3
-  cores is the whole cooperative pool. Not reproduced on a test Mac, not even with a one-thread
-  pool (`LIBDISPATCH_COOPERATIVE_POOL_STRICT=1`). Tried with no change: a quiet template clone
-  instead of a fresh simulator, and booting the simulator before the tests. Longer waits do
-  not help: a run either finishes in seconds (the first download's toast in about 7 s) or not
-  at all.
-- Logs and artifacts are public while the run exists. Print and upload only what the repository
-  already shows. Failure results are kept 3 days at most.
-- What stays on the test Macs and this Mac: anything that needs Device Hub (the Duo's real inner
-  screen; hosted matrix rows use the resizable window), the perf gate, the device, signing and
-  TestFlight (`plain-release.zsh`).
+Not used for tests since 2026-12-11 (owner): tests run on the test Macs through the job queue.
+`.github/workflows/ci.yml` starts by hand only, and nothing should start it; `scripts/ci.sh` no
+longer starts a run. See `docs/testing.md`, "CI". `.github/workflows/uptime.yml` still asks the
+production addresses every 10 minutes from `main`.
 
 ## Device setup
 
@@ -511,7 +470,7 @@ A UI test that waits 60 s per step ("App animations complete notification not re
 XCUITest calls the app idle only when UIKit's animation states have stopped as often as they
 started (it counts `UIViewAnimationState`'s `animationDidStart:` and `animationDidStop:finished:`;
 plain Core Animation such as the caret's blink is not in that count). Run the test with
-`TEST_RUNNER_PLAIN_MATRIX_ARGS=-PlainIdleProbe` (Debug builds): once a second the app writes
+`TEST_RUNNER_PLAIN_MATRIX_ARGS=-PlainIdleProbe`, or `scripts/matrix.sh --app-arg -PlainIdleProbe`, which also brings the log back as `<out>/<row>/plain-idle-probe.log` (Debug builds): once a second the app writes
 `tmp/plain-idle-probe.log` in its data container (`xcrun simctl get_app_container <udid>
 dev.abrahamgonzalez.plainbrowser data`) with each UIKit animation state still open after 2 s (its
 animations' key paths, layers and the stacks that added them), each property animator still

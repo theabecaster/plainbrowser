@@ -17,7 +17,11 @@ func (a *App) routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", httpx.NotFound)
 	// app wraps an endpoint the Plain app calls: it needs Plain-Client.
-	app := func(pattern string, h httpx.Handler) { mux.Handle(pattern, httpx.RequireClient(h)) }
+	a.Patterns = nil
+	app := func(pattern string, h httpx.Handler) {
+		a.Patterns = append(a.Patterns, pattern)
+		mux.Handle(pattern, httpx.RequireClient(h))
+	}
 	au := a.Auth
 	app("POST /v1/auth/apple/nonce", au.HandleAppleNonce)
 	app("POST /v1/auth/apple", au.HandleApple)
@@ -39,6 +43,13 @@ func (a *App) routes() http.Handler {
 	app("POST /v1/account/delete", au.HandleDelete)
 	app("GET /v1/account/profile", au.HandleProfileGet)
 	app("PUT /v1/account/profile", au.HandleProfilePut)
+	// Moderation notices (docs/messages-api.md "Moderation notices"): 404
+	// while PLAIN_MOD_NOTICES is off; a banned session reaches them.
+	nt := a.Notes
+	app("GET /v1/account/notices", nt.HandleList)
+	app("POST /v1/account/notices/seen", nt.HandleSeen)
+	app("GET /v1/account/notices/{id}", nt.HandleOne)
+	app("POST /v1/account/notices/{id}/appeal", nt.HandleAppeal)
 	app("POST /v1/invites/preview", au.HandleInvitePreview)
 	// Dev sign-in: the dev environment with its secret set, never prod.
 	if au.DevAuthEnabled() {
@@ -53,6 +64,15 @@ func (a *App) routes() http.Handler {
 	dv := a.Devs
 	app("POST /v1/account/identity", dv.HandleIdentity)
 	app("POST /v1/account/identity/replace", dv.HandleReplace)
+	// Use Another Device (docs/research/key-recovery-design.md §4.5).
+	app("GET /v1/account/joins/status", dv.HandleJoinStatus)
+	app("GET /v1/account/joins/live", dv.HandleJoinLive)
+	app("GET /v1/account/joins/mine/blob", dv.HandleJoinBlob)
+	app("POST /v1/account/joins", dv.HandleJoinStart)
+	app("GET /v1/account/joins/{join}", dv.HandleJoinGet)
+	app("PUT /v1/account/joins/{join}", dv.HandleJoinPut)
+	app("DELETE /v1/account/joins/{join}", dv.HandleJoinDelete)
+	app("PUT /v1/devices/me/joins", dv.HandleJoinsCapable)
 	app("POST /v1/devices", dv.HandleEnroll)
 	app("PUT /v1/account/devices", dv.HandlePutDevices)
 	app("GET /v1/accounts/{account_id}/devices", dv.HandleGetDevices)

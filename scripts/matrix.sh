@@ -20,6 +20,9 @@
 #   --local      run on this Mac even when PLAIN_TEST_HOST is set.
 #   --no-build   reuse the last scripts/build.sh output (build/sim).
 #   --resizable  skip Device Hub: the Duo's inner rows use the resizable window stand-in.
+#   --app-arg <arg>  pass <arg>, one word, to the app on every launch, the window warm-up's
+#                too (repeatable; Debug switches such as -PlainIdleProbe). With -PlainIdleProbe the probe's log comes back as
+#                <out>/<row>/plain-idle-probe.log (docs/development.md).
 #   -only-testing:PlainUITests/<Class>[/<test>]   the tests to run (repeatable). Without a
 #                capture test among them, the default capture test runs too. Default:
 #                FocusCaptureTests/testCaptureAddressFocus (--quick); CaptureTests and
@@ -49,7 +52,8 @@ RUNTIME=com.apple.CoreSimulator.SimRuntime.iOS-27-2
 DUO_RUNTIME=com.apple.CoreSimulator.SimRuntime.iOS-27-2-iPhone19-4
 
 # id | device type | screen (fold state, or orientation) | text size | appearance | motion
-# (normal, reduce: Reduce Motion, contrast: Increase Contrast) | in --quick
+# (normal, reduce: Reduce Motion, contrast: Increase Contrast, transparency: Reduce
+# Transparency) | in --quick
 ROWS=(
   "se|iPhone-SE-3rd-generation|portrait|large|light|normal|quick"
   "mini|iPhone-13-mini|portrait|large|light|normal|"
@@ -75,6 +79,12 @@ ROWS=(
   "17-motion|iPhone-17|portrait|large|light|reduce|"
   "17-contrast|iPhone-17|portrait|large|light|contrast|"
   "17-dark-contrast|iPhone-17|portrait|large|dark|contrast|"
+  "17-ax5|iPhone-17|portrait|accessibility-extra-extra-extra-large|light|normal|"
+  "17-dark-ax3|iPhone-17|portrait|accessibility-extra-large|dark|normal|"
+  "17-dark-contrast-ax3|iPhone-17|portrait|accessibility-extra-large|dark|contrast|"
+  "17-transparency-ax3|iPhone-17|portrait|accessibility-extra-large|light|transparency|"
+  "duo-inner-ax3|iPhone-Duo|Open|accessibility-extra-large|light|normal|"
+  "duo-inner-ax5|iPhone-Duo|Open|accessibility-extra-extra-extra-large|light|normal|"
   # iPad: full screen in both orientations, then system windows held at a size
   # (window:<orientation>:<width>x<height>, `-PlainWindowSize`, Windowed Apps on).
   "ipad-mini|iPad-mini-A20-Pro|portrait|large|light|normal|quick"
@@ -89,7 +99,7 @@ ROWS=(
   "ipad-stage-small|iPad-Air-11-inch-M4|window:landscape:520x620|large|light|normal|"
 )
 
-mode=quick out=build/matrix build=1 resizable=0 picked="" tests=() host="" local_run=0 forward=() sheets_only=0
+mode=quick out=build/matrix build=1 resizable=0 picked="" tests=() host="" local_run=0 forward=() sheets_only=0 app_args=()
 while (( $# )); do
   case $1 in
     --quick|--full) mode=${1#--}; forward+=$1 ;;
@@ -100,8 +110,12 @@ while (( $# )); do
     --sheets-only) sheets_only=1 ;;
     --no-build) build=0; forward+=$1 ;;
     --resizable) resizable=1; forward+=$1 ;;
+    --app-arg)
+      # One word each: the test runner splits PLAIN_MATRIX_ARGS on spaces (IsolatedApplication).
+      [[ -n ${2:-} && $2 != *[[:space:]]* ]] || { print -u2 -r -- "--app-arg takes one word: '${2:-}'"; exit 1; }
+      app_args+=$2; forward+=($1 $2); shift ;;
     -only-testing:*) tests+=$1; forward+=$1 ;;
-    -h|--help) sed -n '2,37p' $0; exit 0 ;;
+    -h|--help) sed -n '2,43p' $0; exit 0 ;;
     *) print -u2 "unknown argument: $1 (see --help)"; exit 1 ;;
   esac
   shift
@@ -164,7 +178,7 @@ make_sheets() {
   fi
   local font=/System/Library/Fonts/Helvetica.ttc
   local -A seen
-  local order=() s f row id tiles tmp
+  local order=() s f row id tiles tmp upright
   for row in $rows; do
     pick_shots $out/${row%%|*}
     for f in $out/${row%%|*}/*.png(N); do
@@ -181,7 +195,13 @@ make_sheets() {
       id=${row%%|*}
       f=$out/$id/$s.png
       [[ -f $f ]] || continue
-      magick $f -resize x900 -background '#e8e8e8' -gravity south -splice 0x40 -font $font \
+      # The Duo's inner screen held open is landscape, but its shots come in the panel's own
+      # portrait frame, the picture on its side: turned upright here, so the sheet reads as the
+      # screen does. Only a row whose fold Device Hub drove (<row>/.upright); a shot already
+      # upright, a portrait row, or a fallback window is left as it is.
+      upright=()
+      [[ -f $out/$id/.upright ]] && (( $(magick identify -format '%[fx:h>w]' $f) )) && upright=(-rotate 90)
+      magick $f $upright -resize x900 -background '#e8e8e8' -gravity south -splice 0x40 -font $font \
         -pointsize 22 -annotate +0+8 "$id $(magick identify -format '%wx%h' $f)" \
         -bordercolor '#e8e8e8' -border 16 $tmp/${#tiles}.png
       tiles+=$tmp/${#tiles}.png
@@ -333,6 +353,8 @@ for row in $rows; do
     xcrun simctl spawn $udid defaults write com.apple.Accessibility ReduceMotionEnabled -bool true
   elif [[ $motion == contrast ]]; then
     xcrun simctl ui $udid increase_contrast enabled
+  elif [[ $motion == transparency ]]; then
+    xcrun simctl spawn $udid defaults write com.apple.Accessibility EnhancedBackgroundContrastEnabled -bool true
   fi
 
   orientation=portrait extra="" how="" held=""
@@ -377,20 +399,22 @@ for row in $rows; do
       ;;
   esac
   [[ -n $how ]] && note "$id: fold from $how"
+  # The inner screen held open, driven for real: its shots come sideways (make_sheets).
+  [[ $how == "Device Hub" && $screen == Open ]] && touch $dir/.upright
 
   result=$dir/result.xcresult
   if [[ -n $held ]]; then
     # A new install's first scene comes up full screen whatever its size restrictions say: one
     # run of the warm-up test first saves the window's scene, which the row's own run restores.
-    env TEST_RUNNER_PLAIN_MATRIX_ARGS="-PlainWindowSize $held" TEST_RUNNER_PLAIN_MATRIX_WINDOW=$held \
+    env TEST_RUNNER_PLAIN_MATRIX_ARGS="-PlainWindowSize $held${app_args:+ ${app_args[*]}}" TEST_RUNNER_PLAIN_MATRIX_WINDOW=$held \
       TEST_RUNNER_PLAIN_MATRIX_ORIENTATION=$orientation \
       xcodebuild -project Plain.xcodeproj -scheme Plain -destination "id=$udid" -derivedDataPath build/sim \
       -only-testing:PlainUITests/IPadCaptureTests/testCapture0WindowWarmUp test-without-building \
       > $dir/warmup.log 2>&1 || true
   fi
   if env TEST_RUNNER_PLAIN_CAPTURE=1 TEST_RUNNER_PLAIN_CAPTURE_FAVORITES=1 TEST_RUNNER_PLAIN_CAPTURE_HISTORY=1 \
-      TEST_RUNNER_PLAIN_CAPTURE_TAG=focus TEST_RUNNER_PLAIN_MATRIX_ARGS="$extra${held:+ -PlainWindowSize $held}" TEST_RUNNER_PLAIN_MATRIX_WINDOW=$held \
-      TEST_RUNNER_PLAIN_MATRIX_ORIENTATION=$orientation \
+      TEST_RUNNER_PLAIN_CAPTURE_TAG=focus TEST_RUNNER_PLAIN_MATRIX_ARGS="$extra${held:+ -PlainWindowSize $held}${app_args:+ ${app_args[*]}}" TEST_RUNNER_PLAIN_MATRIX_WINDOW=$held \
+      TEST_RUNNER_PLAIN_MATRIX_ORIENTATION=$orientation TEST_RUNNER_PLAIN_MATRIX_TEXT_SIZE=$size \
       xcodebuild -project Plain.xcodeproj -scheme Plain -destination "id=$udid" \
       -derivedDataPath build/sim -resultBundlePath $result \
       -test-timeouts-enabled YES -default-test-execution-time-allowance 300 \
@@ -432,6 +456,12 @@ for row in $rows; do
     [[ -n $extra ]] && print -r -- "$(( ${window%x*} * 3 ))x$(( ${window#*x} * 3 ))+0+0" > $dir/.crop
   fi
   note "$id: $verdict${counts:+ ($counts)}$([[ -f $result/Info.plist ]] || print ' (no complete result bundle)'); log: $id/xcodebuild.log"
+  # The idle probe's log is in the app's container, which goes with the simulator: keep it first.
+  if (( ${app_args[(I)-PlainIdleProbe]} )); then
+    container=$(xcrun simctl get_app_container $udid dev.abrahamgonzalez.plainbrowser data 2>/dev/null) \
+      && cp $container/tmp/plain-idle-probe.log $dir/ 2>/dev/null \
+      || note "$id: no idle probe log"
+  fi
   # One booted simulator at a time: the machine is shared and often loaded.
   xcrun simctl shutdown $udid 2>/dev/null || true
   xcrun simctl delete $udid

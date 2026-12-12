@@ -184,8 +184,16 @@ if [[ -s $out/flaky.txt ]]; then
 fi
 
 result=pass
+# No summary back from the test Mac: nothing can be confirmed, so it is not a pass.
+if (( ! rc )) && [[ ! -f $out/summary.txt ]]; then
+  print -u2 "check.sh: the run's summary did not come back from $host: the result cannot be confirmed"
+  rc=1
+fi
 (( rc )) && result=fail
 [[ $result == pass && -s $out/flaky.txt ]] && result=flaky
+# Every step skipped all its tests: not a failure, never a pass.
+[[ $result == pass && -f $out/summary.txt ]] && grep -q '^SKIPPED' $out/summary.txt \
+  && ! grep -q '^PASS' $out/summary.txt && result=skipped
 # Recorded for --status only for the content that really ran: the lane's tree, when it is a
 # commit's tree here (HEAD's, or an earlier one if HEAD moved during the run).
 if (( tier >= 2 )) && [[ -n $lane_tree ]]; then
@@ -200,7 +208,7 @@ if (( tier >= 2 )) && [[ -n $lane_tree ]]; then
 fi
 
 print
-[[ -f $out/summary.txt ]] && grep -E '^(FAIL|FLAKY)|^  ' $out/summary.txt || true
+[[ -f $out/summary.txt ]] && grep -E '^(FAIL|FLAKY|SKIPPED)|^  ' $out/summary.txt || true
 print "check: ${(U)result} (tier $tier) in $(( took / 60 ))m $(( took % 60 ))s on $host"
 print "  results: $out (summary.txt, logs$( (( rc )) && print ", result bundles"))"
 (( rc )) || print "  result bundles: on $host, ~/plain-lanes/$lane/build/test/"

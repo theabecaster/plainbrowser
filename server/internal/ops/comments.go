@@ -5,10 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 
+	"plainbrowser.com/server/internal/auth"
 	"plainbrowser.com/server/internal/comments"
 	"plainbrowser.com/server/internal/devices"
 	"plainbrowser.com/server/internal/ids"
@@ -35,30 +37,12 @@ func (e *Env) commentsRun(ctx context.Context, pos []string, flags map[string]st
 		return e.commentsShow(ctx, arg(2))
 	case "held":
 		return e.commentsHeld(ctx)
-	case "hold", "remove", "restore":
-		id, err := ids.Parse(arg(2))
-		if err != nil {
-			return errors.New("a comment id is needed")
+	case "sites":
+		if len(pos) == 2 {
+			return e.commentsSites(ctx)
 		}
-		var rule *int
-		switch arg(1) {
-		case "hold":
-			err = comments.Hold(ctx, e.Pool, id)
-		case "remove":
-			n, perr := strconv.Atoi(flags["rule"])
-			if perr != nil || n < 1 || n > maxRule {
-				return errors.New("--rule <1-11> is needed")
-			}
-			rule = &n
-			err = comments.Remove(ctx, e.Pool, id, now)
-		case "restore":
-			err = comments.Restore(ctx, e.Pool, id, now)
-		}
-		if err != nil {
-			return err
-		}
-		e.printf("%s: %s\n", id, map[string]string{"hold": "held", "remove": "removed", "restore": "visible"}[arg(1)])
-		return e.logRow(ctx, "comments "+arg(1), nil, nil, rule, id.String())
+	case "hold", "remove", "restore", "unsilence":
+		return e.commentMove(ctx, arg(1), arg(2), flags)
 	case "host":
 		host, state := arg(2), arg(3)
 		if err := comments.SetHost(ctx, e.Pool, host, state, flags["reason"], now); err != nil {
@@ -94,6 +78,194 @@ func (e *Env) commentsRun(ctx context.Context, pos []string, flags map[string]st
 	return errors.New("unknown command\n" + Usage)
 }
 
+// targetAccount reads --account: the account the operator believes the
+// target belongs to, as an @handle, an account id, or "none" for a
+// comment whose author is gone (design §5 "The right item").
+func (e *Env) targetAccount(ctx context.Context, flags map[string]string) (*ids.ID, error) {
+	v := flags["account"]
+	switch v {
+	case "":
+		return nil, errors.New("--account <@handle|account id|none> is needed: the author or account as you read it")
+	case "none":
+		return nil, nil
+	}
+	id, err := e.account(ctx, v)
+	if err != nil {
+		return nil, err
+	}
+	return &id, nil
+}
+
+// optRev reads --rev: the revision of the decision the operator read.
+func optRev(flags map[string]string) (*int, error) {
+	v := flags["rev"]
+	if v == "" {
+		return nil, nil
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n < 1 {
+		return nil, errors.New("--rev is a revision number (1 or more)")
+	}
+	return &n, nil
+}
+
+// clip is the first n characters of a text, escaped for a terminal.
+func clip(s *string, n int) string {
+	if s == nil {
+		return "(no text)"
+	}
+	r := []rune(*s)
+	if len(r) > n {
+		return devices.Safe(string(r[:n])) + "…"
+	}
+	return devices.Safe(*s)
+}
+
+// commentMove is comments hold|remove|restore|unsilence (design §5): each
+// names the author it believes the comment has and, when it has a
+// decision, the revision read; then one transaction does the move and its
+// decision, and one line says what happened: the comment, its new state,
+// the author, the site, the time, the first 80 characters, and the
+// decision with its revision.
+func (e *Env) commentMove(ctx context.Context, verb, idArg string, flags map[string]string) error {
+	id, err := ids.Parse(idArg)
+	if err != nil {
+		return errors.New("a comment id is needed")
+	}
+	account, err := e.targetAccount(ctx, flags)
+	if err != nil {
+		return err
+	}
+	rev, err := optRev(flags)
+	if err != nil {
+		return err
+	}
+	now := e.Clock.Now()
+	silentFlag, mistake := flags["silent"] == "1", flags["mistake"] == "1"
+	if silentFlag && verb != "remove" {
+		return errors.New("--silent is only for comments remove")
+	}
+	if mistake && verb != "restore" {
+		return errors.New("--mistake is only for comments restore and unban")
+	}
+	// The comment as read (comments show's incarnation): a hold, removal
+	// or restore never acts on a comment posted again under the id since
+	// (lead, 2026-12-11; restore by the sweep: a comment the previous build
+	// held or removed has no decision, so no --rev names it). unsilence
+	// needs --rev, of a decision that keeps its id from being used again.
+	// Optional for now, with a warning, until the moderation tool passes it.
+	var incarnation *string
+	named := verb == "hold" || verb == "remove" || verb == "restore"
+	if v, ok := flags["incarnation"]; ok {
+		if v == "" {
+			return errors.New("--incarnation <token> (comments show) is needed with the flag")
+		}
+		if !named {
+			return errors.New("--incarnation is only for comments hold, remove and restore")
+		}
+		incarnation = &v
+	} else if named {
+		e.warnf("warning: no --incarnation: the comment is not checked to be the one you read (comments show prints it)\n")
+	}
+	var rule *int
+	// The audit row goes in the move's own transaction: a move is never
+	// committed without it (repeat counts read ops_log).
+	t := comments.Target{Account: account, Rev: rev, Incarnation: incarnation, By: e.operator(), Now: now,
+		Moved: func(ctx context.Context, tx pgx.Tx, res *comments.Result) error {
+			logNote := id.String()
+			switch {
+			case silentFlag:
+				// The reason stays on the decision alone (deleted with it and
+				// with the account); the log keeps ids only.
+				logNote += ": silent"
+			case mistake:
+				logNote += ": mistake: " + res.Note
+			}
+			if err := e.logRowIn(ctx, tx, "comments "+verb, res.Author, nil, rule, logNote); err != nil {
+				return err
+			}
+			return e.moveFields(ctx, tx, id, res, rule, silentFlag)
+		}}
+	if e.op != nil {
+		// A hold that changed nothing writes no row of its own: the op's row,
+		// in the same transaction.
+		t.Unmoved = func(ctx context.Context, tx pgx.Tx, res *comments.Result) error {
+			if err := e.recordOp(ctx, tx, "comments "+verb, nil, nil, false); err != nil {
+				return err
+			}
+			return e.moveFields(ctx, tx, id, res, rule, silentFlag)
+		}
+	}
+	var res *comments.Result
+	switch verb {
+	case "hold":
+		res, err = comments.Hold(ctx, e.Pool, id, t)
+	case "remove":
+		n, perr := strconv.Atoi(flags["rule"])
+		if perr != nil || n < 1 || n > maxRule {
+			return errors.New("--rule <1-11> is needed")
+		}
+		rule = &n
+		var silent *comments.Silent
+		if silentFlag {
+			silent = &comments.Silent{Reason: strings.TrimSpace(flags["reason"])}
+		} else if flags["reason"] != "" {
+			return errors.New("--reason is only for --silent")
+		}
+		res, err = comments.Remove(ctx, e.Pool, id, t, n, silent)
+	case "restore":
+		res, err = comments.Restore(ctx, e.Pool, id, t, mistake)
+	case "unsilence":
+		res, err = comments.Unsilence(ctx, e.Pool, id, t)
+	}
+	if err != nil {
+		return err
+	}
+	author := "deleted account"
+	if res.Author != nil {
+		author = e.handleOf(ctx, *res.Author)
+	}
+	line := fmt.Sprintf("%s: %s", id, map[string]string{"hold": "held", "remove": "removed", "restore": "visible", "unsilence": "unsilenced"}[verb])
+	if res.Note != "" && strings.HasPrefix(res.Note, "already") {
+		line = fmt.Sprintf("%s: %s", id, res.Note)
+	}
+	if rule != nil {
+		line += fmt.Sprintf(" (rule %d)", *rule)
+	}
+	if silentFlag {
+		line += " silently"
+	}
+	line += fmt.Sprintf("  %s  %s  %s  %q", author, devices.Safe(res.Host), now.UTC().Format(time.RFC3339), clip(res.Body, 80))
+	if res.Event != nil {
+		line += fmt.Sprintf("  decision %s rev %d %s", res.Event.ID, res.Event.Rev, res.Event.State)
+	}
+	if res.Note != "" && !strings.HasPrefix(res.Note, "already") {
+		line += "  (" + res.Note + ")"
+	}
+	e.printf("%s\n", line)
+	return nil
+}
+
+// moveFields are a comment move's members of its --json object, as its
+// transaction leaves them.
+func (e *Env) moveFields(ctx context.Context, tx pgx.Tx, id ids.ID, res *comments.Result, rule *int, silent bool) error {
+	if e.op == nil {
+		return nil
+	}
+	dec, err := decisionIn(ctx, tx, res.Event, false)
+	if err != nil {
+		return err
+	}
+	var note any
+	if res.Note != "" {
+		note = res.Note
+	}
+	e.set(map[string]any{
+		"comment":  map[string]any{"id": id, "state": res.State, "rule": rule, "silent": silent, "author": res.Author},
+		"decision": dec, "note": note})
+	return nil
+}
+
 // note joins a host and the owner's words for an ops_log row.
 func note(host, text string) string {
 	if text == "" {
@@ -117,15 +289,21 @@ func (e *Env) commentsShow(ctx context.Context, s string) error {
 		var likes, replies int
 		var created time.Time
 		var expires *time.Time
-		err := e.Pool.QueryRow(ctx, `SELECT host, parent_id, account_id, body, state, like_count, reply_count, created_at, expires_at
-			FROM comments WHERE id = $1`, id).Scan(&host, &parent, &author, &body, &state, &likes, &replies, &created, &expires)
+		var tok comments.IncarnationParts
+		// The token in the same statement as the text (review 92-1).
+		err := e.Pool.QueryRow(ctx, `SELECT host, parent_id, account_id, body, state, like_count, reply_count, created_at, expires_at, `+comments.IncarnationSQL+`
+			FROM comments c WHERE id = $1`, id).Scan(append([]any{&host, &parent, &author, &body, &state, &likes, &replies, &created, &expires}, tok.Dest()...)...)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, comments.ErrNoComment
 		}
 		if err != nil {
 			return nil, err
 		}
-		e.printf("%s %s  %s  host %s  posted %s ago  likes %d  replies %d\n", label, id, state, devices.Safe(host), age(now, created), likes, replies)
+		if label != "Parent" {
+			e.afterRead("comment")
+		}
+		inc := tok.Token(created)
+		e.printf("%s %s  %s  host %s  posted %s ago  likes %d  replies %d  incarnation %s\n", label, id, state, devices.Safe(host), age(now, created), likes, replies, inc)
 		if expires != nil {
 			e.printf("    expires %s\n", expires.UTC().Format(time.RFC3339))
 		}
@@ -148,6 +326,22 @@ func (e *Env) commentsShow(ctx context.Context, s string) error {
 	parent, err := show("Comment", id)
 	if err != nil {
 		return err
+	}
+	if ev, err := e.eventPin(ctx, id); err != nil {
+		return err
+	} else if ev != nil {
+		phase := ""
+		if ev.Phase != nil {
+			phase = *ev.Phase
+		}
+		line := fmt.Sprintf("    Decision %s  %s  rev %d (pass --rev %d)", ev.ID, phase, ev.Rev, ev.Rev)
+		if ev.Silent {
+			line += "  silent"
+		}
+		if ev.CanRetract {
+			line += "  nobody told yet (--mistake retracts)"
+		}
+		e.printf("%s\n", line)
 	}
 	if parent != nil {
 		if _, err := show("Parent", *parent); err != nil && !errors.Is(err, comments.ErrNoComment) {
@@ -186,6 +380,7 @@ type commentReport struct {
 	State    string
 	Outcome  *string
 	Hold     bool
+	Rev      int
 }
 
 func (r *commentReport) status() string {
@@ -196,14 +391,14 @@ func (r *commentReport) status() string {
 }
 
 func (e *Env) commentReports(ctx context.Context, where string, args ...any) ([]*commentReport, error) {
-	rows, err := e.Pool.Query(ctx, `SELECT id, comment_id, reporter, category, note, host, author, body_copy, created_at, state, outcome, hold
+	rows, err := e.Pool.Query(ctx, `SELECT id, comment_id, reporter, category, note, host, author, body_copy, created_at, state, outcome, hold, rev
 		FROM comment_reports WHERE `+where, args...)
 	if err != nil {
 		return nil, err
 	}
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (*commentReport, error) {
 		var r commentReport
-		err := row.Scan(&r.ID, &r.Comment, &r.Reporter, &r.Category, &r.Note, &r.Host, &r.Author, &r.Body, &r.Created, &r.State, &r.Outcome, &r.Hold)
+		err := row.Scan(&r.ID, &r.Comment, &r.Reporter, &r.Category, &r.Note, &r.Host, &r.Author, &r.Body, &r.Created, &r.State, &r.Outcome, &r.Hold, &r.Rev)
 		return &r, err
 	})
 }
@@ -249,7 +444,7 @@ func (e *Env) commentReportsList(ctx context.Context) error {
 // commentReportShow is `reports show` for a comment report.
 func (e *Env) commentReportShow(ctx context.Context, r *commentReport) error {
 	now := e.Clock.Now()
-	e.printf("Comment report %s  %s  category %d  received %s ago\n", r.ID, r.status(), r.Category, age(now, r.Created))
+	e.printf("Comment report %s  %s  rev %d  category %d  received %s ago\n", r.ID, r.status(), r.Rev, r.Category, age(now, r.Created))
 	if r.Hold {
 		e.printf("ON HOLD\n")
 	}
@@ -260,6 +455,11 @@ func (e *Env) commentReportShow(ctx context.Context, r *commentReport) error {
 	e.printf("Host: %s\nComment: %s (comments show)\n", devices.Safe(r.Host), r.Comment)
 	if r.Author != nil {
 		e.printf("Author: %s  %s\n", e.handleOf(ctx, *r.Author), *r.Author)
+		if rep, err := e.repeat(ctx, *r.Author); err != nil {
+			return err
+		} else if t := rep.text(); t != "" {
+			e.printf("%s\n", t)
+		}
 	}
 	e.printf("Text when reported: %s\n", devices.Safe(r.Body))
 	if err := e.printMentions(ctx, "Mentions when reported", `SELECT x->>'account_id', x->>'handle', (x->>'s')::int, (x->>'l')::int, x->>'name'
@@ -273,7 +473,7 @@ func (e *Env) commentReportShow(ctx context.Context, r *commentReport) error {
 }
 
 // commentReportClose is `reports close` for a comment report.
-func (e *Env) commentReportClose(ctx context.Context, r *commentReport, outcome, text string) error {
+func (e *Env) commentReportClose(ctx context.Context, r *commentReport, outcome, text string, rev *int) error {
 	if outcome == "banned" {
 		banned := 0
 		if r.Author != nil {
@@ -282,36 +482,18 @@ func (e *Env) commentReportClose(ctx context.Context, r *commentReport, outcome,
 				return err
 			}
 		}
-		if banned == 0 {
+		if banned == 0 && !(r.State == "closed" && r.Outcome != nil && *r.Outcome == outcome) {
 			return errors.New("refused: the reported comment's author is not banned")
 		}
 	}
-	if _, err := e.Pool.Exec(ctx, `UPDATE comment_reports SET state = 'closed', outcome = $2, closed_at = $3 WHERE id = $1`,
-		r.ID, outcome, e.Clock.Now()); err != nil {
-		return err
-	}
-	e.printf("closed: %s\n", outcome)
-	return e.logRow(ctx, "reports close "+outcome, nil, &r.ID, nil, text)
-}
-
-// commentReportHold is `reports hold` for a comment report.
-func (e *Env) commentReportHold(ctx context.Context, r *commentReport, onOff, reason string) error {
-	var err error
-	if onOff == "on" {
-		_, err = e.Pool.Exec(ctx, `UPDATE comment_reports SET hold = true, hold_reason = $2 WHERE id = $1`, r.ID, reason)
-	} else {
-		_, err = e.Pool.Exec(ctx, `UPDATE comment_reports SET hold = false, hold_released_at = $2 WHERE id = $1 AND hold`, r.ID, e.Clock.Now())
-	}
-	if err != nil {
-		return err
-	}
-	e.printf("hold %s\n", onOff)
-	return e.logRow(ctx, "reports hold "+onOff, nil, &r.ID, nil, reason)
+	host := r.Host
+	return e.closeReport(ctx, closing{table: "comment_reports", idColumn: "id", id: r.ID, reporter: &r.Reporter, received: r.Created, host: &host},
+		outcome, text, rev)
 }
 
 // commentReportForBan checks `ban --comment-report`: the reported
 // comment's author must be the account.
-func (e *Env) commentReportForBan(ctx context.Context, id string, account ids.ID) (*ids.ID, error) {
+func (e *Env) commentReportForBan(ctx context.Context, id string, account ids.ID) (*auth.Evidence, error) {
 	r, err := e.commentReport(ctx, id)
 	if err != nil {
 		return nil, err
@@ -322,7 +504,7 @@ func (e *Env) commentReportForBan(ctx context.Context, id string, account ids.ID
 	if r.Author == nil || *r.Author != account {
 		return nil, fmt.Errorf("refused: the reported comment was not written by that account. Nothing changed")
 	}
-	return &r.ID, nil
+	return &auth.Evidence{ID: r.ID, Reporter: r.Reporter, Received: r.Created}, nil
 }
 
 // printMentions prints a comment's mentions (docs/research/comment-mentions-design.md

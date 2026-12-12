@@ -1,3 +1,4 @@
+import BrowserCore
 import Foundation
 import MessagesCore
 
@@ -83,7 +84,16 @@ struct MessagesAPI: Sendable {
     static func error(status: Int, data: Data, response: HTTPURLResponse) -> APIError {
         let head = try? JSONDecoder().decode(ErrorHead.self, from: data)
         let retry = head?.retry_after_s ?? response.value(forHTTPHeaderField: "Retry-After").flatMap(Double.init)
-        return .http(status: status, code: head?.error ?? "http_\(status)", body: data, retryAfter: retry)
+        return .http(status: status, code: head?.error ?? "http_\(status)", body: data, retryAfter: retry.flatMap(Self.retryAfter))
+    }
+
+    /// A server's wait, as the client uses it: finite and within `messagesRetryAfterRange`
+    /// (every caller turns it into whole milliseconds, which a negative or huge value would trap);
+    /// anything else is no wait said.
+    static func retryAfter(_ seconds: Double) -> TimeInterval? {
+        guard seconds.isFinite else { return nil }
+        let range = FixedChoices.messagesRetryAfterRange
+        return min(max(seconds, range.lowerBound), range.upperBound)
     }
 
     /// Sends and returns the 2xx body, or throws `APIError`.

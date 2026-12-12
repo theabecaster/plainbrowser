@@ -305,7 +305,10 @@ struct AutoFillCardEditor: View {
     @State private var didAppear = false
     /// The app is not in front: the card is not drawn, so the app switcher's picture has none.
     @State private var isCovered = false
+    /// The name's focus (a SwiftUI field).
     @FocusState private var focus: Field?
+    /// The number's or the expiry's focus (UIKit fields, `CardTextField`).
+    @State private var cardFocus: Field?
 
     enum Field { case number, expiry, name }
 
@@ -316,6 +319,7 @@ struct AutoFillCardEditor: View {
                     Section {
                         Button {
                             focus = nil
+                            cardFocus = nil
                             isScanning = true
                         } label: {
                             Label(AutoFillRules.scanCardTitle, systemImage: Glyph.scanCard.rawValue)
@@ -326,28 +330,15 @@ struct AutoFillCardEditor: View {
                 }
                 Section {
                     NamedField("Card Number", isEmpty: number.isEmpty) {
-                        // Vertical: at the accessibility sizes the number wraps instead of scrolling
-                        // its last digits out of view. The number pad has no Return to add a line.
-                        TextField("Card Number", text: $number, prompt: fieldPrompt("Card Number"), axis: .vertical)
-                            .textContentType(.creditCardNumber)
-                            .keyboardType(.numberPad)
-                            .focused($focus, equals: .number)
-                            .onChange(of: number) { _, typed in
-                                let grouped = CardNumber.grouped(String(typed.filter(\.isNumber).prefix(19)))
-                                if grouped != typed { number = grouped }
-                            }
-                            .accessibilityIdentifier("autoFill.field.number")
+                        // Wraps: at the accessibility sizes the number's last digits stay in view.
+                        CardTextField(title: "Card Number", kind: .number, text: $number, isFocused: cardFocus == .number) {
+                            moveCardFocus(.number, took: $0)
+                        }
                     }
                     NamedField("Expires", isEmpty: expiry.isEmpty) {
-                        TextField("Expires MM/YY", text: $expiry, prompt: fieldPrompt("Expires MM/YY"))
-                            .textContentType(.creditCardExpiration)
-                            .keyboardType(.numberPad)
-                            .focused($focus, equals: .expiry)
-                            .onChange(of: expiry) { old, typed in
-                                let shaped = Self.shapedExpiry(typed, was: old)
-                                if shaped != typed { expiry = shaped }
-                            }
-                            .accessibilityIdentifier("autoFill.field.expiry")
+                        CardTextField(title: "Expires MM/YY", kind: .expiry, text: $expiry, isFocused: cardFocus == .expiry) {
+                            moveCardFocus(.expiry, took: $0)
+                        }
                     }
                     NamedField("Name on Card", isEmpty: name.isEmpty) {
                         TextField("Name on Card", text: $name, prompt: fieldPrompt("Name on Card"))
@@ -398,7 +389,7 @@ struct AutoFillCardEditor: View {
                     expiry = String(format: "%02d/%02d", month, year % 100)
                 }
                 // What the camera can't read reliably is asked for next.
-                focus = expiry.isEmpty ? .expiry : .name
+                if expiry.isEmpty { cardFocus = .expiry } else { focus = .name }
             }
         }
         .onAppear {
@@ -411,7 +402,7 @@ struct AutoFillCardEditor: View {
             } else if startsScanning, CardScannerView.isSupported {
                 isScanning = true
             } else {
-                focus = .number
+                cardFocus = .number
             }
         }
     }
@@ -430,7 +421,7 @@ struct AutoFillCardEditor: View {
     /// is complete enough to judge (never while the user is still typing the number).
     private var problem: String? {
         let digits = number.filter(\.isNumber)
-        if digits.count >= 15, focus != .number, !CardNumber.isValid(digits) { return "Check the card number." }
+        if digits.count >= 15, cardFocus != .number, !CardNumber.isValid(digits) { return "Check the card number." }
         if expiry.count >= 5, CardNumber.expiry(from: expiry) == nil { return "Check the expiry date." }
         return model.errorMessage
     }
@@ -444,14 +435,9 @@ struct AutoFillCardEditor: View {
         }
     }
 
-    /// "0329" becomes "03/29" as it is typed; deleting back over the slash takes it too.
-    static func shapedExpiry(_ typed: String, was old: String) -> String {
-        let digits = String(typed.filter(\.isNumber).prefix(4))
-        if typed.count < old.count, old.hasSuffix("/") { return String(digits.dropLast()) }
-        if digits.count >= 2 { return String(digits.prefix(2)) + "/" + String(digits.dropFirst(2)) }
-        // A first digit over 1 can only be a one-digit month.
-        if let first = digits.first, digits.count == 1, first > "1" { return "0\(first)/" }
-        return digits
+    /// A card field took or left the keyboard: the editor's focus follows it.
+    private func moveCardFocus(_ field: Field, took: Bool) {
+        if took { cardFocus = field } else if cardFocus == field { cardFocus = nil }
     }
 }
 

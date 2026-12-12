@@ -111,8 +111,19 @@ does not exist.
 - A failed test runs once more, alone. If it passes, it is **FLAKY**: the summary says so, and it
   goes into `build/flaky.log` (time, lane, commit, test). The run counts as passed, never silently.
   The macOS `swift test` run and the simulator runs do the same: every failure of a run that
-  reached all its tests is collected first, then the failed ones run once more, together. Only a
-  run cut short (a crash) fails without the second try.
+  reached all its tests is collected first, then the failed ones run once more, together. A
+  `swift test` run cut short (a crash) fails without the second try. On the simulator, tests a
+  crash or a stopped runner kept the first run from reaching are named and join the second try.
+  The second try asks each test by its own id (a Swift Testing function keeps its parentheses,
+  even one named `test...()`). Every test it did not pass is named, failed or not run; one it
+  did not run is never counted as passed. The retry checks test by test, so a plan has one
+  configuration: a test listed twice fails the run instead of a retry. A bundle the list names
+  whole (Swift Testing bundles, whose tests xcodebuild does not list one by one) counts as reached
+  when every test of it the run reports ended without failing; otherwise the whole bundle goes to
+  the second try.
+- A run that ended cleanly but where every test asked skipped itself (a test for another kind of
+  screen) reads **SKIPPED**, never PASS, and names them; it does not fail the run. A run that
+  asked for tests and ran none, or fewer than its list holds, is never a pass.
 - A test that flakes twice in a week goes into `PlainUITests/quarantine.txt` with a date, a reason
   and the lane that fixes it. Tiers 1 and 2 skip it; tier 3 still runs it.
 - A test that fails twice is a failure.
@@ -161,21 +172,18 @@ seeds) run only with `PLAIN_SLOW_TESTS=1`. Tier 3 sets it; tiers 1 and 2 leave i
 
 ## CI
 
-`.github/workflows/ci.yml`, on GitHub's free hosted runners (never a larger runner label):
+No test runs on GitHub Actions. The owner stopped all Actions use for tests on 2026-12-11: every
+build, test and matrix job runs on the test Macs through the job queue ("Waiting in the queue").
 
-- **Push to `dev`:** `swift test`, the package tests on an iPhone 17 simulator, and the Check
-  plan on the iPhone 17. This is the record `scripts/testflight.sh` reads.
-- **Nightly, 09:17 UTC, on `dev`:** tier 3. `swift test` with the slow tests, the package tests on
-  iOS, Smoke in 3 shards each on the iPhone Duo and iPhone 17, and Wide in 2 shards on an iPad.
-  GitHub runs schedules only from the default branch (`main`), so the nightly starts once this
-  `ci.yml` reaches `main`. Until then, start it by hand: Actions, CI, Run workflow.
-- **The server (Go, `server/`), on every push to `dev` and nightly:** `go vet ./...`, then
-  `server/scripts/test.sh -race ./...` on an Ubuntu runner, against a throwaway Postgres from the
-  runner's own install (the flow tests need it). A `ci/**` request runs it with `"server": true`.
-- **`ci/**` branches:** `scripts/ci.sh`, as before.
-- A hosted failure is a filter, not a verdict (`docs/research/build-test-speed.md`, 2.2). The
-  3-core runners time out tests that pass on a test Mac. Each UI job prints `rerun:` lines; rerun
-  those on a test Mac before you call them failures.
+- `.github/workflows/ci.yml` starts by hand only (`workflow_dispatch`). Do not start it. Nothing
+  starts on a push to `dev`, on a schedule, or on a `ci/**` branch.
+- `scripts/ci.sh` pushed a `ci/**` branch to start a hosted run. That push starts nothing now: do
+  not use it.
+- The record for a commit is a passing `check.sh --merge` or `--all` of the same tree
+  ("Where results go"). The server (Go, `server/`) is tested the same way, on a test Mac:
+  `go vet ./...`, then `server/scripts/test.sh -race ./...`.
+- `.github/workflows/uptime.yml` is not a test: it asks the production addresses every 10 minutes
+  from `main` (`docs/messages-prod-deploy.md`, section 1).
 
 ## Where results go
 
@@ -185,7 +193,7 @@ seeds) run only with `PLAIN_SLOW_TESTS=1`. Tier 3 sets it; tiers 1 and 2 leave i
 - A tier-2 or tier-3 result for a committed, clean tree goes into `plain-check.log` in the
   repository's shared git folder, so every worktree on this Mac sees it.
 - `scripts/check.sh --status [rev]` says whether a commit has a green tier-2 result: a passing
-  `check.sh --merge` or `--all` of the same tree, or the CI run for the push to `dev`.
+  `check.sh --merge` or `--all` of the same tree.
   `scripts/testflight.sh` runs it and warns when there is none. It never blocks a release.
 
 ## Other runners
@@ -196,4 +204,3 @@ seeds) run only with `PLAIN_SLOW_TESTS=1`. Tier 3 sets it; tiers 1 and 2 leave i
 - `scripts/matrix.sh`: screenshots per screen class for UI changes. Narrow it to the screens the
   change touches with `--rows` and `-only-testing:` (`docs/device-matrix.md`).
 - `scripts/perf-ab.sh`, `scripts/perf-gate.sh`: perf (`docs/development.md`).
-- `scripts/ci.sh`: any of the above on hosted runners, for a lane.

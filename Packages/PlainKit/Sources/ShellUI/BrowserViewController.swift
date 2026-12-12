@@ -2161,13 +2161,11 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         } else {
             controller.modalPresentationStyle = .pageSheet
             if let sheet = controller.sheetPresentationController {
-                sheet.prefersGrabberVisible = true
                 sheet.preferredCornerRadius = Radius.large * 2
-                sheet.detents = [.custom(identifier: .init("fitted")) { [weak controller] context in
-                    guard let controller else { return context.maximumDetentValue }
-                    return min(controller.fittingHeight(width: controller.view.bounds.width), context.maximumDetentValue)
-                }]
-                sheet.prefersScrollingExpandsWhenScrolledToEdge = false
+                // Sized to its content, on the bottom edge on a phone on its side too (`fitContent`).
+                sheet.fitContent { [weak controller] in
+                    controller.map { $0.fittingHeight(width: $0.view.bounds.width) }
+                }
             }
         }
         controller.onDismissed = { [weak self] in self?.sheetDidClose() }

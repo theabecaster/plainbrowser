@@ -17,7 +17,7 @@ func (e *env) lastCode(to string) string {
 	e.t.Helper()
 	sent := e.mail.Sent()
 	for i := len(sent) - 1; i >= 0; i-- {
-		if sent[i].To == to {
+		if sent[i].To == to && strings.HasSuffix(sent[i].Subject, "is your Plain code") {
 			m := codeInMail.FindStringSubmatch(sent[i].Text)
 			if m == nil {
 				e.t.Fatalf("no code in %q", sent[i].Text)

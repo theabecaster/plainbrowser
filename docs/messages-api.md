@@ -94,6 +94,7 @@ The server checks, on every request, after the session (auth spec):
 | People Nearby (§8A) | A bound session, for its own account; resolve only while the caller has a live token |
 | Site Comments reads (`read`, `replies`, `get`, `one`; §16a) | Anyone: no session, and `Authorization` is never read |
 | Site Comments writes (§16a) | A bound session; delete for the comment's author only |
+| Moderation notices (§12b) | Any session of the account, banned, unbound or without a handle too; its own entries only |
 
 Anything else is 403 `forbidden` (404 `not_found` where existence itself is private: conversations
 and attachments to non-members).
@@ -124,7 +125,7 @@ Auth §4A owns the rules. The wire:
 |---|---|---|
 | `POST /v1/account/identity` (idem) | `device_id`, `account_key`, `list` {`dl`, `sig`} (version 1, this device only), `prekeys` [{`pk`, `sig`}] (5 windows) | 200 `{"version": 1}`. First device of a new account; binds the session to `device_id`. 409 `identity_exists` if the account already has a key |
 | `POST /v1/devices` (idem) | `device_id`, `list` (current + 1, adding `device_id`; it may remove other devices in the same version, protocol §5 "Returning"), `prekeys` | 200 `{"version": n}`. A new device of an existing account, or a phone returning after its session ended; binds the session. 409 `version_conflict` with the current list. 400 `too_many_devices` when the new list holds more than 5 |
-| `POST /v1/account/identity/replace` (idem) | `device_id` (new), `account_key`, `list`, `prekeys` | 200 `{"version": n}`. Protocol §6; binds the session to the new `device_id`. 403 `reauth_required` |
+| `POST /v1/account/identity/replace` (idem) | `device_id` (new), `account_key`, `list`, `prekeys` | 200 `{"version": n}`. Protocol §6; binds the session to the new `device_id`. 403 `reauth_required`. 429 `rate_limited` with `retry_after_s` after 3 replacements in 24 hours (review accounts exempt; checked before the grant is spent). Ends every other session of the account, bound or unbound, with the reason `device_replaced`, and queues one email to the account's address (§4D) |
 | `PUT /v1/account/devices` | `list` {`dl`, `sig`} | 200 `{"version": n}`. Removals and other changes by a bound device. 409 `version_conflict` with the current list |
 | `GET /v1/accounts/{account_id}/devices` | — | 200, below. 404 `not_found` |
 | `GET /v1/accounts/{account_id}/devices/history?after=v&limit=n` | — | 200 `{"lists": [{"dl", "sig"}]}`: lists with version > `v`, ascending, `limit` ≤ 100 (default 100). Includes lists signed by retired keys (protocol §5, §10) |
@@ -253,6 +254,39 @@ account's devices accepted, kept once per record id, numbered per account by `po
   event, signed in, with no error shown: history arrives late, never lost. `/readyz` shows
   `history_reads` from 80 % of the service's budget (operations 9.2).
 - **Deletion:** the records, the forgotten ids and the head go with the account (operations 5.1).
+
+## 4D. A new device's journey (2026-12-09, docs/research/key-recovery-design.md)
+
+**Start Fresh** (`identity/replace`, §4): limited to 3 in 24 hours per account, counted from
+`retired_account_keys` under the account lock; review accounts (`email_identities.review`) are
+exempt. The replacing transaction ends every other session of the account and writes one
+`start_fresh_mail` row; the minute job `start_fresh_mail` sends one text-only email ("Your Plain
+messages were reset": what happened, then three steps if it was not you; no link) to the account's address when it has one and it is not a
+review address, counted against the daily send budget. The row goes once the email is sent or
+can never be (no address, a review address, the account gone); a failed send (the budget, the mail
+provider, a restart mid-send) is tried again after 10 minutes, each wait twice the last, 9 tries
+(about 42 hours) before it is dropped and logged.
+
+**Use Another Device** (protocol §6A): a relay of bytes the server cannot open.
+
+| Method and path | Caller | Body | Answer |
+|---|---|---|---|
+| `GET /v1/account/joins/status` | any session with a handle | — | 200 `{"can_join": "ready" \| "update" \| "none"}`: `ready` when a device of the account that is not signed out reported `joins`; `update` when such devices exist and none did; `none` otherwise and for review accounts |
+| `POST /v1/account/joins` | unbound session | `{"join_id" (16 bytes), "kind" (1 iPhone, 2 iPad), "commit" (32 bytes)}` | 201 `{"expires_in_s": 600}`. A session keeps 2 live unanswered joins; a third deletes the oldest unanswered one (an answered join stays until it is read or expires). 403 `join_unavailable` for a review account, `forbidden` for a bound session. Sends `join` `{join_id, kind, expires_in_s}` to the account's streams |
+| `DELETE /v1/account/joins/{join_id}?reason=cancelled\|failed` | the registering session | — | 204. Sends `join_ended` `{join_id, reason}` |
+| `GET /v1/account/joins/live` | bound | — | 200 `{"joins": [{join_id, kind, expires_in_s}]}`: live joins not yet answered |
+| `GET /v1/account/joins/{join_id}` | bound, same account | — | 200 `{kind, commit, at_cap}`; one 404 `not_found` for expired, answered or another account's. `at_cap`: the account has 5 live devices (signed-out and dormant ones do not count: enrollment drops or evicts them) |
+| `PUT /v1/account/joins/{join_id}` | bound, a device in the current list | `{"enc" (32 bytes), "blob" (16 to 512 bytes)}` | 204 once; 409 `join_used` after. Sends `join_ended` `{join_id, "sent"}` |
+| `GET /v1/account/joins/mine/blob` | the registering session | — | 204 until one of its joins is answered, then 200 `{join_id, enc, blob}` until it enrolls, deletes it, or it expires (reading does not consume it) |
+| `PUT /v1/devices/me/joins` | bound | — | 204: this build can scan a join code |
+
+`POST /v1/devices` takes `"joins": true` too. Enrolling deletes the session's joins
+(`join_ended` `used`); a session that ends (Sign Out, an expiry, a replacement) takes its joins
+with it (`join_ended` `cancelled`, in the same transaction); `identity/replace` and account
+deletion delete the account's. Joins live 10
+minutes; every read checks the expiry and the minute job `expire_joins` deletes them. The
+`join` and `join_ended` events are ephemeral (§6 "Event stream"): a device that opens Plain later
+reads `/joins/live`.
 
 ## 5. Conversations, commits and bundles
 
@@ -832,6 +866,98 @@ as on every route. Every member below is required and no other is accepted (400 
 - Fixture: `docs/messages-fixtures/ai-reports.json` (query cuts, URL cases, bodies and answers),
   read by the Go handler tests and the app's tests.
 
+### 12b. Moderation notices (2026-12-09, branch `mod-notices`)
+
+The affected person's side of moderation (docs/research/mod-notices-design.md §4, §6, §7). What
+Plain did to the person's own comment or account, the rule, and an appeal; and, for a person
+who reported, whether Plain acted. The server records every decision whatever the flag says;
+the four routes below answer only while `PLAIN_MOD_NOTICES` is `routes` or `all` (default
+`off`): otherwise every one is 404 `not_found`, and the app shows no Notices row and keeps the
+ban notice's support link.
+
+All four take any session of the account, **banned, unbound or without a handle too**
+(`NeedBanOK`), read and write only the caller's own entries, and answer `Cache-Control:
+no-store`. Another person's id, a silent entry and a retracted one are 404 `not_found`.
+
+**Notice**, the one shape every route returns (times are Unix milliseconds):
+
+```
+Notice = {
+  "id": "<uuid>",            // the decision
+  "rev": 3,                  // rises at each change the person should hear of
+  "kind": "comment" | "ban" | "report",
+  "phase": "hidden" | "removed" | null,         // comment only
+  "rule": 1..11 | null,                         // null for a hidden comment and for a report entry
+  "auto": false,             // true only while a comment is hidden by the automatic hold (reports by 3+ people)
+  "basis": "comments" | "messages" | "account" | null,  // ban only: what it was for
+  "at": <ms>,                // when the restriction began (a report entry: when the report was sent)
+  "changed_at": <ms>,
+  "host": "example.com" | null,                 // comment, and a comment report's site
+  "text": "…" | null,        // the person's own comment text as it was; null for a ban and a report entry
+  "state": "active" | "reversed" | "closed",    // closed: the author deleted the comment; a report entry is always closed
+  "restored": true | false | null,              // a reversed comment: readable again or not
+  "outcome": "acted" | "no_action" | null,      // report entry only: "Plain acted on it." / "No rule was broken."
+  "appeal": null | {"state": "waiting" | "upheld" | "reversed" | "withdrawn", "at": <ms>,
+                    "answered_at": <ms> | null, "answer": "kept" | "rule" | "context" | null,
+                    "note": "…" | null},        // of the current decision only
+  "can_appeal": true,        // active, not yet appealed, shown, window open
+  "appeal_until": <ms> | null,                  // null until the decision has been shown
+  "seen": true,              // seen_rev >= rev
+  "toast": false,            // this revision deserves a toast, no app has acknowledged it, and the decision is still its target's
+  "claimed": false           // seen, this session's acknowledgment counted it, and the decision is still its target's: its toast alone
+}
+```
+
+No member carries a reporter, a report's words or a count of reports. A value the app does not
+know (`kind`, `phase`, `answer`, `outcome`) shows the entry's date and "Questions:
+plainbrowser.com/support". Answer codes: `kept` "Plain kept its decision.", `rule` "This broke
+the rule named above.", `context` "Plain looked at the comments around it."; `note` is the
+operator's own words (at most 280 characters, no links, no other handles).
+
+| Route | Answers |
+|---|---|
+| `GET /v1/account/notices[?before=<cursor>]` | 200 `{"notices": [Notice], "unseen": n, "next": "<cursor>" \| null}`. Order: the standing ban; entries with a waiting appeal; unseen ones; the rest; inside each, newest `changed_at` first. 50 a page; pass `next` as `before` for the next. A cursor the server did not make: 400 `bad_request`. Reading changes nothing |
+| `GET /v1/account/notices/{id}` | 200 `{"notice": Notice}` |
+| `POST /v1/account/notices/seen` `{"seen": [{"id": "<uuid>", "rev": 3}]}` | 1 to 50 entries. The app sends this **before** it draws an entry (a toast, or a row on Notices) at that revision. A `rev` equal to the entry's marks it seen and, the first time the current decision is shown, sets `appeal_until` (90 days). An older `rev` changes nothing; a higher one refuses the whole call, 400 `bad_request`. 200 `{"notices": [Notice]}`: each named entry as it now stands (a retracted or unknown id is left out). Show what comes back, and acknowledge a newer `rev` in turn. Of two phones that acknowledge the same revision at once, only the one whose entry comes back `"claimed": true` shows its toast |
+| `POST /v1/account/notices/{id}/appeal` `{"text": "…", "phase": "hidden" \| "removed" \| "ban", "rev": 3}` | 200 `{"notice": Notice}`. 400 `bad_request` (text out of bounds, a member missing); 404 `not_found`; 409 `changed` with `"notice"` (the phase or revision moved on: show the new decision, keep the draft); 409 `appeal_exists` with `"notice"` (a lost answer: show it); 409 `appeal_closed` with `"notice"` (not active, not yet acknowledged as shown, or past `appeal_until`); 409 `moved` with `"notice"` (the decision's target changed since it, by the previous build during a deploy, and the server has not decided again yet: nothing is stored; the app, which does not know the code, keeps the words and offers Try Again); 429 `rate_limited` |
+
+The appeal's text: line breaks become spaces; control, format and bidi characters are dropped;
+the ends are trimmed; then 10 to 1,000 characters (Unicode scalars) and at most 4,000 bytes. The
+app mirrors 10 and 1,000 in `FixedChoices` (`moderationAppealMinCharacters`,
+`moderationAppealMaxCharacters`). One appeal per decision, ever: a hold and the removal after it
+are two decisions, so a removal can be appealed after its hold was.
+
+Limits (all on the server): reads 120 an hour per account (`notices_read`; every appeal call, refused
+or malformed or not, counts as one, before its body is read); acknowledgments 120 an
+hour per account (`notices_seen`); appeals 3 a day per account, 3 a day per device (a bound
+session's), 10 a day per source address (`appeal_account`, `appeal_device`, `appeal_addr`). A
+refused or failed appeal counts toward none of these three (only toward the reads, as every
+signed-in, well-formed appeal call does).
+
+**The push** (`PLAIN_MOD_NOTICES=all`): a plain alert, not the message pipeline, for a ban, an
+unban, an appeal's answer, and the reversal of a removal the person was shown: payload exactly
+`{"aps": {"alert": {"loc-key": "An update about your account"}, "mutable-content": 1}}`, collapse id
+`plain.account`, no rule, site or handle. `mutable-content` lets the app's notification extension
+show Plain's quiet signed-out row on a phone signed out since; an old build's extension passes it
+on as it is. It waits 10 minutes after the action, at most 2 an account a day (more are
+dropped; the toast covers them). The key is the approved English text itself, as the message
+push sends `NEW_MESSAGE`: the app's strings give it in the phone's language, and an app with no
+entry for it (old builds) shows exactly that text. A tap opens Plain; the app opens the Passport.
+Old builds show the same text and open Plain.
+
+**What the app does** (design §4): read the list when Plain becomes active with a session; a
+Passport row "Notices" only while the list has an entry; the gravest unseen `toast: true` entry
+(ban, then removal, then answers) becomes the shell's toast after a `seen` call agrees; opening
+Notices acknowledges the entries on screen. A decision whose target changed since (an unban the
+person has not seen, then a new ban; the previous build's change during a deploy) asks for no
+toast and claims none: the newest decision tells. Such an acknowledgment counts the entry seen,
+but spends no toast and starts no appeal window. If the server later takes the decision as it
+stands (the backfill), that is always a new revision, so an app replaces what it read of the old
+one: unseen, with its toast when one was owed and never claimed, and its window starting at the
+next acknowledgment. A banned account keeps the Passport's ban notice,
+whose "Ask for a Review" opens the appeal field when the ban's Notice has `can_appeal`. Report
+entries ("Report reviewed") are quiet: never a toast.
+
 ## 13. Push payloads
 
 Contract v1, moved here from the notifications spec §10:
@@ -945,6 +1071,8 @@ bundle (protocol §14), so the dedup key answers.
 | Pings | 3 a minute and 10 a clock hour per sender per conversation (one message counts once; the minute is checked first and a message it lowers does not count toward the hour); the rest become `normal` (group mentions, 2026-12-09) |
 | Typing | 1 request per 3 s per device per conversation |
 | Handle lookups | 60 an hour per account |
+| Start Fresh (§4D) | 3 in 24 hours per account (review accounts exempt) |
+| Joins (§4D) | 20 registered an hour per account; blob polls 40 a minute per session; scans' reads 60 and answers 10 an hour per account; 2 live per session; 10 minutes each |
 | People Nearby (§8A) | 60 publishes, 600 resolved ids and 900 `around` asks an hour per account; 16 ids a request; a token lives 10 minutes |
 | Own profile (§4A) | blob ≤ 163,840 bytes; `GET` 120 and `PUT` 30 an hour per account |
 | Settings (§4B) | blob ≤ 65,536 bytes; `GET` 240 and `PUT` 120 an hour per account |

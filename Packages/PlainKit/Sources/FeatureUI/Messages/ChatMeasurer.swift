@@ -216,7 +216,18 @@ nonisolated struct ChatMediaLayout: Hashable, Sendable {
             nameText = file.name
             detailText = MessagesWording.fileDetail(name: file.name, mimeType: file.mimeType, bytes: file.byteSize)
             let nameHeight = min(ceil(fonts.cardAuthor.lineHeight * 2), ChatMeasurer.height(of: file.name, font: fonts.cardAuthor, width: textWidth))
-            let detailHeight = ceil(fonts.cardMeta.lineHeight)
+            // The line as it shows (`ChatMediaView`): at the largest text sizes it can need two
+            // lines, so the size and its unit never truncate (design review, 17-ax3).
+            let shownDetail = file.state == .unavailable ? MessagesWording.noLongerAvailable
+                : file.state == .remote ? "↓ " + detailText : detailText
+            // Its width on one line, with a point to spare (17-ax3 showed "↓ XLSX · 48…").
+            let detailWidth = ceil((shownDetail as NSString).size(withAttributes: [.font: fonts.cardMeta]).width)
+            let detailLines: CGFloat = detailWidth > textWidth - 2 ? 2 : 1
+            // Two lines as the text system sets them (line height and leading): a label shows only
+            // the lines its frame holds whole, so two bare line heights showed one line.
+            let detailHeight = detailLines == 2
+                ? max(ceil(fonts.cardMeta.lineHeight * 2), ChatMeasurer.height(of: "X\nX", font: fonts.cardMeta, width: textWidth) + 1)
+                : ceil(fonts.cardMeta.lineHeight)
             let inner = max(icon, nameHeight + 2 + detailHeight)
             fileIcon = CGRect(x: pad, y: pad + (inner - icon) / 2, width: icon, height: icon)
             let textTop = pad + (inner - nameHeight - 2 - detailHeight) / 2
@@ -343,7 +354,9 @@ nonisolated struct ChatRowLayout: @unchecked Sendable {
     /// Everything the message itself draws (earlier versions, photos, card, bubble), as measured:
     /// what a cover closes over and opens from.
     var contentFrame: CGRect? {
-        let parts = [media, card, bubble, cover].compactMap { $0 } + edits.map(\.bubble)
+        // An emoji-only message has no bubble: its text is what shows (and what a cover closes
+        // over; without it Hide left such a message readable until the next measure).
+        let parts = [media, card, bubble, cover, isEmojiOnly ? text : nil].compactMap { $0 } + edits.map(\.bubble)
         guard let first = parts.first else { return nil }
         return parts.dropFirst().reduce(first) { $0.union($1) }
     }

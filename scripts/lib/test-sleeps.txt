@@ -5,6 +5,8 @@
 1 Packages/PlainKit/Tests/DesignSystemTests/PaperTests.swift
 3 Packages/PlainKit/Tests/FeatureUITests/ComposerMentionTests.swift
 7 Packages/PlainKit/Tests/FeatureUITests/ComposerPasteTests.swift
+3 Packages/PlainKit/Tests/FeatureUITests/HiddenRevealCaptionTests.swift
+5 Packages/PlainKit/Tests/FeatureUITests/HiddenVoiceOverTests.swift
 3 Packages/PlainKit/Tests/FeatureUITests/HistoryAndFavoritesModelTests.swift
 2 Packages/PlainKit/Tests/FeatureUITests/ImportModelTests.swift
 1 Packages/PlainKit/Tests/FeatureUITests/MessagesNewPhoneUITests.swift
@@ -19,6 +21,7 @@
 1 Packages/PlainKit/Tests/FeatureUITests/Passport/PassportNotificationsAskTests.swift
 1 Packages/PlainKit/Tests/FeatureUITests/Passport/PassportSafetyTests.swift
 1 Packages/PlainKit/Tests/FeatureUITests/Passport/PassportSetupTests.swift
+1 Packages/PlainKit/Tests/FeatureUITests/Passport/ScannerPresentationWidthTests.swift
 1 Packages/PlainKit/Tests/FeatureUITests/ReadingListModelTests.swift
 1 Packages/PlainKit/Tests/FeatureUITests/SettingsModelTests.swift
 2 Packages/PlainKit/Tests/FeatureUITests/SiteCommentMentionFieldTests.swift
@@ -46,6 +49,7 @@
 1 Packages/PlainKit/Tests/MessagesTests/MediaTests.swift
 2 Packages/PlainKit/Tests/MessagesTests/MentionsEngineTests.swift
 5 Packages/PlainKit/Tests/MessagesTests/NearbyMeetTests.swift
+3 Packages/PlainKit/Tests/MessagesTests/NewDeviceJoinTests.swift
 1 Packages/PlainKit/Tests/MessagesTests/NewDeviceKeyTests.swift
 1 Packages/PlainKit/Tests/MessagesTests/NewPhoneSendTests.swift
 2 Packages/PlainKit/Tests/MessagesTests/NotLostTests.swift

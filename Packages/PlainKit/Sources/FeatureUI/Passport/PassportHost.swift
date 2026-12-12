@@ -227,8 +227,13 @@ public final class PassportHost {
         host.modalPresentationStyle = .formSheet
         host.view.accessibilityIdentifier = "passportSheet"
         presented = host
-        top.present(host, animated: true) {
+        top.present(host, animated: true) { [weak host] in
             Signposts.signposter.endInterval(Signposts.passportOpen, interval)
+            #if DEBUG
+            // UI tests tap a field only once the sheet is up: UIKit drops a touch that lands while
+            // a presentation is still running (a first tap on Add Friends' field missed that way).
+            host?.view.accessibilityValue = "presented"
+            #endif
         }
     }
 
@@ -336,6 +341,7 @@ public final class PassportHost {
         if let account = service.account.account, name.hasPrefix("setup-") {
             service.show(.settingUp(account), setup: Self.debugSetup(name))
         }
+        Self.debugJoin(name, service: service)
         switch name {
         case "update": service.show(.updateRequired)
         case "again-replaced": service.show(.signInAgain, end: .replaced, method: .apple)
@@ -445,6 +451,15 @@ public final class PassportHost {
                 try? await Task.sleep(for: .seconds(1))
                 await coordinator.home.accept(request)
             case "scanner", "camera-off": coordinator.scanTapped()
+            case "join-code", "join-lands", "join-code-update", "join-code-failed", "join-code-offline": coordinator.showsJoinCode = true
+            case "join-allow": coordinator.joinAllow = JoinAllowSheet(phase: .ask(JoinRequest(joinID: "fixture", isPad: false, text: DeviceJoinSample.text)))
+            case "join-refused": coordinator.joinAllow = JoinAllowSheet(phase: .refused(.expired))
+            case "join-other": coordinator.joinAllow = JoinAllowSheet(phase: .refused(.otherAccount))
+            case "join-unfinished": coordinator.joinAllow = JoinAllowSheet(phase: .notFinished(isPad: false))
+            case "join-unconfirmed": coordinator.joinAllow = JoinAllowSheet(phase: .unconfirmed(isPad: false))
+            case "join-stopped": coordinator.joinAllow = JoinAllowSheet(phase: .stopped(isPad: false))
+            case "join-failed": coordinator.joinAllow = JoinAllowSheet(phase: .refused(.failed, retry: .check(DeviceJoinSample.text)))
+            case "join-full": coordinator.joinAllow = JoinAllowSheet(phase: .refused(.tooManyDevices))
             case _ where name.hasPrefix("nearby-"):
                 coordinator.open(.addFriends)
             case "found": coordinator.showFound(PassportCode(handle: argument, k: PassportFixtureService.fingerprint), source: .scan)
@@ -632,9 +647,33 @@ public final class PassportHost {
         switch name {
         case "setup-publishing": .publishing
         case "setup-waiting": .waitingForKey
-        case "setup-many": .tooManyDevices
+        case "setup-many", "setup-many-offline": .tooManyDevices
         default: .keyMissing
         }
+    }
+
+    /// Use Another Device's scenes (key-recovery-design §4): `setup-join` (a scan can work),
+    /// `setup-join-update` (the other device must update), `setup-offline`, `setup-unreachable`,
+    /// `setup-many-offline`, the new device's code (`join-code`, `join-code-update`,
+    /// `join-code-failed`, `join-code-offline`, `join-lands`: the scan lands, and then the key is set
+    /// up, each when the test says so (`JoinLandingTrigger`)), the old
+    /// device's row (`join-row`) and its question (`join-allow`, `join-refused`, `join-other`,
+    /// `join-unfinished`, `join-stopped`, `join-unconfirmed`, `join-failed`, `join-full`).
+    static func debugJoin(_ name: String, service: PassportFixtureService) {
+        switch name {
+        case "setup-join", "join-code", "join-code-failed", "join-code-offline", "join-lands": service.joinAvailability = .ready
+        case "setup-join-update", "join-code-update": service.joinAvailability = .update
+        case "setup-offline", "setup-many-offline": service.setupProblem = .offline
+        case "setup-unreachable": service.setupProblem = .unreachable
+        case "join-row": service.pendingJoins = [PendingJoin(id: "fixture", isPad: false, expiresAt: Date().addingTimeInterval(600))]
+        default: break
+        }
+        if name.hasPrefix("join-code") || name == "join-lands", let account = service.account.account {
+            service.show(.settingUp(account), setup: .keyMissing)
+        }
+        if name == "join-lands" { JoinLandingTrigger.install(service) }
+        if name == "join-code-failed" { service.joinCodeScript = .code(text: DeviceJoinSample.text, generation: 2, didFail: true) }
+        if name == "join-code-offline" { service.joinCodeScript = .offline }
     }
 
     private func debugIntroFlow(_ scenario: String, music: @escaping () -> IntroMusicRun?) -> PassportFlow {
@@ -643,6 +682,7 @@ public final class PassportHost {
         if let account = service.account.account, scenario.hasPrefix("setup-") {
             service.show(.settingUp(account), setup: Self.debugSetup(scenario))
         }
+        Self.debugJoin(scenario, service: service)
         if scenario == "update" { service.show(.updateRequired) }
         // As a Release build shows it: no test sign-in.
         service.allowsDevelopmentSignIn = false
@@ -656,4 +696,39 @@ public final class PassportHost {
     }
     #endif
 }
+#if DEBUG
+/// UI tests and captures only (`join-lands`): the other phone's answer, then the key set up, land
+/// when the test posts a Darwin notification for each, never on a timer, so a loaded simulator
+/// can never pass a state before the test has seen it.
+@MainActor
+final class JoinLandingTrigger {
+    static let lands = "dev.plain.join.lands"
+    static let ready = "dev.plain.join.ready"
+    private static var installed: JoinLandingTrigger?
+    private let service: PassportFixtureService
+
+    private init(_ service: PassportFixtureService) { self.service = service }
+
+    static func install(_ service: PassportFixtureService) {
+        let trigger = JoinLandingTrigger(service)
+        installed = trigger
+        let observer = Unmanaged.passUnretained(trigger).toOpaque()
+        for name in [lands, ready] {
+            CFNotificationCenterAddObserver(
+                CFNotificationCenterGetDarwinNotifyCenter(), observer, { _, observer, name, _, _ in
+                    guard let observer, let name else { return }
+                    nonisolated(unsafe) let pointer = observer
+                    let landing = name.rawValue as String == JoinLandingTrigger.lands
+                    DispatchQueue.main.async {
+                        MainActor.assumeIsolated {
+                            let trigger = Unmanaged<JoinLandingTrigger>.fromOpaque(pointer).takeUnretainedValue()
+                            if landing { trigger.service.landJoin() } else { trigger.service.finishLandedJoin() }
+                        }
+                    }
+                }, name as CFString, nil, .deliverImmediately
+            )
+        }
+    }
+}
+#endif
 #endif

@@ -103,8 +103,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     /// Where a hold stands: the press that lifts the message, its menu up, its menu closing.
     private enum MenuPhase { case none, pressing, shown, closing }
     private var menuPhase = MenuPhase.none
-    /// The newest rows measured while a menu held them back: shown when the message has landed.
-    /// Hide covers them too (`revoke`), so they never bring back what was just covered.
+    /// The newest rows measured while a menu, or a cover's move, held them back: shown when the
+    /// message has landed and the move has ended. Hide covers them too (`revoke`), so they never
+    /// bring back what was just covered.
     var rowsAfterMenu: [ChatRowLayout]?
     /// Which press holds the rows: a menu opened before the last one's drop ended keeps its hold.
     private var menuHold = 0
@@ -114,6 +115,12 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     private var draftTask: Task<Void, Never>?
     private var loadingEarlier = false
     private var isVisible = false
+    #if DEBUG
+    /// This conversation's `plainHiddenState` element and its count of menus whose close the
+    /// system reported over (`publishHiddenState`).
+    var hiddenStateMark: UIView?
+    var menuLandings = 0
+    #endif
     /// The card picture the zoom has taken the place of.
     private var hiddenPicture: UUID?
     /// Messages sent from this screen that have not left yet.
@@ -159,8 +166,22 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    /// This screen's visit to the chat's hidden messages (`HiddenVisit`).
-    var hiddenVisit = HiddenVisit()
+    /// This screen's visit to the chat's hidden messages (`HiddenVisit`). Every change is mirrored
+    /// in `hiddenState`, which others read.
+    var hiddenVisit = HiddenVisit() {
+        didSet {
+            guard hiddenVisit != oldValue else { return }
+            hiddenState.record(hiddenVisit, hidesMedia: hidesMedia, end: endingVisit)
+        }
+    }
+    /// The visit as the chat's gallery (or anything else over the conversation) reads it: what is
+    /// covered, what shows, one signal for each change (docs/state-rules.md).
+    let hiddenState = HiddenVisitState()
+        /// The hidden items the chat's gallery last told it has loaded (`noteGalleryItems`), and how
+    /// each was hidden: what a Show All from there may show when its ask is answered.
+    var galleryHidden: [UUID: (marked: Bool, byChat: Bool)] = [:]
+    /// Why the visit is ending, while `endHiddenVisit` ends it.
+    var endingVisit: HiddenVisitState.End?
     /// The device's owner is being asked: a second tap waits for that answer.
     var hiddenAsking = false
     /// Over the window while the app is not active and the visit may show (the app switcher).
@@ -175,6 +196,25 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     /// Rows whose cover moves with the next layout: closing over the message (true), or opening
     /// off it (false).
     var coverMoves: [UUID: Bool] = [:]
+    /// The message a Show, Hide or Unhide acted on: the next change in place keeps its top where
+    /// it is on screen, so it opens or closes in place and nothing above it moves
+    /// (docs/research/hidden-rework.md). Nil: the history keeps its place as for any change.
+    var hiddenAnchor: UUID?
+    /// VoiceOver as hidden messages use it: whether it runs, what it is on, and what it is told.
+    /// The tests replace it (`HiddenVoiceOverTests`).
+    struct VoiceOver {
+        var isRunning: () -> Bool = { UIAccessibility.isVoiceOverRunning }
+        var focused: () -> Any? = { UIAccessibility.focusedElement(using: .notificationVoiceOver) }
+        var post: (UIAccessibility.Notification, Any?) -> Void = { UIAccessibility.post(notification: $0, argument: $1) }
+    }
+    /// This screen's own, so a test's stand-in never hears another screen (Codex round 58).
+    var voiceOver = VoiceOver()
+    /// The header's word for hidden messages now (`updateHiddenHeader`).
+    var hiddenHeader: HiddenVisit.HeaderAction = .none
+    /// Counts the covers' moves, so each move's end touches only its own rows.
+    var coverMoveCount = 0
+    /// Moves of this history under way (`apply`, settle).
+    var coverMovesRunning = 0
     var sceneObservers: [any NSObjectProtocol] = []
 
     var summary: ChatSummary? { model.summary(conversationID) }
@@ -183,6 +223,10 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     var activeSeenGlide: SeenGlide?
 
     // MARK: View
+
+    override func loadView() {
+        view = ConversationRootView()
+    }
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -216,7 +260,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             self.host?.conversationShowInfo(self)
         }, for: .touchUpInside)
         header.setTitleView(titleButton)
-        // Hide Again: there while this visit shows hidden messages (`updateHideAgain`).
+        // Show All or Hide Again: there while the chat holds hidden messages (`updateHiddenHeader`).
         // Words, not the cover's glyph: the glyph would read as a state (design review 1).
         header.setTrailing(title: MessagesWording.hideAgain, identifier: "chat.hideAgain") { [weak self] in
             self?.endHiddenVisit("hideAgain")
@@ -280,6 +324,11 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             subview.translatesAutoresizingMaskIntoConstraints = false
             view.addSubview(subview)
         }
+        // VoiceOver reads the header (back, the chat's name, its word) before the history, the way
+        // it is seen; the header stays last among the subviews so it draws and takes touches over
+        // the history it floats on (hidden-rework, docs/research/hidden-rework.md section 5).
+        (view as? ConversationRootView)?.readFirst = header
+        (view as? ConversationRootView)?.readLast = composer
         let composerWidth = composer.widthAnchor.constraint(equalTo: view.widthAnchor)
         composerWidth.priority = .defaultHigh
         NSLayoutConstraint.activate([
@@ -342,6 +391,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         #if DEBUG
         startMediaWalkIfAsked()
         startHiddenWalkIfAsked()
+        publishHiddenState()
         #endif
     }
 
@@ -393,6 +443,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         model.setVisible(visible, conversation: conversationID)
         // Leaving the screen ends the visit to its hidden messages.
         if !visible { endHiddenVisit("leave") }
+        #if DEBUG
+        publishHiddenState()
+        #endif
     }
 
     override func viewDidLayoutSubviews() {
@@ -542,7 +595,17 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         // Under a message's menu no row comes or goes: those rows show when the message has
         // landed. A change in place (a reaction, an edit, who read it) shows at once: it fills
         // the rows that are there and reloads nothing.
-        if menuHoldsRows, hasShownFirstRows, new.map(\.id) != rows.map(\.id) {
+        // While a cover moves no row comes or goes either: a reload would hand its cell to another
+        // row and snap the move to its end (Codex round 54); they come when it has ended.
+        if menuHoldsRows || coverMovesRunning > 0, hasShownFirstRows, new.map(\.id) != rows.map(\.id) {
+            // Under a move, not a menu: the rows that stay take their change now, inside the
+            // move (an edit, Hide Again: carried, `carryMove`); only rows that come or go wait
+            // (Codex round 55).
+            if !menuHoldsRows {
+                var byID: [ChatTimeline.RowID: ChatRowLayout] = [:]
+                for row in new { byID[row.id] = byID[row.id] ?? row }
+                apply(rows.map { byID[$0.id] ?? $0 })
+            }
             rowsAfterMenu = new
             return
         }
@@ -566,13 +629,46 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                 anchor = (old[index].id, top - frame.minY)
             }
         }
+        // A message the user just showed or hid, on screen: it keeps its top where it is, at the
+        // end of the history too (the end used to stay put, so a message opening above it pushed
+        // everything up: the owner's "weird scroll up"). Also when a message arrives in the same
+        // change: the new one waits below, under the jump button.
+        var pinned: (id: ChatTimeline.RowID, offset: CGFloat)?
+        if let id = hiddenAnchor, hasShownFirstRows,
+           let index = old.indices.first(where: { old[$0].id.message == id && old[$0].id.part == .message }),
+           let frame = layout.frame(at: index) {
+            // Where the eye sees it: mid-way through another row's move the drawn place is not
+            // the model's yet.
+            var top = collectionView.contentOffset.y, rowTop = frame.minY, rowHeight = frame.height
+            if let cell = collectionView.cellForItem(at: IndexPath(item: index, section: 0)),
+               let drawn = cell.layer.presentation(), let view = collectionView.layer.presentation() {
+                top = view.bounds.minY
+                rowTop = drawn.frame.minY
+                rowHeight = drawn.frame.height
+            }
+            if rowTop + rowHeight > top, rowTop < top + collectionView.bounds.height {
+                pinned = (old[index].id, top - rowTop)
+            }
+        }
+        hiddenAnchor = nil
+        // A move asked for (Show, Hide) is this change's only: rows that come or go reload instead.
+        let animates = animateNextLayout
+        animateNextLayout = false
         /// Puts the anchored row back where it was.
         func restoreAnchor() {
-            guard let anchor, let index = new.firstIndex(where: { $0.id == anchor.id }), let frame = layout.frame(at: index) else { return }
             let limit = max(0, layout.contentHeight - collectionView.bounds.height)
+            if let pinned, let index = new.firstIndex(where: { $0.id == pinned.id }), let frame = layout.frame(at: index) {
+                collectionView.contentOffset.y = Self.pinnedOffset(
+                    rowTop: frame.minY, rowHeight: frame.height, offset: pinned.offset, visible: collectionView.bounds.height, limit: limit
+                )
+                return
+            }
+            guard let anchor, let index = new.firstIndex(where: { $0.id == anchor.id }), let frame = layout.frame(at: index) else { return }
             collectionView.contentOffset.y = min(limit, max(0, frame.minY + anchor.offset))
         }
         rows = new
+        // The rows' places before this change serve only this change's own move.
+        defer { layout.forgetBefore() }
         // Accept worked once the engine shows its row settled: the haptic says so then.
         if keyAccepts.confirm(new.compactMap { row in row.keyChange.map { (row.id.message, $0.isPending) } }) {
             Haptic.success.play(in: view)
@@ -603,9 +699,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             layout.setHeights(heights, width: width)
             // Rows that changed shape (a cover closing or opening) in cells UIKit keeps off
             // screen take the new one before a scroll brings them back (`reconfigureKept`).
-            reconfigureKept(new.indices.lazy.filter {
+            let reshaped = new.indices.filter {
                 old[$0].height != new[$0].height || old[$0].cover != new[$0].cover || Self.seenIDs(old[$0]) != Self.seenIDs(new[$0])
-            })
+            }
             // Someone read on: their face leaves one message for another, and the rows make and
             // close its room in the same move.
             let seenMoved = isGroup && zip(old, new).contains { Self.seenIDs($0) != Self.seenIDs($1) }
@@ -614,47 +710,100 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             // close up.
             let settles = zip(old, new).contains {
                 ($0.keyChange?.isPending == true && $1.keyChange?.isPending == false) || ($0.footerWaits && !$1.footerWaits)
-            } || animateNextLayout || seenMoved
-            animateNextLayout = false
-            if settles, Motion.prefersCrossfade, !moves.isEmpty, moves.values.allSatisfy({ $0 }) {
-                // Reduce Motion: Hide covers in one frame, nothing fades.
+            } || animates || seenMoved || coverMovesRunning > 0
+            // A reconfigure lays every visible row out in its new place at once, so a move does
+            // it after its own layout pass (Hide Again jumped in one frame, docs/research/hidden-rework.md).
+            if !settles || Motion.prefersCrossfade { reconfigureKept(reshaped) }
+            if settles, Motion.prefersCrossfade, moves.values.contains(true) {
+                // Reduce Motion: Hide covers in one frame, nothing fades (with a show in the
+                // same change too: no crossfade ever draws a covered message).
                 collectionView.layoutIfNeeded()
-                if wasAtEnd { scrollToEnd(animated: false) } else { restoreAnchor() }
+                if wasAtEnd, pinned == nil { scrollToEnd(animated: false) } else { restoreAnchor() }
                 reconfigureVisible()
             } else if settles, Motion.prefersCrossfade {
-                // Reduce Motion: the new shape in a crossfade of the history, nothing moves.
+                // Reduce Motion: the new shape in a crossfade of the history, nothing moves: the
+                // block runs inside the transition's animation, so its layout is kept out of it.
                 Motion.crossfade(collectionView) {
-                    self.reconfigureVisible()
-                    self.collectionView.layoutIfNeeded()
-                    if wasAtEnd { self.scrollToEnd(animated: false) } else { restoreAnchor() }
+                    UIView.performWithoutAnimation {
+                        self.reconfigureVisible()
+                        self.collectionView.layoutIfNeeded()
+                        if wasAtEnd, pinned == nil { self.scrollToEnd(animated: false) } else { restoreAnchor() }
+                    }
                 }
             } else if settles {
                 // A cover closing over its message, or opening off it (docs/ui-reference.md,
                 // "Hidden messages"), from the row's shape before this layout.
                 let moving = coverCells(moves)
+                // Rows whose cover is still on its way from an earlier move and that this change
+                // does not move anew (an edit, a picture's size, another row's Show): their move
+                // goes on from where it is drawn to their new shape, in this move, which ends it.
+                // Left to the earlier move, an outline kept its old target until that move's end,
+                // then the message popped out of it (independent Codex review, round 24).
+                let carried = collectionView.visibleCells.compactMap { $0 as? ChatMessageCell }.filter { cell in
+                    cell.coverMoving && !moving.contains { $0.0 === cell }
+                }
+                coverMoveCount += 1
+                let move = coverMoveCount
                 for (cell, covering) in moving {
                     if covering { cell.beginCover() } else { cell.beginReveal() }
+                    cell.moveID = move
+                }
+                for cell in carried {
+                    cell.carryMove()
+                    cell.moveID = move
                 }
                 reconfigureVisible(settlingCovers: false)
+                // Each moving row starts from its shape before this layout: the parts around the
+                // message (its footer, time, faces) where they stood, and a lifting cover's
+                // content seen only through the opening cover.
+                for (cell, _) in moving { cell.holdShapeForMove() }
+                for cell in carried { cell.holdShapeForMove(carried: true) }
+                let rowsMoving = moving.map(\.0) + carried
                 // The faces' copies start where the faces were, before the rows move.
                 let glide = seenMoved ? startSeenGlide(from: facesBefore, shift: 0) : nil
-                Motion.animate(Motion.content, crossfading: collectionView) {
+                let reveals = moves.values.contains(false), covers = moves.values.contains(true)
+                let interval = reveals || covers
+                    ? Signposts.signposter.beginInterval(reveals ? Signposts.messagesHiddenRevealMove : Signposts.messagesHiddenCoverMove)
+                    : nil
+                // While a cover moves, any other change of these rows (a file's state, a photo's
+                // size coming in) joins the move from where it is drawn instead of snapping it.
+                coverMovesRunning += 1
+                // A Core Animation spring: the render server draws every frame of it at the
+                // screen's rate. UIKit's own stepping of a SwiftUI animation ran at 60 Hz on a
+                // 120 Hz screen (docs/research/tab-gallery-feel.md, docs/research/hidden-rework.md).
+                Motion.animate(spring: Motion.contentSpring) {
+                    // The history's new place first, then one layout pass there. Laid out at the
+                    // old place first, a row that is on screen at the new one lost its cell (it
+                    // was off screen in between), and a second cell slid in for it beside the
+                    // leaving one: the message drawn twice (Hide Again, Duo inner screen).
+                    if wasAtEnd, pinned == nil { self.scrollToEnd(animated: false) } else { restoreAnchor() }
                     self.collectionView.layoutIfNeeded()
-                    if wasAtEnd { self.scrollToEnd(animated: false) } else { restoreAnchor() }
-                    for (cell, _) in moving { cell.settleCover() }
+                    for cell in rowsMoving { cell.settleCover() }
                     // Cells the scroll brought in are there before the faces wait in them.
                     if glide != nil { self.collectionView.layoutIfNeeded() }
                     glide?.land()
                 } completion: {
+                    self.coverMovesRunning -= 1
+                    // Rows that came or went during the move come now (a menu still up keeps them).
+                    // Measured again from the history as it is now, not the rows held back then.
+                    if self.coverMovesRunning == 0, !self.menuHoldsRows, self.rowsAfterMenu != nil {
+                        self.rowsAfterMenu = nil
+                        self.measure(self.shownMessages(), width: self.columnWidth)
+                    }
                     glide?.finish()
-                    let moved = Set(moving.map { ObjectIdentifier($0.0) })
-                    for case let cell as ChatMessageCell in self.collectionView.visibleCells {
-                        if moved.contains(ObjectIdentifier(cell)) { cell.endCoverTransition() } else { cell.endCoverNow() }
+                    // This move's rows, on screen or scrolled off meanwhile (a reused one has
+                    // left it); any other held cover takes its place at once.
+                    for cell in rowsMoving where cell.moveID == move { cell.endCoverTransition() }
+                    for case let cell as ChatMessageCell in self.collectionView.visibleCells { cell.endCoverNow() }
+                    if let interval {
+                        Signposts.signposter.endInterval(reveals ? Signposts.messagesHiddenRevealMove : Signposts.messagesHiddenCoverMove, interval)
                     }
                 }
+                // The rows are in their moving layout now: kept cells off screen take their shape.
+                reconfigureKept(reshaped)
             } else {
                 collectionView.layoutIfNeeded()
-                if wasAtEnd { scrollToEnd(animated: false) } else { restoreAnchor() }
+                if wasAtEnd, pinned == nil { scrollToEnd(animated: false) } else { restoreAnchor() }
                 reconfigureVisible()
             }
         } else if newIDs.count > oldIDs.count, Array(newIDs.prefix(oldIDs.count)) == oldIDs {
@@ -667,7 +816,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             // where it was and the new rows rise in from the composer. (UIKit's own insert
             // animation left rows behind when a reload followed it within the same moment, as
             // the engine's answer to a send does.)
-            let follows = wasAtEnd || ownSend
+            // A message the user just showed stays where it is (`pinned`) unless they sent this.
+            let follows = (wasAtEnd && pinned == nil) || ownSend
             let before = collectionView.contentOffset.y
             // The bubble ended a moment ago and someone's message is here: it becomes the message.
             let senders = Set(added.compactMap { index -> UUID? in
@@ -752,7 +902,15 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             collectionView.reloadData()
             collectionView.layoutIfNeeded()
             // Older messages came in above, or one went away: the same message stays under the eye.
-            if wasAtEnd { scrollToEnd(animated: false) } else { restoreAnchor() }
+            if wasAtEnd, pinned == nil { scrollToEnd(animated: false) } else { restoreAnchor() }
+        }
+        // The message the user showed or hid: VoiceOver reads it as it is now (what it holds, or
+        // "Hidden message"), in a crossfade or with a message arriving in the same change too, so
+        // the answer to the double tap is heard.
+        if !moves.isEmpty, voiceOver.isRunning(), let id = pinned?.id.message,
+           let cell = collectionView.visibleCells.lazy.compactMap({ $0 as? ChatMessageCell })
+            .first(where: { $0.message?.id == id && ($0.layout?.cover == nil) != (moves[id] ?? false) }) {
+            voiceOver.post(.layoutChanged, cell)
         }
         if let hiddenPicture { setPostPictureHidden(hiddenPicture) }
         placeTyping()
@@ -761,6 +919,17 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             self.pendingJump = nil
             scroll(to: pendingJump, flash: true)
         }
+    }
+
+    /// Where the history scrolls so a row the user showed or hid stays where it was: its top
+    /// `offset` below (negative) or above the view's top, as before the change. A row that opens
+    /// past the view's bottom rises just enough to show whole, never past the view's top; one
+    /// taller than the view keeps its top at the top. `limit` is the furthest the history scrolls.
+    nonisolated static func pinnedOffset(rowTop: CGFloat, rowHeight: CGFloat, offset: CGFloat, visible: CGFloat, limit: CGFloat) -> CGFloat {
+        var y = rowTop + offset
+        let overflow = rowTop + rowHeight - (y + visible)
+        if overflow > 0 { y += min(overflow, max(0, rowTop - y)) }
+        return min(max(0, limit), max(0, y))
     }
 
     // MARK: Typing
@@ -917,9 +1086,11 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     /// Rows changed in place that are not on screen. UIKit may still hold a cell for one (a
     /// prefetched cell, or one that just left the screen) and bring it back as it was, without
     /// asking for it again: after Hide Again, a shown message, or a cover the size of one. The
-    /// visible cells are the caller's.
+    /// visible cells are the caller's. Visible means a cell in `visibleCells`: a row whose index
+    /// path shows but whose cell is not there (the lifted message under its menu) is kept, so it
+    /// takes its new shape too (independent Codex review, round 22).
     func reconfigureKept(_ indices: some Sequence<Int>) {
-        let visible = Set(collectionView.indexPathsForVisibleItems)
+        let visible = Set(collectionView.visibleCells.compactMap { collectionView.indexPath(for: $0) })
         let kept = indices.compactMap { index -> IndexPath? in
             let path = IndexPath(item: index, section: 0)
             return rows.indices.contains(index) && !visible.contains(path) ? path : nil
@@ -1411,12 +1582,33 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             if let id = action.accessibilityIdentifier, id.hasPrefix("chat.react.") {
                 name = action.state == .on ? MessagesWording.removeReaction(action.title) : MessagesWording.react(action.title)
             }
+            // The menu's second line goes with it (Show All, until you leave; Unhide, on all your
+            // devices): a control that loses its words keeps their meaning (docs/ui-reference.md).
+            if let subtitle = action.subtitle, !subtitle.isEmpty { name += ", " + subtitle }
             out.append(UIAccessibilityCustomAction(name: name, image: action.image) { _ in
                 action.performWithSender(nil, target: nil)
                 return true
             })
         }
+        // VoiceOver may hold on to these: an action of a shown message runs only while the
+        // message still shows, so after Hide Again or a Hide from elsewhere it opens, copies or
+        // reads nothing of it (Codex code round 3). A cover's own actions always run.
+        guard !message.isCovered else { return out }
+        let id = message.id
+        for action in out {
+            let run = action.actionHandler
+            action.actionHandler = { [weak self] action in
+                guard let self, self.showsNow(id) else { return false }
+                return run?(action) ?? false
+            }
+        }
         return out
+    }
+
+    /// The message is in the history now and not covered.
+    func showsNow(_ id: UUID) -> Bool {
+        guard let index = indexByMessage[id], rows.indices.contains(index), case .bubble(_, let bubble) = rows[index].row else { return false }
+        return !bubble.message.isCovered
     }
 
     /// What the footer of a failed message calls its action: Retry, and Try Again after a Retry
@@ -1655,6 +1847,13 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             guard let self, hold == self.menuHold else { return }
             self.endMenuDrop()
             self.releaseRows(heldBy: hold)
+            // The rows' fallback below may have released them before the message was back: what
+            // it applied meanwhile reaches the landed cell now.
+            self.reconcileLandedCells()
+            #if DEBUG
+            self.menuLandings += 1
+            self.publishHiddenState()
+            #endif
         }
         if let animator {
             animator.addCompletion(landed)
@@ -1692,9 +1891,25 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     private func releaseRows(heldBy hold: Int) {
         guard menuHoldsRows, hold == menuHold else { return }
         menuPhase = .none
-        guard let held = rowsAfterMenu else { return }
+        guard let held = rowsAfterMenu else {
+            // A change in place applied under the menu (Show All from a cover's menu, the visit
+            // already open) may have missed the lifted message's cell: it takes its row now.
+            reconcileLandedCells()
+            return
+        }
         rowsAfterMenu = nil
         apply(held)
+    }
+
+    /// Visible message cells that show another row, or another cover, than theirs take it now, with no
+    /// motion. A cell mid-move already has its row and is left alone.
+    private func reconcileLandedCells() {
+        for case let cell as ChatMessageCell in collectionView.visibleCells {
+            guard let indexPath = collectionView.indexPath(for: cell), rows.indices.contains(indexPath.item),
+                  let shown = cell.layout, shown.id != rows[indexPath.item].id || shown.cover != rows[indexPath.item].cover else { continue }
+            cell.configure(rows[indexPath.item], fonts: fonts, pictures: pictures, media: mediaContext)
+            cell.endCoverNow()
+        }
     }
 
     /// The blur rides the system's own lift and drop (ui-motion: system menus keep their motion).
@@ -2492,6 +2707,29 @@ final class JumpToLatestButton: UIControl {
         count.text = text
         count.isHidden = text == nil
         accessibilityValue = value > 0 ? MessagesWording.newBelow(value) : nil
+    }
+}
+
+/// A conversation's root view: VoiceOver reads its subviews in their order, except that the header
+/// comes first and the composer last, the way they are seen (the header is the last subview so it
+/// draws and takes touches over the history). Whatever else is added later (the reactions picker)
+/// is read in its place among the rest.
+final class ConversationRootView: UIView {
+    weak var readFirst: UIView?
+    weak var readLast: UIView?
+
+    override var accessibilityElements: [Any]? {
+        get {
+            let rest = subviews.filter { $0 !== readFirst && $0 !== readLast }
+            return [readFirst].compactMap { $0 } + rest + [readLast].compactMap { $0 }
+        }
+        set {}
+    }
+
+    /// UI tests see the order VoiceOver reads (XCUITest otherwise takes the subviews' order).
+    override var automationElements: [Any]? {
+        get { accessibilityElements }
+        set {}
     }
 }
 #endif

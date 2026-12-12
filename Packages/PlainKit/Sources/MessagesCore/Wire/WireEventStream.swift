@@ -32,6 +32,31 @@ extension Wire {
         }
     }
 
+    /// `join`: a new device of the account registered a code (wire §4D).
+    public struct JoinEvent: Equatable, Sendable, Decodable {
+        public let joinID: Data
+        public let kind: Int
+        public let expiresInS: Int
+
+        enum CodingKeys: String, CodingKey { case joinID = "join_id", kind, expiresInS = "expires_in_s" }
+
+        public init(joinID: Data, kind: Int, expiresInS: Int) {
+            self.joinID = joinID
+            self.kind = kind
+            self.expiresInS = expiresInS
+        }
+
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            guard let id = Base64URL.decode(try c.decode(String.self, forKey: .joinID)), id.count == 16 else {
+                throw DecodingError.dataCorruptedError(forKey: .joinID, in: c, debugDescription: "join_id")
+            }
+            joinID = id
+            kind = try c.decode(Int.self, forKey: .kind)
+            expiresInS = try c.decode(Int.self, forKey: .expiresInS)
+        }
+    }
+
     /// `read`: this account's read position moved.
     public struct ReadEvent: Wire.Model {
         public let conversationID: ID16
@@ -53,6 +78,10 @@ extension Wire {
         case history(head: UInt64)
         /// Another device of the account wrote the account's profile (wire §4A).
         case profile(revision: UInt64)
+        /// A new device of the account shows a code to scan (wire §4D, Use Another Device).
+        case join(JoinEvent)
+        /// That code is gone: `cancelled`, `failed`, `replaced`, `sent` or `used` (wire §4D).
+        case joinEnded(joinID: Data, reason: String)
         /// The `: hb` comment, every 25 s without other bytes.
         case heartbeat
         case rollover
@@ -65,6 +94,10 @@ extension Wire {
         private struct Head: Decodable { let head: UInt64 }
         private struct Generation: Decodable { let generation: UInt64 }
         private struct Revision: Decodable { let revision: UInt64 }
+        private struct JoinEnded: Decodable {
+            let join_id: String
+            let reason: String
+        }
         private struct Empty: Decodable {}
 
         init(name: String, data: Data) {
@@ -77,6 +110,14 @@ extension Wire {
                 case "settings": self = .settings(revision: try Wire.decode(Revision.self, from: data).revision)
                 case "history": self = .history(head: try Wire.decode(Head.self, from: data).head)
                 case "profile": self = .profile(revision: try Wire.decode(Revision.self, from: data).revision)
+                case "join": self = .join(try Wire.decode(JoinEvent.self, from: data))
+                case "join_ended":
+                    let ended = try Wire.decode(JoinEnded.self, from: data)
+                    guard let id = Base64URL.decode(ended.join_id), id.count == 16 else {
+                        self = .malformed(name)
+                        return
+                    }
+                    self = .joinEnded(joinID: id, reason: ended.reason)
                 case "rollover":
                     _ = try Wire.decode(Empty.self, from: data)
                     self = .rollover

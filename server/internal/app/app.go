@@ -31,7 +31,9 @@ import (
 	"plainbrowser.com/server/internal/httpx"
 	"plainbrowser.com/server/internal/jobs"
 	"plainbrowser.com/server/internal/mail"
+	"plainbrowser.com/server/internal/modevents"
 	"plainbrowser.com/server/internal/nearby"
+	"plainbrowser.com/server/internal/notices"
 	"plainbrowser.com/server/internal/ratelimit"
 	"plainbrowser.com/server/internal/reportalerts"
 	"plainbrowser.com/server/internal/web"
@@ -76,7 +78,11 @@ type App struct {
 	Cmts   *comments.Service
 	Near   *nearby.Service
 	AIRep  *aireports.Service
+	Notes  *notices.Service
 	Jobs   *jobs.Runner
+	// Patterns are the API routes' patterns, in the order routes() made
+	// them (the banned-session test walks them).
+	Patterns []string
 
 	apiLn    net.Listener
 	healthLn net.Listener
@@ -511,6 +517,9 @@ func (a *App) buildAuth() error {
 	a.Jobs.Add(jobs.Job{Name: "expire_history", Interval: 24 * time.Hour, Run: a.Devs.ExpireHistory})
 	a.Jobs.Add(jobs.Job{Name: "expire_queue", Interval: 10 * time.Minute, Run: a.Devs.ExpireQueue})
 	a.Jobs.Add(jobs.Job{Name: "expire_ended_sessions", Interval: 24 * time.Hour, Run: a.Auth.SweepEnded})
+	a.Jobs.Add(jobs.Job{Name: "start_fresh_mail", Interval: time.Minute, Run: a.Auth.SendStartFreshMail})
+	a.Jobs.Add(jobs.Job{Name: "expire_joins", Interval: time.Minute, Run: a.Devs.ExpireJoins})
+	a.Devs.OnReplaced = func() { a.Jobs.Wake("start_fresh_mail") }
 	a.Jobs.Add(jobs.Job{Name: "expire_keys", Interval: 24 * time.Hour, Run: func(ctx context.Context) error {
 		if _, err := a.Pool.Exec(ctx, `DELETE FROM idempotency_keys WHERE created_at < $1`, deps.Clock.Now().Add(-24*time.Hour)); err != nil {
 			return err
@@ -530,7 +539,14 @@ func (a *App) buildAuth() error {
 		return a.Devs.ExpireVisible(ctx)
 	}})
 	a.Jobs.Add(jobs.Job{Name: "report_reminder", Interval: time.Hour, Run: a.Devs.RemindReports})
-	a.Jobs.Add(jobs.Job{Name: "expire_reports", Interval: 24 * time.Hour, Run: a.Devs.ExpireReports})
+	// The decisions' repair first: a ban a previous build made during a
+	// deploy holds its reports (KeepReports) before the purge can take them.
+	a.Jobs.Add(jobs.Job{Name: "expire_reports", Interval: 24 * time.Hour, Run: func(ctx context.Context) error {
+		if _, err := comments.BackfillDecisions(ctx, a.Pool, deps.Clock.Now()); err != nil {
+			return err
+		}
+		return a.Devs.ExpireReports(ctx)
+	}})
 	// Report alerts and the automatic hold (moderation §6.1a, §5.5).
 	rules := cfg.ReportAlerts
 	if rules == (config.ReportAlerts{}) {
@@ -554,6 +570,26 @@ func (a *App) buildAuth() error {
 	a.Cmts.ReportStored, a.Devs.ReportStored, a.AIRep.ReportStored = wake, wake, wake
 	a.Jobs.Add(jobs.Job{Name: "report_alerts", Interval: time.Minute, Run: alerts.Alert})
 	a.Jobs.Add(jobs.Job{Name: "report_digest", Interval: time.Hour, Run: alerts.Digest})
+	// Moderation notices (docs/research/mod-notices-design.md): the app's
+	// routes and the push and email behind PLAIN_MOD_NOTICES; decisions are
+	// recorded and kept whatever it says.
+	a.Notes = &notices.Service{Pool: a.Pool, Clock: deps.Clock, Log: deps.Log, Auth: a.Auth, RateKey: cfg.RateKey, Mode: cfg.ModNotices,
+		Push: deps.Push, Topic: cfg.APNs.Topic, Mail: deps.Mail, WebHost: cfg.WebHost}
+	deps.Log.Info("moderation notices", slog.String("mode", modeName(cfg.ModNotices)))
+	a.Jobs.Add(jobs.Job{Name: "mod_notices", Interval: time.Minute, Run: a.Notes.Send})
+	// The daily retention, then the backfill: what a previous build did
+	// during a deploy (a ban, an unban, a hold or a removal without its
+	// decision) is repaired within a day, with no step for the operator.
+	a.Jobs.Add(jobs.Job{Name: "expire_mod_events", Interval: 24 * time.Hour, Run: func(ctx context.Context) error {
+		if err := modevents.Expire(ctx, a.Pool, deps.Clock.Now()); err != nil {
+			return err
+		}
+		if err := modevents.ForgetBanCounts(ctx, a.Pool); err != nil {
+			return err
+		}
+		_, err := comments.BackfillDecisions(ctx, a.Pool, deps.Clock.Now())
+		return err
+	}})
 	a.Jobs.Add(jobs.Job{Name: "expire_limits", Interval: time.Hour, Run: func(ctx context.Context) error {
 		if err := a.Devs.ExpireTyping(ctx); err != nil {
 			return err
@@ -562,6 +598,13 @@ func (a *App) buildAuth() error {
 	}})
 	a.deps = deps
 	return nil
+}
+
+func modeName(m string) string {
+	if m == "" {
+		return "off"
+	}
+	return m
 }
 
 // pushOffCheck reports "apns_off" in prod while no push provider is

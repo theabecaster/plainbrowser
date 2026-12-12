@@ -418,6 +418,44 @@ actor PreviewBackend: MessagesBackend {
     func confirmAccountSwitch() {}
     func cancelAccountSwitch() {}
     func backgroundRefresh() {}
+
+    // Use Another Device: the fixtures' answers (key-recovery-design §4).
+    func refreshJoinAvailability() { emit(.joinAvailability(PreviewJoin.availability)) }
+
+    func startJoinCode(isPad: Bool) async {
+        emit(.joinCode(.code(text: PreviewJoin.sampleCode, generation: 1, didFail: false)))
+        guard PreviewJoin.autoAllow else { return }
+        try? await Task.sleep(for: .seconds(PreviewJoin.autoAllowAfter))
+        emit(.joinCode(.bringing))
+        try? await Task.sleep(for: .seconds(1.2))
+        emit(.joinCode(.idle))
+        PreviewJoin.finish(self)
+    }
+
+    func stopJoinCode() { emit(.joinCode(.idle)) }
+
+    /// The fixture's scan landed: Messages is ready, the chats there.
+    func finishPreviewJoin() {
+        account = .ready(Self.me)
+        emit(.account(account))
+    }
+    func refreshLiveJoins() {
+        if PreviewJoin.pendingRow {
+            emit(.pendingJoins([PendingJoin(id: "preview-join", isPad: false, expiresAt: Date().addingTimeInterval(600))]))
+        }
+    }
+
+    func inspectJoin(text: String) throws(JoinRefusal) -> JoinRequest {
+        if let refusal = PreviewJoin.refusal { throw refusal }
+        return JoinRequest(joinID: "preview-join", isPad: false, text: text)
+    }
+
+    func allowJoin(_ request: JoinRequest) async throws(JoinRefusal) -> JoinOutcome {
+        try? await Task.sleep(for: .seconds(1.5))
+        emit(.pendingJoins([]))
+        return .done
+    }
+
     func reauthenticateWithApple(identityToken: String, authorizationCode: String, nonce: String) {}
 
     func setProfile(_ value: MessagesProfile) {

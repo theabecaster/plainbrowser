@@ -9,7 +9,9 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"plainbrowser.com/server/internal/db"
+	"plainbrowser.com/server/internal/effects"
 	"plainbrowser.com/server/internal/ids"
+	"plainbrowser.com/server/internal/modevents"
 )
 
 // The owner's moves (§10 "plain-server additions"). plain-server calls
@@ -38,7 +40,18 @@ func move(ctx context.Context, pool db.Beginner, id ids.ID, fn func(tx pgx.Tx, c
 // banned: the ban moved the count, and the unban will move it back for
 // the replies that are visible then.
 func setState(ctx context.Context, tx pgx.Tx, c, root *row, state string) error {
-	if _, err := tx.Exec(ctx, `UPDATE comments SET state = $2 WHERE id = $1`, c.ID, state); err != nil {
+	// This build's own move: its decision keeps the reports it rests on
+	// (KeepReports), so 0031's comments_kept, which keeps the previous
+	// build's, passes it (the mark is local to the transaction, and put
+	// back right after).
+	if _, err := tx.Exec(ctx, `SELECT set_config('plain.own_move', 'on', true)`); err != nil {
+		return err
+	}
+	_, err := tx.Exec(ctx, `UPDATE comments SET state = $2 WHERE id = $1`, c.ID, state)
+	if _, err2 := tx.Exec(ctx, `SELECT set_config('plain.own_move', 'off', true)`); err == nil {
+		err = err2
+	}
+	if err != nil {
 		return err
 	}
 	if c != root {
@@ -57,25 +70,41 @@ func setState(ctx context.Context, tx pgx.Tx, c, root *row, state string) error 
 	if delta == 0 {
 		return nil
 	}
-	_, err := tx.Exec(ctx, `UPDATE comments SET reply_count = greatest(reply_count + $2, 0) WHERE id = $1`, root.ID, delta)
+	_, err = tx.Exec(ctx, `UPDATE comments SET reply_count = greatest(reply_count + $2, 0) WHERE id = $1`, root.ID, delta)
 	return err
 }
 
-func closeReports(ctx context.Context, tx pgx.Tx, comment ids.ID, outcome string, now time.Time) error {
-	_, err := tx.Exec(ctx, `UPDATE comment_reports SET state = 'closed', outcome = $2, closed_at = $3 WHERE comment_id = $1 AND state = 'open'`,
-		comment, outcome, now)
-	return err
-}
-
-// Hold moves a visible comment to held: hidden from all, its sub-thread
-// too, while the owner looks further.
-func Hold(ctx context.Context, pool db.Beginner, id ids.ID) error {
-	return move(ctx, pool, id, func(tx pgx.Tx, c, root *row) error {
-		if c.State != "visible" {
-			return errors.New("refused: only a visible comment can be held; this one is " + c.State)
-		}
-		return setState(ctx, tx, c, root, "held")
+// closeReports closes the comment's open reports with outcome and gives
+// each reporter its quiet "Report reviewed" entry (design §11 step 5). It
+// returns the reports it closed: the ones the decision rests on.
+func closeReports(ctx context.Context, tx pgx.Tx, comment ids.ID, outcome string, now time.Time) ([]ids.ID, error) {
+	rows, err := tx.Query(ctx, `UPDATE comment_reports SET state = 'closed', outcome = $2, closed_at = $3 WHERE comment_id = $1 AND state = 'open'
+		RETURNING id, reporter, created_at, host`, comment, outcome, now)
+	if err != nil {
+		return nil, err
+	}
+	type closed struct {
+		id, reporter ids.ID
+		at           time.Time
+		host         string
+	}
+	list, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (closed, error) {
+		var c closed
+		return c, r.Scan(&c.id, &c.reporter, &c.at, &c.host)
 	})
+	if err != nil {
+		return nil, err
+	}
+	effects.Closed(ctx, tx, len(list))
+	var out []ids.ID
+	for _, c := range list {
+		host := c.host
+		if err := modevents.ReportOutcome(ctx, tx, modevents.ReportComment, c.reporter, c.id, c.at, &host, outcome != "no_action", now); err != nil {
+			return nil, err
+		}
+		out = append(out, c.id)
+	}
+	return out, nil
 }
 
 // HoldRule is the automatic hold (moderation §5.5): a visible comment is
@@ -110,54 +139,6 @@ func countedReporters(ctx context.Context, q db.Querier, c *row, minAge time.Dur
 	return n, err
 }
 
-// AutoHold holds a visible comment that the rule's count of reporters
-// reached, and writes why in ops_log, in one transaction under the
-// comment's locks. It reports whether it held the comment. A comment
-// that is not visible, or a day that used its holds, is left alone.
-func AutoHold(ctx context.Context, pool db.Beginner, id ids.ID, rule HoldRule, now time.Time) (bool, error) {
-	if rule.Reporters < 2 {
-		return false, nil
-	}
-	held := false
-	err := move(ctx, pool, id, func(tx pgx.Tx, c, root *row) error {
-		held = false
-		if c.State != "visible" || c.Account == nil {
-			return nil
-		}
-		n, err := countedReporters(ctx, tx, c, rule.MinAge)
-		if err != nil || n < rule.Reporters {
-			return err
-		}
-		// The day's cap, counted from the log under a lock of its own, so
-		// two holds at once cannot both take the last one.
-		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext('plain-auto-hold'))`); err != nil {
-			return err
-		}
-		day := now.UTC().Truncate(24 * time.Hour)
-		var today int
-		if err := tx.QueryRow(ctx, `SELECT count(*) FROM ops_log WHERE command = $1 AND at >= $2`, AutoHoldCommand, day).Scan(&today); err != nil {
-			return err
-		}
-		if rule.PerDay > 0 && today >= rule.PerDay {
-			return nil
-		}
-		if err := setState(ctx, tx, c, root, "held"); err != nil {
-			return err
-		}
-		why := fmt.Sprintf("%s: %d reporters (accounts %d+ days old, active, not banned, not blocked by the author)",
-			c.ID, n, int(rule.MinAge/(24*time.Hour)))
-		if _, err := tx.Exec(ctx, `INSERT INTO ops_log (at, command, note) VALUES ($1, $2, $3)`, now, AutoHoldCommand, why); err != nil {
-			return err
-		}
-		held = true
-		return nil
-	})
-	if errors.Is(err, ErrNoComment) {
-		return false, nil
-	}
-	return held, err
-}
-
 // AutoHoldDue lists the visible comments the rule's count of reporters
 // reached, oldest report first: the candidates for AutoHold (the alert
 // job's sweep). Reports the rule does not count never fill the list.
@@ -173,30 +154,6 @@ func AutoHoldDue(ctx context.Context, q db.Querier, rule HoldRule) ([]ids.ID, er
 		return nil, err
 	}
 	return pgx.CollectRows(rows, pgx.RowTo[ids.ID])
-}
-
-// Remove moves a comment to removed, for good, and closes its reports.
-func Remove(ctx context.Context, pool db.Beginner, id ids.ID, now time.Time) error {
-	return move(ctx, pool, id, func(tx pgx.Tx, c, root *row) error {
-		if err := setState(ctx, tx, c, root, "removed"); err != nil {
-			return err
-		}
-		return closeReports(ctx, tx, c.ID, "removed", now)
-	})
-}
-
-// Restore moves a held comment back to visible and closes its reports
-// with no_action. Nothing moves a deleted or removed comment back.
-func Restore(ctx context.Context, pool db.Beginner, id ids.ID, now time.Time) error {
-	return move(ctx, pool, id, func(tx pgx.Tx, c, root *row) error {
-		if c.State != "held" {
-			return errors.New("refused: only a held comment can be restored; this one is " + c.State)
-		}
-		if err := setState(ctx, tx, c, root, "visible"); err != nil {
-			return err
-		}
-		return closeReports(ctx, tx, c.ID, "no_action", now)
-	})
 }
 
 // SetHost is the per-host switch: open, slow or off. A row exists only

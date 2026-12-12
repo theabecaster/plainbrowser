@@ -72,6 +72,15 @@ final class MessagesServiceModel: MessagesUIModel {
             )
             row.isReadOnly = summary.isReadOnly
             row.hidesMedia = service.hidesMediaAhead[summary.id.lowercased()] ?? summary.hidesMedia
+            // With the Hide and Unhide made on this phone that the store has not taken yet, so the
+            // chat's other window (its gallery) agrees with this one at once (Codex round 52).
+            var marked = Set(summary.hiddenMessageIDs.compactMap { UUID(uuidString: $0) })
+            let chat = summary.id.lowercased()
+            for (id, ahead) in service.hiddenAhead where ahead.conversationID == chat {
+                guard let message = UUID(uuidString: id) else { continue }
+                if ahead.hidden { marked.insert(message) } else { marked.remove(message) }
+            }
+            row.hiddenMessageIDs = marked
             // A Hide set here that the line may not know of yet: no line until it does, rather
             // than the words the Hide was for (its search reads the same).
             if service.hidesAhead(in: summary.id, published: summary.hidesMedia) { row.preview = "" }
@@ -134,6 +143,13 @@ final class MessagesServiceModel: MessagesUIModel {
         case .keyMissing: .keyMissing
         case .tooManyDevices: .tooManyDevices
         }
+    }
+
+    var joinAvailable: Bool { service.joinAvailability != .none }
+    var pendingJoinIsPad: Bool? { service.account.isReady ? service.pendingJoins.first?.isPad : nil }
+    var setupProblemIsOffline: Bool? { service.setupProblem.map { $0 == .offline } }
+    func refreshJoins() {
+        if service.account.isReady { service.refreshLiveJoins() } else { service.refreshJoinAvailability() }
     }
 
     /// Whether this phone has a network at all, for the line above (`MessagesNetwork`).

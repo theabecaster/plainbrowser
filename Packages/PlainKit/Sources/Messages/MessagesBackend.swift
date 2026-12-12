@@ -39,6 +39,15 @@ enum MessagesBackendEvent: Sendable {
     case commentsDeleting(Set<UUID>)
     /// A pending Delete was refused in the end: the comment is still there.
     case commentDeleteRefused(UUID)
+    /// Use Another Device (key-recovery-design §4): whether a scan can work for this phone, the
+    /// code screen's state, and the codes other devices of the account show now.
+    case joinAvailability(JoinAvailability)
+    case joinCode(JoinCodeState)
+    case pendingJoins([PendingJoin])
+    /// Why setup is not moving (offline, the server unreachable); nil once it moves.
+    case setupProblem(SetupProblem?)
+    /// This device holds the account key a scan brought (Sign Out asks before it forgets it).
+    case joinedKey(Bool)
 }
 
 /// The engine behind `MessagesService`: the real one (store, network, sync) or the fixtures.
@@ -95,6 +104,14 @@ protocol MessagesBackend: Sendable {
     func cancelAccountSwitch() async
     /// iOS woke Plain in the background: prekeys and a pending sign-out, nothing else.
     func backgroundRefresh() async
+
+    // Use Another Device (key-recovery-design §4).
+    func refreshJoinAvailability() async
+    func startJoinCode(isPad: Bool) async
+    func stopJoinCode() async
+    func refreshLiveJoins() async
+    func inspectJoin(text: String) async throws(JoinRefusal) -> JoinRequest
+    func allowJoin(_ request: JoinRequest) async throws(JoinRefusal) -> JoinOutcome
 
     // People.
     func lookUp(handle: String) async throws -> Friend

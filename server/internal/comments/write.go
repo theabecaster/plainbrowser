@@ -14,6 +14,7 @@ import (
 	"plainbrowser.com/server/internal/db"
 	"plainbrowser.com/server/internal/httpx"
 	"plainbrowser.com/server/internal/ids"
+	"plainbrowser.com/server/internal/modevents"
 	"plainbrowser.com/server/internal/ratelimit"
 )
 
@@ -180,6 +181,16 @@ func (s *Service) HandlePost(w http.ResponseWriter, r *http.Request) error {
 		}
 		if mentionsErr != nil {
 			return mentionsErr
+		}
+		// An id a moderation decision still names (its comment expired or
+		// was deleted) is never a new comment's: the decision, its appeal
+		// and the operator's commands would act on the new one.
+		var named bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM mod_events WHERE comment_id = $1)`, req.ID).Scan(&named); err != nil {
+			return err
+		}
+		if named {
+			return errIDReused
 		}
 		// A new comment: its shape.
 		if !ValidKey(req.Host) {
@@ -383,7 +394,7 @@ func (s *Service) HandleDelete(w http.ResponseWriter, r *http.Request) error {
 			}
 			return httpx.ErrForbidden
 		}
-		return deleteOwn(ctx, tx, c, root)
+		return deleteOwn(ctx, tx, c, root, s.now())
 	})
 	if err != nil {
 		return err
@@ -394,15 +405,15 @@ func (s *Service) HandleDelete(w http.ResponseWriter, r *http.Request) error {
 
 // deleteOwn is §7's delete rule for a comment its author deletes. The
 // caller holds the root's and the comment's locks.
-func deleteOwn(ctx context.Context, tx pgx.Tx, c, root *row) error {
+func deleteOwn(ctx context.Context, tx pgx.Tx, c, root *row, now time.Time) error {
 	switch c.State {
 	case "deleted":
 		return nil
 	case "held", "removed":
 		// Its author no longer sees it. The text goes; the state stays
 		// hidden for good, so a deletion never loosens moderation. The
-		// report keeps its copy.
-		if _, err := tx.Exec(ctx, `UPDATE comments SET state = 'removed', body = NULL WHERE id = $1`, c.ID); err != nil {
+		// report keeps its copy. Its decision closes (E9).
+		if err := deleteHidden(ctx, tx, c, now); err != nil {
 			return err
 		}
 		return dropClearedMentions(ctx, tx, &c.ID)
@@ -621,6 +632,13 @@ func (s *Service) HandleReport(w http.ResponseWriter, r *http.Request) error {
 		if author == nil || *author != *c.Account {
 			// The row appeared after the locks were taken: start over.
 			return errStartOver
+		}
+		// An id a purged report's entry, hold or keep still names is not a
+		// new report's (modevents.ReportIDNamed).
+		if named, err := modevents.ReportIDNamed(ctx, tx, modevents.ReportComment, req.ReportID); err != nil {
+			return err
+		} else if named {
+			return errIDReused
 		}
 		if err := ratelimit.Count(ctx, tx, now, sess.Account, "report", reportsPerDay, 1, ratelimit.Day); err != nil {
 			return err

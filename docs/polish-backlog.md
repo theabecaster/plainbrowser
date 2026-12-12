@@ -21,6 +21,101 @@ New items go under "Open" or "New".
 
 ## New
 
+### Sheets on a phone on its side (2026-12-11, fix-page-sheet-landscape)
+
+- **Passport's found card is full screen on a phone on its side** (2026-12-11, fix-page-sheet-landscape): a SwiftUI sheet sized to its content (`.presentationDetents([.height])`), and SwiftUI has no edge-attached setting for a sheet in compact height, so it fills the screen there; its Done button closes it. Kept as is (lead). UIKit sheets sized to their content go through `fitContent` (docs/decisions.md, "Content-sized sheets stay on the bottom edge").
+
+### Holds at the accessibility sizes (2026-12-11, fix-page-sheet-landscape)
+
+- **The pill's Reload, Page Appearance and Listen: the large-content viewer and a hold menu on the same glyph** (lead, 2026-12-11). The bar's buttons with a menu dropped the viewer (`BarButton.menu`; docs/decisions.md, "Large Content Viewer"): any viewer interaction on a button or above it holds its menu back to about 1.5 s at the accessibility sizes, even one that shows no item there. The pill's three still show the viewer first (`LargeContent.show` with their own interaction in `AddressPill.swift`), so their menus are likely out of reach by touch at the accessibility sizes too. Do after bar-scroll-followup merges (it rewrites `AddressPill.swift`): the same rule, a glyph with a hold menu shows no viewer, and a one-second hold in `LargeContentViewerTests` for each.
+
+### Keyboard sheets (2026-12-10, signin-sheet-stutter)
+
+- **Edit Profile's sheet does not move when dragged** from its header with the keyboard up (iPhone
+  17 simulator, 220 pt and 160 pt drags): neither the sheet nor its page moves, on origin/dev
+  (01ae568d) as on the branch, so `SheetDragTests` leaves the profile scene out. Not SwipeBack's
+  full-width pop: with a direction check added in a probe its delegate was never asked during
+  the drag. Cause not found yet; the other Passport screens drag.
+- **Site Comments' sheet** (`SiteCommentsView.swift`, `sheetHeight` from geometry under SwiftUI's
+  keyboard room) is the same per-frame loop the sign-in had while dragged with the keyboard up.
+  Not measured; trace it with `-PlainSheetTrace` and fit it like `KeyboardFittingSheet`.
+- **A dragged keyboard sheet that springs back ends editing** (the keyboard goes), on origin/dev
+  as on the branch. Check whether UIKit's sheet does this for every sheet before keeping it.
+- **The report's note can end under the keyboard's suggestion bar** at extra-extra-extra-large
+  text (iPhone 17): its second line is cut in 3 of 5 captures on origin/dev (01ae568d) and in 3
+  of 5 on the branch, whole in the rest; also seen on the SE and Duo outer matrix rows. The
+  report keeps dev's keyboard handling (`followsKeyboardLive`), so this is dev's. Cause not
+  traced; the captures differ only in timing. Fix: keep the caret's line clear of the keyboard's
+  top, suggestion bar included.
+- **Add Friends' first tap can miss its field on a loaded test Mac** (`KeyboardReturnTests.
+  testAddFriendReturn`, the `kb-add-friend` capture; origin/dev too, 2 misses in 17 runs). Most
+  misses were taps that landed as the Passport sheet's presentation ended; the tests now wait
+  for it (Debug marks the sheet `presented`), which took the misses from 4-8 in 40 to 2 in 69.
+  The rest: the touch reaches the sheet, but SwiftUI's hit test at the field's point returns the
+  navigation stack's hosting view, not the text field, about 1.5 s after the Passport's screen
+  crossed from loading to home (probe log, load 170-230). Not seen in 39 other taps of that
+  run. Next: mark the sheet ready only once that screen change's transition has completed
+  (`Transaction.addAnimationCompletion`), and check whether a person's tap that early is
+  dropped too.
+- **Done (2026-12-10): the Duo's inner screen traced no drag of the Passport's sheet** because
+  the test's touches never reached the app there. On that screen (a second display in the
+  simulator, through Device Hub) a point built from the app's own coordinate
+  (`app.coordinate(withNormalizedOffset:)`) reached no view, not even as a tap, while a point of
+  the window or of an element did (probe of the app's window touches, 2026-12-10). The sheet
+  itself moves: dragged from the window's coordinate, UIKit's sheet pan began and the drag ran
+  as an interactive dismissal that sprang back. `SheetDragTests` now starts its drag from the
+  window, and passes on the inner screen: 8 drags, the sheet's page with no new height and no
+  body while it moved.
+- **On the iPad the sheet trace missed a drag the screen shows.** `SheetDragTests` on the iPad
+  Pro 13-inch (not in any gate; 2026-12-10, signin-sheet-stutter): the first slow drag of the
+  sign-in and of the code page published no run, while the recording shows the form sheet going
+  down and springing back with the keyboard up. The other 6 drags were traced with no new height
+  and no body. A guess, not checked: the trace reads the presented view's presentation layer and
+  converts it into the window's model layer, and on an iPad's form sheet the layer that moves
+  may be another. Find what moves there before the iPad joins the test's screens.
+- **The sheet trace can call a settled sheet's keyboard move a moving one.** `SheetDragTrace`
+  (2026-12-10, signin-sheet-stutter; Codex r23 minor): when the sheet's last frame back at rest
+  and the keyboard's note come on the same tick (sparse frames on a loaded Mac), `keyboardMoved`
+  reads 2 and `SheetDragTests` fails a good drag. Not seen in any run so far. Three rules from
+  the sheet's positions alone were tried and each also passed a moving sheet (Codex r24 to r26: a
+  spring crossing rest, a last step under 0.5 pt, a finger turning back at rest), so the reviewed
+  rule stays. The fix needs the state at the note itself: the sheet's pan gesture (began or
+  changed) and a running animation on the presented view.
+
+### Launch on the test iPhone 14 Pro (2026-12-10, signin-sheet-stutter)
+
+- **The first frame comes after the 300 ms launch budget on the iPhone 14 Pro, on dev too.** The
+  first device gates on that phone (iOS 27.2.1, 24B156): origin/dev 841c7fd51 measured `launchMs`
+  328.5 and the lane's e68259da7 322 (RSD 2.0 and 2.2%), every other metric within the budgets
+  and the two runs within noise of each other. The Duo's rows on iOS 27.3 were 211 to 296. The
+  budget was set from the Duo; whether the 14 Pro, an older chip, needs its own line or the
+  launch needs a trim on it is open (perf-log rows of 2026-12-10).
+
+### UI test stalls (2026-12-10, signin-sheet-stutter)
+
+- **Coming back to Plain leaves a UIKit animation open for up to two minutes**, so XCUITest
+  waits 60 s ("App animations complete notification not received") at a step after the app
+  returns, and `LaunchTests.testReturnAfterALongTimeOpensAFreshSearchThatOpensANewTab` can run
+  past the 2-minute allowance that tier runs set (tier-1 FLAKY on the signin-sheet-stutter
+  branch). On origin/dev (602393076, run without that allowance) 12 of 15 runs waited 60 s and
+  3 waited twice (130-166 s). The idle probe (`-PlainIdleProbe`) shows one open state each
+  time, started in `sceneWillEnterForeground`: `appDidReturn` → `AddressPill.beginEditing` →
+  `textFieldDidBeginEditing` → `queryChanged` → `updateStartForTyping` →
+  `EmptyTabView.setReceded(_:animated:)` → `Motion.animate` (a SwiftUI animation through
+  `UIView.animate`), begun before the scene is active. Next: run that change without animation
+  while the scene is not yet active, then check on a device that the start page looks right
+  on return.
+### Escape and context menus (2026-12-11, hidden-rework lane)
+
+- **Escape leaves a context menu open; Command-period closes it.** Stock iOS, not Plain: a
+  Messages list row's plain context menu behaves the same as a message's menu (XCUITest keys on
+  the iPhone 17, iPad and Duo outer simulators; build/menu-keys-close-proof/runs/first.log).
+  Recheck with a real keyboard in the device pass; a fix only if stock menus close there and ours don't.
+- **A keyboard showed over a message's menu in 2 matrix captures** (17 at c3c886378,
+  duo-inner-portrait at 48f13f17f), never again: 18 menu opens on dev and on the lane head, with
+  the first responder logged (`BrowserViewController`, no text input, keyboard down;
+  build/menu-keyboard-diag-proof/runs/diag.log, diag-lane.log). Watch for it in the device pass.
+
 ### Open Copied Link (2026-12-09, copied-link-row design round)
 
 - At the accessibility text sizes the title truncates beside Paste ("Open Copie…" at AX3, even

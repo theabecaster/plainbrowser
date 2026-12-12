@@ -178,6 +178,10 @@ actor MessagesEngine: MessagesBackend {
     /// Tests: the session file's writes fail (a full disk), so what must survive one is checked.
     var sessionFileWriteFails = false
     func setSessionFileWriteFails(_ value: Bool) { sessionFileWriteFails = value }
+    /// Tests: `signouts.json` writes fail while reads still succeed, so Keychain-only pending
+    /// sign-outs are exercised even when `.listOrphan` cannot write the list.
+    var pendingSignOutsWriteFails = false
+    func setPendingSignOutsWriteFails(_ value: Bool) { pendingSignOutsWriteFails = value }
     private var storeStorage: MessagesStore?
     private var ownStorage: OwnIdentity?
     /// Moves on with every assignment to `store` (nil included); paired with `sessionEpoch` and

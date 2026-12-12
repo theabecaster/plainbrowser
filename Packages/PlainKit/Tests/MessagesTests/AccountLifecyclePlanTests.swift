@@ -922,13 +922,148 @@ import Testing
         )
         #expect(AccountLifecycle.plan(unreadableItemsOnly, .retryPending).isEmpty)
 
-        // Unreadable `.pendingList` skips everything (as `owed` does).
+        // Unreadable `.pendingList` skips `.listOrphan` and ignores `pendingList`, but still signs
+        // out independently readable `.signOutToken` items through `.signOutOnServer`.
         let unreadableList = AccountLifecycle.State(
+            pendingList: [Self.t1],
+            pendingItems: [Self.t2],
+            unreadable: [.pendingList]
+        )
+        #expect(AccountLifecycle.plan(unreadableList, .retryPending) == [
+            .init(.sweep(ending: false), onFailure: .abort),
+            .init(.signOutOnServer(Self.t2), onFailure: .continueAndOwe),
+        ])
+
+        // When both `.pendingList` and `.pendingItems` are unreadable (or no items exist), nothing runs.
+        let unreadableBoth = AccountLifecycle.State(
+            pendingList: [Self.t1],
+            pendingItems: [Self.t2],
+            unreadable: [.pendingList, .pendingItems]
+        )
+        #expect(AccountLifecycle.plan(unreadableBoth, .retryPending).isEmpty)
+        let unreadableListNoItems = AccountLifecycle.State(
+            pendingList: [Self.t1],
+            pendingItems: [],
+            unreadable: [.pendingList]
+        )
+        #expect(AccountLifecycle.plan(unreadableListNoItems, .retryPending).isEmpty)
+    }
+
+    @Test func unreadablePendingListSignsOutItemsAndUnblocksAdoption() {
+        // `owed` and `.start` sign out readable `.signOutToken` items without `.listOrphan` and
+        // without asking status for those items.
+        let itemOnly = AccountLifecycle.State(
+            vault: [Self.t2: .init(.toAsk, Self.a)],
             pendingList: [],
             pendingItems: [Self.t2],
             unreadable: [.pendingList]
         )
-        #expect(AccountLifecycle.plan(unreadableList, .retryPending).isEmpty)
+        #expect(AccountLifecycle.owed(itemOnly) == [
+            .init(.signOutOnServer(Self.t2), onFailure: .continueAndOwe),
+        ])
+        let startSteps = AccountLifecycle.plan(itemOnly, .start)
+        #expect(startSteps == [
+            .init(.signOutOnServer(Self.t2), onFailure: .continueAndOwe),
+        ])
+
+        // Interrupted Sign Out recognized from `pendingItems` still erases locally before signing
+        // out when `.pendingList` is unreadable, and still blocks sign-out if `.vault` is unreadable.
+        let interrupted = AccountLifecycle.State(
+            session: .init(account: Self.a, tokenID: Self.t1, invalid: false, fileNamesSessionItem: true),
+            sessionItemTokenID: Self.t1,
+            pendingList: [],
+            pendingItems: [Self.t1],
+            unreadable: [.pendingList],
+            sessionEpoch: 2
+        )
+        let expectedErase = AccountLifecycle.EraseExpectation(
+            account: Self.a,
+            sessionItemTokenID: Self.t1,
+            sessionFileTokenID: Self.t1,
+            sessionEpoch: 2
+        )
+        #expect(AccountLifecycle.owed(interrupted) == [
+            .init(.sweep(ending: true), onFailure: .abort),
+            .init(.ensureHeld(Self.t1), onFailure: .abort),
+            .init(.erase(deleteAccountKey: false, expected: expectedErase), onFailure: .abort),
+            .init(.signOutOnServer(Self.t1), onFailure: .continueAndOwe),
+        ])
+        var interruptedBlocked = interrupted
+        interruptedBlocked.unreadable.insert(.vault)
+        let blockedOwed = AccountLifecycle.owed(interruptedBlocked)
+        #expect(!blockedOwed.contains { if case .erase = $0.step { true } else { false } })
+        #expect(!blockedOwed.contains { if case .deleteInvalidSession = $0.step { true } else { false } })
+        #expect(!blockedOwed.contains { $0.step == .signOutOnServer(Self.t1) })
+
+        // `.answered(.live)` with an unreadable list still persists an unkept live token to
+        // `.signOutToken` via `.keepPending`, and skips `.listOrphan` when already in `pendingItems`.
+        let liveUnkept = AccountLifecycle.State(
+            vault: [Self.t2: .init(.toAsk, Self.a)],
+            pendingItems: [],
+            unreadable: [.pendingList]
+        )
+        #expect(AccountLifecycle.plan(liveUnkept, .answered(tokenID: Self.t2, word: .live)) == [
+            .init(.keepPending(Self.t2), onFailure: .continueAndOwe),
+        ])
+        let liveKept = AccountLifecycle.State(
+            vault: [Self.t2: .init(.toAsk, Self.a)],
+            pendingItems: [Self.t2],
+            unreadable: [.pendingList]
+        )
+        #expect(AccountLifecycle.plan(liveKept, .answered(tokenID: Self.t2, word: .live)).isEmpty)
+
+        // Adoption succeeds when `.pendingList` is unreadable and cannot decide an interrupted erase:
+        // signed out, invalid session without `.session`, or interrupted Sign Out already in `pendingItems`.
+        let signedOut = AccountLifecycle.State(
+            session: nil,
+            vault: [Self.t3: .init(.toAsk, Self.b), Self.t4: .init(.toAsk, Self.b)],
+            pendingItems: [Self.t3],
+            liveTokens: [Self.t3, Self.t4],
+            unreadable: [.pendingList],
+            sessionEpoch: 1
+        )
+        #expect(AccountLifecycle.plan(signedOut, .signIn(account: Self.a, tokenID: Self.t2)) == [
+            .init(.sweep(ending: true), onFailure: .abort),
+            .init(.checkJoinedKeyNotes(account: Self.a), onFailure: .abort),
+            .init(.writeSession(account: Self.a, tokenID: Self.t2, expectedEpoch: 1), onFailure: .abort),
+            .init(.keepPending(Self.t4), onFailure: .continueAndOwe),
+            .init(.forget(except: Self.a, expectedEpoch: 2), onFailure: .continueAndOwe),
+        ])
+
+        let invalidNoItem = AccountLifecycle.State(
+            session: .init(account: Self.a, tokenID: Self.t1, invalid: true, fileNamesSessionItem: false),
+            sessionItemTokenID: nil,
+            unreadable: [.pendingList],
+            sessionEpoch: 1
+        )
+        #expect(AccountLifecycle.plan(invalidNoItem, .signIn(account: Self.a, tokenID: Self.t2)) == [
+            .init(.sweep(ending: true), onFailure: .abort),
+            .init(.checkJoinedKeyNotes(account: Self.a), onFailure: .abort),
+            .init(.writeSession(account: Self.a, tokenID: Self.t2, expectedEpoch: 1), onFailure: .abort),
+            .init(.forget(except: Self.a, expectedEpoch: 2), onFailure: .continueAndOwe),
+        ])
+
+        let adoptInterrupted = AccountLifecycle.plan(interrupted, .signIn(account: Self.a, tokenID: Self.t4))
+        #expect(adoptInterrupted == [
+            .init(.sweep(ending: true), onFailure: .abort),
+            .init(.ensureHeld(Self.t1), onFailure: .abort),
+            .init(.erase(deleteAccountKey: false, expected: expectedErase), onFailure: .abort),
+            .init(.checkJoinedKeyNotes(account: Self.a), onFailure: .abort),
+            .init(.writeSession(account: Self.a, tokenID: Self.t4, expectedEpoch: 3), onFailure: .abort),
+            .init(.forget(except: Self.a, expectedEpoch: 4), onFailure: .continueAndOwe),
+        ])
+
+        // Adoption still aborts when `.pendingList` decides whether a leftover `.session` item is
+        // an interrupted Sign Out that must be erased first.
+        let unknownInterrupted = AccountLifecycle.State(
+            session: .init(account: Self.a, tokenID: Self.t1, invalid: true, fileNamesSessionItem: true),
+            sessionItemTokenID: Self.t1,
+            pendingItems: [],
+            unreadable: [.pendingList]
+        )
+        #expect(AccountLifecycle.plan(unknownInterrupted, .signIn(account: Self.a, tokenID: Self.t4)) == [
+            .init(.fail(.unreadableState), onFailure: .abort),
+        ])
     }
 
     // MARK: Explicit regression tests for findings 1-4 and 7

@@ -683,10 +683,10 @@ import Testing
         #expect(await server.exact("POST /v1/auth/sign-out") == 2)
     }
 
-    /// Sign Out writes `.signOutToken(id)` to Keychain, but writing `signouts.json` fails (review
-    /// round 30): local erase still succeeds, and once storage recovers, `backgroundRefresh()`
-    /// alone reconciles the orphan item and signs the session out on the server once; a later
-    /// foreground activation sends no duplicate.
+    /// Sign Out writes `.signOutToken(id)` to Keychain, but writing `signouts.json` fails while
+    /// list reads keep returning empty (review rounds 30 & 31): local erase succeeds,
+    /// `backgroundRefresh()` signs the session out once on the server via the Keychain-only guard
+    /// even while `.listOrphan`'s write is still refused, and recovery sends no duplicate.
     @Test func signOutWithRefusedPendingListWriteSignsOutOnBackgroundRefreshWithoutDuplicate() async throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: "plain-lifecycle-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -700,12 +700,79 @@ import Testing
         let id = try #require(PendingSignOuts.id(of: raw))
         let sessionFile = directory.appending(path: "session.json")
         let storeFile = directory.appending(path: "messages.sqlite")
-
-        // Block `signouts.json` with a non-empty directory so the list write fails while
-        // `.signOutToken(id)` succeeds and the local erase completes.
         let signOutsURL = directory.appending(path: PendingSignOuts.fileName)
-        try FileManager.default.createDirectory(at: signOutsURL, withIntermediateDirectories: true)
-        try Data("block".utf8).write(to: signOutsURL.appending(path: "blocker"))
+
+        // Refuse `signouts.json` writes while reads keep returning an empty list; also hold the
+        // sign-out offline during `signOut()` so `backgroundRefresh()` drives the server call.
+        await phone.engine.setPendingSignOutsWriteFails(true)
+        await server.fail("/v1/devices/me/push", times: 1000)
+
+        try await phone.engine.signOut()
+        await phone.engine.leavingTask?.value
+        await phone.engine.setActive(false)
+        #expect(await phone.engine.accountState == .signedOut)
+        #expect(await phone.engine.session == nil)
+        #expect(!FileManager.default.fileExists(atPath: sessionFile.path))
+        #expect(!FileManager.default.fileExists(atPath: storeFile.path))
+        #expect(!FileManager.default.fileExists(atPath: signOutsURL.path))
+        #expect(try await phone.engine.readPendingSignOutIDs().isEmpty)
+        #expect(try secrets.read(.signOutToken(id)) != nil)
+        #expect(await server.exact("POST /v1/auth/sign-out") == 0)
+
+        // Network returns, but `signouts.json` writes stay refused (including during `.listOrphan`).
+        // `backgroundRefresh()` still signs the Keychain-only token out once on the server.
+        await server.fail("/v1/devices/me/push", times: 0)
+        await phone.engine.backgroundRefresh()
+        #expect(await server.exact("DELETE /v1/devices/me/push") == 2)
+        #expect(await server.exact("POST /v1/auth/sign-out") == 1)
+        #expect(try secrets.read(.signOutToken(id)) == nil)
+        #expect(!FileManager.default.fileExists(atPath: signOutsURL.path))
+        #expect(try await phone.engine.readPendingSignOutIDs().isEmpty)
+        let vault = ResetProofVault(secrets)
+        #expect(try vault.holds(raw))
+
+        // Clear the write refusal; recovery (`backgroundRefresh()` + foreground activation) sends
+        // no duplicate sign-out.
+        await phone.engine.setPendingSignOutsWriteFails(false)
+        await phone.engine.backgroundRefresh()
+        let server = self.server
+        await phone.engine.setActive(true)
+        try await eventually("foreground activation finished status check") {
+            let asked = await server.count("/v1/account/status") >= 1
+            let cleared = (try? vault.holds(raw)) == false
+            return asked && cleared
+        }
+        #expect(await server.exact("DELETE /v1/devices/me/push") == 2)
+        #expect(await server.exact("POST /v1/auth/sign-out") == 1)
+        #expect(try secrets.read(.signOutToken(id)) == nil)
+        #expect(await phone.engine.pendingSignOutIDs().isEmpty)
+        await phone.engine.setActive(false)
+        try await phone.engine.closeForTest()
+        await phone.probe.stop()
+    }
+
+    /// An existing malformed `signouts.json` does not strand pending tokens or block later sign-ins
+    /// (review round 31): Sign Out succeeds and rewrites valid JSON, `backgroundRefresh()` reconciles
+    /// a malformed list from the durable `.signOutToken` item and signs out once on the server, and
+    /// a subsequent sign-in succeeds with `signouts.json` valid again.
+    @Test func malformedPendingListSignsOutOnceAndAllowsSubsequentSignIn() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "plain-lifecycle-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let secrets = InMemorySecretStore()
+        let cloud = InMemorySecretStore()
+        let phone = await TestDevice.make(
+            transport: server, baseURL: Self.base, secret: "x", secrets: secrets, directory: directory, cloud: cloud
+        )
+        try await phone.signUp(name: "ana", handle: "ana")
+        let raw = try #require(try secrets.read(.session))
+        let id = try #require(PendingSignOuts.id(of: raw))
+        let sessionFile = directory.appending(path: "session.json")
+        let storeFile = directory.appending(path: "messages.sqlite")
+        let signOutsURL = directory.appending(path: PendingSignOuts.fileName)
+
+        // Existing malformed `signouts.json`; Sign Out offline succeeds and replaces it with valid JSON.
+        try Data("{not valid json".utf8).write(to: signOutsURL)
+        await server.fail("/v1/devices/me/push", times: 1000)
 
         try await phone.engine.signOut()
         await phone.engine.leavingTask?.value
@@ -716,33 +783,31 @@ import Testing
         #expect(!FileManager.default.fileExists(atPath: storeFile.path))
         #expect(try secrets.read(.signOutToken(id)) != nil)
         #expect(await server.exact("POST /v1/auth/sign-out") == 0)
+        let rewritten = try JSONDecoder().decode([String].self, from: Data(contentsOf: signOutsURL))
+        #expect(rewritten == [id.hex])
 
-        // Restore storage: `signouts.json` is absent while `.signOutToken(id)` stays as an orphan.
-        try FileManager.default.removeItem(at: signOutsURL)
-        #expect(await phone.engine.pendingSignOutIDs().isEmpty)
-        #expect(try secrets.read(.signOutToken(id)) != nil)
-
-        // `backgroundRefresh()` alone reconciles the orphan and tells the server once.
+        // Even if `signouts.json` is malformed again beside the durable `.signOutToken` item,
+        // `backgroundRefresh()` reconciles it and signs out once on the server, leaving no corrupt file.
+        try Data("corrupt".utf8).write(to: signOutsURL)
+        await server.fail("/v1/devices/me/push", times: 0)
         await phone.engine.backgroundRefresh()
-        #expect(await server.exact("DELETE /v1/devices/me/push") == 1)
         #expect(await server.exact("POST /v1/auth/sign-out") == 1)
         #expect(try secrets.read(.signOutToken(id)) == nil)
         #expect(await phone.engine.pendingSignOutIDs().isEmpty)
-        let vault = ResetProofVault(secrets)
-        #expect(try vault.holds(raw))
+        #expect(!FileManager.default.fileExists(atPath: signOutsURL.path))
+        #expect(try PendingSignOuts.readChecked(in: directory).isEmpty)
 
-        // Foreground activation runs `.start` and sends no duplicate sign-out.
-        let server = self.server
-        await phone.engine.setActive(true)
-        try await eventually("foreground activation finished status check") {
-            let asked = await server.count("/v1/account/status") >= 1
-            let cleared = (try? vault.holds(raw)) == false
-            return asked && cleared
-        }
-        #expect(await server.exact("DELETE /v1/devices/me/push") == 1)
+        // Further retries send no duplicate.
+        await phone.engine.retryPendingSignOut()
+        await phone.engine.backgroundRefresh()
         #expect(await server.exact("POST /v1/auth/sign-out") == 1)
-        #expect(try secrets.read(.signOutToken(id)) == nil)
-        #expect(await phone.engine.pendingSignOutIDs().isEmpty)
+
+        // Subsequent sign-in succeeds and `signouts.json` stays valid.
+        try await phone.engine.signInForDevelopment(name: "ana")
+        try await eventually("ready") { await phone.probe.account.isReady }
+        #expect(await phone.engine.session != nil)
+        #expect(FileManager.default.fileExists(atPath: sessionFile.path))
+        #expect(try PendingSignOuts.readChecked(in: directory).isEmpty)
         await phone.engine.setActive(false)
         try await phone.engine.closeForTest()
         await phone.probe.stop()

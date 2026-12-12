@@ -18,7 +18,8 @@ nonisolated enum PendingSignOuts {
     }
 
     /// Reads the pending sign-out ids from `signouts.json`. Returns empty when the file does not
-    /// exist; throws on I/O or decode errors so unreadable files are never treated as absent.
+    /// exist or does not decode (malformed JSON is reconciled from durable `.signOutToken`
+    /// items); throws on I/O errors so unreadable files are never treated as absent.
     static func readChecked(in directory: URL) throws -> [ID16] {
         let url = directory.appending(path: fileName)
         let data: Data
@@ -27,7 +28,7 @@ nonisolated enum PendingSignOuts {
         } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
             return []
         }
-        let names = try JSONDecoder().decode([String].self, from: data)
+        guard let names = try? JSONDecoder().decode([String].self, from: data) else { return [] }
         return names.compactMap { Hex.decode($0).flatMap(ID16.init) }
     }
 

@@ -419,7 +419,8 @@ public enum AccountLifecycle {
     /// - list orphan pending items (`.signOutToken` items not in `pendingList`);
     /// - keep pending any live vault token that is neither the current session nor listed pending;
     /// - forget other accounts' entries once a valid session of another account is written;
-    /// - sign out every listed pending token through the single owner (the pending list's retry).
+    /// - sign out every pending token (listed, or independently readable as a `.signOutToken` item
+    ///   when the list is unreadable) through the single owner.
     ///
     /// Steps whose required facts are unreadable in `state.unreadable` are skipped (never treating
     /// an unreadable item as absent) while independent steps still run. Independent cleanups use
@@ -513,16 +514,21 @@ public enum AccountLifecycle {
             steps.append(PlannedStep(.forget(except: s.account, expectedEpoch: epoch), onFailure: .continueAndOwe))
         }
 
-        if !u.contains(.pendingList) {
-            var toSignOut: [ID16] = []
-            var seen: Set<ID16> = []
-            for id in state.pendingList + orphans + liveUnlisted where seen.insert(id).inserted {
-                if id == interruptedSignOut, !eraseInterruptedSignOut { continue }
-                toSignOut.append(id)
-            }
-            for id in toSignOut {
-                steps.append(PlannedStep(.signOutOnServer(id), onFailure: .continueAndOwe))
-            }
+        let pendingSources: [ID16] = if !u.contains(.pendingList) {
+            state.pendingList + orphans + liveUnlisted
+        } else if !u.contains(.pendingItems) {
+            state.pendingItems.sorted()
+        } else {
+            []
+        }
+        var toSignOut: [ID16] = []
+        var seen: Set<ID16> = []
+        for id in pendingSources where seen.insert(id).inserted {
+            if id == interruptedSignOut, !eraseInterruptedSignOut { continue }
+            toSignOut.append(id)
+        }
+        for id in toSignOut {
+            steps.append(PlannedStep(.signOutOnServer(id), onFailure: .continueAndOwe))
         }
 
         return steps
@@ -661,7 +667,7 @@ public enum AccountLifecycle {
             // receiving a `.signOutToken` item); a listed id with no item (T8) drops locally and
             // still needs its status asked in the vault.
             var signingOutOnServer: Set<ID16> = if u.contains(.pendingList) {
-                []
+                u.contains(.pendingItems) ? [] : state.pendingItems
             } else if u.contains(.pendingItems) {
                 listed
             } else {
@@ -707,14 +713,20 @@ public enum AccountLifecycle {
 
         case .retryPending:
             let u = state.unreadable
-            guard !u.contains(.pendingList) else { return [] }
-            let listed = Set(state.pendingList)
-            let orphans: [ID16] = u.contains(.pendingItems)
+            let listed: Set<ID16> = u.contains(.pendingList) ? [] : Set(state.pendingList)
+            let orphans: [ID16] = (u.contains(.pendingList) || u.contains(.pendingItems))
                 ? []
                 : state.pendingItems.subtracting(listed).sorted()
+            let sources: [ID16] = if !u.contains(.pendingList) {
+                state.pendingList + orphans
+            } else if !u.contains(.pendingItems) {
+                state.pendingItems.sorted()
+            } else {
+                []
+            }
             var toSignOut: [ID16] = []
             var seen: Set<ID16> = []
-            for id in state.pendingList + orphans where seen.insert(id).inserted {
+            for id in sources where seen.insert(id).inserted {
                 toSignOut.append(id)
             }
             guard !toSignOut.isEmpty else { return [] }
@@ -730,13 +742,15 @@ public enum AccountLifecycle {
         case .answered(let id, let word):
             switch word {
             case .live:
-                let required: Set<Fact> = [.vault, .pendingList, .pendingItems, .sessionItem]
+                let required: Set<Fact> = [.vault, .pendingItems, .sessionItem]
                 guard state.unreadable.isDisjoint(with: required),
                       state.vault[id] != nil,
-                      !isCurrentSession(id, in: state),
-                      !state.pendingList.contains(id)
+                      !isCurrentSession(id, in: state)
                 else { return [] }
+                let listUnreadable = state.unreadable.contains(.pendingList)
+                if !listUnreadable, state.pendingList.contains(id) { return [] }
                 if state.pendingItems.contains(id) {
+                    guard !listUnreadable else { return [] }
                     return [PlannedStep(.listOrphan(id), onFailure: .continueAndOwe)]
                 }
                 return [PlannedStep(.keepPending(id), onFailure: .continueAndOwe)]
@@ -826,11 +840,21 @@ public enum AccountLifecycle {
     private static func planSessionAdoption(
         _ state: State, account: ID16, tokenID: ID16, eraseOldAccount: Bool
     ) -> [PlannedStep] {
-        let required: Set<Fact> = [.sessionItem, .check, .vault, .pendingItems, .pendingList, .pendingDeletes]
+        let required: Set<Fact> = [.sessionItem, .check, .vault, .pendingItems, .pendingDeletes]
         guard state.unreadable.isDisjoint(with: required) else {
             return [PlannedStep(.fail(.unreadableState), onFailure: .abort)]
         }
         let interruptedSignOut = interruptedSignOutTokenID(in: state)
+        let listUnreadable = state.unreadable.contains(.pendingList)
+        // An unreadable pending list only blocks adoption when it could decide whether a leftover
+        // session on disk is an interrupted Sign Out that must be erased first.
+        let pendingListDecidesErase = listUnreadable
+            && interruptedSignOut == nil
+            && state.session != nil
+            && state.sessionItemTokenID != nil
+        guard !pendingListDecidesErase else {
+            return [PlannedStep(.fail(.unreadableState), onFailure: .abort)]
+        }
         var steps: [PlannedStep] = [PlannedStep(.sweep(ending: true), onFailure: .abort)]
         if let old = state.sessionItemTokenID, old != tokenID || interruptedSignOut != nil {
             steps.append(PlannedStep(.ensureHeld(old), onFailure: .abort))
@@ -862,10 +886,12 @@ public enum AccountLifecycle {
         }
         // Any live unlisted vault token (e.g. an earlier Sign Out whose `.keepPending` failed) is
         // copied to `.signOutToken` before `.forget(except:)` deletes other accounts' vault entries.
-        let listed = Set(state.pendingList)
+        let listed: Set<ID16> = listUnreadable ? [] : Set(state.pendingList)
         for id in liveUnlistedTokens(in: state, excluding: listed) where id != tokenID {
             if state.pendingItems.contains(id) {
-                steps.append(PlannedStep(.listOrphan(id), onFailure: .continueAndOwe))
+                if !listUnreadable {
+                    steps.append(PlannedStep(.listOrphan(id), onFailure: .continueAndOwe))
+                }
             } else {
                 steps.append(PlannedStep(.keepPending(id), onFailure: .continueAndOwe))
             }

@@ -166,6 +166,38 @@ func TestTheRunsFirstStartFreshStaysTheAnchor(t *testing.T) {
 	e.want(r, 200, "")
 }
 
+// A quiet day (exactly ResetRunGap, 24 hours) starts a new run: the new
+// run's first Start Fresh becomes the anchor, so the earlier run's proof is
+// refused while the new run's proof is accepted.
+func TestAQuietDayStartsANewRun(t *testing.T) {
+	e := newDeviceEnv(t)
+	ana, firstOwner := e.emailPerson("ana@example.com", "ana")
+	// Run 1: ends firstOwner and binds secondOwner.
+	secondOwner := e.signInLater("ana@example.com")
+	_, r := ana.replaceKey(secondOwner)
+	e.want(r, 200, "")
+	if !e.endedWithProof(firstOwner.token, ana.account) {
+		t.Fatal("first run's owner was not told to keep its token")
+	}
+	// Exactly 24 hours later (ResetRunGap): Run 2 begins and ends secondOwner.
+	e.clock.Advance(auth.ResetRunGap)
+	_, r = ana.replaceKey(e.emailSignIn("ana@example.com", 200))
+	e.want(r, 200, "")
+	if !e.endedWithProof(secondOwner, ana.account) {
+		t.Fatal("second run's owner was not told to keep its token")
+	}
+	// Fill the second 24-hour window (3 replacements in Run 2).
+	for i := 0; i < 2; i++ {
+		_, r = ana.replaceKey(e.signInLater("ana@example.com"))
+		e.want(r, 200, "")
+	}
+	// At the limit: Run 1's proof is refused; Run 2's proof is accepted.
+	_, r = ana.replaceKey(e.signInLater("ana@example.com"), firstOwner.token)
+	e.want(r, 429, "rate_limited")
+	_, r = ana.replaceKey(e.signInLater("ana@example.com"), secondOwner)
+	e.want(r, 200, "")
+}
+
 func TestAnotherAccountsTokenProvesNothing(t *testing.T) {
 	e := newDeviceEnv(t)
 	bob, bobs := e.emailPerson("bob@example.com", "bob")

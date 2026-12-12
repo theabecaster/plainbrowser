@@ -1716,8 +1716,9 @@ extension MessagesEngine {
         return true
     }
 
-    /// Reads the pending sign-out list, throwing on I/O or decode errors so an unreadable
-    /// `signouts.json` is never treated as empty.
+    /// Reads the pending sign-out list, throwing on I/O errors so an unreadable `signouts.json` is
+    /// never treated as empty (malformed JSON reads as empty and is reconciled from durable
+    /// `.signOutToken` items).
     func readPendingSignOutIDs() throws -> [ID16] {
         guard let directory = config.directory else { return memorySignOuts.compactMap { Hex.decode($0).flatMap(ID16.init) } }
         return try PendingSignOuts.readChecked(in: directory)
@@ -1729,6 +1730,7 @@ extension MessagesEngine {
     }
 
     private func savePendingSignOutIDs(_ ids: [ID16]) throws {
+        if pendingSignOutsWriteFails { throw CocoaError(.fileWriteUnknown) }
         guard let directory = config.directory else {
             memorySignOuts = ids.map(\.hex)
             return

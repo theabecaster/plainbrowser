@@ -169,7 +169,11 @@ if [[ $swift != none ]]; then
       # FLAKY only when the second run ended cleanly and every failed test passed in it (not
       # skipped, not missing).
       print -rl -- $fails > build/test/swift-rerun/ids.txt
-      again=(${(f)"$(python3 $results swift-unpassed build/test/swift-rerun/ids.txt build/test/swift-rerun.log build/test/swift-rerun/swift*.xml(N))"})
+      # A second try whose results cannot be read passed nothing: every asked test stays failed.
+      if ! out=$(python3 $results swift-unpassed build/test/swift-rerun/ids.txt build/test/swift-rerun.log build/test/swift-rerun/swift*.xml(N)); then
+        out=${(F)fails}
+      fi
+      again=(${(f)out})
       if (( rerun_rc || ${#again} )); then
         failed=1
         note "FAIL $label: ${#fails} failed, ${#again} again on a second try (build/test/swift.log)"

@@ -105,12 +105,15 @@ def reports_for(ident, results):
     return results.get(test_key(ident), [])
 
 
-def swift_cases(paths, skipped_too=False):
+def swift_cases(paths, skipped_too=False, strict=False):
+    # strict: a file that cannot be read fails the command, for the reads that decide a verdict.
     cases = []
     for p in paths:
         try:
             root = ET.parse(p).getroot()
         except (OSError, ET.ParseError):
+            if strict:
+                sys.exit(f"cannot read {p}")
             continue
         for tc in root.iter("testcase"):
             failed = tc.find("failure") is not None or tc.find("error") is not None
@@ -131,7 +134,7 @@ def swift_id(cls, name):
 XCTEST_LINE = re.compile(r"^Test Case '-\[(\S+) (\S+)\]' (passed|failed|skipped)")
 
 
-def xctest_cases(log, skipped_too=False):
+def xctest_cases(log, skipped_too=False, strict=False):
     # XCTest's own end line per case: (Module.Class, test, failed[, skipped]).
     cases = []
     try:
@@ -142,7 +145,8 @@ def xctest_cases(log, skipped_too=False):
                     case = (m.group(1), m.group(2), m.group(3) == "failed")
                     cases.append(case + (m.group(3) == "skipped",) if skipped_too else case)
     except OSError:
-        pass
+        if strict:
+            sys.exit(f"cannot read {log}")
     return cases
 
 
@@ -173,8 +177,8 @@ def main():
     elif cmd == "swift-skipped":
         # The tests swift test skipped (disabled, or skipped by a trait or XCTSkip), by filter id.
         log, xmls = args[0], args[1:]
-        skipped = {swift_id(c, n) for c, n, bad, skip in swift_cases(xmls, True) if skip}
-        skipped |= {f"{c}/{n}" for c, n, bad, skip in xctest_cases(log, True) if skip}
+        skipped = {swift_id(c, n) for c, n, bad, skip in swift_cases(xmls, True, strict=True) if skip}
+        skipped |= {f"{c}/{n}" for c, n, bad, skip in xctest_cases(log, True, strict=True) if skip}
         for ident in sorted(skipped):
             print(ident)
     elif cmd == "xcresult-unpassed":

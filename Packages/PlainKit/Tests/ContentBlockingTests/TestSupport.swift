@@ -27,6 +27,35 @@ actor MemoryAllowListStore: SiteAllowListStore {
     }
 }
 
+/// An allow-list store whose reads fail until `heal()`, as a database that cannot read at launch.
+actor UnreadableAllowListStore: SiteAllowListStore {
+    private(set) var sites: Set<String>
+    private(set) var openedPages: Set<String>
+    private var failing = true
+    struct ReadFailed: Error {}
+
+    init(sites: Set<String>, openedPages: Set<String>) {
+        self.sites = sites
+        self.openedPages = openedPages
+    }
+
+    func heal() { failing = false }
+
+    func loadAllowedSites() async throws -> Set<String> {
+        if failing { throw ReadFailed() }
+        return sites
+    }
+
+    func saveAllowedSites(_ sites: Set<String>) async throws { self.sites = sites }
+
+    func loadOpenedPages() async throws -> Set<String> {
+        if failing { throw ReadFailed() }
+        return openedPages
+    }
+
+    func saveOpenedPages(_ sites: Set<String>) async throws { openedPages = sites }
+}
+
 /// A fresh, empty rule-list store in a temporary folder. Delete it with `removeStore`.
 @MainActor func makeTemporaryStore() throws -> (WKContentRuleListStore, URL) {
     let url = FileManager.default.temporaryDirectory

@@ -157,6 +157,33 @@ import WebKit
         #expect(!blocker.isBlockingEnabled(for: URL(string: "https://kept.example/")))
     }
 
+    /// A stored-choices read that fails leaves them unread, never empty (`LaunchRead`): blocking
+    /// stays on meanwhile, nothing is saved over the stored sets, and the choices apply once the
+    /// read goes again, with the edits made meanwhile on top.
+    @Test func aFailedChoicesReadGoesAgainAndSavesNothingOverThem() async throws {
+        let (store, url) = try makeTemporaryStore()
+        defer { removeStore(at: url) }
+        let allowList = UnreadableAllowListStore(sites: ["kept.example"], openedPages: ["opened.example"])
+        let blocker = ContentBlocker(allowListStore: allowList, store: store, readRetryDelay: .seconds(600))
+        await blocker.waitForPendingSaves()
+        #expect(blocker.isBlockingEnabled(for: URL(string: "https://kept.example/")), "not read yet: blocking stays on")
+        blocker.setBlockingEnabled(false, forHost: "new.example")
+        blocker.openPageAnyway(host: "other.example")
+        await blocker.waitForPendingSaves()
+        #expect(await allowList.sites == ["kept.example"], "nothing saved over the stored allow-list")
+        #expect(await allowList.openedPages == ["opened.example"], "nothing saved over the stored Open Anyway set")
+
+        await allowList.heal()
+        await blocker.allowListReadFinished()
+        #expect(!blocker.isBlockingEnabled(for: URL(string: "https://kept.example/")), "the stored choice applies after the retry")
+        #expect(!blocker.isBlockingEnabled(for: URL(string: "https://new.example/")))
+        #expect(blocker.isPageOpenedAnyway(URL(string: "https://opened.example/")))
+        #expect(blocker.isPageOpenedAnyway(URL(string: "https://other.example/")))
+        await blocker.waitForPendingSaves()
+        #expect(await allowList.sites == ["kept.example", "new.example"])
+        #expect(await allowList.openedPages == ["opened.example", "other.example"])
+    }
+
     /// A list whose file does not match the manifest's hash is skipped, not compiled.
     @Test func rejectsAListWithAWrongHash() async throws {
         let (store, url) = try makeTemporaryStore()

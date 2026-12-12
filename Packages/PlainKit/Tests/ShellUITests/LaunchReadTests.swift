@@ -35,6 +35,22 @@ import WebEngine
         await store.writesFinished()
     }
 
+    /// A reset made while the store is unread (back to the default, nil) is an edit too: the
+    /// stored choice the read brings back does not return over it, even when the reset's own
+    /// write failed.
+    @Test func aResetWhileUnreadWinsOverTheStoredChoice() async throws {
+        let database = try AppDatabase.inMemory()
+        try await database.setSiteContentMode(ContentMode.desktop.rawValue, forSite: "a.example")
+        try await moveAway(Schema.siteContentMode, in: database)
+        let store = StorageSiteContentModeStore(database: { database })
+        await store.load()
+        store.setContentMode(nil, forSite: "a.example")
+        await store.writesFinished()
+        try await bringBack(Schema.siteContentMode, in: database)
+        await store.readsFinished()
+        #expect(store.contentMode(forSite: "a.example") == nil, "the reset stands over the stored desktop choice")
+    }
+
     @Test func aZoomReadThatFailsGoesAgain() async throws {
         let database = try AppDatabase.inMemory()
         try await database.setSitePageZoom(1.25, forSite: "a.example")
@@ -132,7 +148,8 @@ import WebEngine
             zoom = try await database.sitePageZooms()["a.example"]
             signal.yield()
         }
-        #expect(zoom == nil && tries == 1)
+        // The rest is short here: a retry may already have failed again by now.
+        #expect(zoom == nil && tries >= 1)
         try await bringBack(Schema.sitePageZoom, in: database)
         // Nothing here reads again: only the rest's retry can end this wait.
         for await _ in worked { break }

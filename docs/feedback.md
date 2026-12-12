@@ -594,6 +594,14 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Done
 
+- **Two Messages tests failed under load (2026-12-12, branch `fix-notif-picture-flake`):**
+  `NotificationPictureTests/aSlowFetchLeavesTheRowAsTextOnTime` asserted a 5 s wall-clock bound
+  (it took 5.5 s on a loaded Mac) and `EngineTests/outboxRetriesWithBackoff` rounded recorded waits
+  that real time had shortened. The product deadline is not wrong: `NotificationPictureLoad.load`
+  takes an injected `sleep` (default `Task.sleep`, unchanged), and the test fires the deadline by
+  hand while the fetch ignores its cancel. The outbox test pins the ladder and checks the waits in
+  drift-tolerant windows, in order. Neither is quarantined. Open: a regression that waits for the
+  cancelled fetch would hang the picture test instead of failing it.
 - **Duo simulator: `press(.home)` and `XCUIDevice.orientation` never reach the app in UI tests (2026-12-12):** fixed on branch `fix-duo-leave-app`. Earlier blamed on simulator sets after `msg-button-taps`, but a scene-lifecycle probe showed it is the Duo simulator itself (measured on both outer and inner screens; the earlier baseline never measured `cut`). Fixed with the shared `leaveAppAndReturn` helper (activates Settings and waits deterministically for background/foreground states), explicit `skipIfDuoRotation()` skips on rotation-dependent tests, and removing `MessagesButtonTapsTests`'s duo-inner `cut=0` exemption.
 - **Group chats get a photo, and any member changes it and the name (2026-12-09):** built on
   branch `group-photo`, not merged or shipped yet. Owner: "I should be able to give group chats a

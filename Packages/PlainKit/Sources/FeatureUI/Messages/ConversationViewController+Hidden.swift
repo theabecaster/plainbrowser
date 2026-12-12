@@ -27,7 +27,10 @@ extension ConversationViewController {
         let lookedAt = model.holdsHidden(in: conversationID) == false ? [] : raw
         if lastCovered.isEmpty, lastCoveredQuotes.isEmpty, !hiddenVisit.mayShow, !hiddenVisit.showsAny,
            !hiddenVisit.touches(lookedAt, hidesMedia: hidesMedia) {
-            updateHiddenHeader(raw)
+            // The header's word looks at the same messages: none of them can be hidden here (no
+            // Hide Media, no marks, nothing shown), so a history the model read as holding nothing
+            // hidden is not walked on each arrival (after the merge of dev at cabc7917e it was).
+            updateHiddenHeader(lookedAt)
             return raw
         }
         hiddenVisit.settle(raw)

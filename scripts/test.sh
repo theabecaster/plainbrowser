@@ -225,7 +225,7 @@ run_tests() {
     return
   fi
   # Only the failures, once. The args that chose tests go; these ids choose instead.
-  local args=() a
+  local args=()
   for a in "$@"; do [[ $a == -only-testing:* || $a == -skip-testing:* ]] || args+=$a; done
   args=(${args:/test/test-without-building})
   local rerun_rc=0

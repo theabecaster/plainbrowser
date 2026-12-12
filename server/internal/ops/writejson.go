@@ -200,7 +200,7 @@ func JSONWrite(args []string) bool {
 // the database could not be opened) looks its row up, as after any error:
 // with none to look in, what stands is not known ("changed": null).
 func PrintJSONError(ctx context.Context, w io.Writer, args []string, err error, q db.Querier) {
-	if slices.Contains(args, "--dry-run") {
+	if isDryRun(args) {
 		// A dry run takes no token and changes nothing, whatever failed.
 		b, _ := json.Marshal(dryError(err))
 		fmt.Fprintf(w, "%s\n", b)
@@ -217,6 +217,13 @@ func PrintJSONError(ctx context.Context, w io.Writer, args []string, err error, 
 	}
 	b, _ := json.Marshal(m)
 	fmt.Fprintf(w, "%s\n", b)
+}
+
+// isDryRun reports whether args ask for a dry run (--dry-run anywhere,
+// read as scan reads flags), whatever else is wrong with them.
+func isDryRun(args []string) bool {
+	_, flags := scan(args)
+	return len(flags["dry-run"]) > 0
 }
 
 // lookUp sets the error object's log_id and changed from the token's row:
@@ -773,6 +780,10 @@ func errorObject(token string, err error) map[string]any {
 // jsonWrite checks the --json flags, runs the write under withOp and
 // builds its success object from what the write's transaction captured.
 func (e *Env) jsonWrite(ctx context.Context, args []string, r *opRun) (map[string]any, error) {
+	// A dry run is read from the arguments before they are parsed, as
+	// PrintJSONError reads it: every refusal of one, a flag's that does not
+	// parse included, is the dry run's error object (no op, never a look-up).
+	r.dry = isDryRun(args)
 	pos, flags, err := parseStrict(args)
 	if err != nil {
 		return nil, coded("invalid", err.Error())
@@ -781,7 +792,6 @@ func (e *Env) jsonWrite(ctx context.Context, args []string, r *opRun) (map[strin
 		return nil, coded("invalid", "--json is a switch: it takes no value and is no flag's value")
 	}
 	r.command = writeCommand(pos)
-	_, r.dry = flags["dry-run"]
 	expect, expecting := flags["expect-effects"]
 	if r.dry {
 		switch {

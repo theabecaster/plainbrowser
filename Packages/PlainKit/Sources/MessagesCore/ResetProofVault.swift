@@ -279,7 +279,21 @@ public struct ResetProofVault: Sendable {
     /// again here, best effort (review rx-adv10). Age is never read: the time a name was kept only
     /// orders the room.
     private func live(nowMs: UInt64) throws -> [ResetProofName] {
-        var names = try secrets.resetProofNames()
+        // One name per token. A move `record` could not finish (a crash, or a refused delete,
+        // between writing the new name and deleting the old) leaves two: the one `record` keeps
+        // stays, the other goes, best effort, and never takes a place in the room from another
+        // token (review rx-adv17).
+        var names: [ResetProofName] = []
+        for name in try secrets.resetProofNames().sorted(by: { $0.itemName < $1.itemName }) {
+            guard let i = names.firstIndex(where: { $0.id == name.id }) else {
+                names.append(name)
+                continue
+            }
+            let keepsFirst = Self.keeps(names[i], over: name)
+            let drop = keepsFirst ? name : names[i]
+            if !keepsFirst { names[i] = name }
+            try? secrets.delete(.resetProof(drop))
+        }
         for kind in [ResetProofName.Kind.proof, .toAsk] {
             let same = names.filter { $0.kind == kind }.sorted { ($0.keptAtMs, $0.itemName) < ($1.keptAtMs, $1.itemName) }
             for old in same.prefix(max(0, same.count - ResetProofName.limit)) where (try? secrets.delete(.resetProof(old))) != nil {
@@ -287,6 +301,14 @@ public struct ResetProofVault: Sendable {
             }
         }
         return names
+    }
+
+    /// Of two names of one token, whether `a` is the one to keep: a proof, else one under an
+    /// account, else the first.
+    static func keeps(_ a: ResetProofName, over b: ResetProofName) -> Bool {
+        if a.kind != b.kind { return a.kind == .proof }
+        if (a.account == unknownAccount) != (b.account == unknownAccount) { return b.account == unknownAccount }
+        return true
     }
 
     /// Writes a name's token, the oldest of its kind going first when the room is full, the new

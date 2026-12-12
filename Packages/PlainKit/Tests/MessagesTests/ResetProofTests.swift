@@ -1082,6 +1082,29 @@ struct ResetProofTests {
         #expect(try vault.startFreshTokens(account, nowMs: 9_000) == [token])
     }
 
+    /// A move to the account the server named, interrupted between its write and its delete,
+    /// leaves two names of one token in a full room: they count as one, so the oldest other token
+    /// keeps its place (review rx-adv17), and the name `record` keeps is the one that stays.
+    @Test func aMoveThatCouldNotFinishTakesNoOtherTokensPlace() throws {
+        let store = InMemorySecretStore()
+        let vault = ResetProofVault(store)
+        let account = ID16.random()
+        let tokens = (0..<ResetProofName.limit).map { _ in Crypto.random32() }
+        for (i, token) in tokens.enumerated() {
+            try vault.record(token, .unknown(ResetProofVault.unknownAccount), nowMs: UInt64(1_000 + i))
+        }
+        let moved = tokens[3]
+        let old = try #require(try store.resetProofNames().first { $0.id == ResetProofName.id(of: moved) })
+        // The move's write went; its delete did not.
+        try store.write(.resetProof(ResetProofName(.toAsk, account: account, keptAtMs: old.keptAtMs, id: old.id)), moved)
+        #expect(try store.resetProofNames().count == ResetProofName.limit + 1)
+        let asked = try vault.toAsk(nowMs: 9_000)
+        #expect(Set(asked) == Set(tokens), "a token lost its place to a name of another")
+        let names = try store.resetProofNames()
+        #expect(names.count == ResetProofName.limit)
+        #expect(names.first { $0.id == old.id }?.account == account)
+    }
+
     @Test func deleteAccountForgetsTheProofs() async throws {
         let store = InMemorySecretStore()
         let vault = ResetProofVault(store)

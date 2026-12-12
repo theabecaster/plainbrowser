@@ -31,8 +31,9 @@
 # It waits for both slots at most simAb.quietWaitSeconds while holding neither, and before each
 # run waits for the host's load to drop (simAb.maxLoadPerCore, at most simAb.loadWaitSeconds).
 # Past either wait it refuses (exit 3) instead of measuring a busy host. Every step has a time
-# limit, and the rounds simAb.deadlineSeconds; the driver stops the remote job, shuts down the
-# simulator and removes its folder when it ends, however it ends.
+# limit, and the rounds simAb.deadlineSeconds; the driver stops the remote job and removes its
+# folder when it ends, however it ends (the remote --measure shell shuts down its simulator on
+# exit, and the next claim reconciles any device left booted by a killed run).
 #
 # The decision per metric is scripts/lib/perf_ab.py's: per round, the candidate's median minus
 # the base's; a Student t interval over the rounds; a margin of max(slack, simAb.minEffect x base).
@@ -118,6 +119,7 @@ simulator SDK $(xcrun --sdk iphonesimulator --show-sdk-build-version)"
   source $T/sim.zsh
   sim_set_claim
   trap sim_set_release_devices EXIT
+  trap 'exit 130' INT; trap 'exit 143' TERM; trap 'exit 129' HUP
   duo_type=com.apple.CoreSimulator.SimDeviceType.iPhone-Duo
   duo_runtime=com.apple.CoreSimulator.SimRuntime.iOS-27-2-iPhone19-4
   udid=$(sim_set_device $duo_type $duo_runtime)
@@ -323,10 +325,12 @@ out=build/perf-ab/$stamp
 mkdir -p $out
 
 # Stops the remote job (its processes all carry the folder's path; the [p] keeps the pattern from
-# matching this command's own shell), shuts down its simulator, then removes its folder. Safe to run twice.
+# matching this command's own shell), then removes its folder. Safe to run twice. The remote
+# --measure shell shuts down its own simulator on exit; a device left booted by a killed run is
+# shut down by the next claim.
 # The command names the folder only in two pieces, so the pattern never matches its own shell.
 pat="[p]${dir#p}/"
-cleanup_cmd="b=~/plain-lanes; n=${dir#plain-lanes/}; pkill -f ${(q)pat}tool/perf-ab.sh; sleep 2; pkill -9 -f ${(q)pat} 2>/dev/null; u=\$(cat \$b/\$n/out/udid 2>/dev/null); if [[ -n \$u ]]; then xcrun simctl shutdown \$u 2>/dev/null; fi; rm -rf \$b/\$n; true"
+cleanup_cmd="b=~/plain-lanes; n=${dir#plain-lanes/}; pkill -f ${(q)pat}tool/perf-ab.sh; sleep 2; pkill -9 -f ${(q)pat} 2>/dev/null; rm -rf \$b/\$n; true"
 cleanup() { tmo 300 ssh $ssh_opts $ssh_host "zsh -lc ${(q)cleanup_cmd}" >/dev/null 2>&1 || true; }
 trap cleanup EXIT
 trap 'exit 130' INT TERM HUP

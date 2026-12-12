@@ -22,10 +22,9 @@ sleep 2
 on matchesSim(titleText, simName)
   if titleText is missing value then return false
   if titleText is simName then return true
-  if titleText starts with simName then
-    set restText to text ((length of simName) + 1) thru -1 of titleText
-    return (restText does not start with " (")
-  end if
+  if titleText starts with (simName & " –") then return true
+  if titleText starts with (simName & " —") then return true
+  if titleText starts with (simName & " -") then return true
   return false
 end matchesSim
 

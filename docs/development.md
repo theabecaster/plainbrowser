@@ -40,11 +40,11 @@ only: it adds widgets to the Home Screen.
 
 WebKit tests (`WebEngineTests`, `ContentBlockingTests`) need an iOS simulator; on macOS only their
 pure parts run. `scripts/check.sh` runs them on an iPhone 17 simulator (`scripts/test.sh
---package-ios`); by hand, on a simulator from the Mac's set (`scripts/sim-set.sh --list`):
+--package-ios`). Never use a set simulator by hand; to run one package target on a simulator, run
+`scripts/test.sh --package-ios` through the queue so it claims and resets a set:
 
 ```sh
-cd Packages/PlainKit
-xcodebuild test -scheme PlainKit-Package -destination id=<udid> -only-testing:WebEngineTests
+~/.claude/scripts/plain-remote.zsh <host> <lane> 'scripts/test.sh --swift none --package-ios <Target> --no-ui'
 ```
 
 They serve pages from a local HTTP server on 127.0.0.1 and print timings as `[plain-measure]`
@@ -403,21 +403,33 @@ create, delete or boot simulators by hand, and never delete set devices.
 
 - **Naming.** Set 1 uses each device type's own name (`iPhone 17`, `iPhone Duo`, `iPad Pro 13-inch
   (M5)`). Set `n > 1` appends ` (<n>)`, such as `iPhone 17 (2)`. Set 1 adopts Xcode's stock devices
-  when name, device type and runtime match; missing devices are created on first use, and
-  unavailable ones from a removed runtime are replaced.
-- **Pin file.** `~/Library/Developer/plain-sim-set.json` holds the set count (`sets`, default 1)
-  and each pinned UDID per set and device type, written atomically under `/tmp/plain-simset-pin.lock`.
-- **Claim lock.** A job calls `sim_set_claim`, which holds an exclusive `zsystem flock` on
-  `/tmp/plain-simset-<n>.lock` for the life of the shell (released by the kernel on exit or kill;
-  `sim_set_claim_extra <n>` claims a second set for two-device jobs such as `nearby-pair.sh`). On
-  exit, `sim_set_release_devices` shuts down every device the job used.
-- **Reset by restore (erase fallback).** Before booting a device, `sim_set_reset` shuts it down and
-  restores its `data/` from a saved clean copy (`plain-clean/` in the device's CoreSimulator
-  folder) with an APFS clone (`cp -cR`). That gives per-job isolation with stable UDIDs and no
-  extra simulators. The clean copy is primed once per runtime build (`sim_set_prime`, stamped in
-  `plain-clean-ready`): erase, first boot until setup settles, quiet the daemons, shut down and
-  clone `data/`. Reset falls back to `xcrun simctl erase` when under 25 GB is free, when priming or
-  the restore copy fails (removing any partial or bad clean copy), or when `PLAIN_SIM_RESET=erase`.
+  when name, device type and runtime match; missing devices are created on first use. Jobs never
+  delete simulators: an unavailable device from a removed runtime is left alone, and a new available
+  device with the same plain name is created and pinned instead.
+- **Pin file.** `~/Library/Developer/plain-sim-set.json` holds the set count (`sets`, default 2)
+  and each pinned UDID per set and device type, written atomically under `/tmp/plain-simset-pin.lock`
+  after validating the JSON before and after writing (a corrupt or empty file is moved aside to
+  `plain-sim-set.json.bad-<epoch>`). A pinned UDID is accepted only when its exact name, device
+  type, runtime and availability match and no other set or type pins it; the locked writer refuses
+  a UDID already pinned to another set or type.
+- **Claim lock and reconcile.** A job calls `sim_set_claim`, which holds an exclusive `zsystem flock`
+  on `/tmp/plain-simset-<n>.lock` for the life of the shell (`sim_set_claim_extra <n>` claims a
+  second set for two-device jobs such as `nearby-pair.sh`). On claim, any device pinned to that set
+  that was left booted by an earlier job is shut down (`_sim_set_shutdown`) before use. On exit
+  (including `INT`, `TERM` and `HUP`), `sim_set_release_devices` shuts down every device the job
+  used. If a job is killed, the kernel frees the set lock when the claiming shell exits; orphaned
+  children do not hold the lock and are stopped by the next claim's shutdown.
+- **Reset by restore (erase fallback).** Before touching a device's folder, `sim_set_reset` confirms
+  it is shut down (`_sim_set_shutdown`, polling `simctl` up to 120 s; the job fails if shutdown is
+  not confirmed). It then clones `plain-clean/` into a staged folder (`data.restore.<pid>`) with
+  `cp -cR` before replacing `data/`, giving per-job isolation with stable UDIDs and no extra
+  simulators. The clean copy is primed once per runtime build (`sim_set_prime`, staged through
+  `plain-clean.new.<pid>` before replacing `plain-clean/` and writing `plain-clean-ready`): erase,
+  first boot until setup settles, quiet the daemons, confirmed shutdown and staged clone of `data/`.
+  Restore is an APFS clone and needs no free space, so the 25 GB free-space threshold applies to
+  priming only: reset falls back to `xcrun simctl erase` when priming is needed with under 25 GB
+  free, when priming or the restore copy fails (removing any partial or bad clean copy), or when
+  `PLAIN_SIM_RESET=erase`.
 - **Quiet daemons.** Kept from the earlier template work: before saving `plain-clean/`,
   `sim_set_prime` disables background daemons no job needs (`SIM_QUIET_LABELS`: Apple Intelligence,
   Siri, speech, Fitness, photo analysis) with `launchctl disable` and turns off the wallpaper
@@ -428,9 +440,9 @@ create, delete or boot simulators by hand, and never delete set devices.
 - **Overrides.** `PLAIN_SIM_SET=<n>` claims only set `n`; `PLAIN_SIM_SETS=<n>` overrides the set
   count; `PLAIN_SIM_RESET=restore|erase` picks the reset mode (default `restore`).
 - **Managing sets.** `scripts/sim-set.sh --list` shows this Mac's sets (set, name, UDID, state,
-  primed); `--sets <n>` writes the set count to the pin file; `--cleanup-old` deletes legacy
-  `plain-*` simulators (refusing while any queue slot or set lock is held, or any `plain-*` device
-  is booted).
+  primed); `--sets <n>` writes the set count to the pin file; `--cleanup-old` holds every existing
+  queue slot lock and every set lock for the whole check and deletion (refusing if any lock is held
+  or any `plain-*` device is booted), and deletes legacy `plain-*` simulators only.
 
 Duo simulator: device type `iPhone Duo`, runtime `com.apple.CoreSimulator.SimRuntime.iOS-27-2-iPhone19-4`.
 Set the fold state from the Device Hub (Closed / Partially Open / Open); `simctl` has no command

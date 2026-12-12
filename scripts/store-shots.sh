@@ -48,6 +48,10 @@ mkdir -p $out/raw $out/framed
 sim_set_claim
 server=""
 cleanup() {
+  local u
+  for u in $SIM_SET_USED; do
+    [[ -n $u ]] && { xcrun simctl status_bar "$u" clear 2>/dev/null || true; }
+  done
   sim_set_release_devices
   [[ -n $server ]] && kill $server 2>/dev/null || true
   rm -rf $out/cert
@@ -79,7 +83,7 @@ for key in ${(s:,:)only}; do
     --cellularMode active --cellularBars 4 --operatorName "" --batteryState discharging --batteryLevel 100
   if [[ $key == duo ]]; then
     scripts/duo-fold.sh "$name" Open > $out/raw/duo-fold.log 2>&1 \
-      || { print -u2 "duo: Device Hub could not open the fold (see $out/raw/duo-fold.log); skipped"; failed=1; xcrun simctl shutdown $udid 2>/dev/null || true; continue; }
+      || { print -u2 "duo: Device Hub could not open the fold (see $out/raw/duo-fold.log); skipped"; failed=1; xcrun simctl status_bar $udid clear 2>/dev/null || true; xcrun simctl shutdown $udid 2>/dev/null || true; continue; }
     sleep 3
   fi
   dir=$out/raw/$key
@@ -100,6 +104,11 @@ for key in ${(s:,:)only}; do
       done
   fi
   rm -rf $dir/attachments $result
+  if [[ $key == duo ]]; then
+    scripts/duo-fold.sh "$name" Closed >> $out/raw/duo-fold.log 2>&1 \
+      || print -u2 "duo: could not fold Duo back Closed (see $out/raw/duo-fold.log)"
+  fi
+  xcrun simctl status_bar $udid clear 2>/dev/null || true
   xcrun simctl shutdown $udid 2>/dev/null || true
 
   # Frame each capture. The Duo's shots name the screen (<id>-<w>x<h>, in points): the inner

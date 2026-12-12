@@ -294,7 +294,7 @@ cleanup() {
   sim_set_release_devices
 }
 trap cleanup EXIT
-trap 'exit 130' INT TERM
+trap 'exit 130' INT; trap 'exit 143' TERM; trap 'exit 129' HUP
 sim_set_claim
 
 # Keeps the app in the simulator's resizable window at the given size while the tests run,
@@ -350,7 +350,7 @@ for row in $rows; do
     xcrun simctl spawn $udid defaults write com.apple.Accessibility EnhancedBackgroundContrastEnabled -bool true
   fi
 
-  orientation=portrait extra="" how="" held=""
+  orientation=portrait extra="" how="" held="" duo_opened=0
   case $screen in
     landscape) orientation=landscape ;;
     portrait) ;;
@@ -365,6 +365,7 @@ for row in $rows; do
           how=""
           break
         fi
+        [[ $step == Open ]] && duo_opened=1
         sleep 2
       done
       if [[ -z $how && $screen == Open* ]] && (( ! resizable )); then
@@ -375,6 +376,10 @@ for row in $rows; do
         note "$id: NOT captured: $why"
         print -r -- "matrix: $id NOT captured: $why" >&2
         failed=1
+        if (( duo_opened )); then
+          scripts/duo-fold.sh "$name" Closed >>$dir/duo-fold.log 2>&1 \
+            || note "$id: could not fold Duo back Closed (see $id/duo-fold.log)"
+        fi
         xcrun simctl shutdown $udid 2>/dev/null || true
         continue
       elif [[ -z $how && $screen == Open* ]]; then
@@ -452,6 +457,10 @@ for row in $rows; do
     container=$(xcrun simctl get_app_container $udid dev.abrahamgonzalez.plainbrowser data 2>/dev/null) \
       && cp $container/tmp/plain-idle-probe.log $dir/ 2>/dev/null \
       || note "$id: no idle probe log"
+  fi
+  if (( duo_opened )); then
+    scripts/duo-fold.sh "$name" Closed >>$dir/duo-fold.log 2>&1 \
+      || note "$id: could not fold Duo back Closed (see $id/duo-fold.log)"
   fi
   # One booted simulator at a time: the machine is shared and often loaded.
   xcrun simctl shutdown $udid 2>/dev/null || true

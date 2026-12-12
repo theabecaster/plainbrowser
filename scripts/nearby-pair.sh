@@ -8,8 +8,8 @@
 #
 # The dev sign-in's secret is read from that file (mode 0600, outside the worktree) and reaches
 # the runner and the app's environment only. Run it on a whole test Mac (PLAIN_REMOTE_SLOTS=2)
-# that has two simulator sets. Both simulators are shut down at the end unless --keep (never
-# deleted). Output: build/pair/<config>/ (logs, result bundles, and attached screenshots).
+# that has two simulator sets. Both simulators are always shut down at the end (never deleted;
+# --keep is a no-op). Output: build/pair/<config>/ (logs, result bundles, attached screenshots).
 set -euo pipefail
 source "${0:A:h}/lib/common.zsh"
 source "${0:A:h}/lib/sim.zsh"
@@ -27,6 +27,19 @@ done
 [[ $config == (Debug|Release) ]] || { print -u2 "--config is Debug or Release"; exit 2; }
 secret_file=${PLAIN_DEV_AUTH_SECRET_FILE:-}
 [[ -n $secret_file && -s $secret_file ]] || { print -u2 "set PLAIN_DEV_AUTH_SECRET_FILE to the dev sign-in secret's file"; exit 2; }
+if (( keep )); then
+  print -u2 "nearby-pair: --keep is ignored (shared set simulators are always shut down on exit)"
+fi
+if [[ -n ${PLAIN_SIM_SETS:-} ]]; then
+  [[ $PLAIN_SIM_SETS =~ '^[1-9][0-9]*$' ]] || { print -u2 "nearby-pair: PLAIN_SIM_SETS must be a positive integer: $PLAIN_SIM_SETS"; exit 2; }
+  sets=$PLAIN_SIM_SETS
+else
+  sets=$(_sim_set_pin_sets)
+fi
+if (( sets < 2 )); then
+  print -u2 "nearby-pair needs a Mac with two simulator sets"
+  exit 2
+fi
 
 out=build/pair/$config
 rm -rf $out && mkdir -p $out
@@ -46,10 +59,10 @@ PLAIN_SIM_SET=1 sim_set_claim
 sim_set_claim_extra 2
 typeset -A udids
 cleanup() {
-  (( keep )) && return
   sim_set_release_devices
 }
 trap cleanup EXIT
+trap 'exit 130' INT; trap 'exit 143' TERM; trap 'exit 129' HUP
 udids[a]=$(sim_set_device_in 1 $type $runtime)
 udids[b]=$(sim_set_device_in 2 $type $runtime)
 for r in a b; do

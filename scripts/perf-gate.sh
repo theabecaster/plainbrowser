@@ -76,6 +76,7 @@ if [[ $MODE == device ]]; then
 else
   sim_set_claim
   trap sim_set_release_devices EXIT
+  trap 'exit 130' INT; trap 'exit 143' TERM; trap 'exit 129' HUP
   udid=$(sim_set_device $SIM_TYPE $SIM_RUNTIME)
   # Numbers after this change start a new baseline in docs/perf-log.md (the device is now a primed set device, not a fresh one).
   sim_set_reset $udid $SIM_RUNTIME

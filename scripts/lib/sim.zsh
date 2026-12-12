@@ -12,9 +12,11 @@
 # /tmp/plain-simset-<n>.lock. Before booting a device, sim_set_reset restores its data/ from a
 # saved clean copy (plain-clean/) via APFS clone (cp -cR): the same primed post-setup state and
 # per-job isolation as the old template clones, with stable UDIDs and no extra simulators. The
-# clean copy is primed once per runtime build; under 25 GB free, or on restore failure, reset
-# falls back to erase. Jobs shut down every device they used on exit (sim_set_release_devices)
-# and never delete set devices.
+# clean copy is primed once per runtime build (skipped for erase when under 25 GB free; restore
+# itself is an APFS clone and needs no free space). Prime or restore failure also falls back to
+# erase. Default set count is 2. On claim, any device of the set left booted by an earlier job is
+# shut down; jobs shut down every device they used on exit (sim_set_release_devices) and never
+# delete simulators.
 #
 # Overrides: PLAIN_SIM_SET=<n> (claim only set n), PLAIN_SIM_SETS=<n> (override set count),
 # PLAIN_SIM_RESET=restore|erase (default restore). docs/development.md, "Simulators".
@@ -47,10 +49,11 @@ SIM_QUIET_LABELS=(
 SIM_SET_DEVICES=$HOME/Library/Developer/CoreSimulator/Devices
 SIM_SET_PIN=$HOME/Library/Developer/plain-sim-set.json
 SIM_SET_PIN_LOCK=/tmp/plain-simset-pin.lock
-SIM_SET=${SIM_SET:-}
-SIM_SET_FD=${SIM_SET_FD:-}
-(( ${+SIM_SET_USED} )) || SIM_SET_USED=()
-(( ${+SIM_SET_EXTRA_FDS} )) || typeset -gA SIM_SET_EXTRA_FDS
+unset SIM_SET SIM_SET_FD SIM_SET_USED SIM_SET_EXTRA_FDS _SIM_SET_SHUTDOWN_FAILED
+typeset -g SIM_SET="" SIM_SET_FD="" _SIM_SET_SHUTDOWN_FAILED=0
+typeset -ga SIM_SET_USED=()
+typeset -gA SIM_SET_EXTRA_FDS=()
+typeset -g +x SIM_SET SIM_SET_FD SIM_SET_USED SIM_SET_EXTRA_FDS _SIM_SET_SHUTDOWN_FAILED
 
 # The udid of the simulator with this exact name, or nothing.
 sim_udid() {
@@ -72,36 +75,82 @@ sim_boot() {
 # --- Pin file helpers ---
 
 _sim_set_pin_sets() {
-  local n=1
+  local n=2
   if [[ -f $SIM_SET_PIN ]]; then
-    n=$(jq -r '.sets // 1' "$SIM_SET_PIN" 2>/dev/null || print 1)
+    n=$(jq -r 'if type == "object" then (.sets // 2) else 2 end' "$SIM_SET_PIN" 2>/dev/null || print 2)
   fi
-  [[ $n =~ '^[1-9][0-9]*$' ]] || n=1
+  [[ $n =~ '^[1-9][0-9]*$' ]] || n=2
   print -r -- $n
 }
 
 _sim_set_pin_get() {
   [[ -f $SIM_SET_PIN ]] || return 0
-  jq -r --arg s "$1" --arg t "$2" '.[$s][$t] // empty' "$SIM_SET_PIN" 2>/dev/null || true
+  jq -r --arg s "$1" --arg t "$2" \
+    'if type == "object" and (.[$s] | type == "object") then (.[$s][$t] // empty) else empty end' \
+    "$SIM_SET_PIN" 2>/dev/null || true
+}
+
+# Returns 0 when no other [set][type] entry in the pin file maps to <udid>.
+_sim_set_pin_is_unique() {
+  local set=$1 type=$2 udid=$3
+  [[ -f $SIM_SET_PIN ]] || return 0
+  jq -e --arg s "$set" --arg t "$type" --arg u "$udid" '
+    type == "object" and (
+      [to_entries[]
+       | select(.key != "sets" and (.value | type == "object"))
+       | .key as $k
+       | .value | to_entries[]
+       | select(.value == $u and ($k != $s or .key != $t))] | length == 0
+    )
+  ' "$SIM_SET_PIN" >/dev/null 2>&1
 }
 
 _sim_set_pin_put() {
   local set=$1 type=$2 udid=$3
+  local jq_put='
+    if ([to_entries[]
+         | select(.key != "sets" and (.value | type == "object"))
+         | .key as $k
+         | .value | to_entries[]
+         | select(.value == $u and ($k != $s or .key != $t))] | length) > 0
+    then
+      empty
+    else
+      (if (.sets | type == "number" and . >= 1 and floor == .) then . else .sets = 2 end)
+      | .[$s] = ((if (.[$s] | type) == "object" then .[$s] else {} end) + {($t): $u})
+    end
+  '
   /usr/bin/lockf -k -t 120 "$SIM_SET_PIN_LOCK" zsh -c '
     set -euo pipefail
-    pin=$1 setn=$2 type=$3 udid=$4
+    zmodload zsh/datetime 2>/dev/null || true
+    pin=$1 setn=$2 type=$3 udid=$4 jq_put=$5
     mkdir -p "${pin:h}"
     cur="{}"
     if [[ -f $pin ]]; then
-      cur=$(jq -c "if type == \"object\" then . else {} end" "$pin" 2>/dev/null || print -r -- "{}")
+      if [[ -s $pin ]] && jq -e "type == \"object\"" "$pin" >/dev/null 2>&1 \
+         && jq -se "length == 1" "$pin" >/dev/null 2>&1; then
+        cur=$(jq -c "." "$pin")
+      else
+        bad="${pin}.bad-${EPOCHSECONDS:-$(date +%s)}"
+        mv -f "$pin" "$bad" 2>/dev/null || true
+        print -u2 "sim-set: invalid pin file moved aside to $bad"
+        cur="{}"
+      fi
     fi
     tmp=$(mktemp "${pin:h}/.plain-sim-set.XXXXXX")
     trap "rm -f -- ${(q)tmp}" EXIT
-    jq --arg s "$setn" --arg t "$type" --arg u "$udid" \
-      "(.sets //= 1) | .[\$s] = ((.[\$s] // {}) + {(\$t): \$u})" <<<"$cur" >"$tmp"
+    if ! jq -e --arg s "$setn" --arg t "$type" --arg u "$udid" "$jq_put" <<<"$cur" >"$tmp"; then
+      rm -f -- "$tmp"
+      exit 1
+    fi
+    if [[ ! -s $tmp ]] || ! jq -e "type == \"object\"" "$tmp" >/dev/null 2>&1 \
+       || ! jq -se "length == 1" "$tmp" >/dev/null 2>&1; then
+      rm -f -- "$tmp"
+      exit 1
+    fi
     mv -f "$tmp" "$pin"
     trap - EXIT
-  ' sim-pin-put "$SIM_SET_PIN" "$set" "$type" "$udid"
+  ' sim-pin-put "$SIM_SET_PIN" "$set" "$type" "$udid" "$jq_put"
 }
 
 sim_set_set_count() {
@@ -109,15 +158,32 @@ sim_set_set_count() {
   [[ $n =~ '^[1-9][0-9]*$' ]] || { print -u2 "sim-set: sets must be a positive integer: $n"; return 1; }
   /usr/bin/lockf -k -t 120 "$SIM_SET_PIN_LOCK" zsh -c '
     set -euo pipefail
+    zmodload zsh/datetime 2>/dev/null || true
     pin=$1 n=$2
     mkdir -p "${pin:h}"
     cur="{}"
     if [[ -f $pin ]]; then
-      cur=$(jq -c "if type == \"object\" then . else {} end" "$pin" 2>/dev/null || print -r -- "{}")
+      if [[ -s $pin ]] && jq -e "type == \"object\"" "$pin" >/dev/null 2>&1 \
+         && jq -se "length == 1" "$pin" >/dev/null 2>&1; then
+        cur=$(jq -c "." "$pin")
+      else
+        bad="${pin}.bad-${EPOCHSECONDS:-$(date +%s)}"
+        mv -f "$pin" "$bad" 2>/dev/null || true
+        print -u2 "sim-set: invalid pin file moved aside to $bad"
+        cur="{}"
+      fi
     fi
     tmp=$(mktemp "${pin:h}/.plain-sim-set.XXXXXX")
     trap "rm -f -- ${(q)tmp}" EXIT
-    jq --argjson n "$n" ".sets = \$n" <<<"$cur" >"$tmp"
+    if ! jq --argjson n "$n" ".sets = \$n" <<<"$cur" >"$tmp"; then
+      rm -f -- "$tmp"
+      exit 1
+    fi
+    if [[ ! -s $tmp ]] || ! jq -e "type == \"object\"" "$tmp" >/dev/null 2>&1 \
+       || ! jq -se "length == 1" "$tmp" >/dev/null 2>&1; then
+      rm -f -- "$tmp"
+      exit 1
+    fi
     mv -f "$tmp" "$pin"
     trap - EXIT
   ' sim-pin-sets "$SIM_SET_PIN" "$n"
@@ -133,6 +199,72 @@ _sim_device_name() {
     '[.devices[][] | select(.udid == $u) | .name][0] // empty'
 }
 
+_sim_device_state() {
+  xcrun simctl list devices -j 2>/dev/null | jq -r --arg u "$1" \
+    '[.devices[][] | select(.udid == $u) | .state][0] // empty' 2>/dev/null || true
+}
+
+# Shuts down <udid> and waits up to 120 s until simctl reports state "Shutdown".
+_sim_set_shutdown() {
+  local udid=$1 state="" name="" elapsed=0 start=$EPOCHSECONDS last_cmd=$EPOCHSECONDS
+  _SIM_SET_SHUTDOWN_FAILED=0
+  [[ -n $udid ]] || { _SIM_SET_SHUTDOWN_FAILED=1; return 1; }
+  xcrun simctl shutdown "$udid" 2>/dev/null || true
+  while true; do
+    state=$(_sim_device_state "$udid")
+    [[ $state == Shutdown ]] && return 0
+    elapsed=$(( EPOCHSECONDS - start ))
+    if (( elapsed >= 120 )); then
+      name=$(_sim_device_name "$udid" 2>/dev/null || true)
+      print -u2 "sim-set: ${name:-$udid} ($udid) did not shut down within 120 s (state: ${state:-unknown})"
+      _SIM_SET_SHUTDOWN_FAILED=1
+      return 1
+    fi
+    if (( EPOCHSECONDS - last_cmd >= 15 )); then
+      xcrun simctl shutdown "$udid" 2>/dev/null || true
+      last_cmd=$EPOCHSECONDS
+    fi
+    sleep 1
+  done
+}
+
+# Shuts down any simulator pinned to <set> that was left non-Shutdown by an earlier job.
+_sim_set_reconcile() {
+  local set=$1
+  [[ -f $SIM_SET_PIN ]] || return 0
+  local -a udids=()
+  udids=(${(f)"$(jq -r --arg s "$set" '
+    if type == "object" and (.[$s] | type == "object") then
+      ([to_entries[]
+        | select(.key != "sets" and .key != $s and (.value | type == "object"))
+        | .value | to_entries[] | select(.value | type == "string") | .value]) as $other
+      | [.[$s] | to_entries[] | select(.value | type == "string") | .value
+         | select(. as $u | ($other | index($u)) == null)]
+      | unique[]
+    else empty end
+  ' "$SIM_SET_PIN" 2>/dev/null || true)"})
+  (( ${#udids} )) || return 0
+
+  local devices_json u info state name
+  devices_json=$(xcrun simctl list devices -j 2>/dev/null) || {
+    print -u2 "sim-set: failed to list simulators during reconcile (set $set)"
+    return 1
+  }
+  for u in $udids; do
+    [[ -n $u ]] || continue
+    info=$(jq -r --arg u "$u" '
+      [.devices[][] | select(.udid == $u) | [(.state // ""), (.name // "")] | join("\u001f")][0] // empty
+    ' <<<"$devices_json")
+    [[ -n $info ]] || continue
+    IFS=$'\x1f' read -r state name <<<"$info"
+    if [[ $state != Shutdown ]]; then
+      _sim_set_shutdown "$u" || return 1
+      print -u2 "sim-set: ${name:-$u} (set $set) was left booted by an earlier job; shut down"
+    fi
+  done
+  return 0
+}
+
 _sim_runtime_stamp() {
   local rt=$1 bv
   bv=$(xcrun simctl list runtimes -j | jq -r --arg id "$rt" \
@@ -144,8 +276,10 @@ _sim_runtime_stamp() {
 _sim_set_of_udid() {
   [[ -f $SIM_SET_PIN ]] || return 0
   jq -r --arg u "$1" '
-    [to_entries[] | select(.key != "sets" and (.value | type == "object"))
-     | .key as $k | .value | to_entries[] | select(.value == $u) | $k][0] // empty
+    if type == "object" then
+      [to_entries[] | select(.key != "sets" and (.value | type == "object"))
+       | .key as $k | .value | to_entries[] | select(.value == $u) | $k][0] // empty
+    else empty end
   ' "$SIM_SET_PIN" 2>/dev/null || true
 }
 
@@ -198,6 +332,12 @@ sim_set_claim() {
       { [[ -e $f ]] || : >>$f; } 2>/dev/null || true
       if zsystem flock -t 0 -f SIM_SET_FD "$f" 2>/dev/null; then
         SIM_SET=$n
+        if ! _sim_set_reconcile "$n"; then
+          zsystem flock -u "$SIM_SET_FD" 2>/dev/null || true
+          SIM_SET=""
+          SIM_SET_FD=""
+          return 1
+        fi
         return 0
       fi
     done
@@ -224,6 +364,11 @@ sim_set_claim_extra() {
     { [[ -e $f ]] || : >>$f; } 2>/dev/null || true
     if zsystem flock -t 0 -f fd "$f" 2>/dev/null; then
       SIM_SET_EXTRA_FDS[$n]=$fd
+      if ! _sim_set_reconcile "$n"; then
+        zsystem flock -u "$fd" 2>/dev/null || true
+        unset "SIM_SET_EXTRA_FDS[$n]"
+        return 1
+      fi
       return 0
     fi
     if (( EPOCHSECONDS >= deadline )); then
@@ -247,12 +392,12 @@ sim_set_device_in() {
     return 1
   fi
 
-  local name devices_json pinned pinned_info p_rt p_avail p_type p_name found udid u
+  local name devices_json pinned pinned_info p_rt p_avail p_type p_name found udid
   name=$(sim_set_name "$set" "$type") || return 1
   [[ $name != plain-* ]] || { print -u2 "sim_set_device_in: refusing plain-* name: $name"; return 1; }
   devices_json=$(xcrun simctl list devices -j) || return 1
 
-  # (i) Pinned UDID for [set][type], if available on the requested runtime.
+  # (i) Pinned UDID for [set][type], if exact name, type, runtime, available and unique in the pin file.
   pinned=$(_sim_set_pin_get "$set" "$type")
   if [[ -n $pinned ]]; then
     pinned_info=$(jq -r --arg u "$pinned" '
@@ -261,46 +406,31 @@ sim_set_device_in() {
     ' <<<"$devices_json")
     if [[ -n $pinned_info ]]; then
       IFS=$'\x1f' read -r p_rt p_avail p_type p_name <<<"$pinned_info"
-      if [[ $p_avail == true && $p_rt == $runtime && $p_name != plain-* && ( -z $p_type || $p_type == $type ) ]]; then
+      if [[ $p_avail == true && $p_rt == $runtime && $p_type == $type && $p_name == $name ]] \
+         && _sim_set_pin_is_unique "$set" "$type" "$pinned"; then
         print -r -- "$pinned"
         return 0
-      fi
-      if [[ $p_avail != true && $p_name != plain-* ]]; then
-        xcrun simctl shutdown "$pinned" 2>/dev/null || true
-        xcrun simctl delete "$pinned" 2>/dev/null || true
       fi
     fi
   fi
 
   # (ii) Available device with exact name, type and runtime (adopts Xcode's stock devices as set 1).
-  found=$(jq -r --arg n "$name" --arg t "$type" --arg rt "$runtime" '
-    [(.devices[$rt] // [])[]
-     | select(.name == $n and (.name | startswith("plain-") | not)
-              and .deviceTypeIdentifier == $t and .isAvailable == true)
-     | .udid][0] // empty
-  ' <<<"$devices_json")
-  if [[ -n $found ]]; then
-    _sim_set_pin_put "$set" "$type" "$found" || return 1
-    print -r -- "$found"
-    return 0
-  fi
-
-  # Unavailable (runtime gone) device with the same name: remove before recreating.
-  local -a stale=()
-  stale=(${(f)"$(jq -r --arg n "$name" --arg t "$type" '
-    .devices[][]
+  local -a matches=()
+  matches=(${(f)"$(jq -r --arg n "$name" --arg t "$type" --arg rt "$runtime" '
+    (.devices[$rt] // [])[]
     | select(.name == $n and (.name | startswith("plain-") | not)
-             and (.deviceTypeIdentifier == $t or .deviceTypeIdentifier == null)
-             and .isAvailable != true)
+             and .deviceTypeIdentifier == $t and .isAvailable == true)
     | .udid
   ' <<<"$devices_json")"})
-  for u in $stale; do
-    [[ -n $u && $u != ${pinned:-} ]] || continue
-    xcrun simctl shutdown "$u" 2>/dev/null || true
-    xcrun simctl delete "$u" 2>/dev/null || true
+  for found in $matches; do
+    [[ -n $found ]] || continue
+    if _sim_set_pin_put "$set" "$type" "$found"; then
+      print -r -- "$found"
+      return 0
+    fi
   done
 
-  # (iii) Create and pin.
+  # (iii) Create and pin. Unavailable same-named devices are left alone (jobs never delete).
   udid=$(xcrun simctl create "$name" "$type" "$runtime") || return 1
   _sim_set_pin_put "$set" "$type" "$udid" || return 1
   print -r -- "$udid"
@@ -320,24 +450,23 @@ sim_set_prime() {
     return 1
   }
   local devdir=$SIM_SET_DEVICES/$udid
-  rm -f "$devdir/plain-clean-ready"
-
   local runtime stamp
   runtime=$(_sim_device_runtime "$udid")
   [[ -n $runtime ]] || { print -u2 "sim_set_prime: simulator $udid not found"; return 1; }
   stamp=$(_sim_runtime_stamp "$runtime") || { print -u2 "sim_set_prime: runtime $runtime not found"; return 1; }
 
-  xcrun simctl shutdown "$udid" 2>/dev/null || true
+  _sim_set_shutdown "$udid" || return 1
+  rm -f "$devdir/plain-clean-ready"
   xcrun simctl erase "$udid" || return 1
   if ! xcrun simctl boot "$udid" || ! with_timeout 900 xcrun simctl bootstatus "$udid" -b >/dev/null; then
-    xcrun simctl shutdown "$udid" 2>/dev/null || true
+    _sim_set_shutdown "$udid" || true
     return 1
   fi
   # The first boot keeps setting up for a while after bootstatus returns.
   sleep 60
 
   # Background daemons no job needs (SIM_QUIET_LABELS): off in the clean copy and every restore.
-  local l id posters
+  local l id posters disabled_list
   for l in $SIM_QUIET_LABELS; do
     xcrun simctl spawn "$udid" launchctl disable "system/$l" >/dev/null 2>&1 || true
   done
@@ -351,16 +480,27 @@ sim_set_prime() {
     xcrun simctl spawn "$udid" pluginkit -e ignore -i "$id" >/dev/null 2>&1 || true
   done
   # What took, kept beside the clean copy for a reader (a label a later runtime renamed is skipped).
-  { xcrun simctl spawn "$udid" launchctl print-disabled system 2>/dev/null | grep -F "=> disabled" || true; } \
-    >"$devdir/plain-clean-disabled.txt"
+  disabled_list=$(xcrun simctl spawn "$udid" launchctl print-disabled system 2>/dev/null | grep -F "=> disabled" || true)
 
-  xcrun simctl shutdown "$udid" || return 1
+  _sim_set_shutdown "$udid" || return 1
+  if [[ -n $disabled_list ]]; then
+    print -r -- "$disabled_list" >"$devdir/plain-clean-disabled.txt"
+  else
+    : >"$devdir/plain-clean-disabled.txt"
+  fi
   # Xcode 27.2 release notes: cloning a 27.2 device can fail on the permissions of these files; the
   # documented workaround removes them from the source device.
   find "$devdir/data" -name "*.sb-????????-??????" -delete 2>/dev/null || true
 
-  if ! rm -rf "$devdir/plain-clean" || ! cp -cR "$devdir/data" "$devdir/plain-clean"; then
-    rm -rf "$devdir/plain-clean" "$devdir/plain-clean-ready" 2>/dev/null || true
+  local stage="$devdir/plain-clean.new.$$"
+  local -a stale_stages=("$devdir"/plain-clean.new.*(N))
+  if (( ${#stale_stages} )); then
+    rm -rf -- $stale_stages 2>/dev/null || true
+  fi
+  if ! cp -cR "$devdir/data" "$stage" \
+     || ! rm -rf "$devdir/plain-clean-ready" "$devdir/plain-clean" \
+     || ! mv "$stage" "$devdir/plain-clean"; then
+    rm -rf "$stage" "$devdir/plain-clean" "$devdir/plain-clean-ready" 2>/dev/null || true
     return 1
   fi
   if ! print -r -- "$stamp" >"$devdir/plain-clean-ready"; then
@@ -370,7 +510,8 @@ sim_set_prime() {
 }
 
 # Resets <udid> (<runtime id>) before a job boots it: restores its saved clean copy (priming once
-# per runtime build), or erases when PLAIN_SIM_RESET=erase, under 25 GB free, or on restore error.
+# per runtime build), or erases when PLAIN_SIM_RESET=erase, when priming is needed with under
+# 25 GB free, or on prime/restore error.
 sim_set_reset() {
   local udid=$1 runtime=$2
   [[ -n $udid && $udid =~ '^[0-9A-Fa-f-]+$' && -d $SIM_SET_DEVICES/$udid ]] || {
@@ -393,7 +534,7 @@ sim_set_reset() {
   set_num=$(_sim_set_of_udid "$udid")
   [[ -n $set_num ]] || set_num=${SIM_SET:-?}
 
-  xcrun simctl shutdown "$udid" 2>/dev/null || true
+  _sim_set_shutdown "$udid" || return 1
 
   local used_mode=$mode
   if [[ $used_mode == restore ]]; then
@@ -412,17 +553,28 @@ sim_set_reset() {
         print -u2 "sim-set: $name: erase (under 25 GB free)"
         used_mode=erase
       else
+        _SIM_SET_SHUTDOWN_FAILED=0
         if ! sim_set_prime "$udid"; then
+          (( _SIM_SET_SHUTDOWN_FAILED )) && return 1
+          _sim_set_shutdown "$udid" || return 1
           print -u2 "sim-set: $name: prime failed; erase for this job"
           rm -rf "$devdir/plain-clean" "$devdir/plain-clean-ready" 2>/dev/null || true
-          xcrun simctl shutdown "$udid" 2>/dev/null || true
           used_mode=erase
         fi
       fi
     fi
     if [[ $used_mode == restore ]]; then
-      local err=""
-      if ! err=$( { rm -rf "$devdir/data" && cp -cR "$devdir/plain-clean" "$devdir/data"; } 2>&1 ); then
+      local stage="$devdir/data.restore.$$" err=""
+      local -a stale_stages=("$devdir"/data.restore.*(N))
+      if (( ${#stale_stages} )); then
+        rm -rf -- $stale_stages 2>/dev/null || true
+      fi
+      if ! err=$( {
+        cp -cR "$devdir/plain-clean" "$stage" \
+          && rm -rf "$devdir/data" \
+          && mv "$stage" "$devdir/data"
+      } 2>&1 ); then
+        rm -rf "$stage" 2>/dev/null || true
         print -u2 "sim-set: $name: restore copy failed (${err:-error}); erasing and dropping clean copy"
         rm -rf "$devdir/plain-clean" "$devdir/plain-clean-ready" 2>/dev/null || true
         used_mode=erase

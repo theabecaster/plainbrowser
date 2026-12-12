@@ -78,6 +78,7 @@ results=$ROOT/scripts/lib/test_results.py
 if [[ $pkg_ios != none ]] || (( ui )); then
   sim_set_claim
   trap sim_set_release_devices EXIT
+  trap 'exit 130' INT; trap 'exit 143' TERM; trap 'exit 129' HUP
 fi
 
 typeset -A sim_udids sim_names

@@ -6,10 +6,11 @@
 #   scripts/sim-set.sh --cleanup-old    delete legacy plain-* simulators (refuses while jobs run)
 #   scripts/sim-set.sh --help           show this help
 set -euo pipefail
+SELF=${0:A}
 source "${0:A:h}/lib/common.zsh"
 source "${0:A:h}/lib/sim.zsh"
 
-usage() { sed -n '2,7p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,7p' "$SELF" | sed 's/^# \{0,1\}//'; }
 
 cmd_list() {
   local sets devices_json lines
@@ -57,24 +58,53 @@ cmd_list() {
 }
 
 cmd_cleanup_old() {
+  local -a cmd=()
   local lock
   for lock in /tmp/plain-sim-1.lock /tmp/plain-sim-2.lock /tmp/plain-local.lock /tmp/plain-local-2.lock; do
-    if [[ -e $lock ]] && ! /usr/bin/lockf -s -t 0 -k "$lock" true; then
-      print -u2 "sim-set: refusing --cleanup-old: queue slot lock is held ($lock)"
-      exit 1
-    fi
+    [[ -e $lock ]] || continue
+    cmd+=(/usr/bin/lockf -s -t 0 -k "$lock")
+  done
+  cmd+=(zsh "$SELF" --cleanup-old-locked)
+  local rc=0
+  "${cmd[@]}" || rc=$?
+  if (( rc == 75 )); then
+    print -u2 "sim-set: refusing --cleanup-old: queue slot lock is held"
+    exit 1
+  fi
+  return $rc
+}
+
+cmd_cleanup_old_locked() {
+  local -aU set_locks=(/tmp/plain-simset-1.lock /tmp/plain-simset-2.lock)
+  local sets n lock fd
+  sets=$(_sim_set_pin_sets)
+  if [[ ${PLAIN_SIM_SETS:-} =~ '^[1-9][0-9]*$' ]] && (( PLAIN_SIM_SETS > sets )); then
+    sets=$PLAIN_SIM_SETS
+  fi
+  for (( n = 1; n <= sets; n++ )); do
+    set_locks+=("/tmp/plain-simset-$n.lock")
   done
   for lock in /tmp/plain-simset-[0-9]*.lock(N); do
-    if ! ( zsystem flock -t 0 "$lock" ) 2>/dev/null; then
+    set_locks+=("$lock")
+  done
+
+  local -a held_fds=()
+  for lock in $set_locks; do
+    { [[ -e $lock ]] || : >>"$lock"; } 2>/dev/null || {
+      print -u2 "sim-set: refusing --cleanup-old: cannot create set lock ($lock)"
+      exit 1
+    }
+    if ! zsystem flock -t 0 -f fd "$lock" 2>/dev/null; then
       print -u2 "sim-set: refusing --cleanup-old: simulator set lock is held ($lock)"
       exit 1
     fi
+    held_fds+=("$fd")
   done
 
   local devices_json booted victims udid name
   devices_json=$(xcrun simctl list devices -j)
   booted=$(jq -r '
-    [.devices[][] | select((.name | startswith("plain-")) and .state == "Booted") | "\(.name) (\(.udid))"]
+    [.devices[][] | select((.name | startswith("plain-")) and (.state == "Booted" or .state == "Booting" or .state == "Shutting Down")) | "\(.name) (\(.udid))"]
     | join(", ")
   ' <<<"$devices_json")
   if [[ -n $booted ]]; then
@@ -107,6 +137,10 @@ case "${1:-}" in
   --cleanup-old)
     (( $# == 1 )) || { usage >&2; exit 2; }
     cmd_cleanup_old
+    ;;
+  --cleanup-old-locked)
+    (( $# == 1 )) || { usage >&2; exit 2; }
+    cmd_cleanup_old_locked
     ;;
   -h|--help)
     usage

@@ -313,8 +313,6 @@ cleanup() {
         duo_open_udid=""
       else
         print -u2 "matrix: could not fold $duo_open back Closed on exit"
-        duo_open=""
-        duo_open_udid=""
       fi
     fi
   fi
@@ -335,8 +333,6 @@ close_duo() {
   note "$row_id: could not fold Duo back Closed after retry (see $row_id/duo-fold.log)"
   print -u2 "matrix: $row_id: could not fold $sim_name back Closed after retry (see $row_id/duo-fold.log)"
   failed=1
-  duo_open=""
-  duo_open_udid=""
   return 1
 }
 
@@ -441,7 +437,7 @@ for row in $rows; do
         print -r -- "matrix: $id NOT captured: $why" >&2
         failed=1
         if (( duo_opened )); then
-          close_duo "$id" "$name" "$dir/duo-fold.log" || true
+          close_duo "$id" "$name" "$dir/duo-fold.log" || exit 1
         fi
         _sim_set_shutdown "$udid" || {
           note "$id: failed to shut down $name ($udid)"
@@ -532,7 +528,7 @@ for row in $rows; do
       || note "$id: no idle probe log"
   fi
   if (( duo_opened )); then
-    close_duo "$id" "$name" "$dir/duo-fold.log" || true
+    close_duo "$id" "$name" "$dir/duo-fold.log" || exit 1
   fi
   # One booted simulator at a time: the machine is shared and often loaded.
   _sim_set_shutdown "$udid" || {

@@ -32,7 +32,7 @@
 # Waiting jobs take whichever slot frees first (polled every 20 s), in arrival order (below).
 # Bring results back with: rsync -az <ssh host>:plain-lanes/<lane>/<path> <local dest>
 # Clean up when the lane's work is done (not after each job):
-#   ssh <ssh host> 'rm -rf ~/plain-lanes/<lane>'  (and delete your plain-* sims there)
+#   ssh <ssh host> 'rm -rf ~/plain-lanes/<lane>'  (simulators are the Mac's set, scripts/sim-set.sh; never delete them)
 #   Lanes no job has used for 2 days are removed by the queue itself.
 #
 # Every job appends one line to the host's ~/plain-lanes/.queue.log (this Mac's slot:

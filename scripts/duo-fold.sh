@@ -14,7 +14,8 @@ case $state in
   *) print -u2 "unknown state: $state"; exit 1 ;;
 esac
 
-# Device Hub selects by name: refuse if the name is missing, ambiguous, or not booted.
+# Device Hub drives booted devices only and selects by name: refuse unless exactly one booted
+# available simulator has this exact name.
 devices_json=$(with_timeout 30 xcrun simctl list devices -j) || {
   print -u2 "duo-fold: failed to list simulators"
   exit 1
@@ -23,20 +24,14 @@ jq -e '.devices | type == "object"' <<<"$devices_json" >/dev/null || {
   print -u2 "duo-fold: invalid simulator list"
   exit 1
 }
-match_info=$(jq -r --arg n "$name" '
-  [.devices[][] | select(.name == $n and .isAvailable == true) | (.state // "")]
-  | "\(length)\u001f\(.[0] // "")"
+match_count=$(jq -r --arg n "$name" '
+  [.devices[][] | select(.name == $n and .isAvailable == true and .state == "Booted")] | length
 ' <<<"$devices_json") || {
   print -u2 "duo-fold: failed to parse simulator list"
   exit 1
 }
-IFS=$'\x1f' read -r match_count match_state <<<"$match_info"
 if [[ $match_count != 1 ]]; then
-  print -u2 -r -- "duo-fold: $match_count available simulators are named '$name'; refusing"
-  exit 1
-fi
-if [[ $match_state != Booted ]]; then
-  print -u2 -r -- "duo-fold: '$name' is not Booted (state: ${match_state:-unknown}); refusing"
+  print -u2 -r -- "duo-fold: $match_count booted simulators are named '$name'; refusing"
   exit 1
 fi
 

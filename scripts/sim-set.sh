@@ -2,7 +2,7 @@
 # Inspect and manage this Mac's simulator sets (scripts/lib/sim.zsh).
 #
 #   scripts/sim-set.sh --list           show this Mac's sets: set, name, udid, state, primed
-#   scripts/sim-set.sh --sets <n>       write "sets": <n> to the pin file
+#   scripts/sim-set.sh --sets <n>       write "sets": <n> (1..8) to the pin file
 #   scripts/sim-set.sh --cleanup-old    delete legacy plain-* simulators (refuses while jobs run)
 #   scripts/sim-set.sh --help           show this help
 set -euo pipefail
@@ -125,10 +125,10 @@ typeset -aU set_locks=(/tmp/plain-simset-1.lock /tmp/plain-simset-2.lock)
 typeset -a existing_locks=(/tmp/plain-simset-[0-9]*.lock(N))
 sets=$(_sim_set_pin_sets) || exit 1
 if [[ -n ${PLAIN_SIM_SETS:-} ]]; then
-  [[ $PLAIN_SIM_SETS =~ '^[1-9][0-9]*$' ]] || {
-    print -u2 "sim-set: refusing --cleanup-old: PLAIN_SIM_SETS must be a positive integer: $PLAIN_SIM_SETS"
+  if [[ ! $PLAIN_SIM_SETS =~ '^[1-9][0-9]*$' ]] || (( PLAIN_SIM_SETS > SIM_SET_MAX )); then
+    print -u2 "sim-set: refusing --cleanup-old: PLAIN_SIM_SETS must be an integer 1..$SIM_SET_MAX: $PLAIN_SIM_SETS"
     exit 1
-  }
+  fi
   if (( PLAIN_SIM_SETS > sets )); then
     sets=$PLAIN_SIM_SETS
   fi
@@ -218,7 +218,7 @@ case "${1:-}" in
     cmd_list
     ;;
   --sets)
-    (( $# == 2 )) || { print -u2 "sim-set.sh: --sets requires a positive integer"; exit 2; }
+    (( $# == 2 )) || { print -u2 "sim-set.sh: --sets requires an integer 1..$SIM_SET_MAX"; exit 2; }
     sim_set_set_count "$2"
     ;;
   --cleanup-old)

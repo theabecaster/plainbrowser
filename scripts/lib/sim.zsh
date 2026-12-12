@@ -50,6 +50,7 @@ SIM_SET_DEVICES=$HOME/Library/Developer/CoreSimulator/Devices
 SIM_SET_PIN=$HOME/Library/Developer/plain-sim-set.json
 SIM_SET_PIN_LOCK=/tmp/plain-simset-pin.lock
 SIM_SET_MAINT_LOCK=/tmp/plain-simset-maint.lock
+SIM_SET_MAX=8
 unset SIM_SET SIM_SET_FD SIM_SET_USED SIM_SET_EXTRA_FDS _SIM_SET_SHUTDOWN_FAILED
 typeset -g SIM_SET="" SIM_SET_FD="" _SIM_SET_SHUTDOWN_FAILED=0
 typeset -ga SIM_SET_USED=()
@@ -77,15 +78,15 @@ sim_boot() {
 
 # --- Pin file helpers ---
 
-# Pin file schema: an object; optional "sets" is a positive integer number; every other key is a
-# positive-integer string mapping non-empty strings to UDID-shaped strings.
+# Pin file schema: an object; optional "sets" is an integer 1..8; every other key is a
+# set-number string "1".."8" mapping non-empty strings to UDID-shaped strings.
 SIM_SET_PIN_SCHEMA='
   (type == "object")
   and ((has("sets") | not)
-       or (.sets | type == "number" and . >= 1 and floor == . and (tostring | test("\\A[1-9][0-9]*\\z"))))
+       or (.sets | type == "number" and . >= 1 and . <= 8 and floor == . and (tostring | test("\\A[1-8]\\z"))))
   and ([to_entries[] | select(.key != "sets")]
        | all(
-           (.key | test("\\A[1-9][0-9]*\\z"))
+           (.key | test("\\A[1-8]\\z"))
            and (.value | type == "object")
            and (.value | to_entries | all(
                  (.key | length > 0)
@@ -126,7 +127,7 @@ _sim_set_pin_sets() {
     print -u2 "sim-set: failed to read set count from pin file ($SIM_SET_PIN)"
     return 1
   }
-  [[ $n =~ '^[1-9][0-9]*$' ]] || {
+  [[ $n =~ '^[1-8]$' ]] || {
     print -u2 "sim-set: invalid sets value in pin file ($SIM_SET_PIN): $n"
     return 1
   }
@@ -184,7 +185,7 @@ _sim_set_pin_put() {
      | select(.value == $u and ($k != $s or .key != $t))] | length > 0
   '
   local jq_put='
-    (if (.sets | type == "number" and . >= 1 and floor == .) then . else .sets = 2 end)
+    (if (.sets | type == "number" and . >= 1 and . <= 8 and floor == .) then . else .sets = 2 end)
     | .[$s] = ((if (.[$s] | type) == "object" then .[$s] else {} end) + {($t): $u})
   '
   local rc=0
@@ -254,7 +255,10 @@ _sim_set_pin_put() {
 
 sim_set_set_count() {
   local n=$1
-  [[ $n =~ '^[1-9][0-9]*$' ]] || { print -u2 "sim-set: sets must be a positive integer: $n"; return 1; }
+  if [[ ! $n =~ '^[1-9][0-9]*$' ]] || (( n > SIM_SET_MAX )); then
+    print -u2 "sim-set: sets must be an integer 1..$SIM_SET_MAX: $n"
+    return 1
+  fi
   /usr/bin/lockf -k -t 120 "$SIM_SET_PIN_LOCK" zsh -c '
     set -euo pipefail
     zmodload zsh/datetime 2>/dev/null || true
@@ -484,7 +488,10 @@ _sim_set_of_udid() {
 # Plain name for <set> <device type id>: "iPhone 17" for set 1, "iPhone 17 (n)" for set n > 1.
 sim_set_name() {
   local set=$1 type=$2 json base
-  [[ $set =~ '^[1-9][0-9]*$' ]] || { print -u2 "sim_set_name: invalid set: $set"; return 1; }
+  if [[ ! $set =~ '^[1-9][0-9]*$' ]] || (( set > SIM_SET_MAX )); then
+    print -u2 "sim_set_name: set must be an integer 1..$SIM_SET_MAX: $set"
+    return 1
+  fi
   json=$(with_timeout 30 xcrun simctl list devicetypes -j) || {
     print -u2 "sim_set_name: failed to list device types"
     return 1
@@ -502,28 +509,70 @@ sim_set_name() {
   fi
 }
 
+# Tries each other configured set once without waiting; if free, reconciles it and releases at once.
+_sim_set_reconcile_idle() {
+  local sets=$1 other f mfd fd rc
+  for (( other = 1; other <= sets; other++ )); do
+    [[ $other == ${SIM_SET:-} || -n ${SIM_SET_EXTRA_FDS[$other]:-} ]] && continue
+    if ! { : >>"$SIM_SET_MAINT_LOCK"; } 2>/dev/null; then
+      print -u2 "sim-set: idle reconcile: cannot create $SIM_SET_MAINT_LOCK"
+      continue
+    fi
+    mfd=""
+    rc=0
+    zsystem flock -r -t 1 -f mfd "$SIM_SET_MAINT_LOCK" 2>/dev/null || rc=$?
+    if (( rc == 2 )); then
+      continue
+    elif (( rc != 0 )); then
+      print -u2 "sim-set: idle reconcile: failed to lock $SIM_SET_MAINT_LOCK (status $rc)"
+      continue
+    fi
+    f="/tmp/plain-simset-$other.lock"
+    if ! { : >>"$f"; } 2>/dev/null; then
+      zsystem flock -u "$mfd" 2>/dev/null || true
+      print -u2 "sim-set: idle reconcile: cannot create $f"
+      continue
+    fi
+    fd=""
+    rc=0
+    zsystem flock -t 1 -f fd "$f" 2>/dev/null || rc=$?
+    zsystem flock -u "$mfd" 2>/dev/null || true
+    if (( rc == 2 )); then
+      continue
+    elif (( rc != 0 )); then
+      print -u2 "sim-set: idle reconcile: failed to lock $f (status $rc)"
+      continue
+    fi
+    if ! _sim_set_reconcile "$other"; then
+      print -u2 "sim-set: idle reconcile failed for set $other"
+    fi
+    zsystem flock -u "$fd" 2>/dev/null || true
+  done
+  return 0
+}
+
 # Claims one free simulator set for the life of this shell (sets SIM_SET and SIM_SET_FD).
 # Must be called directly (not in a subshell). Calling it twice in one shell is a no-op.
 sim_set_claim() {
   [[ -n ${SIM_SET:-} ]] && return 0
   local sets n waited=0
   local -a candidates=()
-  if [[ -n ${PLAIN_SIM_SET:-} ]]; then
-    [[ $PLAIN_SIM_SET =~ '^[1-9][0-9]*$' ]] || {
-      print -u2 "sim_set_claim: PLAIN_SIM_SET must be a positive integer: $PLAIN_SIM_SET"
+  if [[ -n ${PLAIN_SIM_SETS:-} ]]; then
+    if [[ ! $PLAIN_SIM_SETS =~ '^[1-9][0-9]*$' ]] || (( PLAIN_SIM_SETS > SIM_SET_MAX )); then
+      print -u2 "sim_set_claim: PLAIN_SIM_SETS must be an integer 1..$SIM_SET_MAX: $PLAIN_SIM_SETS"
       return 1
-    }
+    fi
+    sets=$PLAIN_SIM_SETS
+  else
+    sets=$(_sim_set_pin_sets) || return 1
+  fi
+  if [[ -n ${PLAIN_SIM_SET:-} ]]; then
+    if [[ ! $PLAIN_SIM_SET =~ '^[1-9][0-9]*$' ]] || (( PLAIN_SIM_SET > SIM_SET_MAX )); then
+      print -u2 "sim_set_claim: PLAIN_SIM_SET must be an integer 1..$SIM_SET_MAX: $PLAIN_SIM_SET"
+      return 1
+    fi
     candidates=($PLAIN_SIM_SET)
   else
-    if [[ -n ${PLAIN_SIM_SETS:-} ]]; then
-      [[ $PLAIN_SIM_SETS =~ '^[1-9][0-9]*$' ]] || {
-        print -u2 "sim_set_claim: PLAIN_SIM_SETS must be a positive integer: $PLAIN_SIM_SETS"
-        return 1
-      }
-      sets=$PLAIN_SIM_SETS
-    else
-      sets=$(_sim_set_pin_sets) || return 1
-    fi
     for (( n = 1; n <= sets; n++ )); do candidates+=($n); done
   fi
 
@@ -561,6 +610,7 @@ sim_set_claim() {
           SIM_SET_FD=""
           return 1
         fi
+        _sim_set_reconcile_idle "$sets"
         return 0
       fi
       zsystem flock -u "$mfd" 2>/dev/null || true
@@ -584,7 +634,10 @@ sim_set_claim() {
 # Claims an additional simulator set <n> in a second fd for jobs that need two devices at once.
 sim_set_claim_extra() {
   local n=$1
-  [[ $n =~ '^[1-9][0-9]*$' ]] || { print -u2 "sim_set_claim_extra: invalid set: $n"; return 1; }
+  if [[ ! $n =~ '^[1-9][0-9]*$' ]] || (( n > SIM_SET_MAX )); then
+    print -u2 "sim_set_claim_extra: set must be an integer 1..$SIM_SET_MAX: $n"
+    return 1
+  fi
   [[ ${SIM_SET:-} == $n || -n ${SIM_SET_EXTRA_FDS[$n]:-} ]] && return 0
 
   local deadline=$(( EPOCHSECONDS + 21600 )) waited=0 fd mfd rc f="/tmp/plain-simset-$n.lock"
@@ -639,7 +692,10 @@ sim_set_claim_extra() {
 # Prints the udid of set <n>'s device for <device type id> <runtime id>. Set <n> must be claimed.
 sim_set_device_in() {
   local set=$1 type=$2 runtime=$3
-  [[ $set =~ '^[1-9][0-9]*$' ]] || { print -u2 "sim_set_device_in: invalid set: $set"; return 1; }
+  if [[ ! $set =~ '^[1-9][0-9]*$' ]] || (( set > SIM_SET_MAX )); then
+    print -u2 "sim_set_device_in: set must be an integer 1..$SIM_SET_MAX: $set"
+    return 1
+  fi
   if [[ ${SIM_SET:-} != $set && -z ${SIM_SET_EXTRA_FDS[$set]:-} ]]; then
     print -u2 "sim_set_device_in: set $set is not claimed (call sim_set_claim first)"
     return 1

@@ -57,12 +57,14 @@ tmo() {
 # budgets.json, env.zsh), out/ (logs, samples, the report), dd-base/ dd-cand/ spm/ (build output),
 # products-base/ products-cand/ (what the runs use: Build/Products of each build).
 if [[ ${1:-} == --build || ${1:-} == --measure ]]; then
-  D=$AB_DIR
+  D=${AB_DIR:-}
+  [[ -n $D ]] || { print -u2 "perf-ab: AB_DIR is not set"; exit 2; }
   T=$D/tool
   B=$T/budgets.json
-  mkdir -p $D/out
-  cd $D
-  ab() { jq -r ".simAb.$1" $B; }
+  mkdir -p "$D/out" || { print -u2 "perf-ab: failed to create $D/out"; exit 2; }
+  cd "$D" || { print -u2 "perf-ab: failed to cd to $D"; exit 2; }
+  [[ -f $B ]] || { print -u2 "perf-ab: missing budgets file $B"; exit 2; }
+  ab() { jq -e -r ".simAb.$1" "$B"; }
 
   if [[ $1 == --build ]]; then
     # One slot. Both builds use exactly these settings; they are part of the base cache's key.
@@ -116,10 +118,14 @@ simulator SDK $(xcrun --sdk iphonesimulator --show-sdk-build-version)"
   fi
 
   # --measure: both of the host's slots held (PLAIN_REMOTE_SLOTS=2), so no other queued job runs.
-  source $T/sim.zsh
+  [[ -f $T/sim.zsh ]] || { print -u2 "perf-ab: missing $T/sim.zsh"; exit 2; }
+  source "$T/sim.zsh" || { print -u2 "perf-ab: failed to source $T/sim.zsh"; exit 2; }
   PLAIN_SIM_SET=1 sim_set_claim || { print -u2 "perf-ab: failed to claim simulator set 1"; exit 2; }
   if [[ -n ${PLAIN_SIM_SETS:-} ]]; then
-    [[ $PLAIN_SIM_SETS =~ '^[1-9][0-9]*$' ]] || { print -u2 "perf-ab: PLAIN_SIM_SETS must be a positive integer: $PLAIN_SIM_SETS"; exit 2; }
+    if [[ ! $PLAIN_SIM_SETS =~ '^[1-9][0-9]*$' ]] || (( PLAIN_SIM_SETS > SIM_SET_MAX )); then
+      print -u2 "perf-ab: PLAIN_SIM_SETS must be an integer 1..$SIM_SET_MAX: $PLAIN_SIM_SETS"
+      exit 2
+    fi
     sim_sets=$PLAIN_SIM_SETS
   else
     sim_sets=$(_sim_set_pin_sets) || { print -u2 "perf-ab: failed to read simulator set count"; exit 2; }
@@ -147,9 +153,9 @@ simulator SDK $(xcrun --sdk iphonesimulator --show-sdk-build-version)"
   [[ -n $os_text ]] || { print -u2 "perf-ab: simulator runtime $runtime not found in simctl runtimes"; exit 2; }
   { print -r -- "$os_text" >$D/out/os.txt; } || { print -u2 "perf-ab: failed to write $D/out/os.txt"; exit 2; }
 
-  ncpu=$(sysctl -n hw.ncpu)
-  max_load=$(jq -r --argjson n $ncpu '.simAb.maxLoadPerCore * $n' $B)
-  load_wait=$(ab loadWaitSeconds)
+  ncpu=$(sysctl -n hw.ncpu) && [[ $ncpu =~ '^[1-9][0-9]*$' ]] || { print -u2 "perf-ab: failed to read CPU count"; exit 2; }
+  max_load=$(jq -e -r --argjson n "$ncpu" '.simAb.maxLoadPerCore * $n' "$B") && [[ -n $max_load ]] || { print -u2 "perf-ab: failed to read simAb.maxLoadPerCore from $B"; exit 2; }
+  load_wait=$(ab loadWaitSeconds) && [[ $load_wait =~ '^[0-9]+$' ]] || { print -u2 "perf-ab: failed to read simAb.loadWaitSeconds from $B"; exit 2; }
   quiet() {  # waits for the 1-minute load to drop under max_load; refuses past load_wait
     local i load
     for (( i = 0; i <= load_wait / 15; i++ )); do
@@ -162,13 +168,14 @@ simulator SDK $(xcrun --sdk iphonesimulator --show-sdk-build-version)"
     exit 3
   }
 
+  [[ -n ${AB_METRICS:-} && -n ${AB_TESTS:-} ]] || { print -u2 "perf-ab: AB_METRICS or AB_TESTS is empty"; exit 2; }
   typeset -A test_of filter_of scale_of
   for m in ${(f)AB_METRICS}; do
-    test_of[$m]=$(jq -r --arg m $m '.metrics[$m].test' $B)
-    filter_of[$m]=$(jq -r --arg m $m '.metrics[$m].filter' $B)
-    scale_of[$m]=$(jq -r --arg m $m '.metrics[$m].scale' $B)
+    test_of[$m]=$(jq -e -r --arg m "$m" '.metrics[$m].test' "$B") || { print -u2 "perf-ab: failed to read test for metric $m from $B"; exit 2; }
+    filter_of[$m]=$(jq -e -r --arg m "$m" '.metrics[$m].filter' "$B") || { print -u2 "perf-ab: failed to read filter for metric $m from $B"; exit 2; }
+    scale_of[$m]=$(jq -e -r --arg m "$m" '.metrics[$m].scale' "$B") || { print -u2 "perf-ab: failed to read scale for metric $m from $B"; exit 2; }
   done
-  touch $D/out/samples.jsonl $D/out/failures.txt
+  touch "$D/out/samples.jsonl" "$D/out/failures.txt" || { print -u2 "perf-ab: failed to create output files in $D/out"; exit 2; }
   # A failed test is logged as "<arm> <round> <test>". A test that recorded no value counts as failed.
   run() {  # $1 arm, $2 round (0 = warm-up, not counted), then test names
     local arm=$1 round=$2 t m json line only=() bundle log rc=0

@@ -406,7 +406,7 @@ create, delete or boot simulators by hand, and never delete set devices.
   when name, device type and runtime match; missing devices are created on first use. Jobs never
   delete simulators: an unavailable device from a removed runtime is left alone, and a new available
   device with the same plain name is created and pinned instead.
-- **Pin file.** `~/Library/Developer/plain-sim-set.json` holds the set count (`sets`, default 2)
+- **Pin file.** `~/Library/Developer/plain-sim-set.json` holds the set count (`sets`, default 2, at most 8)
   and each pinned UDID per set and device type, written atomically under `/tmp/plain-simset-pin.lock`
   after validating the JSON before and after writing. A broken (corrupt or empty) pin file makes
   claims fail closed; recover with `scripts/sim-set.sh --sets <n>`, which moves the broken file
@@ -421,7 +421,10 @@ create, delete or boot simulators by hand, and never delete set devices.
   a new claim. Lock creation or open errors fail the job at once; only a held lock waits. On claim,
   any device pinned to that set (validated for exact name, device type, availability and sole
   ownership) that was left booted by an earlier job is shut down (`_sim_set_shutdown`) before use. Operational errors reading the pin file or querying `simctl`
-  fail the claim and release the set lock. On exit (including `INT`, `TERM` and `HUP`),
+  fail the claim and release the set lock. After claiming its set, `sim_set_claim` also tries each
+  other configured set once without waiting (under the same shared maintenance-lock rule),
+  reconciles any free set with a device left booted, and releases that lock at once (errors print a
+  line and do not fail the claim). On exit (including `INT`, `TERM` and `HUP`),
   `sim_set_release_devices` shuts down every device the job used (reporting any failure on stderr
   while preserving exit status). Every script shutdown uses `_sim_set_shutdown` (bounded and
   checked) or `sim_set_release_devices` on exit. If a job is killed, the kernel frees the set lock when the claiming
@@ -447,13 +450,15 @@ create, delete or boot simulators by hand, and never delete set devices.
   restore inherits these settings, while Settings, the Home Screen, Spotlight, App Intents and
   screenshots keep working. An idle booted simulator went from 178 to about 8 CPU-seconds per
   minute (test Mac 2, 2026-12-06).
-- **Overrides.** `PLAIN_SIM_SET=<n>` claims only set `n`; `PLAIN_SIM_SETS=<n>` overrides the set
-  count; `PLAIN_SIM_RESET=restore|erase` picks the reset mode (default `restore`).
+- **Overrides.** `PLAIN_SIM_SET=<n>` (1..8) claims only set `n`; `PLAIN_SIM_SETS=<n>` (1..8) overrides the set
+  count; `PLAIN_SIM_RESET=restore|erase` picks the reset mode (default `restore`). `PLAIN_SIM_SET`
+  and `PLAIN_SIM_SETS` apply on the Mac that runs the job (`check.sh`, remote `matrix.sh` runs and
+  `perf-ab.sh` forward only `PLAIN_SIM_RESET`).
 - **Managing sets.** `scripts/sim-set.sh --list` shows this Mac's sets (set, name, UDID, state,
-  primed: `yes`, `stale`, or `no` via `_sim_set_clean_ok`); `--sets <n>` writes the set count to the pin file; `--cleanup-old` holds all four queue
+  primed: `yes`, `stale`, or `no` via `_sim_set_clean_ok`); `--sets <n>` writes the set count (1..8) to the pin file; `--cleanup-old` holds all four queue
   slot locks unconditionally, takes `/tmp/plain-simset-maint.lock` exclusive, and holds every set
-  lock for the whole check and deletion (refusing if any lock is held or any `plain-*` device is
-  booted), and deletes legacy `plain-*` simulators only.
+  lock for the whole check and deletion (refusing if any lock is held or unless every `plain-*` simulator is
+  shut down), and deletes legacy `plain-*` simulators only.
 
 Duo simulator: device type `iPhone Duo`, runtime `com.apple.CoreSimulator.SimRuntime.iOS-27-2-iPhone19-4`.
 Set the fold state from the Device Hub (Closed / Partially Open / Open); `simctl` has no command

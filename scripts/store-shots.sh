@@ -62,8 +62,6 @@ cleanup() {
         duo_open_udid=""
       else
         print -u2 "store-shots: could not fold $duo_open back Closed on exit"
-        duo_open=""
-        duo_open_udid=""
       fi
     fi
   fi
@@ -96,8 +94,6 @@ close_duo() {
   fi
   print -u2 "duo: could not fold Duo back Closed after retry (see $out/raw/duo-fold.log)"
   failed=1
-  duo_open=""
-  duo_open_udid=""
   return 1
 }
 nl=$'\n'
@@ -120,7 +116,7 @@ for key in ${(s:,:)only}; do
     if ! scripts/duo-fold.sh "$name" Open > $out/raw/duo-fold.log 2>&1; then
       print -u2 "duo: Device Hub could not open the fold (see $out/raw/duo-fold.log); skipped"
       failed=1
-      close_duo "$name" || true
+      close_duo "$name" || exit 1
       with_timeout 60 xcrun simctl status_bar "$udid" clear 2>/dev/null || true
       _sim_set_shutdown "$udid" || {
         print -u2 "store-shots: failed to shut down $name ($udid)"
@@ -149,7 +145,7 @@ for key in ${(s:,:)only}; do
   fi
   rm -rf $dir/attachments $result
   if [[ $key == duo ]]; then
-    close_duo "$name" || true
+    close_duo "$name" || exit 1
   fi
   with_timeout 60 xcrun simctl status_bar "$udid" clear 2>/dev/null || true
   _sim_set_shutdown "$udid" || {

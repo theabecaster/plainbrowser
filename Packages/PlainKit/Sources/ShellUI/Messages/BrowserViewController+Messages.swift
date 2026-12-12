@@ -114,6 +114,10 @@ final class MessagesShellState {
     /// How the next draw moves it. `.animated` except inside `setMessagesOpen(_:motion:)`.
     var surfaceMotion = MessagesSurfaceMotion.animated
     var surfaceInterval: OSSignpostIntervalState?
+    #if DEBUG
+    /// The fades the surface asks for, while a tap script watches (`DebugFadeCheck`).
+    var debugFades: DebugFadeCheck?
+    #endif
     /// Over the surface while it arrives: it takes the touches, so a second fast tap meant for
     /// the bar's button (now under the rising surface) never lands on whatever row or button of
     /// Messages is passing under the finger. Gone once it rests. Done stays in reach through it,
@@ -427,6 +431,9 @@ extension BrowserViewController {
             state.surface = made
         }
         state.surfaceTarget = wanted
+        #if DEBUG
+        state.debugFades?.rendered()
+        #endif
         guard let surface = state.surface else { return }
         let signposter = Signposts.signposter
         if changed {
@@ -531,6 +538,15 @@ extension BrowserViewController {
             fade.fillMode = .backwards
             surface.view.alpha = target
             layer.add(fade, forKey: "opacity")
+            #if DEBUG
+            state.debugFades?.requested(
+                .init(
+                    start: layer.convertTime(CACurrentMediaTime(), from: nil), from: CGFloat(from), to: target,
+                    duration: fade.duration, timing: DebugFadeCheck.points(fade.timingFunction)
+                ),
+                wanted: wanted
+            )
+            #endif
             UIView.animate(
                 withDuration: Motion.crossfadeDuration, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]
             ) {

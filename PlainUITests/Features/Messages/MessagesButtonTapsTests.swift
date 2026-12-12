@@ -494,17 +494,19 @@ final class MessagesButtonTapsTests: XCTestCase {
         // alert's button or any button, and both trees are attached once after the Undo.
         // On an iPad the tip is UIKit's paged "Productivity Gestures" sheet, its button Continue
         // (ipad-mini-motion row, 2026-12-11): a button the system's tips use, without an
-        // identifier, and only while a tip's own words show (a page's alert OK has none either:
-        // Codex r73), tapped until no tip is left.
+        // identifier, only while a tip's own words show outside the page, never while an alert is
+        // up (a page's alert OK has no identifier either: Codex r73, r74), and never when the page
+        // has such a button too. Tapped until no tip is left.
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         let tipLabels = NSPredicate(format: "label IN %@ AND identifier == ''", ["OK", "Continue", "Done"])
         let tipWords = NSPredicate(format: "label == 'Productivity Gestures' OR label CONTAINS[c] 'three fingers'")
         func tipOK() -> XCUIElement? {
-            for root in [app, springboard] as [XCUIApplication] where root.staticTexts.matching(tipWords).firstMatch.exists {
-                for candidate in [root.alerts.buttons.matching(tipLabels).firstMatch, root.buttons.matching(tipLabels).firstMatch]
-                where candidate.exists {
-                    return candidate
-                }
+            for root in [app, springboard] as [XCUIApplication] {
+                guard !root.alerts.firstMatch.exists,
+                      root.staticTexts.matching(tipWords).count > root.webViews.staticTexts.matching(tipWords).count,
+                      root.webViews.buttons.matching(tipLabels).count == 0 else { continue }
+                let candidate = root.buttons.matching(tipLabels).firstMatch
+                if candidate.exists { return candidate }
             }
             return nil
         }

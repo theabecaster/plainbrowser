@@ -100,6 +100,7 @@ extension BrowserViewController {
                 // Each of Messages' views, as drawn: never a jump, never in or out of sight in place.
                 let surfaceMotion = DebugDrawnMotion(name: "surface")
                 let paneMotion = DebugDrawnMotion(name: "pane")
+                messagesUI.debugFades = DebugFadeCheck()
                 let watch = DebugFrameWatch(view: view) { [weak self] time in
                     guard let self else { return }
                     if debugMessagesButtonSelected != isMessagesOpen { mid = "differed" }
@@ -107,6 +108,7 @@ extension BrowserViewController {
                     let root = view.layer.presentation()
                     let surface = debugDrawn(messagesUI.surface?.view, in: root)
                     surfaceMotion.add(time, surface, fade: debugFade(messagesUI.surface?.view), travel: root?.bounds.height ?? 0, frame: frame)
+                    messagesUI.debugFades?.frame(wanted: isMessagesSurfaceOpen)
                     let paneView = sidePaneUI.controller?.view
                     let pane = sidePaneUI.controller?.section == .messages ? debugDrawn(paneView, in: root) : nil
                     paneMotion.add(time, pane, fade: debugFade(paneView), travel: debugPaneTravel, frame: frame)
@@ -211,8 +213,10 @@ extension BrowserViewController {
                 let pace = max(SpringDriver.debugTimeScale, 0.05)
                 try? await Task.sleep(for: .seconds(2 / pace))
                 watch.stop()
-                let pops = surfaceMotion.pops + paneMotion.pops
-                let popAt = surfaceMotion.first != "-" ? surfaceMotion.first : paneMotion.first
+                let fades = messagesUI.debugFades?.issues ?? []
+                messagesUI.debugFades = nil
+                let pops = surfaceMotion.pops + paneMotion.pops + fades.count
+                let popAt = surfaceMotion.first != "-" ? surfaceMotion.first : paneMotion.first != "-" ? paneMotion.first : fades.first.map { "fade:" + $0 } ?? "-"
                 let wide = surfaceMotion.wide + paneMotion.wide
                 report.accessibilityLabel = "rest"
                 lines.append(
@@ -485,7 +489,8 @@ private final class DebugFrameWatch: NSObject {
 ///   next frame's speed starts from at most what a spring from rest reaches in that time.
 /// - Hidden or removed: only where none of it shows, or as transparent as a fade at 12 a second
 ///   could have left it.
-/// - Opacity: no faster than 12 a second over `long` (the fades run 0.2 s).
+/// - Opacity, as drawn: a coarse backstop only (`DebugOpacityBackstop`); the fades are checked
+///   as the app asks for them (`DebugFadeCheck`).
 /// - A crossfade of a container on its chain (Reduce Motion's form of a move, at least 0.15 s),
 ///   found whether the view shows or not: the step into the update where a new one begins is
 ///   drawn as the dissolve, so it is not a pop, and the history starts again there. The frames
@@ -533,7 +538,7 @@ private final class DebugDrawnMotion {
     /// the frame after it came into sight, the most a spring from rest could have reached.
     private var speed: (moved: [CGFloat], long: CGFloat, short: CGFloat)?
     private var speedFromRest: (bound: CGFloat, long: CGFloat)?
-    private var opacityRate = DebugOpacityRate()
+    private var opacityBackstop = DebugOpacityBackstop()
     private static let omega = 2 * CGFloat.pi / 0.32
     private static let slack: CGFloat = 1.1
 
@@ -562,8 +567,8 @@ private final class DebugDrawnMotion {
             // fade show where it ends, and the first after it is checked against them.
             speed = nil
             speedFromRest = nil
-            opacityRate.reset()
-            if let sample { _ = opacityRate.add(sample.opacity, long: 0) }
+            opacityBackstop.reset()
+            if let sample { _ = opacityBackstop.add(sample.opacity) }
             return
         }
         // How far apart the two frames were made: at most `long`, at least `short`.
@@ -573,12 +578,12 @@ private final class DebugDrawnMotion {
         case (nil, nil):
             speed = nil
             speedFromRest = nil
-            opacityRate.reset()
+            opacityBackstop.reset()
         case (nil, let now?):
             speed = nil
             speedFromRest = (pull * slack * long, long)
-            opacityRate.reset()
-            _ = opacityRate.add(now.opacity, long: long)
+            opacityBackstop.reset()
+            _ = opacityBackstop.add(now.opacity)
             let reach = 0.5 * pull * long * long * slack + 2
             if now.depth > reach, now.opacity > 0.05 + 12 * long {
                 pop("in,f\(frame),d\(Int(now.depth)),max\(Int(reach)),o\(Self.text(now.opacity))")
@@ -586,7 +591,7 @@ private final class DebugDrawnMotion {
         case (let before?, nil):
             speed = nil
             speedFromRest = nil
-            opacityRate.reset()
+            opacityBackstop.reset()
             if before.depth > 0, before.opacity > 0.05 + 12 * long {
                 pop("out,f\(frame),d\(Int(before.depth)),o\(Self.text(before.opacity))")
             }
@@ -594,12 +599,12 @@ private final class DebugDrawnMotion {
             guard before.root.size == now.root.size else {
                 speed = nil
                 speedFromRest = nil
-                opacityRate.reset()
-                _ = opacityRate.add(now.opacity, long: long)
+                opacityBackstop.reset()
+                _ = opacityBackstop.add(now.opacity)
                 return
             }
-            if opacityRate.isEmpty { _ = opacityRate.add(before.opacity, long: long) }
-            if opacityRate.add(now.opacity, long: long) {
+            if opacityBackstop.isEmpty { _ = opacityBackstop.add(before.opacity) }
+            if opacityBackstop.add(now.opacity) {
                 pop("opacity,f\(frame),\(Self.text(before.opacity))>\(Self.text(now.opacity))")
             }
             let moved = zip(now.edges, before.edges).map { $0 - $1 }
@@ -650,46 +655,128 @@ private final class DebugDrawnMotion {
     private static func text(_ value: CGFloat) -> String { String(format: "%.2f", value) }
 }
 
-/// `DebugDrawnMotion`'s opacity rule: no step faster than 12 a second over its `long`. One
-/// sample read a frame late is let through with its catch-up: the frame before moved less than
-/// half the trend's step and never against the step, the catch-up goes the trend's way, both
-/// frames together stay under the limit, and together they move no more than two of the trend's
-/// steps (a 20 % margin): a late read only shifts a step, it adds none (17-motion probe,
-/// 2026-12-11: .63, .64, .86 at even progress). A step against the trend, a fast one with no lag
-/// before it, or a jump bigger than the steps it caught up (.20, .30, .30, .70: Codex r73) is
-/// still a pop.
-struct DebugOpacityRate {
-    static let limit: CGFloat = 12
-    /// The last three frames' opacities, and the `long` of the step into each.
+/// The coarse check on opacity as drawn, a backstop only: no change larger than 0.75 across three
+/// frames (a fade at the 12-a-second limit moves at most 0.6 in three 60 Hz frames). What the app
+/// asks of the opacity is checked as asked (`DebugFadeCheck`); a sample read a frame late is no
+/// pop here (17-motion probe, 2026-12-11: .63, .64, .86).
+struct DebugOpacityBackstop {
+    static let most: CGFloat = 0.75
     private var opacities: [CGFloat] = []
-    private var longs: [CGFloat] = []
 
     var isEmpty: Bool { opacities.isEmpty }
 
-    mutating func reset() {
-        opacities = []
-        longs = []
-    }
+    mutating func reset() { opacities = [] }
 
-    /// Adds a frame drawn `long` (at most) after the last one; true when its step is a pop.
-    mutating func add(_ opacity: CGFloat, long: CGFloat) -> Bool {
+    /// Adds a frame's opacity; true when it is a pop.
+    mutating func add(_ opacity: CGFloat) -> Bool {
         defer {
             opacities.append(opacity)
-            longs.append(long)
-            if opacities.count > 3 {
-                opacities.removeFirst()
-                longs.removeFirst()
+            if opacities.count > 3 { opacities.removeFirst() }
+        }
+        return opacities.contains { abs(opacity - $0) > Self.most }
+    }
+}
+
+/// What the app asked of the surface's opacity (Reduce Motion's fade), checked as asked, not as
+/// sampled: each fade's from and to values, duration and timing, and the state it was asked for.
+/// - `fast`: the fade's curve at its steepest moves faster than 12 a second.
+/// - `against`: it heads away from what the state wants, when asked or, while it is the surface's
+///   last move, at any two frames running.
+/// - `jump`: a fade that turns another around starts away from where the one before had the
+///   opacity at that time (more than one frame at the limit), in the layer's own time.
+struct DebugFadeCheck {
+    struct Fade {
+        /// In the layer's time (`convertTime(_:from: nil)`): a slowed window keeps its pace.
+        var start: CFTimeInterval
+        var from: CGFloat
+        var to: CGFloat
+        var duration: CFTimeInterval
+        /// Its timing's control points; nil: linear.
+        var timing: (CGPoint, CGPoint)?
+    }
+
+    static let limit: CGFloat = 12
+    private(set) var issues: [String] = []
+    private var last: Fade?
+    /// The last fade is the surface's last move (no draw without a fade came after it).
+    private var current = false
+    private var previousCurrent = false
+    private var againstFrames = 0
+
+    /// The surface was drawn again for a change: what follows (a fade, or none) is its move now.
+    mutating func rendered() {
+        previousCurrent = current
+        current = false
+    }
+
+    mutating func requested(_ fade: Fade, wanted: Bool) {
+        let end: CGFloat = wanted ? 1 : 0
+        if fade.to != end { issues.append("against,to\(Self.text(fade.to)),want\(wanted ? 1 : 0)") }
+        let rate = fade.duration > 0 ? abs(fade.to - fade.from) / CGFloat(fade.duration) * Self.steepest(fade.timing) : .infinity
+        if rate > Self.limit { issues.append("fast,\(Self.text(rate))") }
+        if let last, previousCurrent {
+            let expected = Self.value(of: last, at: fade.start)
+            if abs(fade.from - expected) > Self.limit / 60 {
+                issues.append("jump,from\(Self.text(fade.from)),was\(Self.text(expected))")
             }
         }
-        guard let before = opacities.last, long > 0 else { return false }
-        let step = opacity - before
-        guard abs(step) / long > Self.limit else { return false }
-        guard opacities.count == 3 else { return true }
-        let lag = before - opacities[1], trend = opacities[1] - opacities[0]
-        let lagged = trend * step > 0 && lag * step >= 0 && abs(lag) < abs(trend) / 2
-        let together = abs(opacity - opacities[1])
-        let caughtUp = together <= 2 * abs(trend) * 1.2
-        return !(lagged && caughtUp && together / (long + longs[2]) <= Self.limit)
+        last = fade
+        current = true
+        againstFrames = 0
     }
+
+    /// One frame: what the state wants of the surface now.
+    mutating func frame(wanted: Bool) {
+        guard current, let last else { return }
+        againstFrames = last.to != (wanted ? 1 : 0) ? againstFrames + 1 : 0
+        if againstFrames == 2 { issues.append("against,frames,to\(Self.text(last.to)),want\(wanted ? 1 : 0)") }
+    }
+
+    /// The opacity the fade asks for at `time` (its layer's time).
+    static func value(of fade: Fade, at time: CFTimeInterval) -> CGFloat {
+        guard fade.duration > 0 else { return fade.to }
+        let x = CGFloat(min(max((time - fade.start) / fade.duration, 0), 1))
+        return fade.from + (fade.to - fade.from) * progress(at: x, fade.timing)
+    }
+
+    /// The curve's progress at the share `x` of its time.
+    static func progress(at x: CGFloat, _ timing: (CGPoint, CGPoint)?) -> CGFloat {
+        guard let (p1, p2) = timing else { return x }
+        var low: CGFloat = 0, high: CGFloat = 1
+        for _ in 0..<40 {
+            let t = (low + high) / 2
+            if bezier(t, p1.x, p2.x) < x { low = t } else { high = t }
+        }
+        return bezier((low + high) / 2, p1.y, p2.y)
+    }
+
+    /// The curve's steepest slope (progress over the share of time): 1 when linear, about 1.72
+    /// for ease in and out.
+    static func steepest(_ timing: (CGPoint, CGPoint)?) -> CGFloat {
+        guard let (p1, p2) = timing else { return 1 }
+        var most: CGFloat = 0
+        let steps = 400
+        for index in 0..<steps {
+            let a = CGFloat(index) / CGFloat(steps), b = CGFloat(index + 1) / CGFloat(steps)
+            let dx = bezier(b, p1.x, p2.x) - bezier(a, p1.x, p2.x)
+            if dx > 0 { most = max(most, (bezier(b, p1.y, p2.y) - bezier(a, p1.y, p2.y)) / dx) }
+        }
+        return most
+    }
+
+    /// The timing's control points.
+    static func points(_ timing: CAMediaTimingFunction?) -> (CGPoint, CGPoint)? {
+        guard let timing else { return nil }
+        var one: [Float] = [0, 0], two: [Float] = [0, 0]
+        timing.getControlPoint(at: 1, values: &one)
+        timing.getControlPoint(at: 2, values: &two)
+        return (CGPoint(x: CGFloat(one[0]), y: CGFloat(one[1])), CGPoint(x: CGFloat(two[0]), y: CGFloat(two[1])))
+    }
+
+    private static func bezier(_ t: CGFloat, _ a: CGFloat, _ b: CGFloat) -> CGFloat {
+        3 * (1 - t) * (1 - t) * t * a + 3 * (1 - t) * t * t * b + t * t * t
+    }
+
+    private static func text(_ value: CGFloat) -> String { String(format: "%.2f", value) }
 }
 #endif

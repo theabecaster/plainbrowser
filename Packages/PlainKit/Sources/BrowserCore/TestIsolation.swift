@@ -76,12 +76,10 @@ public nonisolated enum TestIsolation {
     @MainActor public static var noted: ((String) -> Void)?
 
     /// A moment a UI test waits on happened ("pageLoaded", "postView", "postFrameLoaded"). Does
-    /// nothing outside isolated Debug runs.
+    /// nothing outside isolated runs, or where the app set no counter (Release builds).
     @MainActor public static func note(_ event: String) {
-        #if DEBUG
         guard isActive else { return }
         noted?(event)
-        #endif
     }
 
     /// `-PlainUITestSlowTabSwitch`, isolated runs only: Next Tab / Previous Tab slides take 3 s,

@@ -1980,10 +1980,12 @@ extension MessagesEngine {
             guard let error else {
                 // A live token in the vault is a sign-out that did not finish: sign it out unless
                 // it is this phone's current session, so checking it never extends its expiry.
+                // A pending sign-out's own retry signs it out, so the check leaves it alone.
                 // It stays in the vault and the next start hears `session_invalid`.
                 if token != encoded {
                     do {
-                        if try config.secrets.read(.session) != raw {
+                        let isPending = try PendingSignOuts.id(of: raw).flatMap { try config.secrets.read(.signOutToken($0)) } != nil
+                        if !isPending, try config.secrets.read(.session) != raw {
                             try? await api.run("POST", "/v1/auth/sign-out", token: encoded, body: MessagesAPI.Empty())
                         }
                     } catch {}

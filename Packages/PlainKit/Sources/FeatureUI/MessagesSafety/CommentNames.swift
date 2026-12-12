@@ -69,10 +69,20 @@ public final class PassportNamesModel {
 
     @ObservationIgnored private let source: any CommentNamesSource
     @ObservationIgnored private var cursor: String?
-    /// The account the list was opened for; nil until the first read.
+    /// The account the list was read for; nil until the first read.
     @ObservationIgnored private var account: String?
-    /// Which load is the current one: a Try Again or a reopen makes an earlier answer stale.
+    /// Which read is the current one: a reopen, a Try Again or an account change makes an
+    /// earlier answer stale. Reads only: a removal outlives a reread (Codex round 34, item 2).
     @ObservationIgnored private var generation = 0
+    /// Which account's list this is: an account change makes every read and removal still out
+    /// belong to no one.
+    @ObservationIgnored private var epoch = 0
+    /// Removals still out, and removals the server took, for this account: a read that comes
+    /// back meanwhile never shows their rows again (independent round 31, item 2).
+    @ObservationIgnored private var removing: [UUID: CommentNameRow] = [:]
+    @ObservationIgnored private var removed: Set<UUID> = []
+    /// Following the account and the phone's readiness (`startFollowing`).
+    @ObservationIgnored private var follows = false
     /// A row tapped: the comment where it stands (a tab at the site, the sheet at the comment).
     @ObservationIgnored public var onOpen: @MainActor (CommentMentionTarget) -> Void = { _ in }
 
@@ -80,46 +90,57 @@ public final class PassportNamesModel {
         self.source = source
     }
 
-    /// The first page once the list can be read (Codex code round 33, item 4: a phone still
-    /// setting up read too early and kept a blank value once it was ready).
-    public func loadWhenReady() async {
-        guard await Self.waitUntilReady(source) else { return }
+    /// The app's one list per Messages service: every Passport opening shows the same one, so
+    /// one model follows the account for the app's life and nothing piles up per opening (Codex
+    /// round 34, item 4).
+    private static var shared: [ObjectIdentifier: PassportNamesModel] = [:]
+
+    public static func shared(for source: any CommentNamesSource) -> PassportNamesModel {
+        let key = ObjectIdentifier(source)
+        if let model = shared[key] { return model }
+        let model = PassportNamesModel(source: source)
+        shared[key] = model
+        model.startFollowing()
+        return model
+    }
+
+    /// Follows the signed-in account and the phone's readiness (independent round 30, item 1;
+    /// Codex round 33, item 4): an account change forgets the last account's rows at once and
+    /// drops every read and removal still out; once the list can be read, it is. The
+    /// observation holds the model weakly and is registered again after each change, so no task
+    /// waits and nothing outlives the model past the next change.
+    public func startFollowing() {
+        guard !follows else { return }
+        follows = true
+        observe()
+        if source.canListNames, phase == .loading { Task { await load() } }
+    }
+
+    private func observe() {
+        let source = source
+        withObservationTracking {
+            _ = source.sessionAccountID
+            _ = source.canListNames
+        } onChange: { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.observe()
+                self.sourceChanged()
+            }
+        }
+    }
+
+    private func sourceChanged() {
+        let changed = !isOwn(source.sessionAccountID) && (account != nil || phase != .loading)
+        if changed { forget() }
+        guard source.sessionAccountID != nil, source.canListNames, changed || phase == .loading || phase == .failed else { return }
+        Task { await load() }
+    }
+
+    /// Each Passport opening: the list read anew when it can be.
+    public func refresh() async {
+        guard source.canListNames else { return }
         await load()
-    }
-
-    /// Waits until `source` can list (true), or the task is cancelled (false). Holds no model.
-    static func waitUntilReady(_ source: any CommentNamesSource) async -> Bool {
-        while !source.canListNames {
-            await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
-                withObservationTracking { _ = source.canListNames } onChange: { done.resume() }
-            }
-            if Task.isCancelled { return false }
-        }
-        return true
-    }
-
-    /// Follows the signed-in account while the list lives (independent round 30, item 1): when
-    /// it changes (a Sign Out, an account deleted elsewhere, another account), the rows go at
-    /// once, every read and removal still out is dropped, and the new account's list is read once
-    /// it can be.
-    /// `model` is asked anew at each change and holds nothing (a weak reference): the loop
-    /// ends once the Passport let the list go.
-    public static func followAccount(of source: any CommentNamesSource, model: @escaping @MainActor () -> PassportNamesModel?) async {
-        while !Task.isCancelled {
-            await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
-                withObservationTracking { _ = source.sessionAccountID } onChange: { done.resume() }
-            }
-            guard !Task.isCancelled else { return }
-            // Nil: the list is gone. No strong reference outlives this line, across the wait below.
-            let changed: Bool? = model().map { current in
-                guard !current.isOwn(source.sessionAccountID) else { return false }
-                current.forget()
-                return true
-            }
-            guard let changed else { return }
-            guard changed, source.sessionAccountID != nil, await waitUntilReady(source) else { continue }
-            await model()?.load()
-        }
     }
 
     /// Whether `id` is the account this list was read for.
@@ -130,6 +151,7 @@ public final class PassportNamesModel {
     /// Another account's list, or none: nothing of the last one stays.
     private func forget() {
         generation += 1
+        epoch += 1
         account = source.sessionAccountID
         rows = []
         count = nil
@@ -137,25 +159,36 @@ public final class PassportNamesModel {
         isPaging = false
         pagingFailed = false
         removalFailed = false
+        removing = [:]
+        removed = []
         phase = .loading
     }
 
-    /// The first page, for the account signed in now.
+    /// Rows a removal took, or is taking, never come back from a read.
+    private func shown(_ list: [CommentNameRow]) -> [CommentNameRow] {
+        list.filter { removing[$0.commentID] == nil && !removed.contains($0.commentID) }
+    }
+
+    /// The first page, for the account signed in now. A page request still out belongs to the
+    /// read it was made for: paging starts over with this one (Codex round 34, item 1).
     public func load() async {
         generation += 1
         let mine = generation
         let account = source.sessionAccountID
+        if !isOwn(account) { epoch += 1; removing = [:]; removed = [] }
         self.account = account
+        isPaging = false
+        pagingFailed = false
         let state = Signposts.signposter.beginInterval(Signposts.commentsNamesList)
         defer { Signposts.signposter.endInterval(Signposts.commentsNamesList, state) }
         if phase != .loaded { phase = .loading }
-        pagingFailed = false
         do {
             let page = try await source.namesInComments(cursor: nil, as: account)
             guard mine == generation else { return }
-            rows = page.rows
+            let kept = shown(page.rows)
+            rows = kept
             cursor = page.cursor
-            count = page.count ?? page.rows.count
+            count = max(0, (page.count ?? page.rows.count) - (page.rows.count - kept.count))
             phase = .loaded
         } catch CommentsError.notFound {
             guard mine == generation else { return }
@@ -172,36 +205,52 @@ public final class PassportNamesModel {
         let mine = generation
         isPaging = true
         pagingFailed = false
-        defer { if mine == generation { isPaging = false } }
         do {
             let page = try await source.namesInComments(cursor: cursor, as: account)
             guard mine == generation else { return }
+            isPaging = false
             let known = Set(rows.map(\.id))
-            rows += page.rows.filter { !known.contains($0.id) }
+            rows += shown(page.rows).filter { !known.contains($0.id) }
             self.cursor = page.cursor
         } catch {
             guard mine == generation else { return }
+            isPaging = false
             pagingFailed = true
         }
     }
 
     /// Remove My Name: the row leaves at once; a refusal brings it back and says so. A comment
     /// deleted or hidden since the list loaded answers as a removal (the server's answer is the
-    /// same for every comment), so its row simply goes.
+    /// same for every comment), so its row simply goes. A reread while it is out neither brings
+    /// the row back nor drops its outcome; an account change does drop it.
     public func remove(_ row: CommentNameRow) async {
         guard let index = rows.firstIndex(of: row) else { return }
         rows.remove(at: index)
         if let count { self.count = max(0, count - 1) }
-        let mine = generation
+        let mine = epoch
+        removing[row.commentID] = row
+        let outcome: Result<Void, CommentsError>
         do {
             try await source.removeMyName(fromComment: row.commentID, as: account)
-        } catch CommentsError.notFound {
-            // Gone meanwhile: nothing shows the name, which is what was asked.
+            outcome = .success(())
         } catch {
-            // The list was forgotten or read anew meanwhile: the row is not put back into it.
-            guard mine == generation else { return }
-            putBack(row)
-            if let count { self.count = count + 1 }
+            outcome = .failure(error)
+        }
+        guard mine == epoch else { return }
+        removing[row.commentID] = nil
+        switch outcome {
+        case .success, .failure(.notFound):
+            // Done, or gone meanwhile: nothing shows the name, which is what was asked.
+            removed.insert(row.commentID)
+            if let at = rows.firstIndex(of: row) {
+                rows.remove(at: at)
+                if let count { self.count = max(0, count - 1) }
+            }
+        case .failure:
+            if !rows.contains(row) {
+                putBack(row)
+                if let count { self.count = count + 1 }
+            }
             removalFailed = true
             Haptic.failed.play()
         }

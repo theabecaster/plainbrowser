@@ -63,7 +63,7 @@ public struct CommentNamesView: View {
         }
         // Read anew each time it opens: a list kept from before (rows removed since) is never
         // shown as all there is.
-        .task { await model.load() }
+        .task { await model.refresh() }
         .accessibilityIdentifier("commentNames")
     }
 }

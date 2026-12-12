@@ -253,11 +253,11 @@ import Testing
         source.pages = [.success(CommentNamesPage(rows: [Self.row(1)], count: 1))]
         let model = PassportNamesModel(source: source)
         #expect(!model.isAvailable, "no row while the phone sets up")
-        let waiting = Task { await model.loadWhenReady() }
-        for _ in 0..<5 { await Task.yield() }
+        model.startFollowing()
+        await model.refresh()
         #expect(source.reads.isEmpty, "nothing read before the phone is ready")
         source.canListNames = true
-        await waiting.value
+        await until { model.phase == .loaded }
         #expect(model.isAvailable)
         #expect(model.value == "1")
         #expect(source.reads.count == 1)
@@ -277,12 +277,12 @@ import Testing
         source.removalGates = [Self.row(1).commentID: gate]
         let model = PassportNamesModel(source: source)
         await model.load()
-        let follow = Task { await PassportNamesModel.followAccount(of: source) { model } }
+        model.startFollowing()
         let removal = Task { await model.remove(Self.row(1)) }
         while source.removed.isEmpty { await Task.yield() }
         // Signed out: nothing of account A stays on screen.
         source.sessionAccountID = nil
-        while model.phase != .loading { await Task.yield() }
+        await until { model.phase == .loading }
         #expect(model.rows.isEmpty)
         #expect(model.value == nil)
         gate.release()
@@ -291,12 +291,121 @@ import Testing
         #expect(!model.removalFailed)
         // Account B signs in: its own list.
         source.sessionAccountID = "account-b"
-        while model.phase != .loaded { await Task.yield() }
+        await until { model.phase == .loaded }
         #expect(model.rows == [Self.row(7)])
         #expect(source.reads.last?.account == "account-b")
-        follow.cancel()
-        source.sessionAccountID = "account-c" // wakes the loop to see the cancel
-        await follow.value
+    }
+
+    /// Codex round 34, item 3: account C signs in while B's first read is still out. B's answer
+    /// is dropped and C's list is read.
+    @Test func aSecondAccountChangeDuringARead() async {
+        let source = Source()
+        source.pages = [
+            .success(CommentNamesPage(rows: [Self.row(1)], count: 1)),
+            .success(CommentNamesPage(rows: [Self.row(5)], count: 1)),
+            .success(CommentNamesPage(rows: [Self.row(9)], count: 1)),
+        ]
+        let model = PassportNamesModel(source: source)
+        await model.load()
+        model.startFollowing()
+        let gate = Gate()
+        source.readGate = gate
+        source.sessionAccountID = "account-b"
+        await until { source.reads.count == 2 }
+        source.sessionAccountID = "account-c"
+        await until { source.reads.count == 3 }
+        gate.release()
+        await until { model.phase == .loaded && model.rows == [Self.row(9)] }
+        #expect(model.rows == [Self.row(9)], "C's list, never B's")
+        #expect(source.reads.map(\.account) == ["account-a", "account-b", "account-c"])
+    }
+
+    /// Codex round 34, item 1, and independent round 31, item 1: a reopen while a page request
+    /// is out. Paging starts over with the new read; the old page's answer is dropped and the
+    /// list pages on.
+    @Test func aReopenWhilePagingKeepsPagingAlive() async {
+        let source = Source()
+        source.pages = [
+            .success(CommentNamesPage(rows: [Self.row(1)], cursor: "c1", count: 3)),
+            .success(CommentNamesPage(rows: [Self.row(2)], cursor: "old")),
+            .success(CommentNamesPage(rows: [Self.row(1)], cursor: "c1b", count: 3)),
+            .success(CommentNamesPage(rows: [Self.row(2), Self.row(3)], cursor: nil)),
+        ]
+        let model = PassportNamesModel(source: source)
+        await model.load()
+        let gate = Gate()
+        source.readGate = gate
+        let paging = Task { await model.loadMore() }
+        await until { source.reads.count == 2 }
+        await model.refresh()
+        #expect(!model.isPaging)
+        gate.release()
+        await paging.value
+        #expect(model.rows == [Self.row(1)], "the old page's answer is dropped")
+        #expect(!model.isPaging)
+        await model.loadMore()
+        #expect(source.reads.last?.cursor == "c1b")
+        #expect(model.rows == [Self.row(1), Self.row(2), Self.row(3)])
+    }
+
+    /// Independent round 31, item 2, and Codex round 34, item 2: a reread while a removal is
+    /// out, both orders. A reread never brings the row back; the removal's outcome stands
+    /// either way, and the count follows it once.
+    @Test func aRereadDuringARemovalBothOrders() async {
+        for refusalFirst in [false, true] {
+            let source = Source()
+            source.pages = [
+                .success(CommentNamesPage(rows: [Self.row(1), Self.row(2)], count: 2)),
+                .success(CommentNamesPage(rows: [Self.row(1), Self.row(2)], count: 2)),
+            ]
+            source.removals = [refusalFirst ? .failure(.offline) : .success(())]
+            let removal = Gate(), reread = Gate()
+            source.removalGates = [Self.row(1).commentID: removal]
+            let model = PassportNamesModel(source: source)
+            await model.load()
+            let removing = Task { await model.remove(Self.row(1)) }
+            await until { source.removed.count == 1 }
+            source.readGate = reread
+            let reading = Task { await model.refresh() }
+            await until { source.reads.count == 2 }
+            if refusalFirst {
+                removal.release(); await removing.value
+                reread.release(); await reading.value
+            } else {
+                reread.release(); await reading.value
+                #expect(model.rows == [Self.row(2)], "the reread keeps the row out while it is removed")
+                removal.release(); await removing.value
+            }
+            if refusalFirst {
+                #expect(model.rows == [Self.row(1), Self.row(2)], "refused: back, once")
+                #expect(model.value == "2")
+                #expect(model.removalFailed)
+            } else {
+                #expect(model.rows == [Self.row(2)], "done: gone for good")
+                #expect(model.value == "1")
+                #expect(!model.removalFailed)
+            }
+        }
+    }
+
+    /// Codex round 34, item 4: a model nobody holds goes, following or not; nothing waits on it.
+    @Test func aFollowingModelIsFreedWhenLetGo() async {
+        let source = Source()
+        source.pages = [.success(CommentNamesPage(rows: [], count: 0))]
+        weak var gone: PassportNamesModel?
+        do {
+            let model = PassportNamesModel(source: source)
+            model.startFollowing()
+            await model.refresh()
+            gone = model
+        }
+        await until { gone == nil }
+        #expect(gone == nil)
+    }
+
+    /// Waits for `condition`, turn by turn (each turn lets the model's work go on).
+    private func until(_ condition: () -> Bool) async {
+        for _ in 0..<2_000 where !condition() { await Task.yield() }
     }
 
     @Test func aTapOpensTheCommentAtTheSitesRoot() async {

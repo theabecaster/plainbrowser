@@ -1,3 +1,4 @@
+#if os(iOS)
 import UIKit
 
 /// What is open over Info for the gallery's items (the viewer, Quick Look, Share): the one owner
@@ -122,3 +123,4 @@ final class ChatInfoOpenLease {
         end()
     }
 }
+#endif

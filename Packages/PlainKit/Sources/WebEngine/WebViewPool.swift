@@ -31,6 +31,11 @@ public final class WebViewPool {
     public var onMemoryWarning: (() -> Void)?
     /// Page loads a tap on a link or form started (`noteTappedNavigation`).
     public internal(set) var tappedNavigations = 0
+    #if DEBUG
+    /// Test-only hook for `openHeldPopup(in:ticket:)` so shell unit tests can exercise explicit
+    /// popup-replay handling without spinning up a live WebKit frame (C2).
+    public var debugOpenHeldPopupOverride: ((Tab, IntentGate.Ticket?) -> Bool)?
+    #endif
 
     /// The size of a page pane when the tab is not attached: the shell sets it to its main pane's
     /// size. Attached tabs use their container's bounds. Desktop or mobile is decided from it when

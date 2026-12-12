@@ -616,11 +616,25 @@ import WebEngine
     }
 
     @Test func notificationTargetStoresHadBrowserAtReceiptByValueAndDropsUnboundOrReleasedBrowser() throws {
+        let model = MessagesFixtureModel(.standard)
+        let targetConversation = try #require(model.conversations.first?.id)
+        let previousModel = MessagesEntry.debugModelOverride
+        let previousService = MessagesEntry.service
+        MessagesEntry.debugModelOverride = model
+        MessagesEntry.service = nil
+        defer {
+            MessagesEntry.debugModelOverride = previousModel
+            MessagesEntry.service = previousService
+        }
+
         let binder = NotificationTargetBinder()
         let browserB = try Self.makeBrowser()
+        browserB.sidePaneUI.set(requested: true, section: .history, cause: .user)
 
         // 1. Browser existed at receipt, then is released before delivery: `hadBrowserAtReceipt`
-        //    stays true by value and a newer browser does not inherit its target.
+        //    stays true by value and a newer browser does not inherit its target. The pane effect
+        //    is dropped (`notification.otherWindow`), while the conversation still routes to the
+        //    surviving front browser (`browserB`) to match dev's window choice (C4).
         let target: NotificationTargetBinder.PendingTarget = try autoreleasepool {
             let browserA = try Self.makeUnloadedBrowser()
             let pending = binder.begin(frontBrowser: browserA)
@@ -635,9 +649,18 @@ import WebEngine
             for: browserB, unboundDoor: "notification.unbound", otherWindowDoor: "notification.otherWindow"
         ) {
             #expect("\(door)" == "notification.otherWindow")
-            #expect(contentBrowser == nil)
+            #expect(contentBrowser === browserB)
+            contentBrowser?.openMessagesFromNotificationDroppingPane(
+                conversationID: targetConversation.uuidString, door: door
+            )
+            #expect(browserB.sidePaneUI.isRequested)
+            #expect(browserB.sidePaneUI.section == .history)
+            #expect(browserB.messagesUI.pendingConversation == targetConversation)
+            let created = try #require(browserB.makeMessagesController(style: .pane))
+            #expect(created.openConversation == targetConversation)
+            #expect(browserB.messagesUI.pendingConversation == nil)
         } else {
-            Issue.record("Expected notification for released browser to drop pane effect")
+            Issue.record("Expected notification for released browser to drop pane effect and deliver content to surviving browser")
         }
 
         // 2. Unbound cold-launch target never mints a fresh ticket at delivery.
@@ -654,14 +677,14 @@ import WebEngine
         }
 
         // 3. Another browser exists and is still alive when a different window is in front:
-        //    drops pane effect and keeps content on the originating browser.
+        //    drops pane effect and routes content to the front browser (`browserB`), matching dev.
         let browserC = try Self.makeBrowser()
         let otherWindowTarget = binder.begin(frontBrowser: browserC)
         if case .dropPane(let door, let contentBrowser) = otherWindowTarget.delivery(
             for: browserB, unboundDoor: "notification.unbound", otherWindowDoor: "notification.otherWindow"
         ) {
             #expect("\(door)" == "notification.otherWindow")
-            #expect(contentBrowser === browserC)
+            #expect(contentBrowser === browserB)
         } else {
             Issue.record("Expected notification for another window to drop pane effect")
         }
@@ -760,7 +783,248 @@ import WebEngine
         #expect(browserA.sidePaneUI.section == .reader)
     }
 
+    // MARK: C2 — Explicit popup replay accepted advances pageAskedGeneration and suppresses pending card
+
+    @Test func explicitPopupReplayAcceptedWhileCardIsPendingSuppressesCardPost() async throws {
+        let opener = ControlledAppLinkOpener()
+        let previousOpener = AppLinkCenter.shared.opener
+        AppLinkCenter.shared.opener = opener
+        defer {
+            opener.answerAll(false)
+            AppLinkCenter.shared.opener = previousOpener
+        }
+
+        let browser = try Self.makeBrowser()
+        defer {
+            browser.session.pool.debugOpenHeldPopupOverride = nil
+            browser.tabsUI.toast.hide(animated: false)
+        }
+        let initialURL = URL(string: "https://example.com/initial")!
+        let initialTab = browser.session.tabs.newTab(url: initialURL)
+        browser.show(initialTab)
+
+        let postURL = URL(string: "https://example.com/suppressed-by-popup-open")!
+        let controller = MessagesViewController(model: MessagesFixtureModel(.standard), style: .pane)
+        let askedAtCardTap = browser.messagesUI.pageAskedGeneration
+        browser.messagesOpenPost(Self.makePost(url: postURL), from: controller)
+        await opener.waitForRequestCount(1)
+        #expect(browser.messagesUI.isOfferingCardToApp)
+
+        // 1. If openHeldPopup is not accepted (no waiting popup), pageAskedGeneration does not move.
+        var acceptReplay = false
+        var replayCalls = 0
+        browser.session.pool.debugOpenHeldPopupOverride = { _, _ in
+            replayCalls += 1
+            return acceptReplay
+        }
+        #expect(browser.tab(initialTab, heldBackPopups: 1))
+        let toastButton = try #require(Self.findButton("toastButton", in: browser.tabsUI.toast))
+        toastButton.sendActions(for: .primaryActionTriggered)
+        #expect(replayCalls == 1)
+        #expect(browser.messagesUI.pageAskedGeneration == askedAtCardTap)
+
+        // 2. When the user's explicit Open tap is accepted, pageAskedGeneration bumps synchronously.
+        acceptReplay = true
+        #expect(browser.tab(initialTab, heldBackPopups: 1))
+        toastButton.sendActions(for: .primaryActionTriggered)
+        #expect(replayCalls == 2)
+        let askedAfterPopupOpen = browser.messagesUI.pageAskedGeneration
+        #expect(askedAfterPopupOpen > askedAtCardTap)
+
+        // 3. The older pending card answers false: it must be suppressed instead of opening over the popup.
+        opener.answerNext(false)
+        await Self.waitUntil { !browser.messagesUI.isOfferingCardToApp }
+        #expect(browser.currentTab === initialTab)
+        #expect(browser.currentTab?.url == initialURL)
+        #expect(!browser.isShowingPostViewer)
+
+        // 4. Replay completion itself remains uncounted (does not bump pageAskedGeneration again).
+        let fallbackURL = URL(string: "https://example.com/popup-replay")!
+        browser.tab(initialTab, openPopupFallback: fallbackURL, ticket: browser.sidePaneUI.ticket())
+        #expect(browser.messagesUI.pageAskedGeneration == askedAfterPopupOpen)
+    }
+
+    // MARK: C3 — Stale friend-request notification still presents Add Friends once
+
+    @Test func staleFriendRequestNotificationPresentsAddFriendsOnceWithoutChangingPane() throws {
+        let model = MessagesFixtureModel(.standard)
+        let previousModel = MessagesEntry.debugModelOverride
+        let previousService = MessagesEntry.service
+        let previousShowRequests = MessagesEntry.showRequests
+        var showRequestsCount = 0
+        var presenters: [UIViewController] = []
+        MessagesEntry.debugModelOverride = model
+        MessagesEntry.service = nil
+        MessagesEntry.showRequests = { presenter in
+            showRequestsCount += 1
+            presenters.append(presenter)
+        }
+        defer {
+            MessagesEntry.debugModelOverride = previousModel
+            MessagesEntry.service = previousService
+            MessagesEntry.showRequests = previousShowRequests
+        }
+
+        let browser = try Self.makeBrowser()
+        let staleTicket = browser.sidePaneUI.ticket()
+        browser.sidePaneUI.set(requested: true, section: .history, cause: .user)
+
+        // 1. Stale ticket on the same window: pane stays History, Add Friends presents exactly once.
+        browser.showMessagesRequests(cause: .late(staleTicket, door: "notification.requests"))
+        #expect(showRequestsCount == 1)
+        #expect(presenters.first === browser)
+        #expect(browser.sidePaneUI.isRequested)
+        #expect(browser.sidePaneUI.section == .history)
+
+        // 2. Window-changed / unbound delivery: pane stays History, Add Friends presents exactly once.
+        showRequestsCount = 0
+        presenters.removeAll()
+        browser.showMessagesRequestsDroppingPane(door: "notification.requests.otherWindow")
+        #expect(showRequestsCount == 1)
+        #expect(presenters.first === browser)
+        #expect(browser.sidePaneUI.isRequested)
+        #expect(browser.sidePaneUI.section == .history)
+    }
+
+    // MARK: C5 — Stale conversation open with no Messages controller created opens it later
+
+    @Test func staleConversationOpenBeforeMessagesControllerCreatedOpensWhenMessagesIsCreated() throws {
+        let model = MessagesFixtureModel(.standard)
+        let targetID = try #require(model.conversations.first?.id)
+        let previousModel = MessagesEntry.debugModelOverride
+        let previousService = MessagesEntry.service
+        MessagesEntry.debugModelOverride = model
+        MessagesEntry.service = nil
+        defer {
+            MessagesEntry.debugModelOverride = previousModel
+            MessagesEntry.service = previousService
+        }
+
+        // 1. Wide layout (side pane): neither controller exists yet; stale conversation open keeps
+        //    History open and records pending destination until Messages is later created.
+        let wideBrowser = try Self.makeBrowser()
+        wideBrowser.view.bounds = CGRect(x: 0, y: 0, width: 951, height: 669)
+        wideBrowser.duo.layout = DuoLayout(DuoLayoutInput(
+            pageArea: CGRect(x: 0, y: 24, width: 951, height: 645),
+            isRegularWidth: true, isRegularHeight: true, tabLayout: .above, requestedSidebar: .rail,
+            paneCount: 1, tabCount: 1, division: nil, isDivisionActive: false,
+            sidePaneOpen: false, sidePaneWidth: .narrow, sidePaneTakesOver: false
+        ))
+        #expect(wideBrowser.sidePaneUI.controller?.messages == nil)
+        #expect(wideBrowser.messagesUI.surface == nil)
+
+        let wideStaleTicket = wideBrowser.sidePaneUI.ticket()
+        wideBrowser.sidePaneUI.set(requested: true, section: .history, cause: .user)
+        let openedWidePane = wideBrowser.openMessages(
+            conversationID: targetID.uuidString, cause: .late(wideStaleTicket, door: "notification")
+        )
+        #expect(!openedWidePane)
+        #expect(wideBrowser.sidePaneUI.section == .history)
+        #expect(wideBrowser.sidePaneUI.controller?.messages == nil)
+        #expect(wideBrowser.messagesUI.surface == nil)
+        #expect(wideBrowser.messagesUI.pendingConversation == targetID)
+
+        #expect(wideBrowser.showMessages(cause: .user))
+        #expect(wideBrowser.sidePaneUI.controller?.messages?.openConversation == targetID)
+        #expect(wideBrowser.messagesUI.pendingConversation == nil)
+
+        // 2. Narrow layout (full-screen surface): neither controller exists yet; stale conversation
+        //    open records destination and surface opens directly on it when Messages later opens.
+        let narrowBrowser = try Self.makeBrowser()
+        narrowBrowser.view.bounds = CGRect(x: 0, y: 0, width: 390, height: 844)
+        narrowBrowser.duo.layout = DuoLayout(DuoLayoutInput(
+            pageArea: CGRect(x: 0, y: 0, width: 390, height: 844),
+            isRegularWidth: false, isRegularHeight: true, tabLayout: .above, requestedSidebar: .hidden,
+            paneCount: 1, tabCount: 1, division: nil, isDivisionActive: false,
+            sidePaneOpen: false, sidePaneWidth: .narrow, sidePaneTakesOver: false
+        ))
+        #expect(narrowBrowser.sidePaneUI.controller?.messages == nil)
+        #expect(narrowBrowser.messagesUI.surface == nil)
+
+        let narrowStaleTicket = narrowBrowser.sidePaneUI.ticket()
+        narrowBrowser.sidePaneUI.set(requested: true, section: .history, cause: .user)
+        let openedNarrowSurface = narrowBrowser.openMessages(
+            conversationID: targetID.uuidString, cause: .late(narrowStaleTicket, door: "passport")
+        )
+        #expect(!openedNarrowSurface)
+        #expect(narrowBrowser.sidePaneUI.section == .history)
+        #expect(narrowBrowser.messagesUI.surface == nil)
+        #expect(narrowBrowser.messagesUI.pendingConversation == targetID)
+
+        #expect(narrowBrowser.showMessages(cause: .user))
+        #expect(narrowBrowser.messagesUI.surface?.openConversation == targetID)
+        #expect(narrowBrowser.messagesUI.pendingConversation == nil)
+    }
+
+    // MARK: C6 — Pending card answered while gallery shows opens on close unless a tab was picked
+
+    @Test func pendingCardAnsweredDuringGalleryOpensWhenGalleryClosesWithoutPageAskAndSuppressesOnTabPick() async throws {
+        let opener = ControlledAppLinkOpener()
+        let previousOpener = AppLinkCenter.shared.opener
+        AppLinkCenter.shared.opener = opener
+        defer {
+            opener.answerAll(false)
+            AppLinkCenter.shared.opener = previousOpener
+        }
+
+        let browser = try Self.makeBrowser()
+        let tab1URL = URL(string: "https://example.com/tab-one")!
+        let tab2URL = URL(string: "https://example.com/tab-two")!
+        let tab1 = browser.session.tabs.newTab(url: tab1URL)
+        let tab2 = browser.session.tabs.newTab(url: tab2URL)
+        browser.show(tab1)
+        let controller = MessagesViewController(model: MessagesFixtureModel(.standard), style: .pane)
+
+        // 1. Card answers false while gallery is open; closing gallery with no page ask opens the post.
+        let postURL1 = URL(string: "https://example.com/gallery-deferred-post")!
+        browser.messagesOpenPost(Self.makePost(url: postURL1), from: controller)
+        await opener.waitForRequestCount(1)
+
+        _ = browser.presentGallery(source: "test")
+        #expect(browser.isShowingGallery)
+
+        opener.answerNext(false)
+        await Self.waitUntil { !browser.messagesUI.isOfferingCardToApp }
+        #expect(browser.messagesUI.pendingCardPost != nil)
+        #expect(browser.currentTab === tab1)
+
+        browser.leaveGalleryWithoutChoice()
+        #expect(!browser.isShowingGallery)
+        #expect(browser.messagesUI.pendingCardPost == nil)
+        #expect(browser.currentTab?.url == postURL1)
+
+        // 2. Card answers false while gallery is open; picking another tab suppresses the post.
+        browser.show(tab1)
+        let postURL2 = URL(string: "https://example.com/gallery-suppressed-post")!
+        browser.messagesOpenPost(Self.makePost(url: postURL2), from: controller)
+        await opener.waitForRequestCount(2)
+
+        _ = browser.presentGallery(source: "test")
+        #expect(browser.isShowingGallery)
+
+        opener.answerNext(false)
+        await Self.waitUntil { !browser.messagesUI.isOfferingCardToApp }
+        #expect(browser.messagesUI.pendingCardPost != nil)
+
+        browser.galleryOpenTab(tab2.id)
+        browser.removeGallery()
+        #expect(!browser.isShowingGallery)
+        #expect(browser.messagesUI.pendingCardPost == nil)
+        #expect(browser.currentTab === tab2)
+        #expect(browser.currentTab?.url == tab2URL)
+        #expect(browser.currentTab?.url != postURL2)
+        #expect(!browser.isShowingPostViewer)
+    }
+
     // MARK: Helpers
+
+    private static func findButton(_ identifier: String, in root: UIView) -> UIButton? {
+        if let button = root as? UIButton, button.accessibilityIdentifier == identifier { return button }
+        for subview in root.subviews {
+            if let found = findButton(identifier, in: subview) { return found }
+        }
+        return nil
+    }
 
     private static func makePost(url: URL, title: String = "Card Post") -> MessagesPost {
         let card = PostCard(

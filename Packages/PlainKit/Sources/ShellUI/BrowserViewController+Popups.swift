@@ -35,7 +35,9 @@ extension BrowserViewController {
             // The notice outlived its page on screen (another tab, a pane changed): nothing opens.
             guard let self, let tab, tab === self.currentTab || self.isShownInOtherPane(tab.id) else { return }
             let ticket = self.sidePaneUI.ticket()
-            self.session.pool.openHeldPopup(in: tab, ticket: ticket)
+            if self.session.pool.openHeldPopup(in: tab, ticket: ticket) {
+                self.notePageAsked()
+            }
         }
         return true
     }
@@ -67,7 +69,9 @@ extension BrowserViewController {
                   self.session.pool.setPopupsAllowed(true, in: tab, shown: shown) else { return }
             Haptic.selection.play(in: self.view)
             let ticket = self.sidePaneUI.ticket()
-            self.session.pool.openHeldPopup(in: tab, ticket: ticket)
+            if self.session.pool.openHeldPopup(in: tab, ticket: ticket) {
+                self.notePageAsked()
+            }
         }
         allow.accessibilityIdentifier = "toast.allowPopups"
         return allow

@@ -452,6 +452,44 @@ POSITIVE_CASES = [
         ),
         "inside addObserver(forName:",
     ),
+    (
+        "Task opener more than 512 chars before { due to intervening comment",
+        (
+            "func f() {\n"
+            "    Task /* " + ("comment " * 80) + "*/ {\n"
+            "        openSidePane(cause: .user)\n"
+            "    }\n"
+            "}\n"
+        ),
+        "inside Task",
+    ),
+    (
+        "UIView.animate with long animations body before trailing completion",
+        (
+            "func f() {\n"
+            "    UIView.animate(withDuration: 0.2, animations: {\n"
+            + ("        view.alpha = 0.5\n" * 260)
+            + "    }) { _ in\n"
+            "        openSidePane(cause: .user)\n"
+            "    }\n"
+            "}\n"
+        ),
+        "inside completion:",
+    ),
+    (
+        "asyncAfter with argument list longer than 4096 chars",
+        (
+            "func f() {\n"
+            "    DispatchQueue.main.asyncAfter(\n"
+            "        deadline: .now() + 0.2\n"
+            + ("            + TimeInterval(0.0001)\n" * 140)
+            + "    ) {\n"
+            "        openSidePane(cause: .user)\n"
+            "    }\n"
+            "}\n"
+        ),
+        "inside asyncAfter",
+    ),
 ]
 
 

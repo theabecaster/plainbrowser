@@ -366,7 +366,7 @@ extension BrowserViewController: GalleryHost {
     }
 
     /// Takes the gallery off screen at once; the page under it is already the selected tab.
-    private func removeGallery() {
+    func removeGallery() {
         guard let gallery = tabsUI.gallery else { return }
         dropGalleryTransition()
         // Kept, hidden, as the next opening's gallery: its cards and decoded pictures stay.
@@ -387,6 +387,7 @@ extension BrowserViewController: GalleryHost {
         // The browser held the keys under the switcher (or Back's zoom gave them to it): the
         // page back on screen gets them (Codex r63).
         claimKeyFocusIfFree()
+        openPendingCardPostIfStillWanted()
     }
 
     /// Ends a running transition where it was heading, without running its end (the caller
@@ -406,6 +407,7 @@ extension BrowserViewController: GalleryHost {
         // back may have gone with the last private card).
         if currentTab == nil { setPrivateChrome(showsPrivateMode) }
         setChromeHiddenForGallery(false, animated: true)
+        guard view.window != nil else { return removeGallery() }
         Motion.animate(Motion.quick, changes: { gallery.view.alpha = 0 }) { [weak self] in
             self?.removeGallery()
         }
@@ -559,6 +561,7 @@ extension BrowserViewController: GalleryHost {
         let fallback = currentTab.flatMap { session.tabs.isFallback($0.id) ? $0 : nil }
         if let current = fallback, current.isPrivate == isPrivate, isPrivate || current.profileID == profile {
             session.tabs.store.endFallback(current.id)
+            notePageAsked()
             dismissGalleryFading()
             beginAddressEditing()
             return current.id

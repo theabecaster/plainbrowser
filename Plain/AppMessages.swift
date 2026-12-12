@@ -59,17 +59,18 @@ extension AppServices {
         // a sign-up and the conversation's line decide from it.
         PassportNotificationsAsk.shared.start()
         // Signed in or up from the chip's Passport: capture the originating browser and its
-        // side-pane ticket synchronously before async dismissal (F5).
+        // side-pane ticket synchronously before async dismissal (F5); delivery targets `frontBrowser`
+        // as on dev, dropping only the pane change if the window changed or closed.
         PassportHost.shared.prepareSignedIn = { [weak self] in
             let origin = self?.frontBrowser
             let ticket = origin?.sidePaneTicket()
             return { [weak self, weak origin] in
                 UpdateIntroGate.markSeen(.messages)
-                guard let origin, let ticket else { return }
-                guard self?.frontBrowser === origin else {
-                    return origin.dropStalePaneIntent(door: "passport.otherWindow")
+                guard let browser = self?.frontBrowser else { return }
+                guard browser === origin, let ticket else {
+                    return browser.dropStalePaneIntent(door: "passport.otherWindow")
                 }
-                _ = origin.openMessages(cause: .late(ticket, door: "passport"))
+                _ = browser.openMessages(cause: .late(ticket, door: "passport"))
             }
         }
         PassportHost.shared.prepareSignedUp = { [weak self] in
@@ -77,28 +78,27 @@ extension AppServices {
             let ticket = origin?.sidePaneTicket()
             return { [weak self, weak origin] in
                 UpdateIntroGate.markSeen(.messages)
-                guard let origin, let ticket else { return }
-                guard self?.frontBrowser === origin else {
-                    return origin.dropStalePaneIntent(door: "passport.otherWindow")
+                guard let browser = self?.frontBrowser else { return }
+                guard browser === origin, let ticket else {
+                    return browser.dropStalePaneIntent(door: "passport.otherWindow")
                 }
-                _ = origin.openMessages(cause: .late(ticket, door: "passport"))
+                _ = browser.openMessages(cause: .late(ticket, door: "passport"))
             }
         }
         // A conversation the Passport opens: capture originating browser and ticket synchronously
-        // at the person's action BEFORE any async acceptance or dismissal; if another window is in
-        // front afterward, drop only the pane effect (signpost) and still open the conversation in
-        // the originating window's model (F5, B3).
+        // at the person's action BEFORE any async acceptance or dismissal; delivery targets
+        // `frontBrowser` as on dev, dropping only the pane effect (signpost) if another window is
+        // in front or the originating window closed (F5, B3, C4, C5).
         PassportHost.shared.prepareOpenConversation = { [weak self] in
             let origin = self?.frontBrowser
             let ticket = origin?.sidePaneTicket()
             return { [weak self, weak origin] id in
-                guard let origin, let ticket else { return }
-                guard self?.frontBrowser === origin else {
-                    origin.dropStalePaneIntent(door: "passport.otherWindow")
-                    origin.selectMessagesConversation(id)
+                guard let browser = self?.frontBrowser else { return }
+                guard browser === origin, let ticket else {
+                    browser.openMessagesDroppingPane(conversationID: id, door: "passport.otherWindow")
                     return
                 }
-                _ = origin.openMessages(conversationID: id, cause: .late(ticket, door: "passport"))
+                _ = browser.openMessages(conversationID: id, cause: .late(ticket, door: "passport"))
             }
         }
         // The event stream is held only while Plain is in front (docs/messages-api.md §6).
@@ -183,8 +183,9 @@ extension AppServices {
                 for: browser, unboundDoor: "notification.unbound", otherWindowDoor: "notification.otherWindow"
             ) {
             case .dropPane(let door, let contentBrowser):
-                browser.dropStalePaneIntent(door: door)
-                if known { contentBrowser?.selectMessagesConversation(conversation) }
+                (contentBrowser ?? browser).openMessagesFromNotificationDroppingPane(
+                    conversationID: known ? conversation : nil, door: door
+                )
             case .open(let ticket):
                 browser.openMessagesFromNotification(
                     conversationID: known ? conversation : nil, cause: .late(ticket, door: "notification")
@@ -218,8 +219,13 @@ extension AppServices {
             switch target.delivery(
                 for: browser, unboundDoor: "notification.requests.unbound", otherWindowDoor: "notification.requests.otherWindow"
             ) {
-            case .dropPane(let door, _):
-                browser.dropStalePaneIntent(door: door)
+            case .dropPane(let door, let contentBrowser):
+                let targetBrowser = contentBrowser ?? browser
+                if service.account.isReady {
+                    targetBrowser.showMessagesRequestsDroppingPane(door: door)
+                } else {
+                    targetBrowser.openMessagesFromNotificationDroppingPane(conversationID: nil, door: door)
+                }
             case .open(let ticket):
                 if service.account.isReady {
                     browser.showMessagesRequests(cause: .late(ticket, door: "notification.requests"))

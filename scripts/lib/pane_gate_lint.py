@@ -43,9 +43,8 @@ Limits:
   - Unlabeled `.user)` without `cause:` or `PaneCause.` is checked only when the enclosing call
     matches a known pane mutator name, to avoid false positives on unrelated Swift enums.
   - `addAction(` is treated as a user-input opener even on non-UIControl APIs (e.g. UIUpdateLink).
-  - Opener and callee look-backs inspect a bounded window (`LOOKBACK_WINDOW = 512` chars before
-    `{` or `(`, and up to `PAREN_LOOKBACK_WINDOW = 4096` chars across an enclosing `(...)`
-    argument list) so scanning stays linear in file size.
+  - Tracks enclosing parentheses (with preceding callee chains) and significant tokens in a single
+    forward pass over `clean`, so opener/callee checks run in O(1) without fixed look-back windows.
 """
 import bisect
 import os
@@ -79,23 +78,20 @@ PANE_MUTATORS = frozenset({
 })
 
 # Order matters: match `cause: .user` / `cause: PaneCause.user` before bare `PaneCause.user`
-# before `.user)` (positive lookahead so `)` is still processed for paren_depth).
+# before `.user)` (positive lookahead so `)` is still processed for `paren_stack`).
+# Group 1 (`user`) distinguishes `.user` cause tokens from ordinary identifiers/punctuation in O(1).
 TOKEN = re.compile(
-    r"\bcause\s*:\s*(?:PaneCause\s*)?\.\s*user\b"
+    r"(?P<user>\bcause\s*:\s*(?:PaneCause\s*)?\.\s*user\b"
     r"|\bPaneCause\s*\.\s*user\b"
-    r"|\.\s*user\b(?=\s*\))"
-    r"|\b(?:func|init|await|struct|class|enum|extension|protocol|var|let)\b"
-    r"|[{}();]"
+    r"|\.\s*user\b(?=\s*\)))"
+    r"|===|!==|==|!=|<=|>="
+    r"|[A-Za-z_][A-Za-z0-9_]*"
+    r"|[{}()\[\];:,=?!.<>]"
+    r"|[0-9]+"
+    r"|[^\sA-Za-z0-9_{}()\[\];:,=?!.<>]+"
 )
 
 DEFERRED_SUFFIXES = ("Completion", "Handler", "Ended", "Finished")
-
-# Bounded look-back window (characters) before `{` or `(` for end-anchored opener/callee regexes.
-# Keeps every per-brace check O(1) instead of scanning the entire file prefix.
-LOOKBACK_WINDOW = 512
-# Extended bound used only when walking back across a long `(...)` argument list (e.g. multi-line
-# `UIView.animate(animations: { ... }) { ... }`) or finding an enclosing call's `(`.
-PAREN_LOOKBACK_WINDOW = 4096
 
 _DEFERRED_DIRECT_IDENTS = frozenset({
     "afterSheetsClose", "closeSheet", "setCompletionBlock", "sink", "completionHandler",
@@ -108,29 +104,11 @@ _DEFERRED_POS_IDENTS = frozenset({
     "async", "asyncAfter", "afterSheetsClose", "closeSheet",
     "setCompletionBlock", "loadObject", "loadItem", "sink", "completionHandler",
 })
+_DECL_CLEAR_FUNC = frozenset({
+    "struct", "class", "enum", "extension", "protocol", "var", "let",
+})
 
 # Precompiled regexes (never recompile or pass raw pattern strings inside per-token hot paths).
-_RE_CALLEE = re.compile(
-    r"([A-Za-z_][A-Za-z0-9_]*(?:[?!]?\s*\.\s*[A-Za-z_][A-Za-z0-9_]*)*)$"
-)
-_RE_CALLEE_STRIP = re.compile(r"[?!\s]+")
-_RE_TRAILING_IDENT = re.compile(r"\b([A-Za-z_][A-Za-z0-9_]*)$")
-_RE_PRIMARY_ACTION_COLON = re.compile(r"\bprimaryAction\s*:$")
-_RE_HANDLER_COLON = re.compile(r"\bhandler\s*:$")
-_RE_ON_ASSIGN = re.compile(r"\b(on[A-Z][A-Za-z0-9_]*)\s*(?<![=!<>])=$")
-_RE_TYPED_ON_ASSIGN = re.compile(
-    r"\b(?:var|let)\s+(on[A-Z][A-Za-z0-9_]*)\s*:[^={;\n]{1,512}(?<![=!<>])=$"
-)
-_RE_LABEL_COLON = re.compile(r"\b([A-Za-z_][A-Za-z0-9_]*)\s*:$")
-_RE_TASK_DETACHED = re.compile(r"\bTask\.detached$")
-_RE_DOT_ASYNC = re.compile(r"\.\s*async$")
-_RE_FUNC_OR_GET_ASYNC = re.compile(r"(?:\)|\bget)\s+async$")
-_RE_UIVIEW_OR_MOTION_ANIMATE = re.compile(r"\b(?:UIView|Motion)\.(?:animate|crossfade)$")
-_RE_ANIMATED = re.compile(r"\banimated\s*:")
-_RE_FOR_NAME = re.compile(r"\bforName\s*:")
-_RE_ANIMATIONS_OR_CHANGES = re.compile(r"\b(?:animations|changes)\s*:")
-_RE_FUNC_NAME = re.compile(r"\s+([A-Za-z_][A-Za-z0-9_]*)")
-_RE_INIT_HEADER = re.compile(r"\s*[?!]?\s*(?:<[^>]+>\s*)?\(")
 _RE_COLON = re.compile(r"\s*:")
 _RE_WHITESPACE = re.compile(r"\s+")
 
@@ -255,152 +233,101 @@ def strip_comments_and_strings(src: str) -> str:
     return "".join(out)
 
 
-def find_matching_open_paren(text: str, close_pos: int, min_pos: int = 0) -> int:
-    depth = 0
-    i = close_pos
-    while i >= min_pos:
-        ch = text[i]
-        if ch == ")":
-            depth += 1
-        elif ch == "(":
-            depth -= 1
-            if depth == 0:
-                return i
-        i -= 1
-    return -1
+def _is_on_property(name: str) -> bool:
+    return len(name) >= 3 and name[0] == "o" and name[1] == "n" and "A" <= name[2] <= "Z"
 
 
-def _before_matching_paren(clean: str, win_start: int, prefix: str):
-    """For a `prefix` ending in `)`, return `(before, args_start, args_end)` or None."""
-    close_p = win_start + len(prefix) - 1
-    open_p_local = find_matching_open_paren(prefix, len(prefix) - 1)
-    if open_p_local >= 0:
-        open_p = win_start + open_p_local
-    else:
-        # Long argument list (e.g. multi-line `UIView.animate(animations: { ... })`):
-        # extend only the paren walk up to PAREN_LOOKBACK_WINDOW, then bound `before`.
-        open_p = find_matching_open_paren(
-            clean, close_p, min_pos=max(0, close_p - PAREN_LOOKBACK_WINDOW)
-        )
-        if open_p < 0:
-            return None
-    before = clean[max(0, open_p - LOOKBACK_WINDOW):open_p].rstrip()
-    return (before, open_p + 1, close_p)
+def _is_task_detached(callee: str) -> bool:
+    return callee == "Task.detached" or callee.endswith(".Task.detached")
 
 
-def enclosing_call(clean: str, pos: int):
-    """Return `(callee, open_paren_pos)` for the immediately enclosing `callee(...)` call, or None."""
-    p = b = c = 0
-    i = pos - 1
-    min_pos = max(0, pos - PAREN_LOOKBACK_WINDOW)
-    while i >= min_pos:
-        ch = clean[i]
-        if ch == ")":
-            p += 1
-        elif ch == "(":
-            if p == 0 and b == 0 and c == 0:
-                before = clean[max(0, i - LOOKBACK_WINDOW):i].rstrip()
-                m = _RE_CALLEE.search(before)
-                if not m:
-                    return None
-                callee = _RE_CALLEE_STRIP.sub("", m.group(1))
-                return (callee, i)
-            if p > 0:
-                p -= 1
-            else:
-                return None
-        elif ch == "]":
-            b += 1
-        elif ch == "[":
-            if b > 0:
-                b -= 1
-            else:
-                return None
-        elif ch == "}":
-            c += 1
-        elif ch == "{":
-            if c > 0:
-                c -= 1
-            else:
-                return None
-        elif ch == ";" and p == 0 and b == 0 and c == 0:
-            return None
-        i -= 1
+def _is_uiview_or_motion_animate(callee: str) -> bool:
+    parts = callee.split(".")
+    return (
+        len(parts) >= 2
+        and parts[-2] in ("UIView", "Motion")
+        and parts[-1] in ("animate", "crossfade")
+    )
+
+
+def _enclosing_paren(paren_stack: list, brace_depth: int, bracket_depth: int):
+    """Return the immediately enclosing `callee(...)` paren frame in O(1), or None."""
+    if not paren_stack:
+        return None
+    top = paren_stack[-1]
+    if (
+        top["brace_depth"] == brace_depth
+        and top["bracket_depth"] == bracket_depth
+        and not top["saw_semicolon"]
+        and top["callee"]
+    ):
+        return top
     return None
 
 
-def user_input_opener(clean: str, brace_pos: int):
-    """Return the user-input closure label if `{` at `brace_pos` opens an allowed user-input closure."""
-    win_start = max(0, brace_pos - LOOKBACK_WINDOW)
-    prefix = clean[win_start:brace_pos].rstrip()
-    if not prefix:
-        return None
-    last = prefix[-1]
-    if last == ":":
-        if _RE_PRIMARY_ACTION_COLON.search(prefix):
-            return "primaryAction"
-        if _RE_HANDLER_COLON.search(prefix):
-            call = enclosing_call(clean, brace_pos)
-            if call is not None:
-                tail = call[0].split(".")[-1]
+def user_input_opener(
+    prev_tok: str,
+    prev_is_ident: bool,
+    prev2_tok: str,
+    prev2_is_ident: bool,
+    last_closed_paren,
+    enclosing,
+):
+    """Return the user-input closure label if `{` opens an allowed user-input closure (O(1))."""
+    if prev_tok == ":":
+        if prev2_is_ident:
+            if prev2_tok == "primaryAction":
+                return "primaryAction"
+            if prev2_tok == "handler" and enclosing is not None:
+                tail = enclosing["tail"]
                 if tail == "UIAction":
                     return "UIAction(handler:)"
                 if tail == "addAction":
                     return "addAction("
         return None
-    if last.isalnum() or last == "_":
-        m = _RE_TRAILING_IDENT.search(prefix)
-        if m:
-            ident = m.group(1)
-            if ident in ("UIAction", "addAction", "primaryAction"):
-                return ident
+    if prev_is_ident:
+        if prev_tok in ("UIAction", "addAction", "primaryAction"):
+            return prev_tok
         return None
-    if last == ")":
-        paren = _before_matching_paren(clean, win_start, prefix)
-        if paren is not None:
-            m = _RE_TRAILING_IDENT.search(paren[0])
-            if m:
-                ident = m.group(1)
-                if ident == "UIAction":
-                    return "UIAction("
-                if ident == "addAction":
-                    return "addAction("
-                if ident == "primaryAction":
-                    return "primaryAction"
+    if prev_tok == ")":
+        if last_closed_paren is not None:
+            tail = last_closed_paren["tail"]
+            if tail == "UIAction":
+                return "UIAction("
+            if tail == "addAction":
+                return "addAction("
+            if tail == "primaryAction":
+                return "primaryAction"
         return None
-    if last in ("(", ","):
-        call = enclosing_call(clean, brace_pos)
-        if call is not None:
-            tail = call[0].split(".")[-1]
+    if prev_tok in ("(", ","):
+        if enclosing is not None:
+            tail = enclosing["tail"]
             if tail in ("UIAction", "addAction"):
                 return f"{tail}("
     return None
 
 
-def deferred_opener(clean: str, brace_pos: int):
-    """Return the deferred-closure reason if `{` at `brace_pos` opens a tracked deferred closure."""
-    win_start = max(0, brace_pos - LOOKBACK_WINDOW)
-    prefix = clean[win_start:brace_pos].rstrip()
-    if not prefix:
-        return None
-    last = prefix[-1]
-
+def deferred_opener(
+    prev_tok: str,
+    prev_is_ident: bool,
+    prev2_tok: str,
+    prev2_is_ident: bool,
+    ident_chain: str,
+    last_closed_paren,
+    enclosing,
+    assign_on_name,
+):
+    """Return the deferred-closure reason if `{` opens a tracked deferred closure (O(1))."""
     # 1. `onOpen...` / `on...` property assignments (`= {`) or typed `var`/`let` declarations.
-    if last == "=":
-        if len(prefix) >= 2 and prefix[-2] in "=!<>":
-            return None
-        m = _RE_ON_ASSIGN.search(prefix)
-        if not m:
-            m = _RE_TYPED_ON_ASSIGN.search(prefix)
-        if m:
-            return f"{m.group(1)} ="
+    if prev_tok == "=":
+        if assign_on_name is not None:
+            return f"{assign_on_name} ="
         return None
 
     # 2. Labeled closure parameters (`completion:`, `completionHandler:`, `execute:`, `using:`, ...).
-    if last == ":":
-        m = _RE_LABEL_COLON.search(prefix)
-        if m:
-            label = m.group(1)
+    if prev_tok == ":":
+        if prev2_is_ident:
+            label = prev2_tok
             if label == "completion":
                 return "completion:"
             if label == "completionHandler":
@@ -409,92 +336,79 @@ def deferred_opener(clean: str, brace_pos: int):
                 return "sink"
             if label.endswith(DEFERRED_SUFFIXES):
                 return f"{label}:"
-            if label == "execute":
-                call = enclosing_call(clean, brace_pos)
-                if call is not None:
-                    tail = call[0].split(".")[-1]
-                    if tail in ("async", "asyncAfter"):
-                        return tail
-            if label == "using":
-                call = enclosing_call(clean, brace_pos)
-                if call is not None and call[0].split(".")[-1] == "addObserver":
-                    if _RE_FOR_NAME.search(clean, call[1] + 1, brace_pos):
-                        return "addObserver(forName:"
-            if label == "operation":
-                call = enclosing_call(clean, brace_pos)
-                if call is not None:
-                    if call[0].endswith("Task.detached"):
-                        return "Task.detached"
-                    if call[0].split(".")[-1] == "Task":
-                        return "Task"
+            if label == "execute" and enclosing is not None:
+                tail = enclosing["tail"]
+                if tail in ("async", "asyncAfter"):
+                    return tail
+            if label == "using" and enclosing is not None:
+                if enclosing["tail"] == "addObserver" and enclosing["has_for_name"]:
+                    return "addObserver(forName:"
+            if label == "operation" and enclosing is not None:
+                if _is_task_detached(enclosing["callee"]):
+                    return "Task.detached"
+                if enclosing["tail"] == "Task":
+                    return "Task"
         return None
 
     # 3. Direct trailing closure without `(...)`.
-    if last.isalnum() or last == "_":
-        m = _RE_TRAILING_IDENT.search(prefix)
-        if m:
-            ident = m.group(1)
-            if ident == "detached":
-                if _RE_TASK_DETACHED.search(prefix):
-                    return "Task.detached"
-                return None
-            if ident == "Task":
-                return "Task"
-            if ident == "async":
-                if _RE_DOT_ASYNC.search(prefix) or not _RE_FUNC_OR_GET_ASYNC.search(prefix):
-                    return "async"
-                return None
-            if ident in _DEFERRED_DIRECT_IDENTS:
-                return ident
-            if ident.endswith(DEFERRED_SUFFIXES):
-                return ident
+    if prev_is_ident:
+        ident = prev_tok
+        if ident == "detached":
+            if _is_task_detached(ident_chain):
+                return "Task.detached"
+            return None
+        if ident == "Task":
+            return "Task"
+        if ident == "async":
+            if prev2_tok == "." or prev2_tok not in (")", "get"):
+                return "async"
+            return None
+        if ident in _DEFERRED_DIRECT_IDENTS:
+            return ident
+        if ident.endswith(DEFERRED_SUFFIXES):
+            return ident
         return None
 
     # 4. Trailing closure after `(...)`.
-    if last == ")":
-        paren = _before_matching_paren(clean, win_start, prefix)
-        if paren is not None:
-            before, args_start, args_end = paren
-            m = _RE_TRAILING_IDENT.search(before)
-            if m:
-                ident = m.group(1)
-                if ident == "detached":
-                    if _RE_TASK_DETACHED.search(before):
-                        return "Task.detached"
-                    return None
-                if ident == "Task":
-                    return "Task"
-                if ident == "async":
-                    return "async"
-                if ident in _DEFERRED_PAREN_IDENTS:
-                    return ident
-                if ident == "dismiss" and _RE_ANIMATED.search(clean, args_start, args_end):
-                    return "dismiss(animated:)"
-                if ident == "addObserver" and _RE_FOR_NAME.search(clean, args_start, args_end):
-                    return "addObserver(forName:"
-                if ident in ("animate", "crossfade"):
-                    if _RE_UIVIEW_OR_MOTION_ANIMATE.search(before):
-                        if _RE_ANIMATIONS_OR_CHANGES.search(clean, args_start, args_end):
-                            return "completion:"
-                if ident.endswith(DEFERRED_SUFFIXES):
-                    return ident
+    if prev_tok == ")":
+        if last_closed_paren is not None:
+            callee = last_closed_paren["callee"]
+            tail = last_closed_paren["tail"]
+            if tail == "detached":
+                if _is_task_detached(callee):
+                    return "Task.detached"
+                return None
+            if tail == "Task":
+                return "Task"
+            if tail == "async":
+                return "async"
+            if tail in _DEFERRED_PAREN_IDENTS:
+                return tail
+            if tail == "dismiss" and last_closed_paren["has_animated"]:
+                return "dismiss(animated:)"
+            if tail == "addObserver" and last_closed_paren["has_for_name"]:
+                return "addObserver(forName:"
+            if tail in ("animate", "crossfade"):
+                if _is_uiview_or_motion_animate(callee) and last_closed_paren["has_animations_or_changes"]:
+                    return "completion:"
+            if tail.endswith(DEFERRED_SUFFIXES):
+                return tail
         return None
 
     # 5. Positional closure argument directly inside `(...)`.
-    if last in ("(", ","):
-        call = enclosing_call(clean, brace_pos)
-        if call is not None:
-            callee, open_p = call
-            tail = callee.split(".")[-1]
-            if callee.endswith("Task.detached"):
+    if prev_tok in ("(", ","):
+        if enclosing is not None:
+            callee = enclosing["callee"]
+            tail = enclosing["tail"]
+            if _is_task_detached(callee):
                 return "Task.detached"
             if tail == "Task":
                 return "Task"
             if tail in _DEFERRED_POS_IDENTS:
                 return tail
-            if tail == "dismiss" and _RE_ANIMATED.search(clean, open_p + 1, brace_pos):
+            if tail == "dismiss" and enclosing["has_animated"]:
                 return "dismiss(animated:)"
-            if tail == "addObserver" and _RE_FOR_NAME.search(clean, open_p + 1, brace_pos):
+            if tail == "addObserver" and enclosing["has_for_name"]:
                 return "addObserver(forName:"
             if tail.endswith(DEFERRED_SUFFIXES):
                 return tail
@@ -505,7 +419,10 @@ def deferred_opener(clean: str, brace_pos: int):
 def has_closure_header(clean: str, brace_pos: int) -> bool:
     """True when `{` starts a Swift closure with an explicit `... in` header."""
     i = brace_pos + 1
-    n = min(len(clean), brace_pos + 240)
+    limit = len(clean)
+    while i < limit and clean[i].isspace():
+        i += 1
+    n = min(limit, i + 240)
     pdepth = 0
     bdepth = 0
     while i < n:
@@ -600,91 +517,296 @@ def scan_source(src: str, rel_repo: str = "<snippet>", rel_shell=None, allowed: 
 
     violations = []
     stack = []
-    paren_depth = 0
+    paren_stack = []
+    bracket_depth = 0
     pending_func = None  # (name, saw_parens)
+    awaiting_func_name = False
+    init_state = None  # None | "after_init" | "after_opt" | "in_generics" | "after_generics"
+    init_angle_depth = 0
+
+    prev_tok = ""
+    prev_is_ident = False
+    prev2_tok = ""
+    prev2_is_ident = False
+    ident_chain = ""
+    expect_dot_or_ident = None  # None | "dot" | "ident"
+    last_closed_paren = None
+
+    decl_wait_on = False
+    decl_on_candidate = None
+    pending_typed_on = None  # (name, brace_depth, paren_depth, colon_pos)
+    assign_on_name = None
 
     for m in TOKEN.finditer(clean):
         tok = m.group(0)
         pos = m.start()
-        if tok == "(":
-            paren_depth += 1
-            if pending_func is not None and paren_depth == 1:
+        is_user_match = m.lastindex == 1
+        cur_is_ident = (not is_user_match) and (tok[0].isalpha() or tok[0] == "_")
+        paren_depth = len(paren_stack)
+        brace_depth = len(stack)
+
+        # Resolve `func <name>` before handling the token normally.
+        if awaiting_func_name:
+            awaiting_func_name = False
+            if cur_is_ident:
+                pending_func = (tok, False)
+            else:
+                pending_func = None
+
+        # Resolve `init[?!][<...>](` header incrementally without any fixed char window.
+        if init_state is not None:
+            if paren_depth != 0:
+                init_state = None
+            elif init_state == "after_init":
+                if tok in ("?", "!"):
+                    init_state = "after_opt"
+                elif tok == "<":
+                    init_state = "in_generics"
+                    init_angle_depth = 1
+                elif tok == "(":
+                    pending_func = ("init", True)
+                    init_state = None
+                else:
+                    init_state = None
+                    if pending_func is not None and pending_func[1]:
+                        pending_func = None
+            elif init_state == "after_opt":
+                if tok == "<":
+                    init_state = "in_generics"
+                    init_angle_depth = 1
+                elif tok == "(":
+                    pending_func = ("init", True)
+                    init_state = None
+                else:
+                    init_state = None
+                    if pending_func is not None and pending_func[1]:
+                        pending_func = None
+            elif init_state == "in_generics":
+                if tok == "<":
+                    init_angle_depth += 1
+                elif tok == ">":
+                    init_angle_depth -= 1
+                    if init_angle_depth == 0:
+                        init_state = "after_generics"
+                elif tok in ("{", "}", ";"):
+                    init_state = None
+            elif init_state == "after_generics":
+                if tok == "(":
+                    pending_func = ("init", True)
+                    init_state = None
+                else:
+                    init_state = None
+                    if pending_func is not None and pending_func[1]:
+                        pending_func = None
+
+        next_last_closed_paren = None
+        next_assign_on_name = None
+
+        if is_user_match:
+            # One of the `.user` cause forms.
+            tok_compact = _RE_WHITESPACE.sub(" ", tok).strip()
+            label = None
+            if tok_compact.startswith("."):
+                # Bare `.user)` without `cause:` or `PaneCause.`: only flag inside a pane mutator call.
+                enclosing = _enclosing_paren(paren_stack, brace_depth, bracket_depth)
+                if enclosing is not None and enclosing["tail"] in PANE_MUTATORS:
+                    label = f"{enclosing['callee']}(... .user)"
+            else:
+                label = tok_compact
+
+            if label is not None:
+                reason = deferred_context(stack)
+                if reason is not None:
+                    fn_name = "<top-level>"
+                    for frame in reversed(stack):
+                        if frame["kind"] == "func" and frame["name"]:
+                            fn_name = frame["name"]
+                            break
+                    if (
+                        (rel_repo, fn_name) not in allowed
+                        and (rel_shell is None or (rel_shell, fn_name) not in allowed)
+                    ):
+                        line = bisect.bisect_right(line_starts, pos)
+                        violations.append((rel_repo, line, label, reason, fn_name))
+            decl_wait_on = False
+            decl_on_candidate = None
+        elif tok == "(":
+            callee = ident_chain if expect_dot_or_ident == "dot" else ""
+            tail = callee.rsplit(".", 1)[-1] if callee else ""
+            paren_stack.append({
+                "callee": callee,
+                "tail": tail,
+                "brace_depth": brace_depth,
+                "bracket_depth": bracket_depth,
+                "has_animated": False,
+                "has_for_name": False,
+                "has_animations_or_changes": False,
+                "saw_semicolon": False,
+            })
+            if pending_func is not None and len(paren_stack) == 1:
                 pending_func = (pending_func[0], True)
+            decl_wait_on = False
+            decl_on_candidate = None
         elif tok == ")":
-            paren_depth = max(0, paren_depth - 1)
+            if paren_stack:
+                next_last_closed_paren = paren_stack.pop()
+            decl_wait_on = False
+            decl_on_candidate = None
+        elif tok == "[":
+            bracket_depth += 1
+            decl_wait_on = False
+            decl_on_candidate = None
+        elif tok == "]":
+            bracket_depth = max(0, bracket_depth - 1)
+            decl_wait_on = False
+            decl_on_candidate = None
         elif tok == ";":
+            if paren_stack:
+                top = paren_stack[-1]
+                if top["brace_depth"] == brace_depth and top["bracket_depth"] == bracket_depth:
+                    top["saw_semicolon"] = True
             if paren_depth == 0:
                 pending_func = None
-        elif tok == "func":
-            if paren_depth == 0:
-                nm = _RE_FUNC_NAME.match(clean, m.end())
-                pending_func = (nm.group(1), False) if nm else None
-        elif tok == "init":
-            if paren_depth == 0:
-                if (pos == 0 or clean[pos - 1] != ".") and _RE_INIT_HEADER.match(
-                    clean, m.end(), min(len(clean), m.end() + LOOKBACK_WINDOW)
+            decl_wait_on = False
+            decl_on_candidate = None
+            pending_typed_on = None
+        elif tok == ":":
+            if paren_stack and prev_is_ident:
+                top = paren_stack[-1]
+                if top["brace_depth"] == brace_depth and top["bracket_depth"] == bracket_depth:
+                    if prev_tok == "animated":
+                        top["has_animated"] = True
+                    elif prev_tok == "forName":
+                        top["has_for_name"] = True
+                    elif prev_tok in ("animations", "changes"):
+                        top["has_animations_or_changes"] = True
+            if decl_on_candidate is not None:
+                pending_typed_on = (decl_on_candidate, brace_depth, paren_depth, pos)
+                decl_on_candidate = None
+            decl_wait_on = False
+        elif tok == "=":
+            if pos == 0 or clean[pos - 1] not in "=!<>+-*/%&|^~":
+                if prev_is_ident and _is_on_property(prev_tok):
+                    next_assign_on_name = prev_tok
+                elif (
+                    pending_typed_on is not None
+                    and pending_typed_on[1] == brace_depth
+                    and pending_typed_on[2] == paren_depth
+                    and clean.find("\n", pending_typed_on[3], pos) == -1
                 ):
-                    pending_func = ("init", False)
-                elif pending_func is not None and pending_func[1]:
-                    pending_func = None
-        elif tok in ("struct", "class", "enum", "extension", "protocol", "var", "let"):
-            if paren_depth == 0 and pending_func is not None and pending_func[1]:
-                pending_func = None
+                    next_assign_on_name = pending_typed_on[0]
+            pending_typed_on = None
+            decl_wait_on = False
+            decl_on_candidate = None
         elif tok == "{":
             if paren_depth == 0 and pending_func is not None and pending_func[1]:
                 stack.append({"kind": "func", "name": pending_func[0], "reason": None, "saw_await": False})
                 pending_func = None
             else:
-                ui = user_input_opener(clean, pos)
+                enclosing = _enclosing_paren(paren_stack, brace_depth, bracket_depth)
+                ui = user_input_opener(
+                    prev_tok, prev_is_ident, prev2_tok, prev2_is_ident, last_closed_paren, enclosing
+                )
                 if ui is not None:
                     stack.append({"kind": "user_input", "name": None, "reason": ui, "saw_await": False})
                 else:
-                    reason = deferred_opener(clean, pos)
+                    reason = deferred_opener(
+                        prev_tok,
+                        prev_is_ident,
+                        prev2_tok,
+                        prev2_is_ident,
+                        ident_chain,
+                        last_closed_paren,
+                        enclosing,
+                        assign_on_name,
+                    )
                     if reason is not None:
                         stack.append({"kind": "deferred", "name": None, "reason": reason, "saw_await": False})
                     elif has_closure_header(clean, pos):
                         stack.append({"kind": "closure", "name": None, "reason": None, "saw_await": False})
                     else:
                         stack.append({"kind": "block", "name": None, "reason": None, "saw_await": False})
+            decl_wait_on = False
+            decl_on_candidate = None
+            pending_typed_on = None
         elif tok == "}":
             if stack:
                 stack.pop()
             if paren_depth == 0:
                 pending_func = None
-        elif tok == "await":
-            if pos > 0 and clean[pos - 1] == ".":
-                continue
-            if _RE_COLON.match(clean, m.end()):
-                continue
-            for frame in reversed(stack):
-                if frame["kind"] in ("func", "deferred", "user_input", "closure"):
-                    frame["saw_await"] = True
-                    break
-        else:
-            # One of the `.user` cause forms.
-            tok_compact = _RE_WHITESPACE.sub(" ", tok).strip()
-            if tok_compact.startswith("."):
-                # Bare `.user)` without `cause:` or `PaneCause.`: only flag inside a pane mutator call.
-                call = enclosing_call(clean, pos)
-                if call is None or call[0].split(".")[-1] not in PANE_MUTATORS:
-                    continue
-                label = f"{call[0]}(... .user)"
+            decl_wait_on = False
+            decl_on_candidate = None
+            pending_typed_on = None
+        elif tok == "func":
+            if paren_depth == 0:
+                awaiting_func_name = True
+                pending_func = None
+                pending_typed_on = None
+            decl_wait_on = False
+            decl_on_candidate = None
+        elif tok == "init":
+            if paren_depth == 0:
+                if prev_tok != ".":
+                    init_state = "after_init"
+                elif pending_func is not None and pending_func[1]:
+                    pending_func = None
+                pending_typed_on = None
+            decl_wait_on = False
+            decl_on_candidate = None
+        elif tok in _DECL_CLEAR_FUNC:
+            if paren_depth == 0 and pending_func is not None and pending_func[1]:
+                pending_func = None
+            if tok in ("var", "let"):
+                decl_wait_on = True
+                decl_on_candidate = None
+                pending_typed_on = None
             else:
-                label = tok_compact
+                decl_wait_on = False
+                decl_on_candidate = None
+                if paren_depth == 0:
+                    pending_typed_on = None
+        elif tok == "await":
+            if prev_tok != "." and not _RE_COLON.match(clean, m.end()):
+                for frame in reversed(stack):
+                    if frame["kind"] in ("func", "deferred", "user_input", "closure"):
+                        frame["saw_await"] = True
+                        break
+            decl_wait_on = False
+            decl_on_candidate = None
+        else:
+            if decl_wait_on:
+                decl_wait_on = False
+                decl_on_candidate = tok if (cur_is_ident and _is_on_property(tok)) else None
+            else:
+                decl_on_candidate = None
 
-            reason = deferred_context(stack)
-            if reason is None:
-                continue
+        # Update identifier chain in O(1) for callee / `Task.detached` recognition.
+        if cur_is_ident:
+            if expect_dot_or_ident == "ident" and ident_chain:
+                ident_chain = f"{ident_chain}.{tok}"
+            else:
+                ident_chain = tok
+            expect_dot_or_ident = "dot"
+        elif tok in ("?", "!"):
+            if expect_dot_or_ident != "dot":
+                ident_chain = ""
+                expect_dot_or_ident = None
+        elif tok == ".":
+            if expect_dot_or_ident == "dot":
+                expect_dot_or_ident = "ident"
+            else:
+                ident_chain = ""
+                expect_dot_or_ident = "ident"
+        else:
+            ident_chain = ""
+            expect_dot_or_ident = None
 
-            fn_name = "<top-level>"
-            for frame in reversed(stack):
-                if frame["kind"] == "func" and frame["name"]:
-                    fn_name = frame["name"]
-                    break
-            if (rel_repo, fn_name) in allowed or (rel_shell is not None and (rel_shell, fn_name) in allowed):
-                continue
-            line = bisect.bisect_right(line_starts, pos)
-            violations.append((rel_repo, line, label, reason, fn_name))
+        prev2_tok = prev_tok
+        prev2_is_ident = prev_is_ident
+        prev_tok = tok
+        prev_is_ident = cur_is_ident
+        last_closed_paren = next_last_closed_paren
+        assign_on_name = next_assign_on_name
 
     return violations
 

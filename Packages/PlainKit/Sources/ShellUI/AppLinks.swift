@@ -55,8 +55,10 @@ public final class AppLinkCenter {
 
     /// Injected in tests.
     var opener: any AppLinkOpening
+    #if DEBUG
     /// Injected in tests so an off-window test browser can be treated as connected.
     var isBrowserConnected: (BrowserViewController) -> Bool = AppLinkCenter.defaultIsConnected
+    #endif
 
     private var returnList = AppLinkReturnList()
     private var queue = ArrivalQueue<UUID>()
@@ -219,6 +221,7 @@ public final class AppLinkCenter {
         }
     }
 
+    #if DEBUG
     /// Forces every pending arrival past its wait immediately (used by tests to avoid sleeps).
     func timeOutPendingArrivals() {
         for id in Array(arrivals.keys) {
@@ -227,6 +230,7 @@ public final class AppLinkCenter {
             run(queue.timeOut(id))
         }
     }
+    #endif
 
     private func run(_ actions: [ArrivalQueue<UUID>.Action]) {
         for action in actions {
@@ -369,7 +373,11 @@ public final class AppLinkCenter {
     }
 
     private func isConnected(_ browser: BrowserViewController) -> Bool {
+        #if DEBUG
         isBrowserConnected(browser)
+        #else
+        Self.defaultIsConnected(browser)
+        #endif
     }
 
     // MARK: The tab before

@@ -68,9 +68,18 @@ public enum MessagesEntry {
     static var openers: [UUID: MessagesOpener] = [:]
     static var hasLoadedOpeners = false
 
+    #if DEBUG
+    /// Test-only model override so unit tests can exercise Messages shell paths without touching
+    /// the process-wide cached `made` model.
+    static var debugModelOverride: (any MessagesUIModel)?
+    #endif
+
     /// One model per process, shared by every window. Nil until the app gives its service
     /// (after the first frame), and for good without one: made once, the first time it can be.
     static var model: (any MessagesUIModel)? {
+        #if DEBUG
+        if let debugModelOverride { return debugModelOverride }
+        #endif
         if let made { return made }
         #if DEBUG
         FixturePhotos.installIfRequested()
@@ -106,6 +115,10 @@ enum MessagesSurfaceMotion {
 final class MessagesShellState {
     /// The full-screen surface (phones), made the first time Messages opens.
     var surface: MessagesViewController?
+    /// Conversation destination recorded before either Messages controller (`surface` or side
+    /// pane) has been created in this window (e.g. a stale notification or Passport conversation
+    /// open; C5). Consumed the first time `makeMessagesController(style:)` builds a controller.
+    var pendingConversation: UUID?
     /// What the surface was last drawn for (`renderMessagesSurface`): where its motion is heading.
     /// Not the state: whether Messages is open is `BrowserViewController.isMessagesOpen`, and
     /// this follows it.
@@ -157,6 +170,17 @@ final class MessagesShellState {
     /// A card's link is with iOS, which may hand it to its app (`messagesOpenPost`): a second
     /// tap meanwhile does nothing.
     var isOfferingCardToApp = false
+    /// A card's post whose app-link check answered false while the tab switcher was showing,
+    /// kept with its ticket and page-asked counters so it opens once the switcher closes without
+    /// a newer page ask (C6).
+    struct PendingCardPost {
+        let post: MessagesPost
+        weak var controller: MessagesViewController?
+        let ticket: IntentGate.Ticket
+        let askedGeneration: UInt64
+        let tappedNavigations: Int
+    }
+    var pendingCardPost: PendingCardPost?
     /// Monotonic counter of page asks in this window, bumped synchronously whenever a page is
     /// asked (address bar submit, tab pick, Back/Forward/Reload, arrival receipt, drop accepted,
     /// command received, chat/comment link tap), never at a deferred completion (F4).
@@ -166,6 +190,31 @@ final class MessagesShellState {
     var didStart = false
     /// The post viewer: a card's post over the chat (`BrowserViewController+PostViewer`).
     let viewer = PostViewerShellState()
+}
+
+/// How a Messages entry path handles its side-pane / surface step while always running dev's
+/// non-pane content flow (sheet close, post-viewer dismiss, Passport when signed out, conversation
+/// selection, Add Friends).
+private enum MessagesPaneAction: Sendable {
+    case cause(PaneCause)
+    /// Pane step already dropped because the receiving window changed or had no bound ticket;
+    /// still signposts `door` and runs all non-pane content unconditionally.
+    case drop(StaticString)
+
+    @MainActor
+    func deferred(on browser: BrowserViewController, defaultDoor: StaticString) -> MessagesPaneAction {
+        switch self {
+        case .cause(let cause):
+            switch cause {
+            case .user:
+                return .cause(.late(browser.sidePaneUI.ticket(), door: defaultDoor))
+            case .late(let ticket, let door):
+                return .cause(.late(ticket, door: door))
+            }
+        case .drop(let door):
+            return .drop(door)
+        }
+    }
 }
 
 extension BrowserViewController {
@@ -193,16 +242,30 @@ extension BrowserViewController {
     /// arrived without being broken by completion of older work (F4).
     public func notePageAsked() {
         messagesUI.pageAskedGeneration &+= 1
+        messagesUI.pendingCardPost = nil
     }
 
     /// Selects and loads `conversationID` in this window's Messages model/controllers without
     /// changing side-pane state (used when a late notification or Passport dismissal drops its pane
-    /// effect while still opening its conversation content; F1, F5).
+    /// effect while still opening its conversation content; F1, F5, C5). If neither Messages
+    /// controller has been created yet, records the destination on `messagesUI.pendingConversation`
+    /// so the first controller built opens on it.
     public func selectMessagesConversation(_ conversationID: String) {
         guard let id = UUID(uuidString: conversationID) else { return }
+        selectMessagesConversation(id)
+    }
+
+    private func selectMessagesConversation(_ id: UUID) {
         _ = messagesModel?.messages(in: id)
-        sidePaneUI.controller?.messages?.open(id, animated: false)
-        messagesUI.surface?.open(id, animated: false)
+        let pane = sidePaneUI.controller?.messages
+        let surface = messagesUI.surface
+        if pane != nil || surface != nil {
+            messagesUI.pendingConversation = nil
+            pane?.open(id, animated: false)
+            surface?.open(id, animated: false)
+        } else {
+            messagesUI.pendingConversation = id
+        }
     }
 
     /// The Messages chip: the Passport screen until the account has a username (signed out, the
@@ -211,134 +274,141 @@ extension BrowserViewController {
     /// Messages: a finished sign-up or sign-in lands there instead of on the Passport again.
     @discardableResult
     func showMessages(opening conversation: UUID? = nil, cause: PaneCause) -> Bool {
-        guard sidePaneUI.allows(cause) else { return false }
-        guard let model = messagesModel else { return false }
+        showMessages(opening: conversation, pane: .cause(cause))
+    }
+
+    /// Dev's `showMessages(opening:)` flow with only the pane/surface step gated by `pane`:
+    /// conversation selection (or `pendingConversation` when no controller exists yet; C5),
+    /// post-viewer dismissal, and signed-out Passport presentation always run.
+    @discardableResult
+    private func showMessages(opening conversation: UUID? = nil, pane: MessagesPaneAction) -> Bool {
+        guard let model = messagesModel else {
+            switch pane {
+            case .cause(let cause): _ = sidePaneUI.allows(cause)
+            case .drop(let door): dropStalePaneIntent(door: door)
+            }
+            return false
+        }
         // Another conversation was asked for (a notification's tap): the viewer over this one goes.
         if conversation != nil { dismissPostViewer() }
         if let service = MessagesEntry.service, service.account.account?.handle == nil, let showPassport = MessagesEntry.showPassport {
+            if case .drop(let door) = pane { dropStalePaneIntent(door: door) }
             showPassport(self)
             return false
         }
         (model as? MessagesServiceModel).map(noteMessagesActive)
-        if currentRules().messagesInSidePane {
-            let opened = openSidePane(.messages, cause: cause)
-            if opened, let conversation { (sidePaneUI.controller?.messages)?.open(conversation, animated: false) }
-            return opened
+        if let conversation { selectMessagesConversation(conversation) }
+        switch pane {
+        case .drop(let door):
+            dropStalePaneIntent(door: door)
+            return false
+        case .cause(let cause):
+            if currentRules().messagesInSidePane {
+                let opened = openSidePane(.messages, cause: cause)
+                if opened, let conversation {
+                    messagesUI.pendingConversation = nil
+                    sidePaneUI.controller?.messages?.open(conversation, animated: false)
+                }
+                return opened
+            }
+            return showMessagesSurface(opening: conversation, animated: true, cause: cause)
         }
-        return showMessagesSurface(opening: conversation, animated: true, cause: cause)
     }
 
     /// Opens a conversation by the engine's id (the Passport's `prepareOpenConversation`, a
-    /// notification's tap): Messages comes up on it. When `cause` is `.late` and stale, the pane
-    /// change is skipped (and signposted) while the conversation still opens in Messages' model
-    /// through `LateWork`.
+    /// notification's tap): Messages comes up on it. Follows dev's exact sheet-dismissal and
+    /// `showMessages(opening:)` flow; when `cause` is `.late` and stale, only the pane step is
+    /// skipped (and signposted) while the conversation is still selected / recorded (C5).
     @discardableResult
     public func openMessages(conversationID: String, cause: PaneCause) -> Bool {
-        if case .late(let ticket, let door) = cause {
-            guard sidePaneUI.intents.isCurrent(ticket) else {
-                return sidePaneUI.finish(LateWork(ticket: ticket), door: door, content: {
-                    self.selectMessagesConversation(conversationID)
-                }, pane: {})
-            }
-            if let sheet = presentedViewController {
-                guard sheet.isBeingDismissed else {
-                    closeSheet { [weak self] in _ = self?.openMessages(conversationID: conversationID, cause: .late(ticket, door: door)) }
-                    return true
-                }
-                if let transition = sheet.transitionCoordinator {
-                    transition.animate(alongsideTransition: nil) { [weak self] _ in
-                        _ = self?.openMessages(conversationID: conversationID, cause: .late(ticket, door: door))
-                    }
-                    return true
-                }
-            }
-            let id = UUID(uuidString: conversationID)
-            return sidePaneUI.finish(LateWork(ticket: ticket), door: door, content: {
-                self.selectMessagesConversation(conversationID)
-            }, pane: {
-                _ = self.showMessages(opening: id, cause: .late(ticket, door: door))
-            })
-        }
+        openMessages(conversationID: conversationID, pane: .cause(cause))
+    }
+
+    /// Runs dev's `openMessages(conversationID:)` content flow while dropping only the side-pane
+    /// change (when a deferred open lands on another window or without a bound ticket; C4, C5).
+    public func openMessagesDroppingPane(conversationID: String, door: StaticString) {
+        _ = openMessages(conversationID: conversationID, pane: .drop(door))
+    }
+
+    @discardableResult
+    private func openMessages(conversationID: String, pane: MessagesPaneAction) -> Bool {
         guard let id = UUID(uuidString: conversationID) else {
-            return showMessages(cause: cause)
+            return showMessages(pane: pane)
         }
         // From a Passport over a sheet (Settings, Site Comments): the Passport has gone, and the
         // sheet under it closes too, so the conversation never opens behind it (Messages doesn't
         // show while a sheet is up).
         if let sheet = presentedViewController {
-            let ticket = sidePaneUI.ticket()
+            let deferred = pane.deferred(on: self, defaultDoor: "openMessages")
             guard sheet.isBeingDismissed else {
-                closeSheet { [weak self] in _ = self?.openMessages(conversationID: conversationID, cause: .late(ticket, door: "openMessages")) }
+                closeSheet { [weak self] in _ = self?.showMessages(opening: id, pane: deferred) }
                 return true
             }
             // Already going (a swipe down): once it has gone, or is back, ask again.
             if let transition = sheet.transitionCoordinator {
                 transition.animate(alongsideTransition: nil) { [weak self] _ in
-                    _ = self?.openMessages(conversationID: conversationID, cause: .late(ticket, door: "openMessages"))
+                    _ = self?.openMessages(conversationID: conversationID, pane: deferred)
                 }
                 return true
             }
         }
-        return showMessages(opening: id, cause: cause)
+        return showMessages(opening: id, pane: pane)
     }
 
     /// Messages on its list (a sign-in just finished): what the chip opens.
     @discardableResult
     public func openMessages(cause: PaneCause) -> Bool {
-        switch cause {
-        case .user:
-            return showMessages(cause: .user)
-        case .late(let ticket, let door):
-            return sidePaneUI.finish(LateWork(ticket: ticket), door: door, content: {}, pane: {
-                _ = self.showMessages(cause: .late(ticket, door: door))
-            })
-        }
+        showMessages(pane: .cause(cause))
     }
 
     /// The window has finished launching and is on screen: a notification's open can land.
     public var canOpenMessages: Bool { tabsUI.isLaunchDone && view.window != nil && messagesUI.zoom == nil }
 
     /// A notification's tap: whatever sheet is up closes first, then the conversation opens
-    /// (a tap never does nothing because something else was on screen). When `cause` is `.late`
-    /// and a newer pane choice arrived meanwhile, the pane change is skipped (and signposted)
-    /// while the conversation still loads in Messages' model through `LateWork`.
+    /// (a tap never does nothing because something else was on screen). Matches dev's flow; only
+    /// the pane change is gated on `cause` (C4, C5).
     public func openMessagesFromNotification(conversationID: String?, cause: PaneCause) {
-        let ticket = cause.ticket ?? sidePaneUI.ticket()
-        let door: StaticString = if case .late(_, let d) = cause { d } else { "notification" }
-        guard sidePaneUI.intents.isCurrent(ticket) else {
-            sidePaneUI.finish(LateWork(ticket: ticket), door: door, content: {
-                if let conversationID { self.selectMessagesConversation(conversationID) }
-            }, pane: {})
-            return
-        }
+        let deferred = MessagesPaneAction.cause(cause).deferred(on: self, defaultDoor: "notification")
+        openMessagesFromNotification(conversationID: conversationID, pane: deferred)
+    }
+
+    /// Runs dev's `openMessagesFromNotification(conversationID:)` content flow while dropping only
+    /// the side-pane change (when the notification's window closed/changed or never bound; C4, C5).
+    public func openMessagesFromNotificationDroppingPane(conversationID: String?, door: StaticString) {
+        openMessagesFromNotification(conversationID: conversationID, pane: .drop(door))
+    }
+
+    private func openMessagesFromNotification(conversationID: String?, pane: MessagesPaneAction) {
         afterSheetsClose { [weak self] in
             guard let self else { return }
             if let conversationID {
-                self.openMessages(conversationID: conversationID, cause: .late(ticket, door: door))
+                _ = self.openMessages(conversationID: conversationID, pane: pane)
             } else {
-                self.sidePaneUI.finish(LateWork(ticket: ticket), door: door, content: {}, pane: {
-                    _ = self.showMessages(cause: .late(ticket, door: door))
-                })
+                _ = self.showMessages(pane: pane)
             }
         }
     }
 
     /// A friend request's tap: Messages on its list, then Add Friends over it, where the requests
-    /// are answered (docs/decisions.md, "Friend-request notifications").
+    /// are answered (docs/decisions.md, "Friend-request notifications"). Matches dev's flow; only
+    /// the Messages pane change is gated, so Add Friends always presents once (C3).
     public func showMessagesRequests(cause: PaneCause) {
-        let ticket = cause.ticket ?? sidePaneUI.ticket()
-        let door: StaticString = if case .late(_, let d) = cause { d } else { "notification.requests" }
-        guard sidePaneUI.intents.isCurrent(ticket) else {
-            sidePaneUI.finish(LateWork(ticket: ticket), door: door, content: {}, pane: {})
-            return
-        }
+        let deferred = MessagesPaneAction.cause(cause).deferred(on: self, defaultDoor: "notification.requests")
+        showMessagesRequests(pane: deferred)
+    }
+
+    /// Runs dev's `showMessagesRequests()` content flow (closing sheets and presenting Add Friends
+    /// once) while dropping only the Messages pane change (when the receiving window changed or had
+    /// no bound ticket; C3, C4).
+    public func showMessagesRequestsDroppingPane(door: StaticString) {
+        showMessagesRequests(pane: .drop(door))
+    }
+
+    private func showMessagesRequests(pane: MessagesPaneAction) {
         afterSheetsClose { [weak self] in
             guard let self else { return }
-            self.sidePaneUI.finish(LateWork(ticket: ticket), door: door, content: {}, pane: {
-                if self.showMessages(cause: .late(ticket, door: door)) {
-                    MessagesEntry.showRequests?(self)
-                }
-            })
+            _ = self.showMessages(pane: pane)
+            MessagesEntry.showRequests?(self)
         }
     }
 
@@ -462,6 +532,10 @@ extension BrowserViewController {
         // §3.4): their person card, from this phone's own lists, as a commenter's name opens it;
         // no request. Nil until the Passport is installed: the group's Info instead.
         controller.makePersonCard = { account, handle in PassportHost.shared.commenterCard(accountID: account, handle: handle) }
+        if let pending = messagesUI.pendingConversation {
+            messagesUI.pendingConversation = nil
+            controller.open(pending, animated: false)
+        }
         return controller
     }
 
@@ -1001,6 +1075,7 @@ extension BrowserViewController {
         let state = messagesUI
         guard state.zoom == nil, !isShowingGallery, !state.isOfferingCardToApp else { return }
         if presentedViewController != nil { return }
+        state.pendingCardPost = nil
         let url = Self.postAddress(for: post.card)
         if messagesOpenSiteComment(url, cause: .user) { return }
         // iOS first: the app that claims the link opens it, as a link tapped anywhere would
@@ -1046,6 +1121,13 @@ extension BrowserViewController {
             guard !opened else { return }
             guard self.messagesUI.pageAskedGeneration == askedAtTap,
                   self.session.pool.tappedNavigations == tappedAtTap else { return }
+            if self.isShowingGallery {
+                self.messagesUI.pendingCardPost = MessagesShellState.PendingCardPost(
+                    post: post, controller: controller, ticket: ticket,
+                    askedGeneration: askedAtTap, tappedNavigations: tappedAtTap
+                )
+                return
+            }
             self.messagesOpenPostInPlain(post, from: controller, cause: .late(ticket, door: "cardOffer"))
         }
     }
@@ -1080,6 +1162,19 @@ extension BrowserViewController {
     /// without touching `SidePaneUIState.intents` (only side-pane state changes bump the pane gate).
     func messagesNewerPageAsked() {
         notePageAsked()
+    }
+
+    /// Opens a card's post that answered false while the tab switcher was showing, once the
+    /// switcher closes without a newer page ask (C6). If a newer page was asked (e.g. the person
+    /// picked a tab), drops it.
+    func openPendingCardPostIfStillWanted() {
+        guard let pending = messagesUI.pendingCardPost else { return }
+        messagesUI.pendingCardPost = nil
+        guard messagesUI.pageAskedGeneration == pending.askedGeneration,
+              session.pool.tappedNavigations == pending.tappedNavigations else { return }
+        messagesOpenPostInPlain(
+            pending.post, from: pending.controller, cause: .late(pending.ticket, door: "cardOffer")
+        )
     }
 
     /// A card's post opens in Plain: no app took its link.
@@ -1972,11 +2067,13 @@ public final class NotificationTargetBinder {
             /// Target bound to `frontBrowser`: open with the captured ticket (never a fresh one).
             case open(ticket: IntentGate.Ticket)
             /// Target never bound to a browser, or bound to another/released browser: drop only the
-            /// pane effect and keep content on `contentBrowser` if any.
+            /// pane effect and route content to `contentBrowser` (`frontBrowser`, matching dev; C4).
             case dropPane(door: StaticString, contentBrowser: BrowserViewController?)
         }
 
         /// Resolves how to deliver to `frontBrowser`, never minting a fresh ticket after lookup (B2).
+        /// When unbound or targeting another/released window, drops only the pane effect and routes
+        /// content to `frontBrowser` to match dev's window choice (C4).
         public func delivery(
             for frontBrowser: BrowserViewController,
             unboundDoor: StaticString,
@@ -1986,7 +2083,7 @@ public final class NotificationTargetBinder {
                 return .dropPane(door: unboundDoor, contentBrowser: frontBrowser)
             }
             guard frontBrowser === browser else {
-                return .dropPane(door: otherWindowDoor, contentBrowser: browser)
+                return .dropPane(door: otherWindowDoor, contentBrowser: frontBrowser)
             }
             return .open(ticket: ticket)
         }

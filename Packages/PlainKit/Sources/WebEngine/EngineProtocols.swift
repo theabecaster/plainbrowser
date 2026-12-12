@@ -190,7 +190,7 @@ public protocol TabPresenter: AnyObject {
 
 extension TabPresenter {
     public func pool(_ pool: WebViewPool, didOpen child: Tab, from opener: Tab, ticket: IntentGate.Ticket?) {
-        pool(pool, didOpen: child, from: opener)
+        self.pool(pool, didOpen: child, from: opener)
     }
 }
 

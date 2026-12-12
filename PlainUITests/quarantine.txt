@@ -3,3 +3,4 @@
 # date, the reason and who fixes it, e.g.:
 #   TabsTests/testSwipingTheAddressBarSwitchesTabs   # 2026-12-06 flaked twice this week; tests-ui
 # A test leaves this list when it is fixed. An empty list is the goal.
+SwipeBackTests/testConversationContentSwipePopsOffABubble   # 2026-12-12 springs back after a cancelled swipe (iPhone 17, under load); cause owed; ci-green

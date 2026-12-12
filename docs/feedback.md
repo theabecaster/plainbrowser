@@ -21,6 +21,10 @@ Feedback from testing the app, newest first. Each item stays here until it ships
     failed once in a full-target run because the card built without its picture. Not yet triaged.
   - **UI tests (`LaunchTests/testReturnAfterALongTimeOpensAFreshSearchThatOpensANewTab`):**
     hit one 60 s idle stall while typing after the `TestAnimationIdle` idle fix. Cause is open.
+  - **UI tests (`SwipeBackTests/testConversationContentSwipePopsOffABubble`, quarantined):**
+    flakes on the iPhone 17 simulator under load: after a short swipe that springs back, the long
+    full-width swipe reaches the Messages list and then the conversation returns. Cause (a
+    cancelled interactive pop followed by a second pop that reaches the list and returns) is open.
 
 - **reset-extra: review findings left open at merge (lead, 2026-12-12):**
   the lead accepted these non-blocking review findings as follow-ups (lane `account-session-object` for the lifecycle ones):

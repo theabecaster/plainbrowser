@@ -2716,5 +2716,92 @@ import Testing
             #expect(model.threads[2].replies.map(\.id) == replies.map(\.id))
         }
     }
+
+    /// Opening at a reply whose parent is or is not on the first page keeps exactly one row for
+    /// that reply across the initial load and following window re-reads, with `openedAt` set to it.
+    @Test func openingAtAReplyKeepsOneRowAndOpenedAtAcrossWindowRereads() async {
+        func rows(matching id: UUID, in threads: [SiteCommentThread]) -> [SiteComment] {
+            threads.flatMap { [$0.root] + $0.replies }.filter { $0.id == id }
+        }
+
+        // Case 1: parent is on the first page.
+        do {
+            let client = Client()
+            let base = Date(timeIntervalSince1970: 1_700_000_000)
+            let parent = SiteComment(authorID: "a", handle: "ana", body: "page 1 parent", created: base, replyCount: 2)
+            let earlier = SiteComment(authorID: "e", handle: "eli", body: "earlier reply", created: base.addingTimeInterval(1))
+            let target = SiteComment(authorID: "l", handle: "leo", body: "target reply", created: base.addingTimeInterval(2))
+            client.pages = [nil: SiteCommentsPage(comments: [parent, sam])]
+            client.repliesByParent = [parent.id: [nil: SiteCommentsPage(comments: [earlier, target])]]
+            client.stored = [target.id: (target, parent), parent.id: (parent, nil)]
+
+            let model = model(client, openAt: target.id)
+            defer { model.close() }
+            await model.load()
+            #expect(model.openedAt == target.id)
+            let initial = rows(matching: target.id, in: model.threads)
+            #expect(initial.count == 1)
+            #expect(initial.first?.body == "target reply")
+
+            model.friendsChanged(blocksChanged: ["other"])
+            await until { model.windowReadsForTesting >= 1 && model.isIdleForTesting }
+            #expect(model.windowReadsForTesting >= 1 && model.isIdleForTesting)
+            #expect(model.openedAt == target.id)
+            let afterReread = rows(matching: target.id, in: model.threads)
+            #expect(afterReread.count == 1)
+            #expect(afterReread.first?.body == "target reply")
+
+            model.moreReplies(of: parent.id)
+            await until { model.threads.first { $0.id == parent.id }?.didLoadReplies == true && model.isIdleForTesting }
+            model.friendsChanged(blocksChanged: ["other"])
+            await until { model.windowReadsForTesting >= 2 && model.isIdleForTesting }
+            #expect(model.windowReadsForTesting >= 2 && model.isIdleForTesting)
+            #expect(model.openedAt == target.id)
+            let afterReplies = rows(matching: target.id, in: model.threads)
+            #expect(afterReplies.count == 1)
+            #expect(afterReplies.first?.body == "target reply")
+        }
+
+        // Case 2: parent is not on the first page.
+        do {
+            let client = Client()
+            let base = Date(timeIntervalSince1970: 1_700_000_000)
+            let parent = SiteComment(authorID: "a", handle: "ana", body: "page 2 parent", created: base, replyCount: 2)
+            let earlier = SiteComment(authorID: "e", handle: "eli", body: "earlier reply", created: base.addingTimeInterval(1))
+            let target = SiteComment(authorID: "l", handle: "leo", body: "target reply off page 1", created: base.addingTimeInterval(2))
+            client.pages = [
+                nil: SiteCommentsPage(comments: [sam], next: "p2"),
+                "p2": SiteCommentsPage(comments: [parent], next: nil),
+            ]
+            client.repliesByParent = [parent.id: [nil: SiteCommentsPage(comments: [earlier, target])]]
+            client.stored = [target.id: (target, parent), parent.id: (parent, nil)]
+
+            let model = model(client, openAt: target.id)
+            defer { model.close() }
+            await model.load()
+            #expect(model.openedAt == target.id)
+            let initial = rows(matching: target.id, in: model.threads)
+            #expect(initial.count == 1)
+            #expect(initial.first?.body == "target reply off page 1")
+
+            model.friendsChanged(blocksChanged: ["other"])
+            await until { model.windowReadsForTesting >= 1 && model.isIdleForTesting }
+            #expect(model.windowReadsForTesting >= 1 && model.isIdleForTesting)
+            #expect(model.openedAt == target.id)
+            let afterReread = rows(matching: target.id, in: model.threads)
+            #expect(afterReread.count == 1)
+            #expect(afterReread.first?.body == "target reply off page 1")
+
+            model.moreReplies(of: parent.id)
+            await until { model.threads.first { $0.id == parent.id }?.didLoadReplies == true && model.isIdleForTesting }
+            model.friendsChanged(blocksChanged: ["other"])
+            await until { model.windowReadsForTesting >= 2 && model.isIdleForTesting }
+            #expect(model.windowReadsForTesting >= 2 && model.isIdleForTesting)
+            #expect(model.openedAt == target.id)
+            let afterReplies = rows(matching: target.id, in: model.threads)
+            #expect(afterReplies.count == 1)
+            #expect(afterReplies.first?.body == "target reply off page 1")
+        }
+    }
 }
 #endif

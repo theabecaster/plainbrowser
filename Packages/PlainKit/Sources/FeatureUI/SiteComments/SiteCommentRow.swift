@@ -56,6 +56,9 @@ struct SiteCommentRow: View {
         .geometryGroup()
         .contextMenu { if hasMenu { menuItems } }
         .accessibilityElement(children: .contain)
+        // Carry the comment's text on the row container so queries on `siteComment.openedAt`
+        // read it while keeping every child element inside reachable.
+        .accessibilityLabel(comment.state == .deleted ? SiteCommentsWording.deleted : spokenLabel)
         .accessibilityIdentifier(model.openedAt == comment.id ? "siteComment.openedAt" : "siteComment")
         // As it shows: on screen already, or brought there by the scroll.
         .task(id: isHighlighted) { arrived() }

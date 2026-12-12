@@ -143,7 +143,7 @@ words.
   longer a friend. Test S15 holds the friend's row in a second transaction (a barrier), deletes,
   commits, then lets the post run, and checks that no row survives and no deadlock is reported.
 
-**Server storage** (provisional migration `0040_comment_mentions.sql`; the lead renumbers at
+**Server storage** (provisional migration `0039_comment_mentions.sql`; the lead renumbers at
 merge). No flag or switch: the feature is simply on (owner, 2026-12-11: no feature ships switched
 off, and no flags unless he asks for one):
 
@@ -902,7 +902,7 @@ Friend's device
 
 ### Build plan (small steps)
 
-1. **Server:** migration `0040_comment_mentions.sql` (provisional), post validation and storage (1.1), the read join for every
+1. **Server:** migration `0039_comment_mentions.sql` (provisional), post validation and storage (1.1), the read join for every
    answer, `DELETE /v1/comments/{id}/mention`, Delete Account, deleted-comment and report copy
    changes, the mentions in `plain-server` and the report alert; tests S1 to S15 with `-race`.
 2. **MessagesCore:** `CardData.mention` (`page`), the parser rules (2.1), fixtures.

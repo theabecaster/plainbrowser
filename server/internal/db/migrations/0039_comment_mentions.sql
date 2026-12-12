@@ -1,5 +1,5 @@
 -- Site Comments mentions of friends (docs/research/comment-mentions-design.md
--- §1.1). PROVISIONAL number (0040 after reset-extra 0037, countdowns 0038 and the reinstall hotfix 0039): the lead sets it by landing order at merge.
+-- §1.1). PROVISIONAL number (0039 after reset-extra 0037 and countdowns 0038): the lead sets it by landing order at merge.
 --
 -- A comment's words hold "@handle"; this row says that those words, at
 -- [s, s + l) in UTF-16 code units of the body, mention the account, and

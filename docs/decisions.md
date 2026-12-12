@@ -15283,7 +15283,7 @@ tab." Design: docs/research/comment-mentions-design.md. The owner answered on 20
 - **D4 (not asked):** no switch to refuse mentions; mute or block the friend.
 - **D5, deleting the comment:** a Delete tapped within 2 minutes of the comment's post takes back
   its mention cards (durably, through the existing unsend); later the friend keeps the copy.
-- **Server:** migration 0040 (provisional: after reset-extra 0037, countdowns 0038 and the reinstall hotfix 0039; set by landing order at merge). No flag: the feature is simply
+- **Server:** migration 0039 (provisional: after reset-extra 0037 and countdowns 0038; the reinstall hotfix needs none; set by landing order at merge). No flag: the feature is simply
   on (owner, 2026-12-11: no feature ships switched off, and no flags or off switches unless he
   asks for one). The `PLAIN_COMMENT_MENTIONS` flag that the lane first built is gone.
 - **Your Name in Comments (Passport, design §1.4a):** Q1 = yes (owner, 2026-12-11). Every comment

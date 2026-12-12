@@ -4,6 +4,13 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **Bar motion test follow-ups (Codex rounds 7-13 on fix-bar-motion-test, 2026-12-12): not blocking under the close rule.**
+  - The one-step reveal does not judge the glass's own opacity: a glass left fully transparent at the right place passes. The probe's `barAlpha` is the button bar's, which the search sheet's morph fades out right after the reveal, so it cannot be used; the probe would need the pill's own presentation opacity (Codex round 8 rigor).
+  - ChromeProbe keeps at most 64 pending set-events and drops the oldest silently (`BrowserViewController+ChromeProbe.swift`, `noteSet`). A stall with more sets than that would fail as unset instead of being read; keep them all until the sample or mark the overflow (Codex round 8 code, Polish).
+  - Two catch-ups in one gesture pass; the bound is the tenth cap, by the lead's ruling of 2026-12-11 (Codex round 7 code raised it as once per gesture).
+  - A replay one pixel back passes: drawn 10 then the replaced 9.67 while the bar moves on (models [0,10,20,30,40], frame 1 sets [9.67,10]). One pixel is within the rounding the judge must tolerate; a one-way rule (a frame must move forward along the model's motion) would be a new judge design that risks false fails on overshoot and settling. Lead's ruling, 2026-12-12 (Codex round 10 rigor).
+  - The judge's own lag mutation (`laggingAFrame`) can pass through overlapping tolerances and repeated sets on contrived recordings (sets [[0],[1],[1,11],[11,21],[21,31]]), so a correct recording would fail as "the check passed the bar drawn a frame late". Never seen in a live run (Codex round 9 rigor, Polish). Round 13 (code) found the re-pick after a repeated place adds another such case: a bar jumping between 10.67, 10 and 5 every frame (sets [[10.67],[10.33,10],[10.67],[10,5],[10.67],[5]]). Filed by the lead's round 13 rule: not a real motion.
+
 - **Late answers outside the side pane (Codex r80, second round 33, 2026-12-12): follow-ups, not part of msg-button-taps.**
   - A page link tap while an external link's app check waits can be overtaken when the external link finishes.
   - A second card tap while the first card's app check waits is ignored until the first check answers.

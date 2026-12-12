@@ -442,9 +442,9 @@ struct AddressPillCollapseTests {
                 return (start, (label.caretX(at) ?? start) - start)
             }
             let restLead = lead(host, restFit, restIndex), wideLead = lead(wide, wideFit, index)
-            // The leading edge: from where the resting label starts in the glass (as laid out, its
-            // room centred) to the small pill's inset, as far as the widening has gone.
-            let restLeft = host.center.x - host.bounds.width / 2, inset = pill.hostInsetForTest
+            // The leading edge: from where the resting host started in the glass as the widening
+            // began to the small pill's inset, as far as the widening has gone.
+            let restLeft = pill.restingHostLeftForTest, inset = pill.hostInsetForTest
             let edge = restLeft + (inset - restLeft) * e
             let leadWidth = restScaleNow * restLead.width * (1 - e) + wideScaleNow * wideLead.width * e
             let hostOnGlass = wideCenter.x + widePlaced.tx + widePlaced.a * (hostCaret - wide.bounds.width / 2)

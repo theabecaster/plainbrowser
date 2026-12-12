@@ -271,6 +271,8 @@ final class AddressPill: UIView {
     var hostCrossoverForTest: CGFloat? { wideHostShown ? hostCrossover : nil }
     /// The least room the host keeps from the glass's edges.
     var hostInsetForTest: CGFloat { hostLeading.constant }
+    /// Where the resting host started in the glass as the widening began.
+    var restingHostLeftForTest: CGFloat { restingHostLeft }
     #if DEBUG
     /// How many times the two lines were compared to find what they share.
     private(set) var hostShareComparisonsForTest = 0
@@ -601,6 +603,8 @@ final class AddressPill: UIView {
     private var hostWidening: CGFloat = 0
     private var wideHostWidth: CGFloat = 0
     private var hostCrossover: CGFloat = 0
+    /// Where the resting host started in the glass as the widening began (`applyHostWidening`).
+    private var restingHostLeft: CGFloat = 0
 
     /// The host's text over the small pill's widening, `widening` from 0 (as it rests) to 1 (the
     /// whole row). Where the small pill shows the host differently (the words "Not Secure" back
@@ -622,6 +626,10 @@ final class AddressPill: UIView {
         if !wideHostShown {
             wideHostShown = true
             wideHost.isHidden = false
+            // Where the resting host starts in the glass as the widening begins (past Page
+            // Appearance's room): the text's leading edge starts there (`leadStart`).
+            glass.contentView.layoutIfNeeded()
+            restingHostLeft = hostLabel.center.x - hostLabel.bounds.width / 2
             // Both drawings stay inside the glass while it is narrower than the small pill's.
             contentClippedBeforeWidening = glass.contentView.clipsToBounds
             glass.contentView.clipsToBounds = true
@@ -699,12 +707,12 @@ final class AddressPill: UIView {
         func onGlass(_ label: UIView, _ t: CGAffineTransform, _ x: CGFloat) -> CGFloat {
             label.center.x + t.tx + t.a * (x - label.bounds.width / 2)
         }
-        // The text's leading edge follows the glass's: from where the resting label starts in
-        // the glass (past Page Appearance's room; it keeps its room centred as the glass widens)
-        // to the small pill's inset, as far as the widening has gone. Where a line fits whole,
-        // it starts where it is centred instead (`leadStart`).
-        let restLeft = hostLabel.center.x - rest / 2
-        let edge = restLeft + (lead - restLeft) * e
+        // The text's leading edge follows the glass's: from where the resting host started in
+        // the glass as the widening began to the small pill's inset, as far from the glass's
+        // leading edge as the widening has gone (the resting label itself drifts right as the
+        // glass widens, its room centred; the text does not). Where a line fits whole, it starts
+        // where it is centred instead (`leadStart`).
+        let edge = restingHostLeft + (lead - restingHostLeft) * e
         let leadWidth = k * restLead.width * (1 - crossover) + m * wideLead.width * crossover
         let hostOnGlass = onGlass(wideHost, wideTransform, hostStart)
         // The lead at the edge, or where the line puts it once the line fits; the host after it,

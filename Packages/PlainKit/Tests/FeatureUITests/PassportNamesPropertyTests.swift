@@ -60,6 +60,11 @@ import Testing
         @ObservationIgnored var session = 0
         @ObservationIgnored var calls: [Call] = []
         @ObservationIgnored var refusals: [UUID: Bool] = [:]
+        /// The server's own time for each row, to the microsecond; the phone gets milliseconds
+        /// (the wire's `created_at`), as the real server sends (Codex round 37, item 1).
+        @ObservationIgnored var precise: [UUID: Double] = [:]
+        /// Whether the next read the server takes fails (offline), drawn by the run.
+        @ObservationIgnored var failsRead: () -> Bool = { false }
         static let pageSize = 3
 
         func signIn(_ account: String?) {
@@ -85,12 +90,12 @@ import Testing
             try result.get()
         }
 
-        static func key(_ row: CommentNameRow) -> String { "\(row.createdAt.timeIntervalSince1970)|\(row.commentID.uuidString)" }
+        func key(_ row: CommentNameRow) -> String { "\(precise[row.commentID]!)|\(row.commentID.uuidString)" }
 
-        static func older(_ a: CommentNameRow, than key: String) -> Bool {
+        func older(_ a: CommentNameRow, than key: String) -> Bool {
             let parts = key.split(separator: "|")
             let time = Double(parts[0])!, id = String(parts[1])
-            let at = a.createdAt.timeIntervalSince1970
+            let at = precise[a.commentID]!
             return at < time || (at == time && a.commentID.uuidString < id)
         }
 
@@ -100,10 +105,11 @@ import Testing
             switch call.kind {
             case .read(let cursor):
                 guard !mismatch, let account = call.account else { call.processed = Result<CommentNamesPage, CommentsError>.failure(.notSignedIn); return }
+                if failsRead() { call.processed = Result<CommentNamesPage, CommentsError>.failure(.offline); return }
                 let all = truth[account] ?? []
-                let after = cursor.map { c in all.filter { Self.older($0, than: c) } } ?? all
+                let after = cursor.map { c in all.filter { older($0, than: c) } } ?? all
                 let page = Array(after.prefix(Self.pageSize))
-                let next = after.count > Self.pageSize ? page.last.map(Self.key) : nil
+                let next = after.count > Self.pageSize ? page.last.map(key) : nil
                 call.processed = Result<CommentNamesPage, CommentsError>.success(
                     CommentNamesPage(rows: page, cursor: next, count: cursor == nil ? all.count : nil)
                 )
@@ -144,17 +150,27 @@ import Testing
             var list: [CommentNameRow] = []
             for i in 0..<(4 + random.below(6)) {
                 n += 1
-                // Some rows share a time: the order falls back on the id, as the server's does.
-                let at = base.addingTimeInterval(-Double(i / 2 * 60))
+                // Rows close in time: some share a millisecond (on the phone) but not a
+                // microsecond (on the server), and some share both: the server orders by its
+                // own time, then the id, and the phone must never reorder by its rounded one.
+                let micro = Double(random.below(3)) / 1_000_000
+                let precise = base.timeIntervalSince1970 - Double(i / 2) / 1000 + micro
+                let id = UUID(uuidString: String(format: "00000000-0000-7000-8000-%012d", 900 - n))!
+                server.precise[id] = precise
                 list.append(CommentNameRow(
-                    commentID: UUID(uuidString: String(format: "00000000-0000-7000-8000-%012d", n))!, host: "\(account).example",
-                    authorHandle: "w\(n)", createdAt: at
+                    commentID: id, host: "\(account).example", authorHandle: "w\(n)",
+                    createdAt: Date(timeIntervalSince1970: (precise * 1000).rounded(.down) / 1000)
                 ))
             }
-            list.sort { $0.createdAt != $1.createdAt ? $0.createdAt > $1.createdAt : $0.commentID.uuidString > $1.commentID.uuidString }
+            list.sort { a, b in
+                let x = server.precise[a.commentID]!, y = server.precise[b.commentID]!
+                return x != y ? x > y : a.commentID.uuidString > b.commentID.uuidString
+            }
             server.truth[account] = list
             server.everyRow[account] = Set(list.map(\.commentID))
         }
+        var failures = random
+        server.failsRead = { failures.chance(12) }
         server.signIn("a")
         let model = PassportNamesModel(source: server)
         model.startFollowing()
@@ -174,18 +190,18 @@ import Testing
             }
             let truth = server.truth[account] ?? []
             let inFlight = Set(server.calls.filter { $0.session == server.session }.compactMap(\.removedID))
-            let reached = model.loadedThrough.map(Server.key)
-            let inRange = truth.filter { row in reached.map { !Server.older(row, than: $0) } ?? false }
+            let reached = model.loadedThrough.map(server.key)
+            let inRange = truth.filter { row in reached.map { !server.older(row, than: $0) } ?? false }
             // 1. The loaded range, less removals in flight.
             let expected = inRange.map(\.commentID).filter { !inFlight.contains($0) }
             if shown != expected { return "1: shows \(shown.map(Self.short)) but the server's range less in-flight is \(expected.map(Self.short))" }
             // 4. Nothing the server holds is out of reach.
             for row in truth where !shown.contains(row.commentID) && !inFlight.contains(row.commentID) {
-                let past = reached.map { Server.older(row, than: $0) } ?? true
+                let past = reached.map { server.older(row, than: $0) } ?? true
                 if !(model.hasMore && past) { return "4: \(Self.short(row.commentID)) is held but out of reach" }
             }
-            // 2. The count, once settled.
-            if settled, model.count != truth.count { return "2: count \(String(describing: model.count)), server \(truth.count)" }
+            // 2. A count shown is the server's once settled; a stale one is never shown.
+            if settled, model.value != nil, model.count != truth.count { return "2: count \(String(describing: model.count)), server \(truth.count)" }
             return nil
         }
 
@@ -243,7 +259,28 @@ import Testing
         }
         await settleTurns()
         guard server.calls.isEmpty else { return "seed \(seed): never settled" }
-        if let broken = check(settled: true) { return "seed \(seed) (settled): \(broken)\nsteps: \(log.joined(separator: "; "))" }
+        // Settled, but a read may have failed (offline): strict only once reopened below.
+        if let broken = check(settled: false) { return "seed \(seed) (settled): \(broken)\nsteps: \(log.joined(separator: "; "))" }
+        // The network back, the Passport opened again: every read answers, and the list ends
+        // loaded with the server's count.
+        server.failsRead = { false }
+        if server.sessionAccountID == nil {
+            server.signIn("a")
+            log.append("account a")
+        }
+        log.append("open (online)")
+        Task { await model.refresh() }
+        for _ in 0..<200 {
+            await settleTurns()
+            guard let call = server.calls.first else { break }
+            server.process(call)
+            server.deliver(call)
+        }
+        await settleTurns()
+        if let broken = check(settled: true) { return "seed \(seed) (reopened): \(broken)\nsteps: \(log.joined(separator: "; "))" }
+        if model.value == nil {
+            return "seed \(seed) (reopened): no count shown (\(model.phase), count \(String(describing: model.count)))\nsteps: \(log.joined(separator: "; "))"
+        }
         return nil
     }
 

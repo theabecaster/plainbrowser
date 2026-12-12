@@ -1275,6 +1275,23 @@ import UIKit
         model.close()
     }
 
+    /// Independent round 34: a read that left before Remove My Name was answered (here, the
+    /// thread read again with the server's old answer) never shows the removed name again.
+    @Test func row51_aReadAfterTheRemovalNeverShowsTheNameAgain() async {
+        let client = Client()
+        let comment = comment(mentioning: [mine, robinMention])
+        client.page = SiteCommentsPage(comments: [comment], mentionsOn: true)
+        let model = SiteCommentsModel(host: "nytimes.com", account: .signedIn(handle: "me", hasConversations: true), client: client)
+        model.ownAccountID = { Self.me }
+        await model.load()
+        model.removeMyName(from: comment)
+        await until { model.threads.first?.root.mentions.count == 1 }
+        // The old answer, with the name, arrives after the removal.
+        await model.load()
+        #expect(model.threads.first?.root.mentions == [robinMention], "the name stays gone")
+        model.close()
+    }
+
     @Test func row51b_aFailedRemoveSaysSoAndKeepsTheName() async {
         let client = Client()
         client.removeFails = true

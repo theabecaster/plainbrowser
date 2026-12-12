@@ -798,7 +798,7 @@ public struct SiteCommentPerson: Identifiable {
         if position(of: id) == nil {
             let found: (comment: SiteComment, parent: SiteComment?)?
             do throws(SiteCommentsReadError) {
-                found = try await client.one(id, host: host)
+                found = try await client.one(id, host: host).map { self.withoutRemovedName($0) }
             } catch {
                 guard !isClosed else { return }
                 // The thread's own state wins; a lookup that only failed leaves the thread at its top.
@@ -858,7 +858,7 @@ public struct SiteCommentPerson: Identifiable {
         var wait = restoreRetry
         reading: while true {
             do throws(SiteCommentsReadError) {
-                answer = try await client.one(id, host: host)
+                answer = try await client.one(id, host: host).map { self.withoutRemovedName($0) }
                 break reading
             } catch {
                 // An answer that the thread is off is final; any other means no answer yet. The
@@ -1686,10 +1686,29 @@ public struct SiteCommentPerson: Identifiable {
                 return
             }
             let mine = Set(self.comment(id)?.mentions.filter { self.isOwnMention($0) } ?? [])
+            // Kept for this account while the sheet lives: a read that left before the removal
+            // and comes back after it never shows the name again (independent round 34).
+            if self.namesRemoved.account != asker { self.namesRemoved = (asker, []) }
+            self.namesRemoved.ids.insert(id)
             withAnimation(.easeInOut(duration: Motion.crossfadeDuration)) {
                 self.update(id) { $0.mentions.removeAll(where: mine.contains) }
             }
         }
+    }
+
+    /// Comments this account removed its name from in this sheet (Remove My Name answered).
+    @ObservationIgnored private var namesRemoved: (account: String?, ids: Set<UUID>) = (nil, [])
+
+    /// A comment as a read gives it, without this account's own name where it removed it.
+    private func withoutRemovedName(_ comment: SiteComment) -> SiteComment {
+        guard namesRemoved.account == accountKey, namesRemoved.ids.contains(comment.id) else { return comment }
+        var comment = comment
+        comment.mentions.removeAll { isOwnMention($0) }
+        return comment
+    }
+
+    private func withoutRemovedName(_ found: (comment: SiteComment, parent: SiteComment?)) -> (comment: SiteComment, parent: SiteComment?) {
+        (withoutRemovedName(found.comment), found.parent.map(withoutRemovedName))
     }
 
     // A Delete Messages is still running (design §2.2 step 5).
@@ -1700,7 +1719,7 @@ public struct SiteCommentPerson: Identifiable {
     /// shared reply's parent, which has one).
     private func withoutDeleting(_ comments: [SiteComment], parent: UUID? = nil, keepingPlace: Bool = false) -> [SiteComment] {
         var out: [SiteComment] = []
-        for (index, comment) in comments.enumerated() {
+        for (index, comment) in comments.map { self.withoutRemovedName($0) }.enumerated() {
             guard isDeleting(comment.id) else {
                 out.append(comment)
                 continue

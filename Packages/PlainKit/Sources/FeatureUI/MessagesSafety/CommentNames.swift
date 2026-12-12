@@ -53,7 +53,7 @@ public final class PassportNamesModel {
 
     /// The Passport row's value: "None", the count, or blank while it loads.
     public var value: String? {
-        guard phase == .loaded, let count else { return nil }
+        guard phase == .loaded, !countStale, let count else { return nil }
         return count == 0 ? String(localized: "None") : count.formatted()
     }
 
@@ -95,6 +95,14 @@ public final class PassportNamesModel {
     @ObservationIgnored private var reached: CommentNameRow?
     /// The oldest row the loaded pages reached (tests: the loaded range).
     var loadedThrough: CommentNameRow? { reached }
+    /// Each row's place in the server's own order, as the pages gave it (removed rows keep
+    /// theirs): a refused row goes back by it, never by times the app only has to the
+    /// millisecond (Codex round 37, item 1: the server orders by the microsecond). A row with a
+    /// place is within the loaded range by definition.
+    @ObservationIgnored private var places: [UUID: Int] = [:]
+    /// The count waits for a read that could not be made: the row shows no value until one
+    /// succeeds (Codex round 37, item 2).
+    private var countStale = false
     /// Following the account and the phone's readiness (`startFollowing`).
     @ObservationIgnored private var follows = false
     /// A row tapped: the comment where it stands (a tab at the site, the sheet at the comment).
@@ -178,6 +186,8 @@ public final class PassportNamesModel {
         readsFirstPage = false
         countUnsure = false
         reached = nil
+        places = [:]
+        countStale = false
         phase = .loading
     }
 
@@ -211,6 +221,9 @@ public final class PassportNamesModel {
             rows = shown(page.rows)
             cursor = page.cursor
             reached = page.rows.last
+            places = [:]
+            for (index, row) in page.rows.enumerated() { places[row.commentID] = index }
+            countStale = false
             // A removal still out may or may not be in the server's count: taken as not yet,
             // and read again once it settles; one that settled while this read was out, now.
             count = max(0, (page.count ?? page.rows.count) - removing.count)
@@ -218,6 +231,7 @@ public final class PassportNamesModel {
             if !removing.isEmpty {
                 countUnsure = true
             } else if settled != settledBefore {
+                countStale = true
                 Task { await load() }
             }
         } catch CommentsError.notFound {
@@ -243,6 +257,8 @@ public final class PassportNamesModel {
             rows += shown(page.rows).filter { !known.contains($0.id) }
             self.cursor = page.cursor
             if let last = page.rows.last { reached = last }
+            let start = places.count
+            for (index, row) in page.rows.enumerated() where places[row.commentID] == nil { places[row.commentID] = start + index }
         } catch {
             guard mine == generation else { return }
             isPaging = false
@@ -278,27 +294,24 @@ public final class PassportNamesModel {
         case .failure:
             if let count { self.count = count + 1 }
             // Back only where the loaded rows reach; past them, the next page brings it.
-            if !rows.contains(row), !hasMore || reached.map({ !isOlder(row, than: $0) }) == true { putBack(row) }
+            if !rows.contains(row), places[row.commentID] != nil { putBack(row) }
             removalFailed = true
             Haptic.failed.play()
         }
         // The count a reread gave while removals were out is read again once all have settled.
         if removing.isEmpty, countUnsure {
             countUnsure = false
+            countStale = true
             Task { await load() }
         }
     }
 
-    private func isOlder(_ a: CommentNameRow, than b: CommentNameRow) -> Bool {
-        a.createdAt < b.createdAt || (a.createdAt == b.createdAt && a.commentID.uuidString < b.commentID.uuidString)
-    }
-
-    /// A refused removal's row, back in its place by the list's own order (newest first, then
-    /// by id, as the server pages): other removals out at the same time may have moved every
-    /// index since (Codex code round 33, item 3).
+    /// A refused removal's row, back in its place by the server's order as the pages gave it:
+    /// other removals out at the same time may have moved every index since (Codex code round
+    /// 33, item 3).
     private func putBack(_ row: CommentNameRow) {
-        guard !rows.contains(row) else { return }
-        let index = rows.firstIndex { isOlder($0, than: row) } ?? rows.count
+        guard !rows.contains(row), let place = places[row.commentID] else { return }
+        let index = rows.firstIndex { (places[$0.commentID] ?? .max) > place } ?? rows.count
         rows.insert(row, at: index)
     }
 

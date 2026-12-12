@@ -848,6 +848,10 @@ extension World {
         switch c {
         case .end(let id, _):
             for i in phones[p].cards.indices where phones[p].cards[i].id == id { phones[p].cards[i].endCallIssued = true }
+            // Plain's own end, kept with its intents until the read-back finds the card gone (G13):
+            // a card that leaves after it is never "gone" (row 11), whatever lifts or replaces
+            // the stop meanwhile (round 12: a later Can't rewrote the stop's open ends).
+            if !phones[p].ending.contains(id) { phones[p].ending.append(id) }
         case .start, .redraw:
             break
         }
@@ -1187,7 +1191,8 @@ extension World {
         phones[p].journal.append(Entry(lc: lc, kind: .tap(v, moment: n, postEnd: postEnd, unread: !f.held)))
         // The Can't's journal append and its reminder record are one write (round 6): an armed
         // reminder it removed is none (a newer In arms it again), or consumed when it had fired.
-        if v == .cant { recordResult(p, .removed(.fired, fired: fired || firedNow, rang: false), byOp: false, cfg) }
+        // An action on the delivered reminder's row is that reminder's ring (round 12, G8).
+        if v == .cant { recordResult(p, .removed(.fired, fired: fired || firedNow, rang: fromRow), byOp: false, cfg) }
         if phones[p].record != nil || !cardsOfR(p).isEmpty {
             writeRecord(p, cfg)
             phones[p].tapRev = phones[p].record?.rev ?? 0

@@ -472,7 +472,9 @@ extension World {
             case .consumed, .arming: break
             case .armed: new = consumed ? .consumed : .none
             case .removing: if byOp { new = consumed ? .consumed : .none }
-            case .none: if rb == .consumed { new = .consumed }
+            // A removal over none consumes when it rang (a delivered row, or an action on it):
+            // the reminder already rang once (G8).
+            case .none: if rb == .consumed || rang { new = .consumed }
             }
         }
         guard new != old else { return }

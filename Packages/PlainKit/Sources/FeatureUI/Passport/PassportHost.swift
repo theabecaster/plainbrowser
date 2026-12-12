@@ -299,8 +299,8 @@ public final class PassportHost {
         coordinator.onSignedUp = { [weak self] in
             guard let self else { return }
             if onClosed != nil { return self.dismiss() }
-            guard let onSignedUp = self.onSignedUp else { return }
-            self.dismiss { onSignedUp() }
+            guard self.onSignedUp != nil else { return }
+            self.dismiss { self.onSignedUp?() }
         }
         coordinator.onSignedIn = { [weak self] in
             guard let self else { return }
@@ -380,7 +380,7 @@ public final class PassportHost {
         Friend(id: request.from.id, handle: request.from.handle, name: request.from.name, conversationID: request.id)
     }
 
-    public func dismiss(completion: (() -> Void)? = nil) {
+    public func dismiss(completion: (@MainActor () -> Void)? = nil) {
         if let coordinator {
             emailDraft = coordinator.flow.emailDraft ?? emailDraft
             coordinator.flow.closing()

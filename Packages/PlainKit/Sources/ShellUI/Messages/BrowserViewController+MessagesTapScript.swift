@@ -43,6 +43,8 @@ import WebEngine
 //   pops:   frames at which a view of Messages jumped, or came into or went out of sight in
 //           place (a flash, a pane hidden mid-slide), as drawn (`DebugDrawnMotion`), from
 //           before the run's first tap. `popAt`: the first one.
+//   cut:    1 when the scene entered the background or the window's bounds size changed between
+//           the run's first tap and the start of its settle wait, else 0.
 //   frames: the run's frames on the main thread, how many came later than one and a half frame
 //           times, and the longest wait in ms (the toggle's hitches, as the simulator shows them).
 extension BrowserViewController {
@@ -105,6 +107,9 @@ extension BrowserViewController {
                 var mid = "ok"
                 var done = "-"
                 var frame = 0
+                var cut = 0
+                var tapping = false
+                var startSize = view.bounds.size
                 // Each of Messages' views, as drawn: never a jump, never in or out of sight in place.
                 let surfaceMotion = DebugDrawnMotion(name: "surface")
                 let paneMotion = DebugDrawnMotion(name: "pane")
@@ -112,10 +117,14 @@ extension BrowserViewController {
                 let watch = DebugFrameWatch(view: view) { [weak self] time in
                     guard let self else { return }
                     if debugMessagesButtonSelected != isMessagesOpen { mid = "differed" }
+                    if tapping, view.bounds.size != startSize { cut = 1 }
                     frame += 1
                     let root = view.layer.presentation()
                     let surface = debugDrawn(messagesUI.surface?.view, in: root)
                     surfaceMotion.add(time, surface, fade: debugFade(messagesUI.surface?.view), travel: root?.bounds.height ?? 0, frame: frame)
+                    if let surface, let layer = messagesUI.surface?.view.layer {
+                        messagesUI.debugFades?.drawn(surface.opacity, at: layer.convertTime(time.read, from: nil))
+                    }
                     if let begin = messagesUI.surface?.view.layer.animation(forKey: "opacity")?.beginTime {
                         messagesUI.debugFades?.began(at: begin)
                     }
@@ -129,6 +138,9 @@ extension BrowserViewController {
                     try? await Task.sleep(for: .milliseconds(10))
                 }
                 report.accessibilityLabel = "run \(number + 1)"
+                startSize = view.bounds.size
+                tapping = true
+                let background = DebugBackgroundObserver(scene: view.window?.windowScene)
                 var want = isMessagesOpen
                 for index in 0..<run.count {
                     if index > 0, run.gap > 0 { try? await Task.sleep(for: .milliseconds(run.gap)) }
@@ -223,6 +235,9 @@ extension BrowserViewController {
                         debugTapMessagesButton()
                     }
                 }
+                tapping = false
+                background.stop()
+                if background.entered || view.bounds.size != startSize { cut = 1 }
                 // Long enough for the slowest spring to settle, at the strips' slowed speed too.
                 let pace = max(SpringDriver.debugTimeScale, 0.05)
                 try? await Task.sleep(for: .seconds(2 / pace))
@@ -236,7 +251,7 @@ extension BrowserViewController {
                 report.accessibilityLabel = "rest"
                 lines.append(
                     "\(run.name) want=\(want ? 1 : 0) button=\(debugMessagesButtonSelected ? 1 : 0) owner=\(isMessagesOpen ? 1 : 0) "
-                        + "shown=\(debugMessagesShown ? 1 : 0) page=\(debugPageTakesTouches ? 1 : 0) mid=\(mid) pops=\(pops) popAt=\(popAt) unseen=\(unseen) done=\(done) "
+                        + "shown=\(debugMessagesShown ? 1 : 0) page=\(debugPageTakesTouches ? 1 : 0) mid=\(mid) pops=\(pops) popAt=\(popAt) unseen=\(unseen) cut=\(cut) done=\(done) "
                         + "tabs=\(session.tabs.userTabCount(private: false)) form=\(messagesShowsInPane ? "pane" : "surface") chrome=\(debugChromeShown ? 1 : 0) gone=\(debugMessagesGone ? 1 : 0) "
                         + "frames=\(watch.frames),late\(watch.late),worst\(Int((watch.worst * 1000).rounded())),wide\(wide) view=\(debugMessagesViewState)"
                 )
@@ -343,6 +358,7 @@ extension BrowserViewController {
     private func debugDrawn(_ candidate: UIView?, in root: CALayer?) -> DebugDrawnMotion.Sample? {
         guard let candidate, candidate.window != nil, let root else { return nil }
         var opacity: CGFloat = 1
+        var opacityAnimated = false
         var moved: [String] = []
         var walk: UIView? = candidate
         var depth = 0
@@ -350,7 +366,12 @@ extension BrowserViewController {
             guard let drawn = current.layer.presentation(), !drawn.isHidden else { return nil }
             opacity *= CGFloat(drawn.opacity)
             // For a pop's trace: which animations move the chain (depth:key).
-            for key in current.layer.animationKeys() ?? [] { moved.append("\(depth):\(key.suffix(14))") }
+            for key in current.layer.animationKeys() ?? [] {
+                moved.append("\(depth):\(key.suffix(14))")
+                if !opacityAnimated, let animation = current.layer.animation(forKey: key), Self.debugAnimatesOpacity(animation) {
+                    opacityAnimated = true
+                }
+            }
             if let mask = current.layer.mask, let keys = mask.animationKeys(), !keys.isEmpty { moved.append("\(depth):mask") }
             walk = current.superview
             depth += 1
@@ -359,7 +380,21 @@ extension BrowserViewController {
         var rect = drawn.convert(drawn.bounds, to: root)
         if let mask = drawn.mask { rect = rect.intersection(drawn.convert(mask.frame, to: root)) }
         guard !rect.isNull else { return nil }
-        return .init(rect: rect, opacity: opacity, root: root.bounds, moved: moved.joined(separator: "+"))
+        return .init(
+            rect: rect, opacity: opacity, root: root.bounds,
+            moved: moved.joined(separator: "+"), opacityAnimated: opacityAnimated
+        )
+    }
+
+    /// True when `animation` can change a layer's opacity: an opacity property animation,
+    /// a group containing one, or any transition.
+    private static func debugAnimatesOpacity(_ animation: CAAnimation) -> Bool {
+        if animation is CATransition { return true }
+        if let property = animation as? CAPropertyAnimation { return property.keyPath == "opacity" }
+        if let group = animation as? CAAnimationGroup {
+            return group.animations?.contains { debugAnimatesOpacity($0) } == true
+        }
+        return false
     }
 
     /// The crossfade `candidate` is drawn inside, hidden or not: a container's fade transition of
@@ -471,6 +506,29 @@ private final class DebugFrameWatch: NSObject {
     }
 }
 
+/// Records whether the run's window scene entered the background while the run was tapping.
+@MainActor
+private final class DebugBackgroundObserver: NSObject {
+    private(set) var entered = false
+
+    init(scene: UIScene?) {
+        super.init()
+        guard let scene else { return }
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(didEnterBackground),
+            name: UIScene.didEnterBackgroundNotification, object: scene
+        )
+    }
+
+    @objc private func didEnterBackground() {
+        entered = true
+    }
+
+    func stop() {
+        NotificationCenter.default.removeObserver(self)
+    }
+}
+
 /// One of Messages' views, frame by frame as drawn: a pop is a frame where it jumps, or comes into
 /// or goes out of sight in place.
 ///
@@ -520,6 +578,8 @@ private final class DebugDrawnMotion {
         var root: CGRect
         /// The animations on its chain, for a pop's trace.
         var moved = ""
+        /// Some layer on its chain carries an animation that can change opacity.
+        var opacityAnimated = false
         /// How far into sight it is: the smaller side of what shows inside the window, 0 when
         /// nothing wider and taller than 2 pt does.
         var depth: CGFloat {
@@ -554,6 +614,7 @@ private final class DebugDrawnMotion {
     private var speed: (moved: [CGFloat], long: CGFloat, short: CGFloat)?
     private var speedFromRest: (bound: CGFloat, long: CGFloat)?
     private var opacityBackstop = DebugOpacityBackstop()
+    private var steadyOpacity = DebugSteadyOpacity()
     private static let omega = 2 * CGFloat.pi / 0.32
     private static let slack: CGFloat = 1.1
 
@@ -583,7 +644,7 @@ private final class DebugDrawnMotion {
             speed = nil
             speedFromRest = nil
             opacityBackstop.reset()
-            if let sample { _ = opacityBackstop.add(sample.opacity, at: time.read) }
+            steadyOpacity.reset()
             return
         }
         // How far apart the two frames were made: at most `long`, at least `short`.
@@ -594,11 +655,12 @@ private final class DebugDrawnMotion {
             speed = nil
             speedFromRest = nil
             opacityBackstop.reset()
+            steadyOpacity.reset()
         case (nil, let now?):
             speed = nil
             speedFromRest = (pull * slack * long, long)
             opacityBackstop.reset()
-            _ = opacityBackstop.add(now.opacity, at: time.read)
+            steadyOpacity.reset()
             let reach = 0.5 * pull * long * long * slack + 2
             if now.depth > reach, now.opacity > 0.05 + 12 * long {
                 pop("in,f\(frame),d\(Int(now.depth)),max\(Int(reach)),o\(Self.text(now.opacity))")
@@ -607,6 +669,7 @@ private final class DebugDrawnMotion {
             speed = nil
             speedFromRest = nil
             opacityBackstop.reset()
+            steadyOpacity.reset()
             if before.depth > 0, before.opacity > 0.05 + 12 * long {
                 pop("out,f\(frame),d\(Int(before.depth)),o\(Self.text(before.opacity))")
             }
@@ -615,12 +678,20 @@ private final class DebugDrawnMotion {
                 speed = nil
                 speedFromRest = nil
                 opacityBackstop.reset()
-                _ = opacityBackstop.add(now.opacity, at: time.read)
+                steadyOpacity.reset()
                 return
             }
-            if opacityBackstop.isEmpty { _ = opacityBackstop.add(before.opacity, at: previous.time.read) }
-            if opacityBackstop.add(now.opacity, at: time.read) {
-                pop("opacity,f\(frame),\(Self.text(before.opacity))>\(Self.text(now.opacity))")
+            if steadyOpacity.isEmpty { _ = steadyOpacity.add(before.opacity, animated: before.opacityAnimated) }
+            if steadyOpacity.add(now.opacity, animated: now.opacityAnimated) {
+                pop("snap,f\(frame),\(Self.text(before.opacity))>\(Self.text(now.opacity))")
+            }
+            if before.opacityAnimated || now.opacityAnimated {
+                if opacityBackstop.isEmpty { _ = opacityBackstop.add(before.opacity, at: previous.time.read) }
+                if opacityBackstop.add(now.opacity, at: time.read) {
+                    pop("opacity,f\(frame),\(Self.text(before.opacity))>\(Self.text(now.opacity))")
+                }
+            } else {
+                opacityBackstop.reset()
             }
             let moved = zip(now.edges, before.edges).map { $0 - $1 }
             if short < long / 2, moved.contains(where: { abs($0) > 2 }) { wide += 1 }
@@ -694,6 +765,27 @@ struct DebugOpacityBackstop {
     }
 }
 
+/// Opacity with no opacity animation on the chain must stay steady: any step over 0.02 between two
+/// un-animated frames is a snap, regardless of read timing.
+/// - Catches flashes during an ordinary spring (e.g. 1 -> 0.5 -> 1) below the backstop's 0.75 (Codex SR31).
+/// - Catches discrete snaps even when a read stall expires the read-dated backstop (Codex r78).
+/// - Reserves the relaxed backstop for actual opacity animations, pairing with `DebugFadeCheck`'s post-background check (Codex r78).
+struct DebugSteadyOpacity {
+    static let most: CGFloat = 0.02
+    private var last: (opacity: CGFloat, animated: Bool)?
+
+    var isEmpty: Bool { last == nil }
+
+    mutating func reset() { last = nil }
+
+    /// Adds a frame's opacity and whether an opacity animation was on the chain; true when it is a snap.
+    mutating func add(_ opacity: CGFloat, animated: Bool) -> Bool {
+        defer { last = (opacity, animated) }
+        guard let last, !last.animated, !animated else { return false }
+        return abs(opacity - last.opacity) > Self.most
+    }
+}
+
 /// What the app asked of the surface's opacity (Reduce Motion's fade), checked as asked, not as
 /// sampled: each fade's from and to values, duration and timing, and the state it was asked for.
 /// - `fast`: the fade's curve at its steepest moves faster than 12 a second.
@@ -727,11 +819,19 @@ struct DebugFadeCheck {
     private var current = false
     private var previousCurrent = false
     private var againstFrames = 0
+    /// The last opacity drawn on screen for the surface, in the layer's time.
+    private var lastDrawn: (opacity: CGFloat, time: CFTimeInterval)?
 
     /// The surface was drawn again for a change: what follows (a fade, or none) is its move now.
     mutating func rendered() {
         previousCurrent = current
         current = false
+    }
+
+    /// What the surface drew on a frame, in the layer's time: re-establishes continuity for the
+    /// first fade after the background when no fade timeline is left (Codex r78).
+    mutating func drawn(_ opacity: CGFloat, at time: CFTimeInterval) {
+        lastDrawn = (opacity, time)
     }
 
     /// A fade asked for at `now` (the layer's time), its `start` nil until it begins.
@@ -746,12 +846,17 @@ struct DebugFadeCheck {
             current = false
             previousCurrent = false
             againstFrames = 0
+            lastDrawn = nil
             return
         }
         if let last, previousCurrent {
             let expected = Self.value(of: last, at: now)
             if abs(fade.from - expected) > Self.limit / 60 {
                 issues.append("jump,from\(Self.text(fade.from)),was\(Self.text(expected))")
+            }
+        } else if let drawn = lastDrawn {
+            if abs(fade.from - drawn.opacity) > Self.limit * CGFloat(max(now - drawn.time, 0)) + Self.limit / 60 {
+                issues.append("jump,from\(Self.text(fade.from)),drawn\(Self.text(drawn.opacity))")
             }
         }
         last = fade

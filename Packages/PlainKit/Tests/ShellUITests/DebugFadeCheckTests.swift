@@ -116,5 +116,59 @@ struct DebugFadeCheckTests {
         var flash = DebugOpacityBackstop()
         #expect(zip([0.0, 0.0, 1.0], [0.0, 0.017, 0.034]).filter { flash.add($0, at: $1) }.count == 1)
     }
+
+    /// A brief drop during an ordinary spring (no opacity animation: Codex SR31): 1 -> 0.5 -> 1
+    /// stays under the backstop's 0.75 threshold, so `DebugSteadyOpacity` catches it.
+    @Test func aFlashDuringASpringIsCaught() {
+        var steady = DebugSteadyOpacity()
+        #expect(!steady.add(1, animated: false))
+        #expect(steady.add(0.5, animated: false))
+        #expect(steady.add(1, animated: false))
+    }
+
+    /// An instantaneous snap with no opacity animation is caught regardless of read delay
+    /// (Codex r78: a 100 ms read stall would expire the timed backstop).
+    @Test func aSnapReadLateIsCaught() {
+        var steady = DebugSteadyOpacity()
+        #expect(!steady.add(0, animated: false))
+        #expect(steady.add(1, animated: false))
+    }
+
+    /// Opacity moving under an opacity animation (and settling once it finishes) is not a snap.
+    @Test func anAnimatedFadeIsNotASnap() {
+        var steady = DebugSteadyOpacity()
+        let samples: [(CGFloat, Bool)] = [(0, true), (0.3, true), (0.6, true), (1, true), (1, false)]
+        #expect(samples.filter { steady.add($0.0, animated: $0.1) }.isEmpty)
+    }
+
+    /// The first fade back from the background has no fade timeline, so it is judged against the
+    /// foreground presentation sample drawn before it (Codex r78).
+    @Test func theFirstFadeBackFromTheBackgroundIsJudgedAgainstWhatIsDrawn() {
+        var check = DebugFadeCheck()
+        ask(&check, fade(from: 0, to: 1), at: 10, begin: 10, wanted: true)
+        ask(&check, fade(from: 1, to: 0), at: 10.1, wanted: false, seen: false)
+        check.drawn(0.5, at: 12)
+        ask(&check, fade(from: 1, to: 0), at: 12.016, wanted: false)
+        #expect(check.issues.count == 1)
+        #expect(check.issues.first?.hasPrefix("jump") == true)
+    }
+
+    /// Too fast a fade asked in the background is still caught.
+    @Test func aFastFadeInTheBackgroundIsStillCaught() {
+        var check = DebugFadeCheck()
+        ask(&check, fade(from: 0, to: 1, duration: 0.01), at: 10, wanted: true, seen: false)
+        #expect(check.issues.count == 1)
+        #expect(check.issues.first?.hasPrefix("fast") == true)
+    }
+
+    /// Once back in the foreground, subsequent fades are checked against the resumed timeline.
+    @Test func jumpCheckingResumesAfterTheBackground() {
+        var check = DebugFadeCheck()
+        ask(&check, fade(from: 1, to: 0), at: 10, wanted: false, seen: false)
+        ask(&check, fade(from: 0, to: 1), at: 12, begin: 12.03, wanted: true)
+        ask(&check, fade(from: 0.5, to: 0), at: 12.1, wanted: false)
+        #expect(check.issues.count == 1)
+        #expect(check.issues.first?.hasPrefix("jump") == true)
+    }
 }
 #endif

@@ -63,7 +63,12 @@ final class MessagesButtonTapsTests: XCTestCase {
             sideways.toggle()
             XCUIDevice.shared.orientation = sideways ? .landscapeLeft : .portrait
         }
-        check(finish(app, runs: script))
+        let text = finish(app, runs: script)
+        check(text)
+        for line in text.split(separator: "\n") where line != "done" {
+            let cut = line.split(separator: " ").first { $0.hasPrefix("cut=") }.map { String($0.dropFirst(4)) }
+            XCTAssertEqual(cut, "1", "the interruption landed while the run moved (\(line))")
+        }
         app.terminate()
     }
 
@@ -81,7 +86,12 @@ final class MessagesButtonTapsTests: XCTestCase {
             pause(1.2)
             app.activate()
         }
-        check(finish(app, runs: script))
+        let text = finish(app, runs: script)
+        check(text)
+        for line in text.split(separator: "\n") where line != "done" {
+            let cut = line.split(separator: " ").first { $0.hasPrefix("cut=") }.map { String($0.dropFirst(4)) }
+            XCTAssertEqual(cut, "1", "the interruption landed while the run moved (\(line))")
+        }
         app.terminate()
     }
 

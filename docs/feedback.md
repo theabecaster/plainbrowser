@@ -95,9 +95,13 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   - **UI tests (`LaunchTests/testReturnAfterALongTimeOpensAFreshSearchThatOpensANewTab`):**
     hit one 60 s idle stall while typing after the `TestAnimationIdle` idle fix. Cause is open.
   - **UI tests (`SwipeBackTests/testConversationContentSwipePopsOffABubble`, quarantined):**
-    flakes on the iPhone 17 simulator under load: after a short swipe that springs back, the long
-    full-width swipe reaches the Messages list and then the conversation returns. Cause (a
-    cancelled interactive pop followed by a second pop that reaches the list and returns) is open.
+    a 24-run probe on the iPhone 17 simulator under load reproduced the bounce twice. In both,
+    UIKit's own interactive content pop cancelled at release (68 % complete, negative completion
+    velocity) with no app code or re-push running. The test's long swipe ends with a hold that slows
+    the finger near UIKit's complete-or-cancel boundary; owed: a release UIKit always completes.
+  - **`server/internal/flowtest` X1 log secret check (NOTE):**
+    does not register the signed Apple notification payloads (JWTs) built in `apple_flow_test.go`
+    (around lines 315 and 350), so logging one would not be caught. Owed: register them as secrets.
 
 - **reset-extra: review findings left open at merge (lead, 2026-12-12):**
   the lead accepted these non-blocking review findings as follow-ups (lane `account-session-object` for the lifecycle ones):

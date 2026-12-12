@@ -277,7 +277,8 @@ final class CommentMentionTapTests: XCTestCase {
         try skipUnlessAWideWindowIsPossible()
         let app = launch(thread: "shared", later: true)
         let window = app.windows.firstMatch
-        try XCTSkipUnless(window.frame.width >= 600, "needs a wide window (Wide test plan)")
+        // The split this test builds needs two panes, which fit from 750 pt.
+        try XCTSkipUnless(window.frame.width >= 750, "needs room for two panes (IPadSplitTests: 750 pt)")
         app.go(to: server.address("/a"), heading: "Page A")
         app.pickInTabsMenu("menu.newTab")
         app.go(to: server.address("/b"), heading: "Page B")

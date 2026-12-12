@@ -33,6 +33,18 @@ import Testing
         #expect(other.account == .signedOut)
     }
 
+    /// The account push opens Notices over whatever the Passport presented (My Code, the
+    /// scanner): nothing stays over it (review 125-2).
+    @Test func notificationsOpenNoticesOverEverythingThePassportPresents() {
+        let coordinator = make(PassportFixtureService.banned(rule: 6))
+        coordinator.notices = NoticesCenter(client: NoticesClient(transport: NoticesFixtureServer(now: { Date() })))
+        coordinator.showsMyCode = true
+        coordinator.showsScanner = true
+        coordinator.open(.notices)
+        #expect(coordinator.path == [.notices])
+        #expect(!coordinator.showsMyCode && !coordinator.showsScanner && coordinator.found == nil && coordinator.entry == nil)
+    }
+
     /// The support link is the build's own server's: Plain Dev's never points at production.
     @Test func theSupportLinkFollowsTheBuildsServer() {
         #expect(PassportEnvironment.dev.supportURL.absoluteString == "https://dev.plainbrowser.com/support")

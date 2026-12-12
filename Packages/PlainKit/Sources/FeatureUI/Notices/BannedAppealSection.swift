@@ -18,6 +18,9 @@ struct BannedAppealSection: View {
     var onOpenNotices: (() -> Void)?
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// This window's state: on an iPad, another window can keep Plain active while this one is
+    /// in the background (review 125-1).
+    @Environment(\.scenePhase) private var scenePhase
     @State private var asked = false
     /// The last acknowledgment of the ban's entry failed; `retries` asks again.
     @State private var ackFailed = false
@@ -47,7 +50,7 @@ struct BannedAppealSection: View {
                     .transition(.opacity)
                     // Drawn and in view, at each revision it shows: no toast says it again (another
                     // entry's toast waits). Out of view it is told when it scrolls back in.
-                    .task(id: inView ? ban.key : nil) { if inView { notices.told([ban.key]) } }
+                    .task(id: visible ? ban.key : nil) { if visible { notices.told([ban.key]) } }
                 standing(ban, shown.standing)
                     .transition(.opacity)
             } else {
@@ -88,7 +91,7 @@ struct BannedAppealSection: View {
         .onScrollVisibilityChange(threshold: 0.5) { inView = $0 }
         // The ban's entry counts as on screen only while the section is in view (an appeal's
         // answer acknowledges through it); another ban in the same place moves the count.
-        .onChange(of: inView ? notices.banShown?.notice.id : nil) { _, id in count(id) }
+        .onChange(of: visible ? notices.banShown?.notice.id : nil) { _, id in count(id) }
         .onDisappear {
             inView = false
             count(nil)
@@ -108,7 +111,7 @@ struct BannedAppealSection: View {
         // is the one acknowledged. A read that brought the entry restarts it with the entry
         // held, so it is not forced twice. Leaving the screen cancels it: nothing off screen is
         // acknowledged.
-        .task(id: BanAsk(ban: standingBan?.key, retry: retries, inView: inView)) {
+        .task(id: BanAsk(ban: standingBan?.key, retry: retries, inView: visible)) {
             if !asked {
                 await notices.refresh(force: standingBan == nil)
                 guard !Task.isCancelled else { return }
@@ -144,13 +147,16 @@ struct BannedAppealSection: View {
         counted = id
     }
 
+    /// In view in a window in front: only then is the ban's entry seen.
+    private var visible: Bool { inView && scenePhase == .active }
+
     /// The standing ban's entry as held, drawn or not.
     private var standingBan: ModerationNotice? { notices.standingBan }
 
     /// True when the ban's entry is drawn, or there is none. Only while the section is in view,
     /// checked as each acknowledgment leaves.
     private func acknowledgeBan() async -> Bool {
-        await notices.acknowledgeBan(stillShown: { _ in inView })
+        await notices.acknowledgeBan(stillShown: { _ in visible })
     }
 
     /// Asked and not answered yet: the server may still turn the link into the appeal.

@@ -1099,6 +1099,68 @@ import Testing
         #expect(await server.entry("b1")?.seen == false)
     }
 
+    /// The same after a kill: the owed ban drawn is not toasted by the next launch, while the
+    /// server still counts it unseen. Once the server moves it on, the guard goes (review 124-2).
+    @Test func anOwedBanDrawnIsNotToastedAfterAKill() async throws {
+        let (defaults, name) = Self.scratchDefaults()
+        defer { defaults.removePersistentDomain(forName: name) }
+        let server = NoticesFixtureServer(now: { Self.now })
+        await server.add(ModerationNotice(id: "b1", rev: 1, kind: .ban, rule: 3, basis: .messages, at: Self.now), toast: true)
+        let before = Self.relaunch(server, defaults)
+        await before.becameActive()
+        await server.fail("seen", with: .offline)
+        #expect(await before.acknowledgeBan(stillShown: { _ in true }) == false)
+        let owed = try #require(before.banShown)
+        before.told([owed.notice.key])
+        // Killed here.
+        let after = Self.relaunch(server, defaults)
+        await after.becameActive()
+        #expect(await after.claimToast() == nil, "drawn before the kill: no toast")
+        #expect(await server.entry("b1")?.seen == false)
+        // A newer revision is news again.
+        await server.operatorChanges("b1") { $0.rule = 4 }
+        let later = Self.relaunch(server, defaults)
+        await later.becameActive()
+        #expect(await later.claimToast()?.rev == 2)
+        // Signed out: nothing kept.
+        later.reset()
+        #expect(defaults.array(forKey: NoticesCenter.drawnUnseenKey) == nil)
+    }
+
+    /// An older revision's acknowledgment that fails after the newer one's failed never puts the
+    /// older revision back as the one owed: the newer ban keeps its appeal (review 124-1).
+    @Test func anOlderBanAcknowledgmentFailingLastLeavesTheNewerOwed() async throws {
+        let (server, center) = Self.make()
+        await server.add(ModerationNotice(id: "b1", rev: 1, kind: .ban, rule: 3, basis: .messages, at: Self.now), toast: true)
+        await center.becameActive()
+        await server.holdSeen(true)
+        let first = Task { await center.acknowledgeBan(stillShown: { _ in true }) }
+        do {
+            #expect(try await Self.held(server, 1), "revision 1's acknowledgment went")
+            await server.operatorChanges("b1") { $0.rule = 4 }
+            await center.refresh(force: true)
+            #expect(center.standingBan?.rev == 2)
+            await server.fail("seen", with: .offline)
+            await server.fail("seen", with: .offline)
+            let second = Task { await center.acknowledgeBan(stillShown: { _ in true }) }
+            #expect(try await Self.held(server, 2), "revision 2's acknowledgment went")
+            // Revision 2's fails first, then revision 1's.
+            let held = await server.heldRequests.map(\.id)
+            await server.release(held[1])
+            #expect(await second.value == false)
+            #expect(center.owedBan?.rev == 2)
+            await server.release(held[0])
+        } catch {
+            await server.holdSeen(false)
+            await server.releaseSeen()
+            throw error
+        }
+        await server.holdSeen(false)
+        #expect(await first.value == false)
+        #expect(center.owedBan?.rev == 2, "the newer ban stays owed")
+        #expect(center.banShown?.notice.rev == 2, "and shows with its appeal")
+    }
+
     /// Ask for a Review on a ban whose acknowledgment is owed opens the field at once, and the
     /// acknowledgment is tried again then.
     @Test func askForAReviewOnAnOwedBanOpensAndAcknowledges() async throws {
@@ -1834,6 +1896,22 @@ import Testing
     }
 
     /// Clear History and Data takes the unsent words, here and as kept.
+    /// A huge paste is kept across a kill only up to its bound, so no keystroke saves it whole;
+    /// the field still holds all of it (review 125-3).
+    @Test func aHugeDraftIsKeptOnlyToItsBound() async throws {
+        let (defaults, name) = Self.scratchDefaults()
+        defer { defaults.removePersistentDomain(forName: name) }
+        let server = NoticesFixtureServer(now: { Self.now })
+        await server.add(Self.removed(), seen: true)
+        let center = Self.relaunch(server, defaults)
+        await center.becameActive()
+        center.startAppeal("r1")
+        let paste = String(repeating: "a", count: FixedChoices.noticesDraftKeptCharacters * 2)
+        center.drafts["r1"] = paste
+        #expect(center.drafts["r1"]?.count == paste.count)
+        #expect(Self.relaunch(server, defaults).drafts["r1"]?.count == FixedChoices.noticesDraftKeptCharacters)
+    }
+
     @Test func clearingTakesTheDrafts() async throws {
         let (defaults, name) = Self.scratchDefaults()
         defer { defaults.removePersistentDomain(forName: name) }

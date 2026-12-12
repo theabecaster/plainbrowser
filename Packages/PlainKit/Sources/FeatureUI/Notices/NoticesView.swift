@@ -20,7 +20,13 @@ struct NoticesView: View {
     var onEmpty: () -> Void = {}
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// This window's state: on an iPad, another window can keep Plain active while this one is
+    /// in the background, where nothing is seen (review 125-1).
+    @Environment(\.scenePhase) private var scenePhase
     @State private var showsWait = false
+    /// Placeholders on screen in this list: they ask for their acknowledgment only while this
+    /// window is in front, and again when it comes back.
+    @State private var placeholders: Set<String> = []
     /// This screen, for the appeal field that takes the keyboard back (`NoticesCenter.typingIn`).
     @State private var screen = UUID()
 
@@ -48,15 +54,21 @@ struct NoticesView: View {
                             .transition(arrival)
                             // Drawn, at each revision it shows: a toast for it would tell it twice
                             // (one never scrolled to keeps its toast).
-                            .task(id: notice.key) { center.told([notice.key]) }
+                            .task(id: front ? notice.key : nil) { if front { center.told([notice.key]) } }
                             .onAppear { center.rowAppeared(notice.id) }
                             .onDisappear { center.rowDisappeared(notice.id) }
                     } else {
                         // Not acknowledged yet: a quiet placeholder until the server agrees it
                         // was shown (only entries that come on screen are acknowledged).
                         PendingNoticeRow()
-                            .onAppear { center.entryAppeared(notice) }
-                            .onDisappear { center.entryDisappeared(notice.id, on: screen) }
+                            .onAppear {
+                                placeholders.insert(notice.id)
+                                if front { center.entryAppeared(notice) }
+                            }
+                            .onDisappear {
+                                placeholders.remove(notice.id)
+                                center.entryDisappeared(notice.id, on: screen)
+                            }
                             .transition(.opacity)
                     }
                 }
@@ -100,6 +112,17 @@ struct NoticesView: View {
         // Every entry went (retracted while the screen was up): nothing to stay for.
         .onChange(of: center.notices.isEmpty) { _, empty in if empty, center.line == nil, !center.isWorking { onEmpty() } }
         .onDisappear { center.screenClosed(screen) }
+        // This window went behind: its placeholders are no longer seen. Back in front, they ask
+        // again.
+        .onChange(of: front) { _, now in
+            for id in placeholders.sorted() {
+                if now {
+                    if let notice = center.notice(id), !center.isDrawable(notice) { center.entryAppeared(notice) }
+                } else {
+                    center.entryDisappeared(id, on: screen)
+                }
+            }
+        }
         .environment(\.noticesScreen, screen)
         .animation(reduceMotion ? nil : Motion.quick, value: center.line)
         // The wait, and the end of the list's next page (its wait or Try Again).
@@ -128,6 +151,9 @@ struct NoticesView: View {
             if center.availability == .unavailable || (center.notices.isEmpty && center.line == nil) { onEmpty() }
         }
     }
+
+    /// This window is in front: what it draws can be seen.
+    private var front: Bool { scenePhase == .active }
 
     /// What shows after the rows: the first wait, another page's wait, or its Try Again.
     private var tail: String { "\(showsWait)|\(center.next != nil)|\(center.pageFailed)" }

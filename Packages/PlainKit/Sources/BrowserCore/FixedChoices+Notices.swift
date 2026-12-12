@@ -63,4 +63,8 @@ extension FixedChoices {
     public static let noticesLimitWaitMax: TimeInterval = 86_400
     /// The person's own comment shows this many lines on an entry; a tap shows it whole.
     public static let noticesTextLines = 6
+    /// An appeal draft is kept across a quit up to this many characters, ten times what an
+    /// appeal may hold: the words are saved as they are typed, and a huge paste (which cannot be
+    /// sent before it is cut down) must not make every keystroke save it whole (review 125-3).
+    public static let noticesDraftKeptCharacters = 10_000
 }

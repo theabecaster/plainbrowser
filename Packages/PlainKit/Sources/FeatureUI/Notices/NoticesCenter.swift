@@ -87,6 +87,11 @@ public final class NoticesCenter {
     /// The account's session ended (`reset`): the shell takes down the toast it shows for it.
     @ObservationIgnored public var onReset: (() -> Void)?
     @ObservationIgnored private var toldAt: [ModerationNotice.Key: Int] = [:]
+    /// Revisions drawn here that the server still counts unseen (the ban shown while its
+    /// acknowledgment is owed): never toasted later, a relaunch included (review 124-2). Kept
+    /// across a quit (`drawnUnseenKey`) until the server counts it seen or moves it on, or the
+    /// account signs out.
+    @ObservationIgnored private var drawnUnseen: Set<ModerationNotice.Key> = []
     public private(set) var isLoadingMore = false
     /// Under way: the first read, or acknowledging what the screen is about to draw.
     public private(set) var isWorking = false
@@ -137,6 +142,8 @@ public final class NoticesCenter {
     static let pendingKey = "notices.pendingToasts"
     /// Where the drafts are kept across a quit (with `defaults`).
     static let draftsKey = "notices.drafts"
+    /// Where `drawnUnseen` is kept across a quit (with `defaults`).
+    static let drawnUnseenKey = "notices.drawnUnseen"
     @ObservationIgnored private var lastRead: Date?
     @ObservationIgnored private var reading: Task<Void, Never>?
     @ObservationIgnored private var readingID = 0
@@ -220,6 +227,31 @@ public final class NoticesCenter {
             drafts[id] = text
             if let phase = saved["phase"] as? String, let rev = saved["rev"] as? Int { targets[id] = (phase, rev) }
         }
+        for saved in defaults?.array(forKey: Self.drawnUnseenKey) as? [[String: Any]] ?? [] {
+            guard let id = saved["id"] as? String, let rev = saved["rev"] as? Int else { continue }
+            drawnUnseen.insert(.init(id: id, rev: rev))
+        }
+    }
+
+    private func setDrawnUnseen(_ keys: Set<ModerationNotice.Key>) {
+        guard keys != drawnUnseen else { return }
+        drawnUnseen = keys
+        guard let defaults else { return }
+        if keys.isEmpty {
+            defaults.removeObject(forKey: Self.drawnUnseenKey)
+        } else {
+            defaults.set(keys.sorted { ($0.id, $0.rev) < ($1.id, $1.rev) }.map { ["id": $0.id, "rev": $0.rev] as [String: Any] }, forKey: Self.drawnUnseenKey)
+        }
+    }
+
+    /// Only what the server still counts unseen at the revision drawn: an entry it counted seen,
+    /// moved on or took away needs no guard. One the list does not hold now is kept.
+    private func pruneDrawnUnseen() {
+        setDrawnUnseen(drawnUnseen.filter { key in
+            guard ledger.isCurrent(key.id) else { return true }
+            guard let entry = ledger.entry(key.id) else { return false }
+            return entry.rev == key.rev && !entry.seen
+        })
     }
 
     /// Clear History and Data: every unsent appeal's words go, here and as kept. A field still
@@ -233,7 +265,8 @@ public final class NoticesCenter {
     private func saveDrafts() {
         guard let defaults else { return }
         let list: [[String: Any]] = drafts.filter { !$0.value.isEmpty }.sorted { $0.key < $1.key }.map { id, text in
-            var saved: [String: Any] = ["id": id, "text": text]
+            // Bounded, so a huge paste costs each keystroke no more than a long appeal.
+            var saved: [String: Any] = ["id": id, "text": String(text.prefix(FixedChoices.noticesDraftKeptCharacters))]
             if let target = targets[id] {
                 saved["phase"] = target.phase
                 saved["rev"] = target.rev
@@ -308,7 +341,9 @@ public final class NoticesCenter {
         guard generation == self.generation else { return false }
         if done {
             if owedBan == held.key { owedBan = nil }
-        } else {
+        } else if standingBan?.key == held.key {
+            // Only the ban as it stands now: an older revision's failure that ends after a newer
+            // one's never puts the older one back (review 124-1).
             owedBan = held.key
         }
         return done
@@ -618,6 +653,7 @@ public final class NoticesCenter {
         tapOpensNext = nil
         listFresh = false
         toldAt = [:]
+        setDrawnUnseen([])
         onTold = nil
         let ended = onReset
         onReset = nil
@@ -1036,7 +1072,7 @@ public final class NoticesCenter {
         var out = owed.filter { !ids.contains($0.id) }
         for key in batch {
             // Drawn before at this revision: told already, nothing owed.
-            guard toldAt[key] == nil, let entry = ledger.entry(key.id), entry.rev == key.rev, entry.toast, !entry.seen,
+            guard toldAt[key] == nil, !drawnUnseen.contains(key), let entry = ledger.entry(key.id), entry.rev == key.rev, entry.toast, !entry.seen,
                   let kind = NoticeRules.toastKind(entry) else { continue }
             let toast = Toast(id: entry.id, kind: kind, host: entry.host, session: session, rev: entry.rev, claimedAt: toldTick)
             keep(toast)
@@ -1124,6 +1160,13 @@ public final class NoticesCenter {
         toldTick += 1
         onTold?(keys)
         for key in keys { toldAt[key] = toldTick }
+        // Drawn though the server has not counted it seen (no acknowledgment landed): kept, so
+        // a later launch does not toast what the person read.
+        let unseen = keys.filter { key in
+            guard let entry = ledger.entry(key.id), entry.rev == key.rev else { return false }
+            return !entry.seen && !acknowledged.contains(key)
+        }
+        if !unseen.isEmpty { setDrawnUnseen(drawnUnseen.union(unseen)) }
         // Kept for later, or a claim or a row's acknowledgment under way: told now, so no later
         // open or launch says it again. This account's only: another's entry is not this one.
         let ended = kept.filter { $0.session == session && keys.contains(.init(id: $0.id, rev: $0.rev)) }
@@ -1145,7 +1188,9 @@ public final class NoticesCenter {
         }
         // A revision already drawn here is not told again: the ban shown while its
         // acknowledgment was owed is unseen on the server, yet the person read it (review 122-1).
-        return NoticeRules.toastCandidate(notices.filter { toldAt[$0.key] == nil })
+        // Drawn before a relaunch too (review 124-2).
+        pruneDrawnUnseen()
+        return NoticeRules.toastCandidate(notices.filter { toldAt[$0.key] == nil && !drawnUnseen.contains($0.key) })
     }
 
     // MARK: Appeals

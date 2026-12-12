@@ -844,9 +844,12 @@ extension AppDatabase {
             }
             let value: SyncSnapshot.Value = excluded
                 ? .excluded : try Self.payload(for: entity, now: now, in: db).map { .value($0) } ?? .gone
-            let devicePurgeHeld = entity.kind == .device && pending == nil && (try Data.fetchOne(
-                db, sql: "SELECT value FROM \(Schema.syncState) WHERE key = ?", arguments: [SyncSchema.devicePurgedKey]
-            ) != nil)
+            var devicePurgeHeld = false
+            if entity.kind == .device, pending == nil {
+                devicePurgeHeld = try Data.fetchOne(
+                    db, sql: "SELECT value FROM \(Schema.syncState) WHERE key = ?", arguments: [SyncSchema.devicePurgedKey]
+                ) != nil
+            }
             return SyncSnapshot(
                 value: value, pending: pending, systemFields: row?["systemFields"], lastHash: row?["lastHash"],
                 devicePurgeHeld: devicePurgeHeld)

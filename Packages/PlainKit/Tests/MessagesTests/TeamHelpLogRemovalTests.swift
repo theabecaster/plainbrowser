@@ -281,13 +281,16 @@ struct TeamHelpLogRemovalTests {
         func fail(_ what: String) -> String { "\(what) (ops \(trace.joined(separator: ",")))" }
         /// Delete events not yet delivered.
         var events = 0
-        /// The service on a delete's event (MessagesService.teamChatDeleted): the log's owner ends
-        /// the leases from before the delete the engine owes, and the service closes those chats
-        /// and the chats still opening; then the erase.
+        /// The service on a delete's event (MessagesService.teamChatDeleted): it reads the erase the
+        /// engine owes; the log's owner ends the leases from before that delete, and the service
+        /// closes those chats and the chats still opening; then the erase.
         func deliver() {
             let now = store, id = storeID, close = closer(storeID)
-            world.queue {
-                switch await engine.peek() {
+            world.queue { process in
+                // The service reads the engine (it may wait), and a stopped process acts no more.
+                let state = await engine.state()
+                guard await world.process == process else { return }
+                switch state {
                 case .owed(let token):
                     let ended = await now.deleted(file, through: token)
                     await world.closeByEvent(ended.union([0]), serial: TeamEraseToken.serial(token), store: id, file: file)
@@ -325,7 +328,7 @@ struct TeamHelpLogRemovalTests {
                 switch rng.next() % 4 {
                 case 0:
                     let now = store, close = closer(storeID)
-                    world.queue { await now.eraseIfOwed(file, close: close) }
+                    world.queue { _ in await now.eraseIfOwed(file, close: close) }
                 case 1:
                     events += 1
                 default:
@@ -362,7 +365,7 @@ struct TeamHelpLogRemovalTests {
                 let service = {
                     world.closeAll(store: now, storeID: storeID, file: file)
                     now.leave()
-                    world.queue { await now.retire(left: true) }
+                    world.queue { _ in await now.retire(left: true) }
                 }
                 if rng.next() % 2 == 0 {
                     service()
@@ -371,10 +374,9 @@ struct TeamHelpLogRemovalTests {
                     now.gate.admit()
                     service()
                 }
-                world.queue { await now.eraseIfOwed(file, close: close) }
+                world.queue { _ in await now.eraseIfOwed(file, close: close) }
             case 10:
                 // A relaunch: the old process stops, and the account's ready starts the erase.
-                await world.queued?.value
                 await store.retire()
                 world.relaunched()
                 events = 0
@@ -527,8 +529,6 @@ private actor SuspendingEngine {
     }
 
     func owe(_ owed: String) { token = owed }
-    /// The record now, without waiting (the service's read on a delete's event).
-    func peek() -> TeamHelpEraseState { token.map { .owed($0) } ?? .none }
     func failNext(_ count: Int) { failReads = count }
     func dropNextAck() { dropAcks = 1 }
 }
@@ -573,14 +573,19 @@ private final class Removal: @unchecked Sendable {
     /// Signed out, and no chat opened since: the account's folder must stay gone.
     private(set) var mustStayGone = false
     private var tasks: [Task<Void, Never>] = []
-    /// The service's calls on the store, in order (`MessagesService.inTeamLog`).
+    /// The service's calls on the store, in order (`MessagesService.inTeamLog`). A call may wait
+    /// on the engine, so later calls wait too.
     private(set) var queued: Task<Void, Never>?
+    /// Moves when the process stops: its queued calls never run.
+    private(set) var process = 0
 
-    func queue(_ op: @escaping @Sendable () async -> Void) {
+    func queue(_ op: @escaping @Sendable (_ process: Int) async -> Void) {
         let previous = queued
+        let mine = process
         let next = Task {
             await previous?.value
-            await op()
+            guard self.process == mine else { return }
+            await op(mine)
         }
         queued = next
         tasks.append(next)
@@ -679,8 +684,10 @@ private final class Removal: @unchecked Sendable {
         for id in chats.keys { chats[id]?.fresh = false }
     }
 
-    /// The old process is gone with its chats.
+    /// The old process is gone with its chats and its queued calls.
     func relaunched() {
+        process += 1
+        queued = nil
         for id in chats.keys {
             chats[id]?.closed = true
             chats[id]?.fresh = false

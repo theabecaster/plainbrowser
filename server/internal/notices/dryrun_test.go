@@ -152,9 +152,12 @@ func m2s(args []string) string {
 func TestDryRunEveryBranch(t *testing.T) {
 	e := newEnv(t)
 	n := 0
+	var made []*user
 	fresh := func() *user {
 		n++
-		return e.user("d" + itoa(n))
+		u := e.user("d" + itoa(n))
+		made = append(made, u)
+		return u
 	}
 	at := func(u *user) string { return "@" + u.handle }
 	ctx := context.Background()
@@ -246,6 +249,19 @@ func TestDryRunEveryBranch(t *testing.T) {
 			e.seen(a, ev.ID, ev.Rev)
 			return []string{"comments", "restore", c.String(), "--account", at(a), "--rev", itoa(ev.Rev)}
 		}},
+		{"restore silent", "person none - push:none email:none; closed 0; bucket none; if ", func() []string {
+			a := fresh()
+			c := e.post(a, "x")
+			e.report(fresh(), c)
+			e.mustOps("comments", "remove", c.String(), "--account", at(a), "--rule", "6", "--silent", "--reason", "bulk spam")
+			return []string{"comments", "restore", c.String(), "--account", at(a), "--rev", e.commentRev(c)}
+		}},
+		{"restore silent, mistake", "person none - push:none email:none; closed 0; bucket none; if ", func() []string {
+			a := fresh()
+			c := e.post(a, "x")
+			e.mustOps("comments", "remove", c.String(), "--account", at(a), "--rule", "6", "--silent", "--reason", "bulk spam")
+			return []string{"comments", "restore", c.String(), "--account", at(a), "--rev", e.commentRev(c), "--mistake"}
+		}},
 		{"restore retracted", "person none - push:none email:none; closed 0; bucket none; if ", func() []string {
 			a := fresh()
 			c := e.post(a, "x")
@@ -314,7 +330,15 @@ func TestDryRunEveryBranch(t *testing.T) {
 			return []string{"appeals", "reverse", id, "--account", at(a), "--rev", e.str(`SELECT rev::text FROM mod_events WHERE id::text = $1`, id)}
 		}},
 	} {
-		d, _ := e.dryThenWrite(c.name, c.setup(), e.tok("dry"+itoa(i)+"x"))
+		start := len(made)
+		args := c.setup()
+		users := made[start:]
+		before := map[*user]map[string]listedEntry{}
+		for _, u := range users {
+			before[u] = e.listed(u)
+		}
+		d, _ := e.dryThenWrite(c.name, args, e.tok("dry"+itoa(i)+"x"))
+		e.matchesNotices(c.name, d["effects"], users, before)
 		if got := summary(t, d["effects"]); got != c.want {
 			t.Errorf("%s: effects\n got  %s\n want %s", c.name, got, c.want)
 		}
@@ -345,6 +369,25 @@ func TestDryRunGroupsReporters(t *testing.T) {
 	r := m["effects"].(map[string]any)["recipients"].([]any)[0].(map[string]any)
 	if r["shown"] != "when_notices_on" || len(m["tells"].([]any)) != 0 {
 		t.Fatalf("notices off: %v", m)
+	}
+	// Every recipient, of every kind of write, waits for the routes.
+	dd := off.post(bo, "y")
+	off.report(off.user("rx"), dd)
+	for _, args := range [][]string{
+		{"comments", "remove", dd.String(), "--account", "@bo", "--rule", "6"},
+		{"ban", "@bo", "--rule", "3", "--reason", "account"},
+	} {
+		m := off.dry(args)
+		recips := m["effects"].(map[string]any)["recipients"].([]any)
+		if len(recips) == 0 {
+			t.Fatalf("notices off, %v: no recipient", args)
+		}
+		for _, x := range recips {
+			if x.(map[string]any)["shown"] != "when_notices_on" {
+				t.Fatalf("notices off, %v: %v", args, m)
+			}
+		}
+		off.opsJSON(append(withOp(args, off.tok(args[0]+"off")), "--expect-effects", m["effects_digest"].(string))...)
 	}
 }
 
@@ -500,6 +543,16 @@ func TestDryRunFlags(t *testing.T) {
 	fails("invalid", append(withOp(hold, e.tok("x")), "--dry-run")...)
 	fails("invalid", append(slices.Clone(hold), "--json", "--dry-run", "--expect-effects", strings.Repeat("0", 64))...)
 	fails("invalid", "ops", "cancel", "--json", "--dry-run")
+	// Arguments that do not parse: still the dry run's object.
+	fails("invalid", "ban", "@ana", "--json", "--dry-run", "--rule")
+	fails("invalid", "ban", "@ana", "--rule", "3", "--rule", "4", "--reason", "account", "--json", "--dry-run")
+	fails("invalid", "ban", "@ana", "--rule", "3", "--json", "--dry-run", "--rule", "--reason", "account")
+	fails("invalid", append(slices.Clone(hold), "--json", "--dry-run", "--note-b64", "!!not-base64!!")...)
+	// A used op beside --dry-run: refused, its row never looked up.
+	used := e.post(ana, "used")
+	e.opsJSON("comments", "hold", used.String(), "--account", "@ana", "--json", "--op", e.tok("used"))
+	fails("invalid", "comments", "hold", used.String(), "--account", "@ana", "--json", "--op", e.tok("used"), "--dry-run")
+	fails("invalid", "comments", "hold", used.String(), "--account", "@ana", "--json", "--dry-run", "--op", e.tok("used"), "--op", e.tok("used"))
 	fails("wrong_env", append(slices.Clone(hold), "--json", "--dry-run", "--expect-env", "dev")...)
 	fails("wrong_tells", append(slices.Clone(hold), "--json", "--dry-run", "--expect-tells", "app")...)
 	held := e.post(ana, "held")
@@ -532,5 +585,78 @@ func TestDryRunFlags(t *testing.T) {
 	caps := decode(t, e.mustOps("capabilities", "--json"))
 	if !slices.Contains(caps["capabilities"].([]any), any("dry_run")) {
 		t.Fatalf("capabilities: %v", caps)
+	}
+}
+
+// listedEntry is one entry of a person's notices list, as the app reads it.
+type listedEntry struct {
+	rev   float64
+	kind  string
+	toast bool
+}
+
+// listed is the account's notices list (GET /v1/account/notices), by id.
+func (e *env) listed(u *user) map[string]listedEntry {
+	e.t.Helper()
+	r := e.notices(u)
+	if r.Body["next"] != nil && r.Body["next"] != "" {
+		e.t.Fatalf("the list of @%s has more pages", u.handle)
+	}
+	out := map[string]listedEntry{}
+	for _, n := range r.list("notices") {
+		out[n["id"].(string)] = listedEntry{rev: n["rev"].(float64), kind: n["kind"].(string), toast: n["toast"] == true}
+	}
+	return out
+}
+
+// matchesNotices checks the effects a write reported against what the
+// notices API shows each account after it: a person reported "none" has no
+// new or changed entry; "quiet" one, with no toast; "entry" one, with its
+// toast. Every other account's new or changed entries are reporters'
+// "Report reviewed" entries, quiet, as many as the reporter groups count.
+func (e *env) matchesNotices(name string, eff any, users []*user, before map[*user]map[string]listedEntry) {
+	e.t.Helper()
+	people := map[string]map[string]any{}
+	reporters := 0
+	for _, x := range eff.(map[string]any)["recipients"].([]any) {
+		r := x.(map[string]any)
+		if r["role"] == "person" {
+			people[r["account"].(map[string]any)["id"].(string)] = r
+			continue
+		}
+		if r["entry"] != "quiet" || r["app_alert"] != false {
+			e.t.Fatalf("%s: a reporter group: %v", name, r)
+		}
+		reporters += int(r["count"].(float64))
+	}
+	seen := 0
+	for _, u := range users {
+		var changed []listedEntry
+		for id, x := range e.listed(u) {
+			if b, ok := before[u][id]; !ok || b.rev != x.rev {
+				changed = append(changed, x)
+			}
+		}
+		p, ok := people[u.id.String()]
+		if !ok {
+			for _, x := range changed {
+				if x.kind != "report" || x.toast {
+					e.t.Fatalf("%s: @%s was told something unreported: %+v", name, u.handle, changed)
+				}
+			}
+			seen += len(changed)
+			continue
+		}
+		delete(people, u.id.String())
+		want := 0
+		if p["entry"] != "none" {
+			want = 1
+		}
+		if len(changed) != want || (want == 1 && (changed[0].kind == "report" || changed[0].toast != (p["app_alert"] == true) || (p["entry"] == "entry") != changed[0].toast)) {
+			e.t.Fatalf("%s: @%s: reported %v, the app shows %+v", name, u.handle, p, changed)
+		}
+	}
+	if len(people) != 0 || seen != reporters {
+		e.t.Fatalf("%s: persons not checked %v; reporters' entries %d, reported %d", name, people, seen, reporters)
 	}
 }

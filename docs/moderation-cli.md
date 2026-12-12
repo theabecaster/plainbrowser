@@ -676,6 +676,8 @@ holds.
 - `--dry-run` needs `--json` (without it: refused, nothing runs), and refuses `--op`,
   `--expect-effects` and `--database` (`invalid`); `ops cancel` refuses it. `--expect-env` and
   `--expect-tells` are checked as for the write.
+- `--dry-run` is read from the arguments before they are parsed: every refusal of a dry run, an
+  argument that does not parse included, is a dry run's error object, and no op is looked up.
 - A refusal is the write's own error object (`stale_rev`, `not_found`, `refused`, `invalid`,
   `wrong_env`, `wrong_tells`, `internal`) with `"dry_run": true`, `"op": null` and
   `"changed": false`; exit 1.
@@ -699,8 +701,9 @@ Effects = {
     "role": "person" | "reporter",    // the person decided on; a reporter told the report was reviewed
     "account": Account | null,        // null for reporters: they are grouped
     "count": 1,                       // reporters with the same effects, in one group
-    "entry": "none" | "quiet" | "entry",   // the person's list: nothing listed (a silent removal, a
-                                      // retraction), an entry with no app alert (a hold, a hold
+    "entry": "none" | "quiet" | "entry",   // the person's list, by the notices API's own rules:
+                                      // nothing listed (a decision that is or stays silent, a
+                                      // retracted one), an entry with no app alert (a hold, a hold
                                       // reversed, "Report reviewed"), or one with an app alert
     "shown": "now" | "when_notices_on",    // the app's routes are on now, or the entry waits for them
     "app_alert": true | false,        // the app alerts the person (the decision's toast)

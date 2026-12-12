@@ -84,6 +84,9 @@ def listed_tests(path):
             ids.append(ident)
     if len({test_key(i) for i in ids}) != len(ids):
         sys.exit("a test is listed more than once (several configurations)")
+    # A list in a shape this does not read names nothing it can check: unreadable, never empty.
+    if not ids:
+        sys.exit("the list names no test in the shape xcodebuild writes (values[].enabledTests[])")
     return ids
 
 

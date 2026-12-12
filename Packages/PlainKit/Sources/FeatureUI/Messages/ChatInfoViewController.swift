@@ -124,8 +124,14 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     /// item no longer shows in the tab (covered by the visit, an Undo Send, a delete, a Hide from
     /// another phone, an edit that took the address out). Quick Look and Share hold one item; the
     /// viewer is asked for the photos it can show (a message's media leave only with it).
-    private var openedItem: String?
-    private var openedTab: ChatGalleryTab?
+    private lazy var lease: ChatInfoOpenLease = {
+        let lease = ChatInfoOpenLease(host: self)
+        lease.onRevoke = { [weak self] in self?.viewerPictures.cancelAll() }
+        #if DEBUG
+        lease.onChange = { [weak self] in self?.changedForTest() }
+        #endif
+        return lease
+    }()
     /// The page being read for each tab; the viewer waits for it.
     private var pageTasks: [ChatGalleryTab: Task<Bool, Never>] = [:]
     private let notice = ChatGalleryNotice()
@@ -233,6 +239,9 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     /// What `tab` shows now: the loaded items the visit does not cover, and whether Show All
     /// goes above them (design §6).
     private func shown(_ tab: ChatGalleryTab) -> ChatGalleryRules.Shown {
+        #if DEBUG
+        wholeListPassesForTest += 1
+        #endif
         Self.shown(tabs[tab] ?? TabData(), cover: coverNow())
     }
 
@@ -370,6 +379,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             guard let self else { return }
             let pinned = await self.model.galleryPinned(tab, in: self.conversation, includeHidden: true)
             var items = [ChatGalleryItem]()
+            items.reserveCapacity(wanted)
             var cursor: ChatGalleryCursor?
             var next: ChatGalleryCursor?
             repeat {
@@ -392,6 +402,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             // A page asked for meanwhile waits for the next read again when there is one.
             let readOn = self.tabs[tab]?.moreAsked == true
             fresh.moreAsked = readOn && changedMeanwhile
+            Self.releaseLater(self.tabs[tab])
             self.tabs[tab] = fresh
             // The page asked for meanwhile starts first, so the landing's plan is worked out from
             // the tab as it then stays (loading) until that page lands with its own plan.
@@ -416,7 +427,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
                         self.movePinned(moving)
                     }
                 }
-                self.closeIfGone()
+                self.closeIfGone(tab)
                 Signposts.signposter.endInterval(Signposts.messagesGalleryReadAgainApply, landing)
                 #if DEBUG
                 self.readAgainAppliesForTest.append(ContinuousClock.now - landed)
@@ -441,6 +452,9 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     /// Tells the visit every item loaded, one entry per message: marked or not by the chat's
     /// marks, carrying media or not.
     private func noteItems() {
+        #if DEBUG
+        wholeListPassesForTest += 1
+        #endif
         guard !closed else { return }
         let marks = model.summary(conversation)?.hiddenMessageIDs
         notedMarks = marks
@@ -499,7 +513,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         moveWaiting = false
         pinMotion = nil
         openWhenHere = nil
-        closeOpened()
+        lease.revoke()
         pictures.cancelAll()
         for ticket in linkTickets.values { ticket.cancel() }
         linkTickets = [:]
@@ -734,6 +748,16 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         )
     }
 
+    /// A large value a landing replaces (the old list, its lookups, its snapshot) is let go off
+    /// the main thread: freeing 2,400 items is main-thread work too (lead: a landing under a
+    /// frame). Held a moment, so the main thread's own references are gone first.
+    nonisolated static func releaseLater<T: Sendable>(_ value: T) {
+        Task.detached(priority: .utility) {
+            try? await Task.sleep(for: .milliseconds(200))
+            withExtendedLifetime(value) {}
+        }
+    }
+
     /// The snapshot last applied, and a count of applies: a plan's `steps` are applied only on top
     /// of the snapshot they were worked out from.
     private var appliedSnapshot: NSDiffableDataSourceSnapshot<Section, Item>?
@@ -837,6 +861,9 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     /// Applies the list now, worked out on the main thread: for what must show at once (the
     /// visit, a Hide, a tab change, a Pin's move).
     private func apply(animated: Bool) {
+        #if DEBUG
+        wholeListPassesForTest += 1
+        #endif
         planTurn += 1
         planning = false
         // The whole snapshot: a Pin's move is one item moving between sections, and the tab
@@ -900,6 +927,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         // leaves the list (covered, gone), which goes at once.
         if moveWaiting, Set(byID.keys).isSubset(of: plan.shownIDs) { return }
         appliedKey = key
+        Self.releaseLater((byID, byMedia, appliedSnapshot))
         byID = plan.byID
         byMedia = plan.byMedia
         let steps = plan.basis == listApplies ? plan.steps : nil
@@ -949,6 +977,9 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         } else {
             // The whole snapshot draws again what changed, prepared cells included, and what
             // changed earlier while its cell was off screen.
+            #if DEBUG
+            wholeListPassesForTest += 1
+            #endif
             var snapshot = plan.snapshot
             let waiting = redrawOnShow.map { Item.gallery($0) }.filter { snapshot.indexOfItem($0) != nil }
             if !waiting.isEmpty { snapshot.reconfigureItems(waiting) }
@@ -958,7 +989,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         #if DEBUG
         listAppliesForTest.append((ContinuousClock.now - listStarted, steps != nil))
         #endif
-        if openedTab == key.tab { closeIfGone(shown: (plan.shownIDs, plan.shownMessages)) } else { closeIfGone() }
+        lease.check(key.tab, ids: plan.shownIDs, messages: plan.shownMessages)
         #if DEBUG
         changedForTest()
         #endif
@@ -1598,13 +1629,12 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         case .file(let file):
             switch file.state {
             case .ready:
-                guard let url = file.file, canPresentOver else { return }
+                guard let url = file.file, lease.canOpen else { return }
                 Signposts.signposter.emitEvent(Signposts.messagesGalleryOpenItem, "file")
-                noteOpened(item)
                 quickLookFile = url
                 let preview = QLPreviewController()
                 preview.dataSource = self
-                presentOver(preview, animated: true)
+                lease.open(preview, holding: .item(item.id), from: selectedTab, animated: true)
             case .remote:
                 Signposts.signposter.emitEvent(Signposts.messagesLoadMedia, "gallery-file")
                 model.loadGalleryItem(item, in: conversation)
@@ -1624,11 +1654,8 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             openWhenHere = item.id
             return
         }
-        guard canPresentOver else { return }
+        guard lease.canOpen else { return }
         Signposts.signposter.emitEvent(Signposts.messagesGalleryOpenItem, "viewer")
-        noteOpened(item)
-        // The viewer names its own photo: any of the tab's may show there.
-        openedItem = nil
         viewerPictures.cancelAll()
         let viewer = MediaViewerController(items: items, index: start, source: self, pictures: viewerPictures)
         // Save and Share go through the gallery's gate, as every action on an item does.
@@ -1664,7 +1691,8 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             }
             return []
         }
-        presentOver(viewer, animated: false)
+        // The viewer names its own photo: any of the tab's may show there.
+        lease.open(viewer, holding: .viewer, from: selectedTab, animated: false)
     }
 
     /// What joins the viewer's end: the items after the last one it was given, in the gallery's
@@ -1699,92 +1727,17 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         )
     }
 
-    /// Something of `item`'s opens over Info.
-    private func noteOpened(_ item: ChatGalleryItem) {
-        openedItem = item.id
-        openedTab = selectedTab
-    }
-
     /// The viewer's own pictures: everything in them stops when what is open closes.
     private let viewerPictures = ChatMediaPictures()
 
-    /// Something of an item's opens over Info (the viewer, Quick Look, Share). A close asked for
-    /// while it is still being presented (a Hide that lands as it opens) waits for the end of the
-    /// presentation, as UIKit drops a dismissal asked for during one (tier1-n).
-    private func presentOver(_ controller: UIViewController, animated: Bool) {
-        guard canPresentOver else { return }
-        presentingOver = true
-        present(controller, animated: animated) { [weak self] in
-            guard let self else { return }
-            self.presentingOver = false
-            if self.closeWhenPresented {
-                self.closeWhenPresented = false
-                self.closeOpened()
-            }
-            #if DEBUG
-            self.changedForTest()
-            #endif
-        }
-        // Refused by UIKit (Info off screen, or leaving): no completion comes, nothing is opening.
-        if presentedViewController !== controller {
-            presentingOver = false
-            closeWhenPresented = false
-            openedItem = nil
-            openedTab = nil
-        }
-    }
-
-    private var presentingOver = false
-    private var closeWhenPresented = false
-
-    /// Nothing is open or opening over Info: a second open (two held taps let go apart) is
-    /// dropped, as UIKit would refuse it without a word (review code-14).
-    private var canPresentOver: Bool { presentedViewController == nil && !presentingOver }
-
-    private func closeOpened() {
-        viewerPictures.cancelAll()
-        openedItem = nil
-        openedTab = nil
-        if presentingOver {
-            // Hidden at once, in the frame the item leaves; dismissed once it has come
-            // (independent review 11).
-            presentedViewController?.view.alpha = 0
-            closeWhenPresented = true
-            return
-        }
-        guard let presented = presentedViewController, !presented.isBeingDismissed else { return }
-        if let viewer = presented as? MediaViewerController {
-            #if DEBUG
-            viewer.closeNow { [weak self] in self?.changedForTest() }
-            #else
-            viewer.closeNow()
-            #endif
-        } else {
-            #if DEBUG
-            presented.dismiss(animated: false) { [weak self] in self?.changedForTest() }
-            #else
-            presented.dismiss(animated: false)
-            #endif
-        }
-    }
-
-    /// What is open over Info closes once its item no longer shows in its tab: covered by the
-    /// visit (in the same frame as the tiles leave), unsent, deleted, hidden from another phone.
-    private func closeIfGone(shown planned: (ids: Set<String>, messages: Set<UUID>)? = nil) {
-        guard let tab = openedTab, let presented = presentedViewController, !presented.isBeingDismissed else { return }
-        let shown = planned ?? {
-            let shown = shown(tab)
-            let all = shown.pinned + shown.items
-            return (Set(all.map(\.id)), Set(all.map(\.message)))
-        }()
-        if let viewer = presented as? MediaViewerController {
-            // The viewer holds every photo it can page to: any of them covered or gone closes it.
-            if !viewer.messages.isSubset(of: shown.messages) { closeOpened() }
-        } else if let openedItem, !shown.ids.contains(openedItem) {
-            // Quick Look or Share: their one item, not its message (an edit can take one address
-            // out of a message that keeps another; independent review 10).
-            closeOpened()
-        }
+    /// What is open over Info ends once what it holds no longer shows in its tab: covered by the
+    /// visit (in the same frame as the tiles leave), unsent, deleted, hidden from another phone,
+    /// edited out. Worked out only when the lease is open and from `tab`.
+    private func closeIfGone(_ tab: ChatGalleryTab) {
+        guard lease.isOpen, lease.tab == tab else { return }
+        let shown = shown(tab)
+        let all = shown.pinned + shown.items
+        lease.check(tab, ids: Set(all.map(\.id)), messages: Set(all.map(\.message)))
     }
 
     private func showAll() {
@@ -2032,7 +1985,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             #endif
             return
         }
-        guard canPresentOver else {
+        guard lease.canOpen else {
             #if DEBUG
             shareOutcomeForTest = "something else is open"
             #endif
@@ -2042,11 +1995,10 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         shareOutcomeForTest = "presented"
         #endif
         Signposts.signposter.emitEvent(Signposts.messagesGalleryAction, "share")
-        noteOpened(item)
         let sheet = UIActivityViewController(activityItems: [shared], applicationActivities: nil)
         sheet.popoverPresentationController?.sourceView = cell
         sheet.popoverPresentationController?.sourceRect = cell.bounds
-        presentOver(sheet, animated: true)
+        lease.open(sheet, holding: .item(item.id), from: selectedTab, animated: true)
     }
 
     /// The cell showing the item now, brought on screen when it is listed but scrolled away.
@@ -2146,6 +2098,13 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
 
     /// Actions held at the gate now.
     var heldForTest: Int { held.count }
+    /// Passes over the whole loaded list on the main thread (a plan, the visit's notes, a filter
+    /// of what shows, a whole snapshot handed to the list): none belongs in a read again's landing.
+    private(set) var wholeListPassesForTest = 0
+    /// What is open over Info for an item, and whether it is still coming.
+    var leaseForTest: (holds: ChatInfoOpenLease.Holds?, isOpen: Bool, presenting: Bool) { (lease.holds, lease.isOpen, lease.presenting) }
+    /// The viewer open now, if any.
+    var viewerForTest: MediaViewerController? { presentedViewController as? MediaViewerController }
     /// What the last Share did: presented, or why not.
     private(set) var shareOutcomeForTest = ""
     /// A page was asked for while the tab on show is read again, and waits for its landing.

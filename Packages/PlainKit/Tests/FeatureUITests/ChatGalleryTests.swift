@@ -526,6 +526,103 @@ import UIKit
         try await until(controller, "Share closes") { controller.presentedViewController == nil }
     }
 
+    /// One owner for what acts on or stays open over an item (lead, 2026-12-11; findings class A,
+    /// ten rounds): random runs of taps, Share, Save, Pin, Quick Look, closes by hand, Undo
+    /// Sends, covers and uncovers, with the model's reads held and let go at random. After every
+    /// step that settles: nothing is open for an item gone or covered, and no action issued on an
+    /// item already gone or covered ran (a Save saved nothing, a Pin pinned nothing).
+    @MainActor @Test(arguments: [1, 2, 3, 4, 5, 6] as [UInt64])
+    func nothingActsOnOrStaysOpenForAGoneItem(_ seed: UInt64) async throws {
+        var random = SplitMix(seed: seed &* 0x9e37_79b9)
+        let model = MessagesFixtureModel(.hidden)
+        let chat = MessagesFixtureModel.MediaConversation.ivy
+        let host = StubHost()
+        host.hidesMedia = false
+        let (controller, window) = try await openInfo(model, chat, host: host)
+        defer { window.isHidden = true }
+        var unsent = Set<UUID>()
+        // What each action was issued on, and the item's state then.
+        let saves = SaveLog()
+        var pins: [(id: String, goneThen: Bool)] = []
+        func gone(_ message: UUID) -> Bool { unsent.contains(message) || host.covered.contains(message) }
+        func pick() -> ChatGalleryItem? {
+            let listed = controller.listedForTest.sorted { $0.id < $1.id }
+            return listed.isEmpty ? nil : listed[Int.random(in: 0..<listed.count, using: &random)]
+        }
+        func settle(_ step: Int) async throws {
+            model.holdsGalleryReads = false
+            try await until(controller, "seed \(seed) step \(step) settles", each: { controller.view.layoutIfNeeded() }) {
+                !controller.readingForTest && controller.heldForTest == 0 && !controller.leaseForTest.presenting
+                    && saves.entries.allSatisfy { $0.answer != nil }
+            }
+            // Nothing open for an item gone or covered.
+            if controller.leaseForTest.isOpen, let holds = controller.leaseForTest.holds {
+                switch holds {
+                case .item(let id):
+                    let item = try #require(controller.listedForTest.first { $0.id == id }, "seed \(seed) step \(step): open for an unlisted item")
+                    #expect(!gone(item.message), "seed \(seed) step \(step): open for a gone or covered item")
+                case .viewer:
+                    let held = controller.viewerForTest?.messages ?? []
+                    #expect(held.allSatisfy { !gone($0) }, "seed \(seed) step \(step): the viewer holds a gone or covered photo")
+                }
+            }
+            // No action issued on a gone item ran.
+            for save in saves.entries where save.goneThen { #expect(save.answer == false, "seed \(seed) step \(step): saved \(save.id) after it went") }
+            for pin in pins where pin.goneThen {
+                #expect(model.galleryPins[chat]?.contains(pin.id) != true, "seed \(seed) step \(step): pinned \(pin.id) after it went")
+            }
+        }
+        for step in 0..<60 {
+            switch Int.random(in: 0..<12, using: &random) {
+            case 0, 1:
+                if let item = pick() { controller.tapForTest(item.id) }
+            case 2:
+                if let item = pick() { controller.shareForTest(item.id) }
+            case 3:
+                if let item = pick(), item.media?.file != nil {
+                    let at = saves.entries.count
+                    saves.entries.append((item.id, gone(item.message), nil))
+                    controller.saveForTest(item.id) { saves.entries[at].answer = $0 }
+                }
+            case 4:
+                if let item = pick(), !item.isPinned, model.galleryPins[chat]?.contains(item.id) != true {
+                    pins.append((item.id, gone(item.message)))
+                    controller.pinForTest(item.id, true)
+                }
+            case 5:
+                if let item = pick(), !gone(item.message) {
+                    unsent.insert(item.message)
+                    model.unsend(item.message, in: chat)
+                }
+            case 6:
+                if let item = pick() {
+                    host.covered.insert(item.message)
+                    host.changed?()
+                }
+            case 7:
+                if let message = host.covered.randomElement(using: &random) {
+                    host.covered.remove(message)
+                    host.changed?()
+                }
+            case 8:
+                model.holdsGalleryReads.toggle()
+            case 9:
+                // Closed by hand.
+                controller.presentedViewController?.dismiss(animated: false)
+            case 10:
+                controller.pickForTest([ChatGalleryTab.media, .files][Int.random(in: 0..<2, using: &random)])
+            default:
+                try await settle(step)
+            }
+        }
+        try await settle(60)
+    }
+
+    /// Saves issued in a random run, and their answers.
+    @MainActor final class SaveLog {
+        var entries: [(id: String, goneThen: Bool, answer: Bool?)] = []
+    }
+
     enum GateAction: String, CaseIterable, Sendable { case tap, save, share, pin }
     enum ReadPhase: String, CaseIterable, Sendable { case settled, changeNotTakenIn, readUnderWay }
 
@@ -884,9 +981,13 @@ import UIKit
     /// A tap during a read again never feels slow, and the read again's landing never holds a
     /// scroll frame (lead): with all 2,400 of Trail Crew's photos and videos listed, each change
     /// reads every page again; an action meanwhile is held only while its one item is read, and
-    /// the landing's plan (the diff included) is worked out off the main thread. The worst hold
-    /// and the worst landing's main-thread time are printed for the report.
-    @MainActor @Test func aHeldTapAndAReadAgainStayUnderAFrameOnTheLargeGallery() async throws {
+    /// the landing's plan (the diff included) is worked out off the main thread. Random rounds
+    /// (lead, 2026-12-11; findings class B): a pin, an unpin, a download landing; through each
+    /// round no pass over the whole list runs on the main thread. The worst hold and the worst
+    /// landing's main-thread time are printed for the report.
+    @MainActor @Test(arguments: [7, 8] as [UInt64])
+    func aHeldTapAndAReadAgainStayUnderAFrameOnTheLargeGallery(_ seed: UInt64) async throws {
+        var random = SplitMix(seed: seed &* 0x2545_f491)
         let model = MessagesFixtureModel(.gallery)
         let chat = MessagesFixtureModel.GalleryConversation.crew
         let host = StubHost()
@@ -907,15 +1008,32 @@ import UIKit
         let listed = controller.listedForTest
         try #require(listed.count >= 2_400, "the whole gallery listed")
         // Save's targets: photos and videos here to save (review code-12).
-        let saveable = listed.filter { $0.media?.state == .ready && $0.media?.file != nil }
-        let rounds = 8
+        let saveable = listed.filter { $0.media?.state == .ready && $0.media?.file != nil }.sorted { $0.id < $1.id }
+        var remote = listed.filter { $0.media?.state == .remote }.sorted { $0.id < $1.id }
+        var pinnedHere = [ChatGalleryItem]()
+        let rounds = 12
         try #require(saveable.count >= rounds)
         for round in 0..<rounds {
-            // A change: a pin elsewhere in the list. Info has not taken it in, then reads it again.
-            let other = listed[(round * 97 + 500) % listed.count]
-            model.setGalleryPinned(round % 2 == 0, item: other, in: chat)
+            // A change Info has not taken in, then reads again: a pin, an unpin of one pinned
+            // here, or a download that lands (the tile's content changes in place).
+            let passes = controller.wholeListPassesForTest
+            switch Int.random(in: 0..<3, using: &random) {
+            case 0 where !pinnedHere.isEmpty:
+                model.setGalleryPinned(false, item: pinnedHere.removeLast(), in: chat)
+            case 1 where !remote.isEmpty:
+                let item = remote.removeLast()
+                model.loadGalleryItem(item, in: chat)
+                // The download lands later, on its own; this round's read waits for it.
+                try await until(controller, "round \(round): the download lands") { controller.readingForTest }
+            default:
+                var at = Int.random(in: 0..<listed.count, using: &random)
+                while listed[at].isPinned || pinnedHere.contains(where: { $0.id == listed[at].id }) { at = (at + 1) % listed.count }
+                let other = listed[at]
+                pinnedHere.append(other)
+                model.setGalleryPinned(true, item: other, in: chat)
+            }
             #expect(controller.readingForTest, "round \(round): a read is due")
-            let target = saveable[(round * 131 + 1_200) % saveable.count].id
+            let target = saveable[Int.random(in: 0..<saveable.count, using: &random)].id
             var answer: Bool?
             controller.saveForTest(target) { answer = $0 }
             #expect(controller.heldForTest == 1, "round \(round): the action is held")
@@ -923,6 +1041,7 @@ import UIKit
                 answer != nil && !controller.readingForTest && controller.heldForTest == 0
             }
             #expect(answer == true, "round \(round): the item is still there")
+            #expect(controller.wholeListPassesForTest == passes, "round \(round): no pass over the whole list on the main thread")
         }
         let holds = controller.holdsForTest
         let applies = controller.readAgainAppliesForTest
@@ -937,7 +1056,7 @@ import UIKit
         #expect(!applies.isEmpty)
         let worstHold = holds.max() ?? .zero
         let worstApply = applies.max() ?? .zero
-        print("gallery 3000 gate: \(holds.count) held actions, worst hold \(worstHold); \(applies.count) reads again over \(listed.count) items, worst landing on main \(worstApply)")
+        print("gallery 3000 gate (seed \(seed)): \(holds.count) held actions, worst hold \(worstHold); \(applies.count) reads again over \(listed.count) items, worst landing on main \(worstApply)")
         // A frame at 120 Hz is 8.3 ms; the bounds are wide for a shared test Mac's simulator, the
         // printed numbers are the report's.
         #expect(worstHold < .milliseconds(50), "worst hold \(worstHold)")

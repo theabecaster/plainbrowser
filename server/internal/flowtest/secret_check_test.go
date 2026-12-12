@@ -48,7 +48,7 @@ func hasTokenMatch(s, secret string) bool {
 	return false
 }
 
-var jsonEscapes = [256]byte{'n': '\n', 't': '\t', 'r': '\r', '"': '"', '\\': '\\', '/': '/'}
+var jsonEscapes = [256]byte{'b': '\b', 'f': '\f', 'n': '\n', 't': '\t', 'r': '\r', '"': '"', '\\': '\\', '/': '/'}
 
 func parseHex(s string) (rune, bool) {
 	var v rune
@@ -112,8 +112,8 @@ func normalizeLine(line string) string {
 }
 
 // findSecretInLogs scans newline-delimited logs for secret on token boundaries,
-// checking both the raw line and the normalized (JSON- and percent-unescaped)
-// line.
+// checking the raw line, the normalized (JSON- and percent-unescaped) line, and
+// the normalized line with '+' replaced by ' ' for query-encoded spaces.
 func findSecretInLogs(logs, secret string) (secretHit, bool) {
 	if secret == "" {
 		return secretHit{}, false
@@ -135,6 +135,11 @@ func findSecretInLogs(logs, secret string) (secretHit, bool) {
 			norm := normalizeLine(line)
 			matched = (norm != line && hasTokenMatch(norm, secret)) ||
 				(normSecret != secret && hasTokenMatch(norm, normSecret))
+			if !matched && strings.IndexByte(norm, '+') >= 0 {
+				spaced := strings.ReplaceAll(norm, "+", " ")
+				matched = hasTokenMatch(spaced, secret) ||
+					(normSecret != secret && hasTokenMatch(spaced, normSecret))
+			}
 		}
 		if matched {
 			first.Count++
@@ -211,6 +216,41 @@ func TestFindSecretInLogs(t *testing.T) {
 			wantCount: 1,
 			wantLine:  1,
 		},
+		{
+			name:      "json form feed escape",
+			logs:      `{"detail":"\f482910"}`,
+			secret:    code,
+			wantCount: 1,
+			wantLine:  1,
+		},
+		{
+			name:      "json backspace escape",
+			logs:      `{"detail":"\b482910"}`,
+			secret:    code,
+			wantCount: 1,
+			wantLine:  1,
+		},
+		{
+			name:      "spaced secret query-escaped",
+			logs:      `{"url":"https://plainbrowser.com/invite?invite_code=` + url.QueryEscape("abcd-efgh jkmn") + `"}`,
+			secret:    "abcd-efgh jkmn",
+			wantCount: 1,
+			wantLine:  1,
+		},
+		{
+			name:      "secret with literal plus raw",
+			logs:      `{"tok":"tok+482910"}`,
+			secret:    "tok+482910",
+			wantCount: 1,
+			wantLine:  1,
+		},
+		{
+			name:      "secret with literal plus query-escaped",
+			logs:      `{"url":"https://plainbrowser.com/?t=` + url.QueryEscape("tok+482910") + `"}`,
+			secret:    "tok+482910",
+			wantCount: 1,
+			wantLine:  1,
+		},
 	}
 
 	for _, tc := range cases {
@@ -260,9 +300,30 @@ func TestFindSecretInLogsSlogEscapes(t *testing.T) {
 		}
 
 		var buf bytes.Buffer
-		slog.New(slog.NewJSONHandler(&buf, nil)).Info("safe", "a", "n"+secret, "b", "t"+secret)
+		slog.New(slog.NewJSONHandler(&buf, nil)).Info("safe", "a", "n"+secret, "b", "t"+secret, "c", "f"+secret, "d", "b"+secret)
 		if hit, ok := findSecretInLogs(buf.String(), secret); ok {
-			t.Fatalf("literal n/t prefix matched: %+v", hit)
+			t.Fatalf("literal escape-letter prefix matched: %+v", hit)
+		}
+	})
+
+	t.Run("form feed and backspace marshaled through slog", func(t *testing.T) {
+		for _, tc := range []struct {
+			name string
+			val  string
+		}{
+			{"form feed", "\f" + secret},
+			{"backspace", "\b" + secret},
+		} {
+			marshaled, err := json.Marshal(tc.val)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var buf bytes.Buffer
+			slog.New(slog.NewJSONHandler(&buf, nil)).Info("err", "detail", string(marshaled))
+			hit, ok := findSecretInLogs(buf.String(), secret)
+			if !ok || hit.Line != 1 || hit.Count != 1 || hit.SecretLen != len(secret) {
+				t.Fatalf("%s: hit = %+v (ok=%v)", tc.name, hit, ok)
+			}
 		}
 	})
 

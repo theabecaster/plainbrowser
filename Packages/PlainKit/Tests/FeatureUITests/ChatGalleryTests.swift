@@ -396,7 +396,8 @@ import UIKit
     /// apply, a tab's data, a close): a wait for the event, never for time. `seconds` only guards
     /// against a hang. `each` runs at every change first (a layout, so cells come and go).
     @MainActor private func until(
-        _ controller: ChatInfoViewController, _ what: String, seconds: Double = 30, each: () -> Void = {}, _ condition: () -> Bool
+        _ controller: ChatInfoViewController, _ what: @autoclosure () -> String, seconds: Double = 30, each: () -> Void = {},
+        _ condition: () -> Bool
     ) async throws {
         each()
         if condition() { return }
@@ -409,8 +410,8 @@ import UIKit
                 return
             }
         }
-        Issue.record("timed out: \(what)")
-        throw TimedOut(what: what)
+        Issue.record("timed out: \(what())")
+        throw TimedOut(what: what())
     }
 
     /// Info over a window, its first page read, with nothing covered. The made-up store's
@@ -427,6 +428,18 @@ import UIKit
             !controller.listedForTest.isEmpty && !controller.readingForTest
         }
         return (controller, window)
+    }
+
+    /// Brings the Links tab's rows under Info's header on screen: the first rows (a pin, the
+    /// chat's own addresses) have no picture, Trail Crew's cards below do (tier1-n: no decode
+    /// began with only the first rows on screen). Waits until their pictures are being decoded:
+    /// a decode starts as its row is configured.
+    @MainActor private func showPicturedLinks(_ controller: ChatInfoViewController) async throws {
+        let list = controller.collectionView!
+        list.contentOffset.y = min(max(0, list.contentSize.height - list.bounds.height), list.contentOffset.y + list.bounds.height * 0.6)
+        try await until(controller, "link pictures are being decoded", each: { controller.view.layoutIfNeeded() }) {
+            controller.linkDecodes > 0
+        }
     }
 
     enum Opened: String, CaseIterable, Sendable { case share, viewer, quickLook, saveAskingPhotos }
@@ -458,7 +471,8 @@ import UIKit
         switch opened {
         case .share:
             controller.shareForTest(item.id)
-            #expect(controller.presentedViewController is UIActivityViewController)
+            // The sheet is presented on a later turn: waited for as Info reports it shown.
+            try await until(controller, "Share opens (\(controller.shareOutcomeForTest))") { controller.presentedViewController is UIActivityViewController }
         case .viewer:
             controller.tapForTest(item.id)
             try await until(controller, "the viewer opens") { controller.presentedViewController is MediaViewerController }
@@ -555,7 +569,11 @@ import UIKit
             case .save:
                 #expect(saved == !itemGoes, "\(what)")
             case .share:
-                #expect((controller.presentedViewController is UIActivityViewController) == !itemGoes, "\(what)")
+                if !itemGoes {
+                    try await until(controller, "\(what): Share opens (\(controller.shareOutcomeForTest))") { controller.presentedViewController is UIActivityViewController }
+                } else {
+                    #expect(controller.presentedViewController == nil, "\(what)")
+                }
             case .pin:
                 #expect((model.galleryPins[chat]?.contains(item.id) ?? false) == !itemGoes, "\(what)")
             }
@@ -582,6 +600,7 @@ import UIKit
         }
         let away = try #require(controller.listedForTest.first { controller.cellForTest($0.id) == nil })
         controller.shareForTest(away.id)
+        try await until(controller, "Share opens (\(controller.shareOutcomeForTest))") { controller.presentedViewController is UIActivityViewController }
         let sheet = try #require(controller.presentedViewController as? UIActivityViewController)
         let cell = try #require(controller.cellForTest(away.id), "brought on screen")
         let popover = try #require(sheet.popoverPresentationController)
@@ -675,7 +694,7 @@ import UIKit
         }
         let shared = try #require(controller.listedForTest.first { $0.link?.url.absoluteString == first })
         controller.shareForTest(shared.id)
-        try await until(controller, "Share opens") { controller.presentedViewController is UIActivityViewController }
+        try await until(controller, "Share opens (\(controller.shareOutcomeForTest))") { controller.presentedViewController is UIActivityViewController }
         #expect(await model.edit(message, text: "Map \(second)", mentions: [], in: chat))
         try await until(controller, "Share closes with its address") { controller.presentedViewController == nil }
         #expect(controller.listedForTest.contains { $0.message == message && $0.link?.url.absoluteString == second }, "the message stays, with its other address")
@@ -745,15 +764,15 @@ import UIKit
         defer { window.isHidden = true }
         controller.holdsLinkDecodesForTest = true
         controller.pickForTest(.links)
-        // A link's picture decode starts as its row is configured, after the apply that lists it.
-        try await until(controller, "the links are listed and their pictures decoding", each: { controller.view.layoutIfNeeded() }) {
-            controller.listedForTest.contains { $0.link != nil } && !controller.readingForTest && controller.linkDecodes > 0
+        try await until(controller, "the links are listed", each: { controller.view.layoutIfNeeded() }) {
+            controller.listedForTest.contains { $0.link != nil } && !controller.readingForTest
         }
+        try await showPicturedLinks(controller)
         // Not one of Trail Crew's pins: the held Pin must be what would pin it.
         let link = try #require(controller.listedForTest.first { $0.link != nil && !$0.isPinned && controller.cellForTest($0.id) != nil })
         try #require(model.galleryPins[chat]?.contains(link.id) != true)
         controller.shareForTest(link.id)
-        #expect(controller.presentedViewController is UIActivityViewController, "Share is open")
+        try await until(controller, "Share opens (\(controller.shareOutcomeForTest))") { controller.presentedViewController is UIActivityViewController }
         // A read again held, and an action waiting at the gate for it.
         model.holdsGalleryReads = true
         let other = try #require(controller.listedForTest.first { $0.id != link.id })
@@ -974,10 +993,10 @@ import UIKit
         // Decodes wait before they begin, so they are under way when the links are covered.
         controller.holdsLinkDecodesForTest = true
         controller.pickForTest(.links)
-        // A link's picture decode starts as its row is configured, after the apply that lists it.
-        try await until(controller, "the links are listed and their pictures decoding", each: { controller.view.layoutIfNeeded() }) {
-            !controller.listedForTest.allSatisfy { $0.link == nil } && !controller.readingForTest && controller.linkDecodes > 0
+        try await until(controller, "the links are listed", each: { controller.view.layoutIfNeeded() }) {
+            !controller.listedForTest.allSatisfy { $0.link == nil } && !controller.readingForTest
         }
+        try await showPicturedLinks(controller)
         let links = controller.listedForTest.filter { $0.link != nil }
         #expect(!links.isEmpty)
         host.covered = Set(links.map(\.message))
@@ -1004,9 +1023,10 @@ import UIKit
         defer { window.isHidden = true }
         controller.holdsLinkDecodesForTest = true
         controller.pickForTest(.links)
-        try await until(controller, "link pictures are being decoded", each: { controller.view.layoutIfNeeded() }) {
-            !controller.readingForTest && controller.linkDecodes > 0
+        try await until(controller, "the links are listed", each: { controller.view.layoutIfNeeded() }) {
+            !controller.listedForTest.allSatisfy { $0.link == nil } && !controller.readingForTest
         }
+        try await showPicturedLinks(controller)
         let links = controller.listedForTest.filter { $0.link != nil }
         let first = controller.linkDecodesStartedForTest
         host.covered = Set(links.map(\.message))

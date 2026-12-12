@@ -939,7 +939,13 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             redraw(plan.redrawn)
             if steps.isEmpty { listApplied() }
         } else {
-            dataSource.apply(plan.snapshot, animatingDifferences: animated) { [weak self] in self?.listApplied() }
+            // The whole snapshot draws again what changed, prepared cells included, and what
+            // changed earlier while its cell was off screen.
+            var snapshot = plan.snapshot
+            let waiting = redrawOnShow.map { Item.gallery($0) }.filter { snapshot.indexOfItem($0) != nil }
+            if !waiting.isEmpty { snapshot.reconfigureItems(waiting) }
+            redrawOnShow = []
+            dataSource.apply(snapshot, animatingDifferences: animated) { [weak self] in self?.listApplied() }
         }
         #if DEBUG
         listAppliesForTest.append((ContinuousClock.now - listStarted, steps != nil))
@@ -959,12 +965,22 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     }
 
     /// Items listed now whose content changed, drawn again in place in their cells (the list's
-    /// structure untouched: no copy or diff of the whole list).
+    /// structure untouched: no copy or diff of the whole list). A diffable list may not be told
+    /// to reconfigure by the collection view itself (it throws, tier1-n), so the cell on screen
+    /// is configured again here; one prepared off screen is configured again as it shows.
     private func redraw(_ items: [Item]) {
-        let paths = items.compactMap(dataSource.indexPath(for:))
-        guard !paths.isEmpty else { return }
-        collectionView.reconfigureItems(at: paths)
+        for case .gallery(let id) in items {
+            guard let item = byID[id], let indexPath = dataSource.indexPath(for: .gallery(id)) else { continue }
+            switch collectionView.cellForItem(at: indexPath) {
+            case let cell as ChatGalleryTileCell: configureTile(cell, item)
+            case let cell as UICollectionViewListCell: configureLine(cell, item)
+            default: redrawOnShow.insert(id)
+            }
+        }
     }
+
+    /// Items whose content changed while their cell was off screen (prepared, not shown).
+    private var redrawOnShow = Set<String>()
 
     private var shownItems: [String: ChatGalleryItem] = [:]
     /// Show All was tapped: the items it shows crossfade in when the visit lets them.
@@ -1473,6 +1489,14 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         if let cell = cell as? ChatGalleryTileCell, cell.cancelled, case .gallery(let id)? = dataSource.itemIdentifier(for: indexPath), let item = byID[id] {
             configureTile(cell, item)
         }
+        // Changed while its cell was prepared off screen (`redraw`): drawn as it is now.
+        if !redrawOnShow.isEmpty, case .gallery(let id)? = dataSource.itemIdentifier(for: indexPath), redrawOnShow.remove(id) != nil, let item = byID[id] {
+            switch cell {
+            case let cell as ChatGalleryTileCell: configureTile(cell, item)
+            case let cell as UICollectionViewListCell: configureLine(cell, item)
+            default: break
+            }
+        }
         // The next page is asked for two screens ahead.
         let ahead = collectionView.bounds.height * FixedChoices.messagesGalleryPageAhead
         if collectionView.contentSize.height - cell.frame.maxY < ahead { loadMore(selectedTab) }
@@ -1570,7 +1594,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
                 quickLookFile = url
                 let preview = QLPreviewController()
                 preview.dataSource = self
-                present(preview, animated: true)
+                presentOver(preview, animated: true)
             case .remote:
                 Signposts.signposter.emitEvent(Signposts.messagesLoadMedia, "gallery-file")
                 model.loadGalleryItem(item, in: conversation)
@@ -1629,7 +1653,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             }
             return []
         }
-        present(viewer, animated: false)
+        presentOver(viewer, animated: false)
     }
 
     /// What joins the viewer's end: the items after the last one it was given, in the gallery's
@@ -1673,10 +1697,35 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     /// The viewer's own pictures: everything in them stops when what is open closes.
     private let viewerPictures = ChatMediaPictures()
 
+    /// Something of an item's opens over Info (the viewer, Quick Look, Share). A close asked for
+    /// while it is still being presented (a Hide that lands as it opens) waits for the end of the
+    /// presentation, as UIKit drops a dismissal asked for during one (tier1-n).
+    private func presentOver(_ controller: UIViewController, animated: Bool) {
+        presentingOver = true
+        present(controller, animated: animated) { [weak self] in
+            guard let self else { return }
+            self.presentingOver = false
+            if self.closeWhenPresented {
+                self.closeWhenPresented = false
+                self.closeOpened()
+            }
+            #if DEBUG
+            self.changedForTest()
+            #endif
+        }
+    }
+
+    private var presentingOver = false
+    private var closeWhenPresented = false
+
     private func closeOpened() {
         viewerPictures.cancelAll()
         openedItem = nil
         openedTab = nil
+        if presentingOver {
+            closeWhenPresented = true
+            return
+        }
         guard let presented = presentedViewController, !presented.isBeingDismissed else { return }
         if let viewer = presented as? MediaViewerController {
             #if DEBUG
@@ -1942,17 +1991,30 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         case .file(let f): f.file
         case .link(let l): LinkTracking.cleaned(l.url, for: .sharing)
         }
-        guard let shared else { return }
+        guard let shared else {
+            #if DEBUG
+            shareOutcomeForTest = "nothing to share"
+            #endif
+            return
+        }
         // Anchored to the item's cell where it is now: a read since the menu opened may have
         // moved it, and an iPad's sheet needs its place (independent review 7). Its row gone,
         // nothing opens.
-        guard let cell = liveCell(item.id) else { return }
+        guard let cell = liveCell(item.id) else {
+            #if DEBUG
+            shareOutcomeForTest = "no cell"
+            #endif
+            return
+        }
+        #if DEBUG
+        shareOutcomeForTest = presentedViewController.map { "over \(type(of: $0))" } ?? "presented"
+        #endif
         Signposts.signposter.emitEvent(Signposts.messagesGalleryAction, "share")
         noteOpened(item)
         let sheet = UIActivityViewController(activityItems: [shared], applicationActivities: nil)
         sheet.popoverPresentationController?.sourceView = cell
         sheet.popoverPresentationController?.sourceRect = cell.bounds
-        present(sheet, animated: true)
+        presentOver(sheet, animated: true)
     }
 
     /// The cell showing the item now, brought on screen when it is listed but scrolled away.
@@ -2052,6 +2114,8 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
 
     /// Actions held at the gate now.
     var heldForTest: Int { held.count }
+    /// What the last Share did: presented, or why not.
+    private(set) var shareOutcomeForTest = ""
     /// A page was asked for while the tab on show is read again, and waits for its landing.
     var moreAskedForTest: Bool { tabs[selectedTab]?.moreAsked == true }
     /// Pages read as a read again landed, for the ask that came during it.

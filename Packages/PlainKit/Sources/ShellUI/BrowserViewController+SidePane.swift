@@ -35,14 +35,16 @@ final class SidePaneUIState {
     }
 
     /// The one way the state changes: both values at once, so nothing ever sees half a change
-    /// (a pane asked for on Reader never passes through "open on Messages").
-    func set(requested: Bool? = nil, section: SidePaneSection? = nil) {
+    /// (a pane asked for on Reader never passes through "open on Messages"). `intents` bumps only
+    /// when `request` is true and something changed: Plain's own changes (scene restore, a layout
+    /// that cannot show the pane) pass `false` so they never drop a person's pending work.
+    func set(requested: Bool? = nil, section: SidePaneSection? = nil, request: Bool = true) {
         let requested = requested ?? isRequested
         let section = section ?? self.section
         guard requested != isRequested || section != self.section else { return }
         isRequested = requested
         self.section = section
-        intents.request()
+        if request { intents.request() }
         onChange()
     }
 
@@ -384,12 +386,12 @@ extension BrowserViewController {
     /// retargets from the place on screen, and only the newest run's end does the rest work,
     /// reading the state as it is then, never what its own call asked for. (Before 2026-12-09
     /// every run's end acted on its own `open`, and a reopen first threw the pane back off screen.)
-    func setSidePane(open: Bool, section: SidePaneSection? = nil, flicked: Bool, animated: Bool = true, completion: (() -> Void)? = nil) {
+    func setSidePane(open: Bool, section: SidePaneSection? = nil, flicked: Bool, animated: Bool = true, request: Bool = true, completion: (() -> Void)? = nil) {
         guard let controller = sidePaneUI.controller else {
             // No pane was ever made here: only the state changes (never left open with nothing
             // to close).
             if !open {
-                sidePaneUI.set(requested: false)
+                sidePaneUI.set(requested: false, request: request)
                 saveSidePaneState()
             }
             completion?()
@@ -400,7 +402,7 @@ extension BrowserViewController {
         sidePaneUI.motionGeneration += 1
         let generation = sidePaneUI.motionGeneration
         sidePaneUI.isAnimating = true
-        sidePaneUI.set(requested: open, section: section)
+        sidePaneUI.set(requested: open, section: section, request: request)
         saveSidePaneState()
         // The column it opens into (the divider may have left the constraint at another width).
         let offset = (open ? sidePaneColumnIfOpened().map { sidePaneTravel($0) } : nil) ?? (sidePaneUI.width?.constant ?? 0) + Spacing.s
@@ -509,9 +511,9 @@ extension BrowserViewController {
         // A launch never opens Messages over the whole window by itself: where no pane can show
         // (a phone, the Duo closed), a pane left open on Messages comes back closed.
         let opensMessagesOverWindow = (section ?? sidePaneUI.section) == .messages && !DuoLayout(layoutInput()).sidePaneAvailable
-        guard parts.first == "open", !opensMessagesOverWindow else { return sidePaneUI.set(section: section) }
+        guard parts.first == "open", !opensMessagesOverWindow else { return sidePaneUI.set(section: section, request: false) }
         sidePaneUI.takesOver = parts.count > 3 && parts[3] == "full"
-        sidePaneUI.set(requested: true, section: section)
+        sidePaneUI.set(requested: true, section: section, request: false)
         makeSidePaneIfNeeded().show(sidePaneUI.section)
     }
 

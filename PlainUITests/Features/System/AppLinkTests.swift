@@ -107,6 +107,31 @@ final class AppLinkTests: XCTestCase {
         app.waitForPage("Page B", timeout: 15)
     }
 
+    /// Restoring a window whose side pane was left open at launch must not invalidate the intent
+    /// ticket of a link from another app that cold-launched Plain.
+    func testAColdLaunchLinkOpensWhenThePaneWasLeftOpen() throws {
+        try skipUnlessAWideWindowIsPossible()
+        let first = launch(["-PlainTestStore", "-PlainResetStore"])
+        let width = first.windows.firstMatch.frame.width
+        if width < 600 { first.terminate() }
+        try XCTSkipUnless(width >= 600, "needs a wide window for the side pane (window is \(Int(width)) pt wide)")
+        first.go(to: server.address("/a"), heading: "Page A", timeout: 15)
+        first.buttons["more"].firstMatch.tap()
+        let history = first.buttons["menu.history"]
+        XCTAssertTrue(history.waitFor(timeout: 3), "\"menu.history\" is not in More")
+        history.tap()
+        XCTAssertTrue(first.otherElements["sidePane"].waitFor(timeout: 3), "History opens in the side pane")
+        XCUIApplication.leaveForAnotherApp()
+        first.waitForBackground()
+        first.terminate()
+
+        let app = XCUIApplication.introSeen()
+        app.launchArguments += ["-PlainTestStore"]
+        app.open(URL(string: page("/b"))!)
+        app.waitForPage("Page B", timeout: 15)
+        XCTAssertTrue(app.otherElements["sidePane"].waitFor(timeout: 5), "the saved side pane restored alongside the link")
+    }
+
     func testTwoLinksOpenTwoTabsInOrder() {
         let app = launch()
         openFromAnotherApp(page("/a"))

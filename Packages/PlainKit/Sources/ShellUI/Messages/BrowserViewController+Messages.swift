@@ -382,7 +382,7 @@ extension BrowserViewController {
     /// The one way Messages opens or closes. It only changes the state (`SidePaneUIState.set`);
     /// the surface, the pane and the bar follow from the change, in the same turn
     /// (`sideRequestDidChange`). Asked for what already is, nothing happens.
-    func setMessagesOpen(_ open: Bool, motion: MessagesSurfaceMotion = .animated) {
+    func setMessagesOpen(_ open: Bool, motion: MessagesSurfaceMotion = .animated, request: Bool = true) {
         if messagesShowsInPane, motion != .placed {
             if open {
                 openSidePane(.messages)
@@ -400,7 +400,7 @@ extension BrowserViewController {
             return
         }
         // Closed, the section stays Messages: the pane opens on what it showed last.
-        sidePaneUI.set(requested: open, section: open ? .messages : nil)
+        sidePaneUI.set(requested: open, section: open ? .messages : nil, request: request)
         saveSidePaneState()
     }
 
@@ -688,7 +688,7 @@ extension BrowserViewController {
                 // this one may already have moved it over Messages for the narrow window, where
                 // it would stay with Messages closed (independent round 27).
                 dismissPostViewer()
-                sidePaneUI.set(requested: false)
+                sidePaneUI.set(requested: false, request: false)
                 return saveSidePaneState()
             }
         }
@@ -719,7 +719,7 @@ extension BrowserViewController {
             // Open, with no pane on screen yet (it was never made in this window, or is hidden).
             if isMessagesOpen, sidePaneUI.controller?.view.isHidden != false {
                 makeSidePaneIfNeeded().show(.messages)
-                setSidePane(open: true, flicked: false, animated: false)
+                setSidePane(open: true, flicked: false, animated: false, request: false)
                 acted = true
             } else if isMessagesOpen, surfaceLeft {
                 // The layout already showed the pane again (`applySidePaneLayout`) but left its
@@ -734,7 +734,7 @@ extension BrowserViewController {
             if !sidePaneUI.isAnimating, (duo.layout?.sidePaneColumn != nil) != sidePaneUI.isRequested {
                 acted = true
                 if sidePaneUI.controller != nil {
-                    setSidePane(open: sidePaneUI.isRequested, flicked: false, animated: false)
+                    setSidePane(open: sidePaneUI.isRequested, flicked: false, animated: false, request: false)
                 } else {
                     updateDuoLayout()
                     updatePageInsets()
@@ -1056,7 +1056,7 @@ extension BrowserViewController {
         case .gallery:
             // Turned back to the card mid-way: the tab goes.
             if isShowingGallery {
-                setMessagesOpen(false, motion: .placed)
+                setMessagesOpen(false, motion: .placed, request: false)
                 surface.view.isHidden = true
                 setChromeHiddenForGallery(false, animated: false)
             } else {
@@ -1246,7 +1246,7 @@ extension BrowserViewController {
             // The switcher came up meanwhile: it is the screen; Messages steps aside.
             guard !isShowingGallery else {
                 surface.view.isHidden = true
-                setMessagesOpen(false, motion: .placed)
+                setMessagesOpen(false, motion: .placed, request: false)
                 setChromeHiddenForGallery(false, animated: false)
                 return
             }
@@ -1261,14 +1261,14 @@ extension BrowserViewController {
                     // The window widened meanwhile: the full-window card has no place; it goes
                     // as a short swipe's does.
                     surface.view.isHidden = true
-                    setMessagesOpen(false, motion: .placed)
+                    setMessagesOpen(false, motion: .placed, request: false)
                     setChromeHiddenForGallery(false, animated: true)
                 } else {
                     // Landed in the card, it leaves over the page at once, one move.
-                    setMessagesOpen(true, motion: .placed)
+                    setMessagesOpen(true, motion: .placed, request: false)
                     view.bringSubviewToFront(surface.view)
                     setChromeHiddenForGallery(true, animated: false)
-                    setMessagesOpen(false, motion: asked?.animated == false ? .instant : .animated)
+                    setMessagesOpen(false, motion: asked?.animated == false ? .instant : .animated, request: false)
                 }
                 return
             }

@@ -91,7 +91,7 @@ func TestTheNoteWarningIsWrittenBeforeTheAnswerCommits(t *testing.T) {
 	e.want(e.appeal(ana, ev.ID, "ban", ev.Rev, "I did nothing wrong here."), 200, "")
 	states := []string{}
 	var out bytes.Buffer
-	env := &ops.Env{Pool: e.app.Pool, Bucket: e.bucket, Clock: e.clock, Auth: e.app.Auth, Out: &out, Operator: "owner", Notices: e.mode,
+	env := &ops.Env{Pool: e.app.Pool, Bucket: e.bucket, Clock: e.clock, Auth: e.app.Auth, Out: &out, Operator: "owner",
 		ServerEnv: "prod", Version: "test", Warn: stderrProbe{func() {
 			states = append(states, e.str(`SELECT state FROM mod_appeals WHERE event_id::text = $1`, ev.ID))
 		}}}

@@ -60,9 +60,6 @@ type Env struct {
 	// Operator is who decides (PLAIN_OPERATOR, default "owner"): recorded
 	// on every decision and answer (design §5 "One person").
 	Operator string
-	// Notices is PLAIN_MOD_NOTICES where the command runs: "off", "routes"
-	// or "all" (appeals list's "routes", capabilities).
-	Notices string
 	// ServerEnv is PLAIN_ENV ("dev" or "prod"), for capabilities.
 	ServerEnv string
 	// Version names the build (capabilities).

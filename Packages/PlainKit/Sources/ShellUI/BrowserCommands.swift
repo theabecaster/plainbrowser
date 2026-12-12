@@ -139,6 +139,21 @@ extension BrowserViewController {
 /// own browser, so it acts in the window it was sent to.
 public final class BrowserWindow: UIWindow {
     private var browser: BrowserViewController? { BrowserCommands.browser(in: self) }
+    private var noticeCheckScheduled = false
+
+    /// Every modal presentation in this window (sheets, alerts, popovers, system pickers, the
+    /// Passport) removes its transition view from the window when dismissal finishes, interactive
+    /// swipes included. O(1) when no notice toast retry is owed.
+    override public func willRemoveSubview(_ subview: UIView) {
+        super.willRemoveSubview(subview)
+        guard let browser, browser.isNoticeRetryOwed, !noticeCheckScheduled else { return }
+        noticeCheckScheduled = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.noticeCheckScheduled = false
+            self.browser?.noticePageMayBeFree()
+        }
+    }
 
     #if DEBUG
     /// Isolated Debug test runs only (set by the app's test marker): called for each key event that

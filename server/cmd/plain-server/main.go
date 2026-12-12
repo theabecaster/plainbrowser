@@ -196,7 +196,7 @@ func command(args []string, getenv func(string) string, stdout, stderr io.Writer
 	c := clock.System{}
 	log := slog.New(slog.NewJSONHandler(stderr, nil))
 	env := &ops.Env{Pool: pool, Bucket: store, Clock: c, Out: stdout, ReadOnly: readOnly, AlertEmailSet: cfg.ReportAlertEmail != "",
-		Operator: strings.TrimSpace(getenv("PLAIN_OPERATOR")), Notices: cfg.ModNotices, ServerEnv: cfg.Env, Version: version(),
+		Operator: strings.TrimSpace(getenv("PLAIN_OPERATOR")), ServerEnv: cfg.Env, Version: version(),
 		NoBucket: cfg.Bucket.Endpoint == "",
 		// A ban also deletes the account's Site Comments likes, and its
 		// replies stop counting until an unban.

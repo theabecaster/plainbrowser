@@ -2517,8 +2517,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         // Print and Save as PDF live here, where Safari and Chrome keep them (state rules §4).
         let sheet = UIActivityViewController(activityItems: items, applicationActivities: exportActivities(currentRules()))
         sheet.completionWithItemsHandler = { [weak self, weak sheet] type, completed, _, _ in
-            guard completed, let type, let sheet else { return }
-            self?.runExportActivity(type, after: sheet)
+            if completed, let type, let sheet { self?.runExportActivity(type, after: sheet) }
         }
         sheet.popoverPresentationController?.sourceItem = source ?? pill
         present(sheet, animated: true)

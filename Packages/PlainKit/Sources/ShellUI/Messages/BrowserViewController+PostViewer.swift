@@ -2,6 +2,7 @@
 import BrowserCore
 import DesignSystem
 import FeatureUI
+import Observation
 import PerfSignposts
 import TabGalleryUI
 import UIKit
@@ -11,8 +12,18 @@ import os
 /// The post viewer's state on one browser window (docs/research/post-viewing.md): the page on
 /// screen, the one kept warm after a close, and the zoom's bookkeeping. The pages are tabs of
 /// the pool's that are in no list (`EngineTabs.makeDetachedTab`); the pool owns their web views.
-final class PostViewerShellState {
-    var rules = PostViewerState()
+final class PostViewerShellState: Observable {
+    private let registrar = ObservationRegistrar()
+    private var _rules = PostViewerState()
+    var rules: PostViewerState {
+        get {
+            registrar.access(self, keyPath: \.rules)
+            return _rules
+        }
+        set {
+            registrar.withMutation(of: self, keyPath: \.rules) { _rules = newValue }
+        }
+    }
     var view: PostViewerView?
     /// The page on screen.
     var tab: Tab?

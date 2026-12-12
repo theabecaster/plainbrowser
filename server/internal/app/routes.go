@@ -43,8 +43,7 @@ func (a *App) routes() http.Handler {
 	app("POST /v1/account/delete", au.HandleDelete)
 	app("GET /v1/account/profile", au.HandleProfileGet)
 	app("PUT /v1/account/profile", au.HandleProfilePut)
-	// Moderation notices (docs/messages-api.md "Moderation notices"): 404
-	// while PLAIN_MOD_NOTICES is off; a banned session reaches them.
+	// Moderation notices (docs/messages-api.md "Moderation notices"): a banned session reaches them.
 	nt := a.Notes
 	app("GET /v1/account/notices", nt.HandleList)
 	app("POST /v1/account/notices/seen", nt.HandleSeen)

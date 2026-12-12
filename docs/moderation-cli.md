@@ -69,8 +69,8 @@ below).
   `--note-b64 <b64>` for `--note`, `--reason-b64 <b64>` for `--reason`. Only these two. Giving
   one both ways, bad base64, text that is not UTF-8 or that holds a NUL, or any other `--*-b64`
   flag is refused and nothing runs. base64url holds no character a shell reads.
-- Decisions (moderation events) are recorded whatever `PLAIN_MOD_NOTICES` says; the flag only
-  opens the app's routes and the push and email (`capabilities` says which).
+- Decisions (moderation events) are always recorded, and the app's routes, push and email are
+  always on (`capabilities`' `tells` is always `["app", "push", "email"]`).
 
 Shared shapes:
 
@@ -110,7 +110,7 @@ never removed within `v` 1.
 | `generation` | `account history` (and its `--json` `generation`) gives the account's token, opaque: pass the one the last `account history` printed. `ban` and `unban` take `--generation <token>` and refuse it (`the account is not as you read it`, nothing changed) once the account's ban or its ban decisions changed in any way since, by either build, retention and Delete Account included; another account's token never matches. The token of an account with no moderation records left can also go stale when retention forgets another account's: read it again. `invite hold\|release` and `moderators add\|remove` refuse the flag (`--generation is only for ban and unban`). With it, `comments restore` takes `--incarnation` as hold and remove do, and `reports hold` takes `--rev` (the report's `rev`; refused when stale: `the report is at revision n, not m`). Without the flag each acts and warns on stderr; pass it always (it becomes required) |
 | `write_json` | `--json --op <token>` (and `--expect-env`, `--expect-tells`) on `reports close`, `comments hold\|remove\|restore`, `ban`, `unban` and `appeals uphold\|reverse`; `log --op`; `ops cancel` ("Writes with `--json`" below). Without it (an older server) a write has no `--json`: run it as before |
 | `dry_run` | `--json --dry-run` on the same writes, `effects` and `effects_digest` on their success, `--expect-effects <digest>` and the code `wrong_effects` ("Dry runs" below). Without it (an older server) send neither flag |
-| `notices` | listed only while the app's routes are on: a person is told in the app. `tells` names the channels: `[]` (off: nobody is told now; the decision waits for the routes), `["app"]`, or `["app", "push", "email"]` |
+| `notices` | always listed: the app's routes are always on, and `tells` is always `["app", "push", "email"]` |
 
 Without `--json` it prints the names, one a line.
 
@@ -350,11 +350,10 @@ Site Comments' global mode and every site set slow, off or opted out. A site not
 
 ## `appeals list [--json]`
 
-Every waiting appeal, oldest first. It works whatever `PLAIN_MOD_NOTICES` says, and says it:
-`"routes": "off"` never means "no appeals".
+Every waiting appeal, oldest first. `"routes"` is always `"on"`.
 
 ```json
-{"v": 1, "now": "<time>", "routes": "on" | "off", "appeals": [Appeal, …]}
+{"v": 1, "now": "<time>", "routes": "on", "appeals": [Appeal, …]}
 ```
 
 ```
@@ -598,8 +597,8 @@ the command prints and behaves exactly as above.
 - `--expect-env <env>`: refused `wrong_env` unless the server's env (`capabilities`' `env`) is
   that, before anything is read or changed.
 - `--expect-tells <list>`: `app`, `push` and `email` separated by commas, in any order, or `none`:
-  the notice channels the change would use now (`capabilities`' `tells`, from
-  `PLAIN_MOD_NOTICES`). Refused `wrong_tells` when they differ, before anything is read or changed.
+  the notice channels the change uses (`capabilities`' `tells`, always `app`, `push` and
+  `email`). Refused `wrong_tells` when they differ, before anything is read or changed.
 - `--expect-effects <digest>` (capability `dry_run`): the `effects_digest` of the write's dry run
   ("Dry runs" below). Refused `wrong_effects` when the write's own effects differ, before
   anything is committed.
@@ -710,7 +709,7 @@ Effects = {
                                       // nothing listed (a decision that is or stays silent, a
                                       // retracted one), an entry with no app alert (a hold, a hold
                                       // reversed, "Report reviewed"), or one with an app alert
-    "shown": "now" | "when_notices_on",    // the app's routes are on now, or the entry waits for them
+    "shown": "now",                   // the app's routes are always on
     "app_alert": true | false,        // the app alerts the person (the decision's toast)
     "push": "none" | "queued",        // a push row is queued (sent after 10 minutes)
     "email": "none" | "queued"
@@ -726,7 +725,7 @@ Effects = {
   nothing reaches it.
 - `conditional` lists what can still change between this answer and the send, from a fixed set
   of codes. `delivery`: a queued push or email goes only if, when it is due, the decision is still
-  current, `PLAIN_MOD_NOTICES` is `all`, and the person can be reached (a device with a push token
+  current and the person can be reached (a device with a push token
   under the daily push cap; an email sign-in). A new code comes with a new capability.
 - `effects_digest` is the hex SHA-256 of the effects object's canonical JSON: keys sorted, no white
   space, arrays in the order above, Go's `encoding/json` encoding (exactly the `effects` member as
@@ -758,8 +757,8 @@ arguments (other arguments are still `invalid`): it is compared on its own.
 
 A resume sent with the confirmed digest then computes its own effects, in its own transaction,
 and compares them with it as any write does: at its bucket step, before its fence, and before its
-commit. A mismatch (what the change would do now differs from what was confirmed, for example
-`PLAIN_MOD_NOTICES` changed since) is refused `wrong_effects` the same way. There is no exception
+commit. A mismatch (what the change would do now differs from what was confirmed) is refused
+`wrong_effects` the same way. There is no exception
 for a claim an attempt marked: its first attempt's database change rolled back, so the resume
 takes the same path and reports the same effects, its bucket step included (the `banned/` object
 written or removed again, which is harmless). A repair a marked attempt already made (a missing

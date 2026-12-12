@@ -175,6 +175,12 @@ actor MessagesEngine: MessagesBackend {
             tokenStorage = newValue
         }
     }
+    /// The account status asks, numbered, and the newest whose answer applied: an older answer
+    /// arriving after it says nothing (two asks at once, an activation's, a push's or the
+    /// stream's, can land in either order), while an answer is never lost to a newer ask that
+    /// failed.
+    var statusAsks = 0
+    var statusApplied = 0
     /// Tests: the session file's writes fail (a full disk), so what must survive one is checked.
     var sessionFileWriteFails = false
     func setSessionFileWriteFails(_ value: Bool) { sessionFileWriteFails = value }
@@ -310,6 +316,8 @@ actor MessagesEngine: MessagesBackend {
     var profileSyncing = false
     /// `syncAccountData` passes under way (tests wait for them to end: `closeForTest`).
     var accountDataSyncs = 0
+    /// `didConnect` passes under way (as `accountDataSyncs`).
+    var connectWorks = 0
     /// A read asked for while one was running: it runs again after (a `profile` event).
     var profileAgain = false
     /// When the profile was last read from the server.
@@ -846,7 +854,9 @@ actor MessagesEngine: MessagesBackend {
     /// (api §14). `used` is the token the failed call carried, when the caller knows it: an
     /// answer for a session this device no longer holds says nothing about the current one (a
     /// late error for an old sign-in never ends a new one).
-    func handleSessionError(_ error: any Error, token used: String? = nil) {
+    /// `asksRule` false: the refusal answered the status call itself, which is not asked again
+    /// from here (review 127-1: a server refusing every status call would be asked without end).
+    func handleSessionError(_ error: any Error, token used: String? = nil, asksRule: Bool = true) {
         guard let error = error as? APIError, let code = error.code else { return }
         // Only "this build is too old" holds whatever session the call carried.
         if let used, used != token, code != "upgrade_required" { return }
@@ -909,12 +919,20 @@ actor MessagesEngine: MessagesBackend {
             stopLoops()
             emitAccount()
         case "account_banned":
-            guard session?.banned != true else { return }
+            // A fact newer than any status ask under way, each time the server says it: their
+            // answers say nothing now.
+            statusAsks &+= 1
+            statusApplied = statusAsks
+            guard session?.banned != true else {
+                // A rule ask this refusal overtook is asked again: the ban shows its rule.
+                if asksRule, session?.bannedRule == nil { Task { _ = try? await self.banRule() } }
+                return
+            }
             session?.banned = true
             saveSession()
             stopLoops()
             emitAccount()
-            Task { _ = try? await self.banRule() }
+            if asksRule { Task { _ = try? await self.banRule() } }
         case "upgrade_required":
             // Kept: later events must not flip the screen back (account minors).
             guard !updateRequired else { return }
@@ -1005,8 +1023,8 @@ actor MessagesEngine: MessagesBackend {
 
     /// The error a seam method throws, after the session-wide effects. `used`: the token the
     /// failed call carried, when the caller did not go through `authed` (which checks it).
-    func surfaced(_ error: any Error, token used: String? = nil) -> MessagesError {
-        handleSessionError(error, token: used)
+    func surfaced(_ error: any Error, token used: String? = nil, asksRule: Bool = true) -> MessagesError {
+        handleSessionError(error, token: used, asksRule: asksRule)
         if let e = error as? MessagesError { return e }
         if let e = error as? APIError { return e.public_ }
         return .server(code: "internal")
@@ -1035,6 +1053,36 @@ actor MessagesEngine: MessagesBackend {
             await handleSessionError(MessagesAPI.error(status: response.statusCode, data: data, response: response), token: token)
         }
         return (data, response)
+    }
+
+    /// Any session's token, bound to this device or not, banned too: the routes that take one
+    /// (Notices, `NeedBanOK`) answer every session of the account. A 401 ends the session here as
+    /// for every call; nothing else does. A transport error comes back as it is, so the caller
+    /// tells no connection (offline) from a timeout on a working one (try again).
+    nonisolated func accountData(for request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        guard let token = await sessionToken() else { throw MessagesError.notSignedIn }
+        var request = request
+        request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
+        request.setValue(clientHeader, forHTTPHeaderField: "Plain-Client")
+        let data: Data, response: HTTPURLResponse
+        do {
+            // Bounded (review 121-1): a body past it throws as it arrives, as a timeout does.
+            (data, response) = try await config.transport.data(for: request, limit: FixedChoices.noticesAnswerBytes)
+        } catch let error as URLError {
+            throw error
+        } catch {
+            throw MessagesError.offline
+        }
+        if response.statusCode == 401 || response.statusCode == 426 {
+            await handleSessionError(MessagesAPI.error(status: response.statusCode, data: data, response: response), token: token)
+        }
+        return (data, response)
+    }
+
+    private func sessionToken() async -> String? {
+        await boot()
+        guard let session, !session.invalid else { return nil }
+        return token
     }
 
     private func boundToken() async -> String? {

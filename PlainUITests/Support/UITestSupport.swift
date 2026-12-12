@@ -100,6 +100,50 @@ extension XCUIElement {
         return false
     }
 
+    /// Taps a button that a late keyboard can move. On the iPad simulator the full keyboard can
+    /// rise a second after the typing ends and slide a form sheet up: a tap computed before the
+    /// slide lands where the button was and does nothing (seen in the Notices appeal and the
+    /// banned Passport, 2026-12-10). Waits for the button to hold still and taps. It taps once
+    /// more only when the first tap changed nothing: `landed` stayed false, the button never
+    /// read anything but `label` and no `failure` showed (a send that fails leaves its line).
+    /// When an earlier send's failure is already showing it never taps again: a quick second
+    /// failure would look the same as a miss, and by then the keyboard is up and still, so the
+    /// late rise this works around is over. A send that started is never sent again here.
+    /// Returns whether `landed` came true.
+    ///
+    /// With `keyboard`, it first waits for the full keyboard to be back (at most 4 s) and still
+    /// (at most 3 s more; skipped when no full keyboard came, as with a hardware keyboard):
+    /// the iPad simulator drops it while XCUITest types and brings it back a second or two later,
+    /// and a tap made during that return left XCUITest waiting 60 s for the app to idle, twice
+    /// (the app's main thread was idle in the spindump; 2026-12-10).
+    @discardableResult
+    func tapWhenSettled(label: String, failure: XCUIElement, keyboard: XCUIElement? = nil,
+                        within timeout: TimeInterval = 3, landed: () -> Bool) -> Bool {
+        if let keyboard, waitUntil(timeout: 4, { keyboard.exists && keyboard.frame.height > 120 }) {
+            keyboard.waitForStableFrame(timeout: 3, interval: 0.3)
+        }
+        waitForStableFrame(timeout: 3, interval: 0.3)
+        let failedBefore = failure.exists
+        tap()
+        var reacted = false
+        // The button is read through one `snapshot()`, which throws when it is gone: reading
+        // `label` after `exists` fails the test when it goes in between (a send that finished
+        // between two slow polls on a loaded simulator, 2026-12-10). A button gone is a reaction.
+        let outcome = waitUntil(timeout: timeout) {
+            if (try? snapshot())?.label != label { reacted = true }
+            if failure.exists != failedBefore { reacted = true }
+            return landed()
+        }
+        if outcome { return true }
+        guard !reacted, !failedBefore else { return landed() }
+        waitForStableFrame(timeout: 3, interval: 0.3)
+        // Looked at again just before the second tap: anything that changed since means the
+        // first one took after all.
+        guard let now = try? snapshot(), now.isEnabled, now.label == label, !failure.exists, !landed() else { return landed() }
+        tap()
+        return waitUntil(timeout: timeout, landed)
+    }
+
     /// Deletes the text in a field (it taps the field first).
     func clearText() {
         guard let value = value as? String, !value.isEmpty else { return }

@@ -3,6 +3,7 @@ import BrowserCore
 import DesignSystem
 import FeatureUI
 import Messages
+import Observation
 import PerfSignposts
 import TabGalleryUI
 import UIKit
@@ -93,11 +94,21 @@ public enum MessagesEntry {
 }
 
 /// Messages' state on one browser window.
-final class MessagesShellState {
+final class MessagesShellState: Observable {
+    private let observation = ObservationRegistrar()
     /// The full-screen surface (phones), made the first time Messages opens.
     var surface: MessagesViewController?
-    var isSurfaceShown = false {
-        didSet { if isSurfaceShown != oldValue { onSurfaceChange() } }
+    private var _isSurfaceShown = false
+    var isSurfaceShown: Bool {
+        get {
+            observation.access(self, keyPath: \.isSurfaceShown)
+            return _isSurfaceShown
+        }
+        set {
+            let oldValue = _isSurfaceShown
+            observation.withMutation(of: self, keyPath: \.isSurfaceShown) { _isSurfaceShown = newValue }
+            if newValue != oldValue { onSurfaceChange() }
+        }
     }
     /// The bar follows (its Messages button selected; beside the Duo's vertical bar, the page's
     /// buttons resting): set by the window.

@@ -315,6 +315,148 @@ import Testing
         await pair.stop()
     }
 
+    /// The ban's status asked (the account update in front, an activation) and the person
+    /// signs out before the answer: the answer is not the device's standing now, and nothing of
+    /// the old account resumes.
+    @Test func aBanStatusAnsweredAfterSignOutChangesNothing() async throws {
+        let pair = try await Pair.make()
+        await pair.server.ban("ana", rule: 3)
+        await pair.server.endStreams(with: "revoked")
+        try await eventually("banned") { await pair.ana.probe.account == .banned }
+        await pair.server.unban("ana")
+        await pair.server.hold("/v1/account/status")
+        let asking = Task { try await pair.ana.engine.banRule() }
+        try await eventually("asked") { await pair.server.waitingCount("/v1/account/status") >= 1 }
+        // The server hears the sign-out only after the status answers: that answer is a good
+        // one ("active") for a session this device no longer holds.
+        await pair.server.hold("/v1/auth/sign-out")
+        let leaving = Task { try await pair.ana.engine.signOut() }
+        try await eventually("signed out") { await pair.ana.probe.account == .signedOut }
+        await pair.server.release("/v1/account/status")
+        await #expect(throws: MessagesError.notSignedIn) { try await asking.value }
+        #expect(await pair.ana.probe.account == .signedOut)
+        await pair.server.release("/v1/auth/sign-out")
+        try await leaving.value
+        await pair.stop()
+    }
+
+    /// Two status asks at once (the account update in front and an activation): the older one's
+    /// answer ("banned") arrives after the newer one's ("active") and says nothing, so a lifted
+    /// ban stays lifted.
+    @Test func anOvertakenBanStatusNeverBansAgain() async throws {
+        // Ana's ban shows only in the status answer, so no refusal starts a status ask of her
+        // own; and she is closed (sign-up starts her loops by itself), so lifting the ban starts
+        // nothing. Every status ask is this test's, and the one answer held is `older`'s.
+        let pair = try await Pair.make(activate: false)
+        try await pair.ana.engine.closeForTest()
+        try await pair.ben.engine.closeForTest()
+        await pair.server.banShowsOnlyInStatus("ana")
+        let path = "/v1/account/status"
+        let asked = await pair.server.count(path)
+        await pair.server.ban("ana", rule: 3)
+        #expect(try await pair.ana.engine.banRule() == 3)
+        await pair.server.holdAnswers(path, of: "ana", true)
+        let older = Task { try await pair.ana.engine.banRule() }
+        do {
+            try await eventually("older answered, held") { await pair.server.answersWaiting(path) == 1 }
+            await pair.server.holdAnswers(path, of: "ana", false)
+            await pair.server.unban("ana")
+            #expect(try await pair.ana.engine.banRule() == nil)
+            #expect(await pair.ana.engine.accountState.isReady)
+            await pair.server.releaseAnswers(path)
+            _ = try await older.value
+            #expect(await pair.ana.engine.accountState.isReady, "the older answer banned the account again")
+            #expect(await pair.ana.engine.session?.banned != true)
+            #expect(await pair.server.count(path) - asked == 3, "a status ask that is not this test's")
+        } catch {
+            await Self.letGo(path, older, pair)
+            throw error
+        }
+        await pair.stop()
+    }
+
+    /// A broken server refuses the status call itself as banned: the rule is asked once more
+    /// after the refusal, never again and again (review 127-1).
+    @Test func aStatusCallRefusedAsBannedIsNotAskedWithoutEnd() async throws {
+        let pair = try await Pair.make(activate: false)
+        try await pair.ana.engine.closeForTest() // every status ask is this test's
+        try await pair.ben.engine.closeForTest()
+        let path = "/v1/account/status"
+        await pair.server.ban("ana", rule: 3)
+        await pair.server.statusRefusesTheBan("ana")
+        let asked = await pair.server.count(path)
+        await #expect(throws: (any Error).self) { try await pair.ana.engine.banRule() }
+        #expect(await pair.ana.engine.session?.banned == true)
+        // The refusal of a status call asks nothing more: one call, then quiet.
+        try await Self.waitForQuiet()
+        #expect(await pair.server.count(path) - asked == 1)
+        await pair.stop()
+    }
+
+    /// A revoked stream whose status call is refused as banned asks no rule again (review 130-3).
+    @Test func aRevokedStreamRefusedAsBannedAsksNoRule() async throws {
+        let pair = try await Pair.make(activate: false)
+        try await pair.ana.engine.closeForTest() // every status ask is this test's
+        try await pair.ben.engine.closeForTest()
+        let path = "/v1/account/status"
+        await pair.server.ban("ana", rule: 3)
+        await pair.server.statusRefusesTheBan("ana")
+        let token = try #require(await pair.ana.engine.token)
+        let asked = await pair.server.count(path)
+        await pair.ana.engine.streamRevoked(token: token)
+        #expect(await pair.ana.engine.session?.banned == true)
+        // The refusal of the revoked stream's status call asks nothing more: one call, then quiet.
+        try await Self.waitForQuiet()
+        #expect(await pair.server.count(path) - asked == 1)
+        await pair.stop()
+    }
+
+    /// The newer ask fails (offline): the older one's answer still applies, so a lifted ban is
+    /// not left standing.
+    @Test func anOlderStatusAnswerAppliesWhenTheNewerAskFails() async throws {
+        let pair = try await Pair.make(activate: false)
+        try await pair.ana.engine.closeForTest() // as above: every status ask is this test's
+        try await pair.ben.engine.closeForTest()
+        await pair.server.banShowsOnlyInStatus("ana")
+        let path = "/v1/account/status"
+        let asked = await pair.server.count(path)
+        await pair.server.ban("ana", rule: 3)
+        #expect(try await pair.ana.engine.banRule() == 3)
+        await pair.server.unban("ana")
+        await pair.server.holdAnswers(path, of: "ana", true)
+        let older = Task { try await pair.ana.engine.banRule() }
+        do {
+            try await eventually("older answered, held") { await pair.server.answersWaiting(path) == 1 }
+            await pair.server.holdAnswers(path, of: "ana", false)
+            await pair.server.fail(path, times: 1, of: "ana")
+            await #expect(throws: (any Error).self, "the newer ask fails") { try await pair.ana.engine.banRule() }
+            #expect(await pair.ana.engine.session?.banned == true, "nothing applied yet")
+            await pair.server.releaseAnswers(path)
+            _ = try await older.value
+            #expect(await pair.ana.engine.accountState.isReady)
+            #expect(await pair.ana.engine.session?.banned == false)
+            #expect(await pair.server.count(path) - asked == 3, "a status ask that is not this test's")
+        } catch {
+            await Self.letGo(path, older, pair)
+            throw error
+        }
+        await pair.stop()
+    }
+
+    /// A failed status test lets every held answer go and stops its pair.
+    private static func letGo(_ path: String, _ task: Task<Int?, any Error>, _ pair: Pair) async {
+        await pair.server.holdAnswers(path, of: "ana", false)
+        await pair.server.releaseAnswers(path)
+        _ = try? await task.value
+        await pair.stop()
+    }
+
+    /// Waits long enough to prove no further status call is fired in the background.
+    private static func waitForQuiet() async throws {
+        for _ in 0..<200 { await Task.yield() }
+        try await Task.sleep(for: .milliseconds(300)) // proves nothing more arrives
+    }
+
     /// A late error for a session this device no longer holds never ends the current one.
     @Test func aLateErrorForAnOldTokenIsIgnored() async throws {
         let pair = try await Pair.make(activate: false)

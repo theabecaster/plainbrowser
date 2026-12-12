@@ -132,8 +132,8 @@ q=$(jq -r '.quarantined | length' <<<$plan)
 # The job: one queued command, every test.sh run in it, whatever fails.
 # First line: the tree the lane holds (plain-remote snapshots what it copied), so the result is
 # recorded only for exactly that content.
-# Forward PLAIN_SIM_RESET to remote runs; never forward PLAIN_SIM_SET or PLAIN_SIM_SETS
-# (jobs that need a specific set say so themselves).
+# Forward PLAIN_SIM_RESET and PLAIN_XCODEBUILD_IDLE to remote runs; never forward PLAIN_SIM_SET
+# or PLAIN_SIM_SETS (jobs that need a specific set say so themselves).
 sim_reset_env=""
 if [[ -n ${PLAIN_SIM_RESET:-} ]]; then
   [[ $PLAIN_SIM_RESET == (restore|erase) ]] || {
@@ -142,10 +142,18 @@ if [[ -n ${PLAIN_SIM_RESET:-} ]]; then
   }
   sim_reset_env="PLAIN_SIM_RESET=$PLAIN_SIM_RESET "
 fi
+xcb_idle_env=""
+if [[ -n ${PLAIN_XCODEBUILD_IDLE:-} ]]; then
+  if [[ ! $PLAIN_XCODEBUILD_IDLE =~ '^[1-9][0-9]*$' ]] || (( PLAIN_XCODEBUILD_IDLE <= 300 )); then
+    print -u2 "check.sh: PLAIN_XCODEBUILD_IDLE must be an integer greater than 300 (got $PLAIN_XCODEBUILD_IDLE)"
+    exit 2
+  fi
+  xcb_idle_env="PLAIN_XCODEBUILD_IDLE=$PLAIN_XCODEBUILD_IDLE "
+fi
 cmd="print -r -- \"plain-check tree \$(git rev-parse 'HEAD^{tree}' 2>/dev/null)\"; rm -rf build/test && mkdir -p build/test && rc=0"
 for r in ${(f)"$(jq -c '.runs[]' <<<$plan)"}; do
   args=(${(qq)${(f)"$(jq -r '.[]' <<<$r)"}})
-  cmd+="; ${sim_reset_env}scripts/test.sh ${(j: :)args} || rc=1"
+  cmd+="; ${sim_reset_env}${xcb_idle_env}scripts/test.sh ${(j: :)args} || rc=1"
 done
 cmd+='; exit $rc'
 # The job's kind for the queue: build when no run starts a simulator (macOS package tests only),

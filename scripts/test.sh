@@ -305,7 +305,14 @@ run_tests() {
     print -l -- ${asked/#/  } | tee -a $summary
     return
   fi
-  "${args[@]}" ${^asked/#/-only-testing:} -resultBundlePath ${bundle:r}-rerun.xcresult > ${log:r}-rerun.log 2>&1 || rerun_rc=$?
+  xcb_idle_guard "$xcb_idle" "${log:r}-rerun.log" \
+    "${args[@]}" ${^asked/#/-only-testing:} -resultBundlePath "${bundle:r}-rerun.xcresult" || rerun_rc=$?
+  if (( rerun_rc == 124 )); then
+    failed=1
+    note "FAIL $label: the retry's xcodebuild wrote nothing for $xcb_idle s and was stopped (${log:r}-rerun.log)"
+    print -l -- ${asked/#/  } | tee -a $summary
+    return
+  fi
   # Every asked test, as it ended on the second try: failed again, skipped, or not run at all (a
   # retry by id that selects nothing ends cleanly with 0 tests, 2026-12-11).
   local unpassed=() notrun=()

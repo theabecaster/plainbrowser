@@ -82,18 +82,48 @@ xcb_idle_guard() {
   local idle=$1 log=$2
   shift 2
 
+  _xcb_idle_stop() {
+    local target=$1 now stop_deadline
+    kill -TERM "$target" 2>/dev/null || true
+    now=${EPOCHSECONDS:-$(date +%s)}
+    stop_deadline=$(( now + 30 ))
+    while kill -0 "$target" 2>/dev/null; do
+      now=${EPOCHSECONDS:-$(date +%s)}
+      if (( now >= stop_deadline )); then
+        kill -KILL "$target" 2>/dev/null || true
+        break
+      fi
+      sleep 1 || true
+    done
+    wait "$target" 2>/dev/null || true
+  }
+
   : >"$log" || return 1
   local start=${EPOCHSECONDS:-$(date +%s)}
+  local pid="" sig_rc=""
+  _xcb_idle_trap() {
+    if [[ -n $pid ]]; then
+      trap '' TERM INT HUP
+      _xcb_idle_stop "$pid"
+      exit "${sig_rc:-$1}"
+    fi
+    : ${sig_rc:=$1}
+  }
+  trap '_xcb_idle_trap 143' TERM
+  trap '_xcb_idle_trap 130' INT
+  trap '_xcb_idle_trap 129' HUP
+
   "$@" >"$log" 2>&1 &
-  local pid=$!
+  pid=$!
+  if [[ -n $sig_rc ]]; then
+    trap '' TERM INT HUP
+    _xcb_idle_stop "$pid"
+    exit "$sig_rc"
+  fi
 
-  trap "kill -TERM $pid 2>/dev/null || true; wait $pid 2>/dev/null || true; exit 143" TERM
-  trap "kill -TERM $pid 2>/dev/null || true; wait $pid 2>/dev/null || true; exit 130" INT
-  trap "kill -TERM $pid 2>/dev/null || true; wait $pid 2>/dev/null || true; exit 129" HUP
-
-  local last_check=$start now mtime age msg stop_deadline rc=0
+  local last_check=$start now mtime age msg rc=0
   while kill -0 "$pid" 2>/dev/null; do
-    sleep 1
+    sleep 1 || true
     kill -0 "$pid" 2>/dev/null || break
     now=${EPOCHSECONDS:-$(date +%s)}
     (( now - last_check >= 15 )) || continue
@@ -105,17 +135,7 @@ xcb_idle_guard() {
       msg="xcb_idle_guard: no output for $age s; stopping $pid"
       print -r -- "$msg" >>"$log" 2>/dev/null || true
       print -u2 -r -- "$msg"
-      kill -TERM "$pid" 2>/dev/null || true
-      stop_deadline=$(( now + 30 ))
-      while kill -0 "$pid" 2>/dev/null; do
-        now=${EPOCHSECONDS:-$(date +%s)}
-        if (( now >= stop_deadline )); then
-          kill -KILL "$pid" 2>/dev/null || true
-          break
-        fi
-        sleep 1
-      done
-      wait "$pid" 2>/dev/null || true
+      _xcb_idle_stop "$pid"
       return 124
     fi
   done

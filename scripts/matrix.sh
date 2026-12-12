@@ -493,6 +493,7 @@ for row in $rows; do
   [[ $how == "Device Hub" && $screen == Open ]] && touch $dir/.upright
 
   result=$dir/result.xcresult
+  warmup_rc=0
   if [[ -n $held ]]; then
     # A new install's first scene comes up full screen whatever its size restrictions say: one
     # run of the warm-up test first saves the window's scene, which the row's own run restores.
@@ -500,23 +501,28 @@ for row in $rows; do
       env TEST_RUNNER_PLAIN_MATRIX_ARGS="-PlainWindowSize $held${app_args:+ ${app_args[*]}}" TEST_RUNNER_PLAIN_MATRIX_WINDOW="$held" \
       TEST_RUNNER_PLAIN_MATRIX_ORIENTATION="$orientation" \
       xcodebuild -project Plain.xcodeproj -scheme Plain -destination "id=$udid" -derivedDataPath build/sim \
-      -only-testing:PlainUITests/IPadCaptureTests/testCapture0WindowWarmUp test-without-building || true
+      -only-testing:PlainUITests/IPadCaptureTests/testCapture0WindowWarmUp test-without-building || warmup_rc=$?
   fi
   xcb_rc=0
-  xcb_idle_guard "$xcb_idle" "$dir/xcodebuild.log" \
-    env TEST_RUNNER_PLAIN_CAPTURE=1 TEST_RUNNER_PLAIN_CAPTURE_FAVORITES=1 TEST_RUNNER_PLAIN_CAPTURE_HISTORY=1 \
-    TEST_RUNNER_PLAIN_CAPTURE_TAG=focus TEST_RUNNER_PLAIN_MATRIX_ARGS="$extra${held:+ -PlainWindowSize $held}${app_args:+ ${app_args[*]}}" TEST_RUNNER_PLAIN_MATRIX_WINDOW="$held" \
-    TEST_RUNNER_PLAIN_MATRIX_ORIENTATION="$orientation" TEST_RUNNER_PLAIN_MATRIX_TEXT_SIZE="$size" \
-    xcodebuild -project Plain.xcodeproj -scheme Plain -destination "id=$udid" \
-    -derivedDataPath build/sim -resultBundlePath "$result" \
-    -test-timeouts-enabled YES -default-test-execution-time-allowance 300 \
-    -maximum-test-execution-time-allowance 600 $tests \
-    test-without-building || xcb_rc=$?
-  if (( xcb_rc == 0 )); then
-    verdict=passed
-  else
+  if (( warmup_rc == 124 )); then
     verdict=failed
     failed=1
+  else
+    xcb_idle_guard "$xcb_idle" "$dir/xcodebuild.log" \
+      env TEST_RUNNER_PLAIN_CAPTURE=1 TEST_RUNNER_PLAIN_CAPTURE_FAVORITES=1 TEST_RUNNER_PLAIN_CAPTURE_HISTORY=1 \
+      TEST_RUNNER_PLAIN_CAPTURE_TAG=focus TEST_RUNNER_PLAIN_MATRIX_ARGS="$extra${held:+ -PlainWindowSize $held}${app_args:+ ${app_args[*]}}" TEST_RUNNER_PLAIN_MATRIX_WINDOW="$held" \
+      TEST_RUNNER_PLAIN_MATRIX_ORIENTATION="$orientation" TEST_RUNNER_PLAIN_MATRIX_TEXT_SIZE="$size" \
+      xcodebuild -project Plain.xcodeproj -scheme Plain -destination "id=$udid" \
+      -derivedDataPath build/sim -resultBundlePath "$result" \
+      -test-timeouts-enabled YES -default-test-execution-time-allowance 300 \
+      -maximum-test-execution-time-allowance 600 $tests \
+      test-without-building || xcb_rc=$?
+    if (( xcb_rc == 0 )); then
+      verdict=passed
+    else
+      verdict=failed
+      failed=1
+    fi
   fi
   if [[ -n $extra ]]; then
     if [[ -n $resize_pid ]]; then
@@ -553,9 +559,13 @@ for row in $rows; do
     # top left corner.
     [[ -n $extra ]] && print -r -- "$(( ${window%x*} * 3 ))x$(( ${window#*x} * 3 ))+0+0" > $dir/.crop
   fi
-  idle_note=""
-  (( xcb_rc == 124 )) && idle_note="; xcodebuild stopped after $xcb_idle s without output"
-  note "$id: $verdict${counts:+ ($counts)}$([[ -f $result/Info.plist ]] || print ' (no complete result bundle)')${idle_note}; log: $id/xcodebuild.log"
+  if (( warmup_rc == 124 )); then
+    note "$id: $verdict; warm-up xcodebuild stopped after $xcb_idle s without output; log: $id/warmup.log"
+  else
+    idle_note=""
+    (( xcb_rc == 124 )) && idle_note="; xcodebuild stopped after $xcb_idle s without output"
+    note "$id: $verdict${counts:+ ($counts)}$([[ -f $result/Info.plist ]] || print ' (no complete result bundle)')${idle_note}; log: $id/xcodebuild.log"
+  fi
   # The idle probe's log is in the app's container, which goes with the simulator: keep it first.
   if (( ${app_args[(I)-PlainIdleProbe]} )); then
     container=$(with_timeout 60 xcrun simctl get_app_container $udid dev.abrahamgonzalez.plainbrowser data 2>/dev/null) \

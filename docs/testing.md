@@ -133,7 +133,9 @@ and stops it (`TERM`, then `KILL` after 30 s) if it writes nothing to its log fo
 covering stalls before XCTest's execution time allowance starts. The default limit is 600 s in
 `scripts/test.sh` and 900 s in `scripts/matrix.sh`; set `PLAIN_XCODEBUILD_IDLE` (greater than each
 runner's maximum test allowance: 300 s for `test.sh`, 600 s for `matrix.sh`) to change it. A run
-stopped by the idle guard is a FAIL and is never retried.
+stopped by the idle guard is a FAIL and is never retried. The retry run in `scripts/test.sh` is
+guarded too, a stopped warm-up in `scripts/matrix.sh` fails its row, and `scripts/check.sh`
+forwards `PLAIN_XCODEBUILD_IDLE`.
 
 ## Writing tests that survive load
 

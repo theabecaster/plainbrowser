@@ -5514,9 +5514,22 @@ remaining `uncounted` and `open` starts are settled on the next main-queue turn.
   - A global `uncountedOutstanding` counts uncounted starts not yet stopped and whose state has
     not yet freed.
   - A stop on a ledger consumes `uncounted` first when it has any (decrementing
-    `uncountedOutstanding` and, while XCTest's stop wrapper is in the chain, growing global
+    `uncountedOutstanding` and, while XCTest's stop wrapper is in the chain and
+    `isAnimationInProgress` is `true` before calling through to the original stop, growing global
     `xctestDeficit` by 1); otherwise it consumes `open`. A stop with no ledger or neither count
-    left (a stop without a matching recorded start) also grows `xctestDeficit` by 1 while wrapped.
+    left (a stop without a matching recorded start) also grows `xctestDeficit` by 1 while wrapped
+    only when `isAnimationInProgress` was `true` before the stop. When `isAnimationInProgress` is
+    `false`, XCTest's counter is at 0 and the stop moves nothing, so no deficit is added. Evidence
+    (probe run on `6a335c562`, iPad, `build/dev-flakes-proof/c/ipr-6a335c562/probe-1.log`):
+    `XCTAnimationsIdleNotifier` has no ivars or properties (class methods `animationDidStart`,
+    `animationDidStop`, `isAnimationInProgress`, `handleAnimationsIdle`,
+    `addAnimationIdleHandler:`, `swizzleUIViewAnimationStateMethodsWithError:`,
+    `supportsAnimationsIdleNotification`, `provideCapabilitiesToBuilder:`, `initialize`; instance
+    method `notifyWhenIdle:`); 3487 stops for uncounted starts in one app run all had
+    `isAnimationInProgress` false before and false after, while 50 counted stops had true before
+    and true after; later counted starts still made XCTest busy (`true`), showing a stop at count
+    0 leaves the counter at 0 rather than going thousands below zero; without this guard,
+    `xctestDeficit` reached 3490 and would have swallowed every later synthetic stop.
   - A freed ledger releases its remaining `uncounted` starts from `uncountedOutstanding` (XCTest
     never counted them and never will see their stop) and feeds its `open` starts into
     `reportStops`, on a later main-queue turn.

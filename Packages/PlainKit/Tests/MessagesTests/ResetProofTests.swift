@@ -166,6 +166,27 @@ struct ResetProofTests {
         }
     }
 
+    /// Sign Out whose session's own token the vault cannot take: it fails before it changes
+    /// anything (no pending sign-out kept, the session still live), so "Couldn't sign out." is true
+    /// and the next tap starts from the same place. The erase's own sweep would catch the token
+    /// later, but only after the pending sign-out was written, which signs the phone out at the
+    /// next start anyway (inventory, SW8).
+    @Test func aSignOutTheVaultRefusesChangesNothing() async throws {
+        let server = FakeServer()
+        let (old, _) = try await phones(server)
+        let token = try #require(try old.secrets.read(.session))
+        old.secrets.refusesWrite = Self.refusing(["vault"])
+        await #expect(throws: MessagesError.server(code: "keychain")) { try await old.engine.signOut() }
+        #expect(try old.secrets.signOutTokenIDs().isEmpty, "a pending sign-out was kept by a Sign Out that failed")
+        #expect(try old.secrets.read(.session) == token)
+        let session = await old.engine.session
+        #expect(session != nil && session?.invalid != true, "the session went with a Sign Out that failed")
+        old.secrets.refusesWrite = nil
+        try await old.engine.signOut()
+        await old.engine.leavingTask?.value
+        try await eventually("signed out") { await old.probe.account == .signedOut }
+    }
+
     /// Sign Out on a phone that never heard its session end, with the Keychain refusing both a
     /// pending sign-out and the vault: Sign Out fails and erases nothing, since the token in memory
     /// alone could be lost; once the Keychain answers, it signs out and the proof is kept.

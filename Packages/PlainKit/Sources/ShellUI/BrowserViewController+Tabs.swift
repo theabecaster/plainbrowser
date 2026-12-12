@@ -5,6 +5,7 @@ import FeatureUI
 import os
 import PerfSignposts
 import Storage
+import TabGalleryUI
 import UIKit
 import WebEngine
 
@@ -52,13 +53,46 @@ extension BrowserViewController {
     }
 
     /// A tab switch started or the slide and its queue finished: refresh cached rules, controls,
-    /// and any visible tabs menu so Previous/Next Tab agree with the keyboard shortcuts.
+    /// and every tabs menu holder (button bar, vertical toolbar, sidebar) so Previous/Next Tab
+    /// agree with the keyboard shortcuts.
     func tabSwitchStateDidChange() {
         updateButtons()
-        buttonBar.button(.tabs).contextMenuInteraction?.updateVisibleMenu { [weak self] menu in
-            guard let self, menu.identifier == Self.tabsMenuIdentifier else { return menu }
-            return menu.replacingChildren(tabsMenuElements(recordingOpen: false))
+        refreshTabsMenu(interactions: [buttonBar.button(.tabs).contextMenuInteraction].compactMap { $0 }) {
+            buttonBar.button(.tabs).menu = tabsMenu()
         }
+        refreshTabsMenu(interactions: Self.contextMenuInteractions(in: navigationController?.toolbar)) {
+            barItems[.tabs]?.menu = tabsMenu()
+        }
+        if let sidebar = duo.sidebar {
+            refreshTabsMenu(interactions: [sidebar.allTabsMenuInteraction].compactMap { $0 }) {
+                sidebar.allTabsMenu = tabsMenu()
+            }
+        }
+    }
+
+    /// Updates a visible tabs menu in place on `interactions`; when none of them is showing the
+    /// tabs menu, runs `reassign` so the next opening builds a fresh menu.
+    private func refreshTabsMenu(interactions: [UIContextMenuInteraction], reassign: () -> Void) {
+        var visible = false
+        for interaction in interactions {
+            interaction.updateVisibleMenu { menu in
+                guard menu.identifier == Self.tabsMenuIdentifier else { return menu }
+                visible = true
+                return menu.replacingChildren(tabsMenuElements(recordingOpen: false))
+            }
+        }
+        if !visible { reassign() }
+    }
+
+    /// Context menu interactions in `view`'s subtree (used for the system vertical toolbar, whose
+    /// `UIBarButtonItem` owns its button view internally).
+    private static func contextMenuInteractions(in view: UIView?) -> [UIContextMenuInteraction] {
+        guard let view else { return [] }
+        var found = view.interactions.compactMap { $0 as? UIContextMenuInteraction }
+        for subview in view.subviews {
+            found += contextMenuInteractions(in: subview)
+        }
+        return found
     }
 
     /// The tabs menu, item by item from `ControlRules` (docs/state-rules.md §5).
@@ -85,7 +119,10 @@ extension BrowserViewController {
             let previous = UIAction(
                 title: "Previous Tab", subtitle: "Or swipe the bar right", image: UIImage(systemName: "chevron.backward.square"),
                 attributes: rules.menuPreviousTab.isEnabled ? [] : .disabled
-            ) { [weak self] _ in self?.tabsUI.swipe.switchTab(side: -1) }
+            ) { [weak self] _ in
+                Signposts.signposter.emitEvent(Signposts.tabsMenuSwitch, "previous")
+                self?.tabsUI.swipe.switchTab(side: -1)
+            }
             previous.accessibilityIdentifier = "menu.previousTab"
             moves.append(previous)
         }
@@ -93,7 +130,10 @@ extension BrowserViewController {
             let next = UIAction(
                 title: "Next Tab", subtitle: "Or swipe the bar left", image: UIImage(systemName: "chevron.forward.square"),
                 attributes: rules.menuNextTab.isEnabled ? [] : .disabled
-            ) { [weak self] _ in self?.tabsUI.swipe.switchTab(side: 1) }
+            ) { [weak self] _ in
+                Signposts.signposter.emitEvent(Signposts.tabsMenuSwitch, "next")
+                self?.tabsUI.swipe.switchTab(side: 1)
+            }
             next.accessibilityIdentifier = "menu.nextTab"
             moves.append(next)
         }

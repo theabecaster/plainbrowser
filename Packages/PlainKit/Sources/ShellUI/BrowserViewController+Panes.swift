@@ -736,7 +736,7 @@ extension BrowserViewController {
     /// screen follows its pane's new size once it settles (`WebViewPool.panesDidChange()`).
     func windowWillResize(to size: CGSize, with coordinator: any UIViewControllerTransitionCoordinator) {
         let generation = beginWindowResize(to: size)
-        coordinator.animate(alongsideTransition: { [weak self] _ in
+        let scheduled = coordinator.animate(alongsideTransition: { [weak self] _ in
             guard let self else { return }
             DuoUIState.logger.notice("fold layout pass \(Int(self.view.bounds.width))x\(Int(self.view.bounds.height))")
             updateDuoLayout()
@@ -744,6 +744,9 @@ extension BrowserViewController {
         }, completion: { [weak self] _ in
             self?.endWindowResize(generation: generation)
         })
+        if !scheduled {
+            endWindowResize(generation: generation)
+        }
     }
 
     @discardableResult
@@ -771,7 +774,7 @@ extension BrowserViewController {
     }
 
     func endWindowResize(generation: Int) {
-        guard generation == duo.resizeGeneration else { return }
+        guard duo.isResizing, generation == duo.resizeGeneration else { return }
         duo.isResizing = false
         updateDuoLayout()
         syncPanes()

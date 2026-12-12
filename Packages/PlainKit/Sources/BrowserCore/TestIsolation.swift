@@ -94,6 +94,12 @@ public nonisolated enum TestIsolation {
     /// slide still hands over after 30 s rather than stalling indefinitely.
     public static let tabSwitchHoldLimit: Duration = .seconds(30)
 
+    /// Embed load deadline under isolated test runs (`PostFrame`): a loaded simulator can take
+    /// longer than the production 15 s deadline (`FixedChoices.postFrameLoadWait`) to deliver a
+    /// local test-site embed, so tests that wait up to 60 s for `postFrameLoaded` do not fall back
+    /// early. Never active outside isolated runs.
+    public static let postFrameLoadWaitUnderTest: Duration = .seconds(60)
+
     /// `-PlainResetStore` with `-PlainTestStore`.
     public static let resetRequested = mode == .testStore
         && ProcessInfo.processInfo.arguments.contains(resetArgument)

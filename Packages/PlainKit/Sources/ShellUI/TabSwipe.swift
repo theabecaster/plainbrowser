@@ -34,12 +34,18 @@ final class TabSwipe: NSObject, UIGestureRecognizerDelegate {
     /// Between popping a step from `queuedSteps` and starting its slide, so `isSwitchingTabs`
     /// never dips to false between consecutive queued switches.
     private var isStartingQueuedStep = false
+    /// While `finish(at:)` hands off to the new tab (`completeTabSwipe` / `openNewTabFromSwipe`),
+    /// so `cancelSlide(resume: false)` inside `show(_:)` does not report the switch ended before
+    /// `currentTab` is replaced.
+    private var isHandingOff = false
     #if DEBUG
     /// Unit tests only: holds the first slide's handoff without the launch argument.
     var holdsEndForTests = false
     /// Unit tests only: when false, a queued press stays behind the held slide instead of
     /// releasing it immediately, modelling an in-flight spring before settlement.
     var releasesHoldOnQueueForTests = true
+    /// Unit tests only: invoked right after `reportSwitching()` notifies the browser.
+    var onSwitchReportedForTests: ((Bool) -> Void)?
     /// Isolated Debug test hold: waits at the slide's end until a press queues or
     /// `TestIsolation.tabSwitchHoldLimit` passes.
     private var heldFinish: (swipe: Swipe, target: CGFloat, timer: Task<Void, Never>)?
@@ -106,7 +112,7 @@ final class TabSwipe: NSObject, UIGestureRecognizerDelegate {
 
     var isActive: Bool { swipe != nil || mode != .none }
     /// A tab switch is running or presses are waiting behind it.
-    var isSwitchingTabs: Bool { swipe != nil || !queuedSteps.isEmpty || isStartingQueuedStep }
+    var isSwitchingTabs: Bool { swipe != nil || !queuedSteps.isEmpty || isStartingQueuedStep || isHandingOff }
     /// The neighbour a running swipe is sliding toward, if any.
     var targetTabID: TabID? { swipe?.neighbour?.id }
 
@@ -510,7 +516,9 @@ final class TabSwipe: NSObject, UIGestureRecognizerDelegate {
         #endif
         guard let swipe, let browser else { return }
         self.swipe = nil
+        isHandingOff = true
         defer {
+            isHandingOff = false
             if !queuedSteps.isEmpty, !browser.duo.isResizing { runQueuedStep() }
             reportSwitching()
         }
@@ -558,7 +566,7 @@ final class TabSwipe: NSObject, UIGestureRecognizerDelegate {
     /// finger. Pressed while a switch is running (or a window resize is in flight), it waits its
     /// turn (`queuedSteps`).
     func switchTab(side: Int) {
-        guard swipe == nil, queuedSteps.isEmpty, browser?.duo.isResizing != true else {
+        guard swipe == nil, !isHandingOff, queuedSteps.isEmpty, browser?.duo.isResizing != true else {
             queuedSteps.append(side)
             reportSwitching()
             #if DEBUG
@@ -652,6 +660,9 @@ final class TabSwipe: NSObject, UIGestureRecognizerDelegate {
         BrowserWindow.tabSwitchChanged?(switching)
         #endif
         browser?.tabSwitchStateDidChange()
+        #if DEBUG
+        onSwitchReportedForTests?(switching)
+        #endif
     }
 
     /// Ends the running slide visually without dropping queued presses. When `resume` is true and

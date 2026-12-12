@@ -101,9 +101,9 @@ final class GestureTests: XCTestCase {
     /// deterministic even on a loaded simulator or under Reduce Motion.
     func testTwoQuickNextTabPressesMoveTwoTabs() throws {
         let app = try launch(["-PlainHoldTabSwitch"])
-        app.go(to: server.address("/a"), heading: "Page A")
-        try newTabWithKeys(app, to: "/b", heading: "Page B")
-        try newTabWithKeys(app, to: "/c", heading: "Page C")
+        try openNotedPage(app, to: "/a", heading: "Page A")
+        try newTabWithKeys(app, to: "/b", heading: "Page B", waitForLoadNote: true)
+        try newTabWithKeys(app, to: "/c", heading: "Page C", waitForLoadNote: true)
         settleForKeys(app)
         // ⌘1: A, B, C in that order (each new tab opened next to the one before it).
         try app.typeKeyReachingPlain("1", modifierFlags: .command)
@@ -123,9 +123,9 @@ final class GestureTests: XCTestCase {
     /// the first tab.
     func testNextThenPreviousDuringSlideReturnsToFirstTab() throws {
         let app = try launch(["-PlainHoldTabSwitch"])
-        app.go(to: server.address("/a"), heading: "Page A")
-        try newTabWithKeys(app, to: "/b", heading: "Page B")
-        try newTabWithKeys(app, to: "/c", heading: "Page C")
+        try openNotedPage(app, to: "/a", heading: "Page A")
+        try newTabWithKeys(app, to: "/b", heading: "Page B", waitForLoadNote: true)
+        try newTabWithKeys(app, to: "/c", heading: "Page C", waitForLoadNote: true)
         settleForKeys(app)
         try app.typeKeyReachingPlain("1", modifierFlags: .command)
         app.waitForPage("Page A")
@@ -155,13 +155,30 @@ final class GestureTests: XCTestCase {
         RunLoop.current.run(until: Date().addingTimeInterval(0.6))
     }
 
+    /// Submits `path` and waits for the app's `pageLoaded` note before checking `heading`, so
+    /// setup does not rely on a 10 s screen wait alone under simulator load.
+    private func openNotedPage(_ app: XCUIApplication, to path: String, heading: String,
+                               file: StaticString = #filePath, line: UInt = #line) throws {
+        let loads = try XCTUnwrap(app.noted("pageLoaded"), "the test marker notes page loads", file: file, line: line)
+        app.submit(server.address(path), file: file, line: line)
+        XCTAssertTrue(app.waitForNote("pageLoaded", after: loads), "page \"\(heading)\" loaded", file: file, line: line)
+        app.waitForPage(heading, file: file, line: line)
+    }
+
     /// ⌘T, then `path` in the new tab's field once it has the keys.
-    private func newTabWithKeys(_ app: XCUIApplication, to path: String, heading: String) throws {
+    private func newTabWithKeys(_ app: XCUIApplication, to path: String, heading: String,
+                                waitForLoadNote: Bool = false) throws {
         settleForKeys(app)
         try app.typeKeyReachingPlain("t", modifierFlags: .command)
         let field = app.textFields["searchField"]
         wait({ field.exists && field.hasKeyboardFocus }, timeout: 6, "⌘T opens the field")
-        field.typeText(server.address(path) + "\n")
+        if waitForLoadNote {
+            let loads = try XCTUnwrap(app.noted("pageLoaded"), "the test marker notes page loads")
+            field.typeText(server.address(path) + "\n")
+            XCTAssertTrue(app.waitForNote("pageLoaded", after: loads), "page \"\(heading)\" loaded")
+        } else {
+            field.typeText(server.address(path) + "\n")
+        }
         app.waitForPage(heading)
     }
 

@@ -216,5 +216,78 @@ import WebEngine
         #expect(!browser.pill.isEditing)
         #expect(!browser.tabsUI.swipe.isSwitchingTabs)
     }
+
+    @Test func aSwitchEndsReportedOnTheNewTab() async throws {
+        let browser = try makeBrowser()
+        defer { browser.tabsUI.swipe.cancel() }
+        #expect(browser.webContainer.bounds.width > 0)
+
+        let a = browser.session.tabs.newTab()
+        let b = browser.session.tabs.newTab()
+        browser.show(a)
+        #expect(browser.currentTab === a)
+        #expect(browser.rules.menuPreviousTab == .dimmed)
+        #expect(browser.rules.menuNextTab == .shown)
+
+        var reports: [(switching: Bool, tab: Tab?, previous: ControlVisibility, next: ControlVisibility)] = []
+        browser.tabsUI.swipe.onSwitchReportedForTests = { switching in
+            reports.append((switching, browser.currentTab, browser.rules.menuPreviousTab, browser.rules.menuNextTab))
+        }
+        defer { browser.tabsUI.swipe.onSwitchReportedForTests = nil }
+
+        // A -> B with no queued presses: the switch-ended report must run only once, after
+        // currentTab has been replaced by B, so visible menus refresh against B rather than A.
+        browser.tabsUI.swipe.switchTab(side: 1)
+        await drainMainQueue()
+
+        #expect(browser.currentTab === b)
+        #expect(browser.rules.menuPreviousTab == .shown)
+        #expect(browser.rules.menuNextTab == .dimmed)
+        #expect(!browser.tabsUI.swipe.isSwitchingTabs)
+        #expect(reports.count == 2)
+        #expect(reports.first?.switching == true)
+        #expect(reports.last?.switching == false)
+        #expect(reports.last?.tab === b)
+        #expect(reports.last?.previous == .shown)
+        #expect(reports.last?.next == .dimmed)
+    }
+
+    @Test func queuedPressesRunInOrder() async throws {
+        let browser = try makeBrowser()
+        defer { browser.tabsUI.swipe.cancel() }
+        #expect(browser.webContainer.bounds.width > 0)
+
+        let a = browser.session.tabs.newTab()
+        let b = browser.session.tabs.newTab()
+        let c = browser.session.tabs.newTab()
+        browser.show(a)
+        #expect(browser.currentTab === a)
+
+        // Hold A -> B, then queue Previous, Previous, Next.
+        browser.tabsUI.swipe.holdsEndForTests = true
+        browser.tabsUI.swipe.switchTab(side: 1)
+        #expect(browser.currentTab === a)
+        #expect(browser.tabsUI.swipe.targetTabID == b.id)
+        #expect(browser.tabsUI.swipe.isSwitchingTabs)
+
+        browser.tabsUI.swipe.switchTab(side: -1)
+        browser.tabsUI.swipe.switchTab(side: -1)
+        browser.tabsUI.swipe.switchTab(side: 1)
+        #expect(browser.currentTab === b)
+        #expect(browser.tabsUI.swipe.isSwitchingTabs)
+
+        // First queued step: Previous from B lands on A, with [Previous, Next] still waiting.
+        await drainMainQueue()
+        #expect(browser.currentTab === a)
+        #expect(browser.tabsUI.swipe.isSwitchingTabs)
+
+        // Second queued step: Previous at A has no neighbour and is dropped, then Next runs A -> B.
+        await drainMainQueue()
+        #expect(browser.currentTab === b)
+        #expect(!browser.tabsUI.swipe.isSwitchingTabs)
+        #expect(browser.rules.menuPreviousTab == .shown)
+        #expect(browser.rules.menuNextTab == .shown)
+        #expect(browser.session.tabs.entry(c.id) != nil)
+    }
 }
 #endif

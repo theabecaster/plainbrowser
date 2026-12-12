@@ -115,7 +115,8 @@ public final class PostFrame: EmbedObserver {
             }
         }
         loadWait = Task { [weak self] in
-            try? await Task.sleep(for: FixedChoices.postFrameLoadWait)
+            let wait = TestIsolation.isActive ? TestIsolation.postFrameLoadWaitUnderTest : FixedChoices.postFrameLoadWait
+            try? await Task.sleep(for: wait)
             guard !Task.isCancelled, let self else { return }
             self.change { $0.noteNoAnswer() }
         }

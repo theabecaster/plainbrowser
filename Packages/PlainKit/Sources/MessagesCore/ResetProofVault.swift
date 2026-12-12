@@ -120,35 +120,13 @@ public struct ResetProofVault: Sendable {
 
     // MARK: Ended tokens
 
-    /// Records what happened to an ended token before its caller lets go of it, as `entry`
-    /// decides. The new name is written first, in the place the token had; then every other name
-    /// of the token goes, best effort (one a failed delete left goes the next time). Throws, having
-    /// changed nothing the caller relies on, when the vault cannot be read or the name written.
+    /// Records what happened to an ended token before its caller lets go of it: one listing of the
+    /// names, then `plan` decides everything (whose, which kind, its place, the room), and `carry`
+    /// does it, the new name written first. Throws, having changed nothing, when the listing or
+    /// that write fails.
     public func record(_ token: Data, _ event: Event, nowMs: UInt64) throws {
         guard token.count == 32, let id = ResetProofName.id(of: token) else { throw SecretStoreError.badLength }
-        let names = try live(nowMs: nowMs)
-        // Every name of the token, the ones `live` hides too (a move that could not finish).
-        let mine = try secrets.resetProofNames().filter { $0.id == id }
-        let kept = names.first { $0.id == id }
-        let current = kept.map { Entry($0.kind, $0.account) }
-        let next = Self.entry(current, after: event)
-        guard let next else {
-            // Nothing kept: its hidden names go before the one `live` keeps, so a delete that fails
-            // never leaves a hidden name standing alone, to come back as a token of its own and
-            // take another's place (reviews rx-code18, rx-adv18).
-            try? remove(mine)
-            return
-        }
-        var stays = kept
-        if next != current {
-            // A token asked about keeps its place in the order: promoting or naming it never makes
-            // it newer than tokens kept after it (review rx-code10).
-            let name = ResetProofName(next.kind, account: next.account, keptAtMs: kept?.keptAtMs ?? Self.next(after: names, nowMs: nowMs), id: id)
-            try add(token, name, among: names.filter { $0.id != id })
-            stays = name
-        }
-        // The rest are hidden behind the name that stays: best effort, in any order.
-        for old in mine where old != stays { try? secrets.delete(.resetProof(old)) }
+        try carry(Self.plan(try secrets.resetProofNames(), token: id, event: event, nowMs: nowMs), token: token)
     }
 
     /// `record` for a verdict already reached: a proof for an account, one to ask about under an
@@ -285,38 +263,83 @@ public struct ResetProofVault: Sendable {
         return try secrets.resetProofNames().contains { $0.id == id }
     }
 
-    /// Every name kept, past an interrupted eviction too: the oldest of a kind beyond the room go
-    /// again here, best effort (review rx-adv10). Age is never read: the time a name was kept only
-    /// orders the room.
+    /// Every name kept, one per token, at most the room of each kind: `plan` from one listing, and
+    /// what it says goes, best effort (an interrupted eviction or move finishes here; review
+    /// rx-adv10). Age is never read: the time a name was first kept only orders the room.
     private func live(nowMs: UInt64) throws -> [ResetProofName] {
-        // One name per token. A move `record` could not finish (a crash, or a refused delete,
-        // between writing the new name and deleting the old) leaves two: the one `record` keeps
-        // stays, the other goes, best effort, and never takes a place in the room from another
-        // token (review rx-adv17).
-        var names: [ResetProofName] = []
-        for name in try secrets.resetProofNames().sorted(by: { $0.itemName < $1.itemName }) {
-            guard let i = names.firstIndex(where: { $0.id == name.id }) else {
-                names.append(name)
-                continue
+        try carry(Self.plan(try secrets.resetProofNames(), nowMs: nowMs), token: nil)
+    }
+
+    /// What the vault's items become, from one listing of every name and, for `record`, what
+    /// happened to one token. Pure, so it is tried over every state a crash or a refused Keychain
+    /// call can leave (ResetProofStoreTests): rounds rx-adv17 to rx-code20 each found a token lost
+    /// between a listing, an eviction and a decision made in turns.
+    struct Plan: Equatable {
+        /// The event's token's new name, written before anything goes.
+        var write: ResetProofName?
+        /// One name per token that stays, at most the room of each kind: what readers see.
+        var kept: [ResetProofName]
+        /// Tokens that go (the server's no, or past the room), each with every name it has.
+        var gone: [[ResetProofName]]
+        /// Names hidden behind the one kept of a token that stays (a move that did not finish).
+        var hidden: [ResetProofName]
+    }
+
+    /// - One name per token: the one `kept` picks; the others are hidden and go.
+    /// - The event's token: `entry` decides from its kept name; a new name keeps the token's place
+    ///   in the order (review rx-code10), and only a token not kept before takes a new place.
+    /// - The room: per kind, the oldest by that place beyond `ResetProofName.limit` go, whole. A
+    ///   token is never renewed: one past the room stays gone, whatever its answer (rx-code20).
+    static func plan(_ raw: [ResetProofName], token id: ID16? = nil, event: Event? = nil, nowMs: UInt64) -> Plan {
+        let groups = Dictionary(grouping: raw, by: \.id)
+        var kept = groups.compactMapValues { Self.kept($0) }
+        var hidden = groups.mapValues { names in names.filter { $0 != Self.kept(names) } }
+        var write: ResetProofName?
+        var gone: [ID16: [ResetProofName]] = [:]
+        if let id, let event {
+            let old = kept[id]
+            let current = old.map { Entry($0.kind, $0.account) }
+            if let next = entry(current, after: event) {
+                if next != current {
+                    let place = old?.keptAtMs ?? Self.next(after: Array(kept.values), nowMs: nowMs)
+                    let name = ResetProofName(next.kind, account: next.account, keptAtMs: place, id: id)
+                    write = name
+                    kept[id] = name
+                    hidden[id] = groups[id] ?? []
+                }
+            } else {
+                kept[id] = nil
+                hidden[id] = nil
+                if let all = groups[id] { gone[id] = all }
             }
-            let keepsFirst = Self.keeps(names[i], over: name)
-            let drop = keepsFirst ? name : names[i]
-            if !keepsFirst { names[i] = name }
-            try? secrets.delete(.resetProof(drop))
         }
         for kind in [ResetProofName.Kind.proof, .toAsk] {
-            let same = names.filter { $0.kind == kind }.sorted { ($0.keptAtMs, $0.itemName) < ($1.keptAtMs, $1.itemName) }
-            guard same.count > ResetProofName.limit else { continue }
-            // A listing that fails evicts nothing this time: a name is dropped from what this
-            // returns only once all of its token's names are gone (review rx-code19).
-            guard let raw = try? secrets.resetProofNames() else { continue }
-            for old in same.prefix(same.count - ResetProofName.limit) {
-                let all = raw.filter { $0.id == old.id }
-                guard !all.isEmpty, (try? remove(all)) != nil else { continue }
-                names.removeAll { $0.id == old.id }
+            let same = kept.values.filter { $0.kind == kind }.sorted { ($0.keptAtMs, $0.itemName) < ($1.keptAtMs, $1.itemName) }
+            for old in same.prefix(max(0, same.count - ResetProofName.limit)) {
+                kept[old.id] = nil
+                hidden[old.id] = nil
+                if write?.id == old.id { write = nil }
+                if let all = groups[old.id] { gone[old.id] = all }
             }
         }
-        return names
+        let order: (ResetProofName, ResetProofName) -> Bool = { ($0.keptAtMs, $0.itemName) < ($1.keptAtMs, $1.itemName) }
+        return Plan(
+            write: write,
+            kept: kept.values.sorted(by: order),
+            gone: gone.values.map { $0.sorted(by: order) }.sorted { order($0[0], $1[0]) },
+            hidden: hidden.values.flatMap { $0 }.sorted(by: order)
+        )
+    }
+
+    /// Does what `plan` says: the new name first (a failed write throws, nothing else done), then
+    /// every token that goes, through `remove`, then hidden names, each best effort. Returns the
+    /// names that stay.
+    @discardableResult
+    private func carry(_ plan: Plan, token: Data?) throws -> [ResetProofName] {
+        if let name = plan.write, let token { try secrets.write(.resetProof(name), token) }
+        for names in plan.gone { try? remove(names) }
+        for name in plan.hidden { try? secrets.delete(.resetProof(name)) }
+        return plan.kept
     }
 
     /// Of two names of one token, whether `a` is the one to keep: a proof, else one under an
@@ -342,20 +365,6 @@ public struct ResetProofVault: Sendable {
         guard let kept = Self.kept(names) else { return }
         for name in names where name != kept { try secrets.delete(.resetProof(name)) }
         try secrets.delete(.resetProof(kept))
-    }
-
-    /// Writes a name's token, the oldest of its kind going first when the room is full, the new
-    /// name counted in its place: a promoted token older than the eight kept is the one that goes,
-    /// never a newer proof (review rx-code11, rx-adv11). The write comes first, so a full room
-    /// never costs a newer token. The eviction is best effort: the next read finishes it (`live`),
-    /// and a delete the Keychain keeps refusing never stops a sign-out from keeping its token.
-    private func add(_ token: Data, _ name: ResetProofName, among names: [ResetProofName]) throws {
-        try secrets.write(.resetProof(name), token)
-        let same = (names.filter { $0.kind == name.kind } + [name]).sorted { ($0.keptAtMs, $0.itemName) < ($1.keptAtMs, $1.itemName) }
-        let evicted = same.prefix(max(0, same.count - ResetProofName.limit))
-        // A listing that fails evicts nothing now; the next `live` does it.
-        guard !evicted.isEmpty, let raw = try? secrets.resetProofNames() else { return }
-        for old in evicted { try? remove(raw.filter { $0.id == old.id }) }
     }
 
     /// Each name's token, newest first, checked against its name.

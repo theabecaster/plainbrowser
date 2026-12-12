@@ -258,8 +258,10 @@ import UIKit
         #expect(harness.presentedIn.isEmpty)
     }
 
-    /// Opening a conversation from a Passport passes the view controller the Passport was shown
-    /// over (not whichever window is now in front) to `PassportHost.prepareOpenConversation`.
+    /// Covers `PassportHost` forwarding the view controller it shows the Passport over (not
+    /// whichever window is now in front) to `prepareOpenConversation`; the app's lookup of that
+    /// window's browser lives in `Plain/AppMessages.swift` (`browser(for:)`, shared with Notices
+    /// links).
     @Test func openingConversationPassesPresentingController() throws {
         @MainActor final class Harness {
             let sceneA = UIViewController()

@@ -855,6 +855,9 @@ final class MessagesButtonTapsTests: XCTestCase {
             XCTAssertEqual(value("shown"), value("owner"), "\(run): the screen shows the state (\(line))")
             XCTAssertEqual(value("mid"), "ok", "\(run): the button never differed from the state (\(line))")
             XCTAssertEqual(value("pops"), "0", "\(run): Messages never moved against the state, no flash (\(line))")
+            if let away = value("away"), away != "-" {
+                XCTAssertEqual(away, "0", "\(run): nothing of the side pane was mid-slide when the app came back (\(line))")
+            }
             if value("owner") == "0" {
                 XCTAssertEqual(value("page"), "1", "\(run): the page takes touches again (\(line))")
                 XCTAssertEqual(value("chrome"), "1", "\(run): the page's bar is back (\(line))")

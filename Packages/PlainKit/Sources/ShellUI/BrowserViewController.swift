@@ -379,9 +379,10 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         NotificationCenter.default.addObserver(
             self, selector: #selector(settleMessagesSurface), name: UIApplication.didEnterBackgroundNotification, object: nil
         )
-        // Left mid-way, the side pane is put where the state says before the app returns.
+        // Left mid-way, this window's side pane is put where the state says before its scene returns.
         NotificationCenter.default.addObserver(
-            self, selector: #selector(settleSidePane), name: UIApplication.didEnterBackgroundNotification, object: nil
+            self, selector: #selector(sidePaneSceneDidEnterBackground(_:)),
+            name: UIScene.didEnterBackgroundNotification, object: nil
         )
         // The window's undo can bring a page back, whichever way it was asked (`browserUndoDidAct`).
         let undo = gestureUI.closeUndo

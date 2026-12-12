@@ -2066,7 +2066,9 @@ import WebEngine
 
     // MARK: Background settle — in-flight side-pane open and close settle before returning
 
-    @Test func backgroundNotificationSettlesInFlightSidePaneOpenAndClose() throws {
+    /// The background guard and per-scene notification are covered by
+    /// `MessagesButtonTapsTests.testLeavingTheAppMidWay` (`away`).
+    @Test func settleSidePaneEndsAnInFlightOpenAndClose() throws {
         let browser = try Self.makeBrowser()
         let window = Self.makeWindow(frame: CGRect(x: 0, y: 0, width: 951, height: 669))
         browser.traitOverrides.horizontalSizeClass = .regular
@@ -2085,23 +2087,23 @@ import WebEngine
         browser.view.layoutIfNeeded()
         #expect(browser.duo.layout?.sidePaneAvailable == true)
 
-        // 1. Opening animated leaves the slide in flight; entering background settles it open.
+        // 1. Opening animated leaves the slide in flight; settling puts it open.
         #expect(browser.openSidePane(.history, cause: .user))
         let paneView = try #require(browser.sidePaneUI.controller?.view)
         #expect(browser.sidePaneUI.isRequested)
         #expect(browser.sidePaneUI.isAnimating)
 
-        NotificationCenter.default.post(name: UIApplication.didEnterBackgroundNotification, object: nil)
+        browser.settleSidePane()
         #expect(!browser.sidePaneUI.isAnimating)
         #expect(!paneView.isHidden)
         #expect(paneView.transform == .identity)
 
-        // 2. Closing animated leaves the slide in flight; entering background settles it hidden.
+        // 2. Closing animated leaves the slide in flight; settling puts it hidden.
         #expect(browser.closeSidePane(animated: true, cause: .user))
         #expect(!browser.sidePaneUI.isRequested)
         #expect(browser.sidePaneUI.isAnimating)
 
-        NotificationCenter.default.post(name: UIApplication.didEnterBackgroundNotification, object: nil)
+        browser.settleSidePane()
         #expect(!browser.sidePaneUI.isAnimating)
         #expect(paneView.isHidden)
         #expect(paneView.transform == .identity)

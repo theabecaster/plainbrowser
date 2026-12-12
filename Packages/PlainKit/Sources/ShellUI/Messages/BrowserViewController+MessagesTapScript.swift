@@ -49,6 +49,9 @@ import WebEngine
 //           before the run's first tap. `popAt`: the first one.
 //   cut:    1 when the scene entered the background or the window's bounds size changed between
 //           the run's first tap and the start of its settle wait, else 0.
+//   away:   1 when a side pane slide was still in flight as the scene came back from the
+//           background (it comes back already over and lands in one frame), 0 when none, `-` if
+//           the scene never came back during the run.
 //   w:      1 when every `w` moved the divider and it was still settling when the next step
 //           began, 0 when not, `-` if the run has no `w`.
 //   full:   1 when the pane had the whole width at the report, 0 when not, `-` if the run has
@@ -121,6 +124,7 @@ extension BrowserViewController {
                 var sawF = false
                 var frame = 0
                 var cut = 0
+                var awayFlight = -1
                 var sawW = false
                 var wSettling = true
                 var awaitingDividerNext = false
@@ -158,7 +162,10 @@ extension BrowserViewController {
                 report.accessibilityLabel = "run \(number + 1)"
                 startSize = view.bounds.size
                 tapping = true
-                let background = DebugBackgroundObserver(scene: view.window?.windowScene)
+                let background = DebugBackgroundObserver(scene: view.window?.windowScene) { [weak self] in
+                    guard let self else { return }
+                    if self.sidePaneUI.isAnimating { awayFlight = 1 } else if awayFlight < 0 { awayFlight = 0 }
+                }
                 var want = isMessagesOpen
                 for index in 0..<run.count {
                     if index > 0, run.gap > 0 { try? await Task.sleep(for: .milliseconds(run.gap)) }
@@ -285,7 +292,6 @@ extension BrowserViewController {
                     }
                 }
                 tapping = false
-                background.stop()
                 if background.entered || view.bounds.size != startSize { cut = 1 }
                 let w = !sawW ? "-" : (wSettling && !awaitingDividerNext ? "1" : "0")
                 report.accessibilityLabel = "settle \(number + 1)"
@@ -304,6 +310,7 @@ extension BrowserViewController {
                     try? await Task.sleep(for: .milliseconds(250))
                 }
                 watch.stop()
+                background.stop()
                 let fades = messagesUI.debugFades?.issues ?? []
                 let unseen = messagesUI.debugFades?.unseen ?? 0
                 messagesUI.debugFades = nil
@@ -317,7 +324,7 @@ extension BrowserViewController {
                 report.accessibilityLabel = "rest"
                 lines.append(
                     "\(run.name) want=\(want ? 1 : 0) button=\(debugMessagesButtonSelected ? 1 : 0) owner=\(isMessagesOpen ? 1 : 0) "
-                        + "shown=\(debugMessagesShown ? 1 : 0) page=\(debugPageTakesTouches ? 1 : 0) mid=\(mid) pops=\(pops) popAt=\(popAt) unseen=\(unseen) cut=\(cut) w=\(w) full=\(full) section=\(section) links=\(startedLinks)/\(answeredLinks) done=\(done) "
+                        + "shown=\(debugMessagesShown ? 1 : 0) page=\(debugPageTakesTouches ? 1 : 0) mid=\(mid) pops=\(pops) popAt=\(popAt) unseen=\(unseen) cut=\(cut) away=\(awayFlight < 0 ? "-" : String(awayFlight)) w=\(w) full=\(full) section=\(section) links=\(startedLinks)/\(answeredLinks) done=\(done) "
                         + "tabs=\(session.tabs.userTabCount(private: false)) form=\(messagesShowsInPane ? "pane" : "surface") chrome=\(debugChromeShown ? 1 : 0) gone=\(debugMessagesGone ? 1 : 0) "
                         + "frames=\(watch.frames),late\(watch.late),worst\(Int((watch.worst * 1000).rounded())),wide\(wide) view=\(debugMessagesViewState)"
                 )
@@ -577,22 +584,33 @@ private final class DebugFrameWatch: NSObject {
     }
 }
 
-/// Records whether the run's window scene entered the background while the run was tapping.
+/// Records whether the run's window scene entered the background while the run was tapping, and
+/// calls `onReturn` when it comes back to the foreground.
 @MainActor
 private final class DebugBackgroundObserver: NSObject {
     private(set) var entered = false
+    private let onReturn: @MainActor () -> Void
 
-    init(scene: UIScene?) {
+    init(scene: UIScene?, onReturn: @escaping @MainActor () -> Void = {}) {
+        self.onReturn = onReturn
         super.init()
         guard let scene else { return }
         NotificationCenter.default.addObserver(
             self, selector: #selector(didEnterBackground),
             name: UIScene.didEnterBackgroundNotification, object: scene
         )
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(willEnterForeground),
+            name: UIScene.willEnterForegroundNotification, object: scene
+        )
     }
 
     @objc private func didEnterBackground() {
         entered = true
+    }
+
+    @objc private func willEnterForeground() {
+        onReturn()
     }
 
     func stop() {

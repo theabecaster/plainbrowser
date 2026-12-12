@@ -10,9 +10,15 @@ import Testing
     let server = FakeServer()
     static let base = URL(string: "https://fake.invalid")!
 
-    private func device(_ secrets: InMemorySecretStore = InMemorySecretStore()) async -> TestDevice {
+    private func device(
+        _ secrets: InMemorySecretStore = InMemorySecretStore(), directory: URL? = nil, sleeps: Sleeps? = nil
+    ) async -> TestDevice {
         await TestDevice.make(
-            transport: server, baseURL: Self.base, secret: "x", secrets: secrets, sleep: { _ in try? await Task.sleep(for: .milliseconds(5)) }
+            transport: server, baseURL: Self.base, secret: "x", secrets: secrets, directory: directory,
+            sleep: { seconds in
+                sleeps?.record(seconds)
+                try? await Task.sleep(for: .milliseconds(5))
+            }
         )
     }
 
@@ -1038,6 +1044,190 @@ import Testing
         #expect(await ana1.probe.blocked == [cyID])
         #expect(await ana2.probe.blocked == [cyID])
         await stop(ana1, ana2, ben, cy)
+    }
+
+    /// A failed read of this phone's blocks as it comes back from a server restore never costs a
+    /// block: that sync pushes, deletes and marks nothing, and the next one puts the block the
+    /// restore lost back up (operations 7.5). Read as empty, the restore was marked seen and the
+    /// next sync deleted the block here: the blocked person came back unblocked.
+    @Test func aFailedBlocksReadAfterARestoreKeepsTheBlock() async throws {
+        let ana = try await signUp("ana")
+        let cy = try await signUp("cy")
+        let cyID = await cy.accountID
+        let cyAccount = try #require(ID16(uuidString: cyID))
+        try await ana.engine.setBlocked(true, accountID: cyID)
+        try await eventually("cy blocked on the server") { await server.blocks["ana"]?.contains(cyAccount) == true }
+
+        // The restore loses the block; the phone's read of its blocks fails as it signs in again.
+        await server.restore("ana", keepHistory: await server.historyCount("ana"), keepBlocks: [])
+        try await eventually("asks to sign in again") { await ana.probe.account == .signInAgain }
+        try await ana.failReads(of: "block")
+        let reads = await server.count("GET /v1/blocks")
+        try await ana.engine.signInForDevelopment(name: "ana")
+        try await eventually("back") { await ana.probe.account.isReady }
+        // Online only once the block list was taken (api §8).
+        try await online(ana)
+        #expect(await server.count("GET /v1/blocks") > reads, "the list was read")
+        #expect(await server.blocks["ana"]?.contains(cyAccount) != true, "nothing pushed on a failed read")
+
+        // Reads work again; the sync's own retry puts the block back up and keeps it here.
+        try await ana.healReads(of: "block")
+        try await eventually("cy blocked on the server again") { await server.blocks["ana"]?.contains(cyAccount) == true }
+        try await eventually("the block holds on the phone, the restore seen") { await blocksHeld(ana, are: [cyID]) }
+        await stop(ana, cy)
+    }
+
+    /// A block sync that could not finish is kept across a relaunch: the restore's lost block goes
+    /// back up at the next launch's first connect, not only at the next sign-in.
+    @Test func anOwedBlocksSyncGoesAgainAfterARelaunch() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "plain-blocks-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let secrets = InMemorySecretStore()
+        let ana = await device(secrets, directory: directory)
+        try await ana.signUp(name: "ana", handle: "ana")
+        try await online(ana)
+        let cy = try await signUp("cy")
+        let cyID = await cy.accountID
+        let cyAccount = try #require(ID16(uuidString: cyID))
+        try await ana.engine.setBlocked(true, accountID: cyID)
+        try await eventually("cy blocked on the server") { await server.blocks["ana"]?.contains(cyAccount) == true }
+
+        // The restore loses the block; every read of the phone's blocks fails from then on (the
+        // file's table is away, so the pool's readers fail too).
+        await server.restore("ana", keepHistory: await server.historyCount("ana"), keepBlocks: [])
+        try await eventually("asks to sign in again") { await ana.probe.account == .signInAgain }
+        let store = try #require(await ana.engine.store)
+        let folder = try #require(store.directory)
+        try await store.write { db in try db.execute(sql: "ALTER TABLE block RENAME TO block_away") }
+        try await ana.engine.signInForDevelopment(name: "ana")
+        try await eventually("back") { await ana.probe.account.isReady }
+        try await online(ana)
+        #expect(await server.blocks["ana"]?.contains(cyAccount) != true, "nothing pushed on a failed read")
+
+        // Plain is killed before a read works: its store closes, so it can neither read nor push.
+        await ana.engine.setActive(false)
+        await ana.probe.stop()
+        try #require(await ana.engine.store).close()
+        // The file is whole again before the next launch.
+        let healer = try MessagesStore.open(directory: folder)
+        try await healer.write { db in try db.execute(sql: "ALTER TABLE block_away RENAME TO block") }
+        healer.close()
+
+        let back = await device(secrets, directory: directory)
+        try await eventually("back after the relaunch") { await back.probe.account.isReady }
+        try await online(back)
+        try await eventually("cy blocked on the server again") { await server.blocks["ana"]?.contains(cyAccount) == true }
+        try await eventually("the block holds on the phone, the restore seen") { await blocksHeld(back, are: [cyID]) }
+        await stop(back, cy)
+    }
+
+    /// The phone's database holds exactly these blocks, and has seen the server's restores so far.
+    private func blocksHeld(_ d: TestDevice, are ids: [String]) async -> Bool {
+        let restores = String(await server.restores)
+        guard let store = await d.engine.store else { return false }
+        let held = try? await store.read { db in
+            let seen = try db.engineValue("blocks.restores").map { String(decoding: $0, as: UTF8.self) }
+            return try String.fetchAll(db, sql: "SELECT account_id FROM block ORDER BY account_id") == ids.sorted() && seen == restores
+        }
+        return held == true
+    }
+
+    /// An owed block sync whose first write to the session file failed is written again, also
+    /// while Plain is away, so a relaunch still sends it.
+    @Test func anOwedBlocksSyncIsWrittenAgainAfterASessionWriteFails() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "plain-blocks-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let ana = await device(directory: directory)
+        try await ana.signUp(name: "ana", handle: "ana")
+        try await online(ana)
+        let sessionFile = directory.appending(path: "session.json")
+        let owedInFile: @Sendable () -> Bool = {
+            guard let data = try? Data(contentsOf: sessionFile) else { return false }
+            return (try? JSONDecoder().decode(StoredSession.self, from: data))?.blocksSyncOwed == true
+        }
+
+        // The session file cannot be written (a folder stands in its place), and the blocks
+        // cannot be read.
+        try FileManager.default.removeItem(at: sessionFile)
+        try FileManager.default.createDirectory(at: sessionFile.appending(path: "held"), withIntermediateDirectories: true)
+        let store = try #require(await ana.engine.store)
+        try await store.write { db in try db.execute(sql: "ALTER TABLE block RENAME TO block_away") }
+        let token = try #require(await ana.engine.token)
+        await ana.engine.syncBlocks(token: token)
+        #expect(await ana.engine.blocksSyncOwed, "owed")
+        #expect(!owedInFile(), "not in the file yet")
+
+        // Plain goes away; the file can be written again.
+        await ana.engine.setActive(false)
+        try FileManager.default.removeItem(at: sessionFile)
+        try await eventually("the owed sync is in the session file") { owedInFile() }
+        try await store.write { db in try db.execute(sql: "ALTER TABLE block_away RENAME TO block") }
+        await stop(ana)
+    }
+
+    /// An owed block sync whose session-file write failed while the network was down too is
+    /// written again: the failed list read leaves a retry waiting, not only a failed read here.
+    @Test func anOwedBlocksSyncIsWrittenAgainWhenTheNetworkIsDownToo() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "plain-blocks-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let ana = await device(directory: directory)
+        try await ana.signUp(name: "ana", handle: "ana")
+        try await online(ana)
+        let sessionFile = directory.appending(path: "session.json")
+        let owedInFile: @Sendable () -> Bool = {
+            guard let data = try? Data(contentsOf: sessionFile) else { return false }
+            return (try? JSONDecoder().decode(StoredSession.self, from: data))?.blocksSyncOwed == true
+        }
+
+        // The session file cannot be written, and the block list cannot be fetched.
+        try FileManager.default.removeItem(at: sessionFile)
+        try FileManager.default.createDirectory(at: sessionFile.appending(path: "held"), withIntermediateDirectories: true)
+        await server.fail("/v1/blocks", times: Int.max, of: "ana")
+        let token = try #require(await ana.engine.token)
+        await ana.engine.syncBlocks(token: token)
+        #expect(await ana.engine.blocksSyncOwed, "owed")
+        #expect(!owedInFile(), "not in the file yet")
+
+        // The file can be written again; the network is still down.
+        try FileManager.default.removeItem(at: sessionFile)
+        try await eventually("the owed sync is in the session file") { owedInFile() }
+        await server.fail("/v1/blocks", times: 0, of: "ana")
+        await stop(ana)
+    }
+
+    /// While the session file cannot be written and the list read hangs, the retries that keep
+    /// writing the flag never queue behind the running sync: once its answer comes, it ends.
+    @Test func blocksRetriesNeverPileUpBehindASlowList() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "plain-blocks-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let sleeps = Sleeps()
+        let ana = await device(directory: directory, sleeps: sleeps)
+        try await ana.signUp(name: "ana", handle: "ana")
+        try await online(ana)
+        let sessionFile = directory.appending(path: "session.json")
+
+        // The session file cannot be written; the list read fails (the sync is owed, its flag
+        // not written, retries keep coming), then hangs.
+        try FileManager.default.removeItem(at: sessionFile)
+        try FileManager.default.createDirectory(at: sessionFile.appending(path: "held"), withIntermediateDirectories: true)
+        await server.fail("/v1/blocks", times: Int.max, of: "ana")
+        let token = try #require(await ana.engine.token)
+        await ana.engine.syncBlocks(token: token)
+        #expect(await ana.engine.blocksSyncOwed, "owed")
+        await server.hold("/v1/blocks", of: "ana")
+        await server.fail("/v1/blocks", times: 0, of: "ana")
+        try await eventually("a retry's list read hangs") { await server.waitingCount("/v1/blocks") == 1 }
+        let reads = await server.count("GET /v1/blocks")
+        let waited = sleeps.all.count
+        try await eventually("ten more retries came while it hangs") { sleeps.all.count >= waited + 10 }
+
+        // The answer comes: that sync ends, with no pass queued behind it.
+        await server.release("/v1/blocks")
+        try await eventually("the sync ended") { await ana.engine.blocksSync == nil }
+        #expect(await server.count("GET /v1/blocks") == reads, "no pass after it")
+        #expect(await !ana.engine.blocksSyncOwed, "nothing owed")
+        try FileManager.default.removeItem(at: sessionFile)
+        await stop(ana)
     }
 
     /// A settings write and a history upload that failed go again with the next connection, not

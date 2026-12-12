@@ -15292,9 +15292,9 @@ never a passkey, recovery code, PIN or server-held key; Read Receipts keep the n
   no list), the phone is signed out with that reason, then signing in asks for the key again (Use
   Another Device or Start Fresh), and Start Fresh works once:
   `NewDeviceJoinTests.aStartFreshTheServerLiedAboutEndsInAWayBack`.
-- Server: migration `0033_new_device_journey.sql` (`start_fresh_mail`, `device_joins`,
+- Server: migration `0035_new_device_journey.sql` (`start_fresh_mail`, `device_joins`,
   `devices.supports_joins`), additive and safe for the build serving during the deploy;
-  `0034_reset_extra.sql` (`ended_sessions.bound`, `retired_account_keys.extra`) on reset-extra.
+  `0036_reset_extra.sql` (`ended_sessions.bound`, `retired_account_keys.extra`) on reset-extra.
 - **Owner always gets one more** (owner, 2026-12-10; branch `reset-extra`): after 3 Start
   Freshes in 24 hours, one more in any 24 hours to a phone that had Messages set up before the
   first Start Fresh of the run (a run ends after a quiet day), proved by its ended session's

@@ -126,9 +126,27 @@ if [[ $swift != none ]]; then
   label="swift test${filter:+ ($swift)}"
   if (cd Packages/PlainKit && swift test $filter --xunit-output $ROOT/build/test/swift.xml) > build/test/swift.log 2>&1; then
     read run bad <<<"$(python3 $results swift-count build/test/swift.log build/test/swift*.xml(N))"
-    note "PASS $label: $run tests"
+    # A clean exit is a pass only when every test the filter selects was reached: a filter that
+    # matches nothing, or a run cut short, ends cleanly too.
+    skipped=() out=
+    if ! out=$(python3 $results swift-skipped build/test/swift.log build/test/swift*.xml(N)); then
+      failed=1
+      note "FAIL $label: $run tests ended, but which of them skipped could not be read (build/test/swift.log)"
+    elif skipped=(${(f)out}); (( ${run:-0} == 0 )); then
+      failed=1
+      note "FAIL $label: no test ran (build/test/swift.log)"
+    elif ! counts=$(swift_complete); then
+      failed=1
+      note "FAIL $label: $(( run - ${#skipped} )) passed, ${#skipped} skipped, but not every test the filter selects was reached (${counts:-no list}; build/test/swift.log)"
+    elif (( ${#skipped} >= run )); then
+      # Every test asked skipped itself: not a failure, never a pass; named.
+      note "SKIPPED $label: all $run tests skipped themselves (build/test/swift.log)"
+      print -l -- ${skipped/#/  } | tee -a $summary
+    else
+      note "PASS $label: $(( run - ${#skipped} )) tests${skipped:+, ${#skipped} skipped}"
+    fi
   else
-    fails=(${(f)"$(python3 $results swift-failed build/test/swift.log build/test/swift*.xml(N))"})
+    fails=(${(f)"$(python3 $results swift-failed build/test/swift.log build/test/swift*.xml(N) || true)"})
     if (( ! ${#fails} )); then
       failed=1
       note "FAIL $label: no test failed, so the build or the runner did (build/test/swift.log)"
@@ -137,7 +155,7 @@ if [[ $swift != none ]]; then
       failed=1
       note "FAIL $label: ${#fails} failed, and a test process crashed (build/test/swift.log)"
       print -l -- ${fails/#/  } | sed 's/\\//g' | tee -a $summary
-    elif (( retry )) && ! counts=$(swift_complete); then
+    elif ! counts=$(swift_complete); then
       failed=1
       note "FAIL $label: ${#fails} failed, and the run stopped before every test ran (${counts:-no list}; build/test/swift.log)"
       print -l -- ${fails/#/  } | sed 's/\\//g' | tee -a $summary
@@ -151,7 +169,11 @@ if [[ $swift != none ]]; then
       # FLAKY only when the second run ended cleanly and every failed test passed in it (not
       # skipped, not missing).
       print -rl -- $fails > build/test/swift-rerun/ids.txt
-      again=(${(f)"$(python3 $results swift-unpassed build/test/swift-rerun/ids.txt build/test/swift-rerun.log build/test/swift-rerun/swift*.xml(N))"})
+      # A second try whose results cannot be read passed nothing: every asked test stays failed.
+      if ! out=$(python3 $results swift-unpassed build/test/swift-rerun/ids.txt build/test/swift-rerun.log build/test/swift-rerun/swift*.xml(N)); then
+        out=${(F)fails}
+      fi
+      again=(${(f)out})
       if (( rerun_rc || ${#again} )); then
         failed=1
         note "FAIL $label: ${#fails} failed, ${#again} again on a second try (build/test/swift.log)"
@@ -173,7 +195,7 @@ fi
 # failures, and its summary lines. The xcodebuild args come last, without the result bundle.
 run_tests() {
   local label=$1 bundle=$2 log=$3; shift 3
-  local rc=0 counts fails again
+  local rc=0 counts fails again out=
   rm -rf $bundle ${bundle:r}-rerun.xcresult
   "$@" -resultBundlePath $bundle > $log 2>&1 || rc=$?
   if [[ ! -d $bundle ]]; then
@@ -183,42 +205,75 @@ run_tests() {
     return
   fi
   read p f s secs <<<"$(python3 $results xcresult-count $bundle)"
-  if (( rc == 0 )); then
-    note "PASS $label: $p passed, $s skipped, ${secs}s ($bundle)"
+  # A run that asked for tests and ran none passes nothing: an id or a plan that selects no test
+  # ends cleanly with 0 tests.
+  if (( p + f + s == 0 )); then
+    failed=1
+    note "FAIL $label: no test ran (the tests asked for were not found, or the runner stopped first) ($log)"
     return
   fi
-  fails=(${(f)"$(python3 $results xcresult-failed $bundle)"})
+  fails=()
+  if (( rc )) && ! out=$(python3 $results xcresult-failed $bundle); then
+    failed=1
+    note "FAIL $label: the run failed and its results could not be read ($bundle)"
+    return
+  fi
+  (( rc == 0 )) || fails=(${(f)out})
+  # The tests the run should have reached, to name the ones it never did (a crash or a stopped
+  # runner took them): by id, never by count (a test reported twice hid one never run). A run
+  # that ended cleanly is checked too: fewer tests than asked is never a pass.
+  local listargs=() missing=() a
+  for a in "$@"; do [[ $a == test ]] && listargs+=test-without-building || listargs+=$a; done
+  # xcodebuild will not write over an earlier run's list: it fails, and every run then looked
+  # stopped early and lost its retry.
+  rm -f ${bundle:r}-list.json
+  local listed=0 try read_ok=0
+  # Twice before giving up: on a loaded host the list can fail once (or come back unreadable).
+  for try in 1 2; do
+    rm -f ${bundle:r}-list.json
+    listed=0
+    if "${listargs[@]}" -enumerate-tests -test-enumeration-style flat -test-enumeration-format json \
+        -test-enumeration-output-path ${bundle:r}-list.json >> ${log:r}-list.log 2>&1; then
+      listed=$(jq '[.. | objects | select(has("enabledTests")) | .enabledTests[]] | length' ${bundle:r}-list.json 2>/dev/null || print 0)
+    fi
+    if (( listed > 0 )) && out=$(python3 $results xcresult-missing $bundle ${bundle:r}-list.json); then
+      read_ok=1
+      break
+    fi
+  done
+  if (( ! read_ok )); then
+    failed=1
+    if (( rc == 0 )); then
+      note "FAIL $label: $p passed, but the run's test list could not be read, so it is not known that every test asked ran ($bundle)"
+    else
+      note "FAIL $label: $f failed, and the run's test list could not be read, so the tests it never reached cannot be named ($bundle)"
+      print -l -- ${fails/#/  } | tee -a $summary
+    fi
+    return
+  fi
+  missing=(${(f)out})
+  if (( rc == 0 && ! ${#missing} )); then
+    if (( p == 0 )); then
+      # Every test asked skipped itself (a test for another kind of screen): not a failure,
+      # never a pass; named.
+      note "SKIPPED $label: all $s tests skipped themselves, ${secs}s ($bundle)"
+      { python3 $results xcresult-skipped $bundle || print "  (their names could not be read)"; } | sed 's/^/  /' | tee -a $summary
+    else
+      note "PASS $label: $p passed, $s skipped, ${secs}s ($bundle)"
+    fi
+    return
+  fi
   if (( ! retry )); then
     failed=1
-    if (( ${#fails} )); then
-      note "FAIL $label: $f failed, $p passed ($bundle)"
-      print -l -- ${fails/#/  } | tee -a $summary
+    if (( ${#fails} || ${#missing} )); then
+      note "FAIL $label: $f failed${missing:+, ${#missing} not reached}, $p passed ($bundle)"
+      print -l -- ${fails/#/  } ${missing/#/  } | tee -a $summary
     else
       note "FAIL $label: $p passed, but the run failed without a failed test (crash or timeout?) ($log)"
       grep -E 'error:|failed|encountered an error' $log | sort -u | head -15 || true
     fi
     return
   fi
-  # The tests the run should have reached, to name the ones it never did (a crash or a stopped
-  # runner took them): by id, never by count (a test reported twice hid one never run).
-  local listargs=() missing=() a
-  for a in "$@"; do [[ $a == test ]] && listargs+=test-without-building || listargs+=$a; done
-  # xcodebuild will not write over an earlier run's list: it fails, and every run then looked
-  # stopped early and lost its retry.
-  rm -f ${bundle:r}-list.json
-  local listed=0
-  if "${listargs[@]}" -enumerate-tests -test-enumeration-style flat -test-enumeration-format json \
-      -test-enumeration-output-path ${bundle:r}-list.json > ${log:r}-list.log 2>&1; then
-    listed=$(jq '[.. | objects | select(has("enabledTests")) | .enabledTests[]] | length' ${bundle:r}-list.json 2>/dev/null || print 0)
-  fi
-  local out=
-  if (( listed == 0 )) || ! out=$(python3 $results xcresult-missing $bundle ${bundle:r}-list.json); then
-    failed=1
-    note "FAIL $label: $f failed, and the run's test list could not be read, so the tests it never reached cannot be named ($bundle)"
-    print -l -- ${fails/#/  } | tee -a $summary
-    return
-  fi
-  missing=(${(f)out})
   if (( ! ${#fails} && ! ${#missing} )); then
     failed=1
     note "FAIL $label: $p passed, but the run failed without a failed test (crash or timeout?) ($log)"
@@ -258,6 +313,17 @@ run_tests() {
     unpassed=(${^asked}' not run')
   fi
   notrun=(${(M)unpassed:#* not run})
+  # A test the first run never reached that skipped itself on the second try ran: not a failure.
+  # A test that failed and then skipped stays a failure.
+  local kept=() line retryskips=()
+  for line in $unpassed; do
+    if [[ $line == *' skipped' ]] && (( ! ${fails[(Ie)${line% skipped}]} )); then
+      retryskips+=${line% skipped}
+      continue
+    fi
+    kept+=$line
+  done
+  unpassed=($kept)
   local first="$f failed${missing:+, ${#missing} not reached}"
   # FLAKY only when the second run ended cleanly and passed every asked test.
   if (( rerun_rc || ${#unpassed} )); then
@@ -265,9 +331,27 @@ run_tests() {
     note "FAIL $label: $first; on a second try ${#unpassed} did not pass, ${#notrun} of them not run ($bundle)"
     print -l -- ${${unpassed:-$asked}/#/  } | tee -a $summary
   else
-    note "FLAKY $label: $first, then passed alone ($bundle)"
-    print -l -- ${asked/#/  } | tee -a $summary
-    print -l -- $asked | sed "s/^/$plan /" >> build/test/flaky.txt
+    local rp=0
+    read rp _ _ _ <<<"$(python3 $results xcresult-count ${bundle:r}-rerun.xcresult 2>/dev/null || print 0)"
+    if (( ! ${#fails} && p == 0 && ${rp:-0} == 0 )); then  # (skips only, on both tries)
+      # Nothing failed and nothing passed on either try: every test skipped itself, a whole
+      # bundle the first run never reached included.
+      note "SKIPPED $label: all tests skipped themselves, a second try included ($bundle)"
+      { python3 $results xcresult-skipped $bundle; python3 $results xcresult-skipped ${bundle:r}-rerun.xcresult; } 2>/dev/null | sed 's/^/  /' | tee -a $summary || true
+    else
+      # The tests that passed alone are the flaky ones; those that skipped themselves are named apart.
+      local passedalone=(${asked:|retryskips})
+      if (( ${#passedalone} )); then
+        note "FLAKY $label: $first, then passed alone${retryskips:+ (${#retryskips} skipped themselves)} ($bundle)"
+        print -l -- ${passedalone/#/  } ${retryskips/#/  skipped: } | tee -a $summary
+        print -l -- $passedalone | sed "s/^/$plan /" >> build/test/flaky.txt
+      else
+        # Nothing failed; the tests the first run never reached ran on the second try and
+        # skipped themselves.
+        note "PASS $label: $p passed; ${#retryskips} not reached at first, then skipped themselves ($bundle)"
+        print -l -- ${retryskips/#/  skipped: } | tee -a $summary
+      fi
+    fi
   fi
 }
 

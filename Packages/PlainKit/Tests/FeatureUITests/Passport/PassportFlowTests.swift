@@ -187,7 +187,7 @@ final class RecordedMusic: PassportMusic {
         await settle { flow.stage == .home }
         #expect(signedIn)
         // Signed out later, the offer comes back, not the code.
-        await service.signOut()
+        try? await service.signOut()
         await settle { flow.stage == .offer }
         #expect(flow.stage == .offer)
     }
@@ -412,6 +412,19 @@ final class RecordedMusic: PassportMusic {
         #expect(home.signOutMessage(device: "iPad") == "Messages on this iPad are deleted. 2 unsent messages are deleted.")
         service.unsentCount = 1
         #expect(home.signOutMessage(device: "iPhone").hasSuffix("1 unsent message is deleted."))
+        await home.signOut()
+        #expect(service.account == .signedOut)
+    }
+
+    /// Sign Out that could not keep what it must (auth §7.8: the Keychain refused an ended
+    /// token) erased nothing: the account stays and the line says so.
+    @Test func aSignOutThatFailsSaysSo() async {
+        let home = home()
+        service.script.failOn["signOut"] = .server(code: "keychain")
+        await home.signOut()
+        #expect(service.account.isReady)
+        #expect(home.leaveLine == "Couldn't sign out.")
+        #expect(home.leaving == nil)
         await home.signOut()
         #expect(service.account == .signedOut)
     }
@@ -836,7 +849,7 @@ final class RecordedMusic: PassportMusic {
         await flow.setHandle()
         #expect(flow.stage == .print)
         // The session ends mid-print; an existing account then signs in.
-        await service.signOut()
+        try? await service.signOut()
         await settle { flow.stage == .offer }
         service.script.existingHandle = "abe"
         var signedUp = false

@@ -51,6 +51,25 @@ final class SignedOutPassportTests: XCTestCase {
         }
     }
 
+    /// A new install whose old session cannot be handed over yet (the Keychain refused; reset
+    /// proofs, auth §7.8): the sign-in fails with its usual line, the way in stays where it was,
+    /// and the same tap again signs in. Never a screen with no way on.
+    func testASignInTheKeychainRefusedSaysTryAgainAndTheSameTapWorks() {
+        let app = XCUIApplication.introSeen()
+        app.launchArguments += ["-PlainPassport", "signin-keychain"]
+        app.launch()
+        let apple = any(app, "passportContinueWithApple")
+        XCTAssertTrue(apple.waitFor(timeout: 10), "no sign-in")
+        apple.tap()
+        let line = app.staticTexts["Couldn't sign in. Try again."].firstMatch
+        XCTAssertTrue(line.waitFor(timeout: 10), "the failed sign-in said nothing")
+        XCTAssertTrue(apple.isHittable, "no way to try again")
+        apple.tap()
+        XCTAssertTrue(apple.waitForNonExistence(timeout: 10), "the second sign-in did not get through")
+        XCTAssertFalse(line.exists)
+        app.terminate()
+    }
+
     /// Sign Out: the signed-in card goes and the sign-in page takes its place on the same sheet.
     func testSignOutTakesTheCardAway() {
         let app = XCUIApplication.introSeen()

@@ -913,6 +913,146 @@ instead of a bare "Sign in again".
   more than 90 days before the deletion is not reached (its row is gone). Test
   `TestDeletionReachesAnEndedPhone`; Swift `deletionReachesAPhoneThatShowsSignInAgain`.
 
+### 7.8 One more Start Fresh (owner, 2026-12-10)
+
+Start Fresh is limited to 3 in 24 hours per account (§7.7, api `identity/replace`). The owner's
+rule: "Owner always gets one more." After 3, one more is allowed from a phone that was the
+account's before the first of them, and someone who has only the email inbox must not qualify.
+
+- **A run.** Start Freshes each less than 24 hours after the one before are one run. Its first
+  is where a takeover begins. A run ends only after a quiet day, so its first stays the anchor
+  however long the window rolls. (Anchoring to the oldest in the 24 hours would fail: once the
+  first ages out, the owner's own Start Fresh becomes the oldest, and the intruder's phone it
+  ended would qualify.)
+- **The proof.** A token of a session that had Messages set up (bound to a device: only the
+  account key's holder binds one) and that the run's first Start Fresh ended. The server holds
+  it already: `ended_sessions` keeps each ended token's hash with `ended_at`, the same clock
+  value as the Start Fresh's `retired_account_keys.retired_at`, and now `bound` (migration
+  0037). The phone that made the first Start Fresh keeps its session and never has one; nor
+  does any session that came later, or one that never had Messages set up.
+- **The phone.** A `session_invalid` answer with `reason` `device_replaced` adds `"proof": true`,
+  the session's `"account"` and `"ended_ms"` (when the Start Fresh ended it, Unix ms) for exactly
+  such a token. One type, `ResetProofVault`, owns every
+  ended token on the phone: the "Sign in again" check credential (§7.7), the proofs, and the
+  tokens still to ask about. Nothing else reads, writes or deletes those Keychain items
+  (`reset-proof.<account>.<place>.<id>` and `reset-ask.…`: app group only, this device only
+  after first unlock, like the session they were, never synced, never logged).
+  - **Its rule.** A token that may be a proof leaves the phone only on the server's word that it
+    is not one, as a proof older than the eight newest by the server's time, on Delete Account, or when another account signs in; never
+    on the phone's clock, which can be set wrong and then right (past the server's 90 days the
+    server answers that it is no proof). A failed lookup on the server answers 503, never a bare
+    `session_invalid`, so the phone keeps the token and asks again.
+  - **The vault first, and the only index** (review rx-adv4/rx-code5/rx-adv5). Every token
+    that may have ended goes into the vault before any other copy may go: Sign Out records it
+    before the erase (a pending sign-out is only the way to finish the sign-out, listed in a
+    file a reinstall deletes); a pending sign-out's token leaves only into the vault (the server
+    answers a sign-out 204 for a session a Start Fresh ended a moment before); a reinstall's old
+    session goes into the vault before anything else. A token whose account the phone no longer
+    knows is kept under a placeholder until the server names it. A live answer (200) for a token
+    other than this phone's current session sends `POST /v1/auth/sign-out` for it and keeps it in
+    the vault until the next start hears `session_invalid`, so checking never extends its 90-day
+    expiry. A new install whose old session cannot be handed on yet reads and writes no secret
+    until it can: a sign-in then fails with "Couldn't sign in. Try again." under the same
+    buttons, and the same tap tries again (`SignedOutPassportTests`). A proof's place in
+    the order is the server's `ended_ms`, a fact of the token: the eight kept are the eight newest
+    whatever order the phone heard them in, and a proof let go and found again lands in the same
+    place, never ahead of a newer one (reviews rx-adv17 to rx-adv22 found a token renewed each
+    time the place was the phone's own bookkeeping). The current run's proof is the newest. A
+    token not asked about yet takes the place after every one kept (whatever the clock) and has
+    no room: only this phone's own sessions make them, and each start's answers drain them. A
+    Start Fresh sends the account's proofs (at most eight), then its newest tokens not asked
+    about yet, sixteen in all, read before anything of the Start Fresh is written; when the
+    account's candidates exceed sixteen, it asks about its tokens not asked about yet first, then
+    reads the list to send. If the candidates still exceed sixteen because the server could not be
+    asked, the Start Fresh fails with `.offline`; if the Keychain cannot be read, it fails with
+    the keychain error (`"keychain"`); in both cases nothing is written or sent and it can be
+    tried again.
+    Each start asks about the proofs too, so one the server no longer takes goes on its word. An
+    answer that says "proof" without whose, or cannot be read, keeps the token. A token in the
+    session's item with no session file to go with it is kept before a sign-in writes over it. On
+    sign-in, the phone writes the new session before forgetting other accounts' proofs, so a failed
+    session write never drops them; if forgetting fails after the write, it is logged and retried
+    at each start. The check credential goes only once the new session is written, so a failed
+    session write keeps it; if releasing it fails after the write, it is logged and retried at the
+    next start. An
+    answer that left before the vault was emptied (Delete Account, another account signed in)
+    never writes into it. Until the vault has
+    recorded it, the token stays where it was (the session's item, or a pending sign-out); a
+    vault that cannot record it throws, and the caller keeps it there. A Keychain error is
+    never read as "no proof".
+  - **The paths.** The session's end records the answer's verdict: a proof, one to ask about (a
+    bare `session_invalid`, as a request racing the Start Fresh can get), or nothing. The start,
+    signing in again (also over a live token, which the server may have ended unheard) and
+    Sign Out each give the session's item to the vault first; a Keychain that fails there fails
+    the sign-in or the Sign Out ("Couldn't sign out."), which change nothing. A pending
+    sign-out's answer is recorded before its token goes. A reinstall's old session becomes a
+    pending sign-out; the check credential is never a proof's only copy. Each start asks about
+    every token to ask about with `GET /v1/account/status`.
+  - **The lifecycle planner (`AccountLifecycle`).** One pure planner in `MessagesCore` owns the
+    order of every session and account lifecycle transition (sign-in, account switch, Sign Out,
+    Delete Account, local erase, ended-session handling, the Start Fresh token read, start checks,
+    and pending sign-out retries); `MessagesEngine` reads the durable state, calls
+    `AccountLifecycle.plan`, and executes the steps through one executor, with all ended-token
+    reads going through `ResetProofVault`. A FIFO gate on `MessagesEngine` serializes local
+    lifecycle phases atomically (nested runs inside a turn proceed without deadlocking, and Sign
+    Out's session-epoch check runs inside the gate), while network calls release the gate and
+    destructive steps and network continuations carry and revalidate their expected session token,
+    session epoch, and vault generation at the point of mutation. `State` records unreadable facts
+    separately from absent items: destructive plans abort first with the keychain error when any
+    fact they depend on is unknown, while `AccountLifecycle.owed` skips only steps whose facts are
+    unknown and keeps the rest. Delete Account persists its deletion debt as a checked `.abort`
+    step before erasing local state (so a write failure leaves the session file as a recoverable
+    reference); the debt starts whole-vault and every session write first turns any pending
+    deletion account-scoped (a checked `.abort` step), so a retry after a later session deletes
+    only the deleted account's keys and vault entries and never wipes device items or another
+    account's proofs. Each step carries a failure policy: `.abort` stops the transition before any
+    destructive step runs, while `.continueAndOwe` logs and continues because whatever it left
+    undone stays visible in durable state. At each start, `AccountLifecycle.owed` plans those
+    unfinished cleanups from the state alone—forgetting other accounts' entries once another
+    account's session is written, releasing a check credential beside a valid session, listing
+    orphan pending sign-out items, queueing live vault tokens through the single pending-sign-out
+    retry path, and finishing an incomplete erase or `deleteEverything` under its persisted scope.
+    An `account_deleted` status answer for the check credential erases the current account only
+    when the check's token id matches the invalid session file's recorded token id (or the file is
+    a legacy file with no token id); a stale check for another token is dropped and answered in
+    the vault without touching the current account. An interrupted Sign Out (a present session
+    file whose `.session` token is listed or held as pending) keeps its pending sign-out until
+    local erasure completes: `owed` plans that erase before deleting `.session` or signing the
+    token out, session adoption finishes it with `.abort` before `.writeSession`, and
+    pending-retry cleanup aborts `.dropPending` if the local erase fails.
+  - Each Start Fresh sends the account's proofs as `ended` (base64url tokens, newest first),
+    read before anything changes: an unresolved candidate overflow fails with `.offline`, and a
+    Keychain that cannot read them fails with the keychain error; in both cases nothing is sent.
+  - `ResetProofModelTests` checks the rule as a property for one account and its one proof:
+    seeded random runs over hearing, the start, a restart, signing in again, Sign Out, a reinstall,
+    the network, Keychain refusals of each item, an answer launched beside Sign Out or a sign-in
+    (in the scheduler's order), and the clock both ways; the token is always held, and is a proof
+    once the faults stop. Held races, Delete Account, another account and a full room are
+    `ResetProofTests`.
+- **The server.** At the limit only, under the account lock: one more is allowed when no
+  Start Fresh in the last 24 hours was itself the one more (`retired_account_keys.extra`) and
+  one of the first 16 `ended` tokens hashes to a proof of this account's current run. Every
+  candidate is compared in constant time, all of them every time, and the proof is checked at the
+  limit whatever else decides: every refusal runs the same lookup, and every valid candidate is
+  compared (a missing or malformed list compares nothing; `TestEveryRefusalAtTheLimitTakesTheSameWork`
+  checks the lookup, not timing). A missing, wrong, spent or
+  other account's proof gets the same 429 as none, with the same `retry_after_s` (when fewer
+  than 3 are left in the window). Under the limit the list is ignored and nothing is spent.
+- **Limits, accepted by the lead (2026-12-10; 4 the same day, after review round 3) for the owner
+  to see:**
+  1. Anyone whose Messages the run's first Start Fresh ended qualifies. If the owner was away
+     more than 24 hours after a takeover, his own Start Fresh starts a new run and ends the
+     intruder's phone: the intruder qualifies, and the owner's phone, which made it, does not.
+     No worse than before, when nobody got a fourth.
+  2. A stolen phone of the owner's that holds the token qualifies.
+  3. One more in any 24 hours, not one each.
+  4. A takeover run kept going every day (each Start Fresh less than 24 hours after the last)
+     for more than 90 days outlives the proof: the server's rows last 90 days. On any day the intruder does not use all 3, the owner's Start Fresh needs no proof.
+- Tests: Go `TestEveryRefusalAtTheLimitTakesTheSameWork`, `TestTheOwnerGetsOneMoreStartFresh`,
+  `TestTheOneMoreIsOnceInAnyDay`, `TestTheIntruderWhoStartedTheRunCannotWin`, `TestTheRunsFirstStartFreshStaysTheAnchor`,
+  `TestAnotherAccountsTokenProvesNothing`, `TestAProofUnderTheLimitIsIgnored`; Swift
+  `ResetProofTests`, `ResetProofModelTests`, `AccountLifecyclePlanTests`.
+
 ## 8. Account deletion at the auth layer
 
 `POST /v1/account/delete`, guarded by a fresh re-authentication (§5.5) when the account has at

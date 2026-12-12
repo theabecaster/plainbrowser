@@ -17,7 +17,7 @@ import Testing
 
     /// Sign Out, and the server side that follows the erase in the background.
     private func signOut(_ device: TestDevice) async {
-        await device.engine.signOut()
+        do { try await device.engine.signOut() } catch { Issue.record(error) }
         await device.engine.leavingTask?.value
     }
 
@@ -105,7 +105,7 @@ import Testing
         )
         let signIn = Task { try? await phone.engine.signInForDevelopment(name: "ana") }
         try await eventually("waiting") { await phone.probe.setupStep == .waitingForKey }
-        await phone.engine.signOut()
+        try await phone.engine.signOut()
         await signIn.value
         try await Task.sleep(for: .milliseconds(200))
         #expect(await phone.probe.account == .signedOut)
@@ -372,7 +372,7 @@ import Testing
         let phone = await device(cloud: InMemorySecretStore())
         try await phone.signUp(name: "ana", handle: "ana")
         await server.hold("/v1/devices/me/push")
-        let leaving = Task { await phone.engine.signOut() }
+        let leaving = Task { do { try await phone.engine.signOut() } catch { Issue.record(error) } }
         let erasedFirst = (try? await eventually("erased while the server waits", seconds: 3) { await phone.probe.account == .signedOut }) != nil
         #expect(erasedFirst)
         #expect(await phone.engine.store == nil)
@@ -409,6 +409,267 @@ import Testing
         await after.engine.setActive(false)
     }
 
+    /// A crash after Sign Out's `.keepPending`, followed by a transient vault failure that stops
+    /// boot's recovery (review round 27): once the fault clears and the pending retry confirms on
+    /// the server, the interrupted Sign Out's local erase runs before dropping the pending item so
+    /// a subsequent restart finds both `session.json` and the Messages store gone.
+    @Test func aSignOutCutShortSurvivesFailedBootRecoveryAndErasesBeforeDroppingPending() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "plain-lifecycle-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let secrets = InMemorySecretStore()
+        let cloud = InMemorySecretStore()
+        let before = await TestDevice.make(transport: server, baseURL: Self.base, secret: "x", secrets: secrets, directory: directory, cloud: cloud)
+        try await before.signUp(name: "ana", handle: "ana")
+        let sessionFile = directory.appending(path: "session.json")
+        let storeFile = directory.appending(path: "messages.sqlite")
+        #expect(FileManager.default.fileExists(atPath: sessionFile.path))
+        #expect(FileManager.default.fileExists(atPath: storeFile.path))
+
+        // Crash right after `.keepPending`: pending sign-out is persisted, local session and store remain.
+        let raw = try #require(try secrets.read(.session))
+        let id = try #require(PendingSignOuts.id(of: raw))
+        try secrets.write(.signOutToken(id), raw)
+        try PendingSignOuts.write([id], in: directory)
+        try await before.engine.closeForTest()
+
+        // First restart: a transient vault listing failure stops boot's interrupted Sign Out recovery.
+        let refuseVaultListing: @Sendable () -> Bool = { true }
+        secrets.refusesListing = refuseVaultListing
+        let recovered = await TestDevice.make(transport: server, baseURL: Self.base, secret: "x", secrets: secrets, directory: directory, cloud: cloud)
+        await recovered.engine.boot()
+        #expect(FileManager.default.fileExists(atPath: sessionFile.path))
+        #expect(FileManager.default.fileExists(atPath: storeFile.path))
+
+        // Fault clears; pending retry confirms on the server and erases locally before dropping pending.
+        secrets.refusesListing = nil
+        await recovered.engine.retryPendingSignOut()
+        #expect(await recovered.engine.pendingSignOutIDs().isEmpty)
+        #expect(await server.exact("POST /v1/auth/sign-out") == 1)
+        try await recovered.engine.closeForTest()
+
+        // Second restart on the same durable storage: session file and Messages store are both gone.
+        let after = await TestDevice.make(transport: server, baseURL: Self.base, secret: "x", secrets: secrets, directory: directory, cloud: cloud)
+        await after.engine.boot()
+        await after.engine.checkEndedAccount()
+        await after.engine.retryPendingSignOut()
+        #expect(await after.engine.session == nil, "session remained after interrupted Sign Out")
+        #expect(await after.engine.store == nil, "store remained after interrupted Sign Out")
+        #expect(!FileManager.default.fileExists(atPath: sessionFile.path), "session.json remained after interrupted Sign Out")
+        #expect(!FileManager.default.fileExists(atPath: storeFile.path), "messages.sqlite remained after interrupted Sign Out")
+        #expect(try secrets.read(.session) == nil, "session token remained after interrupted Sign Out")
+        #expect(await after.engine.pendingSignOutIDs().isEmpty)
+        #expect(await server.exact("POST /v1/auth/sign-out") == 1)
+        try await after.engine.closeForTest()
+    }
+
+    private final class SessionWriteSnapshot: @unchecked Sendable {
+        private let lock = NSLock()
+        private var observedValue = false
+        private var sessionFileExistedValue = true
+        private var storeFileExistedValue = true
+
+        func record(sessionFileExists: Bool, storeFileExists: Bool) {
+            lock.withLock {
+                observedValue = true
+                sessionFileExistedValue = sessionFileExists
+                storeFileExistedValue = storeFileExists
+            }
+        }
+
+        var snapshot: (observed: Bool, sessionFileExisted: Bool, storeFileExisted: Bool) {
+            lock.withLock { (observedValue, sessionFileExistedValue, storeFileExistedValue) }
+        }
+    }
+
+    /// A crash after Sign Out's `.keepPending`, followed by a failed boot recovery, and then a
+    /// same-account sign-in before the pending sign-out is confirmed (review round 28): session
+    /// adoption finishes the interrupted Sign Out's local erase before writing the new session,
+    /// so old Messages store data and `session.json` are erased before adoption, and the old token
+    /// is still signed out once on the server later.
+    @Test func sameAccountSignInAfterFailedBootRecoveryErasesInterruptedSignOutStore() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "plain-lifecycle-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let secrets = InMemorySecretStore()
+        let cloud = InMemorySecretStore()
+        let before = await TestDevice.make(transport: server, baseURL: Self.base, secret: "x", secrets: secrets, directory: directory, cloud: cloud)
+        try await before.signUp(name: "ana", handle: "ana")
+        let oldStore = try #require(await before.engine.store)
+        try await oldStore.write { db in
+            try db.setEngineValue("test.interruptedSignOutMarker", Data("old-history".utf8))
+        }
+        let sessionFile = directory.appending(path: "session.json")
+        let storeFile = directory.appending(path: "messages.sqlite")
+        #expect(FileManager.default.fileExists(atPath: sessionFile.path))
+        #expect(FileManager.default.fileExists(atPath: storeFile.path))
+
+        // Crash right after `.keepPending`: pending sign-out is persisted, local session and store remain.
+        let raw = try #require(try secrets.read(.session))
+        let id = try #require(PendingSignOuts.id(of: raw))
+        try secrets.write(.signOutToken(id), raw)
+        try PendingSignOuts.write([id], in: directory)
+        try await before.engine.closeForTest()
+
+        // Restart with an unreadable vault so boot recovery fails and leaves the session invalid.
+        let refuseVaultListing: @Sendable () -> Bool = { true }
+        secrets.refusesListing = refuseVaultListing
+        let recovered = await TestDevice.make(transport: server, baseURL: Self.base, secret: "x", secrets: secrets, directory: directory, cloud: cloud)
+        await recovered.engine.boot()
+        #expect(FileManager.default.fileExists(atPath: sessionFile.path))
+        #expect(FileManager.default.fileExists(atPath: storeFile.path))
+
+        // Fault clears; keep the pending sign-out unconfirmed while signing in to the same account.
+        secrets.refusesListing = nil
+        await server.fail("/v1/devices/me/push", times: 1000)
+
+        let writeSnapshot = SessionWriteSnapshot()
+        let sessionPath = sessionFile.path
+        let storePath = storeFile.path
+        let observeSessionWrite: @Sendable (SecretItem) -> Bool = { item in
+            if case .session = item {
+                writeSnapshot.record(
+                    sessionFileExists: FileManager.default.fileExists(atPath: sessionPath),
+                    storeFileExists: FileManager.default.fileExists(atPath: storePath)
+                )
+            }
+            return false
+        }
+        secrets.refusesWrite = observeSessionWrite
+        try await recovered.engine.signInForDevelopment(name: "ana")
+        secrets.refusesWrite = nil
+
+        let observed = writeSnapshot.snapshot
+        #expect(observed.observed, "expected sign-in to write the new session item")
+        #expect(!observed.sessionFileExisted, "session.json was not erased before adopting the new session")
+        #expect(!observed.storeFileExisted, "messages.sqlite was not erased before adopting the new session")
+
+        try await eventually("ready") { await recovered.probe.account.isReady }
+        let newStore = try #require(await recovered.engine.store)
+        let marker = try await newStore.read { db in try db.engineValue("test.interruptedSignOutMarker") }
+        #expect(marker == nil, "old Messages store data survived same-account sign-in after interrupted Sign Out")
+        #expect(await recovered.engine.pendingSignOutIDs() == [id])
+        #expect(await server.exact("POST /v1/auth/sign-out") == 0)
+
+        // Later, once the network allows it, the old token is signed out on the server exactly once.
+        await server.fail("/v1/devices/me/push", times: 0)
+        await recovered.engine.retryPendingSignOut()
+        #expect(await recovered.engine.pendingSignOutIDs().isEmpty)
+        #expect(await server.exact("POST /v1/auth/sign-out") == 1)
+        #expect(await recovered.probe.account.isReady)
+        await recovered.engine.retryPendingSignOut()
+        #expect(await server.exact("POST /v1/auth/sign-out") == 1)
+        try await recovered.engine.closeForTest()
+    }
+
+    /// Same-account sign-in after failed boot recovery when deletion of `.localAccountKey` is
+    /// refused during adoption's erase (review round 29): `.erase` notes the joined key and fails
+    /// to delete it, so `.checkJoinedKeyNotes` aborts before `.writeSession` with the keychain
+    /// error and leaves no session written; once the refusal clears, sign-in succeeds.
+    @Test func sameAccountSignInAfterFailedBootRecoveryAbortsWhenJoinedKeyDeletionIsRefused() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "plain-lifecycle-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let secrets = InMemorySecretStore()
+        let cloud = InMemorySecretStore()
+        let before = await TestDevice.make(transport: server, baseURL: Self.base, secret: "x", secrets: secrets, directory: directory, cloud: cloud)
+        try await before.signUp(name: "ana", handle: "ana")
+        let account = try #require(ID16(uuidString: await before.accountID))
+        let key = try #require(try cloud.accountKey(account))
+        try secrets.storeJoined(key, account: account)
+        #expect(try secrets.localAccountKey(account)?.provenance == .joined)
+        let sessionFile = directory.appending(path: "session.json")
+        #expect(FileManager.default.fileExists(atPath: sessionFile.path))
+
+        // Crash right after `.keepPending`: pending sign-out is persisted, local session remains.
+        let raw = try #require(try secrets.read(.session))
+        let id = try #require(PendingSignOuts.id(of: raw))
+        try secrets.write(.signOutToken(id), raw)
+        try PendingSignOuts.write([id], in: directory)
+        try await before.engine.closeForTest()
+
+        // Restart with an unreadable vault so boot recovery fails and leaves the session invalid.
+        let refuseVaultListing: @Sendable () -> Bool = { true }
+        secrets.refusesListing = refuseVaultListing
+        let recovered = await TestDevice.make(transport: server, baseURL: Self.base, secret: "x", secrets: secrets, directory: directory, cloud: cloud)
+        await recovered.engine.boot()
+        #expect(FileManager.default.fileExists(atPath: sessionFile.path))
+
+        // Vault becomes readable, but deleting the joined `.localAccountKey` is refused during
+        // adoption's erase: sign-in must fail with the keychain error and write no session.
+        secrets.refusesListing = nil
+        let refuseJoinedKeyDelete: @Sendable (SecretItem) -> Bool = { item in
+            if case .localAccountKey(let target) = item {
+                return target == account
+            }
+            return false
+        }
+        secrets.refusesDelete = refuseJoinedKeyDelete
+        await #expect(throws: MessagesError.server(code: "keychain")) {
+            try await recovered.engine.signInForDevelopment(name: "ana")
+        }
+        #expect(await recovered.engine.session == nil, "failed adoption must not write a session")
+        #expect(!FileManager.default.fileExists(atPath: sessionFile.path), "failed adoption must not leave session.json")
+        #expect(try secrets.read(.session) == nil, "failed adoption must not write Keychain .session")
+        #expect(try secrets.localAccountKey(account)?.provenance == .joined)
+
+        // Once the refusal clears, sign-in deletes the noted joined key and succeeds.
+        secrets.refusesDelete = nil
+        try await recovered.engine.signInForDevelopment(name: "ana")
+        try await eventually("ready") { await recovered.probe.account.isReady }
+        #expect(await recovered.engine.session != nil)
+        #expect(FileManager.default.fileExists(atPath: sessionFile.path))
+        #expect(try secrets.read(.session) != nil)
+        #expect(try secrets.localAccountKey(account)?.provenance != .joined)
+        #expect(!FileManager.default.fileExists(atPath: directory.appending(path: "forget-joined-key").path))
+        try await recovered.engine.closeForTest()
+    }
+
+    /// An interrupted Sign Out recovered offline by `checkEndedAccount()` after failed boot
+    /// recovery (review round 28): the erase is a Sign Out erase (`deleteAccountKey: false`), not
+    /// an account deletion, so the phone transitions to `.signedOut` with a nil session-end notice
+    /// rather than `.accountDeleted`.
+    @Test func offlineInterruptedSignOutRecoveryNeverShowsAccountDeletedNotice() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "plain-lifecycle-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let secrets = InMemorySecretStore()
+        let cloud = InMemorySecretStore()
+        let before = await TestDevice.make(transport: server, baseURL: Self.base, secret: "x", secrets: secrets, directory: directory, cloud: cloud)
+        try await before.signUp(name: "ana", handle: "ana")
+        let sessionFile = directory.appending(path: "session.json")
+        let storeFile = directory.appending(path: "messages.sqlite")
+        #expect(FileManager.default.fileExists(atPath: sessionFile.path))
+        #expect(FileManager.default.fileExists(atPath: storeFile.path))
+
+        // Crash right after `.keepPending`: pending sign-out is persisted, local session and store remain.
+        let raw = try #require(try secrets.read(.session))
+        let id = try #require(PendingSignOuts.id(of: raw))
+        try secrets.write(.signOutToken(id), raw)
+        try PendingSignOuts.write([id], in: directory)
+        try await before.engine.closeForTest()
+
+        // Restart with an unreadable vault so boot recovery fails and leaves the session invalid.
+        let refuseVaultListing: @Sendable () -> Bool = { true }
+        secrets.refusesListing = refuseVaultListing
+        let recovered = await TestDevice.make(transport: server, baseURL: Self.base, secret: "x", secrets: secrets, directory: directory, cloud: cloud)
+        await recovered.engine.boot()
+        #expect(FileManager.default.fileExists(atPath: sessionFile.path))
+        #expect(FileManager.default.fileExists(atPath: storeFile.path))
+
+        // Vault becomes readable while the network stays offline: pending retry gets no confirmation,
+        // and `checkEndedAccount()` finishes the interrupted Sign Out's local erase via `owed`.
+        secrets.refusesListing = nil
+        await server.fail("/v1/", times: 1000)
+        await recovered.engine.retryPendingSignOut()
+        await recovered.engine.checkEndedAccount()
+
+        try await eventually("signed out") { await recovered.probe.account == .signedOut }
+        #expect(await recovered.engine.accountState == .signedOut)
+        #expect(await recovered.engine.endNotice == nil, "interrupted Sign Out recovery falsely set a session-end notice")
+        #expect(await recovered.probe.sessionEnd == nil, "interrupted Sign Out recovery falsely emitted a session-end notice")
+        #expect(!FileManager.default.fileExists(atPath: sessionFile.path))
+        #expect(!FileManager.default.fileExists(atPath: storeFile.path))
+        #expect(await recovered.engine.pendingSignOutIDs() == [id])
+        try await recovered.engine.closeForTest()
+    }
+
     /// A 426 is no confirmation: the token stays pending, and a build the server takes signs
     /// out (the phone stops getting notifications).
     @Test func anUpdateRequiredAnswerKeepsThePendingSignOut() async throws {
@@ -420,6 +681,136 @@ import Testing
         await phone.engine.retryPendingSignOut()
         #expect(await phone.engine.pendingSignOutIDs().isEmpty)
         #expect(await server.exact("POST /v1/auth/sign-out") == 2)
+    }
+
+    /// Sign Out writes `.signOutToken(id)` to Keychain, but writing `signouts.json` fails while
+    /// list reads keep returning empty (review rounds 30 & 31): local erase succeeds,
+    /// `backgroundRefresh()` signs the session out once on the server via the Keychain-only guard
+    /// even while `.listOrphan`'s write is still refused, and recovery sends no duplicate.
+    @Test func signOutWithRefusedPendingListWriteSignsOutOnBackgroundRefreshWithoutDuplicate() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "plain-lifecycle-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let secrets = InMemorySecretStore()
+        let cloud = InMemorySecretStore()
+        let phone = await TestDevice.make(
+            transport: server, baseURL: Self.base, secret: "x", secrets: secrets, directory: directory, cloud: cloud
+        )
+        try await phone.signUp(name: "ana", handle: "ana")
+        let raw = try #require(try secrets.read(.session))
+        let id = try #require(PendingSignOuts.id(of: raw))
+        let sessionFile = directory.appending(path: "session.json")
+        let storeFile = directory.appending(path: "messages.sqlite")
+        let signOutsURL = directory.appending(path: PendingSignOuts.fileName)
+
+        // Refuse `signouts.json` writes while reads keep returning an empty list; also hold the
+        // sign-out offline during `signOut()` so `backgroundRefresh()` drives the server call.
+        await phone.engine.setPendingSignOutsWriteFails(true)
+        await server.fail("/v1/devices/me/push", times: 1000)
+
+        try await phone.engine.signOut()
+        await phone.engine.leavingTask?.value
+        await phone.engine.setActive(false)
+        #expect(await phone.engine.accountState == .signedOut)
+        #expect(await phone.engine.session == nil)
+        #expect(!FileManager.default.fileExists(atPath: sessionFile.path))
+        #expect(!FileManager.default.fileExists(atPath: storeFile.path))
+        #expect(!FileManager.default.fileExists(atPath: signOutsURL.path))
+        #expect(try await phone.engine.readPendingSignOutIDs().isEmpty)
+        #expect(try secrets.read(.signOutToken(id)) != nil)
+        #expect(await server.exact("POST /v1/auth/sign-out") == 0)
+
+        // Network returns, but `signouts.json` writes stay refused (including during `.listOrphan`).
+        // `backgroundRefresh()` still signs the Keychain-only token out once on the server.
+        await server.fail("/v1/devices/me/push", times: 0)
+        await phone.engine.backgroundRefresh()
+        #expect(await server.exact("DELETE /v1/devices/me/push") == 2)
+        #expect(await server.exact("POST /v1/auth/sign-out") == 1)
+        #expect(try secrets.read(.signOutToken(id)) == nil)
+        #expect(!FileManager.default.fileExists(atPath: signOutsURL.path))
+        #expect(try await phone.engine.readPendingSignOutIDs().isEmpty)
+        let vault = ResetProofVault(secrets)
+        #expect(try vault.holds(raw))
+
+        // Clear the write refusal; recovery (`backgroundRefresh()` + foreground activation) sends
+        // no duplicate sign-out.
+        await phone.engine.setPendingSignOutsWriteFails(false)
+        await phone.engine.backgroundRefresh()
+        let server = self.server
+        await phone.engine.setActive(true)
+        try await eventually("foreground activation finished status check") {
+            let asked = await server.count("/v1/account/status") >= 1
+            let cleared = (try? vault.holds(raw)) == false
+            return asked && cleared
+        }
+        #expect(await server.exact("DELETE /v1/devices/me/push") == 2)
+        #expect(await server.exact("POST /v1/auth/sign-out") == 1)
+        #expect(try secrets.read(.signOutToken(id)) == nil)
+        #expect(await phone.engine.pendingSignOutIDs().isEmpty)
+        await phone.engine.setActive(false)
+        try await phone.engine.closeForTest()
+        await phone.probe.stop()
+    }
+
+    /// An existing malformed `signouts.json` does not strand pending tokens or block later sign-ins
+    /// (review round 31): Sign Out succeeds and rewrites valid JSON, `backgroundRefresh()` reconciles
+    /// a malformed list from the durable `.signOutToken` item and signs out once on the server, and
+    /// a subsequent sign-in succeeds with `signouts.json` valid again.
+    @Test func malformedPendingListSignsOutOnceAndAllowsSubsequentSignIn() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "plain-lifecycle-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let secrets = InMemorySecretStore()
+        let cloud = InMemorySecretStore()
+        let phone = await TestDevice.make(
+            transport: server, baseURL: Self.base, secret: "x", secrets: secrets, directory: directory, cloud: cloud
+        )
+        try await phone.signUp(name: "ana", handle: "ana")
+        let raw = try #require(try secrets.read(.session))
+        let id = try #require(PendingSignOuts.id(of: raw))
+        let sessionFile = directory.appending(path: "session.json")
+        let storeFile = directory.appending(path: "messages.sqlite")
+        let signOutsURL = directory.appending(path: PendingSignOuts.fileName)
+
+        // Existing malformed `signouts.json`; Sign Out offline succeeds and replaces it with valid JSON.
+        try Data("{not valid json".utf8).write(to: signOutsURL)
+        await server.fail("/v1/devices/me/push", times: 1000)
+
+        try await phone.engine.signOut()
+        await phone.engine.leavingTask?.value
+        await phone.engine.setActive(false)
+        #expect(await phone.engine.accountState == .signedOut)
+        #expect(await phone.engine.session == nil)
+        #expect(!FileManager.default.fileExists(atPath: sessionFile.path))
+        #expect(!FileManager.default.fileExists(atPath: storeFile.path))
+        #expect(try secrets.read(.signOutToken(id)) != nil)
+        #expect(await server.exact("POST /v1/auth/sign-out") == 0)
+        let rewritten = try JSONDecoder().decode([String].self, from: Data(contentsOf: signOutsURL))
+        #expect(rewritten == [id.hex])
+
+        // Even if `signouts.json` is malformed again beside the durable `.signOutToken` item,
+        // `backgroundRefresh()` reconciles it and signs out once on the server, leaving no corrupt file.
+        try Data("corrupt".utf8).write(to: signOutsURL)
+        await server.fail("/v1/devices/me/push", times: 0)
+        await phone.engine.backgroundRefresh()
+        #expect(await server.exact("POST /v1/auth/sign-out") == 1)
+        #expect(try secrets.read(.signOutToken(id)) == nil)
+        #expect(await phone.engine.pendingSignOutIDs().isEmpty)
+        #expect(!FileManager.default.fileExists(atPath: signOutsURL.path))
+        #expect(try PendingSignOuts.readChecked(in: directory).isEmpty)
+
+        // Further retries send no duplicate.
+        await phone.engine.retryPendingSignOut()
+        await phone.engine.backgroundRefresh()
+        #expect(await server.exact("POST /v1/auth/sign-out") == 1)
+
+        // Subsequent sign-in succeeds and `signouts.json` stays valid.
+        try await phone.engine.signInForDevelopment(name: "ana")
+        try await eventually("ready") { await phone.probe.account.isReady }
+        #expect(await phone.engine.session != nil)
+        #expect(FileManager.default.fileExists(atPath: sessionFile.path))
+        #expect(try PendingSignOuts.readChecked(in: directory).isEmpty)
+        await phone.engine.setActive(false)
+        try await phone.engine.closeForTest()
+        await phone.probe.stop()
     }
 
     /// A reinstall: the deleted install's session signs out before the new enrollment, which
@@ -516,5 +907,95 @@ import Testing
             await probe.stop()
         }
         await other.engine.setActive(false)
+    }
+
+    /// A session ending (`session_invalid` with a reason) while a queue batch is running still
+    /// runs its lifecycle steps under a nil `batchEpoch`: `.sessionEnded` records the proof in
+    /// the vault and removes `.session`, and `.deleteAccount` closes the real store and removes
+    /// `messages.sqlite` and `session.json`.
+    @Test func sessionEndingDuringAQueueBatchRunsLifecycleFully() async throws {
+        let ben = await device(cloud: InMemorySecretStore())
+        try await ben.signUp(name: "ben", handle: "ben")
+        try await ben.engine.closeForTest()
+
+        // Phase 1: `device_replaced` (with proof) lands while a queue batch is handling a row.
+        let replacedDir = FileManager.default.temporaryDirectory.appending(path: "plain-batch-replaced-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: replacedDir) }
+        let replacedSecrets = InMemorySecretStore()
+        let ana = await TestDevice.make(
+            transport: server, baseURL: Self.base, secret: "x", secrets: replacedSecrets, directory: replacedDir, cloud: InMemorySecretStore()
+        )
+        try await ana.signUp(name: "ana", handle: "ana")
+        let anaAccountID = await ana.accountID
+        let anaDevice = try #require(await ana.engine.own?.device)
+        let anaTokenRaw = try #require(try replacedSecrets.read(.session))
+        try await ana.engine.closeForTest()
+
+        _ = try await ben.engine.openConversation(withAccount: anaAccountID)
+
+        await server.setProofOnReplace(true)
+        let server = self.server
+        let sawReplacedBatchEpoch = Flag()
+        let endReplacedHook: @Sendable () async -> Void = {
+            if MessagesEngine.batchEpoch != nil { sawReplacedBatchEpoch.set() }
+            await server.endSessions(of: [anaDevice], except: nil, reason: "device_replaced")
+        }
+        await ana.engine.setQueueRowBeforeHandle(endReplacedHook)
+        let replacedDrained = await ana.engine.drainQueue()
+        await ana.engine.setQueueRowBeforeHandle(nil)
+
+        #expect(!replacedDrained)
+        #expect(sawReplacedBatchEpoch.isSet, "expected hook to run inside a queue batch")
+        #expect(await ana.engine.accountState == .signInAgain)
+        #expect(await ana.engine.endNotice == .replaced)
+        #expect(await ana.engine.token == nil)
+        #expect(try replacedSecrets.read(.session) == nil)
+        #expect(try ResetProofVault(replacedSecrets).holdsProof(anaTokenRaw))
+        #expect(try ResetProofVault(replacedSecrets).holds(anaTokenRaw))
+        try await ana.engine.closeForTest()
+        await ana.probe.stop()
+
+        // Phase 2: `account_deleted` lands while a queue batch is handling a row; `.deleteAccount`
+        // closes the real store and removes its files even though the batch epoch goes stale.
+        let deletedDir = FileManager.default.temporaryDirectory.appending(path: "plain-batch-deleted-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: deletedDir) }
+        let deletedSecrets = InMemorySecretStore()
+        let zoe = await TestDevice.make(
+            transport: server, baseURL: Self.base, secret: "x", secrets: deletedSecrets, directory: deletedDir, cloud: InMemorySecretStore()
+        )
+        try await zoe.signUp(name: "zoe", handle: "zoe")
+        let zoeAccountID = await zoe.accountID
+        let zoeDevice = try #require(await zoe.engine.own?.device)
+        let zoeStoreFile = deletedDir.appending(path: "messages.sqlite")
+        let zoeSessionFile = deletedDir.appending(path: "session.json")
+        #expect(await zoe.engine.store != nil)
+        #expect(FileManager.default.fileExists(atPath: zoeStoreFile.path))
+        #expect(FileManager.default.fileExists(atPath: zoeSessionFile.path))
+        try await zoe.engine.closeForTest()
+
+        _ = try await ben.engine.openConversation(withAccount: zoeAccountID)
+
+        let sawDeletedBatchEpoch = Flag()
+        let endDeletedHook: @Sendable () async -> Void = {
+            if MessagesEngine.batchEpoch != nil { sawDeletedBatchEpoch.set() }
+            await server.endSessions(of: [zoeDevice], except: nil, reason: "account_deleted")
+        }
+        await zoe.engine.setQueueRowBeforeHandle(endDeletedHook)
+        let deletedDrained = await zoe.engine.drainQueue()
+        await zoe.engine.setQueueRowBeforeHandle(nil)
+
+        #expect(!deletedDrained)
+        #expect(sawDeletedBatchEpoch.isSet, "expected hook to run inside a queue batch")
+        #expect(await zoe.engine.accountState == .signedOut)
+        #expect(await zoe.engine.endNotice == .accountDeleted)
+        #expect(await zoe.engine.store == nil)
+        #expect(await zoe.engine.session == nil)
+        #expect(!FileManager.default.fileExists(atPath: zoeStoreFile.path))
+        #expect(!FileManager.default.fileExists(atPath: zoeSessionFile.path))
+        #expect(try deletedSecrets.read(.session) == nil)
+        #expect(try deletedSecrets.read(.deviceKey) == nil)
+        try await zoe.engine.closeForTest()
+        await zoe.probe.stop()
+        await ben.probe.stop()
     }
 }

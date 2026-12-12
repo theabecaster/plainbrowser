@@ -4,6 +4,22 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **reset-extra: review findings left open at merge (lead, 2026-12-12):**
+  the lead accepted these non-blocking review findings as follow-ups (lane `account-session-object` for the lifecycle ones):
+  (a) Failed-write edge: if the server confirms Delete Account but writing `pending-deletes.json` fails, and the person then signs out offline before another request hears `account_deleted`, Sign Out removes the last session reference without recording the deletion debt; when the pending sign-out is later confirmed, the deleted account's synced keys stay on the phone (`AccountLifecycle.swift` ~549-573, 624-633, 829-835). Proposed fix: keep the confirmed deletion in memory after the failed write and require it to be saved before a later Sign Out removes the session reference.
+  (b) Test gap: no engine test keeps `signouts.json` unreadable (an I/O error, not malformed JSON) through a background refresh to prove one server sign-out and no duplicate after storage returns (`AccountLifecycleTests.swift` ~686-812).
+  (c) Test gap: the Start Fresh limit flow test does not assert `retry_after_s` right after the extra replacement, while all four replacements are in the window, against the second replacement's expiry (`server/internal/flowtest/reset_extra_flow_test.go` ~81-106).
+  (d) Doc: `docs/messages-auth.md` §7.8 says a malformed `ended` list compares nothing; a structurally invalid `ended` value (e.g. a JSON object) is refused with 400 by normal JSON validation before the limit check, and only malformed token strings inside an array are ignored (`server/internal/devices/handlers.go` ~158-175).
+  (e) Test design: the lifecycle property test (`AccountLifecyclePlanTests`) drives its own gate and executor loop rather than the engine's, checks clean-start convergence every sixth step rather than after each injected failure, and its I4 oracle still filters vault names by account; the Start Fresh "nothing sent" check is recorded after success rather than at the transport.
+  (f) UI: `PassportFlow.startNewAccount` loses `.noAccount` when Sign Out fails, so "Use a New Account" disappears until the screen is opened again.
+
+- **Account lifecycle holes found by reset-extra review round 26, pre-existing on dev (lead, 2026-12-12):**
+  four pre-existing lifecycle holes on `origin/dev` belong to the later lane `account-session-object`:
+  (a) Delete Account races a sign-in: `deleteAccount()` (`Packages/PlainKit/Sources/Messages/Engine/MessagesEngine+Account.swift:1807-1823` on `origin/dev`) awaits `POST /v1/account/delete` under account A's token and then erases whatever session is current, so if account B was adopted meanwhile, B's local data and keys are erased; the event should carry the account and session it was made under.
+  (b) An unreadable session at boot is treated as ended: `bootOnce` (`Packages/PlainKit/Sources/Messages/Engine/MessagesEngine.swift:587-597` on `origin/dev`) sets `session.invalid` when the `.session` read fails, so a later Sign Out holds no token and keeps no pending sign-out while the session stays live on the server; unknown validity should stay unknown until a successful read.
+  (c) A refused check-credential write has no recovery: `handleSessionError` (`Packages/PlainKit/Sources/Messages/Engine/MessagesEngine.swift:791-793` on `origin/dev`) writes `.endedSession` with `try?` and then deletes the session token, so a later `account_deleted` can no longer be heard (`docs/messages-auth.md` §7.7); the write should be a prerequisite of deleting its source, or rebuilt at the next start.
+  (d) A failed session-file removal is ignored at erase: `eraseLocalNow` (`Packages/PlainKit/Sources/Messages/Engine/MessagesEngine+Account.swift:1978` on `origin/dev`) ignores `saveSession()`'s result, so after Delete Account a stale session file returns at restart and Passport shows "Sign in again" for a deleted account; erase completion should include the session file.
+
 - **Other devices: slow clock future-date pruning (lead, fix-reinstall-devices review, 2026-12-12):**
   a slow local clock plus an old own save can prune a live entry locally until that phone sends
   again (at most a day). Bound future-date pruning by confirmed server-dated rows. (Codex MINOR,

@@ -329,7 +329,7 @@ extension MessagesEngine {
         #expect(await first.engine.acceptNeedsProof() == false)
         await first.engine.setAcceptProofFrom(0)
         #expect(await first.engine.acceptNeedsProof())
-        await first.engine.signOut()
+        try await first.engine.signOut()
         await first.engine.leavingTask?.value
         await first.engine.setActive(false)
         await first.probe.stop()
@@ -453,7 +453,7 @@ extension MessagesEngine {
         try await ben.acceptRequest(conversation)
         try await eventually("Ana no longer waits") { await waits(ana, conversation) == false }
         // Ben's phone is replaced: the old one signs out and leaves his list.
-        await ben.engine.signOut()
+        try await ben.engine.signOut()
         await ben.engine.leavingTask?.value
         await stop(ben)
         let ben2 = await TestDevice.make(transport: server, baseURL: Self.base, secret: "x", cloud: benCloud)
@@ -461,7 +461,7 @@ extension MessagesEngine {
         try await eventually("Ben's new phone is ready", seconds: 30) { await ben2.probe.account.isReady }
         try await connect(ben2)
         // Ana's phone is replaced too.
-        await ana.engine.signOut()
+        try await ana.engine.signOut()
         await ana.engine.leavingTask?.value
         await stop(ana)
         let ana2 = await TestDevice.make(transport: server, baseURL: Self.base, secret: "x", cloud: anaCloud)

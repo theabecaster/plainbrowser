@@ -326,7 +326,7 @@ public final class PassportHost {
         let argument = parts.count > 1 ? parts[1] : "ben"
         let signedOut = ["offer", "offer-closed", "email", "email-typo", "email-code", "email-wrong", "email-late", "email-retry",
                          "handle", "handle-taken", "print",
-                         "again-replaced", "again-email", "deleted", "switch", "motion-in", "motion-return"].contains(name)
+                         "again-replaced", "again-email", "deleted", "switch", "motion-in", "motion-return", "signin-keychain"].contains(name)
         let service = name == "banned" ? PassportFixtureService.banned()
             : signedOut ? PassportFixtureService() : name == "comments" ? Self.debugCommenters() : PassportFixtureService.signedIn()
         // `-PlainFixturePhotos`: friends' made-up photos, and the user's own.
@@ -338,6 +338,9 @@ public final class PassportHost {
         }
         Self.debugJoin(name, service: service)
         switch name {
+        // A new install whose old session the Keychain would not let it hand over yet (auth §7.8):
+        // the first sign-in fails as the engine's does ("keychain"), the next one works.
+        case "signin-keychain": service.script.failOn["signInWithApple"] = .server(code: "keychain")
         case "update": service.show(.updateRequired)
         case "again-replaced": service.show(.signInAgain, end: .replaced, method: .apple)
         case "again-email", "switch": service.show(.signInAgain, method: .email)
@@ -595,7 +598,7 @@ public final class PassportHost {
             // the card goes and the signed-out page arrives.
             try? await Task.sleep(for: .seconds(2.5))
             if name == "motion-out" {
-                await service.signOut()
+                try? await service.signOut()
             } else {
                 service.show(.signInAgain, end: .removed, method: .apple)
             }

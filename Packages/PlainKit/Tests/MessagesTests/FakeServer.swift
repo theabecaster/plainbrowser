@@ -143,6 +143,44 @@ actor FakeServer: MessagesTransport {
     /// The account, by name, of each session another device ended: a later deletion turns its
     /// reason into `account_deleted` (auth §7.7, review N15).
     private var endedAccount: [String: String] = [:]
+    /// Sessions a Start Fresh ends get "proof" (auth §7.8) while this is on: the
+    /// tests choose which Start Fresh starts a run.
+    private(set) var proofOnReplace = false
+    func setProofOnReplace(_ on: Bool) { proofOnReplace = on }
+    /// The next push unregistration answers, then ends its session as a Start Fresh elsewhere
+    /// would: the sign-out right after it meets a session already gone.
+    private(set) var endsOnPushUnregister = false
+    func setEndsOnPushUnregister(_ on: Bool) { endsOnPushUnregister = on }
+    private(set) var dropsReasonOnProof = false
+    func setDropsReasonOnProof(_ on: Bool) { dropsReasonOnProof = on }
+    /// The server no longer knows why a token's session ended (its row went after 90 days): it
+    /// answers a bare session_invalid.
+    func forgetEnded(_ token: String) {
+        ended[token] = nil
+        proofTokens.remove(token)
+        endedAccount[token] = nil
+    }
+    /// A token of an earlier run, whose first Start Fresh ended its session: the server names it
+    /// a proof for `name`'s account, as `endSessions` does with `proofOnReplace`.
+    func endAsProof(_ token: String, of name: String) {
+        ended[token] = "device_replaced"
+        proofTokens.insert(token)
+        endedAccount[token] = name
+    }
+    /// Tokens whose session_invalid answer says "proof": true.
+    private(set) var proofTokens: Set<String> = [] {
+        didSet { for t in proofTokens.subtracting(oldValue) { provedAt[t] = nextProofMs() } }
+    }
+    /// When each proof's session ended (`ended_ms`): the server's clock, each later than the last,
+    /// as the real server's Start Freshes are.
+    private(set) var provedAt: [String: UInt64] = [:]
+    private var lastProofMs: UInt64 = 0
+    private func nextProofMs() -> UInt64 {
+        lastProofMs = max(nowMs(), lastProofMs + 1)
+        return lastProofMs
+    }
+    /// Each Start Fresh's `ended` list as sent (nil: absent).
+    private(set) var replaceEnded: [[String]?] = []
     /// Devices whose session signed out: listed as dormant and signed out.
     private(set) var signedOut: Set<ID16> = []
     /// Banned accounts, by name, with their rule.
@@ -797,7 +835,20 @@ actor FakeServer: MessagesTransport {
                 "session_token": token, "session_expires_at": 1_896_464_800_000, "created": created, "account": accountJSON(accounts[name]!),
             ])
         }
+        // The real server signs out a session that is already gone with 204, as one it ends now
+        // (auth/account.go HandleSignOut): it tells nothing of why (review rx-code5).
+        if method == "POST", path == "/v1/auth/sign-out",
+           let auth = request.value(forHTTPHeaderField: "Authorization").map({ String($0.dropFirst(7)) }), ended[auth] != nil
+        {
+            return (204, nil)
+        }
         if let auth = request.value(forHTTPHeaderField: "Authorization").map({ String($0.dropFirst(7)) }), let reason = ended[auth] {
+            if proofTokens.contains(auth), let name = endedAccount[auth], let id = accounts[name]?.id {
+                // A server that leaves the reason out of a proof (review rx-adv10).
+                let at = provedAt[auth] ?? 0
+                if dropsReasonOnProof { return (401, ["error": "session_invalid", "message": "", "proof": true, "account": id.uuidString, "ended_ms": at]) }
+                return (401, ["error": "session_invalid", "message": "", "reason": reason, "proof": true, "account": id.uuidString, "ended_ms": at])
+            }
             return (401, ["error": "session_invalid", "message": "", "reason": reason])
         }
         guard let auth = request.value(forHTTPHeaderField: "Authorization").map({ String($0.dropFirst(7)) }), let session = sessions[auth],
@@ -879,6 +930,7 @@ actor FakeServer: MessagesTransport {
         case ("POST", "devices") where path == "/v1/devices", ("POST", "account") where path == "/v1/account/identity/replace":
             // A new device under the account (or a replaced key): the list as sent, bound.
             guard let device = (body["device_id"] as? String).flatMap(ID16.init(uuidString:)) else { return error(400, "malformed") }
+            if path.hasSuffix("replace") { replaceEnded.append(body["ended"] as? [String]) }
             // A repeat from the device the session is bound to (a lost answer retried) changes nothing.
             if session.device == device { return (200, ["version": Self.listVersion(me.list)]) }
             if signedByRetiredKey(body["list"]) { return error(400, "bad_signature") }
@@ -961,6 +1013,11 @@ actor FakeServer: MessagesTransport {
             sessions[auth] = nil
             return (204, nil)
         case ("DELETE", "devices") where path == "/v1/devices/me/push":
+            // A Start Fresh elsewhere lands between this and the sign-out (review rx-code5).
+            if endsOnPushUnregister, let device = session.device {
+                endsOnPushUnregister = false
+                endSessions(of: [device], except: nil, reason: "device_replaced")
+            }
             return (204, nil)
         case ("GET", "account") where path == "/v1/account/settings":
             guard session.device != nil else { return error(403, "device_required") }
@@ -1395,6 +1452,7 @@ extension FakeServer {
         for (token, s) in sessions where token != except {
             if let d = s.device, devices.contains(d) {
                 ended[token] = reason
+                if reason == "device_replaced", proofOnReplace { proofTokens.insert(token) }
                 endedAccount[token] = s.name
                 sessions[token] = nil
                 // Its open stream ends with `revoked`, as the server's does (api §6).

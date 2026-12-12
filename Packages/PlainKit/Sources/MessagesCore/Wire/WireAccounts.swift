@@ -36,16 +36,20 @@ extension Wire {
         public let accountKey: B64
         public let list: SignedList
         public let prekeys: [SignedPK]
+        /// Start Fresh only: this phone's reset proofs (auth §7.8), read by the
+        /// server only at the daily limit. Absent when there are none; older servers ignore it.
+        public let ended: [String]?
 
-        public init(deviceID: ID16, accountKey: Bytes32, list: SignedList, prekeys: [SignedPK]) {
+        public init(deviceID: ID16, accountKey: Bytes32, list: SignedList, prekeys: [SignedPK], ended: [Data] = []) {
             self.deviceID = deviceID
             self.accountKey = B64(accountKey.raw)
             self.list = list
             self.prekeys = prekeys
+            self.ended = ended.isEmpty ? nil : ended.map(Base64URL.encode)
         }
 
         enum CodingKeys: String, CodingKey {
-            case deviceID = "device_id", accountKey = "account_key", list, prekeys
+            case deviceID = "device_id", accountKey = "account_key", list, prekeys, ended
         }
     }
 

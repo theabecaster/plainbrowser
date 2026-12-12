@@ -1,3 +1,4 @@
+import BrowserCore
 import CryptoKit
 import Foundation
 
@@ -145,6 +146,13 @@ public enum SecretItem: Hashable, Sendable {
     /// server can sign one with a key it made), so it is never written over. It serves again if
     /// a list it signs comes back. Only Delete Account deletes it.
     case keptAccountKey(ID16, Bytes32)
+    /// An ended session's token that may be a reset proof (auth §7.8), owned by
+    /// `ResetProofVault` alone: a proof (the server said the first Start Fresh of a run ended
+    /// it; sent with a later Start Fresh, it lets the server allow one more a day) or one still
+    /// to ask about (the answer that ended it did not say). A dead credential, kept as a secret
+    /// anyway: this device only (after first unlock, like the session it was, so a phone that
+    /// learns of the end while locked keeps it), never synced, never logged.
+    case resetProof(ResetProofName)
 
     public enum Group: Sendable { case appOnly, shared }
     public enum Accessibility: Sendable { case whenUnlocked, whenUnlockedThisDeviceOnly, afterFirstUnlockThisDeviceOnly }
@@ -167,6 +175,7 @@ public enum SecretItem: Hashable, Sendable {
         case .replacedAccountKey(let id): "replaced-account-key.\(id.hex)"
         case .madeAccountKeyID(let id): "made-account-key-id.\(id.hex)"
         case .keptAccountKey(let id, let key): "kept-account-key.\(id.hex).\(key.hex)"
+        case .resetProof(let name): name.itemName
         }
     }
 
@@ -175,7 +184,7 @@ public enum SecretItem: Hashable, Sendable {
     public var group: Group {
         switch self {
         case .pendingAccountKey, .pendingReplacedKey, .signOutToken, .endedSession, .localAccountKey, .replacedAccountKey, .madeAccountKeyID,
-             .keptAccountKey:
+             .keptAccountKey, .resetProof:
             .appOnly
         default: isAccountKey ? .appOnly : .shared
         }
@@ -205,12 +214,63 @@ public enum SecretItem: Hashable, Sendable {
     }
 }
 
+/// A reset proof's item name (`SecretItem.resetProof`): what it is (a proof, or a token still
+/// to ask about), whose it is, its place in the order (a proof: when the server ended its session;
+/// one to ask about: when this device kept it), and which token it holds (the first 16
+/// bytes of the token's SHA-256), so the list needs no read of a token.
+public struct ResetProofName: Hashable, Sendable {
+    public enum Kind: String, Sendable {
+        /// The server said so.
+        case proof = "reset-proof."
+        /// The answer that ended the session did not say: asked at the next start.
+        case toAsk = "reset-ask."
+    }
+
+    public let kind: Kind
+    public let account: ID16
+    public let keptAtMs: UInt64
+    public let id: ID16
+
+    /// The proofs kept, the newest by the server's time.
+    public static let limit = FixedChoices.messagesResetProofLimit
+    /// The tokens a Start Fresh sends.
+    public static let sendLimit = FixedChoices.messagesResetProofSendLimit
+
+    public init(_ kind: Kind = .proof, account: ID16, keptAtMs: UInt64, id: ID16) {
+        self.kind = kind
+        self.account = account
+        self.keptAtMs = keptAtMs
+        self.id = id
+    }
+
+    /// From an item's name; nil for any other item.
+    public init?(itemName: String) {
+        guard let kind = [Kind.proof, .toAsk].first(where: { itemName.hasPrefix($0.rawValue) }) else { return nil }
+        let parts = itemName.dropFirst(kind.rawValue.count).split(separator: ".", omittingEmptySubsequences: false)
+        guard parts.count == 3, parts[1].count == 16,
+              let account = Hex.decode(String(parts[0])).flatMap(ID16.init),
+              let at = UInt64(parts[1], radix: 16),
+              let id = Hex.decode(String(parts[2])).flatMap(ID16.init)
+        else { return nil }
+        self.init(kind, account: account, keptAtMs: at, id: id)
+    }
+
+    var itemName: String {
+        let at = String(keptAtMs, radix: 16)
+        return kind.rawValue + account.hex + "." + String(repeating: "0", count: 16 - at.count) + at + "." + id.hex
+    }
+
+    static func id(of token: Data) -> ID16? { ID16(Crypto.sha256(token).raw.prefix(16)) }
+}
+
 public enum SecretStoreError: Error, Equatable, Sendable {
     /// Every stored value is exactly 32 raw bytes (protocol §4 rule 1).
     case badLength
     /// An extension asked for the account key (rule 2).
     case appOnly
     case keychain(Int32)
+    /// A token a step would destroy is not in the reset proof vault (`ResetProofVault.sweep`).
+    case notKept
 }
 
 /// Which process a store serves. An extension never reads, writes or deletes the account key.
@@ -232,20 +292,53 @@ public protocol SecretStore: Sendable {
     /// The public keys of the account's kept keys (`SecretItem.keptAccountKey`), read from their
     /// names only. App only.
     func keptAccountKeyIDs(_ account: ID16) throws -> [Bytes32]
+    /// Every reset proof and token to ask about this device keeps (`SecretItem.resetProof`), read
+    /// from the items' names only. App only. Only `ResetProofVault` uses it.
+    func resetProofNames() throws -> [ResetProofName]
+    /// The ids of the pending sign-outs' tokens (`SecretItem.signOutToken`), read from the items'
+    /// names only: the list that names them is a file, which a reinstall deletes. App only.
+    func signOutTokenIDs() throws -> [ID16]
     /// Sign Out (protocol §4 rule 4): deletes every `ThisDeviceOnly` item and never the account
     /// key, because deleting a synchronizable item deletes it on every device of the Apple Account.
     func deleteDeviceItems() throws
 }
 
 extension SecretStore {
-    /// Delete Account (rule 4): the device items, and every account key too.
-    public func deleteEverything(account: ID16) throws {
-        try deleteDeviceItems()
-        try deletePendingAccountKey(account)
-        try deleteLocalAccountKey(account)
-        for key in try syncedAccountKeyIDs(account) { try delete(.syncedAccountKey(account, key)) }
-        for key in try keptAccountKeyIDs(account) { try delete(.keptAccountKey(account, key)) }
-        try delete(.accountKey(account))
+    /// Delete Account (rule 4): the device items (when `wholeVault` is true), the account's keys,
+    /// and either the whole reset-proof vault (`wholeVault == true`) or only `account`'s vault
+    /// entries (`wholeVault == false`, after a later session took over this phone). Every deletion
+    /// is attempted even when an earlier one throws, so a refused vault listing or proof deletion
+    /// never leaves the account key behind; the first error is rethrown.
+    public func deleteEverything(account: ID16, wholeVault: Bool = true) throws {
+        var first: (any Error)?
+        func attempt(_ body: () throws -> Void) {
+            do { try body() } catch { if first == nil { first = error } }
+        }
+        if wholeVault {
+            attempt { try deleteDeviceItems() }
+        }
+        attempt { try delete(.pendingAccountKey(account)) }
+        attempt { try delete(.pendingReplacedKey(account)) }
+        attempt { try delete(.localAccountKey(account)) }
+        attempt { try delete(.replacedAccountKey(account)) }
+        attempt { try delete(.madeAccountKeyID(account)) }
+        do {
+            for key in try syncedAccountKeyIDs(account) { attempt { try delete(.syncedAccountKey(account, key)) } }
+        } catch {
+            if first == nil { first = error }
+        }
+        do {
+            for key in try keptAccountKeyIDs(account) { attempt { try delete(.keptAccountKey(account, key)) } }
+        } catch {
+            if first == nil { first = error }
+        }
+        if wholeVault {
+            attempt { _ = try ResetProofVault(self).forget(except: nil) }
+        } else {
+            attempt { _ = try ResetProofVault(self).forget(account: account) }
+        }
+        attempt { try delete(.accountKey(account)) }
+        if let first { throw first }
     }
 
     /// Keeps a key apart by its public key (`SecretItem.keptAccountKey`).
@@ -478,6 +571,28 @@ public final class InMemorySecretStore: SecretStore, @unchecked Sendable {
         if process == .appExtension { throw SecretStoreError.appOnly }
         return withItems { items in
             items.keys.compactMap { if case .keptAccountKey(account, let key) = $0 { key } else { nil } }.sorted { $0.hex < $1.hex }
+        }
+    }
+
+    /// Tests: asked once per listing of the reset-proof names; true fails that listing.
+    public var refusesListing: (@Sendable () -> Bool)?
+
+    public func resetProofNames() throws -> [ResetProofName] {
+        if process == .appExtension { throw SecretStoreError.appOnly }
+        if (backing ?? self).refusesListing?() == true { throw SecretStoreError.keychain(-25308) }
+        return withItems { items in
+            items.keys.compactMap { if case .resetProof(let name) = $0 { name } else { nil } }.sorted { $0.itemName < $1.itemName }
+        }
+    }
+
+    /// Tests: asked once per listing of pending sign-out token ids; true fails that listing.
+    public var refusesSignOutListing: (@Sendable () -> Bool)?
+
+    public func signOutTokenIDs() throws -> [ID16] {
+        if process == .appExtension { throw SecretStoreError.appOnly }
+        if (backing ?? self).refusesSignOutListing?() == true { throw SecretStoreError.keychain(-25308) }
+        return withItems { items in
+            items.keys.compactMap { if case .signOutToken(let id) = $0 { id } else { nil } }.sorted { $0.hex < $1.hex }
         }
     }
 

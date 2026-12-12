@@ -76,7 +76,7 @@ import Testing
         let service = PassportFixtureService.signedIn()
         let flow = flow(service)
         #expect(flow.art == .card)
-        await service.signOut()
+        try? await service.signOut()
         for _ in 0..<400 where flow.stage != .offer { try? await Task.sleep(for: .milliseconds(5)) }
         #expect(flow.stage == .offer)
         #expect(flow.art == .conversation)

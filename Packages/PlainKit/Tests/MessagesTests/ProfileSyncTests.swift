@@ -181,7 +181,7 @@ import Testing
         let ana = await device()
         try await ana.signUp(name: "ana", handle: "ana")
         try await ana.engine.setProfile(MessagesProfile(name: "Ana", photoJPEG: Data([1, 2, 3])))
-        await ana.engine.signOut()
+        try await ana.engine.signOut()
         try await eventually("cleared") { await ana.probe.profile == MessagesProfile() }
         #expect(await ana.engine.currentProfile == MessagesProfile())
     }

@@ -110,7 +110,7 @@ import Testing
         await settle { flow.stage == .handle }
         #expect(flow.emailStep == .address)
         #expect(flow.codeText.isEmpty)
-        await service.signOut()
+        try? await service.signOut()
         await settle { flow.stage != .handle }
         #expect(flow.stage == .offer)
     }
@@ -217,7 +217,7 @@ import Testing
         let flow = flow()
         await flow.continueWithApple()
         flow.setHandleText("abe2")
-        await service.signOut()
+        try? await service.signOut()
         await settle { flow.stage == .offer }
         service.script.accountID = "00000000-0000-7000-8000-000000000002"
         flow.startEmail()

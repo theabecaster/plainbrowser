@@ -15311,7 +15311,25 @@ never a passkey, recovery code, PIN or server-held key; Read Receipts keep the n
   Another Device or Start Fresh), and Start Fresh works once:
   `NewDeviceJoinTests.aStartFreshTheServerLiedAboutEndsInAWayBack`.
 - Server: migration `0036_new_device_journey.sql` (`start_fresh_mail`, `device_joins`,
-  `devices.supports_joins`), additive and safe for the build serving during the deploy.
+  `devices.supports_joins`), additive and safe for the build serving during the deploy;
+  `0037_reset_extra.sql` (`ended_sessions.bound`, `retired_account_keys.extra`) on reset-extra.
+- **Owner always gets one more** (owner, 2026-12-10; branch `reset-extra`): after 3 Start
+  Freshes in 24 hours, one more in any 24 hours to a phone that had Messages set up before the
+  first Start Fresh of the run (a run ends after a quiet day), proved by its ended session's
+  token, which the server tells it to keep. Reason: the server already held the proof
+  (`ended_sessions`, same clock as the retired key); the phone only had to keep the token
+  through signing in again. No new secret, no new question for the person: the fourth just works
+  for the owner. Accepted limits and details: docs/messages-auth.md §7.8.
+- **One owner for ended tokens: `ResetProofVault`** (lead, 2026-12-10, after review round 3
+  found the proof lost on one more path in each round). The check credential, the proofs and
+  the tokens still to ask about are one type's items; every path that ends, replaces or clears a
+  session calls it, and none handles them itself. Its rule (nothing leaves before it is
+  recorded; a write that fails throws, and the token stays where it was; deletes are best effort,
+  so a clean-up can stop part way, and what is left is asked about or cleared again later) is
+  tested as a property
+  (`ResetProofModelTests`), not path by path. Consequences: a bare `session_invalid` is kept to
+  ask about at the next start instead of being trusted as "no proof"; Sign Out fails ("Couldn't
+  sign out.") when the Keychain cannot keep an ended token, rather than erase it.
 
 ## The keyboard sheet holds still while it is dragged (2026-12-09, signin-sheet-stutter)
 

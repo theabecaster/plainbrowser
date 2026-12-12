@@ -93,6 +93,11 @@ struct StoredSession: Codable, Sendable, Equatable {
     var joinCheckpointVersion: UInt64?
     var joinCheckpointHash: String?
     var joinCheckpointKey: String?
+    /// The id of the session's token (`PendingSignOuts.id`), written with it at sign-in. The file
+    /// and the Keychain item are written apart, and either can fail, so this file names the
+    /// account of that token only: an older build's file (no id) or one left from another
+    /// session names no token's owner (review rx-adv16).
+    var tokenID: String?
 
     /// The server ended the session that scanned (this device removed, or the key replaced), or
     /// the session is gone without a word: a key a scan brought has nothing left to serve, and
@@ -173,6 +178,10 @@ actor MessagesEngine: MessagesBackend {
     /// Tests: the session file's writes fail (a full disk), so what must survive one is checked.
     var sessionFileWriteFails = false
     func setSessionFileWriteFails(_ value: Bool) { sessionFileWriteFails = value }
+    /// Tests: `signouts.json` writes fail while reads still succeed, so Keychain-only pending
+    /// sign-outs are exercised even when `.listOrphan` cannot write the list.
+    var pendingSignOutsWriteFails = false
+    func setPendingSignOutsWriteFails(_ value: Bool) { pendingSignOutsWriteFails = value }
     private var storeStorage: MessagesStore?
     private var ownStorage: OwnIdentity?
     /// Moves on with every assignment to `store` (nil included); paired with `sessionEpoch` and
@@ -378,6 +387,9 @@ actor MessagesEngine: MessagesBackend {
     /// Moves on with every sign-in and every erase: work begun under an older value stops
     /// before it writes (a Sign Out during setup stays signed out).
     var sessionEpoch = 0
+    /// Bumped whenever the vault is emptied (Delete Account, another account signed in): an answer
+    /// that left before never writes into it after (`checkEndedAccount`).
+    var vaultGeneration = 0
     /// The one enrollment running; a second resume waits for it instead of starting another.
     var enrollTask: Task<Void, any Error>?
     var setupStep: MessagesSetupStep = .publishing
@@ -401,6 +413,19 @@ actor MessagesEngine: MessagesBackend {
     /// The ids of sign-outs the server has not confirmed (their tokens are Keychain items), when
     /// there is no folder to keep them in (tests).
     var memorySignOuts: [String] = []
+    /// Token ids the server last said are live (200 on `/v1/account/status`), or live signed-out
+    /// tokens whose pending sign-out could not be persisted yet (`AccountLifecycle.State`).
+    var liveTokens: Set<ID16> = []
+    /// Accounts whose Delete Account (`deleteEverything`) did not finish yet, with their scope,
+    /// when there is no folder to keep them in (tests).
+    var memoryPendingDeletes: [ID16: AccountLifecycle.DeletionScope] = [:]
+    /// Pending sign-out token ids currently being signed out on the server, so concurrent passes
+    /// never sign out the same token twice.
+    var signingOutIDs: Set<ID16> = []
+    /// FIFO gate serializing local lifecycle transitions on this engine (`AccountLifecycle`).
+    let lifecycleGateID = UUID()
+    var lifecycleGateHeld = false
+    var lifecycleGateWaiters: [CheckedContinuation<Void, Never>] = []
     /// `forget-joined-key` where there is no folder to keep it in (tests).
     var joinedToForgetInMemory: Set<String> = []
     /// A sign-out's leftovers (`SignOutLeftovers`) by id, when there is no folder (tests).
@@ -624,18 +649,31 @@ actor MessagesEngine: MessagesBackend {
         // Read apart from a failure: only a token that is surely gone says the session is over.
         let read = Result { try config.secrets.read(.session) }
         let raw = (try? read.get()).flatMap { $0 }
-        let signingOut = raw.flatMap(PendingSignOuts.id(of:)).map { pendingSignOutIDs().contains($0) } ?? false
+        let signingOut = raw.flatMap(PendingSignOuts.id(of:)).map { id in
+            pendingSignOutIDs().contains(id) || ((try? config.secrets.signOutTokenIDs()) ?? []).contains(id)
+        } ?? false
         // A joined key noted to go (a sign-out the app stopped in, or one that met a locked
         // phone) goes now.
         forgetNotedJoinedKeys()
+        // The launch's sweep (reset-extra-inventory.md): whatever an older build left where the
+        // steps below and later may destroy it is in the vault first. A failure is tried again
+        // by each of those steps, which destroy nothing without it.
+        do { try sweepTokens() } catch { Self.logFailure("messages.resetProof", error) }
         guard session != nil else { return }
         // A Sign Out keeps its token as pending before it erases anything: a session whose token
         // is pending was being signed out when the app stopped, so the erase finishes now.
         if signingOut {
-            eraseLocalNow(deleteAccountKey: false)
+            // An erase the vault cannot back yet erases nothing (review rx-code16): the session
+            // counts as ended, so its token is never used again, and the next start, sign-in or
+            // Sign Out sweeps it and finishes.
+            if !runLifecycleSync(.signOut) {
+                session?.invalid = true
+                saveSession()
+            }
             return
         }
-        token = raw.map { Base64URL.encode($0) }
+        // An ended session's token is never used again (a reset proof may still sit there).
+        token = session?.invalid == true ? nil : raw.map { Base64URL.encode($0) }
         if token == nil {
             // A session whose token is gone though nothing marked its end (an erase that could
             // not delete the session's file): its scan's checkpoint goes with it, so a key a scan
@@ -702,12 +740,16 @@ actor MessagesEngine: MessagesBackend {
         await boot()
         active = value
         if value {
-            // A sign-out the server never heard of, and a ban that may have been lifted: both
-            // asked once per activation, beside everything else (review M15, account minors).
-            Task { await self.retryPendingSignOut() }
+            // A sign-out the server never heard of, then the start's owed clean-up and ended-token
+            // status checks (review M15, N15, auth §7.8), run in order so the pending retry and
+            // status checks never race on the same token.
+            MessagesEngine.$batchEpoch.withValue(nil) {
+                _ = Task {
+                    await self.retryPendingSignOut()
+                    await self.checkEndedAccount()
+                }
+            }
             if session?.banned == true, token != nil { Task { _ = try? await self.banRule() } }
-            // "Sign in again": was the account deleted since (review N15)?
-            if session?.invalid == true { Task { await self.checkEndedAccount() } }
             // The Share extension heard the server refuse the session: Plain asks it too.
             Task { await self.checkSessionEndMark() }
             // The extensions' copy, written again at each return to Plain: the Share sheet lists
@@ -810,7 +852,9 @@ actor MessagesEngine: MessagesBackend {
                 // Deleted from another device (or this one's answer was lost): everything this
                 // device holds for the account goes, the account key too (review M14).
                 // At once, with no suspension: exactly the account this answer was about.
-                eraseLocalNow(deleteAccountKey: true, notice: deletingAccount ? nil : .accountDeleted)
+                MessagesEngine.$batchEpoch.withValue(nil) {
+                    _ = runLifecycleSync(.deleteAccount, notice: deletingAccount ? nil : .accountDeleted)
+                }
                 return
             }
             // This device's own copy of the key (key-recovery-design §7.3): a replacement elsewhere
@@ -838,18 +882,23 @@ actor MessagesEngine: MessagesBackend {
             session?.invalid = true
             session?.ended = reason
             endNotice = reason
-            // Another phone ended this session, and the server keeps its token's reason: the
-            // token stays as the check credential that tells this phone of a later deletion
-            // (review N15). A session that just expired leaves nothing to ask.
-            if reason != nil, let token, let raw = Base64URL.decode(token), raw.count == 32 {
-                try? config.secrets.write(.endedSession, raw)
-            }
             // The end is on disk before the token goes: a session file that could not be written
             // still holds the session as it was, and the token kept beside it makes the next
-            // start hear the same answer again and finish this. The token is deleted only if it
-            // is still the one that failed (auth §7.3): `used` above, or a call that did not
-            // say, in which case the one token this process holds.
-            if saveSession() { try? config.secrets.delete(.session) }
+            // start hear the same answer again and finish this.
+            let sessionSaved = saveSession()
+            // The token goes to the vault (auth §7.8) and becomes the check credential (review
+            // N15), planned by `AccountLifecycle` and executed synchronously with no suspension
+            // point: sweep any older check first, keep the check, record the server's answer (`.abort`),
+            // and delete `.session` only once the vault has recorded it and the session file saved.
+            if let token, let raw = Base64URL.decode(token), let tokenID = AccountLifecycle.tokenID(of: raw) {
+                let word = Self.word(error, bare: .cannotSay)
+                MessagesEngine.$batchEpoch.withValue(nil) {
+                    _ = runLifecycleSync(
+                        .sessionEnded(tokenID: tokenID, word: word, sessionSaved: sessionSaved),
+                        endedTokenRaw: raw
+                    )
+                }
+            }
             token = nil
             stopLoops()
             emitAccount()
@@ -868,6 +917,53 @@ actor MessagesEngine: MessagesBackend {
             emitAccount()
         default: break
         }
+    }
+
+    /// The one owner of this device's ended tokens (auth §7.8).
+    var vault: ResetProofVault { ResetProofVault(config.secrets) }
+
+    /// What a `session_invalid` answer says of the token it refused (auth §7.8): a proof when
+    /// the server says "proof" for the account it names (`device_replaced`), with when it ended
+    /// the session; "cannot say" when the answer cannot be read, or says "proof" without whose or
+    /// when (review rx-adv6); no proof when it
+    /// gives another reason. A bare answer (no reason) is `bare`: from a request that met the end
+    /// (it could not say), or the server's no when the token itself was asked about.
+    static func word(_ error: APIError, bare: ResetProofVault.Word) -> ResetProofVault.Word {
+        guard case .http(_, _, let body, _) = error else { return bare }
+        struct Body: Decodable {
+            let reason: String?
+            let proof: Bool?
+            let account: String?
+            let endedMs: UInt64?
+            enum CodingKeys: String, CodingKey { case reason, proof, account, endedMs = "ended_ms" }
+        }
+        guard let answer = try? JSONDecoder().decode(Body.self, from: body) else { return .cannotSay }
+        if answer.proof == true {
+            if answer.reason == MessagesSessionEnd.replaced.rawValue, let named = answer.account.flatMap(ID16.init(uuidString:)),
+               let endedMs = answer.endedMs {
+                return .proof(named, endedMs: endedMs)
+            }
+            return .cannotSay
+        }
+        return answer.reason == nil ? bare : .no
+    }
+
+    /// What this phone's files say of `raw` (`ResetProofVault.Holder`).
+    func holder(for raw: Data) -> ResetProofVault.Holder {
+        Self.holder(for: raw, session: session, item: try? config.secrets.read(.session))
+    }
+
+    /// The session's file, whether it names `raw`, and whether it names the token in the
+    /// session's Keychain item (`item`; nil when there is none or the Keychain cannot say): only
+    /// then does it say who is signed in here (inventory row T9).
+    static func holder(for raw: Data, session: StoredSession?, item: Data?) -> ResetProofVault.Holder {
+        guard let session else { return .none }
+        let bound = session.tokenID
+        return ResetProofVault.Holder(
+            fileAccount: ID16(uuidString: session.accountID),
+            fileNamesToken: bound != nil && PendingSignOuts.id(of: raw)?.hex == bound,
+            fileNamesSignedIn: bound != nil && item.flatMap { PendingSignOuts.id(of: $0)?.hex } == bound
+        )
     }
 
     /// The reason a 401 `session_invalid` carries (auth §7.6), when there is one.
@@ -948,4 +1044,10 @@ enum PublishStage: Sendable { case beforeRead, afterRead }
 /// Whether the running task is inside a round of `publishAll`.
 enum PublishRound {
     @TaskLocal static var inside = false
+}
+
+/// Engine gate IDs currently held by the running task, so nested lifecycle runs on the same
+/// engine proceed inside the same turn without deadlocking.
+enum LifecycleGateContext {
+    @TaskLocal static var heldEngines: Set<UUID> = []
 }

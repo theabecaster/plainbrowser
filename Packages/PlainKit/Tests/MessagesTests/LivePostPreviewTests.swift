@@ -61,8 +61,8 @@ struct LivePostPreviewTests {
         defer {
             try? FileManager.default.removeItem(at: folder)
             Task {
-                await ana.engine.signOut()
-                await ben.engine.signOut()
+                try? await ana.engine.signOut()
+                try? await ben.engine.signOut()
             }
         }
         try await ana.signUp(name: "pv_ana_\(run)", handle: "pvana\(run)")

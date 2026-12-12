@@ -263,7 +263,7 @@ struct NewDeviceJoinTests {
         #expect(try phone.secrets.localAccountKey(account) == nil)
         for path in ["/v1/account/settings", "/v1/auth", "/v1/devices"] { await server.fail(path, times: 1000) }
         try await phone.engine.setReadReceipts(false)
-        await phone.engine.signOut()
+        try await phone.engine.signOut()
         try await eventually("signed out") { await phone.probe.account == .signedOut }
         for path in ["/v1/account/settings", "/v1/auth", "/v1/devices"] { await server.fail(path, times: 0) }
         await phone.engine.retryPendingSignOut()
@@ -330,7 +330,7 @@ struct NewDeviceJoinTests {
         await server.holdAnswers(replace)
         let fresh = Task { try? await new.engine.replaceAccountKey() }
         try await eventually("the server took it") { await server.answersWaiting(replace) > 0 }
-        await new.engine.signOut()
+        try await new.engine.signOut()
         await server.releaseAnswers(replace)
         await fresh.value
         await new.engine.leavingTask?.value
@@ -355,7 +355,7 @@ struct NewDeviceJoinTests {
         await #expect(throws: (any Error).self) { try await new.engine.replaceAccountKey() }
         // An older build's item on this Apple Account still holds the key Start Fresh replaced.
         try newCloud.write(.accountKey(account), oldKey.signing.seed)
-        await new.engine.signOut()
+        try await new.engine.signOut()
         await new.engine.leavingTask?.value
         let synced = try #require(try newCloud.accountKey(account), "the account's key was lost")
         #expect(synced != (try oldCloud.accountKey(account)))
@@ -379,7 +379,7 @@ struct NewDeviceJoinTests {
         let taken = try #require(try new.secrets.pendingAccountKey(account)).key
         #expect(await server.headAccountKey(account) == taken.publicKey)
         await server.refuse("GET /v1/accounts/\(account.uuidString)/devices", times: 1, status: 404, code: "not_found")
-        await new.engine.signOut()
+        try await new.engine.signOut()
         await new.engine.leavingTask?.value
         #expect(try new.secrets.localAccountKey(account)?.key == taken, "a 404 cost the account its only key")
 
@@ -489,7 +489,7 @@ struct NewDeviceJoinTests {
         let blocker = directory.appending(path: "signouts.json")
         try FileManager.default.createDirectory(at: blocker, withIntermediateDirectories: true)
         try Data("x".utf8).write(to: blocker.appending(path: "x"))
-        await new.engine.signOut()
+        try await new.engine.signOut()
         await new.engine.leavingTask?.value
         try FileManager.default.removeItem(at: blocker)
         #expect(try new.secrets.read(.pendingAccountKey(account)) == pending, "the account's only key went with the sign-out")
@@ -512,7 +512,7 @@ struct NewDeviceJoinTests {
         await server.loseAnswer("/v1/account/identity/replace", times: 1)
         await #expect(throws: (any Error).self) { try await new.engine.replaceAccountKey() }
         await server.fail("/v1/", times: 1000)
-        await new.engine.signOut()
+        try await new.engine.signOut()
         await new.engine.leavingTask?.value
         await server.expireSessions(of: "ana")
         await server.fail("/v1/", times: 0)
@@ -588,7 +588,7 @@ struct NewDeviceJoinTests {
         await #expect(throws: (any Error).self) { try await new.engine.replaceAccountKey() }
         let pending = try #require(try new.secrets.read(.pendingAccountKey(account)))
         await server.fail("/v1/", times: 1000)
-        await new.engine.signOut()
+        try await new.engine.signOut()
         await new.engine.leavingTask?.value
         await server.expireSessions(of: "ana")
         await server.fail("/v1/", times: 0)
@@ -858,7 +858,7 @@ struct NewDeviceJoinTests {
         await #expect(throws: (any Error).self) { try await new.engine.replaceAccountKey() }
         let pending = try #require(try new.secrets.read(.pendingAccountKey(account)))
         await server.hold(signOut)
-        await new.engine.signOut()
+        try await new.engine.signOut()
         try await eventually("the sign-out on its way") { await server.waitingCount(signOut) > 0 }
         await server.commitDeferred()
         #expect(await server.headAccountKey(account)?.raw == (try AccountKey(seed: pending)).publicKey.raw)
@@ -1032,7 +1032,7 @@ struct NewDeviceJoinTests {
         // The sign-out reads the list (still the old key's), then the replacement lands before
         // the sign-out does.
         await server.hold(signOut)
-        await new.engine.signOut()
+        try await new.engine.signOut()
         try await eventually("the sign-out on its way") { await server.waitingCount(signOut) > 0 }
         await server.commitDeferred()
         #expect(await server.headAccountKey(account)?.raw == (try AccountKey(seed: pending)).publicKey.raw)
@@ -1164,7 +1164,7 @@ struct NewDeviceJoinTests {
         try await eventually("ready") { await new.probe.account.isReady }
         let account = try #require(ID16(uuidString: await new.accountID))
         #expect(await new.engine.holdsJoinedKey())
-        await new.engine.signOut()
+        try await new.engine.signOut()
         try await eventually("the joined key forgotten") { (try? new.secrets.read(.localAccountKey(account))) == nil }
     }
 
@@ -1367,7 +1367,7 @@ struct NewDeviceJoinTests {
         #expect(try first.secrets.keptAccountKey(account, signing: a.publicKey) == a, "A was written over on the server's lists")
 
         // A server goes back to A's list: A serves again.
-        await first.engine.signOut()
+        try await first.engine.signOut()
         await first.engine.leavingTask?.value
         await server.restoreList(of: "ana", shown: true)
         await server.takeRetiredLists()
@@ -1399,7 +1399,7 @@ struct NewDeviceJoinTests {
         try await eventually("waiting to go up") { await Self.unsent(new) > 0 }
 
         for path in ["/v1/account/settings", "/v1/devices", "/v1/auth"] { await server.fail(path, times: 1000) }
-        await new.engine.signOut()
+        try await new.engine.signOut()
         await new.engine.leavingTask?.value
         for path in ["/v1/history", "/v1/account/settings", "/v1/devices", "/v1/auth"] { await server.fail(path, times: 0) }
         await server.hideList(of: "ana")
@@ -1585,7 +1585,7 @@ struct NewDeviceJoinTests {
         try await eventually("waiting to go up") { await Self.unsent(new) > 0 }
 
         for path in ["/v1/account/settings", "/v1/devices", "/v1/auth"] { await server.fail(path, times: 1000) }
-        await new.engine.signOut()
+        try await new.engine.signOut()
         await new.engine.leavingTask?.value
         #expect(try new.secrets.read(.localAccountKey(account)) == nil)
         for path in ["/v1/history", "/v1/account/settings", "/v1/devices", "/v1/auth"] { await server.fail(path, times: 0) }
@@ -1682,7 +1682,7 @@ struct NewDeviceJoinTests {
         try await eventually("waiting to go up") { await Self.unsent(new) > 0 }
 
         for path in ["/v1/account/settings", "/v1/devices", "/v1/auth"] { await server.fail(path, times: 1000) }
-        await new.engine.signOut()
+        try await new.engine.signOut()
         await new.engine.leavingTask?.value
         #expect(try new.secrets.read(.localAccountKey(account)) == nil)
         for path in ["/v1/history", "/v1/account/settings", "/v1/devices", "/v1/auth"] { await server.fail(path, times: 0) }
@@ -1722,7 +1722,7 @@ struct NewDeviceJoinTests {
         let chat = try await starter.engine.openConversation(withAccount: benAccount.id)
         for path in ["/v1/account/settings", "/v1/devices", "/v1/auth"] { await server.fail(path, times: 1000) }
         await starter.engine.setPinned(true, conversationID: chat)
-        await starter.engine.signOut()
+        try await starter.engine.signOut()
         await starter.engine.leavingTask?.value
         for path in ["/v1/account/settings", "/v1/devices", "/v1/auth"] { await server.fail(path, times: 0) }
         // The first key's list, shown again.
@@ -1773,7 +1773,7 @@ struct NewDeviceJoinTests {
             if !called.isSet, (try? secrets.read(.localAccountKey(account))) != nil { keyStayed.set() }
             called.set()
         }
-        await new.engine.signOut()
+        try await new.engine.signOut()
         #expect(called.isSet)
         #expect(!keyStayed.isSet, "the joined key outlived the session's token")
     }
@@ -1893,7 +1893,7 @@ struct NewDeviceJoinTests {
             let account = try #require(ID16(uuidString: await new.accountID))
             let device = try #require(await new.engine.own?.device)
             if offline { await server.fail("/v1/", times: 1000) }
-            await new.engine.signOut()
+            try await new.engine.signOut()
             // Gone from the Keychain when Sign Out returns, sent or not (the phone may be borrowed).
             #expect(try new.secrets.read(.localAccountKey(account)) == nil, "offline: \(offline)")
             if offline {
@@ -1935,7 +1935,7 @@ struct NewDeviceJoinTests {
         let item = SecretItem.localAccountKey(account)
         new.secrets.refusesRead = { $0 == item }
         new.secrets.refusesDelete = { $0 == item }
-        await new.engine.signOut()
+        try await new.engine.signOut()
         await new.engine.leavingTask?.value
         new.secrets.refusesRead = nil
         new.secrets.refusesDelete = nil

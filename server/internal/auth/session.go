@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"plainbrowser.com/server/internal/db"
+	"plainbrowser.com/server/internal/httpx"
 	"plainbrowser.com/server/internal/ids"
 )
 
@@ -93,7 +94,7 @@ func (s *Service) authenticateHash(ctx context.Context, hash []byte, need Need) 
 		&sess.Device, &sess.AuthMethod, &lastSeen, &sess.ExpiresAt, &sess.State, &sess.Banned,
 		&sess.BanRule, &sess.AuthVersion)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, s.endedSession(ctx, hash)
+		return nil, s.endedSession(ctx, hash, now)
 	}
 	if err != nil {
 		return nil, err
@@ -288,7 +289,13 @@ func SessionStillLive(ctx context.Context, tx pgx.Tx, s *Session, now time.Time)
 	var device *ids.ID
 	err := tx.QueryRow(ctx, `SELECT device_id FROM sessions WHERE id = $1 AND expires_at > $2`, s.ID, now).Scan(&device)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return errSessionInvalid
+		// Ended since the request was authenticated (a Start Fresh that committed first): the
+		// phone learns why, and a reset proof's holder keeps it (§7.6, §7.8).
+		answer, lookup := endedAnswer(ctx, tx, s.TokenHash, now)
+		if lookup != nil {
+			return lookup
+		}
+		return answer
 	}
 	if err != nil {
 		return err
@@ -324,30 +331,76 @@ const (
 
 // endedSession is the answer for a token no session holds: session_invalid,
 // with the reason when another phone or a deletion ended it (auth §7.6).
-func (s *Service) endedSession(ctx context.Context, hash []byte) error {
-	var reason string
-	err := s.Pool.QueryRow(ctx, `SELECT reason FROM ended_sessions WHERE token_hash = $1`, hash).Scan(&reason)
+//
+// "proof": true, with "account", tells the phone to keep the token (auth §7.8): its session had Messages set up and was ended by the first Start
+// Fresh of a run, so it can later ask for the one more Start Fresh a day.
+func (s *Service) endedSession(ctx context.Context, hash []byte, now time.Time) error {
+	answer, err := endedAnswer(ctx, s.Pool, hash, now)
 	if err != nil {
-		if !errors.Is(err, pgx.ErrNoRows) {
-			s.Log.Error("ended session lookup", "err", err)
-		}
-		return errSessionInvalid
+		// A lookup that failed says nothing about the token: the phone keeps it and asks again,
+		// where a bare session_invalid would read as a token that is no proof (review rx-adv4).
+		s.Log.Error("ended session lookup", "err", err)
+		return httpx.ErrUnavailable
 	}
-	return errSessionInvalid.With("reason", reason)
+	return answer
 }
+
+// endedAnswer is endedSession's answer, read through q (the pool, or a
+// transaction that found the session gone under its locks). err reports a
+// failed lookup; the answer is then a bare session_invalid.
+func endedAnswer(ctx context.Context, q db.Querier, hash []byte, now time.Time) (*httpx.Error, error) {
+	var reason string
+	var proof bool
+	var account *ids.ID
+	var ended time.Time
+	err := q.QueryRow(ctx, `SELECT e.reason, e.account_id, e.ended_at, e.reason = $2 AND e.bound AND EXISTS (
+			SELECT 1 FROM retired_account_keys r WHERE r.account_id = e.account_id AND r.retired_at = e.ended_at
+				AND NOT EXISTS (SELECT 1 FROM retired_account_keys p WHERE p.account_id = r.account_id
+					AND p.retired_at < r.retired_at AND p.retired_at > r.retired_at - $3 * interval '1 second'))
+		FROM ended_sessions e WHERE e.token_hash = $1 AND e.ended_at > $4`,
+		hash, EndReplaced, int64(ResetRunGap/time.Second), now.Add(-boundLife)).Scan(&reason, &account, &ended, &proof)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			err = nil
+		}
+		return errSessionInvalid, err
+	}
+	// The account rides along: a phone that kept the token only as a pending sign-out (or a
+	// reinstall's old session) may no longer know whose it was. So does when the session ended:
+	// the phone keeps its newest proofs by this time, a fact of the token that no step on the
+	// phone can renew (auth §7.8).
+	if proof && account != nil {
+		return errSessionInvalid.With("reason", reason).With("proof", true).With("account", account.String()).
+			With("ended_ms", ended.UnixMilli()), nil
+	}
+	return errSessionInvalid.With("reason", reason), nil
+}
+
+// ResetRunGap ends a run of Start Freshes (auth §7.8): one
+// that comes this long after the one before starts a new run.
+const ResetRunGap = 24 * time.Hour
+
+// BoundLife is how long a bound session and its ended_sessions row live
+// (auth §7.2, §7.7, §7.8), the same lifetime SweepEnded uses.
+const BoundLife = boundLife
 
 // recordEnded keeps the reason for each ended session's token (auth §7.7).
 // account is the sessions' account while it still exists (a device-list
 // change), so a later deletion can reach a phone that shows "Sign in again"
 // (review N15); nil for a deletion's own rows, which keep no account id.
-func recordEnded(ctx context.Context, tx pgx.Tx, hashes [][]byte, reason string, account *ids.ID, now time.Time) error {
+// bound says, per hash, whether its session had Messages set up (bound to a
+// device); nil means none did.
+func recordEnded(ctx context.Context, tx pgx.Tx, hashes [][]byte, bound []bool, reason string, account *ids.ID, now time.Time) error {
 	if len(hashes) == 0 || reason == "" {
 		return nil
 	}
-	_, err := tx.Exec(ctx, `INSERT INTO ended_sessions (token_hash, reason, ended_at, account_id)
-		SELECT h, $2, $3, $4 FROM unnest($1::bytea[]) AS h
+	if bound == nil {
+		bound = make([]bool, len(hashes))
+	}
+	_, err := tx.Exec(ctx, `INSERT INTO ended_sessions (token_hash, reason, ended_at, account_id, bound)
+		SELECT h, $2, $3, $4, b FROM unnest($1::bytea[], $5::boolean[]) AS t (h, b)
 		ON CONFLICT (token_hash) DO UPDATE SET reason = excluded.reason, ended_at = excluded.ended_at,
-			account_id = excluded.account_id`, hashes, reason, now, account)
+			account_id = excluded.account_id, bound = excluded.bound`, hashes, reason, now, account, bound)
 	return err
 }
 
@@ -398,7 +451,12 @@ func EndDeviceSessions(ctx context.Context, tx pgx.Tx, devices []ids.ID, keep id
 		byAccount[e.account] = append(byAccount[e.account], e.hash)
 	}
 	for account, hashes := range byAccount {
-		if err := recordEnded(ctx, tx, hashes, reason, &account, now); err != nil {
+		// Every one was bound to a device the list removed.
+		bound := make([]bool, len(hashes))
+		for i := range bound {
+			bound[i] = true
+		}
+		if err := recordEnded(ctx, tx, hashes, bound, reason, &account, now); err != nil {
 			return err
 		}
 	}
@@ -420,26 +478,29 @@ func EndDeviceSessions(ctx context.Context, tx pgx.Tx, devices []ids.ID, keep id
 // other phones. Each is announced with NOTIFY session_revoked and keeps its
 // reason for its phone (§7.6).
 func EndOtherSessions(ctx context.Context, tx pgx.Tx, account, keep ids.ID, reason string, now time.Time) error {
-	rows, err := tx.Query(ctx, `DELETE FROM sessions WHERE account_id = $1 AND id <> $2 RETURNING id, token_hash`, account, keep)
+	rows, err := tx.Query(ctx, `DELETE FROM sessions WHERE account_id = $1 AND id <> $2 RETURNING id, token_hash, device_id IS NOT NULL`, account, keep)
 	if err != nil {
 		return err
 	}
 	type ended struct {
-		id   ids.ID
-		hash []byte
+		id    ids.ID
+		hash  []byte
+		bound bool
 	}
 	list, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (ended, error) {
 		var e ended
-		return e, r.Scan(&e.id, &e.hash)
+		return e, r.Scan(&e.id, &e.hash, &e.bound)
 	})
 	if err != nil || len(list) == 0 {
 		return err
 	}
 	hashes := make([][]byte, 0, len(list))
+	bound := make([]bool, 0, len(list))
 	for _, e := range list {
 		hashes = append(hashes, e.hash)
+		bound = append(bound, e.bound)
 	}
-	if err := recordEnded(ctx, tx, hashes, reason, &account, now); err != nil {
+	if err := recordEnded(ctx, tx, hashes, bound, reason, &account, now); err != nil {
 		return err
 	}
 	for _, e := range list {

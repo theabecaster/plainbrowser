@@ -63,7 +63,7 @@ protocol MessagesBackend: Sendable {
     func signInForDevelopment(name: String) async throws
     func checkHandle(_ handle: String) async throws -> HandleAvailability
     func setHandle(_ handle: String) async throws
-    func signOut() async
+    func signOut() async throws
     func registerPushToken(_ token: Data, sandbox: Bool) async
     /// Sets Messages up again on this device with a new account key, after the person chose to
     /// (`.keyMissing`). Throws `.reauthRequired` when the sign-in is not fresh.

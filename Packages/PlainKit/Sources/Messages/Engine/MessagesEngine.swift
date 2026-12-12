@@ -294,6 +294,9 @@ actor MessagesEngine: MessagesBackend {
     /// Tests only: called in a sweep between its read of what names the files and its removals.
     var sweepHook: (@Sendable () async -> Void)?
     func setSweepHook(_ hook: (@Sendable () async -> Void)?) { sweepHook = hook }
+    /// Tests only: called in `processNow` right before each row is handled.
+    var queueRowBeforeHandle: (@Sendable () async -> Void)?
+    func setQueueRowBeforeHandle(_ hook: (@Sendable () async -> Void)?) { queueRowBeforeHandle = hook }
     /// The photos last published to the interface, by account id.
     var photosPublished: [String: ProfilePhotoFile]?
     /// When the last pass over expiring and owed photos ran.

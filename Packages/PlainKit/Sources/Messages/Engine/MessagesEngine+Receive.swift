@@ -261,15 +261,28 @@ extension MessagesEngine {
     }
 
     private func processNow(_ rows: [Wire.QueueRow]) async -> Bool {
-        guard let store, !rows.isEmpty else { return true }
+        guard !rows.isEmpty else { return true }
         // The session these rows are read under: a late error never ends a newer one.
-        let used = token ?? ""
+        guard let startStore = store, let used = token else { return false }
         var cursor = await committedQueue()
+        // Stop before handling any row if the session changed while reading the cursor.
+        guard self.token == used, self.store === startStore else { return false }
         var touched = Set<ID16>()
         var ok = true
         for row in rows {
             // A repeated `q` is skipped (rule 7).
             guard row.q > cursor else { continue }
+            guard self.token == used, self.store === startStore else {
+                ok = false
+                break
+            }
+            if let hook = queueRowBeforeHandle { await hook() }
+            // Re-checked right before `handle` with no suspension in between so a session switch
+            // mid-batch never writes a row into another account's store.
+            guard self.token == used, self.store === startStore else {
+                ok = false
+                break
+            }
             do {
                 if let conversation = try await handle(row) { touched.insert(conversation) }
             } catch {
@@ -281,23 +294,32 @@ extension MessagesEngine {
             }
             cursor = row.q
         }
+        // A batch whose session changed leaves everything after the loop to the new account's own work.
+        guard self.token == used, self.store === startStore else { return false }
         await ackCommitted(through: cursor)
+        guard self.token == used, self.store === startStore else { return false }
         await flushReceipts()
+        guard self.token == used, self.store === startStore else { return false }
         // What this batch accepted goes to the account's history log, with the batches after it.
         scheduleHistoryFlush()
         if !touched.isEmpty {
             await publishAll()
+            guard self.token == used, self.store === startStore else { return false }
             for conversation in touched { emit(.messagesChanged(conversationID: conversation.uuidString)) }
             wakeOutbox()
         } else {
             // A device list or a deleted account changes what the extensions trust, with no
             // conversation to publish: their copy is written now, not at the next message.
             await writeTrustSnapshotIfNeeded()
+            guard self.token == used, self.store === startStore else { return false }
         }
         // After the messages are told: a typing bubble leaves as its person's message arrives.
         let ended = typingEndedInBatch
         typingEndedInBatch = []
-        for (conversation, account) in ended { await typingEnded(by: account, in: conversation) }
+        for (conversation, account) in ended {
+            guard self.token == used, self.store === startStore else { return false }
+            await typingEnded(by: account, in: conversation)
+        }
         return ok
     }
 
@@ -310,6 +332,7 @@ extension MessagesEngine {
             try Row.fetchOne(db, sql: "SELECT queue_committed, queue_acked FROM account WHERE id = 1")
                 .map { (committed: UInt64($0["queue_committed"] as Int64), acked: UInt64($0["queue_acked"] as Int64)) }
         }
+        guard self.token == token, self.store === store else { return }
         guard let marks = marks ?? nil else { return }
         // Never past what is committed: a row whose effect did not commit (a failed write) is
         // still the server's to send again.
@@ -317,6 +340,7 @@ extension MessagesEngine {
         guard target > marks.acked else { return }
         guard let answer: Wire.AckResponse = try? await api.call("POST", "/v1/queue/ack", token: token, body: Wire.AckRequest(through: target))
         else { return }
+        guard self.token == token, self.store === store else { return }
         // Lost, the next batch or connect acknowledges again (the server takes a repeat).
         await store.attempt("messages.ackMark") { db -> Void in
             // The connect's retry and a batch's can cross: the mark only grows.

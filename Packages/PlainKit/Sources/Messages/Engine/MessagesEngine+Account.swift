@@ -1964,6 +1964,11 @@ extension MessagesEngine {
         own = nil
         trust = [:]
         resetTyping()
+        // Per-account batch state never outlives a session: another account must never send or
+        // apply receipts or typing ends gathered for this one.
+        pendingDelivered = [:]
+        pendingRead = [:]
+        typingEndedInBatch = []
         chains = [:]
         offered = [:]
         dataKeys = nil

@@ -19,6 +19,15 @@ struct BarMotionCheckTests {
                 let judged = check.judge(frames)
                 #expect(judged.steps.isEmpty, "\(run.name) \(gesture.name): \(judged.steps.prefix(8).joined(separator: "; "))")
                 unsampled += judged.unsampled
+                // The same frames with the set-events dropped: every frame drawn on an unsampled
+                // set fails, so the sets, and nothing else, pass them.
+                let bare = frames.map { frame -> BarMotionCheck.Sample in
+                    var frame = frame
+                    frame.sets = []
+                    return frame
+                }
+                let failing = check.judge(bare).steps.filter { $0.contains(": drawn ") }.count
+                #expect(failing == judged.unsampled, "\(run.name) \(gesture.name): without its sets \(failing) frames fail, not \(judged.unsampled)")
             }
         }
         #expect(unsampled >= BarScrollMotionStalls.unsampledDrawn, "the recorded set places drawn between two samples: \(unsampled)")

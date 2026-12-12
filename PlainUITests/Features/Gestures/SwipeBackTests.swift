@@ -404,14 +404,20 @@ final class SwipeBackTests: XCTestCase {
             }
     }
 
-    /// Waits until a cancelled pop has fully sprung back: the conversation sits on screen at the
-    /// window's leading edge with its frame unchanged across two consecutive reads, and the list
-    /// underneath is not hittable.
+    /// Waits until a cancelled pop has fully sprung back and torn down: UIKit has detached the
+    /// list's view from the transition container (`!messages.list.exists`, which happens at
+    /// `completeTransition(false)` when `transitionCoordinator` clears; checking only `frame` and
+    /// `!isHittable` can return while the cancel animation is still running), and the conversation
+    /// sits at the window's leading edge with its frame unchanged across two consecutive reads.
     private func waitForConversationSettled(_ app: XCUIApplication, timeout: TimeInterval = 10) -> Bool {
         let conversations = app.descendants(matching: .any).matching(identifier: "chat.conversation")
-        let list = app.descendants(matching: .any).matching(identifier: "messages.list")
+        let list = app.descendants(matching: .any).matching(identifier: "messages.list").firstMatch
         var previousFrame: CGRect?
         return waitUntil(timeout: timeout) {
+            guard !list.exists else {
+                previousFrame = nil
+                return false
+            }
             let window = app.windows.firstMatch.frame
             guard !window.isEmpty else {
                 previousFrame = nil
@@ -432,8 +438,7 @@ final class SwipeBackTests: XCTestCase {
             }
             let stable = previousFrame == frame
             previousFrame = frame
-            guard stable else { return false }
-            return !list.allElementsBoundByIndex.contains { $0.isHittable }
+            return stable
         }
     }
 

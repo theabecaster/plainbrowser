@@ -413,8 +413,12 @@ import UIKit
         throw TimedOut(what: what)
     }
 
-    /// Info over a window, its first page read, with nothing covered.
+    /// Info over a window, its first page read, with nothing covered. The made-up store's
+    /// pictures and files are written first: written later, they change the chat mid-test (a
+    /// read again, an action held), which is not what the test is about (tier1-m: the first
+    /// tests of a run found no photo on disk yet).
     @MainActor private func openInfo(_ model: MessagesFixtureModel, _ chat: UUID, host: StubHost) async throws -> (ChatInfoViewController, UIWindow) {
+        await model.picturesWritten()
         let controller = ChatInfoViewController(state: ChatInfoState(model: model, conversation: chat), host: host, onFold: nil)
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
         window.rootViewController = controller
@@ -459,8 +463,6 @@ import UIKit
             controller.tapForTest(item.id)
             try await until(controller, "the viewer opens") { controller.presentedViewController is MediaViewerController }
         case .quickLook:
-            // The made-up file written to disk before its tab is read.
-            await model.picturesWritten()
             controller.pickForTest(.files)
             try await until(controller, "Files is listed", each: { controller.view.layoutIfNeeded() }) {
                 controller.selectedTab == .files && !controller.readingForTest && controller.listedForTest.contains { $0.file != nil }
@@ -674,11 +676,13 @@ import UIKit
         defer { window.isHidden = true }
         controller.holdsLinkDecodesForTest = true
         controller.pickForTest(.links)
-        try await until(controller, "the links are listed", each: { controller.view.layoutIfNeeded() }) {
-            controller.listedForTest.contains { $0.link != nil } && !controller.readingForTest
+        // A link's picture decode starts as its row is configured, after the apply that lists it.
+        try await until(controller, "the links are listed and their pictures decoding", each: { controller.view.layoutIfNeeded() }) {
+            controller.listedForTest.contains { $0.link != nil } && !controller.readingForTest && controller.linkDecodes > 0
         }
-        #expect(controller.linkDecodes > 0, "link pictures are being decoded")
-        let link = try #require(controller.listedForTest.first { $0.link != nil && controller.cellForTest($0.id) != nil })
+        // Not one of Trail Crew's pins: the held Pin must be what would pin it.
+        let link = try #require(controller.listedForTest.first { $0.link != nil && !$0.isPinned && controller.cellForTest($0.id) != nil })
+        try #require(model.galleryPins[chat]?.contains(link.id) != true)
         controller.shareForTest(link.id)
         #expect(controller.presentedViewController is UIActivityViewController, "Share is open")
         // A read again held, and an action waiting at the gate for it.
@@ -799,6 +803,10 @@ import UIKit
         }
         let holds = controller.holdsForTest
         let applies = controller.readAgainAppliesForTest
+        // A read again that moved a pin keeps the sections: it lands section by section.
+        let bySection = controller.listAppliesForTest.filter(\.bySection).map(\.cost)
+        #expect(!bySection.isEmpty, "a read again lands section by section")
+        print("gallery 3000 list: \(bySection.count) section-by-section applies, worst \(bySection.max() ?? .zero); whole-list applies \(controller.listAppliesForTest.filter { !$0.bySection }.map(\.cost))")
         // Each round's Save is held at least once (the menu's gate; its permission through
         // `gated` too while the read again is still under way).
         #expect(holds.count >= rounds)
@@ -813,6 +821,66 @@ import UIKit
         #expect(worstApply < .milliseconds(50), "worst landing \(worstApply)")
     }
 
+    /// A landing's section-by-section change, applied step by step from the old list, never
+    /// holds an item twice and ends at the new list: a pin moving between sections, a reorder,
+    /// an item new to the list and one that left; with other sections, none.
+    @Test func aLandingsStepsHoldEachItemOnceAndEndAtTheNewList() throws {
+        typealias S = ChatInfoViewController.Section
+        typealias I = ChatInfoViewController.Item
+        let march = ChatGalleryRules.Month(year: 2026, month: 3), april = ChatGalleryRules.Month(year: 2026, month: 4)
+        func list(_ sections: [(S, [String])]) -> NSDiffableDataSourceSnapshot<S, I> {
+            var snapshot = NSDiffableDataSourceSnapshot<S, I>()
+            for (section, ids) in sections {
+                snapshot.appendSections([section])
+                snapshot.appendItems(ids.map { I.gallery($0) }, toSection: section)
+            }
+            return snapshot
+        }
+        let old = list([(.tabs, []), (.pinned(.media), ["p1"]), (.month(.media, april), ["a1", "a2", "a3"]), (.month(.media, march), ["m1", "m2"])])
+        // a2 pinned (leaves April for the pins), p1 unpinned (back to March), April reordered, m2
+        // gone, n1 new.
+        let new = list([(.tabs, []), (.pinned(.media), ["a2"]), (.month(.media, april), ["a3", "a1", "n1"]), (.month(.media, march), ["p1", "m1"])])
+        let steps = try #require(ChatInfoViewController.steps(from: old, to: new))
+        var now = Dictionary(uniqueKeysWithValues: old.sectionIdentifiers.map { ($0, old.itemIdentifiers(inSection: $0)) })
+        for step in steps {
+            now[step.section] = step.items
+            let all = now.values.flatMap { $0 }
+            #expect(all.count == Set(all).count, "each item once after \(step.section)")
+        }
+        for section in new.sectionIdentifiers { #expect(now[section] == new.itemIdentifiers(inSection: section)) }
+        #expect(ChatInfoViewController.steps(from: old, to: old)?.isEmpty == true, "nothing changed: no step")
+        let otherSections = list([(.tabs, []), (.pinned(.media), ["p1"]), (.month(.media, april), ["a1", "a2", "a3"])])
+        #expect(ChatInfoViewController.steps(from: old, to: otherSections) == nil, "the sections changed: the whole list")
+    }
+
+    /// A scroll to the end while the tab is read again finds the list busy: the next page is read
+    /// once the read again lands, without waiting for another scroll (tier1-m: a page asked for
+    /// then was lost and the list stopped growing).
+    @MainActor @Test func aPageAskedForDuringAReadAgainIsReadWhenItLands() async throws {
+        let model = MessagesFixtureModel(.gallery)
+        let chat = MessagesFixtureModel.GalleryConversation.crew
+        let host = StubHost()
+        host.hidesMedia = false
+        let (controller, window) = try await openInfo(model, chat, host: host)
+        defer { window.isHidden = true }
+        try #require(!controller.tabAtEndForTest)
+        let before = controller.listedForTest.count
+        model.holdsGalleryReads = true
+        let other = try #require(controller.listedForTest.first { !$0.isPinned })
+        model.setGalleryPinned(true, item: other, in: chat)
+        try await until(controller, "the read again starts") { controller.refreshingForTest }
+        // The end on screen: its cells ask for the next page while the tab is read again.
+        let list = controller.collectionView!
+        list.contentOffset.y = max(0, list.contentSize.height - list.bounds.height)
+        controller.view.layoutIfNeeded()
+        #expect(controller.pageReadsForTest == 0, "no page joins a list being read again")
+        model.holdsGalleryReads = false
+        try await until(controller, "the asked page joins") {
+            // A page of 120, less any of its items that show among the pins instead.
+            controller.listedForTest.count > before + MessagesFixtureModel.galleryPageSize / 2
+        }
+    }
+
     /// A link picture still being decoded for an item that is covered stops with it: none is
     /// left running for an item no longer listed (independent review 6).
     @MainActor @Test func aCoveredLinksPictureStops() async throws {
@@ -825,12 +893,12 @@ import UIKit
         // Decodes wait before they begin, so they are under way when the links are covered.
         controller.holdsLinkDecodesForTest = true
         controller.pickForTest(.links)
-        try await until(controller, "the links are listed", each: { controller.view.layoutIfNeeded() }) {
-            !controller.listedForTest.allSatisfy { $0.link == nil } && !controller.readingForTest
+        // A link's picture decode starts as its row is configured, after the apply that lists it.
+        try await until(controller, "the links are listed and their pictures decoding", each: { controller.view.layoutIfNeeded() }) {
+            !controller.listedForTest.allSatisfy { $0.link == nil } && !controller.readingForTest && controller.linkDecodes > 0
         }
         let links = controller.listedForTest.filter { $0.link != nil }
         #expect(!links.isEmpty)
-        #expect(controller.linkDecodesStartedForTest > 0 && controller.linkDecodes > 0, "link pictures are being decoded")
         host.covered = Set(links.map(\.message))
         host.changed?()
         #expect(controller.linkDecodesForUnlisted == 0)

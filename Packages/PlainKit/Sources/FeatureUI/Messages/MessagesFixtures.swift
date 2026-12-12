@@ -125,8 +125,12 @@ public final class MessagesFixtureModel: MessagesUIModel {
     /// Messages whose next send fails (the "Not sent" state is reachable by hand: any text that
     /// is exactly "fail").
     @ObservationIgnored private var picturesTask: Task<Void, Never>?
-    /// Tests: once the made-up pictures and files are written.
-    func picturesWritten() async { await picturesTask?.value }
+    /// Tests: once the made-up pictures and files are written and put on their items (Trail
+    /// Crew's gallery-only pictures too).
+    func picturesWritten() async {
+        await picturesTask?.value
+        await galleryFilesTask?.value
+    }
 
     public init(_ scenario: Scenario = .standard, now: Date = MessagesFixtureModel.referenceNow, sendDelay: Duration = .milliseconds(600)) {
         self.now = now

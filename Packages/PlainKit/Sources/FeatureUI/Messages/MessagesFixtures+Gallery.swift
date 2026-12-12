@@ -18,7 +18,10 @@ extension MessagesFixtureModel {
     public func galleryPage(_ tab: ChatGalleryTab, in conversation: UUID, after cursor: ChatGalleryCursor?, includeHidden: Bool) async -> ChatGalleryPage {
         if holdsGalleryReads { await withCheckedContinuation { heldGalleryReads.append($0) } }
         galleryReads += 1
-        let all = galleryItems(tab, in: conversation).filter { includeHidden || !$0.isHidden }
+        let all = await Self.galleryItemsOffMain(
+            tab, history: history[conversation] ?? [], only: galleryOnly[conversation] ?? [], pins: Set(galleryPins[conversation] ?? []),
+            includeHidden: includeHidden
+        )
         let start = Int(cursor?.row ?? 0)
         guard start < all.count else { return ChatGalleryPage(items: [], next: nil) }
         let end = min(all.count, start + Self.galleryPageSize)
@@ -29,8 +32,9 @@ extension MessagesFixtureModel {
         if holdsGalleryReads { await withCheckedContinuation { heldGalleryReads.append($0) } }
         galleryReads += 1
         let pins = galleryPins[conversation] ?? []
-        let byID = Dictionary(galleryItems(tab, in: conversation).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        return pins.reversed().compactMap { byID[$0] }.filter { includeHidden || !$0.isHidden }
+        return await Self.galleryPinnedOffMain(
+            tab, history: history[conversation] ?? [], only: galleryOnly[conversation] ?? [], pins: pins, includeHidden: includeHidden
+        )
     }
 
     public func galleryItem(_ id: String, in conversation: UUID) async -> ChatGalleryItem? {
@@ -126,11 +130,31 @@ extension MessagesFixtureModel {
         }
     }
 
+    /// A chat's items of a tab, newest first, worked out off the main thread from the chat's
+    /// values as they are now, as the store reads and maps its rows off it: a page read never
+    /// holds the main thread for the whole gallery (Trail Crew's 3,000), so the gate and landing
+    /// timings measure Info, not the made-up store.
+    @concurrent
+    nonisolated static func galleryItemsOffMain(
+        _ tab: ChatGalleryTab, history: [ChatMessage], only: [ChatGalleryItem], pins: Set<String>, includeHidden: Bool
+    ) async -> [ChatGalleryItem] {
+        galleryItems(tab, history: history, only: only, pins: pins).filter { includeHidden || !$0.isHidden }
+    }
+
+    /// The pinned items of a tab, last pinned first, off the main thread too.
+    @concurrent
+    nonisolated static func galleryPinnedOffMain(
+        _ tab: ChatGalleryTab, history: [ChatMessage], only: [ChatGalleryItem], pins: [String], includeHidden: Bool
+    ) async -> [ChatGalleryItem] {
+        let all = galleryItems(tab, history: history, only: only, pins: Set(pins))
+        let byID = Dictionary(all.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        return pins.reversed().compactMap { byID[$0] }.filter { includeHidden || !$0.isHidden }
+    }
+
     /// A chat's items of a tab, newest first: its history's, then (Trail Crew) its own.
-    func galleryItems(_ tab: ChatGalleryTab, in conversation: UUID) -> [ChatGalleryItem] {
-        let pins = Set(galleryPins[conversation] ?? [])
-        var items = Self.galleryItems(tab, of: (history[conversation] ?? []).reversed(), pins: pins)
-        for item in galleryOnly[conversation] ?? [] {
+    nonisolated static func galleryItems(_ tab: ChatGalleryTab, history: [ChatMessage], only: [ChatGalleryItem], pins: Set<String>) -> [ChatGalleryItem] {
+        var items = galleryItems(tab, of: history.reversed(), pins: pins)
+        for item in only {
             let fits = switch (tab, item.content) {
             case (.media, .media), (.links, .link), (.files, .file): true
             default: false

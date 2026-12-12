@@ -84,6 +84,9 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         /// Pages read in a row that brought nothing that shows (all covered): bounded, so a
         /// covered chat is not read to its end for nothing.
         var emptyReads = 0
+        /// The next page was asked for (a scroll near the end) while the tab was read again: read
+        /// once the read again lands, as no new cell may come on screen to ask again.
+        var moreAsked = false
     }
 
     let state: ChatInfoState
@@ -295,6 +298,10 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     @discardableResult
     private func loadMore(_ tab: ChatGalleryTab) -> Task<Bool, Never>? {
         if let running = pageTasks[tab] { return running }
+        if tabs[tab]?.refreshing == true {
+            tabs[tab]?.moreAsked = true
+            return nil
+        }
         guard var data = tabs[tab], data.loaded, !data.loading, let cursor = data.next else { return nil }
         data.loading = true
         tabs[tab] = data
@@ -379,6 +386,9 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             let changedMeanwhile = self.tabs[tab]?.stale == true
             var fresh = TabData(pinned: pinned, items: items, next: next, loaded: true, generation: generation, offset: self.tabs[tab]?.offset)
             fresh.stale = changedMeanwhile
+            // A page asked for meanwhile waits for the next read again when there is one.
+            let readOn = self.tabs[tab]?.moreAsked == true
+            fresh.moreAsked = readOn && changedMeanwhile
             self.tabs[tab] = fresh
             if tab == self.selectedTab, self.pinMotion == nil {
                 let cost = ContinuousClock.now - landed
@@ -401,7 +411,11 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
                 self.readAgainAppliesForTest.append(ContinuousClock.now - landed)
                 #endif
             }
-            if changedMeanwhile, tab == self.selectedTab { self.refresh(tab) }
+            if changedMeanwhile, tab == self.selectedTab {
+                self.refresh(tab)
+            } else if readOn {
+                self.loadMore(tab)
+            }
         }
     }
 
@@ -630,6 +644,15 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         /// The items listed now, and as the cells last drew them.
         var before: [String: ChatGalleryItem]
         var shownItems: [String: ChatGalleryItem]
+        /// The list as last applied, and which apply that was (`listApplies`).
+        var applied: NSDiffableDataSourceSnapshot<Section, Item>?
+        var basis = 0
+    }
+
+    /// One section's items, applied to it alone (`ListPlan.steps`).
+    nonisolated struct SectionStep: Sendable {
+        var section: Section
+        var items: [Item]
     }
 
     /// The list worked out: the finished snapshot, the items it lists, and what left it.
@@ -643,6 +666,15 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         var shownMessages: Set<UUID> = []
         var left: [ChatGalleryItem] = []
         var anyLoading = false
+        /// The change from the list last applied, section by section, when the sections are the
+        /// same (a read again that moved a pin, a download): only the sections that changed are
+        /// applied, each diffed alone, so a landing on a large gallery never diffs the whole list
+        /// on the main thread (lead: under a frame). Nil: the whole snapshot is applied.
+        var steps: [SectionStep]?
+        /// Items whose content changed, drawn again in place (with `steps`).
+        var redrawn: [Item] = []
+        /// The apply this plan was worked out from: `steps` hold only on top of it.
+        var basis = 0
     }
 
     /// The cheap facts that decide the list: equal, the list would come out the same.
@@ -667,9 +699,15 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
 
     private func listInputs() -> ListInputs {
         ListInputs(
-            structure: structure, tab: selectedTab, data: tabs[selectedTab] ?? TabData(), cover: coverNow(), before: byID, shownItems: shownItems
+            structure: structure, tab: selectedTab, data: tabs[selectedTab] ?? TabData(), cover: coverNow(), before: byID, shownItems: shownItems,
+            applied: appliedSnapshot, basis: listApplies
         )
     }
+
+    /// The snapshot last applied, and a count of applies: a plan's `steps` are applied only on top
+    /// of the snapshot they were worked out from.
+    private var appliedSnapshot: NSDiffableDataSourceSnapshot<Section, Item>?
+    private var listApplies = 0
 
     /// The list from its inputs alone: no UIKit state, no model, no visit; on any thread.
     nonisolated static func plan(_ inputs: ListInputs) -> ListPlan {
@@ -731,7 +769,31 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         plan.anyLoading = byID.values.contains(where: isLoading)
         plan.snapshot = snapshot
         plan.byID = byID
+        plan.steps = inputs.applied.flatMap { Self.steps(from: $0, to: snapshot) }
+        plan.redrawn = changed
+        plan.basis = inputs.basis
         return plan
+    }
+
+    /// The section-by-section change from `old` to `new`, or nil when their sections differ.
+    /// Diffable lists hold each item once across every section, so an item moving between
+    /// sections (a pin) cannot join its new section before it left its old one: first every
+    /// changed section drops what left it (and takes its new order), then each takes what joins
+    /// it.
+    nonisolated static func steps(
+        from old: NSDiffableDataSourceSnapshot<Section, Item>, to new: NSDiffableDataSourceSnapshot<Section, Item>
+    ) -> [SectionStep]? {
+        guard old.sectionIdentifiers == new.sectionIdentifiers else { return nil }
+        var leaving = [SectionStep](), joining = [SectionStep]()
+        for section in new.sectionIdentifiers {
+            let was = old.itemIdentifiers(inSection: section), now = new.itemIdentifiers(inSection: section)
+            guard was != now else { continue }
+            let had = Set(was)
+            let stays = now.filter(had.contains)
+            if stays != was { leaving.append(SectionStep(section: section, items: stays)) }
+            if stays != now { joining.append(SectionStep(section: section, items: now)) }
+        }
+        return leaving + joining
     }
 
     @concurrent
@@ -746,7 +808,11 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     private func apply(animated: Bool) {
         planTurn += 1
         planning = false
-        applyPlan(Self.plan(listInputs()), key: listKey(), animated: animated)
+        // The whole snapshot: a Pin's move is one item moving between sections, and the tab
+        // change, the visit's change and Show All crossfade or animate the list as a whole.
+        var inputs = listInputs()
+        inputs.applied = nil
+        applyPlan(Self.plan(inputs), key: listKey(), animated: animated)
     }
 
     /// A plan worked out off the main thread is on its way (`reading` counts it).
@@ -802,6 +868,9 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         if moveWaiting, Set(byID.keys).isSubset(of: plan.shownIDs) { return }
         appliedKey = key
         byID = plan.byID
+        let steps = plan.basis == listApplies ? plan.steps : nil
+        listApplies += 1
+        appliedSnapshot = plan.snapshot
         // An item that left (covered, gone): a decode queued for it does not start, and a tab
         // change's crossfade still drawing the old list stops at once (independent review 2).
         for item in plan.left {
@@ -827,24 +896,68 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         } else if let id = openWhenHere, byID[id] == nil {
             openWhenHere = nil
         }
-        dataSource.apply(plan.snapshot, animatingDifferences: animated) { [weak self] in
+        let applied: @MainActor @Sendable () -> Void = { [weak self] in
             guard let self else { return }
             self.updatePinRoom()
             self.placeTabs()
             self.reportFold()
             self.endOpenInterval()
         }
+        #if DEBUG
+        let listStarted = ContinuousClock.now
+        #endif
+        if let steps {
+            // Only the sections that changed, each diffed alone; then what changed in place.
+            for (index, step) in steps.enumerated() {
+                var items = NSDiffableDataSourceSectionSnapshot<Item>()
+                items.append(step.items)
+                dataSource.apply(items, to: step.section, animatingDifferences: animated, completion: index == steps.count - 1 ? applied : nil)
+            }
+            redraw(plan.redrawn)
+            if steps.isEmpty { applied() }
+        } else {
+            dataSource.apply(plan.snapshot, animatingDifferences: animated, completion: applied)
+        }
+        #if DEBUG
+        listAppliesForTest.append((ContinuousClock.now - listStarted, steps != nil))
+        #endif
         if openedTab == key.tab { closeIfGone(shownMessages: plan.shownMessages) } else { closeIfGone() }
         #if DEBUG
         changedForTest()
         #endif
     }
 
+    /// Items listed now whose content changed, drawn again in place in their cells (the list's
+    /// structure untouched: no copy or diff of the whole list).
+    private func redraw(_ items: [Item]) {
+        let paths = items.compactMap(dataSource.indexPath(for:))
+        guard !paths.isEmpty else { return }
+        collectionView.reconfigureItems(at: paths)
+    }
+
     private var shownItems: [String: ChatGalleryItem] = [:]
     /// Show All was tapped: the items it shows crossfade in when the visit lets them.
     private var showAllFade = false
     /// Show All (the cover or its row) is in the list now.
-    private var listsCover: Bool { dataSource.snapshot().itemIdentifiers.contains { if case .cover = $0 { true } else { false } } }
+    private var listsCover: Bool {
+        guard let list = appliedSnapshot else { return false }
+        // The cover is its own section's (the row above the items, or the whole tab's status).
+        return [Section.coverRow, .status].contains { section in
+            list.indexOfSection(section) != nil && list.itemIdentifiers(inSection: section).contains { if case .cover = $0 { true } else { false } }
+        }
+    }
+
+    /// The first item of the gallery as listed, without copying the list.
+    private var firstGalleryItem: Item? {
+        guard let list = appliedSnapshot else { return nil }
+        for section in list.sectionIdentifiers {
+            switch section {
+            case .pinned, .month: if let first = list.itemIdentifiers(inSection: section).first { return first }
+            default: continue
+            }
+        }
+        return nil
+    }
 
 
     private func endOpenInterval() {
@@ -941,7 +1054,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         // The first row as laid out; before the first page, where it will be (a header and a tile).
         let side = ChatGalleryRules.tileSide(forWidth: collectionView.bounds.width, columns: ChatGalleryRules.columns(forWidth: collectionView.bounds.width))
         var bottom = pin + ChatGalleryTabsBar.height + 36 + side
-        if let first = dataSource.snapshot().itemIdentifiers.first(where: { if case .gallery = $0 { true } else { false } }),
+        if let first = firstGalleryItem,
            let indexPath = dataSource.indexPath(for: first), let frame = collectionView.layoutAttributesForItem(at: indexPath)?.frame {
             bottom = frame.maxY
         }
@@ -1287,11 +1400,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             // Covered meanwhile: not kept.
             guard let image, self.byID[id] != nil else { return }
             self.linkPictures.setObject(image, forKey: cacheKey as NSString, cost: Int(image.size.width * image.size.height * 9 * 4))
-            var snapshot = self.dataSource.snapshot()
-            if snapshot.indexOfItem(.gallery(id)) != nil {
-                snapshot.reconfigureItems([.gallery(id)])
-                self.dataSource.apply(snapshot, animatingDifferences: false, completion: nil)
-            }
+            self.redraw([.gallery(id)])
         }
         return nil
     }
@@ -1908,6 +2017,9 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     private(set) var holdsForTest: [Duration] = []
     /// How long each read again's landing held the main thread, in order.
     private(set) var readAgainAppliesForTest: [Duration] = []
+    /// Of each apply, the list's own part (the sections or the snapshot handed to the list), and
+    /// whether it went section by section.
+    private(set) var listAppliesForTest: [(cost: Duration, bySection: Bool)] = []
     /// What the gate did, in order: each action's item and whether it ran (false: refused).
     private(set) var gateTraceForTest: [(id: String, ran: Bool)] = []
     /// A change the model published that Info has not taken in yet.

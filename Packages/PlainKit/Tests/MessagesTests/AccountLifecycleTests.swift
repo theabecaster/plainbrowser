@@ -2453,10 +2453,13 @@ import Testing
             accountKeyB = try #require(try cloud.accountKey(accountB)?.publicKey)
             #expect(await phone.engine.deletingAccount == false)
 
-            // Plant vault entries for both A and B, and make deleting A's synced account key fail
-            // once so A's account-only debt stays visible before finishing on the next start.
+            // Plant vault entries for both A and B (registering B's proof with the server so the
+            // next start's status check confirms it rather than expiring an unknown token), and
+            // make deleting A's synced account key fail once so A's account-only debt stays
+            // visible before finishing on the next start.
             try ResetProofVault(secrets).record(proofA, .proof(accountA), nowMs: 100_000)
             try ResetProofVault(secrets).record(proofB, .proof(accountB), nowMs: 200_000)
+            await phaseServer.endAsProof(Base64URL.encode(proofB), of: "ben")
             let refuseDeleteA: @Sendable (SecretItem) -> Bool = { item in
                 switch item {
                 case .accountKey(let id) where id == accountA,

@@ -825,6 +825,42 @@ import Testing
         ])
     }
 
+    @Test func startWithAccountOnlyDebtAndOtherAccountsProofNeverWipesVault() {
+        // B is signed in with a kept proof `t3`; A has account-only secret debt after A's vault
+        // entry was already removed. `owed` plans only `.deleteEverything(A, .accountOnly)` and
+        // `.start` adds only `.askStatus([t3])` so the server confirms or expires B's proof.
+        let state = AccountLifecycle.State(
+            session: .init(account: Self.b, tokenID: Self.t2, invalid: false, fileNamesSessionItem: true),
+            sessionItemTokenID: Self.t2,
+            vault: [Self.t3: .init(.proof, Self.b)],
+            pendingDeletes: [Self.a: .init(scope: .accountOnly, localErased: true, secretsDeleted: false)],
+            localFiles: .init(sessionFilePresent: true, sessionFileAccount: Self.b, storeFilesPresent: true),
+            sessionEpoch: 3
+        )
+        #expect(AccountLifecycle.owed(state) == [
+            .init(.deleteEverything(account: Self.a, scope: .accountOnly), onFailure: .continueAndOwe),
+        ])
+        #expect(AccountLifecycle.plan(state, .start) == [
+            .init(.deleteEverything(account: Self.a, scope: .accountOnly), onFailure: .continueAndOwe),
+            .init(.askStatus([Self.t3]), onFailure: .continueAndOwe),
+        ])
+
+        // Even if A's vault entry `t1` still sits beside B's proof `t3`, neither `owed` nor `.start`
+        // plans `.erase` or `.wholeVault` deletion: only account-scoped deletion of A, `.forget`
+        // preserving B, and `.askStatus` for B's proof alone.
+        var withBothProofs = state
+        withBothProofs.vault[Self.t1] = .init(.proof, Self.a)
+        #expect(AccountLifecycle.owed(withBothProofs) == [
+            .init(.deleteEverything(account: Self.a, scope: .accountOnly), onFailure: .continueAndOwe),
+            .init(.forget(except: Self.b, expectedEpoch: 3), onFailure: .continueAndOwe),
+        ])
+        #expect(AccountLifecycle.plan(withBothProofs, .start) == [
+            .init(.deleteEverything(account: Self.a, scope: .accountOnly), onFailure: .continueAndOwe),
+            .init(.forget(except: Self.b, expectedEpoch: 3), onFailure: .continueAndOwe),
+            .init(.askStatus([Self.t3]), onFailure: .continueAndOwe),
+        ])
+    }
+
     @Test func owedPlansInterruptedSignOutEraseBeforeDeletingSessionOrSigningOut() {
         // Boot marked `invalid = true` after a failed recovery; the interrupted Sign Out obligation
         // remains visible to `owed`, which erases locally before releasing the check or signing out.

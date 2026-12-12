@@ -4,6 +4,21 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **Site Comments: Clear History during an in-flight Delete (lead, comment-mentions review round 54,
+  2026-12-12):** A DELETE has left the phone, Clear History and Data drops its retraction row,
+  another open sheet re-reads before the server commits the deletion, and the DELETE then succeeds;
+  without a pending retraction row no confirmation is published, so the other open sheet keeps
+  showing the comment until its next re-read or reopen. Cost: rare double action; the sheet corrects
+  on reopen. Proposed fix: publish a confirmation for any server-confirmed delete even without a
+  pending row, without recreating cleared data. (Codex round 54, item 1, accepted by the lead as a
+  follow-up.)
+
+- **Site Comments: property-test oracle fidelity (lead, comment-mentions review round 53,
+  2026-12-12):** The window re-read property test oracle derives its expected window from numeric
+  offsets and the model's cursors instead of tracking requested extent independently. Proposed fix:
+  have the oracle track requested extent independently and exercise keyset pagination and ranked
+  batches. (Codex round 53, item 7.)
+
 - **Mention friends in Site Comments (owner, 2026-12-09 night):** "I should also be able to tag
   my friends in site comments and they get a notification from it that when tapped it opens the
   site comments for that page and opens a new tab." In progress on branch `comment-mentions`:

@@ -229,10 +229,22 @@ import Testing
             _stored[stored.id] = (stored, parentComment)
             if let parent {
                 var byParent = _repliesByParent[parent] ?? _replyPages
-                var first = byParent[nil] ?? SiteCommentsPage(comments: [])
-                if !first.comments.contains(where: { $0.id == stored.id }) {
-                    first.comments.append(stored)
-                    byParent[nil] = first
+                if !byParent.values.flatMap(\.comments).contains(where: { $0.id == stored.id }) {
+                    var tail: String? = nil
+                    var visited: Set<String> = []
+                    while let next = byParent[tail]?.next, visited.insert(next).inserted, byParent[next] != nil {
+                        tail = next
+                    }
+                    var lastPage = byParent[tail] ?? SiteCommentsPage(comments: [])
+                    if lastPage.comments.count >= 20 {
+                        let nextCursor = "tail-\(byParent.count)"
+                        lastPage.next = nextCursor
+                        byParent[tail] = lastPage
+                        byParent[nextCursor] = SiteCommentsPage(comments: [stored], next: nil)
+                    } else {
+                        lastPage.comments.append(stored)
+                        byParent[tail] = lastPage
+                    }
                     _repliesByParent[parent] = byParent
                     for key in _pages.keys {
                         if let idx = _pages[key]?.comments.firstIndex(where: { $0.id == parent }) {
@@ -2062,15 +2074,17 @@ import Testing
             model.loadMore()
             await p2Started.wait()
 
-            // Comments are enabled again and a newer window re-read completes cleanly.
+            // Comments are enabled again and a newer window re-read completes cleanly while `p2` stays held (Codex round 54, item 4).
             client.offCursor = nil
             model.nameRemoved(from: ana.id, account: "me")
-            await until { model.windowReadsForTesting >= 1 && model.isIdleForTesting }
+            await until { model.windowReadsForTesting >= 1 }
+            #expect(model.windowReadsForTesting >= 1, "newer window re-read completed before releasing stale page")
             #expect(model.phase == .thread)
 
             // Release the stale off response: superseded generation is ignored.
             await p2Hold.open()
             await until { model.isIdleForTesting }
+            #expect(model.isIdleForTesting)
             #expect(model.phase == .thread, "stale top-level off response never replaces the enabled thread")
             #expect(model.threads.map(\.id) == [ana.id])
         }
@@ -2098,15 +2112,17 @@ import Testing
             model.moreReplies(of: parent.id)
             await r2Started.wait()
 
-            // Comments are enabled again and a newer window re-read completes cleanly.
+            // Comments are enabled again and a newer window re-read completes cleanly while `r2` stays held (Codex round 54, item 4).
             client.replyError = nil
             model.nameRemoved(from: parent.id, account: "me")
-            await until { model.windowReadsForTesting >= 1 && model.isIdleForTesting }
+            await until { model.windowReadsForTesting >= 1 }
+            #expect(model.windowReadsForTesting >= 1, "newer window re-read completed before releasing stale reply page")
             #expect(model.phase == .thread)
 
             // Release the stale reply off response: superseded generation is ignored.
             await r2Hold.open()
             await until { model.isIdleForTesting }
+            #expect(model.isIdleForTesting)
             #expect(model.phase == .thread, "stale reply off response never replaces the enabled thread")
             #expect(model.threads.map(\.id) == [parent.id])
             #expect(model.threads[0].replies.map(\.id) == [leo.id])
@@ -2249,6 +2265,161 @@ import Testing
         #expect(model.threads.map(\.id) == [postID, ana.id])
         #expect(model.postFailure == nil)
         #expect(model.draft.isEmpty)
+    }
+
+    /// Codex round 54, item 2: a non-identity `hasConversations` change while a Like is in flight
+    /// preserves rollback state, and a `.gone` answer still triggers the window re-read and
+    /// removes the deleted comment.
+    @Test func row_c54_2_hasConversationsChangeDuringLikeWhoseAnswerIsGoneRemovesComment() async {
+        // Variant 1: `.gone` answer after `hasConversations` flips removes the deleted comment.
+        do {
+            let client = Client()
+            client.pages = [nil: SiteCommentsPage(comments: [ana, sam])]
+            client.likeFailure = .changed(.gone)
+            let likeStarted = ReadGate(), likeHold = ReadGate()
+            client.likeStarted = likeStarted
+            client.likeHold = likeHold
+
+            let model = model(client, account: .signedIn(handle: "me", hasConversations: false))
+            model.ownAccountID = { "me" }
+            defer { model.close() }
+            await model.load()
+            #expect(model.threads.map(\.id) == [ana.id, sam.id])
+
+            model.toggleLike(sam)
+            await likeStarted.wait()
+
+            // Receive the first Messages conversation while the Like request is outstanding.
+            client.pages = [nil: SiteCommentsPage(comments: [ana])]
+            model.accountChanged(.signedIn(handle: "me", hasConversations: true))
+            #expect(model.windowReadsForTesting == 0, "non-identity change does not re-read")
+
+            // Release the `.gone` answer: window re-read removes `sam`.
+            client.likeStarted = nil
+            client.likeHold = nil
+            await likeHold.open()
+            await until { model.windowReadsForTesting >= 1 && model.isIdleForTesting }
+            #expect(model.windowReadsForTesting >= 1)
+            #expect(model.threads.map(\.id) == [ana.id], "deleted comment leaves the sheet")
+            #expect(model.toast == SiteCommentsWording.gone)
+        }
+
+        // Variant 2: offline Like failure after `hasConversations` flips still rolls back the heart.
+        do {
+            let client = Client()
+            client.pages = [nil: SiteCommentsPage(comments: [ana])]
+            client.likeFailure = .offline
+            let likeStarted = ReadGate(), likeHold = ReadGate()
+            client.likeStarted = likeStarted
+            client.likeHold = likeHold
+
+            let model = model(client, account: .signedIn(handle: "me", hasConversations: false))
+            model.ownAccountID = { "me" }
+            defer { model.close() }
+            await model.load()
+
+            model.toggleLike(ana)
+            await likeStarted.wait()
+            #expect(model.threads[0].root.isLiked)
+
+            model.accountChanged(.signedIn(handle: "me", hasConversations: true))
+            client.likeStarted = nil
+            client.likeHold = nil
+            await likeHold.open()
+            await until { model.isIdleForTesting }
+            #expect(!model.threads[0].root.isLiked, "rollback state survives non-identity change")
+            #expect(model.threads[0].root.likeCount == 0)
+        }
+    }
+
+    /// Codex round 54, item 3: opening a card at reply 45 of 50, loading the first 20 replies,
+    /// triggering a window re-read, and tapping More Replies twice settles to server order 1–50.
+    @Test func row_c54_3_cardPinnedReply45Of50StaysInServerOrderAcrossRereadAndMoreReplies() async {
+        let client = Client()
+        let base = Date(timeIntervalSince1970: 1_700_000_000)
+        let parent = SiteComment(authorID: "a", handle: "ana", body: "root", created: base, replyCount: 50)
+        let replies = (1...50).map { i in
+            SiteComment(authorID: "u\(i)", handle: "u\(i)", body: "reply \(i)", created: base.addingTimeInterval(TimeInterval(i)))
+        }
+        let target = replies[44] // reply 45 of 50
+        client.pages = [nil: SiteCommentsPage(comments: [parent])]
+        client.repliesByParent = [
+            parent.id: [
+                nil: SiteCommentsPage(comments: Array(replies[0..<20]), next: "20"),
+                "20": SiteCommentsPage(comments: Array(replies[20..<40]), next: "40"),
+                "40": SiteCommentsPage(comments: Array(replies[40..<50]), next: nil),
+            ],
+        ]
+        client.stored = [target.id: (target, parent), parent.id: (parent, nil)]
+
+        let model = model(client, openAt: target.id)
+        defer { model.close() }
+        await model.load()
+        #expect(model.threads.first?.id == parent.id)
+        #expect(model.threads[0].replies.map(\.id) == [target.id])
+        #expect(model.threads[0].earlierReplies == 49)
+
+        // Load the first 20 replies, then trigger a window re-read.
+        model.moreReplies(of: parent.id)
+        await until { model.threads[0].didLoadReplies && model.isIdleForTesting }
+        #expect(model.threads[0].hasMoreReplies)
+
+        model.nameRemoved(from: parent.id, account: "me")
+        await until { model.windowReadsForTesting >= 1 && model.isIdleForTesting }
+        #expect(model.threads[0].replies.map(\.id) == replies[0..<20].map(\.id) + [target.id])
+
+        // Tap More Replies twice: pinned reply 45 stays after 1–40, then settles into 1–50.
+        model.moreReplies(of: parent.id)
+        await until { model.threads[0].replies.count == 41 && model.isIdleForTesting }
+        #expect(model.threads[0].replies.map(\.id) == replies[0..<40].map(\.id) + [target.id])
+        #expect(model.threads[0].hasMoreReplies)
+
+        model.moreReplies(of: parent.id)
+        await until { model.threads[0].replies.count == 50 && model.isIdleForTesting }
+        #expect(model.threads[0].replies.map(\.id) == replies.map(\.id), "settled order matches a fresh read 1–50")
+        #expect(!model.threads[0].hasMoreReplies)
+    }
+
+    /// Codex round 54, item 5: posting a reply under a root with 40 existing replies while only
+    /// the first 20 are loaded extends the ensuing re-read through the new reply so it stays visible.
+    @Test func row_c54_5_confirmedReplyInLongThreadStaysVisibleAfterReread() async {
+        let client = Client()
+        let base = Date(timeIntervalSince1970: 1_700_000_000)
+        let parent = SiteComment(authorID: "a", handle: "ana", body: "root", created: base, replyCount: 40)
+        let replies = (1...40).map { i in
+            SiteComment(authorID: "u\(i)", handle: "u\(i)", body: "reply \(i)", created: base.addingTimeInterval(TimeInterval(i)))
+        }
+        client.pages = [nil: SiteCommentsPage(comments: [parent])]
+        client.repliesByParent = [
+            parent.id: [
+                nil: SiteCommentsPage(comments: Array(replies[0..<20]), next: "20"),
+                "20": SiteCommentsPage(comments: Array(replies[20..<40]), next: nil),
+            ],
+        ]
+
+        let model = model(client)
+        defer { model.close() }
+        await model.load()
+        model.toggleReplies(of: parent.id)
+        await until { model.threads[0].didLoadReplies && model.isIdleForTesting }
+        #expect(model.threads[0].replies.map(\.id) == replies[0..<20].map(\.id))
+        #expect(model.threads[0].hasMoreReplies)
+
+        let postedID = UUID()
+        client.enqueueID(postedID)
+        model.reply(to: model.threads[0].root)
+        model.draft = "reply 41"
+        model.post()
+        await until { !model.isPosting && model.windowReadsForTesting >= 1 && model.isIdleForTesting }
+        #expect(model.threads[0].replies.map(\.id) == replies.map(\.id) + [postedID], "confirmed reply stays visible after re-read")
+        #expect(model.threads[0].replies.last?.isPending == false)
+        #expect(model.threads[0].replies.last?.body == "reply 41")
+        #expect(!model.threads[0].hasMoreReplies)
+
+        // A later window re-read keeps the extended reply window and the new reply visible.
+        model.friendsChanged(blocksChanged: ["other"])
+        await until { model.windowReadsForTesting >= 2 && model.isIdleForTesting }
+        #expect(model.threads[0].replies.map(\.id) == replies.map(\.id) + [postedID])
     }
 }
 #endif

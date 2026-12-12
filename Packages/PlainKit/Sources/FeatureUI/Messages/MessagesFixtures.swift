@@ -922,6 +922,7 @@ public final class MessagesFixtureModel: MessagesUIModel {
             summary.date = last.date
             summary.isWaitingToSend = last.isOwn && last.delivery == .sending
             summary.hasFailed = last.isOwn && last.delivery == .failed
+            summary.hiddenMessageIDs = Set((self.history[conversation] ?? []).filter(\.isHidden).map(\.id))
         }
         // The conversation with the newest message leads the list.
         conversations.sort { $0.date > $1.date }
@@ -1583,6 +1584,22 @@ extension MessagesFixtureModel {
         }
         if let index = messages.firstIndex(where: { $0.text == "The view from the top" }) {
             messages[index].isHidden = true
+        }
+        // `-PlainHiddenLongHistory`: twenty-four older hidden texts before the rest, so the history
+        // is long enough on every screen to scroll a cover past its top edge (the cut-cover UI
+        // test; on the Duo's inner screen in landscape the history was too short, 2026-12-11).
+        if ProcessInfo.processInfo.arguments.contains("-PlainHiddenLongHistory"), let ivy = friends.first(where: { $0.id == Self.id(6) }) {
+            let start = (messages.map(\.date).min() ?? now).addingTimeInterval(-3_600)
+            let older: [ChatMessage] = (0..<24).map { i in
+                let own = i % 2 == 1
+                var m = ChatMessage(
+                    id: Self.id(2700 + i), sender: own ? me : ivy, isOwn: own,
+                    text: "Earlier message \(i + 1)", date: start.addingTimeInterval(TimeInterval((i - 24) * 60))
+                )
+                m.isHidden = true
+                return m
+            }
+            messages = older + messages
         }
         history[MediaConversation.ivy] = messages
         refreshSummary(MediaConversation.ivy)

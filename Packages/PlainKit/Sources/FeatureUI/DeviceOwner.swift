@@ -61,6 +61,19 @@ public final class DeviceOwner {
         }
     }
 
+    /// The device has no passcode at all: nothing can ask, so a cover is only a cover (hidden
+    /// messages show on a tap). Any other reason the ask is unavailable is not that: hidden
+    /// messages then ask anyway and stay covered when it fails (fail closed, hidden-rework).
+    public func lacksPasscode() -> Bool {
+        #if DEBUG
+        if debugBiometry != nil { return false }
+        #endif
+        if TestIsolation.isActive { return true }
+        var error: NSError?
+        guard !LAContext().canEvaluatePolicy(.deviceOwnerAuthentication, error: &error) else { return false }
+        return error?.domain == LAErrorDomain && error?.code == LAError.Code.passcodeNotSet.rawValue
+    }
+
     /// Asks. `reason` is the line Touch ID's and the passcode's sheet show under the app's name
     /// (Face ID shows `NSFaceIDUsageDescription` once, then nothing).
     public func ask(reason: String) async -> Outcome {

@@ -148,6 +148,9 @@ struct SheetHeader<Leading: View, Trailing: View>: View {
     private let margin = Spacing.l
 
     var body: some View {
+        #if DEBUG
+        let _ = SheetDragTrace.body("header")
+        #endif
         // The two sides sit in the corners and the title is centered between them, kept clear
         // of the wider side on both sides (`SheetHeaderLayout`): at the accessibility sizes it
         // first scales down a little, then truncates, and never meets Done or Back.
@@ -168,7 +171,12 @@ struct SheetHeader<Leading: View, Trailing: View>: View {
         // Duo's outer screen) Done meets the cards' edge beside it instead of 16 pt further in.
         .padding(.leading, max(0, margin - safeInsets.leading))
         .padding(.trailing, max(0, margin - safeInsets.trailing))
-        .onGeometryChange(for: EdgeInsets.self) { $0.safeAreaInsets } action: { safeInsets = $0 }
+        .onGeometryChange(for: EdgeInsets.self) { $0.safeAreaInsets } action: {
+            #if DEBUG
+            SheetDragTrace.body("headerInsets")
+            #endif
+            safeInsets = $0
+        }
         .padding(.top, 12)
         .padding(.bottom, 6)
         .background { SheetGround().ignoresSafeArea(edges: [.top, .horizontal]) }

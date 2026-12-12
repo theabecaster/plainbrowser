@@ -75,7 +75,8 @@ final class KeyboardCaptureTests: XCTestCase {
             app.launch()
             let field = app.textFields["addFriends.field"].firstMatch
             if field.waitFor(timeout: 15) {
-                field.tap()
+                XCTAssertTrue(waitForPassportPresented(app), "the Passport is up")
+                XCTAssertTrue(field.tapToFocus(), "the field takes the keyboard")
                 field.typeText("ben")
                 pause(1.5)
             }

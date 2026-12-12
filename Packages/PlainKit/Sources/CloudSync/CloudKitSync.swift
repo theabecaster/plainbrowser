@@ -35,7 +35,7 @@ public final class CloudKitSync: Sendable {
     public init(containerIdentifier: String, main: AppDatabase, host: any SyncHost, device: SyncDeviceInfo) {
         container = CKContainer(identifier: containerIdentifier)
         self.main = main
-        coordinator = SyncCoordinator(main: main, host: host, device: device, installID: KeychainSyncInstallID())
+        coordinator = SyncCoordinator(main: main, host: host, device: device, installID: KeychainSyncInstallID.make())
     }
 
     /// Starts when iCloud is available for Plain, and again whenever the account changes (a sign

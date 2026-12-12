@@ -1,3 +1,4 @@
+import BrowserCore
 import Foundation
 import Security
 
@@ -14,7 +15,16 @@ public struct KeychainSyncInstallID: SyncInstallIDStore {
     private let service = "plain.sync.device"
     private let account = "deviceID"
 
-    public init() {}
+    /// Internal: the app gets one through `make(...)`, which keeps an isolated test run away
+    /// from the owner's Keychain.
+    init() {}
+
+    /// The store the app uses: the Keychain, except in an isolated test run (UI and perf tests run
+    /// on the owner's phone), which gets none and never calls `SecItem*`. `isolated` is a
+    /// parameter so a test can ask for either; the app passes nothing.
+    public static func make(isolated: Bool = TestIsolation.isActive) -> (any SyncInstallIDStore)? {
+        isolated ? nil : KeychainSyncInstallID()
+    }
 
     private var query: [String: Any] {
         [

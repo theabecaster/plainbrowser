@@ -38,7 +38,7 @@ import UniformTypeIdentifiers
         await server.stopHoldingAnswers("/v1/queue")
 
         // Sign Ana out and sign Ben in on the same engine.
-        await device.engine.signOut()
+        try await device.engine.signOut()
         await device.engine.leavingTask?.value
         try await eventually("signed out") { await device.probe.account == .signedOut }
 
@@ -95,7 +95,7 @@ import UniformTypeIdentifiers
         try await eventually("held before the second row") { await gate.isHeld }
 
         // Sign Ana out and sign Ben in on the same engine while Ana's batch is mid-flight.
-        await device.engine.signOut()
+        try await device.engine.signOut()
         await device.engine.leavingTask?.value
         try await eventually("signed out") { await device.probe.account == .signedOut }
 
@@ -176,7 +176,7 @@ import UniformTypeIdentifiers
 
         // Switch the device from Ana to Ben while Ana's queue ack is still in flight.
         await device.engine.setVisible(false, conversationID: conversation)
-        await device.engine.signOut()
+        try await device.engine.signOut()
         await device.engine.leavingTask?.value
         try await eventually("signed out") { await device.probe.account == .signedOut }
 
@@ -277,7 +277,7 @@ import UniformTypeIdentifiers
         await server.stopHoldingAnswers(devicesPath)
 
         // Switch the device from Ana to Ben while Ana's envelope is suspended in `refreshDevices`.
-        await device.engine.signOut()
+        try await device.engine.signOut()
         await device.engine.leavingTask?.value
         try await eventually("signed out") { await device.probe.account == .signedOut }
 
@@ -345,7 +345,7 @@ import UniformTypeIdentifiers
         }
 
         // Switch the device from Ana to Ben while both batches are pending.
-        await device.engine.signOut()
+        try await device.engine.signOut()
         await device.engine.leavingTask?.value
         try await eventually("signed out") { await device.probe.account == .signedOut }
 
@@ -425,7 +425,7 @@ import UniformTypeIdentifiers
 
         // Switch the device from Ana to Ben while Ana's `applyBody` is suspended after its write.
         await device.engine.setVisible(false, conversationID: conversation)
-        await device.engine.signOut()
+        try await device.engine.signOut()
         await device.engine.leavingTask?.value
         try await eventually("signed out") { await device.probe.account == .signedOut }
 
@@ -648,7 +648,7 @@ import UniformTypeIdentifiers
         #expect(await device.engine.photoUploading)
 
         // Sign Ana out and sign Ben in on the same engine while Ana's upload is still suspended.
-        await device.engine.signOut()
+        try await device.engine.signOut()
         await device.engine.leavingTask?.value
         try await eventually("signed out") { await device.probe.account == .signedOut }
 

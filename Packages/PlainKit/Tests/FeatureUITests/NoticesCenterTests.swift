@@ -2206,7 +2206,7 @@ import Testing
     /// once without waiting for the delay (review 133-7).
     @Test func draftsAreSavedOncePerPause() async throws {
         let name = "plain.tests.notices.\(UUID().uuidString)"
-        let defaults = CountingDefaults(suiteName: name)!
+        let defaults = CountingDefaults(suiteName: name, watching: NoticesCenter.draftsKey)!
         defer { defaults.removePersistentDomain(forName: name) }
         let server = NoticesFixtureServer(now: { Self.now })
         await server.add(Self.removed(), seen: true)
@@ -3276,8 +3276,14 @@ private actor ListWatch: NoticesTransport {
 
 /// Counts writes to `NoticesCenter.draftsKey` in `UserDefaults`.
 private final class CountingDefaults: UserDefaults {
+    private let watchedKey: String
     private let lock = NSLock()
     private var _draftWrites = 0
+
+    init?(suiteName: String, watching key: String) {
+        self.watchedKey = key
+        super.init(suiteName: suiteName)
+    }
 
     var draftWrites: Int {
         lock.lock()
@@ -3286,7 +3292,7 @@ private final class CountingDefaults: UserDefaults {
     }
 
     override func set(_ value: Any?, forKey defaultName: String) {
-        if defaultName == NoticesCenter.draftsKey {
+        if defaultName == watchedKey {
             lock.lock()
             _draftWrites += 1
             lock.unlock()
@@ -3295,7 +3301,7 @@ private final class CountingDefaults: UserDefaults {
     }
 
     override func removeObject(forKey defaultName: String) {
-        if defaultName == NoticesCenter.draftsKey {
+        if defaultName == watchedKey {
             lock.lock()
             _draftWrites += 1
             lock.unlock()

@@ -250,7 +250,7 @@ run_tests() {
       # Every test asked skipped itself (a test for another kind of screen): not a failure,
       # never a pass; named.
       note "SKIPPED $label: all $s tests skipped themselves, ${secs}s ($bundle)"
-      python3 $results xcresult-skipped $bundle | sed 's/^/  /' | tee -a $summary
+      { python3 $results xcresult-skipped $bundle || print "  (their names could not be read)"; } | sed 's/^/  /' | tee -a $summary
     else
       note "PASS $label: $p passed, $s skipped, ${secs}s ($bundle)"
     fi
@@ -330,7 +330,7 @@ run_tests() {
       # Nothing failed and nothing passed on either try: every test skipped itself, a whole
       # bundle the first run never reached included.
       note "SKIPPED $label: all tests skipped themselves, a second try included ($bundle)"
-      { python3 $results xcresult-skipped $bundle; python3 $results xcresult-skipped ${bundle:r}-rerun.xcresult; } | sed 's/^/  /' | tee -a $summary
+      { python3 $results xcresult-skipped $bundle; python3 $results xcresult-skipped ${bundle:r}-rerun.xcresult; } 2>/dev/null | sed 's/^/  /' | tee -a $summary || true
     else
       # The tests that passed alone are the flaky ones; those that skipped themselves are named apart.
       local passedalone=(${asked:|retryskips})

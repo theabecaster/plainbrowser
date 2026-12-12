@@ -164,13 +164,17 @@ extension BrowserViewController {
         // inner screen while Device Hub can't be driven) reports the outer screen's sensor regions.
         if ProcessInfo.processInfo.arguments.contains("-PlainIgnoreOcclusions") { occlusions = [] }
         if let region = Self.debugStatusRegion { occlusions = [region] }
+        // Laid out narrow until a test widens it (`debugWidenAfterOpening`): an unfold's stand-in.
+        let regularWidth = traitCollection.horizontalSizeClass == .regular && !Self.debugNarrowLayout
+        #else
+        let regularWidth = traitCollection.horizontalSizeClass == .regular
         #endif
         let pillFrame = pill.frame
         let row = makeTopGeometry(stripHeight: 0)
         let stripHeight = CGFloat(FixedChoices.tabStripHeight)
         return DuoLayoutInput(
             pageArea: pageArea,
-            isRegularWidth: traitCollection.horizontalSizeClass == .regular,
+            isRegularWidth: regularWidth,
             isRegularHeight: traitCollection.verticalSizeClass == .regular,
             tabLayout: duo.tabLayout,
             requestedSidebar: duo.sidebarRequest,
@@ -219,7 +223,7 @@ extension BrowserViewController {
         duo.layout = layout
         // Messages moves between its full-screen surface and the side pane with the window's
         // width (a fold, an unfold), after this layout pass.
-        if layout.sidePaneAvailable != previous?.sidePaneAvailable, hasMessages {
+        if layout.sidePaneAvailable != previous?.sidePaneAvailable {
             DispatchQueue.main.async { [weak self] in self?.messagesFollowLayout() }
         }
         DuoUIState.logger.debug("""
@@ -478,13 +482,15 @@ extension BrowserViewController {
     }
 
     /// Moves the focus to pane `index`: the pill, the shared buttons and the page menu act on it.
-    func focusPane(_ index: Int) {
+    /// - Parameter keepingPostViewer: the layout moved the focus (Messages' pane came to cover
+    ///   the second page), not a person: a post open beside the chat stays.
+    func focusPane(_ index: Int, keepingPostViewer: Bool = false) {
         guard session.tabs.panes.indices.contains(index), index != session.tabs.focusedPane else { return }
         if isEditingAddress { endAddressEditing() }
         let outgoing = currentTab
         session.tabs.focusPane(index)
         if let id = session.tabs.panes[index] {
-            show(session.tabs.tab(id))
+            show(session.tabs.tab(id), keepingPostViewer: keepingPostViewer)
         } else {
             clearPage()
         }
@@ -536,7 +542,7 @@ extension BrowserViewController {
     // MARK: Split
 
     /// Opens `tab` in the other pane: the split opens when it isn't, else the other pane shows it.
-    func openInOtherPane(_ tab: Tab) {
+    func openInOtherPane(_ tab: Tab, cause: PaneCause) {
         guard canSplit else { return }
         // A split shows one mode: a tab of the other kind takes the focused pane instead (and
         // ends the split), never the pane beside a page of this one.
@@ -547,6 +553,7 @@ extension BrowserViewController {
             Signposts.signposter.emitEvent(Signposts.profileKept)
             return Haptic.nothingThere.play(in: view)
         }
+        givePageItsRoom(for: .otherPane, cause: cause)
         let signposter = Signposts.signposter
         let interval = signposter.beginInterval(Signposts.splitOpen, id: signposter.makeSignpostID(), "tab")
         defer { signposter.endInterval(Signposts.splitOpen, interval) }
@@ -561,8 +568,9 @@ extension BrowserViewController {
 
     /// Opens `url` in a new tab in the other pane (link menu). The tab is attached before it loads,
     /// so desktop or mobile is chosen from the pane it lands in.
-    func openInOtherPane(_ url: URL, opener: Tab) {
+    func openInOtherPane(_ url: URL, opener: Tab, cause: PaneCause) {
         guard canSplit else { return }
+        givePageItsRoom(for: .otherPane, cause: cause)
         let signposter = Signposts.signposter
         let interval = signposter.beginInterval(Signposts.splitOpen, id: signposter.makeSignpostID(), "link")
         defer { signposter.endInterval(Signposts.splitOpen, interval) }
@@ -692,7 +700,7 @@ extension BrowserViewController {
     func dropTab(_ id: TabID, inPane pane: Int) {
         guard paneDropDestination(for: id, at: CGPoint(x: pane == 0 ? 0 : panes.view.bounds.maxX, y: 0))?.pane == pane else { return }
         Haptic.drop.play(in: panes.view)
-        guard isSplit else { return openInOtherPane(session.tabs.tab(id)) }
+        guard isSplit else { return openInOtherPane(session.tabs.tab(id), cause: .user) }
         // Already in the other pane: the two trade places, as Swap Panes (both pages change slots).
         if session.tabs.panes.contains(id) { return swapPanes() }
         let signposter = Signposts.signposter
@@ -720,7 +728,7 @@ extension BrowserViewController {
         guard rules.openInOtherPane, let tab else { return [] }
         let open = UIAction(title: "Open in Other Pane", image: UIImage(systemName: "rectangle.split.2x1")) { [weak self, weak tab] _ in
             guard let self, let tab else { return }
-            openInOtherPane(tab)
+            openInOtherPane(tab, cause: .user)
         }
         open.accessibilityIdentifier = "menu.otherPane"
         return [open]

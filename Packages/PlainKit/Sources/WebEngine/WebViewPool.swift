@@ -2101,7 +2101,8 @@ public final class WebViewPool {
         slot.lastUse = tick()
         slots[child.id] = slot
         child.tier = .live
-        host.pool(self, didOpen: child, from: opener)
+        let ticket = gate.replaying ? gate.ticket : host.popupPaneTicket(for: opener)
+        host.pool(self, didOpen: child, from: opener, ticket: ticket)
         enforceTiers()
         return webView
     }

@@ -242,10 +242,8 @@ final class DownloadsTests: XCTestCase {
         tapLink(app, "Big file")
         // The download starts before the app leaves.
         pause(1)
-        XCUIDevice.shared.press(.home)
         // The download runs on while the app is away: this time away is the test.
-        pause(8)
-        app.activate()
+        leaveAppAndReturn(app, away: 8)
         let sheet = openDownloads(app)
         XCTAssertTrue(finishedRow(sheet, "big.zip").waitFor(timeout: 20), "finished after coming back")
     }

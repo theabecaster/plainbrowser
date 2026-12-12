@@ -4,6 +4,56 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **Bar motion test follow-ups (Codex rounds 7-13 on fix-bar-motion-test, 2026-12-12): not blocking under the close rule.**
+  - The one-step reveal does not judge the glass's own opacity: a glass left fully transparent at the right place passes. The probe's `barAlpha` is the button bar's, which the search sheet's morph fades out right after the reveal, so it cannot be used; the probe would need the pill's own presentation opacity (Codex round 8 rigor).
+  - ChromeProbe keeps at most 64 pending set-events and drops the oldest silently (`BrowserViewController+ChromeProbe.swift`, `noteSet`). A stall with more sets than that would fail as unset instead of being read; keep them all until the sample or mark the overflow (Codex round 8 code, Polish).
+  - Two catch-ups in one gesture pass; the bound is the tenth cap, by the lead's ruling of 2026-12-11 (Codex round 7 code raised it as once per gesture).
+  - A replay one pixel back passes: drawn 10 then the replaced 9.67 while the bar moves on (models [0,10,20,30,40], frame 1 sets [9.67,10]). One pixel is within the rounding the judge must tolerate; a one-way rule (a frame must move forward along the model's motion) would be a new judge design that risks false fails on overshoot and settling. Lead's ruling, 2026-12-12 (Codex round 10 rigor).
+  - The judge's own lag mutation (`laggingAFrame`) can pass through overlapping tolerances and repeated sets on contrived recordings (sets [[0],[1],[1,11],[11,21],[21,31]]), so a correct recording would fail as "the check passed the bar drawn a frame late". Never seen in a live run (Codex round 9 rigor, Polish). Round 13 (code) found the re-pick after a repeated place adds another such case: a bar jumping between 10.67, 10 and 5 every frame (sets [[10.67],[10.33,10],[10.67],[10,5],[10.67],[5]]). Filed by the lead's round 13 rule: not a real motion.
+
+- **Late answers outside the side pane (Codex r80, second round 33, 2026-12-12): follow-ups, not part of msg-button-taps.**
+  - A page link tap while an external link's app check waits can be overtaken when the external link finishes.
+  - A second card tap while the first card's app check waits is ignored until the first check answers.
+  - Leaving a conversation while its card's app check waits still opens that post over the next chat.
+  - A late external arrival still dismisses the tab switcher or address editing when it opens its tab.
+  - Undo under Full Width restores the page behind the pane (BrowserViewController+KeyCommands.swift:338, `messagesOwnsTheKeys` excludes Full Width); add a Full Width undo test.
+  - Pane gate lint: escaping closures with unknown callback names and whole-function allowlist entries are not checked (Codex r82 MINOR 2).
+  - A card whose app check answers while the tab switcher shows is dropped (the `!isShowingGallery` guard in `messagesOpenPostInPlain`; same on dev).
+  - A card whose app check answers while a sheet is presented is dropped (the `presentedViewController == nil` guard; same on dev).
+  - A link dropped on the tab strip or sidebar is lost if a resize releases that controller before the item provider answers (weak `self` in the drop handlers; same on dev).
+  - Passport's Debug-only Fill Test Code button takes its pane ticket after the code lookup, not at the tap (Codex r86 #4).
+  - Some PaneGateTests phase waits use a bare continuation and can hang on a regression instead of failing (Codex r88 note); give them a timeout.
+
+- **The Messages pane can jump while it opens under load (lead, msg-button-taps final runs, 2026-12-12): follow-up, not part of msg-button-taps.**
+  - MessagesButtonTapsTests' frame probe counted a pop (`pops=2`, `popAt=pane:fast,f11`) in testFastTapsWhileTheWindowTurns, run `10@300`, on the Duo inner simulator at 375ebf5cc: the pane's x went 951, 950, 950, 950, then 778 at frame f11 (the window stayed 951 wide; the run ended closed, want=owner=0).
+  - Reading: the pane's opening animation stalled (frame f9 took 81 ms while another lane's simulator job ran on the same Mac), then caught up 172 pt in one frame. A frame stall, not the pane moving against its state.
+  - Rare: 1 run line of 8 at 375ebf5cc, 0 of 12 at 70a2ab92a; ipad-mini showed one pop (`testLeavingTheAppMidWay`, 756 to 506) that passed on rerun; matrix-pops failed the same way on ipad-mini on 2026-12-10, before the pane gate rounds. None of rounds 83-88 touched the button's open animation.
+  - Logs: build/msg-button-taps-proof/matrix-rerun9a/duo-inner/xcodebuild.log, matrix-final9a/ipad-mini/xcodebuild.log, runs/bisect-duo-70a2ab92a.log, matrix-pops/ipad-mini/xcodebuild.log.
+  - Reliable repro (ci-green, 2026-12-12): matrix row `duo-inner`, `MessagesButtonTapsTests/testLeavingTheAppMidWay` with the new leave helper (leaves through Settings, waits for the background, returns); the pane's frame goes from 951 wide to 666 at f76 (about 9.27 s into the run), worst frame 1417 ms, right after the return from the background; passes on the iPhone 17 and the Duo closed; evidence path `build/ci-green-proof/duo/m-proof-80dc92e6e/duo-inner/xcodebuild.log`; the test is quarantined until the fix.
+  - Next: rerun on a quiet host; if it shows there, find why the pane's open animation can skip ahead after a stalled frame.
+
+- **Show the page under Full Width or a covered split half (owner decision, 2026-12-10): open.**
+  When Messages (or any side pane section) has the whole width, or a split's half is under the
+  pane, and the user types an address, picks a tab, opens New Tab or uses Switch to Window, the
+  page comes into view ("Show the page"). This supersedes the state rules' line "page kept out
+  of sight under Full Width; the bar acts on it". Its own lane after `msg-button-taps` lands:
+  every door calls `givePageItsRoom(for:)`; the doors found so far are listed in that lane's
+  handoff (address submit and suggestions, sidebar/strip/keys/switcher tab picks, gallery card,
+  gallery New Tab and its fallback branch, the gallery's automatic exit (must not), mode
+  switches, Leave Private, Reopen Closed (menu, key, toast, address field), archived restore,
+  bar swipe, drag to split and VoiceOver Split With, Browse for Me sources and Search Instead).
+
+- **A link opened while Messages was up stayed on Messages (owner, 2026-12-09):** fixed on branch
+  `msg-button-taps` (its last commits), for the next TestFlight once merged. A page that takes
+  the screen closes Messages where it covers the page; the pane beside the page stays
+  (docs/decisions.md, "A page that takes the screen closes Messages over it").
+
+- **Tapping the Messages button fast left the button on and nothing open (owner, 2026-12-09):**
+  fixed on branch `msg-button-taps`, for the next TestFlight once merged. Messages open is one
+  state per window; the button, the pane and the full-screen surface are drawn from it, and the
+  surface turns around mid-way, so the last tap wins (docs/decisions.md, "A control never stores
+  the state it shows"). Not run: a fold in the middle of the motion (needs the device's hinge).
+
 - **Notices: saved appeal meeting 409 changed shows no line saying it was not sent (lead,
   mod-notices-app review, 2026-12-12):** a saved appeal sent after a hold became a removal meets
   `409 changed`. The field goes back to editing with no line saying the appeal was not sent. Keep
@@ -80,6 +130,9 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 - **Open flakes (ci-green, 2026-12-12):**
   - **`WebEngineTests` `TierTests/forwardFromAHeldFormResultSendsOnlyThePageGoneForwardTo`:**
     hit a 60 s "timed out waiting for forward" failure once under load. Cause is open.
+  - **`WebEngineTests` `HiddenItemsTests/fullPageIsTheWholePageWithTheVisiblePartLocated(zoom:)`:**
+    failed once in an iOS package run (dev push b64) and passed on retry, with the earlier WebEngine
+    flake fix already in. Cause is open.
   - **`MessagesTests` `PendingRequestSendTests/aLinkCardGoesAsTheRequestsMessageWithItsPicture`:**
     hit a 30 s wait for Ben's card picture. A probe disproved the theory that the drain sends the
     card before its picture; cause is open.
@@ -95,9 +148,13 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   - **UI tests (`LaunchTests/testReturnAfterALongTimeOpensAFreshSearchThatOpensANewTab`):**
     hit one 60 s idle stall while typing after the `TestAnimationIdle` idle fix. Cause is open.
   - **UI tests (`SwipeBackTests/testConversationContentSwipePopsOffABubble`, quarantined):**
-    flakes on the iPhone 17 simulator under load: after a short swipe that springs back, the long
-    full-width swipe reaches the Messages list and then the conversation returns. Cause (a
-    cancelled interactive pop followed by a second pop that reaches the list and returns) is open.
+    a 24-run probe on the iPhone 17 simulator under load reproduced the bounce twice. In both,
+    UIKit's own interactive content pop cancelled at release (68 % complete, negative completion
+    velocity) with no app code or re-push running. The test's long swipe ends with a hold that slows
+    the finger near UIKit's complete-or-cancel boundary; owed: a release UIKit always completes.
+  - **`server/internal/flowtest` X1 log secret check (NOTE):**
+    does not register the signed Apple notification payloads (JWTs) built in `apple_flow_test.go`
+    (around lines 315 and 350), so logging one would not be caught. Owed: register them as secrets.
 
 - **reset-extra: review findings left open at merge (lead, 2026-12-12):**
   the lead accepted these non-blocking review findings as follow-ups (lane `account-session-object` for the lifecycle ones):
@@ -537,6 +594,7 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Done
 
+- **Duo simulator: `press(.home)` and `XCUIDevice.orientation` never reach the app in UI tests (2026-12-12):** fixed on branch `fix-duo-leave-app`. Earlier blamed on simulator sets after `msg-button-taps`, but a scene-lifecycle probe showed it is the Duo simulator itself (measured on both outer and inner screens; the earlier baseline never measured `cut`). Fixed with the shared `leaveAppAndReturn` helper (activates Settings and waits deterministically for background/foreground states), explicit `skipIfDuoRotation()` skips on rotation-dependent tests, and removing `MessagesButtonTapsTests`'s duo-inner `cut=0` exemption.
 - **Group chats get a photo, and any member changes it and the name (2026-12-09):** built on
   branch `group-photo`, not merged or shipped yet. Owner: "I should be able to give group chats a
   profile pic; any member should be able to change it, along with the name." In a group's Info

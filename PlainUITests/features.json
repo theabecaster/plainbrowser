@@ -686,6 +686,7 @@
         "MentionsTests",
         "MentionsPerfTests",
         "GroupPhotoTests",
+        "MessagesButtonTapsTests",
         "GroupPhotoCaptureTests",
         "HiddenMessagesTests",
         "HiddenMessagesCaptureTests",

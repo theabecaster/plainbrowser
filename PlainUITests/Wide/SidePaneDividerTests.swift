@@ -308,6 +308,7 @@ final class SidePaneDividerTests: XCTestCase {
     }
 
     func testRotationKeepsTheWidthItCanAndBringsHalfBack() throws {
+        try skipIfDuoRotation()
         let app = try launch()
         let (pane, divider) = openPane(app)
         let window = span(app)

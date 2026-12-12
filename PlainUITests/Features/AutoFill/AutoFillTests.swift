@@ -86,6 +86,7 @@ final class AutoFillTests: XCTestCase {
     /// capsule at its first show"). On the SE the card number's capsule used to land on the name
     /// on card and on Pay.
     func testTheCapsuleLeavesTheFieldAndPayClearFromItsFirstShow() throws {
+        try skipIfDuoRotation()
         let app = try launch(seed: "card")
         open("/checkout-card", in: app)
         let number = field("Card number", in: app)

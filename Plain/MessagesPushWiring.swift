@@ -15,7 +15,9 @@ enum MessagesPushWiring {
     static func install(
         service: MessagesService, open: @escaping @MainActor (_ conversationID: String) -> Void,
         openRequests: @escaping @MainActor () -> Void, openNotices: @escaping @MainActor () -> Void,
-        accountUpdated: @escaping @MainActor () -> Void
+        accountUpdated: @escaping @MainActor () -> Void,
+        prepareOpen: (@MainActor () -> (@MainActor (_ conversationID: String) -> Void))? = nil,
+        prepareOpenRequests: (@MainActor () -> (@MainActor () -> Void))? = nil
     ) {
         // The fixtures service has no account on a server: nothing shared, nothing registered.
         let environment = MessagesService.wantsFixtures ? nil : MessagesSharedEnvironment.current(
@@ -34,7 +36,9 @@ enum MessagesPushWiring {
             open: open,
             openRequests: openRequests,
             openNotices: openNotices,
-            accountUpdated: accountUpdated
+            accountUpdated: accountUpdated,
+            prepareOpen: prepareOpen,
+            prepareOpenRequests: prepareOpenRequests
         )
     }
 }

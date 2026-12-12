@@ -35,6 +35,12 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
     private let openNotices: @MainActor () -> Void
     /// The account update arrived while Plain is in front: Notices read again (no banner).
     private let accountUpdated: @MainActor () -> Void
+    /// Synchronous capture hooks run when a notification tap is handled, BEFORE any async lookup
+    /// (such as `service.conversationID(forPushThread:)`), returning the delivery closure (F1).
+    private let prepareOpen: (@MainActor () -> (@MainActor (_ conversationID: String) -> Void))?
+    private let prepareOpenRequests: (@MainActor () -> (@MainActor () -> Void))?
+    /// Resolves a push thread ref to its conversation id; injectable in tests for suspended lookup (B2).
+    private let resolveThread: @MainActor (String) async -> String?
     private var center: UNUserNotificationCenter { .current() }
     /// The badge and the delivered rows (`NotificationBadge`); a fake in the tests.
     private let badgeCenter: any BadgeCenter
@@ -73,11 +79,14 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
         open: @escaping @MainActor (_ conversationID: String) -> Void,
         openRequests: @escaping @MainActor () -> Void = {},
         openNotices: @escaping @MainActor () -> Void = {},
-        accountUpdated: @escaping @MainActor () -> Void = {}
+        accountUpdated: @escaping @MainActor () -> Void = {},
+        prepareOpen: (@MainActor () -> (@MainActor (_ conversationID: String) -> Void))? = nil,
+        prepareOpenRequests: (@MainActor () -> (@MainActor () -> Void))? = nil
     ) -> MessagesNotifications {
         let n = MessagesNotifications(
             service: service, secrets: secrets, environment: environment, outbox: outbox, registerForRemote: registerForRemote,
-            keepAlive: keepAlive, open: open, openRequests: openRequests, openNotices: openNotices, accountUpdated: accountUpdated
+            keepAlive: keepAlive, open: open, openRequests: openRequests, openNotices: openNotices, accountUpdated: accountUpdated,
+            prepareOpen: prepareOpen, prepareOpenRequests: prepareOpenRequests
         )
         current = n
         // An isolated test run never asks for permission, registers a token, or touches the
@@ -103,8 +112,12 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
         service: MessagesService, secrets: (any SecretStore)?, environment: MessagesSharedEnvironment?,
         outbox: (any HandoffOutbox)?, registerForRemote: @escaping @MainActor () -> Void,
         keepAlive: @escaping @MainActor () -> (@MainActor () -> Void), open: @escaping @MainActor (String) -> Void,
-        openRequests: @escaping @MainActor () -> Void = {}, openNotices: @escaping @MainActor () -> Void = {},
+        openRequests: @escaping @MainActor () -> Void = {},
+        openNotices: @escaping @MainActor () -> Void = {},
         accountUpdated: @escaping @MainActor () -> Void = {},
+        prepareOpen: (@MainActor () -> (@MainActor (_ conversationID: String) -> Void))? = nil,
+        prepareOpenRequests: (@MainActor () -> (@MainActor () -> Void))? = nil,
+        resolveThread: (@MainActor (String) async -> String?)? = nil,
         badgeCenter: any BadgeCenter = SystemBadgeCenter()
     ) {
         self.openNotices = openNotices
@@ -118,6 +131,9 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
         self.keepAlive = keepAlive
         self.open = open
         self.openRequests = openRequests
+        self.prepareOpen = prepareOpen
+        self.prepareOpenRequests = prepareOpenRequests
+        self.resolveThread = resolveThread ?? { [service] thread in await service.conversationID(forPushThread: thread) }
         super.init()
     }
 
@@ -482,6 +498,18 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
             action = response.actionIdentifier
             text = (response as? UNTextInputNotificationResponse)?.userText
         }
+
+        init(
+            category: String, conversation: String? = nil, thread: String = "", action: String, text: String? = nil,
+            isAccountUpdate: Bool = false
+        ) {
+            self.category = category
+            self.conversation = conversation
+            self.thread = thread
+            self.action = action
+            self.text = text
+            self.isAccountUpdate = isAccountUpdate
+        }
     }
 
     /// Acts on a response; the caller then tells the system it is done.
@@ -497,7 +525,8 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
             // A friend request's row: Add Friends, where the requests are answered.
             guard response.action == UNNotificationDefaultActionIdentifier else { return }
             Signposts.signposter.emitEvent(Signposts.messagesNotificationOpen)
-            openRequests()
+            let deliver = prepareOpenRequests?() ?? openRequests
+            deliver()
             return
         }
         guard response.category == NotificationChoices.category else { return }
@@ -528,10 +557,13 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
             await tellNotSent(outcome, text: text, originAccount: originAccount)
         case UNNotificationDefaultActionIdentifier:
             Signposts.signposter.emitEvent(Signposts.messagesNotificationOpen)
+            // Capture the receiving window and its side-pane ticket synchronously BEFORE any await
+            // (including `service.conversationID(forPushThread:)`, which may drain a network queue; F1).
+            let deliver = prepareOpen?() ?? open
             // A generic row carries no conversation id: its ref names it, found once the engine
             // is up. None found: Plain opens where it was.
-            let found: String? = if let direct { direct } else { await service.conversationID(forPushThread: thread) }
-            if let found { open(found) }
+            let found: String? = if let direct { direct } else { await resolveThread(thread) }
+            if let found { deliver(found) }
         default:
             break
         }

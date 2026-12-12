@@ -14405,6 +14405,278 @@ before and after contact sheets, counts.md).
   `menu.showHiddenItems` are inside Site Settings (helper `openSiteSettings()`); the percent's
   label is "Zoom, 100%" as before. `PageSheetModel.Row.stepper` and `onChips` are gone.
 
+## A control never stores the state it shows (2026-12-09, msg-button-taps)
+
+Owner, on his phone: "if I press the message button fast I can end up having no message tab open
+[while] the button shows open; it's broken when I tap it fast." Then: "the button shouldn't have
+this state discrepancy with the app; the app state should drive the button state, not this sync
+thing", and "research how to do this properly and fix it properly"
+(docs/research/notes.md, "A toggle and what it shows").
+
+- **What was wrong.** "Messages is open" lived in four places: `MessagesShellState.isSurfaceShown`
+  (phones, the Duo closed), the side pane's `isRequested` and `section` (the Duo open, iPad), the
+  cached `rules` the tap branched on, and the view's own place, left to one animation per tap.
+  Three fast taps on the Duo's outer screen ended with the state open, the button selected and
+  the surface off screen (`showMessagesSurface` set the view's `frame` while the hide's
+  translation was still on it). Each animation's end acted on what its own call had asked for;
+  the divider's close changed the state without telling the bar; a fold copied the fact from
+  one store to the other afterwards.
+- **Chosen: one state, drawn.** Messages is open in a window when the window's side request is
+  open on Messages (`SidePaneUIState.isRequested`, `.section`; `isMessagesOpen`). It changes only
+  through `SidePaneUIState.set(requested:section:)`, both values at once, which tells the window
+  in the same turn (`sideRequestDidChange`): the surface is drawn (`renderMessagesSurface`) and
+  the bar is drawn (`rules = currentRules()`, `applyMessagesEntry`). `isSurfaceShown` is gone.
+  - **The form is the layout's.** Open where the pane can show is the pane on Messages; open
+    elsewhere is the full-screen surface. A fold changes the form and carries the conversation;
+    the state does not move (`messagesFollowLayout` no longer writes it).
+  - **A tap is an intent.** `messagesEntryTapped` reads `isMessagesOpen` and asks for the other
+    (`setMessagesOpen`). Done, a link from a thread, a notification, the pane's close, the
+    divider, the edge swipe and the picker go through the same mutator. An intent may be refused
+    before it writes (a card's zoom is running, the switcher or a sheet is up); then nothing
+    changes anywhere.
+  - **Motion turns around.** The surface moves on one value (`SpringDriver`, the tokens
+    `surfaceArriveSpring` and `surfaceLeaveSpring`): a new target starts from where it is with
+    the speed it has, and the bar's own leaving and coming back ride the same value. Its end
+    reads what was last drawn and only then hides the view. The value moves the surface on
+    screen only (a constant layer animation per frame); the view itself rests in place, so its
+    safe area and its touches are the resting surface's from the first frame. Moved by its
+    transform it was laid out off screen with no safe area and kept that: the header sat under
+    the status bar and Done could not be reached (caught by the real-touch test on the iPhone
+    17). While it arrives a clear shield takes the touches, so a second fast tap never lands on
+    the row passing under the finger. Reduce Motion: a fade from the
+    opacity it has. The pane keeps its `UIView.animate` spring (the page lays out once inside
+    it), with one newest run whose end reads the state, and a reopen during a close no longer
+    throws the pane back off screen first.
+  - **No completion writes state or draws a face.** `setSidePane` no longer sets the button
+    after the fact; the divider's close and the edge swipe's slide back are covered by the same
+    newest-run rule.
+  - **Done is where it is drawn** (Codex review, 2026-12-10). The surface rises by a
+    presentation-only offset, so UIKit hit-tests Messages at its resting place. The shield
+    (`MessagesSurfaceShield`) takes every touch while Messages arrives and fires Done itself
+    when the touch is on Done as drawn this frame (the presentation tree); a touch where Done
+    will rest does nothing. Before, a hole at Done's resting place swallowed a tap on the visible
+    Done and fired it from the empty top of the screen. A press on Done still down when
+    Messages comes to rest ends on Done: the shield lets new touches through and leaves when
+    that finger lifts (Codex round 7). Closing Messages removes it at once.
+  - **The divider turns around too** (Codex review, 2026-12-10). The Messages button pressed
+    while the divider's close still settles turns that same spring back to the rest, from where
+    the pane is and with its speed (`SidePaneDividerController.reopen`); the page narrows once
+    inside it, as in any opening. A close asked for while a width settle runs turns toward the
+    edge the same way (`closeWhileSettling`). Before, the divider's motion was ended first: the
+    pane hid and slid in again from the edge, or jumped to its width before closing.
+- **What follows from one state at the edges.** The switcher does not open from under the
+  full-screen Messages (`presentGallery` refuses, as Messages refuses under the switcher): its
+  Done or the Messages button goes back to the page first. A fold with Messages in the pane
+  while the switcher or a sheet has the screen closes Messages rather than covering them. The
+  pane always shows the section the state names, so Messages opened on the folded phone is what
+  the pane shows unfolded. After a card's zoom, where Messages shows is checked again
+  (`messagesFollowLayout`, safe to call at any time). Leaving the app mid-way puts the surface
+  where the state says.
+- **The Duo's vertical bar keeps one glyph.** With the state right, real double taps on the
+  Duo's outer screen still ended open: every second tap of a fast run did nothing. Measured by
+  leaving out one change at a time: the system bar rebuilds an item's button when its `image`
+  changes and the next fast tap is lost; `isSelected` and the badge cost no tap;
+  `setSymbolImage` loses it too. So the system bar's Messages item keeps the outline glyph and
+  shows selected with the system's own look. Plain's own bars (the phone bar, the top bar) draw
+  their button themselves and keep the filled glyph in the accent. Cost: on the Duo closed the
+  selected glyph is the outline, not the filled one.
+- **Why not `present`/`dismiss`, an animator or a library.** None of these surfaces was a
+  presented controller, so no call was being dropped; they are views Plain owns. Apps that use
+  `present` drop or queue a tap mid-way (DuckDuckGo, Signal, Firefox: notes); none turns the
+  motion around, which is what a fast second tap means. `UIViewPropertyAnimator` reverses only
+  along its own curve; the spring keeps the speed. UIKit's observation tracking
+  (`updateProperties()`, iOS 26) draws on the next update pass, one turn after the tap; the
+  window's `onChange` draws in the same turn, and a tap reads the owner either way. No TCA, no
+  coordinator (AGENTS.md).
+- **What changes for a person.** Fast taps on Messages end on the last tap, on every screen, and
+  the surface turns around mid-way instead of restarting. Closing Messages on the Duo's outer
+  screen closes the side request: unfolding then shows the page alone, where before the pane
+  came back on Messages. A launch on a phone or the Duo closed never opens Messages by itself
+  (as before); there a pane left open on Messages comes back closed.
+- **Siblings checked** (ShellUI, against dev of 2026-12-09 evening). Each tap reads a state that
+  is derived, never a control's face:
+  - Tabs (the switcher): `tabsButtonTapped` (`BrowserViewController+Tabs.swift:24`) reads
+    `isShowingGallery` (`+Gallery.swift:90`, derived from `tabsUI.gallery`);
+    `TabGalleryTransition` is its own reversible run; the button has no selected face. No change.
+  - The sidebar's toggle: `toggleSidebar` (`+SideTabs.swift:385`) reads the layout drawn from
+    `duo.sidebarRequest`; its face is drawn from the layout (`applySidebarToggle`, `:301`). No
+    change.
+  - The side pane: `toggleSidePane` (`+SidePane.swift:156`) reads `SidePaneUIState.isRequested`,
+    the owner itself (`:22`, written only by `set(requested:section:)`, `:30`). Converted here:
+    the divider's close and every run's end used to write or act on their own copy.
+  - Site Comments: the pill's glyph (`SiteComments/…+SiteComments.swift:158`) opens a sheet; the
+    glyph's only face is shown or hidden (`AddressPill.swift:685`), drawn from the page. No change.
+  - Reader: `openReader` (`+Tab.swift:1283`); "showing" is `ReaderPresenter.isShowing`
+    (`ReaderPresenter.swift:27`, the reader's web view exists). No stored face. No change.
+  - Listen: `applyListen` (`+Listen.swift:143`) draws the glyph from the player;
+    `listenUI.shownFace` (`:24`) only keeps a signpost from repeating, and decides nothing. No
+    change.
+  - Messages: the tap (`messagesEntryTapped`, `Messages/…+MessagesEntry.swift:78`) reads
+    `isMessagesOpen` (`Messages/…+Messages.swift:322`); the face is drawn in
+    `applyMessagesEntry` (`:94`). Converted here.
+- **Tests.** `MessagesButtonTapsTests`: 2 to 5 taps at 0, 50, 120 and 250 ms, 7 and 8 taps, Done
+  mid-way, upright, on its side, while the window turns, across leaving the app; real touches
+  with no wait; a tap while Messages leaves and while the divider settles; Done where it is
+  drawn mid-rise and held across the rest (the script routes the touch through the window and
+  the shield's own press and lift, since XCUITest waits for an idle app; UIKit's own delivery
+  of that touch is not exercised); Show Website pressed while the post viewer still fades in
+  (`testShowWebsiteWhileTheViewerOpens`, on the local stand-in for the platform). Each run: the last intent won, button = state = screen, at rest and at every
+  frame, no pop (below), and the page takes touches once Messages is gone.
+- **What counts as a pop** (`DebugDrawnMotion`, Codex rounds 12 to 23). A first measure, one
+  share of the window per frame moving against the state, could not tell a jump from a spring
+  turning around. Reading from the main thread at an unknown point of each frame then made every
+  timing guess wrong somewhere: a stalled main thread read as a jump, and padding every interval
+  let a 400 pt jump through. Each view of Messages (the surface; the pane on Messages) is now read
+  once per UI update, at the start of the next one before its movers run (`UIUpdateLink`,
+  `beforeEventDispatch`; read right after the commit, an animation added in that update had not
+  begun, and the surface read as fully up for frames on the SE), from the presentation tree only, within its mask, each edge held
+  inside the window, from before the run's first tap. Each frame carries its update's window
+  (its start or model time to the read), and every check takes the timing in that spread that is
+  kindest to the motion. A pop is a view that comes into or goes out of sight in place, an opacity
+  faster than the fades, or an edge whose speed or change of speed is beyond what the fastest
+  spring that moves Messages can produce (0.32 s, ω = 2π / 0.32, over the view's travel); only
+  the step into a new crossfade (Reduce Motion's form of a move) is exempt. Its resolution is
+  stated in the code: about 0.3 of the travel from rest at 60 Hz, 0.05 at 120 Hz, when updates
+  run on time; each run reports how many moving frames were too loosely timed to judge (`wide`).
+  Frame strips remain the eye's check below that.
+- **What the measure found.** On first open the surface came most of the way up in one frame:
+  its spring's clock started at the call, and making Messages and laying it out in the same turn
+  ate the start of the rise. It now starts at its first drawn frame (`fromFirstFrame`, as the
+  search sheet), and a slow frame moves it on by two frames at most. Under Reduce Motion the side
+  pane cut in and out (`Motion.animate` with no view to crossfade applies at once), against
+  `docs/ui-motion.md` rule 5; its open, close and slide back now crossfade the window's content
+  for 0.2 s, as the side tabs do. Rows `duo-inner-motion` and `ipad-mini-motion` capture it.
+- **Taps on the Duo's inner screen go through the window.** XCUITest computes an element's hit
+  point in the screen's portrait axes and finds none there (`{-1, -1}`); a card's tap could land
+  nowhere and a row's swipe started on the side pane's seam, which closed the pane. Those failed
+  on origin/dev too (testCapture5Platforms, testARowsSwipeTowardTheEdgeKeepsThePane). Tests tap
+  and swipe through window coordinates (`point(in:at:)`, `tapMiddle(of:)`, `swipeRow`).
+
+## A page that takes the screen closes Messages over it (2026-12-09, msg-button-taps)
+
+Owner, on TestFlight: "when I click a link and Messages was open in the browser before ... it
+stays on the Messages sheet; it should dismiss then and just show me the link I clicked in a tab."
+
+- **What was wrong.** A link tapped in a chat closed Messages itself (`messagesOpenLink`). Every
+  other way a page came to the screen did not look at Messages: a link from another app, a
+  widget, Shortcuts, Spotlight, Handoff or a notification (`arrivalTab`) closed sheets and the
+  switcher but loaded under the full-screen Messages; so did a link from Site Comments or a
+  card once no app took it (`openWebLink`), and New Tab or a search from outside (`perform`).
+- **Chosen: one rule at the doors a page comes through** (now `givePageItsRoom(for:)`), an intent to
+  the one state ("A control never stores the state it shows"). Where Messages covers the page
+  (its full-screen surface; the layout decides, never the device) it closes: the state says so,
+  the button with it, and the surface goes down as the page comes in, one move on the surface's
+  own spring (Reduce Motion: its fade). Where both show (the pane beside the page) Messages
+  stays and the page loads beside it; a pane that has the whole width gives the page back
+  beside it.
+- **The doors, and what each does now.**
+  - A link or a link card tapped in a chat (`messagesOpenLink`): as before, closes over the
+    page, stays beside it and makes way.
+  - A link from another app, a notification that targets a page, a widget, Siri, Shortcuts,
+    Spotlight, Handoff, a dropped link, a new window's page (`arrivalTab` under `showArrival`,
+    `openInThisWindow`): gives the page back. An app that takes the link first opens no tab,
+    and Messages stays. Not in `tabForArrivingContent` itself: a capture's launch pages come
+    through it and must leave Messages up.
+  - A link in Site Comments or on a person's card, once no app takes it (`openWebLink`, sources
+    `.chat`, `.comments`): gives the page back. A comment's link opened from a chat already
+    closed Messages for the thread (`messagesOpenSiteComment`).
+  - New Tab, New Private Tab, Search, Show Tabs and a comment's link from outside (`perform`):
+    give the browser back first, at once (the search field, the switcher or the thread comes
+    up next).
+  - A post card: the post viewer over the chat, which stays inside Messages by design
+    (`openPostViewer`); its Open as Tab and a card's zoom into a tab close Messages as part of
+    their own motion (`.placed`), as before. Its Show Website is a page asked for: the viewer's
+    page becomes a tab first (`postFrameWillShowWebsite`, then Open as Tab's way), then the
+    website loads in it. Beside the page the pane stays. Tapped while the viewer still fades in
+    beside the pane, the opening ends in the same turn and the change of place leaves from a
+    picture of the screen as drawn (the page under the part-faded viewer), so nothing jumps;
+    where the page cannot become a tab (a sheet, a zoom), the fade simply runs on (Codex and
+    Neon reviews, 2026-12-10: a request kept for later outlived its viewer, and forcing the fade
+    to full opacity popped).
+  - A fold or unfold while the viewer's own zoom runs: Messages follows the layout at the zoom's
+    end, as after a card's zoom into a tab (`messagesFollowLayout`). A post open over the chat
+    goes with it into the page area beside the pane (`carryPostViewerBesidePane`), at rest or as
+    the zoom lands, and VoiceOver is told once it is there. Before, a widening discarded the
+    post (Codex second round, 2026-12-10; at rest the same was true on dev). How it holds:
+    - The page area is made ready before the pane is laid out, so nothing waits on the resize
+      (a divider move is refused mid-resize, Codex r30): a pane left at the whole width comes
+      back at its rest width, and in a split the first page takes the focus, as `openSidePane`
+      does, without closing the post (`focusPane(_:keepingPostViewer:)`).
+    - Beside the pane the viewer lies in the page area as a page does (`placePostViewer`): just
+      over the pages, under the bar's band, strip and controls, and under the pane and its
+      divider, so the bar stays in reach (state-rules, "The post viewer") and Full Width covers
+      the post as it covers a page. Its header's controls start below the whole bar, its own
+      paper fills the space above, so a bar that collapses or tucks its strip never shows the
+      page under the post. Before, the viewer was in front of everything (second round 2; true
+      of a post opened beside the pane on dev too), and a first fix that started it under the
+      expanded bar left a strip of the page when the bar collapsed (Codex r31, r32). Placing
+      the post also brings a collapsed bar back.
+    - VoiceOver follows what is drawn (`updatePostViewerAccessibility`, every layout pass): the
+      viewer is modal only over Messages; beside the pane the page it covers leaves the tree,
+      and the post leaves it under a pane with the whole width (Codex r30, second round 3).
+    - After an unfold the pane's Messages resumes (`show(.messages)`): the fold had put it out
+      of sight, and the layout shows the pane again without telling it, so the draft and what
+      counts as read follow the chat again (second round 3). The side it lands on first shows
+      what the other showed (the chat, or the list) while still out of sight, both ways, so a
+      chat it held before is never marked read on its way out (second round 4).
+    - A page arriving from outside closes a post beside the pane, as another tab does, also
+      when it fills the tab on screen (second round 4). Open as Tab's picture of the viewer
+      keeps the viewer's place under the bar (Codex r33).
+    - The pane's switch to Messages waits while the surface still holds it, so the chat lands
+      before it shows (Codex r34, second round 5: the layout's own section switch ran first).
+      Messages leaving the pane (another section, the pane closed) takes a post beside it,
+      with its Close fade; before, the post filled the window over whatever was there. A page
+      arriving mid-resize, from outside or from a chat's link, clears Full Width in the state,
+      and the resize's layout draws it. A post still fading in when Messages leaves fades out
+      from where it is drawn (second round 6).
+    - Open in Other Pane closes the side pane first: in a split it covers the second page, so
+      the page asked for would open out of sight. A Site Comments link from a chat gives the
+      page back as any page asked for does, Full Width included (second round 7).
+    Proof: `MessagesButtonTapsTests/testWideningKeepsThePostOpen` (during the zoom, at rest, and
+    with a pane left at the whole width), which lays the window out narrow until the post opens
+    (`-PlainStartNarrow`) because a test cannot unfold at a chosen moment.
+  - Reduce Motion: the bar fades with Messages' surface, its place set at once, instead of
+    vanishing before the 0.2 s fade (Codex second round, 2026-12-10; ui-motion §4.4).
+  - A link's menu (the post viewer's page over a chat), Open in New Tab, Open in Private Tab,
+    Open in Other Pane, and the "Opened in background" toast's Show (`tab(_:open:placement:)`):
+    give the page back. Open in Background and Open in New Window keep Messages.
+  - A tab opened behind the one on screen, and a tab that changes under Messages by itself (one
+    closed, a sync): never close Messages. Only a page someone asked to see does.
+  - A pane with the whole width, while the sheet or the switcher the page replaces is still
+    leaving: it gives the page its room at once; the divider's own gate, which waits for them,
+    is for the person's own drags and keys.
+- **One way in, from the state (msg-button-taps, 2026-12-10).** Each door once made room its
+  own way (`messagesGiveWayToPage`, `messagesMakeWayForPage`, `showPageBesideSidePane`, the
+  split's own close, `hideMessagesSurface` on its own), each with its own gate (the divider may
+  act, a resize, a zoom), and the post viewer's close apart from them. Four second-review rounds
+  in a row (SR4 to SR7) each found one more door that left the page covered in some in-between
+  state: mid-resize, under Full Width, under a split's covered pane, under a post beside the
+  chat. Now `givePageItsRoom(for: PageAsk)` is the only way any page asked for gets its room,
+  and it decides from the state, whatever is moving: the post viewer closes (except for
+  `.post`, where it is the page); Messages over the page closes; Full Width (or settling to it)
+  ends, by the divider's spring when it can move, else in the state at once with the layout
+  drawing it (a resize's own layout, or one glide during the pane's own open); a chat's link or
+  post also steps the pane to Narrow and the page comes out from under it; a page for a split's
+  other pane closes the side pane. Rejected: another patch per door (the class kept coming
+  back one door at a time).
+  - Its boundary is what Messages and the lane's owner request put over the page: the surface,
+    the post viewer, and Full Width for the doors the owner named (a chat's link, a page from
+    outside the window, Switch to Window from another window). Inside the window the surface
+    covers every control that could ask, and the post viewer goes with any other tab (`show`)
+    or address (`load`). Tried and reverted (ba51b7ef3): ending Full Width for every tab picked
+    or address typed. It changed the state rules' Full Width row ("kept out of sight; the bar
+    acts on the page the pane serves", on dev before this lane) and each review found more doors
+    (gallery exits, mode switches, drag to split, Browse for Me): a browser-wide rule, not this
+    lane's. Whether Full Width (or a split half under the pane) should end when the user picks
+    a tab or types an address is an owner question, filed with the lead (2026-12-10).
+- **Coming back.** Messages keeps its place: the surface's controller stays, so opening Messages
+  again is the same chat where it was.
+- **Tests.** `MessagesButtonTapsTests/testALinkFromAChatGivesThePageBack` (at rest, while
+  Messages arrives, three in a row, after Done, after fast taps) and
+  `testALinkFromOutsideGivesThePageBack` (a link from another app over a chat; reopening shows
+  the same chat) and `testALinksMenuGivesThePageBackOnlyInFront` (New Tab closes Messages over
+  the page, Background keeps it), on a phone, the Duo closed and open, and an iPad.
+
 ## Site Comments: a tap on a person (2026-12-09, comment-person lane)
 
 Owner, 2026-12-09, testing as an App Review reviewer: "I should be able to tap on a person in Site

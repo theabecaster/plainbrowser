@@ -14,29 +14,38 @@ extension BrowserViewController {
     /// (docs/research/system-integration.md). Whatever was on screen (a sheet, the gallery) gives
     /// way first, as for a link from another app. Each command ends on the screen a tap in Plain
     /// would reach: a new tab with the search field, a page, or the tab switcher.
-    public func perform(_ command: PlainCommand) {
+    public func perform(_ command: PlainCommand, cause: PaneCause) {
         Signposts.signposter.emitEvent(Signposts.systemCommand, "\(command.signpostName, privacy: .public)")
         // A later command supersedes a Show Tabs still waiting for the saved tabs: the gallery
         // must not pop up over what the user asked for next.
-        if command != .showTabs { showTabsAwaitingSession = false }
+        if command != .showTabs {
+            showTabsAwaitingSession = false
+            showTabsTicket = nil
+        }
         // A Passport link (a friend's code, an invite) opens the Passport, not a page.
         if case .open(let url, _) = command, PassportLinkCenter.shared.take(url) { return }
         // A comment's link (`plainbrowser.com/c#<host>/<id>`) opens its thread, not a page.
         if case .open(let url, _) = command, let target = SiteCommentLink.target(of: url), siteCommentsHooks.messages != nil {
+            // Its thread opens over its site's page: Messages over that page goes first, gated by `cause`.
+            givePageItsRoom(for: .outside, animated: false, cause: cause)
             return openSiteComments(host: target.host, comment: target.comment)
         }
         if case .open(let url, let origin) = command {
-            return open(externalURL: url, source: origin == .otherApp ? .otherApp : .system)
+            return open(externalURL: url, source: origin == .otherApp ? .otherApp : .system, cause: cause)
         }
         let root = navigationController ?? self
         // Not animated: the app is coming forward, and the gallery checks for a sheet at once.
         if root.presentedViewController != nil { root.dismiss(animated: false) }
         switch command {
         case .focusSearch, .newTab, .newPrivateTab:
+            // New Tab and Search from outside act on the browser: Messages over it goes, at once,
+            // as the sheet above did (gated by `cause`).
+            givePageItsRoom(for: .outside, animated: false, cause: cause)
             // The window's fallback on screen is the new tab when it is of that mode
             // (`openNewTab`, principle 1); otherwise a new one.
             openNewTab(private: command == .newPrivateTab)
         case .search(let query):
+            givePageItsRoom(for: .outside, animated: false, cause: cause)
             if isShowingGallery { dismissGalleryFading() }
             guard let url = data.searchEngine.resultsURL(for: query) else { return }
             // A tab of the window's mode, as a link from another app (owner D11 = B): the
@@ -48,23 +57,38 @@ extension BrowserViewController {
             // for them, or for the restore to end without them (a failed read).
             guard session.tabs.isRestoreDone else {
                 showTabsAwaitingSession = true
+                showTabsTicket = cause.ticket ?? sidePaneUI.ticket()
                 return
             }
-            guard !isShowingGallery else { return }
-            endAddressEditing()
-            // With nothing to switch to, the gallery has no cards and stays shut: the search
-            // field, where Plain starts, is what shows.
-            if presentGallery(source: "system") == nil { beginAddressEditing() }
+            performShowTabs(cause: cause)
         case .open:
             break
+        }
+    }
+
+    /// Runs dev's Show Tabs steps in dev's order (`presentGallery` with its viewer guard and
+    /// fallback first), then applies the gated room-making step unless a post viewer over Messages
+    /// refused the switcher.
+    private func performShowTabs(cause: PaneCause) {
+        guard !isShowingGallery else { return }
+        endAddressEditing()
+        // With nothing to switch to, the gallery has no cards and stays shut: the search
+        // field, where Plain starts, is what shows.
+        if presentGallery(source: "system") == nil { beginAddressEditing() }
+        if !(isShowingPostViewer && messagesUI.viewer.placement == .overMessages) {
+            givePageItsRoom(for: .outside, animated: false, cause: cause)
         }
     }
 
     /// The saved tabs are in: a Show Tabs that waited for them runs now.
     func sessionDidLoadForCommands() {
         guard showTabsAwaitingSession else { return }
+        let ticket = showTabsTicket ?? sidePaneUI.ticket()
         showTabsAwaitingSession = false
-        perform(.showTabs)
+        showTabsTicket = nil
+        let root = navigationController ?? self
+        if root.presentedViewController != nil { root.dismiss(animated: false) }
+        performShowTabs(cause: .late(ticket, door: "system.showTabs"))
     }
 }
 

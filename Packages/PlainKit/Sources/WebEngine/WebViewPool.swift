@@ -266,6 +266,8 @@ public final class WebViewPool {
     ///     `dataStore`): its own, so profiles never share cookies or logins.
     ///   - iconDatabases: each profile's database, where its site icons are stored; nil keeps
     ///     icons in memory only.
+    ///   - iconNotices: where Clear History and Data posts the site icons' pair
+    ///     (`FaviconService.storedIconsWillClear`): `.default` in the app, a test's own center.
     ///   - allowsSyntheticPresses: whether presses a page dispatched itself count for the link
     ///     menu (`UserScripts.trustCheck`). Nil reads the launch argument (off outside UI tests);
     ///     the package tests pass true to press with `dispatchEvent`.
@@ -291,6 +293,7 @@ public final class WebViewPool {
         hiddenItems: any HiddenItemsStore = InMemoryHiddenItemsStore(),
         translator: (any PageTranslator)? = nil,
         iconDatabases: FaviconService.Databases? = nil,
+        iconNotices: NotificationCenter = .default,
         allowsSyntheticPresses: Bool? = nil,
         widePanesGetDesktop: Bool = EngineChoices.widePanesGetDesktopSites(on: UIDevice.current.userInterfaceIdiom),
         sessionCookies: @escaping (WKWebsiteDataStore) -> SessionCookieKeeper? = { AppWebsiteData.sessionCookies(for: $0) }
@@ -298,7 +301,7 @@ public final class WebViewPool {
         self.widePanesGetDesktop = widePanesGetDesktop
         self.sessionCookies = sessionCookies
         self.allowsSyntheticPresses = allowsSyntheticPresses ?? UserScripts.allowsSyntheticPresses
-        favicons = FaviconService(databases: iconDatabases)
+        favicons = FaviconService(databases: iconDatabases, notices: iconNotices)
         self.translator = translator
         self.passkeysEnabled = passkeysEnabled
         signInScripts = passkeysEnabled ? nil : SignInScripts()

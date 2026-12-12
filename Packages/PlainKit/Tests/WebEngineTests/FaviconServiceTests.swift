@@ -133,9 +133,12 @@ struct FaviconServiceTests {
         defer { server.stop() }
         let directory = FileManager.default.temporaryDirectory.appending(path: "plain-icons-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: directory) }
+        // Its own center: the clear below reaches this test's icon service only.
+        let notices = NotificationCenter()
         let pool = WebViewPool(
             dataStore: .nonPersistent(), thumbnailDirectory: directory.appending(path: "Thumbnails"),
-            downloadDirectory: directory.appending(path: "Downloads"), iconDatabases: { _ in database }
+            downloadDirectory: directory.appending(path: "Downloads"), iconDatabases: { _ in database },
+            iconNotices: notices
         )
         let host = FakeHost()
         pool.host = host
@@ -176,13 +179,13 @@ struct FaviconServiceTests {
         #expect(stored.data.count < 20_000)
 
         // Clear History and Data: memory follows the database.
-        NotificationCenter.default.post(name: FaviconService.storedIconsWillClear, object: nil)
+        notices.post(name: FaviconService.storedIconsWillClear, object: nil)
         // While the clear runs no icon is fetched, so none can be written after it.
         tab.load(server.url("/linked2"))
         try await Task.sleep(for: .milliseconds(600))
         try await database.clearFavicons()
         #expect(try await database.favicon(forHost: Self.site) == nil)
-        NotificationCenter.default.post(name: FaviconService.storedIconsCleared, object: nil)
+        notices.post(name: FaviconService.storedIconsCleared, object: nil)
         #expect(favicons.cachedIcon(site: Self.site, scope: Self.personal, pixelSize: 60) == nil)
         #expect(await favicons.icon(site: Self.site, scope: Self.personal, pixelSize: 60) == nil)
     }

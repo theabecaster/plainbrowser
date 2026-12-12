@@ -87,10 +87,14 @@ final class ChoiceWrites {
 }
 
 /// Runs `reset` on the main thread each time Clear History and Data has deleted the stored site
-/// choices (`LiveBrowsingDataClearer.siteSettingsCleared`). The stores live as long as the app.
+/// choices (`LiveBrowsingDataClearer.siteSettingsCleared`, posted in `notices`). The stores live as
+/// long as the app. The app's clearer and stores share `.default`; a test gives its clearer and its
+/// stores a center of their own, so its clear never empties another test's stores.
 @discardableResult
-func onSiteSettingsCleared(_ reset: @escaping @MainActor () -> Void) -> any NSObjectProtocol {
-    NotificationCenter.default.addObserver(
+func onSiteSettingsCleared(
+    in notices: NotificationCenter = .default, _ reset: @escaping @MainActor () -> Void
+) -> any NSObjectProtocol {
+    notices.addObserver(
         forName: LiveBrowsingDataClearer.siteSettingsCleared, object: nil, queue: .main
     ) { _ in
         MainActor.assumeIsolated { reset() }
@@ -110,9 +114,9 @@ final class StorageSiteContentModeStore {
     func writesFinished() async { await writes.finished() }
     private let database: DatabaseProvider
 
-    init(database: @escaping DatabaseProvider) {
+    init(database: @escaping DatabaseProvider, notices: NotificationCenter = .default) {
         self.database = database
-        onSiteSettingsCleared { [weak self] in self?.removeAll() }
+        onSiteSettingsCleared(in: notices) { [weak self] in self?.removeAll() }
     }
 
     /// Clear History and Data: every site follows the automatic choice again. The rows go again
@@ -162,9 +166,9 @@ final class StorageSitePageZoomStore {
     func writesFinished() async { await writes.finished() }
     private let database: DatabaseProvider
 
-    init(database: @escaping DatabaseProvider) {
+    init(database: @escaping DatabaseProvider, notices: NotificationCenter = .default) {
         self.database = database
-        onSiteSettingsCleared { [weak self] in self?.removeAll() }
+        onSiteSettingsCleared(in: notices) { [weak self] in self?.removeAll() }
     }
 
     /// Clear History and Data: every site is back at 100% from its next page (as
@@ -225,11 +229,14 @@ final class StoragePageAppearanceStore {
     private let defaults: UserDefaults
     private var observers: [() -> Void] = []
 
-    init(database: @escaping DatabaseProvider, defaults: UserDefaults = TestIsolation.defaults) {
+    init(
+        database: @escaping DatabaseProvider, defaults: UserDefaults = TestIsolation.defaults,
+        notices: NotificationCenter = .default
+    ) {
         self.database = database
         self.defaults = defaults
         choices = Self.launchCopy(defaults.dictionary(forKey: Self.launchKey))
-        onSiteSettingsCleared { [weak self] in self?.removeAllSites() }
+        onSiteSettingsCleared(in: notices) { [weak self] in self?.removeAllSites() }
     }
 
     /// Clear History and Data: every site follows the default again (the default is a setting and
@@ -324,11 +331,14 @@ final class StorageHiddenItemsStore {
     private let defaults: UserDefaults
     private var observers: [() -> Void] = []
 
-    init(database: @escaping DatabaseProvider, defaults: UserDefaults = TestIsolation.defaults) {
+    init(
+        database: @escaping DatabaseProvider, defaults: UserDefaults = TestIsolation.defaults,
+        notices: NotificationCenter = .default
+    ) {
         self.database = database
         self.defaults = defaults
         choices = Self.launchCopy(defaults.dictionary(forKey: Self.launchKey))
-        onSiteSettingsCleared { [weak self] in self?.removeAll() }
+        onSiteSettingsCleared(in: notices) { [weak self] in self?.removeAll() }
     }
 
     /// `observer` runs on the main thread after every change (each window's pool rebuilds its
@@ -404,9 +414,9 @@ final class StorageSitePopupStore {
     func writesFinished() async { await writes.finished() }
     private let database: DatabaseProvider
 
-    init(database: @escaping DatabaseProvider) {
+    init(database: @escaping DatabaseProvider, notices: NotificationCenter = .default) {
         self.database = database
-        onSiteSettingsCleared { [weak self] in self?.removeAll() }
+        onSiteSettingsCleared(in: notices) { [weak self] in self?.removeAll() }
     }
 
     /// Clear History and Data: no site opens pop-ups by itself again. The clear stored the empty
@@ -479,9 +489,9 @@ final class StorageSiteCookieBannersStore: SiteCookieBannersStore {
     func writesFinished() async { await writes.finished() }
     private let database: DatabaseProvider
 
-    init(database: @escaping DatabaseProvider) {
+    init(database: @escaping DatabaseProvider, notices: NotificationCenter = .default) {
         self.database = database
-        onSiteSettingsCleared { [weak self] in self?.removeAll() }
+        onSiteSettingsCleared(in: notices) { [weak self] in self?.removeAll() }
     }
 
     /// Clear History and Data: banners are answered on every site again (as

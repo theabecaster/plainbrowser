@@ -414,22 +414,27 @@ create, delete or boot simulators by hand, and never delete set devices.
   a UDID already pinned to another set or type.
 - **Claim lock and reconcile.** A job calls `sim_set_claim`, which holds an exclusive `zsystem flock`
   on `/tmp/plain-simset-<n>.lock` for the life of the shell (`sim_set_claim_extra <n>` claims a
-  second set for two-device jobs such as `nearby-pair.sh`). On claim, any device pinned to that set
-  that was left booted by an earlier job is shut down (`_sim_set_shutdown`) before use. On exit
-  (including `INT`, `TERM` and `HUP`), `sim_set_release_devices` shuts down every device the job
-  used. If a job is killed, the kernel frees the set lock when the claiming shell exits; orphaned
-  children do not hold the lock and are stopped by the next claim's shutdown.
+  second set for two-device jobs such as `nearby-pair.sh`). Each claim attempt takes
+  `/tmp/plain-simset-maint.lock` shared while acquiring its set lock so `--cleanup-old` cannot race
+  a new claim. On claim, any device pinned to that set (validated for exact name, device type,
+  availability and sole ownership) that was left booted by an earlier job is shut down
+  (`_sim_set_shutdown`) before use. On exit (including `INT`, `TERM` and `HUP`),
+  `sim_set_release_devices` shuts down every device the job used (reporting any failure on stderr
+  while preserving exit status). If a job is killed, the kernel frees the set lock when the claiming
+  shell exits; orphaned children do not hold the lock and are stopped by the next claim's shutdown.
 - **Reset by restore (erase fallback).** Before touching a device's folder, `sim_set_reset` confirms
-  it is shut down (`_sim_set_shutdown`, polling `simctl` up to 120 s; the job fails if shutdown is
-  not confirmed). It then clones `plain-clean/` into a staged folder (`data.restore.<pid>`) with
-  `cp -cR` before replacing `data/`, giving per-job isolation with stable UDIDs and no extra
+  it is shut down (`_sim_set_shutdown`, polling `simctl` up to 120 s with 30 s per-call timeouts;
+  the job fails if shutdown is not confirmed). It removes stale `data.restore.*` and `data.old.*`
+  folders, clones `plain-clean/` into `data.restore.<pid>` with `cp -cR`, moves live `data/` aside
+  to `data.old.<pid>`, moves the staged copy into `data/`, and then removes `data.old.<pid>`, so a
+  kill mid-publish is fully repaired by the next reset while keeping stable UDIDs and no extra
   simulators. The clean copy is primed once per runtime build (`sim_set_prime`, staged through
-  `plain-clean.new.<pid>` before replacing `plain-clean/` and writing `plain-clean-ready`): erase,
-  first boot until setup settles, quiet the daemons, confirmed shutdown and staged clone of `data/`.
-  Restore is an APFS clone and needs no free space, so the 25 GB free-space threshold applies to
-  priming only: reset falls back to `xcrun simctl erase` when priming is needed with under 25 GB
-  free, when priming or the restore copy fails (removing any partial or bad clean copy), or when
-  `PLAIN_SIM_RESET=erase`.
+  `plain-clean.new.<pid>` before replacing `plain-clean/` and writing `plain-clean-ready`; any
+  invalidation removes `plain-clean-ready` before `plain-clean/`): erase, first boot until setup
+  settles, quiet the daemons, confirmed shutdown and staged clone of `data/`. Restore is an APFS
+  clone and needs no free space, so the 25 GB free-space threshold applies to priming only: reset
+  falls back to `xcrun simctl erase` when priming is needed with under 25 GB free, when priming or
+  the restore copy fails (removing any partial or bad clean copy), or when `PLAIN_SIM_RESET=erase`.
 - **Quiet daemons.** Kept from the earlier template work: before saving `plain-clean/`,
   `sim_set_prime` disables background daemons no job needs (`SIM_QUIET_LABELS`: Apple Intelligence,
   Siri, speech, Fitness, photo analysis) with `launchctl disable` and turns off the wallpaper
@@ -440,9 +445,10 @@ create, delete or boot simulators by hand, and never delete set devices.
 - **Overrides.** `PLAIN_SIM_SET=<n>` claims only set `n`; `PLAIN_SIM_SETS=<n>` overrides the set
   count; `PLAIN_SIM_RESET=restore|erase` picks the reset mode (default `restore`).
 - **Managing sets.** `scripts/sim-set.sh --list` shows this Mac's sets (set, name, UDID, state,
-  primed); `--sets <n>` writes the set count to the pin file; `--cleanup-old` holds every existing
-  queue slot lock and every set lock for the whole check and deletion (refusing if any lock is held
-  or any `plain-*` device is booted), and deletes legacy `plain-*` simulators only.
+  primed); `--sets <n>` writes the set count to the pin file; `--cleanup-old` holds all four queue
+  slot locks unconditionally, takes `/tmp/plain-simset-maint.lock` exclusive, and holds every set
+  lock for the whole check and deletion (refusing if any lock is held or any `plain-*` device is
+  booted), and deletes legacy `plain-*` simulators only.
 
 Duo simulator: device type `iPhone Duo`, runtime `com.apple.CoreSimulator.SimRuntime.iOS-27-2-iPhone19-4`.
 Set the fold state from the Device Hub (Closed / Partially Open / Open); `simctl` has no command

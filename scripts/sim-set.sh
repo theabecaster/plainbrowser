@@ -58,33 +58,77 @@ cmd_list() {
 }
 
 cmd_cleanup_old() {
-  local -a cmd=()
-  local lock
-  for lock in /tmp/plain-sim-1.lock /tmp/plain-sim-2.lock /tmp/plain-local.lock /tmp/plain-local-2.lock; do
-    [[ -e $lock ]] || continue
-    cmd+=(/usr/bin/lockf -s -t 0 -k "$lock")
-  done
-  cmd+=(zsh "$SELF" --cleanup-old-locked)
-  local rc=0
-  "${cmd[@]}" || rc=$?
-  if (( rc == 75 )); then
-    print -u2 "sim-set: refusing --cleanup-old: queue slot lock is held"
+  local qtmp=${PLAIN_REMOTE_TMP:-/tmp}
+  mkdir -p "$qtmp" 2>/dev/null || {
+    print -u2 "sim-set: refusing --cleanup-old: cannot create queue lock dir ($qtmp)"
     exit 1
-  fi
-  return $rc
+  }
+  local -a locks=(
+    "$qtmp/plain-sim-1.lock"
+    "$qtmp/plain-sim-2.lock"
+    "$qtmp/plain-local.lock"
+    "$qtmp/plain-local-2.lock"
+  )
+  local -a cmd=(zsh "$SELF" --cleanup-old-locked)
+  local lock
+  for lock in "${(@Oa)locks}"; do
+    cmd=(zsh -c '
+      lock=$1; shift
+      rc=0
+      /usr/bin/lockf -s -t 0 -k "$lock" "$@" || rc=$?
+      if (( rc == 75 )); then
+        print -u2 "sim-set: refusing --cleanup-old: queue slot lock is held ($lock)"
+        exit 1
+      fi
+      exit $rc
+    ' cleanup-lock "$lock" "${cmd[@]}")
+  done
+  "${cmd[@]}"
 }
 
 cmd_cleanup_old_locked() {
+  local qtmp=${PLAIN_REMOTE_TMP:-/tmp}
+  local -a queue_locks=(
+    "$qtmp/plain-sim-1.lock"
+    "$qtmp/plain-sim-2.lock"
+    "$qtmp/plain-local.lock"
+    "$qtmp/plain-local-2.lock"
+  )
+  local lock probe_rc
+  for lock in "${queue_locks[@]}"; do
+    probe_rc=0
+    /usr/bin/lockf -s -t 0 -k "$lock" true || probe_rc=$?
+    if (( probe_rc != 75 )); then
+      print -u2 "sim-set: refusing --cleanup-old: queue slot lock is not held ($lock)"
+      exit 1
+    fi
+  done
+
+  local maint_fd=""
+  { [[ -e $SIM_SET_MAINT_LOCK ]] || : >>"$SIM_SET_MAINT_LOCK"; } 2>/dev/null || {
+    print -u2 "sim-set: refusing --cleanup-old: cannot create maintenance lock ($SIM_SET_MAINT_LOCK)"
+    exit 1
+  }
+  if ! zsystem flock -t 0 -f maint_fd "$SIM_SET_MAINT_LOCK" 2>/dev/null; then
+    print -u2 "sim-set: refusing --cleanup-old: maintenance lock is held ($SIM_SET_MAINT_LOCK)"
+    exit 1
+  fi
+
   local -aU set_locks=(/tmp/plain-simset-1.lock /tmp/plain-simset-2.lock)
-  local sets n lock fd
+  local -a existing_locks=(/tmp/plain-simset-[0-9]*.lock(N))
+  local sets max_set n fd
   sets=$(_sim_set_pin_sets)
   if [[ ${PLAIN_SIM_SETS:-} =~ '^[1-9][0-9]*$' ]] && (( PLAIN_SIM_SETS > sets )); then
     sets=$PLAIN_SIM_SETS
   fi
-  for (( n = 1; n <= sets; n++ )); do
+  max_set=$sets
+  if (( ${#existing_locks} > max_set )); then
+    max_set=${#existing_locks}
+  fi
+  for (( n = 1; n <= max_set; n++ )); do
     set_locks+=("/tmp/plain-simset-$n.lock")
   done
-  for lock in /tmp/plain-simset-[0-9]*.lock(N); do
+  for lock in $existing_locks; do
     set_locks+=("$lock")
   done
 
@@ -102,7 +146,7 @@ cmd_cleanup_old_locked() {
   done
 
   local devices_json booted victims udid name
-  devices_json=$(xcrun simctl list devices -j)
+  devices_json=$(xcrun simctl list devices -j) || exit 1
   booted=$(jq -r '
     [.devices[][] | select((.name | startswith("plain-")) and (.state == "Booted" or .state == "Booting" or .state == "Shutting Down")) | "\(.name) (\(.udid))"]
     | join(", ")
@@ -120,7 +164,7 @@ cmd_cleanup_old_locked() {
   fi
   while IFS=$'\x1f' read -r udid name; do
     [[ -n $udid && $name == plain-* ]] || continue
-    xcrun simctl delete "$udid"
+    xcrun simctl delete "$udid" || exit 1
     print -r -- "$name"
   done <<<"$victims"
 }

@@ -285,12 +285,18 @@ summary=$out/summary.txt
 note() { print -r -- "$*" | tee -a $summary; }
 
 background=()
+duo_open=""
 cleanup() {
   local pid u
   for pid in $background; do kill $pid 2>/dev/null || true; done
   for u in $SIM_SET_USED; do
     pkill -f "appResize start --device $u" 2>/dev/null || true
   done
+  if [[ -n $duo_open ]]; then
+    scripts/duo-fold.sh "$duo_open" Closed >/dev/null 2>&1 \
+      || print -u2 "matrix: could not fold $duo_open back Closed on exit"
+    duo_open=""
+  fi
   sim_set_release_devices
 }
 trap cleanup EXIT
@@ -365,7 +371,10 @@ for row in $rows; do
           how=""
           break
         fi
-        [[ $step == Open ]] && duo_opened=1
+        if [[ $step == Open ]]; then
+          duo_opened=1
+          duo_open=$name
+        fi
         sleep 2
       done
       if [[ -z $how && $screen == Open* ]] && (( ! resizable )); then
@@ -379,6 +388,7 @@ for row in $rows; do
         if (( duo_opened )); then
           scripts/duo-fold.sh "$name" Closed >>$dir/duo-fold.log 2>&1 \
             || note "$id: could not fold Duo back Closed (see $id/duo-fold.log)"
+          duo_open=""
         fi
         xcrun simctl shutdown $udid 2>/dev/null || true
         continue
@@ -461,6 +471,7 @@ for row in $rows; do
   if (( duo_opened )); then
     scripts/duo-fold.sh "$name" Closed >>$dir/duo-fold.log 2>&1 \
       || note "$id: could not fold Duo back Closed (see $id/duo-fold.log)"
+    duo_open=""
   fi
   # One booted simulator at a time: the machine is shared and often loaded.
   xcrun simctl shutdown $udid 2>/dev/null || true

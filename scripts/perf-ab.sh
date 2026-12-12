@@ -117,7 +117,16 @@ simulator SDK $(xcrun --sdk iphonesimulator --show-sdk-build-version)"
 
   # --measure: both of the host's slots held (PLAIN_REMOTE_SLOTS=2), so no other queued job runs.
   source $T/sim.zsh
-  sim_set_claim
+  PLAIN_SIM_SET=1 sim_set_claim
+  if [[ -n ${PLAIN_SIM_SETS:-} ]]; then
+    [[ $PLAIN_SIM_SETS =~ '^[1-9][0-9]*$' ]] || { print -u2 "perf-ab: PLAIN_SIM_SETS must be a positive integer: $PLAIN_SIM_SETS"; exit 2; }
+    sim_sets=$PLAIN_SIM_SETS
+  else
+    sim_sets=$(_sim_set_pin_sets)
+  fi
+  if (( sim_sets >= 2 )); then
+    sim_set_claim_extra 2
+  fi
   trap sim_set_release_devices EXIT
   trap 'exit 130' INT; trap 'exit 143' TERM; trap 'exit 129' HUP
   duo_type=com.apple.CoreSimulator.SimDeviceType.iPhone-Duo

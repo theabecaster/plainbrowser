@@ -47,17 +47,24 @@ mkdir -p $out/raw $out/framed
 
 sim_set_claim
 server=""
+duo_open=""
 cleanup() {
   local u
+  if [[ -n $duo_open ]]; then
+    scripts/duo-fold.sh "$duo_open" Closed >/dev/null 2>&1 \
+      || print -u2 "store-shots: could not fold $duo_open back Closed on exit"
+    duo_open=""
+  fi
   for u in $SIM_SET_USED; do
-    [[ -n $u ]] && { xcrun simctl status_bar "$u" clear 2>/dev/null || true; }
+    [[ -n $u ]] || continue
+    xcrun simctl status_bar "$u" clear 2>/dev/null || true
   done
   sim_set_release_devices
   [[ -n $server ]] && kill $server 2>/dev/null || true
-  rm -rf $out/cert
+  rm -rf "$out/cert" 2>/dev/null || true
 }
 trap cleanup EXIT
-trap 'exit 130' INT TERM HUP
+trap 'exit 130' INT; trap 'exit 143' TERM; trap 'exit 129' HUP
 
 # The made-up web: a certificate for its hosts and the proxy that serves them.
 rm -rf $out/cert
@@ -84,6 +91,7 @@ for key in ${(s:,:)only}; do
   if [[ $key == duo ]]; then
     scripts/duo-fold.sh "$name" Open > $out/raw/duo-fold.log 2>&1 \
       || { print -u2 "duo: Device Hub could not open the fold (see $out/raw/duo-fold.log); skipped"; failed=1; xcrun simctl status_bar $udid clear 2>/dev/null || true; xcrun simctl shutdown $udid 2>/dev/null || true; continue; }
+    duo_open=$name
     sleep 3
   fi
   dir=$out/raw/$key
@@ -107,6 +115,7 @@ for key in ${(s:,:)only}; do
   if [[ $key == duo ]]; then
     scripts/duo-fold.sh "$name" Closed >> $out/raw/duo-fold.log 2>&1 \
       || print -u2 "duo: could not fold Duo back Closed (see $out/raw/duo-fold.log)"
+    duo_open=""
   fi
   xcrun simctl status_bar $udid clear 2>/dev/null || true
   xcrun simctl shutdown $udid 2>/dev/null || true

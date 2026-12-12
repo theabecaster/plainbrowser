@@ -372,19 +372,28 @@ func (e *Env) recordOp(ctx context.Context, q db.Querier, command string, accoun
 }
 
 // claimHold is the bucket writes' first check in their transaction, under
-// the account's lock: the op's claim is still pending. It takes no lock on
+// the account's lock: the op's claim is still pending; and whether an
+// attempt marked it. It takes no lock on
 // the row: the fence (committed apart) and the final write (only while
 // pending) decide.
 func (e *Env) claimHold(ctx context.Context, tx pgx.Tx) error {
 	if e.op == nil || !e.op.claim {
 		return nil
 	}
-	var ok bool
-	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM ops_log WHERE `+claimIs+`)`, e.op.claimArgs()...).Scan(&ok); err != nil {
+	// The claim's mark too, read fresh on every transaction attempt under
+	// the account's lock: an attempt that marked it while this one waited
+	// for that lock (one that lost its op lock) may have made the bucket
+	// step, so this one repeats it (Recorder.Repeat), the repairs included.
+	var marked bool
+	err := tx.QueryRow(ctx, `SELECT coalesce(op_bucket, false) FROM ops_log WHERE `+claimIs, e.op.claimArgs()...).Scan(&marked)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return errOpUsed
+	}
+	if err != nil {
 		return err
 	}
-	if !ok {
-		return errOpUsed
+	if e.op.rec != nil {
+		e.op.rec.Repeat = marked
 	}
 	return nil
 }

@@ -23,22 +23,23 @@ final class TabSwipe: NSObject, UIGestureRecognizerDelegate {
     /// Lands once the page is visibly at rest (`Signposts.visualSettle`), so the hand-off to the new
     /// tab, and the page taking touches, does not wait out the spring's sub-point tail.
     private let driver = SpringDriver(spring: Motion.tabSwitchSpring, restDistance: CGFloat(Signposts.visualSettle))
-    private var swipe: Swipe? {
-        didSet { reportSwitching() }
-    }
+    private var swipe: Swipe?
     /// Next Tab / Previous Tab presses that came while a switch was running, in order (1 next,
     /// -1 previous): each one moves one more tab when the slide before it ends, as Safari's keys
     /// do. A press is never dropped because a slide was still settling, and none is netted
     /// against another (at the last tab, Next then Previous is not nothing).
-    private var queuedSteps: [Int] = [] {
-        didSet { reportSwitching() }
-    }
-    /// Set while a finished switch hands its page over: the handoff's own `cancel` (through
-    /// `show`) must not drop the presses waiting behind it.
-    private var handingOver = false
+    private var queuedSteps: [Int] = []
+    /// A `runQueuedStep` dispatch is pending on the main queue.
+    private var isQueuedStepScheduled = false
+    /// Between popping a step from `queuedSteps` and starting its slide, so `isSwitchingTabs`
+    /// never dips to false between consecutive queued switches.
+    private var isStartingQueuedStep = false
     #if DEBUG
     /// Unit tests only: holds the first slide's handoff without the launch argument.
     var holdsEndForTests = false
+    /// Unit tests only: when false, a queued press stays behind the held slide instead of
+    /// releasing it immediately, modelling an in-flight spring before settlement.
+    var releasesHoldOnQueueForTests = true
     /// Isolated Debug test hold: waits at the slide's end until a press queues or
     /// `TestIsolation.tabSwitchHoldLimit` passes.
     private var heldFinish: (swipe: Swipe, target: CGFloat, timer: Task<Void, Never>)?
@@ -105,7 +106,7 @@ final class TabSwipe: NSObject, UIGestureRecognizerDelegate {
 
     var isActive: Bool { swipe != nil || mode != .none }
     /// A tab switch is running or presses are waiting behind it.
-    var isSwitchingTabs: Bool { swipe != nil || !queuedSteps.isEmpty }
+    var isSwitchingTabs: Bool { swipe != nil || !queuedSteps.isEmpty || isStartingQueuedStep }
     /// The neighbour a running swipe is sliding toward, if any.
     var targetTabID: TabID? { swipe?.neighbour?.id }
 
@@ -147,14 +148,20 @@ final class TabSwipe: NSObject, UIGestureRecognizerDelegate {
             let rules = browser.currentRules()
             gestureRules = rules
             if abs(velocity.x) > abs(velocity.y) || swipe != nil {
+                // A finger gesture on the bar takes over from any queued key/menu presses.
+                queuedSteps = []
                 if rules.barSwipeSwitchesTabs || swipe != nil {
                     beginTabSwipe()
                 } else {
                     beginBump(vertical: false)
                 }
+                reportSwitching()
             } else if browser.chromeOnTop {
                 // No swipe up from a top bar: nothing moves, and the pill's tap has lost the touch.
             } else if rules.swipeUpOpensGallery {
+                // Swiping up to the gallery takes over from any queued key/menu presses.
+                queuedSteps = []
+                reportSwitching()
                 mode = .gallery
                 galleryLatch.reset()
                 Haptic.threshold.prepare(in: view)
@@ -167,6 +174,9 @@ final class TabSwipe: NSObject, UIGestureRecognizerDelegate {
                 // moves both, in the same frame, to the end of the run.
                 galleryTransition?.onProgress = { [weak browser] in browser?.setChromeGalleryProgress($0) }
             } else {
+                // A finger gesture on the bar takes over from any queued key/menu presses.
+                queuedSteps = []
+                reportSwitching()
                 beginBump(vertical: true)
             }
         case .changed:
@@ -288,6 +298,7 @@ final class TabSwipe: NSObject, UIGestureRecognizerDelegate {
         swipe.preview.isHidden = true
         browser.pageClip.insertSubview(swipe.preview, aboveSubview: browser.webContainer)
         self.swipe = swipe
+        reportSwitching()
         Haptic.threshold.prepare(in: browser.view)
         Haptic.selection.prepare(in: browser.view)
     }
@@ -429,8 +440,7 @@ final class TabSwipe: NSObject, UIGestureRecognizerDelegate {
     }
 
     /// Springs the page to `target` (0 back, ±width onto the neighbour or card), from where it is.
-    /// `slow`: a UI test's 3 s slide (`TestIsolation.slowsTabSwitch`), never a user's.
-    private func settle(to target: CGFloat, velocity: CGFloat, slow: Bool = false) {
+    private func settle(to target: CGFloat, velocity: CGFloat) {
         guard let swipe, let browser else { return }
         let width = browser.webContainer.bounds.width
         swipe.target = target
@@ -443,7 +453,7 @@ final class TabSwipe: NSObject, UIGestureRecognizerDelegate {
         driver.jump(to: swipe.offset)
         let isCard = swipe.isNewTabCard
         let direction = direction
-        driver.animate(to: target, velocity: velocity, spring: slow ? Motion.tabSwitchSlowTestSpring : nil, in: browser.view, onFrame: { [weak self] value in
+        driver.animate(to: target, velocity: velocity, in: browser.view, onFrame: { [weak self] value in
             guard let self, let swipe = self.swipe, let browser = self.browser else { return }
             swipe.offset = value
             if isCard {
@@ -500,7 +510,10 @@ final class TabSwipe: NSObject, UIGestureRecognizerDelegate {
         #endif
         guard let swipe, let browser else { return }
         self.swipe = nil
-        defer { if !queuedSteps.isEmpty { runQueuedStep() } }
+        defer {
+            if !queuedSteps.isEmpty, !browser.duo.isResizing { runQueuedStep() }
+            reportSwitching()
+        }
         let signposter = Signposts.signposter
         let tabs = browser.session.tabs
         if target != 0, let neighbour = swipe.neighbour,
@@ -510,9 +523,7 @@ final class TabSwipe: NSObject, UIGestureRecognizerDelegate {
             let cover = swipe.attachedLive ? nil : swipe.preview.subviews.first
             // The neighbour's web view moves from the preview to the page container (no reload).
             let handoff = signposter.beginInterval(Signposts.tabSwipeHandoff)
-            handingOver = true
             browser.completeTabSwipe(to: neighbour, cover: cover)
-            handingOver = false
             reset(swipe, browser: browser, detachingNeighbour: false)
             signposter.endInterval(Signposts.tabSwipeHandoff, handoff)
             signposter.endInterval(Signposts.tabSwipe, swipe.interval)
@@ -520,9 +531,7 @@ final class TabSwipe: NSObject, UIGestureRecognizerDelegate {
             signposter.emitEvent(Signposts.tabSwipeEnd, "switched")
         } else if target != 0, swipe.isNewTabCard {
             reset(swipe, browser: browser, detachingNeighbour: false)
-            handingOver = true
             browser.openNewTabFromSwipe()
-            handingOver = false
             signposter.endInterval(Signposts.tabSwipe, swipe.interval)
             if let settle = swipe.settleInterval { signposter.endInterval(Signposts.tabSwipeSettle, settle) }
             signposter.emitEvent(Signposts.tabSwipeEnd, "newTab")
@@ -546,13 +555,15 @@ final class TabSwipe: NSObject, UIGestureRecognizerDelegate {
     }
 
     /// Next Tab / Previous Tab from the tabs menu or a key: the same motion as a swipe, with no
-    /// finger. Pressed while a switch is running, it waits its turn (`queuedSteps`).
+    /// finger. Pressed while a switch is running (or a window resize is in flight), it waits its
+    /// turn (`queuedSteps`).
     func switchTab(side: Int) {
-        guard swipe == nil, queuedSteps.isEmpty else {
+        guard swipe == nil, queuedSteps.isEmpty, browser?.duo.isResizing != true else {
             queuedSteps.append(side)
+            reportSwitching()
             #if DEBUG
             BrowserWindow.tabSwitchQueued?()
-            releaseHeldFinish()
+            if browser?.duo.isResizing != true, releasesHoldOnQueueForTests { releaseHeldFinish() }
             #endif
             return
         }
@@ -560,13 +571,34 @@ final class TabSwipe: NSObject, UIGestureRecognizerDelegate {
     }
 
     private func startSwitch(side: Int, fromQueue: Bool = false) {
-        guard let browser, browser.currentTab != nil else {
+        guard let browser, let current = browser.currentTab else {
             queuedSteps = []
+            isStartingQueuedStep = false
+            reportSwitching()
             return
         }
+        let neighbours = browser.session.tabs.neighbours(of: current.id)
+        let hasNeighbour = (side > 0 ? neighbours.next : neighbours.previous) != nil
+        guard hasNeighbour else {
+            isStartingQueuedStep = false
+            if fromQueue, !queuedSteps.isEmpty {
+                runQueuedStep()
+            } else {
+                reportSwitching()
+            }
+            return
+        }
+        // Moving away from the tab on screen (for example, a queued Previous after the New Tab
+        // handoff opened the search field): close address editing first so the empty field does
+        // not stay focused over the next tab's page.
+        if browser.isEditingAddress { browser.endAddressEditing() }
         beginTabSwipe()
         mode = .none
-        guard let swipe else { return }
+        isStartingQueuedStep = false
+        guard let swipe else {
+            reportSwitching()
+            return
+        }
         #if DEBUG
         swipe.holdsEnd = !fromQueue && (TestIsolation.holdsTabSwitch || holdsEndForTests)
         #endif
@@ -576,47 +608,83 @@ final class TabSwipe: NSObject, UIGestureRecognizerDelegate {
             return
         }
         apply(swipe, browser: browser)
-        settle(to: -CGFloat(side) * browser.webContainer.bounds.width, velocity: 0, slow: TestIsolation.slowsTabSwitch)
+        settle(to: -CGFloat(side) * browser.webContainer.bounds.width, velocity: 0)
     }
 
     /// The next queued press, once the slide before it has handed over (the next run of the main
-    /// loop, so the new tab is in place before it moves again).
+    /// loop, so the new tab is in place before it moves again). Each step resolves against the
+    /// actual current tab; any step with no neighbour on that side is dropped and the next runs.
     private func runQueuedStep() {
+        guard !isQueuedStepScheduled else { return }
+        isQueuedStepScheduled = true
         DispatchQueue.main.async { [weak self] in
-            guard let self, self.swipe == nil, !self.queuedSteps.isEmpty else { return }
-            self.startSwitch(side: self.queuedSteps.removeFirst(), fromQueue: true)
+            guard let self else { return }
+            self.isQueuedStepScheduled = false
+            guard self.swipe == nil, !self.queuedSteps.isEmpty, self.browser?.duo.isResizing != true else { return }
+            self.isStartingQueuedStep = true
+            defer {
+                self.isStartingQueuedStep = false
+                self.reportSwitching()
+            }
+            guard let browser = self.browser, let current = browser.currentTab else {
+                self.queuedSteps = []
+                return
+            }
+            let neighbours = browser.session.tabs.neighbours(of: current.id)
+            while !self.queuedSteps.isEmpty {
+                let side = self.queuedSteps.removeFirst()
+                if (side > 0 ? neighbours.next : neighbours.previous) != nil {
+                    self.startSwitch(side: side, fromQueue: true)
+                    return
+                }
+            }
         }
     }
 
-    #if DEBUG
     private var reportedSwitching = false
-    #endif
-    /// Isolated Debug test runs: whether a tab switch is running or waiting (the test marker's
-    /// `swiping:`), so a UI test sends its next key once the last one's slide is over.
+    /// Refreshes button/menu state (and, in isolated Debug runs, the test marker's `swiping:`)
+    /// whenever a tab switch starts or the slide and its queue finish.
     private func reportSwitching() {
-        #if DEBUG
         let switching = isSwitchingTabs
         guard switching != reportedSwitching else { return }
         reportedSwitching = switching
+        #if DEBUG
         BrowserWindow.tabSwitchChanged?(switching)
         #endif
+        browser?.tabSwitchStateDidChange()
+    }
+
+    /// Ends the running slide visually without dropping queued presses. When `resume` is true and
+    /// presses are waiting, schedules them to run once the current tab settles; callers that wait
+    /// on layout (a window resize) pass `resume: false` and call `resumeQueuedSteps()` on settle.
+    func cancelSlide(resume: Bool = true) {
+        #if DEBUG
+        cancelHeldFinish()
+        #endif
+        if let swipe, let browser {
+            driver.stop()
+            self.swipe = nil
+            mode = .none
+            reset(swipe, browser: browser, detachingNeighbour: true)
+            Signposts.signposter.endInterval(Signposts.tabSwipe, swipe.interval)
+            if let settle = swipe.settleInterval { Signposts.signposter.endInterval(Signposts.tabSwipeSettle, settle) }
+            Signposts.signposter.emitEvent(Signposts.tabSwipeEnd, "cancelled")
+        }
+        if resume, !queuedSteps.isEmpty, browser?.duo.isResizing != true { runQueuedStep() }
+        reportSwitching()
+    }
+
+    /// Resumes queued presses held across a visual interruption (a window resize's completion).
+    func resumeQueuedSteps() {
+        guard swipe == nil, !queuedSteps.isEmpty, browser?.duo.isResizing != true else { return }
+        runQueuedStep()
     }
 
     /// Ends any swipe at once, where it would go back (the page is about to change under it).
     /// Presses waiting their turn go too.
     func cancel() {
-        #if DEBUG
-        cancelHeldFinish()
-        #endif
-        if !handingOver { queuedSteps = [] }
-        guard let swipe, let browser else { return }
-        driver.stop()
-        self.swipe = nil
-        mode = .none
-        reset(swipe, browser: browser, detachingNeighbour: true)
-        Signposts.signposter.endInterval(Signposts.tabSwipe, swipe.interval)
-        if let settle = swipe.settleInterval { Signposts.signposter.endInterval(Signposts.tabSwipeSettle, settle) }
-        Signposts.signposter.emitEvent(Signposts.tabSwipeEnd, "cancelled")
+        queuedSteps = []
+        cancelSlide(resume: false)
     }
 }
 

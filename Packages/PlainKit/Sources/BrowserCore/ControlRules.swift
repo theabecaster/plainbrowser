@@ -388,15 +388,17 @@ public struct ControlRules: Sendable, Equatable {
     /// Always, as New Tab.
     public var menuNewPrivateTab: Bool { true }
 
-    /// A pair shown with 2 or more tabs in the list; each dims at its end.
+    /// A pair shown with 2 or more tabs in the list; each dims at its end unless a tab switch is
+    /// running or queued (keys and the menu agree: presses queue and resolve against the tab on
+    /// screen when their turn comes).
     public var menuPreviousTab: ControlVisibility {
         guard state.listCount >= 2 else { return .hidden }
-        return state.hasPrevious ? .shown : .dimmed
+        return state.hasPrevious || state.isSwitchingTabs ? .shown : .dimmed
     }
 
     public var menuNextTab: ControlVisibility {
         guard state.listCount >= 2 else { return .hidden }
-        return state.hasNext ? .shown : .dimmed
+        return state.hasNext || state.isSwitchingTabs ? .shown : .dimmed
     }
 
     /// The gallery from the menu, with the swipe up's predicate. With side tabs too, as the button

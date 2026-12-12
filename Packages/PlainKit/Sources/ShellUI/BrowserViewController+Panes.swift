@@ -735,6 +735,19 @@ extension BrowserViewController {
     /// Desktop or mobile: the pool holds its checks until the completion, then each page on
     /// screen follows its pane's new size once it settles (`WebViewPool.panesDidChange()`).
     func windowWillResize(to size: CGSize, with coordinator: any UIViewControllerTransitionCoordinator) {
+        let generation = beginWindowResize(to: size)
+        coordinator.animate(alongsideTransition: { [weak self] _ in
+            guard let self else { return }
+            DuoUIState.logger.notice("fold layout pass \(Int(self.view.bounds.width))x\(Int(self.view.bounds.height))")
+            updateDuoLayout()
+            view.layoutIfNeeded()
+        }, completion: { [weak self] _ in
+            self?.endWindowResize(generation: generation)
+        })
+    }
+
+    @discardableResult
+    func beginWindowResize(to size: CGSize) -> Int {
         let signposter = Signposts.signposter
         if let interval = duo.resizeInterval { signposter.endInterval(Signposts.foldTransition, interval, "replaced") }
         duo.resizeInterval = signposter.beginInterval(
@@ -747,33 +760,32 @@ extension BrowserViewController {
         setTurnAnchors()
         duo.isResizing = true
         duo.resizeGeneration += 1
-        let generation = duo.resizeGeneration
-        tabsUI.swipe.cancel()
+        // Window bounds are changing: end the visual slide without dropping queued presses, which
+        // resume from `endWindowResize(generation:)` once the resize settles.
+        tabsUI.swipe.cancelSlide(resume: false)
         // A drag or settle of the side pane's divider stops: the window's width rides the
         // transition, mapped to the new bounds (`SidePaneDividerGeometry.rest(for:)`).
         sidePaneUI.divider?.cancel()
         session.pool.panesWillChange()
-        coordinator.animate(alongsideTransition: { [weak self] _ in
-            guard let self else { return }
-            DuoUIState.logger.notice("fold layout pass \(Int(self.view.bounds.width))x\(Int(self.view.bounds.height))")
-            updateDuoLayout()
-            view.layoutIfNeeded()
-        }, completion: { [weak self] _ in
-            guard let self, generation == duo.resizeGeneration else { return }
-            duo.isResizing = false
-            updateDuoLayout()
-            syncPanes()
-            updatePageInsets()
-            for index in shownPanes where index != session.tabs.focusedPane {
-                if let id = session.tabs.panes[index], let tab = session.tabs.existingTab(id) { applyOtherPaneInsets(to: tab) }
-            }
-            if let interval = duo.resizeInterval {
-                signposter.endInterval(Signposts.foldTransition, interval)
-                duo.resizeInterval = nil
-            }
-            keepTurnAnchors()
-            session.pool.panesDidChange()
-        })
+        return duo.resizeGeneration
+    }
+
+    func endWindowResize(generation: Int) {
+        guard generation == duo.resizeGeneration else { return }
+        duo.isResizing = false
+        updateDuoLayout()
+        syncPanes()
+        updatePageInsets()
+        for index in shownPanes where index != session.tabs.focusedPane {
+            if let id = session.tabs.panes[index], let tab = session.tabs.existingTab(id) { applyOtherPaneInsets(to: tab) }
+        }
+        if let interval = duo.resizeInterval {
+            Signposts.signposter.endInterval(Signposts.foldTransition, interval)
+            duo.resizeInterval = nil
+        }
+        keepTurnAnchors()
+        session.pool.panesDidChange()
+        tabsUI.swipe.resumeQueuedSteps()
     }
 }
 

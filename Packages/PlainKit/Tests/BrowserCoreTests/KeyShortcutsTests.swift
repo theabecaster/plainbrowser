@@ -167,4 +167,30 @@ import Testing
         #expect(ControlRules(atEnd).allows(.nextTab))
         #expect(ControlRules(atEnd).allows(.previousTab))
     }
+
+    @Test func tabsMenuNextAndPreviousFollowSwitchingTabs() {
+        var atStart = Self.page(hasNext: true, listCount: 3)
+        #expect(ControlRules(atStart).menuPreviousTab == .dimmed)
+        #expect(ControlRules(atStart).menuNextTab == .shown)
+
+        atStart.isSwitchingTabs = true
+        #expect(ControlRules(atStart).menuPreviousTab == .shown)
+        #expect(ControlRules(atStart).menuNextTab == .shown)
+
+        var atEnd = Self.page(hasNext: false, listCount: 3)
+        atEnd.hasPrevious = true
+        #expect(ControlRules(atEnd).menuPreviousTab == .shown)
+        #expect(ControlRules(atEnd).menuNextTab == .dimmed)
+
+        atEnd.isSwitchingTabs = true
+        #expect(ControlRules(atEnd).menuPreviousTab == .shown)
+        #expect(ControlRules(atEnd).menuNextTab == .shown)
+
+        for count in [0, 1] {
+            var tooFew = Self.page(hasNext: false, listCount: count)
+            tooFew.isSwitchingTabs = true
+            #expect(ControlRules(tooFew).menuPreviousTab == .hidden)
+            #expect(ControlRules(tooFew).menuNextTab == .hidden)
+        }
+    }
 }

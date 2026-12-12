@@ -82,12 +82,16 @@ import WebEngine
         #expect(browser.currentTab === a)
         #expect(!browser.allowsShortcut(.previousTab))
         #expect(browser.allowsShortcut(.nextTab))
+        #expect(browser.rules.menuPreviousTab == .dimmed)
+        #expect(browser.rules.menuNextTab == .shown)
 
         browser.tabsUI.swipe.holdsEndForTests = true
         browser.tabsUI.swipe.switchTab(side: 1)
         #expect(browser.tabsUI.swipe.isSwitchingTabs)
         #expect(browser.tabsUI.swipe.targetTabID == b.id)
         #expect(browser.allowsShortcut(.previousTab))
+        #expect(browser.rules.menuPreviousTab == .shown)
+        #expect(browser.rules.menuNextTab == .shown)
 
         browser.perform(.previousTab)
         #expect(browser.currentTab === b)
@@ -97,7 +101,120 @@ import WebEngine
         #expect(browser.currentTab === a)
         #expect(!browser.tabsUI.swipe.isSwitchingTabs)
         #expect(!browser.allowsShortcut(.previousTab))
+        #expect(browser.rules.menuPreviousTab == .dimmed)
+        #expect(browser.rules.menuNextTab == .shown)
         #expect(browser.session.tabs.entry(c.id) != nil)
+    }
+
+    @Test func closingTheDestinationKeepsTheQueuedPress() async throws {
+        let browser = try makeBrowser()
+        defer { browser.tabsUI.swipe.cancel() }
+        #expect(browser.webContainer.bounds.width > 0)
+
+        let a = browser.session.tabs.newTab()
+        let b = browser.session.tabs.newTab()
+        let c = browser.session.tabs.newTab()
+        browser.show(a)
+        #expect(browser.currentTab === a)
+
+        // Hold the first slide before settlement while a second Next queues behind it.
+        browser.tabsUI.swipe.holdsEndForTests = true
+        browser.tabsUI.swipe.releasesHoldOnQueueForTests = false
+        browser.tabsUI.swipe.switchTab(side: 1)
+        #expect(browser.tabsUI.swipe.isSwitchingTabs)
+        #expect(browser.tabsUI.swipe.targetTabID == b.id)
+
+        browser.tabsUI.swipe.switchTab(side: 1)
+        #expect(browser.currentTab === a)
+        #expect(browser.tabsUI.swipe.targetTabID == b.id)
+        #expect(browser.tabsUI.swipe.isSwitchingTabs)
+
+        // Closing the in-flight destination ends the visual slide while keeping the queued Next,
+        // which then advances from A to C once B is gone.
+        browser.closeTab(b, offer: .undoOnly)
+        #expect(browser.currentTab === a)
+        #expect(browser.tabsUI.swipe.targetTabID == nil)
+        #expect(browser.tabsUI.swipe.isSwitchingTabs)
+
+        await drainMainQueue()
+        #expect(browser.currentTab === c)
+        #expect(!browser.tabsUI.swipe.isSwitchingTabs)
+    }
+
+    @Test func aResizeKeepsTheQueuedPress() async throws {
+        let browser = try makeBrowser()
+        defer { browser.tabsUI.swipe.cancel() }
+        #expect(browser.webContainer.bounds.width > 0)
+
+        let a = browser.session.tabs.newTab()
+        let b = browser.session.tabs.newTab()
+        let c = browser.session.tabs.newTab()
+        browser.show(a)
+        #expect(browser.currentTab === a)
+
+        browser.tabsUI.swipe.holdsEndForTests = true
+        browser.tabsUI.swipe.releasesHoldOnQueueForTests = false
+        browser.tabsUI.swipe.switchTab(side: 1)
+        browser.tabsUI.swipe.switchTab(side: 1)
+        #expect(browser.currentTab === a)
+        #expect(browser.tabsUI.swipe.targetTabID == b.id)
+        #expect(browser.tabsUI.swipe.isSwitchingTabs)
+
+        // Starting a window resize ends the visual slide without dropping the queued press, and
+        // holds the queue until the resize completion settles.
+        let generation = browser.beginWindowResize(to: CGSize(width: 844, height: 390))
+        #expect(browser.tabsUI.swipe.targetTabID == nil)
+        #expect(browser.tabsUI.swipe.isSwitchingTabs)
+        #expect(browser.currentTab === a)
+
+        await drainMainQueue()
+        #expect(browser.currentTab === a)
+        #expect(browser.tabsUI.swipe.isSwitchingTabs)
+
+        browser.view.frame = CGRect(x: 0, y: 0, width: 844, height: 390)
+        browser.view.layoutIfNeeded()
+        browser.endWindowResize(generation: generation)
+
+        await drainMainQueue()
+        #expect(browser.currentTab === b)
+        #expect(!browser.tabsUI.swipe.isSwitchingTabs)
+        #expect(browser.session.tabs.entry(c.id) != nil)
+    }
+
+    @Test func aQueuedStepAwayFromTheNewTabEndsEditing() async throws {
+        let browser = try makeBrowser()
+        defer { browser.tabsUI.swipe.cancel() }
+        browser.endAddressEditing()
+        #expect(!browser.isEditingAddress)
+
+        let a = browser.session.tabs.newTab()
+        let b = browser.session.tabs.newTab()
+        browser.show(a)
+        #expect(browser.currentTab === a)
+
+        // Queue Previous behind a held switch, then hand off through openNewTabFromSwipe (as a New
+        // Tab card landing does) and leave the New Tab editing before the queued Previous runs.
+        browser.tabsUI.swipe.holdsEndForTests = true
+        browser.tabsUI.swipe.switchTab(side: 1)
+        browser.tabsUI.swipe.switchTab(side: -1)
+        #expect(browser.currentTab === b)
+        #expect(browser.tabsUI.swipe.isSwitchingTabs)
+
+        browser.openNewTabFromSwipe()
+        let newTab = try #require(browser.currentTab)
+        #expect(newTab !== a && newTab !== b)
+        #expect(browser.tabsUI.swipe.isSwitchingTabs)
+        // Without a window, UITextField.becomeFirstResponder() returns false in beginAddressEditing;
+        // set the editing layout directly to match an on-screen New Tab handoff.
+        browser.applyEditingLayout(true, animated: false)
+        #expect(browser.isEditingAddress)
+        #expect(browser.pill.isEditing)
+
+        await drainMainQueue()
+        #expect(browser.currentTab === b)
+        #expect(!browser.isEditingAddress)
+        #expect(!browser.pill.isEditing)
+        #expect(!browser.tabsUI.swipe.isSwitchingTabs)
     }
 }
 #endif

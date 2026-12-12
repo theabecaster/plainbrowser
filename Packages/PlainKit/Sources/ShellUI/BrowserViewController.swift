@@ -1360,6 +1360,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     /// address: if its site can't be found, Plain corrects it, offers sites or searches
     /// (`+DidYouMean`).
     func load(_ url: URL, kind: VisitKind = .link, typed: String? = nil) {
+        // Navigating the page under the user's action drops any running tab slide and its queue.
+        tabsUI.swipe.cancel()
         // A new address replaces the page the launch picture shows.
         dropLaunchCover(animated: true)
         let tab = tabForSubmittedAddress()
@@ -2042,12 +2044,16 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
 
     func goBack() {
         guard canGoBack else { return Haptic.nothingThere.play() }
+        // Going back under the user's action drops any running tab slide and its queued presses.
+        tabsUI.swipe.cancel()
         Signposts.signposter.emitEvent(Signposts.navBack)
         performBack()
     }
 
     func goForward() {
         guard let tab = currentTab, !isShowingReader, tab.canGoForward else { return Haptic.nothingThere.play() }
+        // Going forward under the user's action drops any running tab slide and its queued presses.
+        tabsUI.swipe.cancel()
         Signposts.signposter.emitEvent(Signposts.navForward)
         dropLaunchCover(animated: true)
         tab.goForward()

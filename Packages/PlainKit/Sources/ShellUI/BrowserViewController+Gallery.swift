@@ -122,6 +122,8 @@ extension BrowserViewController: GalleryHost {
                   privateCount: session.tabs.userTabCount(private: true)
               )
         else { return nil }
+        // Opening the tab switcher takes over from any running tab slide and its queued presses.
+        tabsUI.swipe.cancel()
         let tabs = galleryTabs()
         tabs.setShowingProfile(profile)
         tabs.setShowingPrivateTabs(showsPrivate)

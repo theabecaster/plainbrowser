@@ -88,6 +88,8 @@ extension BrowserViewController {
         let title = step.title.isEmpty ? host ?? step.url.absoluteString : step.title
         let action = UIAction(title: title, subtitle: step.title.isEmpty ? nil : host) { [weak self, weak tab] _ in
             guard let self, let tab, tab === currentTab else { return }
+            // Jumping in history under the user's action drops any running tab slide and its queue.
+            tabsUI.swipe.cancel()
             Signposts.signposter.emitEvent(Signposts.historyJump, "\(step.offset)")
             if isShowingReader { closeReader(animated: false) }
             dropLaunchCover(animated: true)
@@ -211,8 +213,8 @@ extension BrowserViewController {
         let rules = self.rules
         var names: [String] = []
         if rules.acceptsBarGestures, rules.barSwipeSwitchesTabs {
-            if rules.state.hasPrevious { names.append("Previous Tab") }
-            if rules.state.hasNext { names.append("Next Tab") }
+            if rules.menuPreviousTab.isEnabled { names.append("Previous Tab") }
+            if rules.menuNextTab.isEnabled { names.append("Next Tab") }
             if rules.offersNewTabCard { names.append("New Tab") }
         }
         if rules.menuShowAllTabs { names.append("Show All Tabs") }
@@ -223,7 +225,7 @@ extension BrowserViewController {
                 switch name {
                 case "Previous Tab": tabsUI.swipe.switchTab(side: -1)
                 case "Next Tab": tabsUI.swipe.switchTab(side: 1)
-                case "New Tab": openNewTabFromSwipe()
+                case "New Tab": openNewTab(private: showsPrivateMode)
                 default: presentGallery(source: "accessibility")
                 }
                 return true

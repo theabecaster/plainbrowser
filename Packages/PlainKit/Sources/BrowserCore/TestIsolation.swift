@@ -83,12 +83,6 @@ public nonisolated enum TestIsolation {
         noted?(event)
     }
 
-    /// `-PlainUITestSlowTabSwitch`, isolated runs only: Next Tab / Previous Tab slides take 3 s,
-    /// so a UI test's second key press surely lands while the first slide runs (the queued
-    /// press, `TabSwipe`). Users' slides never change.
-    public static let slowsTabSwitch = isActive
-        && ProcessInfo.processInfo.arguments.contains("-PlainUITestSlowTabSwitch")
-
     /// `-PlainHoldTabSwitch`, isolated Debug runs only (`TabSwipe` reads it behind a Debug-only
     /// guard): holds the first slide of a Next Tab / Previous Tab switch at its end until another
     /// press queues behind it (or `tabSwitchHoldLimit` passes), so queued-press tests overlap
@@ -97,8 +91,8 @@ public nonisolated enum TestIsolation {
         && ProcessInfo.processInfo.arguments.contains("-PlainHoldTabSwitch")
 
     /// Upper bound for `-PlainHoldTabSwitch`: if a test fails to queue a second press, the held
-    /// slide still hands over after 10 s rather than stalling indefinitely.
-    public static let tabSwitchHoldLimit: Duration = .seconds(10)
+    /// slide still hands over after 30 s rather than stalling indefinitely.
+    public static let tabSwitchHoldLimit: Duration = .seconds(30)
 
     /// `-PlainResetStore` with `-PlainTestStore`.
     public static let resetRequested = mode == .testStore

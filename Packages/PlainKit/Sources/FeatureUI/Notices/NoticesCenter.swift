@@ -1556,6 +1556,18 @@ public final class NoticesCenter {
             switch error {
             case .changed(let moved):
                 await handleChanged(moved, id: id, at: started, generation: generation)
+            case .moved(let entry):
+                // The target changed without a decision (deploy overlap: `current` is false).
+                // Apply the server's entry through the ledger and keep the draft with its original
+                // target, as `changed` does when the entry cannot be appealed.
+                apply(.entry(entry), at: started)
+                if let held = ledger.entry(id), !isDrawable(held) {
+                    await acknowledge([held], stillShown: { [weak self] in self?.isShown($0) ?? false })
+                    guard generation == self.generation else { return }
+                }
+                if (drafts[id] ?? "").isEmpty { targets[id] = nil }
+                flushDrafts()
+                appeals[id] = ledger.entry(id).map { $0.current && $0.canAppeal } == true ? .failed(.couldNotSend) : nil
             case .appealExists(let entry):
                 // A lost answer: the appeal is in, on the decision the words were sent against
                 // (the server checks the decision first). At the same revision only a waiting

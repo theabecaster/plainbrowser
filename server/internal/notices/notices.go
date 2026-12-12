@@ -75,6 +75,9 @@ type Service struct {
 
 	// betweenSteps, in tests only, runs between a send's mark and its send.
 	betweenSteps func()
+	// afterReadEvents, in tests only, runs inside HandleList and HandleOne after
+	// reading events and before currency, comment visibility, appeals and unseen.
+	afterReadEvents func()
 	// sendLimit and batchLimit, set by tests only, replace sendTimeout and
 	// batchTimeout.
 	sendLimit, batchLimit time.Duration
@@ -346,70 +349,79 @@ func (s *Service) HandleList(w http.ResponseWriter, r *http.Request) error {
 		where = ` AND changed_at <= $3 AND (g > $4 OR (g = $4 AND (changed_at < $5 OR (changed_at = $5 AND id < $6))))`
 		args = append(args, after.g, after.at, after.id)
 	}
-	rows, err := s.Pool.Query(ctx, `SELECT `+modevents.Columns+`, g FROM (SELECT *, `+group+` AS g FROM mod_events WHERE `+listed+`) x
-		WHERE true`+where+` ORDER BY g, changed_at DESC, id DESC LIMIT $2`, args...)
-	if err != nil {
-		return err
-	}
-	type withG struct {
-		ev *modevents.Event
-		g  int
-	}
-	list, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (withG, error) {
-		var x withG
-		ev, err := modevents.Scan(row, &x.g)
-		x.ev = ev
-		return x, err
-	})
-	if err != nil {
-		return err
-	}
+	var out []*Notice
 	var next *string
-	if len(list) > pageSize {
-		list = list[:pageSize]
-		last := list[pageSize-1]
-		c := cursor{asOf: asOf, g: last.g, at: last.ev.ChangedAt, id: last.ev.ID}.String()
-		next = &c
-	}
-	var check []ids.ID
-	var checkComments []ids.ID
-	for _, x := range list {
-		if x.ev.Kind != modevents.KindReport {
-			check = append(check, x.ev.ID)
-		}
-		if needsCommentCheck(x.ev) {
-			checkComments = append(checkComments, *x.ev.Comment)
-		}
-	}
-	current, err := modevents.CurrentAll(ctx, s.Pool, check)
-	if err != nil {
-		return err
-	}
-	now := s.now()
-	visible, err := commentsVisibleAll(ctx, s.Pool, checkComments, now)
-	if err != nil {
-		return err
-	}
-	out := []*Notice{}
-	for _, x := range list {
-		var cur *bool
-		if x.ev.Kind != modevents.KindReport {
-			c := current[x.ev.ID]
-			cur = &c
-		}
-		var vis *bool
-		if needsCommentCheck(x.ev) {
-			v := visible[*x.ev.Comment]
-			vis = &v
-		}
-		n, err := noticeOf(ctx, s.Pool, x.ev, sess.ID, now, cur, vis)
+	var unseen int
+	err = db.Tx(ctx, s.Pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+		out = []*Notice{}
+		next = nil
+		unseen = 0
+		rows, err := tx.Query(ctx, `SELECT `+modevents.Columns+`, g FROM (SELECT *, `+group+` AS g FROM mod_events WHERE `+listed+`) x
+			WHERE true`+where+` ORDER BY g, changed_at DESC, id DESC LIMIT $2`, args...)
 		if err != nil {
 			return err
 		}
-		out = append(out, n)
-	}
-	var unseen int
-	if err := s.Pool.QueryRow(ctx, `SELECT count(*) FROM mod_events WHERE `+listed+` AND seen_rev < rev`, sess.Account).Scan(&unseen); err != nil {
+		type withG struct {
+			ev *modevents.Event
+			g  int
+		}
+		list, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (withG, error) {
+			var x withG
+			ev, err := modevents.Scan(row, &x.g)
+			x.ev = ev
+			return x, err
+		})
+		if err != nil {
+			return err
+		}
+		now := s.now()
+		if s.afterReadEvents != nil {
+			s.afterReadEvents()
+		}
+		if len(list) > pageSize {
+			list = list[:pageSize]
+			last := list[pageSize-1]
+			c := cursor{asOf: asOf, g: last.g, at: last.ev.ChangedAt, id: last.ev.ID}.String()
+			next = &c
+		}
+		var check []ids.ID
+		var checkComments []ids.ID
+		for _, x := range list {
+			if x.ev.Kind != modevents.KindReport {
+				check = append(check, x.ev.ID)
+			}
+			if needsCommentCheck(x.ev) {
+				checkComments = append(checkComments, *x.ev.Comment)
+			}
+		}
+		current, err := modevents.CurrentAll(ctx, tx, check)
+		if err != nil {
+			return err
+		}
+		visible, err := commentsVisibleAll(ctx, tx, checkComments, now)
+		if err != nil {
+			return err
+		}
+		for _, x := range list {
+			var cur *bool
+			if x.ev.Kind != modevents.KindReport {
+				c := current[x.ev.ID]
+				cur = &c
+			}
+			var vis *bool
+			if needsCommentCheck(x.ev) {
+				v := visible[*x.ev.Comment]
+				vis = &v
+			}
+			n, err := noticeOf(ctx, tx, x.ev, sess.ID, now, cur, vis)
+			if err != nil {
+				return err
+			}
+			out = append(out, n)
+		}
+		return tx.QueryRow(ctx, `SELECT count(*) FROM mod_events WHERE `+listed+` AND seen_rev < rev`, sess.Account).Scan(&unseen)
+	})
+	if err != nil {
 		return err
 	}
 	w.Header().Set("Cache-Control", "no-store")
@@ -448,14 +460,23 @@ func (s *Service) HandleOne(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	ev, err := own(ctx, s.Pool, sess.Account, id, false)
-	if err != nil {
+	var n *Notice
+	err = db.Tx(ctx, s.Pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+		n = nil
+		ev, err := own(ctx, tx, sess.Account, id, false)
+		if err != nil {
+			return err
+		}
+		if ev == nil {
+			return httpx.ErrNotFound
+		}
+		now := s.now()
+		if s.afterReadEvents != nil {
+			s.afterReadEvents()
+		}
+		n, err = NoticeOf(ctx, tx, ev, sess.ID, now)
 		return err
-	}
-	if ev == nil {
-		return httpx.ErrNotFound
-	}
-	n, err := NoticeOf(ctx, s.Pool, ev, sess.ID, s.now())
+	})
 	if err != nil {
 		return err
 	}

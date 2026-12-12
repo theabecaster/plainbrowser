@@ -16,6 +16,7 @@ private let strayAcknowledgments: [String] = [
 private let mismatchedAnswers: [(Int, String)] = [
     (200, "{\"notice\":" + otherEntry + "}"),
     (409, "{\"error\":\"changed\",\"message\":\"x\",\"notice\":" + otherEntry + "}"),
+    (409, "{\"error\":\"moved\",\"message\":\"x\",\"notice\":" + otherEntry + "}"),
     (409, "{\"error\":\"appeal_exists\",\"message\":\"x\",\"notice\":" + otherEntry + "}"),
     (409, "{\"error\":\"appeal_closed\",\"message\":\"x\",\"notice\":" + otherEntry + "}"),
     (409, "{\"error\":\"appeal_exists\",\"message\":\"x\",\"notice\":" + sameEntry + "}"),
@@ -282,6 +283,46 @@ private let mismatchedAnswers: [(Int, String)] = [
             #expect(entry.phase == .removed && entry.rev == 2 && entry.rule == 6)
             // A new decision: not shown yet, so not appealable until acknowledged.
             #expect(!entry.auto && !entry.canAppeal && entry.appealUntil == nil)
+        }
+    }
+
+    /// `409 moved` carries the non-current entry and checks identity and well-formedness like
+    /// `changed` (review 142-2).
+    @Test func aMovedConflictDecodesWithItsEntry() async throws {
+        struct Answer: NoticesTransport {
+            let apiBaseURL = URL(string: "https://api.example")!
+            let clientHeader = "ios/1/1"
+            let body: String
+            func accountData(for request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+                (Data(body.utf8), HTTPURLResponse(url: request.url!, statusCode: 409, httpVersion: nil, headerFields: nil)!)
+            }
+        }
+        let movedEntry = #"{"id":"r1","rev":1,"kind":"ban","phase":null,"rule":2,"auto":false,"basis":"account","at":1796342400000,"changed_at":1796342400000,"host":null,"text":null,"state":"active","restored":null,"current":false,"outcome":null,"appeal":null,"can_appeal":true,"appeal_until":1804118400000,"seen":true,"toast":false,"claimed":false}"#
+        let client = NoticesClient(
+            transport: Answer(body: #"{"error":"moved","message":"moved","notice":"# + movedEntry + "}"),
+            now: { Self.now }
+        )
+        do {
+            _ = try await client.appeal("r1", text: "I never broke this rule.", phase: "ban", rev: 1)
+            Issue.record("a moved appeal went through")
+        } catch {
+            guard case .moved(let entry) = error else {
+                Issue.record("wrong error \(error)")
+                return
+            }
+            #expect(entry.id == "r1" && entry.rev == 1 && entry.kind == .ban && entry.state == .active && !entry.current)
+        }
+        // Missing notice or ill-formed revision falls back to `.server`.
+        let noNotice = NoticesClient(transport: Answer(body: #"{"error":"moved","message":"moved"}"#), now: { Self.now })
+        await #expect(throws: NoticesError.server) {
+            try await noNotice.appeal("r1", text: "I never broke this rule.", phase: "ban", rev: 1)
+        }
+        let badRev = NoticesClient(
+            transport: Answer(body: #"{"error":"moved","message":"moved","notice":"# + movedEntry.replacingOccurrences(of: #""rev":1"#, with: #""rev":0"#) + "}"),
+            now: { Self.now }
+        )
+        await #expect(throws: NoticesError.server) {
+            try await badRev.appeal("r1", text: "I never broke this rule.", phase: "ban", rev: 1)
         }
     }
 

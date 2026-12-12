@@ -4,6 +4,21 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **Notices: saved appeal meeting 409 changed shows no line saying it was not sent (lead,
+  mod-notices-app review, 2026-12-12):** a saved appeal sent after a hold became a removal meets
+  `409 changed`. The field goes back to editing with no line saying the appeal was not sent. Keep
+  the draft and say the decision changed (needs an owner string). (Codex MINOR, bc59cf1f5.)
+
+- **Notices: appeal counter VoiceOver reads "100 characters over" past saturation (lead,
+  mod-notices-app review, 2026-12-12):** past the counter's bound VoiceOver says "100 characters
+  over" when 500 must go. Say "100+ over" once the count saturates (needs an owner string). (Codex
+  MINOR, bc59cf1f5.)
+
+- **Notices: server accepts "context" answer on a messages-based ban (lead, mod-notices-app review,
+  2026-12-12):** the server accepts the `context` answer for a ban based on messages, and the banned
+  Passport then says Plain reviewed the surrounding comments. Restrict that answer to comment
+  decisions in the ops CLI, or word it by the ban's basis. (Codex MINOR, bc59cf1f5.)
+
 - **Notices: ledger keeps claimed or toast on non-current presence (lead, mod-notices-app review,
   2026-12-12):** the ledger keeps `claimed` or `toast` on a first presence or a newer revision that
   says `current: false`. Delivery checks stop any toast, but the stored facts disagree. Clear both

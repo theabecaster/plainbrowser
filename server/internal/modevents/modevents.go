@@ -202,12 +202,16 @@ func Get(ctx context.Context, q db.Querier, id ids.ID) (*Event, error) {
 // decision describes its target while the two agree, or while the only
 // change since is the comment row's deletion (its thread expired: the
 // decision stands alone; an id taken again after it never agrees). A
+// reversed ban never describes its target while the account is banned now
+// (a deploy-overlap backfill reverses the old ban and makes the
+// replacement at the same count). A
 // count that moved on means the previous build changed the target without
 // a decision during the deploy overlap; what it did does not matter. Every
 // path that acts on a decision locks it through Lock, ActiveForComment or
 // ActiveBan, which refuse such a decision with ErrMoved; the outbox
 // (LockSend) drops its notices; the backfill decides again.
-const currentSQL = `(e.changes_seen = coalesce(t.n, 0) OR coalesce(t.last = 'delete' AND e.changes_seen = t.n - 1, false))`
+const currentSQL = `((e.changes_seen = coalesce(t.n, 0) OR coalesce(t.last = 'delete' AND e.changes_seen = t.n - 1, false))
+	AND NOT (e.kind = 'ban' AND e.state = 'reversed' AND EXISTS (SELECT 1 FROM accounts acc WHERE acc.id = e.account_id AND acc.banned_at IS NOT NULL)))`
 
 // fromTarget joins a decision (e) to its target's count (t).
 const fromTarget = ` FROM mod_events e LEFT JOIN target_changes t

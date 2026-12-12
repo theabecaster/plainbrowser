@@ -409,6 +409,9 @@ public actor NoticesFixtureServer: NoticesTransport {
         guard current.canAppeal else {
             return answer(409, ["error": "appeal_closed", "message": "fixture", "notice": json(current)], request)
         }
+        guard current.current else {
+            return answer(409, ["error": "moved", "message": "fixture", "notice": json(current)], request)
+        }
         entries[index].notice.appeal = ModerationNotice.Appeal(state: .waiting, at: now())
         appealed.insert(id)
         return answer(200, ["notice": json(present(entries[index]))], request)

@@ -3074,6 +3074,33 @@ import Testing
         #expect(NoticeWording.banReason(rule: "Harassment", basis: .unknown("x")) == "Reason: Harassment.")
     }
 
+    /// A superseded active entry (`current == false`) says nothing about who decided or will decide
+    /// (no "A person will decide." on a superseded hold; review 142-3).
+    @Test func aSupersededHoldSaysNoOneWillDecide() {
+        let autoHold = ModerationNotice(
+            id: "h1", rev: 1, kind: .comment, phase: .hidden, auto: true, at: Self.now, state: .active, current: true
+        )
+        let manualHold = ModerationNotice(
+            id: "h2", rev: 1, kind: .comment, phase: .hidden, auto: false, at: Self.now, state: .active, current: true
+        )
+        let removal = ModerationNotice(
+            id: "r1", rev: 1, kind: .comment, phase: .removed, rule: 6, at: Self.now, state: .active, current: true
+        )
+        let ban = ModerationNotice(
+            id: "b1", rev: 1, kind: .ban, rule: 3, basis: .account, at: Self.now, state: .active, current: true
+        )
+        #expect(NoticeWording.decided(autoHold) == "Hidden after reports. A person will decide.")
+        #expect(NoticeWording.decided(manualHold) == "A person at Plain will decide.")
+        #expect(NoticeWording.decided(removal) == "A person at Plain decided this.")
+        #expect(NoticeWording.decided(ban) == "A person at Plain decided this.")
+
+        for active in [autoHold, manualHold, removal, ban] {
+            var superseded = active
+            superseded.current = false
+            #expect(NoticeWording.decided(superseded) == nil)
+        }
+    }
+
     // MARK: Reviews 134 and 135 (Codex)
 
     /// Signing out or switching accounts inside an open never grants a second toast: only
@@ -3568,6 +3595,62 @@ import Testing
         await center3.becameActive()
         #expect(await center3.claimToast() == nil)
         #expect(center3.heldToast == nil)
+    }
+
+    /// `409 moved` carries the obsolete ban with `current: false`: applying it through the ledger
+    /// drops the standing ban from the banned Passport while keeping the draft and its original
+    /// target so a later revision never spends the old words without `409 changed` (review 142-2).
+    @Test func aMovedAnswerReplacesTheBanAndKeepsTheWords() async throws {
+        let (defaults, name) = Self.scratchDefaults()
+        defer { defaults.removePersistentDomain(forName: name) }
+        let server = NoticesFixtureServer(now: { Self.now })
+        let ban = ModerationNotice(
+            id: "b1", rev: 1, kind: .ban, rule: 2, basis: .account, at: Self.now, current: true
+        )
+        await server.add(ban, seen: true)
+        let movedBody = #"{"error":"moved","message":"moved","notice":{"id":"b1","rev":1,"kind":"ban","phase":null,"rule":2,"auto":false,"basis":"account","at":1796342400000,"changed_at":1796342400000,"host":null,"text":null,"state":"active","restored":null,"current":false,"outcome":null,"appeal":null,"can_appeal":true,"appeal_until":1804118400000,"seen":true,"toast":false,"claimed":false}}"#
+        let center = NoticesCenter(
+            client: NoticesClient(transport: OtherAppeal(server: server, status: 409, body: movedBody), now: { Self.now }),
+            now: { Self.now }, defaults: defaults
+        )
+        await center.becameActive()
+        #expect(center.standingBan?.id == "b1")
+        #expect(center.ban?.id == "b1")
+        #expect(center.banShown?.notice.id == "b1")
+
+        center.rowAppeared("b1")
+        center.startAppeal("b1")
+        center.drafts["b1"] = "I never broke this rule."
+        await center.sendAppeal("b1")
+
+        let replaced = try #require(center.notice("b1"))
+        #expect(!replaced.current)
+        #expect(center.standingBan == nil)
+        #expect(center.ban == nil)
+        #expect(center.banShown == nil)
+        #expect(center.others.map(\.id) == ["b1"])
+        #expect(NoticeRules.standing(replaced) == .support)
+        #expect(center.appeals["b1"] == nil)
+        #expect(center.drafts["b1"] == "I never broke this rule.")
+
+        // The saved draft keeps its original target `(ban, 1)`: if the decision later moves to rev 2
+        // and becomes current again, sending meets `409 changed` instead of spending the words.
+        let saved = try #require(defaults.array(forKey: NoticesCenter.draftsKey) as? [[String: Any]])
+        let savedBan = try #require(saved.first { $0["id"] as? String == "b1" })
+        #expect(savedBan["text"] as? String == "I never broke this rule.")
+        #expect(savedBan["phase"] as? String == "ban")
+        #expect(savedBan["rev"] as? Int == 1)
+
+        await server.operatorChanges("b1") { $0.current = true }
+        let after = Self.relaunch(server, defaults)
+        await after.becameActive()
+        await after.acknowledgeAll()
+        after.rowAppeared("b1")
+        after.startAppeal("b1")
+        await after.sendAppeal("b1")
+        #expect(after.notice("b1")?.rev == 2 && after.notice("b1")?.appeal == nil)
+        #expect(after.drafts["b1"] == "I never broke this rule.")
+        #expect(after.appeals["b1"] == .editing)
     }
 }
 

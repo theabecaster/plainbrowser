@@ -26,6 +26,9 @@ public enum NoticesError: Error, Equatable, Sendable {
     case limited(until: Date)
     /// `409 changed`: the decision moved on. Show `notice`; the draft stays.
     case changed(ModerationNotice)
+    /// `409 moved`: the decision's target changed without a decision (deploy overlap; `notice` is
+    /// non-current). Apply `notice`; the draft stays with its original target.
+    case moved(ModerationNotice)
     /// `409 appeal_exists`: an appeal of this decision is in (a lost answer). Show `notice`.
     case appealExists(ModerationNotice)
     /// `409 appeal_closed`: not active, not shown yet, or past the window. Show `notice`.
@@ -182,6 +185,7 @@ public actor NoticesClient {
                   wellFormed(notice) else { return .server }
             switch body.error {
             case "changed": return .changed(notice)
+            case "moved": return .moved(notice)
             // An appeal is in: the entry carries it.
             case "appeal_exists": return notice.appeal == nil ? .server : .appealExists(notice)
             case "appeal_closed": return .appealClosed(notice)

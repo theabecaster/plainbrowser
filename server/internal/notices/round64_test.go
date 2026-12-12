@@ -1,11 +1,13 @@
 package notices_test
 
 import (
+	"context"
 	"strings"
 	"testing"
 	"time"
 
 	"plainbrowser.com/server/internal/ids"
+	"plainbrowser.com/server/internal/notices"
 )
 
 // The fixes after code reviews 63 and 64: each test failed before its fix.
@@ -378,6 +380,18 @@ func TestAnAppealOfAReplacedBanWaitsForTheBackfill(t *testing.T) {
 	if cur.ID == old.ID || cur.State != "active" {
 		t.Fatalf("the backfill made no decision of the new ban: %+v", cur)
 	}
+	// Codex 142-1: the reversed old ban and the replacement ban share the same
+	// target change count; while the account is banned, only the replacement
+	// ban reads current.
+	if c := e.currents(ana); c[old.ID] || !c[cur.ID] {
+		t.Fatalf("after backfill the list reads current %v (old %s, new %s)", c, old.ID, cur.ID)
+	}
+	if n := e.one(ana, old.ID); n["state"] != "reversed" || n["current"] != false || n["toast"] != false {
+		t.Fatalf("after backfill the old reversed ban reads current or asks for a toast: %v", n)
+	}
+	if n := e.one(ana, cur.ID); n["state"] != "active" || n["current"] != true {
+		t.Fatalf("after backfill the replacement ban is not current: %v", n)
+	}
 	e.seen(ana, cur.ID, cur.Rev)
 	e.want(e.appeal(ana, cur.ID, "ban", cur.Rev, "I never sent spam to anyone."), 200, "")
 }
@@ -462,5 +476,153 @@ func TestALateReleaseOutlivesTheKeep(t *testing.T) {
 	e.oldPurge()
 	if e.count(`SELECT count(*) FROM comment_reports WHERE id = $1`, cr) != 0 {
 		t.Fatal("the report outlived its release's 7 days")
+	}
+}
+
+// Codex 143-1: HandleList and HandleOne read events, currency, comment
+// visibility, appeals and the unseen count from one REPEATABLE READ read-only
+// snapshot. Concurrent writes committing after the events query never tear the
+// page or single-entry answer.
+func TestListAndOneReadFromOneSnapshot(t *testing.T) {
+	e := newEnv(t)
+	ana, ben := e.user("ana"), e.user("ben")
+
+	// Entry 1: removed comment with a waiting appeal (rev 1, active, seen).
+	c1 := e.post(ana, "appealed comment")
+	e.mustOps("comments", "remove", c1.String(), "--account", "@ana", "--rule", "6")
+	ev1 := e.commentEvent(c1)
+	e.seen(ana, ev1.ID, ev1.Rev)
+	e.want(e.appeal(ana, ev1.ID, "removed", ev1.Rev, "This was not spam at all."), 200, "")
+
+	// Entry 2: removed comment restored and still visible (rev 2, reversed, seen, restored: true).
+	c2 := e.post(ana, "restored comment")
+	e.mustOps("comments", "remove", c2.String(), "--account", "@ana", "--rule", "6")
+	ev2 := e.commentEvent(c2)
+	e.seen(ana, ev2.ID, ev2.Rev)
+	e.mustOps("comments", "restore", c2.String(), "--account", "@ana", "--rev", itoa(ev2.Rev))
+	ev2 = e.commentEvent(c2)
+	e.seen(ana, ev2.ID, ev2.Rev)
+
+	// Entry 3: reversed ban (rev 2, reversed, seen, current: true).
+	e.mustOps("ban", "@ana", "--rule", "2", "--reason", "account")
+	evBan := e.banEvent(ana)
+	e.seen(ana, evBan.ID, evBan.Rev)
+	e.mustOps("unban", "@ana", "--rev", itoa(evBan.Rev))
+	evBan = e.banEvent(ana)
+	e.seen(ana, evBan.ID, evBan.Rev)
+
+	// Entry 4: unseen removed comment so unseen == 1 before the concurrent writes.
+	c4 := e.post(ana, "unseen comment")
+	e.mustOps("comments", "remove", c4.String(), "--account", "@ana", "--rule", "6")
+
+	var hookErr error
+	fired := false
+	notices.SetAfterReadEvents(e.app.Notes, func() {
+		if fired {
+			return
+		}
+		fired = true
+		if _, err := e.ops("appeals", "reverse", ev1.ID, "--account", "@ana", "--rev", itoa(ev1.Rev)); err != nil {
+			hookErr = err
+			return
+		}
+		if _, err := e.app.Pool.Exec(context.Background(), `DELETE FROM comments WHERE id = $1`, c2); err != nil {
+			hookErr = err
+			return
+		}
+		if _, err := e.ops("ban", "@ana", "--rule", "3", "--reason", "account", "--rev", itoa(evBan.Rev)); err != nil {
+			hookErr = err
+		}
+	})
+	defer notices.SetAfterReadEvents(e.app.Notes, nil)
+
+	r := e.notices(ana)
+	notices.SetAfterReadEvents(e.app.Notes, nil)
+	if !fired {
+		t.Fatal("afterReadEvents hook did not run for HandleList")
+	}
+	if hookErr != nil {
+		t.Fatalf("concurrent write in HandleList hook failed: %v", hookErr)
+	}
+	if r.Body["unseen"] != float64(1) {
+		t.Fatalf("HandleList unseen = %v, want 1 from snapshot", r.Body["unseen"])
+	}
+	byID := map[string]map[string]any{}
+	for _, n := range r.list("notices") {
+		id, _ := n["id"].(string)
+		byID[id] = n
+	}
+	if n := byID[ev1.ID]; n == nil || n["state"] != "active" || n["rev"] != float64(1) || n["current"] != true {
+		t.Fatalf("HandleList snapshot ev1 = %v", n)
+	} else if ap, _ := n["appeal"].(map[string]any); ap == nil || ap["state"] != "waiting" {
+		t.Fatalf("HandleList snapshot ev1 appeal = %v, want waiting", n["appeal"])
+	}
+	if n := byID[ev2.ID]; n == nil || n["state"] != "reversed" || n["restored"] != true || n["current"] != true {
+		t.Fatalf("HandleList snapshot ev2 = %v, want restored true and current true", n)
+	}
+	if n := byID[evBan.ID]; n == nil || n["state"] != "reversed" || n["current"] != true {
+		t.Fatalf("HandleList snapshot evBan = %v, want current true", n)
+	}
+
+	// Next HandleList read sees all committed writes consistently.
+	rAfter := e.notices(ana)
+	if rAfter.Body["unseen"] != float64(3) {
+		t.Fatalf("HandleList after commit unseen = %v, want 3", rAfter.Body["unseen"])
+	}
+	byIDAfter := map[string]map[string]any{}
+	for _, n := range rAfter.list("notices") {
+		id, _ := n["id"].(string)
+		byIDAfter[id] = n
+	}
+	if n := byIDAfter[ev1.ID]; n == nil || n["state"] != "reversed" || n["rev"] != float64(2) {
+		t.Fatalf("HandleList after commit ev1 = %v", n)
+	} else if ap, _ := n["appeal"].(map[string]any); ap == nil || ap["state"] != "reversed" {
+		t.Fatalf("HandleList after commit ev1 appeal = %v, want reversed", n["appeal"])
+	}
+	if n := byIDAfter[ev2.ID]; n == nil || n["restored"] != false {
+		t.Fatalf("HandleList after commit ev2 = %v, want restored false", n)
+	}
+	if n := byIDAfter[evBan.ID]; n == nil || n["current"] != false {
+		t.Fatalf("HandleList after commit evBan = %v, want current false", n)
+	}
+
+	// HandleOne: concurrent appeal reversal after own() never tears state and appeal.
+	c5 := e.post(ben, "one-entry snapshot comment")
+	e.mustOps("comments", "remove", c5.String(), "--account", "@ben", "--rule", "6")
+	ev5 := e.commentEvent(c5)
+	e.seen(ben, ev5.ID, ev5.Rev)
+	e.want(e.appeal(ben, ev5.ID, "removed", ev5.Rev, "Please review this one too."), 200, "")
+
+	hookErr = nil
+	fired = false
+	notices.SetAfterReadEvents(e.app.Notes, func() {
+		if fired {
+			return
+		}
+		fired = true
+		if _, err := e.ops("appeals", "reverse", ev5.ID, "--account", "@ben", "--rev", itoa(ev5.Rev)); err != nil {
+			hookErr = err
+		}
+	})
+	nOne := e.one(ben, ev5.ID)
+	notices.SetAfterReadEvents(e.app.Notes, nil)
+	if !fired {
+		t.Fatal("afterReadEvents hook did not run for HandleOne")
+	}
+	if hookErr != nil {
+		t.Fatalf("concurrent write in HandleOne hook failed: %v", hookErr)
+	}
+	if nOne["state"] != "active" || nOne["rev"] != float64(1) || nOne["current"] != true {
+		t.Fatalf("HandleOne snapshot ev5 = %v", nOne)
+	}
+	if ap, _ := nOne["appeal"].(map[string]any); ap == nil || ap["state"] != "waiting" {
+		t.Fatalf("HandleOne snapshot ev5 appeal = %v, want waiting", nOne["appeal"])
+	}
+	nOneAfter := e.one(ben, ev5.ID)
+	if nOneAfter["state"] != "reversed" || nOneAfter["rev"] != float64(2) {
+		t.Fatalf("HandleOne after commit ev5 = %v", nOneAfter)
+	}
+	if ap, _ := nOneAfter["appeal"].(map[string]any); ap == nil || ap["state"] != "reversed" {
+		t.Fatalf("HandleOne after commit ev5 appeal = %v, want reversed", nOneAfter["appeal"])
 	}
 }

@@ -37,7 +37,7 @@ nonisolated enum NoticeWording {
 
     /// Who decided (design §4). The automatic hold says reports led to it: three people or more.
     static func decided(_ notice: ModerationNotice) -> String? {
-        guard notice.isUnderstood, notice.state == .active else { return nil }
+        guard notice.isUnderstood, notice.state == .active, notice.current else { return nil }
         switch (notice.kind, notice.phase) {
         case (.comment, .hidden?):
             return notice.auto ? String(localized: "Hidden after reports. A person will decide.") : String(localized: "A person at Plain will decide.")

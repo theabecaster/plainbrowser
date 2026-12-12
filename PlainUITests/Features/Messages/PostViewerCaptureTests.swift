@@ -104,8 +104,8 @@ final class PostViewerCaptureTests: XCTestCase {
 
     /// Every platform of the audit: what its post looks like in the viewer, signed out. Three
     /// tests of four posts each: a post takes 40 to 65 s on a loaded test Mac (two window sizes
-    /// on the Duo's inner screen), so twelve in one test ran past its 10-minute allowance at the
-    /// eleventh (2026-12-11). Each part fits with room to spare; the allowance stays.
+    /// on the Duo's inner screen), so twelve in one test ran past its 10-minute allowance before
+    /// the last ones (2026-12-11). Each part fits with room to spare; the allowance stays.
     func testCapture5PlatformsVideo() throws {
         capturePlatforms([
             ("instagram-post", "https://www.instagram.com/p/BJBGjUSDf2T/", 0.5),

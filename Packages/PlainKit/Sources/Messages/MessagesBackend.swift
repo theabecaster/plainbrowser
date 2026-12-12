@@ -43,6 +43,9 @@ enum MessagesBackendEvent: Sendable {
     case commentsDeleting(Set<UUID>)
     /// A pending Delete was refused in the end: the comment is still there.
     case commentDeleteRefused(UUID)
+    /// A Delete was confirmed by the server: every open sheet drops the comment and records a
+    /// tombstone without relying on `commentsDeleting` snapshots (Codex round 49, item 2).
+    case commentDeleteConfirmed(UUID)
     /// A Remove My Name succeeded: open comment sheets drop that account's mention from the row
     /// (independent round 45, item 2).
     case commentNameRemoved(commentID: UUID, accountID: String)

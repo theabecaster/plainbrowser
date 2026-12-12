@@ -1903,31 +1903,79 @@ import UIKit
         #expect(posted.mentions.isEmpty, "delayed Post answer never restores a blocked account's mention")
     }
 
-    /// Codex round 48, item 3 / independent round 45, item 1: a Post started after an unblock
-    /// gets a higher counter than the earlier block, so its success answer keeps the mention even
-    /// without a read in between.
+    /// Codex round 48, item 3 / independent round 45, item 1 / Codex round 49, item 6: drive the
+    /// blocked and unblocked friend-list transitions, verifying strip eligibility in each state,
+    /// that a delayed pre-block Post loses its mention even after unblock, and that a new Post
+    /// started after unblock gets a higher counter and keeps its mention.
     @Test func row_c48_3_aPostAfterUnblockKeepsItsName() async throws {
         let client = Client()
         let robinComment = SiteComment(authorID: Self.robinID, handle: "robin", isOwn: false, body: "from robin", created: Date())
         client.page = SiteCommentsPage(comments: [robinComment], mentionsOn: true)
+        let preBlockHold = Hold()
+        client.postHold = preBlockHold
         let (model, field, window) = await sheet(client)
         defer { window.isHidden = true; model.close() }
+        let robinUUID = try #require(UUID(uuidString: Self.robinID))
 
-        model.onBlock = { _ in true }
-        model.block(robinComment)
-        await until { !model.threads.contains { $0.id == robinComment.id } }
-
-        // After an unblock, start a new post mentioning Robin (held and answered later).
-        let hold = Hold()
-        client.postHold = hold
-        type("back @ro", in: field)
+        // Before block: Robin is eligible in the strip. Start a pre-block Post and hold its answer.
+        type("pre @ro", in: field)
+        #expect(field.friends[robinUUID] != nil)
+        #expect(field.mentions.isListShown)
+        #expect(field.strip.people.map(\.handle) == ["robin"])
         field.mentions.pick(robin, how: "test")
         model.post()
         await until { client.postsAsked == 1 }
-        await hold.open()
-        await until { client.posts.count == 1 && !model.isPosting }
+        let preBlockID = try #require(model.threads.first?.id)
+        #expect(model.threads.first?.root.mentions.map(\.accountID) == [Self.robinID])
 
-        let posted = try #require(model.threads.first?.root)
+        // Block Robin and update the friend list: Robin leaves the strip and the pending row loses
+        // her mention.
+        var blockedFriends = Self.friends
+        blockedFriends[0].isBlocked = true
+        let blocked = blockedFriends
+        model.onBlock = { _ in true }
+        model.block(robinComment)
+        await until { !model.threads.contains { $0.id == robinComment.id } }
+        model.mentionFriends = { blocked }
+        model.friendsChanged()
+        #expect(field.friends[robinUUID] == nil, "Robin is ineligible while blocked")
+        #expect(model.threads.first { $0.id == preBlockID }?.root.mentions.isEmpty == true, "pending pre-block row loses the blocked mention")
+        type("hi @", in: field)
+        #expect(field.mentions.isListShown, "Leo is still offered while Robin is blocked")
+        #expect(field.strip.people.map(\.handle) == ["leo"], "Robin is absent from the strip while blocked")
+        type("ro", in: field)
+        #expect(!field.mentions.isListShown, "typing @ro offers nobody while Robin is blocked")
+
+        // Unblock Robin and restore the friend list: Robin becomes eligible in the strip again.
+        model.mentionFriends = { Self.friends }
+        model.friendsChanged()
+        await until { field.mentions.isListShown }
+        #expect(field.friends[robinUUID] != nil, "Robin is eligible again after unblock")
+        #expect(field.strip.people.map(\.handle) == ["robin"], "Robin returns to the strip after unblock")
+
+        // The delayed pre-block Post finishes after the unblock: it started before the block, so it
+        // must still lose Robin's mention.
+        await preBlockHold.open()
+        await until { client.posts.count == 1 && !model.isPosting }
+        let prePosted = try #require(model.threads.first { $0.id == preBlockID }?.root)
+        #expect(!prePosted.isPending)
+        #expect(prePosted.body == "pre @robin")
+        #expect(prePosted.mentions.isEmpty, "delayed pre-block Post loses its mention even after unblock")
+
+        // Start a new Post after unblock (without any read in between): its higher counter keeps
+        // Robin's mention.
+        model.draft = ""
+        let postUnblockHold = Hold()
+        client.postHold = postUnblockHold
+        type("back @ro", in: field)
+        #expect(field.mentions.isListShown && field.strip.people.map(\.handle) == ["robin"])
+        field.mentions.pick(robin, how: "test")
+        model.post()
+        await until { client.postsAsked == 2 }
+        await postUnblockHold.open()
+        await until { client.posts.count == 2 && !model.isPosting }
+
+        let posted = try #require(model.threads.first { $0.id != preBlockID }?.root)
         #expect(!posted.isPending)
         #expect(posted.body == "back @robin")
         #expect(posted.mentions.map(\.accountID) == [Self.robinID], "a Post started after unblock keeps its mention")
@@ -1959,6 +2007,74 @@ import UIKit
         // A stale read carrying the old mention never brings it back.
         await model.load()
         #expect(model.threads.first?.root.mentions == [robinMention])
+    }
+
+    /// Codex round 49, item 3: deleting one's own comment mentioning Robin, blocking Robin while
+    /// the DELETE is outstanding, and receiving a refusal (either immediately or after `.pending`)
+    /// must never restore Robin's blocked name.
+    @Test func row_c49_3_aRefusedDeleteNeverRestoresABlockedName() async throws {
+        let mention = SiteCommentMention(accountID: Self.robinID, handle: "robin", start: 3, length: 6, name: "Robin García")
+
+        // Path 1: immediate refusal (`.notDeleted`) after blocking Robin while DELETE is in flight.
+        do {
+            let client = Client()
+            let own = SiteComment(authorID: Self.me, handle: "me", isOwn: true, body: "hi @robin", created: Date(), mentions: [mention])
+            let robinComment = SiteComment(authorID: Self.robinID, handle: "robin", isOwn: false, body: "from robin", created: Date())
+            client.page = SiteCommentsPage(comments: [own, robinComment], mentionsOn: true)
+            client.deleteOutcome = .notDeleted(.server)
+            let deleteHold = Hold()
+            client.deleteHold = deleteHold
+            let (model, _, window) = await sheet(client)
+            defer { window.isHidden = true; model.close() }
+
+            model.delete(own)
+            await until { client.windowDeletes == [own.id] }
+            #expect(!model.threads.contains { $0.id == own.id })
+
+            model.onBlock = { _ in true }
+            model.block(robinComment)
+            await until { !model.threads.contains { $0.id == robinComment.id } }
+
+            await deleteHold.open()
+            await until { model.threads.contains { $0.id == own.id } }
+            let restored = try #require(model.threads.first { $0.id == own.id }?.root)
+            #expect(restored.body == "hi @robin")
+            #expect(restored.mentions.isEmpty, "refused Delete never restores Robin's blocked name")
+            #expect(model.toast == String(localized: "Couldn't delete."))
+        }
+
+        // Path 2: pending outcome (`.pending`) saved after blocking Robin while DELETE is in
+        // flight, followed later by `deleteRefused`.
+        do {
+            let client = Client()
+            let own = SiteComment(authorID: Self.me, handle: "me", isOwn: true, body: "hi @robin", created: Date(), mentions: [mention])
+            let robinComment = SiteComment(authorID: Self.robinID, handle: "robin", isOwn: false, body: "from robin", created: Date())
+            client.page = SiteCommentsPage(comments: [own, robinComment], mentionsOn: true)
+            client.deleteOutcome = .pending
+            let deleteHold = Hold()
+            client.deleteHold = deleteHold
+            let (model, _, window) = await sheet(client)
+            defer { window.isHidden = true; model.close() }
+
+            model.delete(own)
+            await until { client.windowDeletes == [own.id] }
+
+            model.onBlock = { _ in true }
+            model.block(robinComment)
+            await until { !model.threads.contains { $0.id == robinComment.id } }
+
+            await deleteHold.open()
+            var refused = false
+            await until {
+                refused = refused || model.deleteRefused(own.id)
+                return refused
+            }
+            #expect(refused)
+            let restored = try #require(model.threads.first { $0.id == own.id }?.root)
+            #expect(restored.body == "hi @robin")
+            #expect(restored.mentions.isEmpty, "pending Delete refused later never restores Robin's blocked name")
+            #expect(model.toast == String(localized: "Couldn't delete."))
+        }
     }
 }
 

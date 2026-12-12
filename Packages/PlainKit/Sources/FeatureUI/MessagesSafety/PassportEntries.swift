@@ -74,10 +74,11 @@ extension MessagesSafety {
     ) -> MessagesSafetyEntry {
         // One list per Messages service, following the account for the app's life; the first
         // opening starts its read in `startFollowing()`, so only later openings refresh
-        // (independent round 45, item 3).
+        // (independent round 45, item 3). Include `.unavailable` so a server that later gains the
+        // endpoint shows the row on reopen (Codex round 49, item 5).
         let names = PassportNamesModel.shared(for: messages)
         names.onOpen = openComment
-        if names.phase == .loaded || names.phase == .failed {
+        if names.phase == .loaded || names.phase == .failed || names.phase == .unavailable {
             Task { await names.refresh() }
         }
         return MessagesSafetyEntry(

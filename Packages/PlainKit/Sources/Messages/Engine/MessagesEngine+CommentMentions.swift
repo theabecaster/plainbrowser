@@ -888,7 +888,11 @@ extension MessagesEngine {
                 arguments: [CommentMentionState.cancelled.rawValue, key, CommentMentionState.waiting.rawValue, CommentMentionState.idle.rawValue]
             )
         }
+        guard isCurrent(session) else { return }
         publishCommentsDeleting()
+        // Publish the confirmed deletion directly so open sheets never depend on observing the
+        // pending-delete set transition (Codex round 49, item 2).
+        emit(.commentDeleteConfirmed(id))
         await takeBackMentionCards(key, id: id, session: session)
     }
 

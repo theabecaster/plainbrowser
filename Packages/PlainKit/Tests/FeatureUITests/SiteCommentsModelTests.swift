@@ -727,10 +727,11 @@ import Testing
         let refresh = Task { await second.load() }
         await started.wait()
 
-        // First sheet deletes; Messages adds then clears `commentsDeleting` without a refusal.
+        // First sheet deletes; Messages marks it pending then confirms the deletion.
         first.delete(own)
         second.deletingChanged([own.id])
         second.deletingChanged([])
+        second.deleteConfirmed(own.id)
 
         // Release the earlier stale read: the deleted comment does not come back.
         client.readStarted = nil
@@ -773,10 +774,9 @@ import Testing
         #expect(model.threads[0].replies.map(\.id) == [reply.id], "its replies remain intact")
     }
 
-    /// Codex round 48, item 2: reopening a thread while a Delete is pending seeds the model with
-    /// the pending id; when the first read started before the server finished deleting and the
-    /// pending set empties without a refusal before the read returns, the deleted comment does
-    /// not come back.
+    /// Codex round 48, item 2 / Codex round 49, item 2: reopening a thread while a Delete is
+    /// pending and holding its first read must not show the deleted comment once Messages confirms
+    /// the deletion before the read returns.
     @Test func row_c48_2_aSheetOpenedDuringADeleteNeverBringsItBack() async {
         let client = Client()
         let own = SiteComment(authorID: "me", handle: "me", isOwn: true, body: "mine", created: Date())
@@ -787,8 +787,7 @@ import Testing
         model.isDeleting = { deleting.contains($0) }
         defer { model.close() }
 
-        // The wiring seeds the model with the pending set when the sheet opens.
-        model.deletingChanged(deleting, initial: true)
+        model.deletingChanged(deleting)
 
         // Hold the first read (begun before the server finishes deleting).
         let started = ReadGate(), hold = ReadGate()
@@ -797,16 +796,17 @@ import Testing
         let firstLoad = Task { await model.load() }
         await started.wait()
 
-        // The server finishes the Delete and the pending set empties without a refusal.
+        // The server confirms the Delete and the pending set empties.
         deleting = []
         model.deletingChanged([])
+        model.deleteConfirmed(own.id)
 
         // The stale first read returns containing the deleted comment: it does not show.
         client.readStarted = nil
         client.readHold = nil
         await hold.open()
         await firstLoad.value
-        #expect(model.threads.map(\.id) == [ana.id], "seeded initial delete keeps the stale first read from showing the deleted comment")
+        #expect(model.threads.map(\.id) == [ana.id], "confirmed deletion keeps the stale first read from showing the deleted comment")
     }
 
     /// Codex round 48, item 4: opening at a first-page comment with replies whose Delete is still
@@ -835,6 +835,144 @@ import Testing
         #expect(model.threads[0].root.replyCount == 1)
         #expect(model.toast == String(localized: "Couldn't delete."))
         #expect(!model.deleteRefused(pending.id), "reported once")
+    }
+
+    /// Codex round 49, item 1: opening a sheet during a pending Delete with the first read held
+    /// must keep the comment when the refusal arrives, whether the refusal arrives before or after
+    /// `commentsDeleting` empties.
+    @Test func row_c49_1_aRefusalBeforeTheSetEmptiesKeepsTheComment() async {
+        // Order 1: refusal arrives before the pending set empties.
+        do {
+            let client = Client()
+            let own = SiteComment(authorID: "me", handle: "me", isOwn: true, body: "mine", created: Date())
+            client.pages = [nil: SiteCommentsPage(comments: [own, ana])]
+
+            var deleting: Set<UUID> = [own.id]
+            let model = model(client)
+            model.isDeleting = { deleting.contains($0) }
+            defer { model.close() }
+            model.deletingChanged(deleting)
+
+            let started = ReadGate(), hold = ReadGate()
+            client.readStarted = started
+            client.readHold = hold
+            let firstLoad = Task { await model.load() }
+            await started.wait()
+
+            #expect(!model.deleteRefused(own.id), "nothing loaded yet to restore")
+            deleting = []
+            model.deletingChanged([])
+
+            client.readStarted = nil
+            client.readHold = nil
+            await hold.open()
+            await firstLoad.value
+            #expect(model.threads.map(\.id) == [own.id, ana.id], "refusal before empty set keeps the comment")
+            #expect(model.toast == nil)
+        }
+
+        // Order 2: the pending set empties before the refusal arrives.
+        do {
+            let client = Client()
+            let own = SiteComment(authorID: "me", handle: "me", isOwn: true, body: "mine", created: Date())
+            client.pages = [nil: SiteCommentsPage(comments: [own, ana])]
+
+            var deleting: Set<UUID> = [own.id]
+            let model = model(client)
+            model.isDeleting = { deleting.contains($0) }
+            defer { model.close() }
+            model.deletingChanged(deleting)
+
+            let started = ReadGate(), hold = ReadGate()
+            client.readStarted = started
+            client.readHold = hold
+            let firstLoad = Task { await model.load() }
+            await started.wait()
+
+            deleting = []
+            model.deletingChanged([])
+            #expect(!model.deleteRefused(own.id), "nothing loaded yet to restore")
+
+            client.readStarted = nil
+            client.readHold = nil
+            await hold.open()
+            await firstLoad.value
+            #expect(model.threads.map(\.id) == [own.id, ana.id], "empty set before refusal keeps the comment")
+            #expect(model.toast == nil)
+        }
+
+        // Order 1 with read returning before `isDeleting` clears: recorded refusal keeps it visible.
+        do {
+            let client = Client()
+            let own = SiteComment(authorID: "me", handle: "me", isOwn: true, body: "mine", created: Date())
+            client.pages = [nil: SiteCommentsPage(comments: [own, ana])]
+
+            let deleting: Set<UUID> = [own.id]
+            let model = model(client)
+            model.isDeleting = { deleting.contains($0) }
+            defer { model.close() }
+            model.deletingChanged(deleting)
+
+            let started = ReadGate(), hold = ReadGate()
+            client.readStarted = started
+            client.readHold = hold
+            let firstLoad = Task { await model.load() }
+            await started.wait()
+
+            #expect(!model.deleteRefused(own.id))
+
+            client.readStarted = nil
+            client.readHold = nil
+            await hold.open()
+            await firstLoad.value
+            #expect(model.threads.map(\.id) == [own.id, ana.id], "recorded refusal keeps the comment even before the pending set clears")
+        }
+    }
+
+    /// Codex round 49, item 2: a second sheet that never saw an id in `commentsDeleting` drops its
+    /// loaded row on `deleteConfirmed`, suppresses it from an earlier held read, and shows a
+    /// comment reusing that id on a later read; a top-level comment with replies stays as a
+    /// deleted placeholder.
+    @Test func row_c49_2_aConfirmedDeleteReachesASheetThatMissedThePendingSet() async {
+        let client = Client()
+        let own = SiteComment(authorID: "me", handle: "me", isOwn: true, body: "solo", created: Date())
+        let parentWithReply = SiteComment(authorID: "me", handle: "me", isOwn: true, body: "parent", created: Date(), replyCount: 1)
+        client.pages = [nil: SiteCommentsPage(comments: [own, parentWithReply, ana])]
+
+        let second = model(client)
+        defer { second.close() }
+        await second.load()
+        #expect(second.threads.map(\.id) == [own.id, parentWithReply.id, ana.id])
+
+        // Hold a refresh begun before the confirmation arrives.
+        let started = ReadGate(), hold = ReadGate()
+        client.readStarted = started
+        client.readHold = hold
+        let refresh = Task { await second.load() }
+        await started.wait()
+
+        // The second sheet never sees either id pending (only the empty set, or nothing), then
+        // receives confirmed-delete events directly.
+        second.deletingChanged([])
+        second.deleteConfirmed(own.id)
+        second.deleteConfirmed(parentWithReply.id)
+        #expect(second.threads.map(\.id) == [parentWithReply.id, ana.id], "lone row leaves immediately")
+        #expect(second.threads[0].root.state == .deleted && second.threads[0].root.body.isEmpty, "parent with replies becomes deleted placeholder")
+
+        // The earlier stale read returns: neither confirmed comment comes back.
+        client.readStarted = nil
+        client.readHold = nil
+        await hold.open()
+        await refresh.value
+        #expect(second.threads.map(\.id) == [parentWithReply.id, ana.id], "earlier read does not bring the confirmed delete back")
+        #expect(second.threads[0].root.state == .deleted)
+
+        // A later read shows a comment reusing the deleted id.
+        let reused = SiteComment(id: own.id, authorID: "me", handle: "me", isOwn: true, body: "reused", created: Date())
+        client.pages = [nil: SiteCommentsPage(comments: [reused, ana])]
+        await second.load()
+        #expect(second.threads.map(\.id) == [own.id, ana.id], "later read shows a comment reusing the id")
+        #expect(second.threads.first?.root.body == "reused")
     }
 }
 #endif

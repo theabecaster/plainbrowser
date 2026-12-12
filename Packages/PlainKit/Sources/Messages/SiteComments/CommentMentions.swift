@@ -44,7 +44,8 @@ public enum CommentDeleteOutcome: Hashable, Sendable {
     /// comes back with "Couldn't delete." and the cards stay.
     case notDeleted(CommentsError)
     /// No definite answer yet: the comment stays hidden (`MessagesService.commentsDeleting`)
-    /// while Messages repeats the delete. A later refusal reaches every open thread through
+    /// while Messages repeats the delete. A later confirmation or refusal reaches every open
+    /// thread through `MessagesService.readCommentDeleteConfirmations` and
     /// `MessagesService.readCommentDeleteRefusals`.
     case pending
 }
@@ -195,6 +196,52 @@ extension MessagesService {
             return
         }
         commentDeleteRefusals.removeAll { $0.count <= oldest }
+    }
+
+    // A Delete confirmed by the server (Codex round 49, item 2). Every open thread reads
+    // confirmations through its own reader so a fast Delete whose pending-set publication was
+    // overtaken still reaches every sheet without relying on snapshot diffs.
+
+    /// An open thread starts following confirmed Deletes from now on.
+    /// `endReadingCommentDeleteConfirmations` when it closes.
+    public func beginReadingCommentDeleteConfirmations() -> UUID {
+        let reader = UUID()
+        commentDeleteConfirmReaders[reader] = commentDeleteConfirmCount
+        return reader
+    }
+
+    /// The comments whose Delete was confirmed since this reader last read, oldest first. A
+    /// confirmation every open reader has read is forgotten.
+    public func readCommentDeleteConfirmations(_ reader: UUID) -> [UUID] {
+        guard let read = commentDeleteConfirmReaders[reader] else { return [] }
+        let new = commentDeleteConfirms.filter { $0.count > read }.map { $0.comment }
+        commentDeleteConfirmReaders[reader] = commentDeleteConfirmCount
+        forgetReadCommentDeleteConfirmations()
+        return new
+    }
+
+    /// The thread closed: what only it had left to read is forgotten.
+    public func endReadingCommentDeleteConfirmations(_ reader: UUID) {
+        guard commentDeleteConfirmReaders.removeValue(forKey: reader) != nil else { return }
+        forgetReadCommentDeleteConfirmations()
+    }
+
+    /// The engine's confirmation (`MessagesBackendEvent.commentDeleteConfirmed`): the comment
+    /// leaves `commentsDeleting` at once, ahead of the engine's snapshot publication. With no
+    /// thread open nothing is kept.
+    func commentDeleteConfirmed(_ id: UUID) {
+        if commentsDeleting.contains(id) { commentsDeleting.remove(id) }
+        commentDeleteConfirmCount += 1
+        guard !commentDeleteConfirmReaders.isEmpty else { return }
+        commentDeleteConfirms.append((count: commentDeleteConfirmCount, comment: id))
+    }
+
+    private func forgetReadCommentDeleteConfirmations() {
+        guard let oldest = commentDeleteConfirmReaders.values.min() else {
+            commentDeleteConfirms.removeAll()
+            return
+        }
+        commentDeleteConfirms.removeAll { $0.count <= oldest }
     }
 
     // A completed Remove My Name (independent round 45, item 2). Every open comment sheet reads

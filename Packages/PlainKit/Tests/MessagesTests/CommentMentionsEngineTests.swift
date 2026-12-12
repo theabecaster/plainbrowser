@@ -2621,6 +2621,110 @@ import Testing
         }
         await stop([ana, ben.device])
     }
+
+    /// Codex round 49, item 2: a confirmed Delete publishes through `MessagesService`'s
+    /// confirmation reader once to each open reader (including readers begun before the Delete),
+    /// skips readers opened afterwards, and prunes once every reader has read it.
+    @Test func row_c49_2_confirmedDeleteDeliversOnceToEachOpenReader() async throws {
+        let (ana, friends, remote) = try await scene()
+        let ben = friends[0]
+        let service = await MainActor.run { MessagesService(backend: ana.engine) }
+        try await eventually("ana's service is ready") {
+            await MainActor.run { service.account.isReady }
+        }
+        // Reader 1 begins before the comment is even posted or deleted.
+        let reader1 = await MainActor.run { service.beginReadingCommentDeleteConfirmations() }
+
+        let id = newComment()
+        let anaID = await ana.accountID
+        let stored = comment(id, by: anaID, mentioning: [ben.id])
+        remote.keep(stored)
+        await post(ana, draft(id, friends)) { .success(stored) }
+        try await eventually("ana has the card") { await cards(ana, in: ben.dm).count == 1 }
+
+        // Reader 2 also begins before the confirmation arrives.
+        let reader2 = await MainActor.run { service.beginReadingCommentDeleteConfirmations() }
+        let before = await MainActor.run { service.commentDeleteConfirmCount }
+        let outcome = await service.deleteComment(id, host: Self.host, tappedAt: tapped(clock.now), as: anaID)
+        #expect(outcome == .deleted)
+        try await eventually("confirmation published to service") {
+            await MainActor.run { service.commentDeleteConfirmCount > before }
+        }
+
+        // Reader 3 opens after the confirmation: it must not see earlier confirmations.
+        let reader3 = await MainActor.run { service.beginReadingCommentDeleteConfirmations() }
+        let seen1 = await MainActor.run { service.readCommentDeleteConfirmations(reader1) }
+        let again1 = await MainActor.run { service.readCommentDeleteConfirmations(reader1) }
+        let keptForReader2 = await MainActor.run { service.commentDeleteConfirms.count }
+        let seen2 = await MainActor.run { service.readCommentDeleteConfirmations(reader2) }
+        let again2 = await MainActor.run { service.readCommentDeleteConfirmations(reader2) }
+        let seen3 = await MainActor.run { service.readCommentDeleteConfirmations(reader3) }
+        let pruned = await MainActor.run { service.commentDeleteConfirms.isEmpty }
+        #expect(seen1 == [id], "reader begun before the confirmation receives it")
+        #expect(again1.isEmpty, "delivered once per reader")
+        #expect(keptForReader2 == 1, "kept until every open reader has read it")
+        #expect(seen2 == [id], "each open reader gets its own copy")
+        #expect(again2.isEmpty)
+        #expect(seen3.isEmpty, "reader begun after confirmation does not see earlier events")
+        #expect(pruned, "pruned once all readers have read it")
+
+        await MainActor.run {
+            service.endReadingCommentDeleteConfirmations(reader1)
+            service.endReadingCommentDeleteConfirmations(reader2)
+            service.endReadingCommentDeleteConfirmations(reader3)
+        }
+        #expect(await MainActor.run { service.commentDeleteConfirmReaders.isEmpty })
+        await stop([ana, ben.device])
+    }
+
+    /// Codex round 49, item 4: a local Delete for Me emits `.messagesCommitted` right after its
+    /// local deletion commits, so `messageChangeCount` moves before attachment cleanup or
+    /// `publishAll` finishes.
+    @Test func aDeleteForMeMovesTheChangeCountAtCommit() async throws {
+        let (ana, friends, remote) = try await scene()
+        let ben = friends[0]
+        let service = await MainActor.run { MessagesService(backend: ben.device.engine) }
+        let thread = await MainActor.run { service.thread(for: ben.dm) }
+        try await eventually("ben's thread loaded") {
+            await MainActor.run { thread.isLoaded && service.conversations.contains { $0.id == ben.dm } }
+        }
+        let id = newComment()
+        let stored = comment(id, by: await ana.accountID, mentioning: [ben.id])
+        remote.keep(stored)
+        await post(ana, draft(id, friends)) { .success(stored) }
+        try await eventually("ana has the card") { await cards(ana, in: ben.dm).first?.id != nil }
+        let cardID = try #require(await cards(ana, in: ben.dm).first?.id)
+        try await eventually("ben's thread has the card") {
+            await MainActor.run { thread.messages.contains { $0.id == cardID } }
+        }
+
+        let benEngine = ben.device.engine
+        let before = await MainActor.run { service.messageChangeCount(for: ben.dm) }
+        let committed = Gate(), release = Gate()
+        await benEngine.setApplyAfterCommit {
+            await benEngine.setApplyAfterCommit(nil)
+            await committed.open()
+            await release.wait()
+        }
+        do {
+            let deletion = Task { await benEngine.deleteLocally(messageID: cardID, conversationID: ben.dm) }
+            await committed.wait()
+            try await eventually("change count moved while Delete for Me is held at commit", seconds: 5) {
+                await MainActor.run { service.messageChangeCount(for: ben.dm) > before }
+            }
+            await release.open()
+            await deletion.value
+            try await eventually("ben's thread drops the deleted card") {
+                await MainActor.run { !thread.messages.contains { $0.id == cardID } }
+            }
+            await stop([ana, ben.device])
+        } catch {
+            await benEngine.setApplyAfterCommit(nil)
+            await release.open()
+            await stop([ana, ben.device])
+            throw error
+        }
+    }
 }
 
 extension MessagesEngine {

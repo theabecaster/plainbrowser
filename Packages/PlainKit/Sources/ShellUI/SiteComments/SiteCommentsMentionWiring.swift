@@ -14,9 +14,10 @@ import Observation
 ///   cleans and checks it (https only, the comment's host, never a private tab);
 /// - a change to the friends, the blocks or a DM: the field's people follow and the counts are
 ///   read again;
-/// - a pending Delete that Messages was refused in the end: the comment comes back with
-///   "Couldn't delete.". Each sheet reads the refusals through its own reader, so every open
-///   sheet that hid the comment learns it, whichever looks first.
+/// - a pending Delete that Messages confirmed or refused in the end: confirmations drop any loaded
+///   row and tombstone earlier reads, and refusals put the comment back with "Couldn't delete.".
+///   Each sheet reads confirmations and refusals through its own readers, so every open sheet
+///   learns each outcome regardless of snapshot coalescing (Codex round 49, items 1 and 2).
 ///
 /// One per open sheet; `stop()` when it closes. Observation only: nothing is read or sent until
 /// something changes.
@@ -31,11 +32,10 @@ import Observation
     private var isActive = true
     /// What the field's people were last worked out from.
     private var people: People?
-    /// Whether the initial `commentsDeleting` set has been seeded into the model (Codex round 48,
-    /// item 2).
-    private var didSeedDeleting = false
     /// This sheet's place in Messages' refusals; nil once it stopped.
     private var refusalReader: UUID?
+    /// This sheet's place in Messages' confirmed Deletes; nil once it stopped.
+    private var confirmReader: UUID?
     /// This sheet's place in Messages' completed Remove My Name events; nil once it stopped.
     private var nameRemovalReader: UUID?
 
@@ -67,16 +67,19 @@ import Observation
         model.ownAccountID = { [weak messages] in messages?.account.account?.id }
         model.isDeleting = { [weak messages] id in messages?.commentsDeleting.contains(id) ?? false }
         refusalReader = messages.beginReadingCommentDeleteRefusals()
+        confirmReader = messages.beginReadingCommentDeleteConfirmations()
         nameRemovalReader = messages.beginReadingCommentNameRemovals()
         followPage()
         followPeople()
         followDeleting()
         followRefusals()
+        followConfirmations()
         followNameRemovals()
     }
 
     isolated deinit {
         endRefusals()
+        endConfirmations()
         endNameRemovals()
     }
 
@@ -84,6 +87,7 @@ import Observation
     func stop() {
         isActive = false
         endRefusals()
+        endConfirmations()
         endNameRemovals()
     }
 
@@ -92,6 +96,12 @@ import Observation
         guard let refusalReader else { return }
         self.refusalReader = nil
         messages?.endReadingCommentDeleteRefusals(refusalReader)
+    }
+
+    private func endConfirmations() {
+        guard let confirmReader else { return }
+        self.confirmReader = nil
+        messages?.endReadingCommentDeleteConfirmations(confirmReader)
     }
 
     private func endNameRemovals() {
@@ -124,12 +134,10 @@ import Observation
         let now = withObservationTracking { messages.commentsDeleting } onChange: { [weak self] in
             Task { @MainActor in self?.followDeleting() }
         }
-        // Seed the model with the initial pending set so tombstones fire if it empties during the
-        // first read, then pass every later observation so the model diffs against its own
-        // `previousDeleting` across coalesced changes (Codex round 48, item 2).
-        let initial = !didSeedDeleting
-        didSeedDeleting = true
-        model.deletingChanged(now, initial: initial)
+        // Only hides rows while a Delete is pending; outcomes arrive on the confirmation and
+        // refusal streams instead of being inferred when this set empties (Codex round 49, items 1
+        // and 2).
+        model.deletingChanged(now)
     }
 
     private func followRefusals() {
@@ -138,9 +146,20 @@ import Observation
         _ = withObservationTracking { messages.commentDeleteRefusalCount } onChange: { [weak self] in
             Task { @MainActor in self?.followRefusals() }
         }
-        // Each sheet that hid the comment puts it back; one that never hid it has nothing to do.
-        // Reading takes nothing from another sheet.
+        // Each sheet that hid the comment puts it back; one that never hid it still records the
+        // refusal for in-flight reads. Reading takes nothing from another sheet.
         for id in messages.readCommentDeleteRefusals(reader) { model.deleteRefused(id) }
+    }
+
+    private func followConfirmations() {
+        guard isActive, let messages, let reader = confirmReader else { return }
+        guard let model else { return endConfirmations() }
+        _ = withObservationTracking { messages.commentDeleteConfirmCount } onChange: { [weak self] in
+            Task { @MainActor in self?.followConfirmations() }
+        }
+        // Each open sheet drops the comment and records a tombstone directly, even if it missed the
+        // pending-delete set publication (Codex round 49, item 2).
+        for id in messages.readCommentDeleteConfirmations(reader) { model.deleteConfirmed(id) }
     }
 
     private func followNameRemovals() {

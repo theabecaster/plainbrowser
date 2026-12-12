@@ -294,9 +294,9 @@ actor MessagesEngine: MessagesBackend {
     /// Tests only: called in a sweep between its read of what names the files and its removals.
     var sweepHook: (@Sendable () async -> Void)?
     func setSweepHook(_ hook: (@Sendable () async -> Void)?) { sweepHook = hook }
-    /// Tests only: called right after an applied message or history delete/unsend transaction
-    /// commits and publishes `.messagesCommitted`, before post-commit async work (Codex round 47,
-    /// item 1; Codex round 48, item 1).
+    /// Tests only: called right after an applied message, history delete/unsend, or local Delete
+    /// for Me transaction commits and publishes `.messagesCommitted`, before post-commit async work
+    /// (Codex round 47, item 1; Codex round 48, item 1; Codex round 49, item 4).
     var applyAfterCommit: (@Sendable () async -> Void)?
     func setApplyAfterCommit(_ hook: (@Sendable () async -> Void)?) { applyAfterCommit = hook }
     /// The photos last published to the interface, by account id.

@@ -706,6 +706,11 @@ extension MessagesEngine {
             return true
         }
         guard deleted == true else { return }
+        // Advance the conversation's change count as soon as the deletion commits, before
+        // attachment cleanup or `publishAll` suspends, so a waiting mention tap sees it right away
+        // (Codex round 49, item 4).
+        emit(.messagesCommitted(conversationIDs: [conversationID]))
+        if let hook = applyAfterCommit { await hook() }
         Task { await self.flushHistory() }
         await cancelOrphanedUploads()
         await sweepAttachmentFiles()

@@ -766,5 +766,29 @@ import Testing
         await until { failing.reads.count == 2 && retry.value?() == "1" }
         #expect(failing.reads.count == 2, "reopening after a failure refreshes")
     }
+
+    /// Codex round 49, item 5: opening Passport against an older server that returns 404 leaves
+    /// the row hidden (`.unavailable`), and reopening Passport after the server gains the endpoint
+    /// refreshes and shows the row.
+    @Test func row_c49_5_reopeningAfterUnavailableShowsTheRowWhenEndpointAppears() async {
+        let source = Source()
+        source.pages = [
+            .failure(.notFound),
+            .success(CommentNamesPage(rows: [Self.row(1)], count: 1)),
+        ]
+        let first = MessagesSafety.namesEntry(messages: source, openComment: { _ in })
+        let model = PassportNamesModel.shared(for: source)
+        await until { source.reads.count == 1 && model.phase == .unavailable }
+        #expect(first.isShown?() == false, "404 hides the row while the endpoint is unavailable")
+        #expect(first.value?() == nil)
+
+        // The server now serves the endpoint: reopening Passport refreshes from `.unavailable` and
+        // shows the row.
+        let reopened = MessagesSafety.namesEntry(messages: source, openComment: { _ in })
+        await until { source.reads.count == 2 && model.phase == .loaded }
+        #expect(source.reads.count == 2)
+        #expect(reopened.isShown?() == true, "reopening once the endpoint is present shows the row")
+        #expect(reopened.value?() == "1")
+    }
     #endif
 }

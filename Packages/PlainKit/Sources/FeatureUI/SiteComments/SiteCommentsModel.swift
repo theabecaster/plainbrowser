@@ -392,7 +392,10 @@ public struct SiteCommentPerson: Identifiable {
     /// one back where it was.
     /// `counted`: its thread's reply count went down for it (a Delete here), so a refusal puts it
     /// back up; a reply a read left out was never counted off.
-    @ObservationIgnored private var deletingCopies: [UUID: (comment: SiteComment, thread: UUID, at: Int, keptPlace: Bool, counted: Bool)] = [:]
+    /// `startedAt` and `asker`: when the Delete or hide began and which account owned it, so a
+    /// block that lands meanwhile still strips mentions before `putBack` restores the comment
+    /// (Codex round 49, item 3).
+    @ObservationIgnored private var deletingCopies: [UUID: (comment: SiteComment, thread: UUID, at: Int, keptPlace: Bool, counted: Bool, startedAt: Int, asker: String?)] = [:]
     /// The comment a card opened at that Messages was still deleting: a refusal reads it again and
     /// puts it in.
     @ObservationIgnored private var deletingTarget: UUID?
@@ -402,17 +405,19 @@ public struct SiteCommentPerson: Identifiable {
     /// Refusals this sheet put back from Messages' word: its own Delete's answer then adds
     /// nothing (no second line).
     @ObservationIgnored private var refusalsShown: Set<UUID> = []
-    /// Incremented whenever a read or post starts (first page, more, replies, refresh, one,
-    /// post): scopes delete tombstones and blocked-mention filters to work begun at or before the
-    /// event (Codex round 47, items 2 and 4; Codex round 48, item 3; independent round 45, item 1).
+    /// Incremented whenever a read, post, or delete starts (first page, more, replies, refresh,
+    /// one, post, delete): scopes delete tombstones, refusals, and blocked-mention filters to work
+    /// begun at or before the event (Codex round 47, items 2 and 4; Codex round 48, item 3;
+    /// independent round 45, item 1; Codex round 49, items 1 and 3).
     @ObservationIgnored private var readCounter = 0
-    /// Comments that left the deleting set without a refusal in this sheet, mapped to the read
-    /// counter at that moment so earlier in-flight reads never bring them back (Codex round 47,
+    /// Comments whose Delete was confirmed in this sheet, mapped to the read counter at that moment
+    /// so earlier in-flight reads never bring them back (Codex round 47, item 2; Codex round 49,
     /// item 2).
     @ObservationIgnored private var deletedAt: [UUID: Int] = [:]
-    /// The last deleting set seen by this sheet, diffed when `deletingChanged` runs (Codex round
-    /// 47, item 2).
-    @ObservationIgnored private var previousDeleting: Set<UUID> = []
+    /// Comments whose Delete was refused in this sheet, mapped to the read counter at that moment
+    /// so an in-flight read keeps the comment even before `commentsDeleting` empties (Codex round
+    /// 49, item 1).
+    @ObservationIgnored private var refusedAt: [UUID: Int] = [:]
 
     /// - Parameters:
     ///   - openAt: the comment a Messages card named; the sheet opens at it.
@@ -825,7 +830,6 @@ public struct SiteCommentPerson: Identifiable {
                 // item 2). When Messages is still deleting it, remember `deletingTarget` so a
                 // refusal clears the gone notice and restores the comment (Codex round 48, item 4).
                 if isDeleting(id) || deletingCopies[id] != nil {
-                    if isDeleting(id) { previousDeleting.insert(id) }
                     deletingTarget = id
                 }
                 showsGoneNotice = marks
@@ -848,15 +852,14 @@ public struct SiteCommentPerson: Identifiable {
                 showsGoneNotice = marks
                 return
             }
-            guard !isDeleting(found.comment.id) else {
-                previousDeleting.insert(found.comment.id)
-                // Messages is still deleting it: gone for now, kept for a refusal, which puts it
-                // where the card would have opened it.
-                deletingTarget = found.comment.id
+            guard !isDeleted(found.comment.id, readAt: readAt), found.comment.state != .deleted else {
                 showsGoneNotice = marks
                 return
             }
-            guard !isDeleted(found.comment.id, readAt: readAt), found.comment.state != .deleted else {
+            guard !(isDeleting(found.comment.id) && !isRefused(found.comment.id, readAt: readAt)) else {
+                // Messages is still deleting it: gone for now, kept for a refusal, which puts it
+                // where the card would have opened it.
+                deletingTarget = found.comment.id
                 showsGoneNotice = marks
                 return
             }
@@ -921,7 +924,8 @@ public struct SiteCommentPerson: Identifiable {
                 wait = min(wait * 2, FixedChoices.commentRestoreRetryCap)
             }
         }
-        guard !isClosed, let found = answer, !isDeleting(id), !isDeleted(id, readAt: readAt), found.comment.state != .deleted,
+        guard !isClosed, let found = answer, !isDeleted(id, readAt: readAt),
+              !(isDeleting(id) && !isRefused(id, readAt: readAt)), found.comment.state != .deleted,
               position(of: id) == nil
         else { return }
         withAnimation(SiteCommentsMotion.reflow) {
@@ -1382,7 +1386,14 @@ public struct SiteCommentPerson: Identifiable {
         } else {
             withAnimation(SiteCommentsMotion.reflow) { remove(comment.id) }
         }
-        // A new attempt: an earlier refusal this sheet put back says nothing about it.
+        // Record this Delete's place in the event order so a block that lands while DELETE is in
+        // flight strips that account's mention before a refusal or pending copy puts the comment
+        // back (Codex round 49, item 3).
+        readCounter += 1
+        let deleteAt = readCounter
+        // A new attempt: an earlier outcome in this sheet says nothing about it.
+        deletedAt[comment.id] = nil
+        refusedAt[comment.id] = nil
         refusalsShown.remove(comment.id)
         let generation = generation
         let tappedAt = now()
@@ -1396,24 +1407,31 @@ public struct SiteCommentPerson: Identifiable {
             var failure: SiteCommentsActionError?
             switch await self.client.deleteWithinWindow(comment.id, host: self.host, tappedAt: tappedAt, as: account) {
             case .deleted:
+                self.refusedAt[comment.id] = nil
                 self.deletedAt[comment.id] = self.readCounter
+                self.deletingCopies[comment.id] = nil
                 return
             case .pending:
+                if self.isDeleted(comment.id, readAt: deleteAt) { return }
                 // No definite answer: it stays hidden while Messages repeats the delete; a
-                // refusal later puts it back (`deleteRefused`).
-                self.previousDeleting.insert(comment.id)
-                self.deletingCopies[comment.id] = (stored, root, reply ?? thread, keepsPlace, true)
+                // refusal later puts it back (`deleteRefused`). Filter before saving so a block
+                // that landed while DELETE was in flight never survives in the copy (Codex round
+                // 49, item 3).
+                let copy = self.withoutRemovedName(stored, readAt: self.accountKey == asker ? deleteAt : nil)
+                self.deletingCopies[comment.id] = (copy, root, reply ?? thread, keepsPlace, true, deleteAt, asker)
                 return
             case .notDeleted(let error):
                 // Messages tells every open sheet of a refusal, this one too: whichever comes
                 // first puts the comment back, once, with one line.
                 self.deletedAt[comment.id] = nil
+                self.refusedAt[comment.id] = self.readCounter
                 self.deletingCopies[comment.id] = nil
                 if self.refusalsShown.remove(comment.id) != nil { return }
                 failure = error
             case .outsideWindow:
                 do throws(SiteCommentsActionError) {
                     try await self.client.delete(comment.id)
+                    self.refusedAt[comment.id] = nil
                     self.deletedAt[comment.id] = self.readCounter
                 } catch {
                     failure = error
@@ -1421,8 +1439,14 @@ public struct SiteCommentPerson: Identifiable {
             }
             guard !self.isClosed, generation == self.generation, let failure else { return }
             // Already gone on the server: what the delete wanted.
-            if failure == .changed(.gone) { return }
-            self.putBack(stored, removed: removed, root: root, at: reply ?? thread, isReply: reply != nil, keptPlace: keepsPlace)
+            if failure == .changed(.gone) {
+                self.deletedAt[comment.id] = self.readCounter
+                return
+            }
+            self.putBack(
+                stored, removed: removed, root: root, at: reply ?? thread, isReply: reply != nil,
+                keptPlace: keepsPlace, readAt: self.accountKey == asker ? deleteAt : nil
+            )
             // Another account (or none) since the tap: the comment is still there, the sheet
             // already shows the new account, and the old one's answer changes nothing else.
             if self.accountKey != asker { return self.markOwn() }
@@ -1434,8 +1458,11 @@ public struct SiteCommentPerson: Identifiable {
     @ObservationIgnored private var eligibleFriends: [CommentFriend] = []
 
     /// A deleted comment that is still there comes back where it was, and nothing else changes.
-    private func putBack(_ stored: SiteComment, removed: SiteCommentThread?, root: UUID, at place: Int, isReply: Bool, keptPlace: Bool, counted: Bool = true) {
-        let stored = withoutRemovedName(stored)
+    private func putBack(
+        _ stored: SiteComment, removed: SiteCommentThread?, root: UUID, at place: Int, isReply: Bool,
+        keptPlace: Bool, counted: Bool = true, readAt: Int? = nil
+    ) {
+        let stored = withoutRemovedName(stored, readAt: readAt)
         withAnimation(keptPlace ? SiteCommentsMotion.inPlace : SiteCommentsMotion.reflow) {
             if let index = self.threads.firstIndex(where: { $0.id == root }) {
                 if isReply {
@@ -1845,10 +1872,11 @@ public struct SiteCommentPerson: Identifiable {
         comment.uuidString.lowercased() + "|" + account.lowercased()
     }
 
-    /// A comment as a read or post gives it, without any name removed from it in this sheet or any
-    /// mention of an account blocked at or after `readAt` on the signed-in account's own comments
-    /// (independent round 43, item 4; Codex round 47, item 4; Codex round 48, item 3; independent
-    /// round 45, item 1). Nil `readAt` (such as restoring a copy) skips `blockedMentions`.
+    /// A comment as a read, post, or restored Delete gives it, without any name removed from it in
+    /// this sheet or any mention of an account blocked at or after `readAt` on the signed-in
+    /// account's own comments (independent round 43, item 4; Codex round 47, item 4; Codex round
+    /// 48, item 3; independent round 45, item 1; Codex round 49, item 3). Nil `readAt` skips
+    /// `blockedMentions`.
     private func withoutRemovedName(_ comment: SiteComment, readAt: Int? = nil) -> SiteComment {
         let blocked: [String: Int] = readAt == nil ? [:] : (accountKey.flatMap { blockedMentions[$0] } ?? [:])
         let filterBlocked = !blocked.isEmpty && isOwnComment(comment)
@@ -1872,15 +1900,22 @@ public struct SiteCommentPerson: Identifiable {
     // A Delete Messages is still running (design §2.2 step 5).
 
     /// Whether `id` finished deleting at or after the read that started at `readAt` (Codex round
-    /// 47, item 2).
+    /// 47, item 2; Codex round 49, item 2).
     private func isDeleted(_ id: UUID, readAt: Int?) -> Bool {
         guard let readAt, let at = deletedAt[id] else { return false }
         return readAt <= at
     }
 
-    /// The comments a read lists, without those Messages is still deleting or finished deleting
-    /// after `readAt`: a top-level one with replies stays as "Deleted comment", as a Delete leaves
-    /// it. Pending ones are kept for a refusal.
+    /// Whether `id`'s Delete was refused at or after the work that started at `readAt` (Codex
+    /// round 49, item 1).
+    private func isRefused(_ id: UUID, readAt: Int?) -> Bool {
+        guard let readAt, let at = refusedAt[id] else { return false }
+        return readAt <= at
+    }
+
+    /// The comments a read lists, without those Messages is still deleting or confirmed deleted
+    /// at or after `readAt`: a top-level one with replies stays as "Deleted comment", as a Delete
+    /// leaves it. Pending ones are kept for a refusal.
     /// `keepingPlace`: a top-level one keeps its place even when the read counts no replies (a
     /// shared reply's parent, which has one).
     private func withoutDeleting(
@@ -1888,16 +1923,15 @@ public struct SiteCommentPerson: Identifiable {
     ) -> [SiteComment] {
         var out: [SiteComment] = []
         for (index, comment) in comments.map({ self.withoutRemovedName($0, readAt: readAt) }).enumerated() {
-            let deleting = isDeleting(comment.id)
-            if deleting { previousDeleting.insert(comment.id) }
-            let deleted = !deleting && isDeleted(comment.id, readAt: readAt)
+            let deleted = isDeleted(comment.id, readAt: readAt)
+            let deleting = !deleted && isDeleting(comment.id) && !isRefused(comment.id, readAt: readAt)
             guard deleting || deleted else {
                 out.append(comment)
                 continue
             }
             let keepsPlace = parent == nil && (keepingPlace || comment.replyCount > 0)
             if deleting, deletingCopies[comment.id] == nil {
-                deletingCopies[comment.id] = (comment, parent ?? comment.id, index, keepsPlace, false)
+                deletingCopies[comment.id] = (comment, parent ?? comment.id, index, keepsPlace, false, readAt ?? readCounter, accountKey)
             }
             guard keepsPlace else { continue }
             var placeholder = comment
@@ -1914,34 +1948,25 @@ public struct SiteCommentPerson: Identifiable {
     /// Messages' pending-delete set changed (`MessagesService.commentsDeleting`): hides any
     /// already-loaded row in `ids` so another open sheet on the same thread does not keep showing
     /// a comment deleted elsewhere, keeping its copy for a later refusal (independent round 43,
-    /// item 2). Records `deletedAt` for ids that leave without a refusal so earlier in-flight
-    /// reads never bring them back (Codex round 47, item 2). When `initial` is true, seeds
-    /// `previousDeleting` without touching loaded rows so tombstones still fire if the set empties
-    /// during the first read (Codex round 48, item 2). A sheet that did the delete itself has
-    /// already removed or marked the row, so its own state is untouched.
-    public func deletingChanged(_ ids: Set<UUID>, initial: Bool = false) {
+    /// item 2). Outcomes are never inferred from this set emptying; confirmations and refusals
+    /// arrive on their own durable streams (`deleteConfirmed`, `deleteRefused`; Codex round 49,
+    /// items 1 and 2). A sheet that did the delete itself has already removed or marked the row,
+    /// so its own state is untouched.
+    public func deletingChanged(_ ids: Set<UUID>) {
         guard !isClosed else { return }
-        if initial {
-            previousDeleting.formUnion(ids)
-            return
-        }
-        let previous = previousDeleting
-        previousDeleting = ids
-        for id in previous.subtracting(ids) where !refusalsShown.contains(id) {
-            deletedAt[id] = readCounter
-        }
-        for id in ids.subtracting(previous) {
-            refusalsShown.remove(id)
-        }
         for id in ids {
+            refusedAt[id] = nil
             guard let (thread, reply) = position(of: id) else { continue }
             let stored = reply.map { threads[thread].replies[$0] } ?? threads[thread].root
             guard stored.state != .deleted, !stored.isPending else { continue }
             let root = threads[thread].id
             let keepsPlace = reply == nil && (stored.replyCount > 0 || !threads[thread].replies.isEmpty)
+            let startedAt = readCounter
             if deletingCopies[id] == nil {
-                deletingCopies[id] = (stored, root, reply ?? thread, keepsPlace, true)
+                let copy = withoutRemovedName(stored, readAt: startedAt)
+                deletingCopies[id] = (copy, root, reply ?? thread, keepsPlace, true, startedAt, accountKey)
             }
+            deletedAt[id] = nil
             refusalsShown.remove(id)
             if keepsPlace {
                 withAnimation(SiteCommentsMotion.inPlace) {
@@ -1957,17 +1982,52 @@ public struct SiteCommentPerson: Identifiable {
         }
     }
 
-    /// Messages' repeated Delete was refused (`MessagesService.readCommentDeleteRefusals`): the
-    /// comment comes back where it was, with "Couldn't delete.". False when this sheet never hid
-    /// it (every open sheet hears each refusal; only those that hid the comment act).
+    /// Messages' Delete was confirmed by the server (`MessagesService.readCommentDeleteConfirmations`):
+    /// records a tombstone so earlier in-flight reads never bring the comment back, drops any saved
+    /// copy, and removes a still-loaded row (or turns a top-level comment with replies into
+    /// "Deleted comment", as Delete does; Codex round 49, item 2).
+    public func deleteConfirmed(_ id: UUID) {
+        guard !isClosed else { return }
+        refusedAt[id] = nil
+        deletedAt[id] = readCounter
+        deletingCopies[id] = nil
+        if deletingTarget == id { deletingTarget = nil }
+        refusalsShown.remove(id)
+        guard let (thread, reply) = position(of: id) else { return }
+        let stored = reply.map { threads[thread].replies[$0] } ?? threads[thread].root
+        guard stored.state != .deleted, !stored.isPending else { return }
+        let keepsPlace = reply == nil && (stored.replyCount > 0 || !threads[thread].replies.isEmpty)
+        if keepsPlace {
+            withAnimation(SiteCommentsMotion.inPlace) {
+                threads[thread].root.state = .deleted
+                threads[thread].root.handle = nil
+                threads[thread].root.body = ""
+                threads[thread].root.isOwn = false
+                threads[thread].root.mentions = []
+            }
+        } else {
+            withAnimation(SiteCommentsMotion.reflow) { remove(id) }
+        }
+    }
+
+    /// Messages' repeated Delete was refused (`MessagesService.readCommentDeleteRefusals`): always
+    /// clears any tombstone and records the refusal so an in-flight read keeps the comment even
+    /// before `commentsDeleting` empties (Codex round 49, item 1), then puts back any row this
+    /// sheet hid, with "Couldn't delete.". False when this sheet never hid it (every open sheet
+    /// hears each refusal; only those that hid the comment act).
     @discardableResult public func deleteRefused(_ id: UUID) -> Bool {
         guard !isClosed else { return false }
         deletedAt[id] = nil
+        refusedAt[id] = readCounter
         let isTarget = deletingTarget == id
         if isTarget { deletingTarget = nil }
         if let copy = deletingCopies.removeValue(forKey: id) {
             let isReply = copy.thread != id
-            putBack(copy.comment, removed: nil, root: copy.thread, at: copy.at, isReply: isReply, keptPlace: copy.keptPlace, counted: copy.counted)
+            putBack(
+                copy.comment, removed: nil, root: copy.thread, at: copy.at, isReply: isReply,
+                keptPlace: copy.keptPlace, counted: copy.counted,
+                readAt: accountKey == copy.asker ? copy.startedAt : nil
+            )
             if isTarget { showsGoneNotice = false }
         } else if isTarget, position(of: id) == nil {
             run { [weak self] in await self?.restoreTarget(id) }

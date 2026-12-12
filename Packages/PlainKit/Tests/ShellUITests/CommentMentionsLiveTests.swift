@@ -480,5 +480,107 @@ private final class Session: SiteCommentsSession, @unchecked Sendable {
         #expect(second.model.threads.map(\.id) == [Self.comment])
         #expect(second.model.toast == String(localized: "Couldn't delete."))
     }
+
+    /// Codex round 49, item 2: wiring delivers a confirmed deletion to an open sheet that never
+    /// observed the comment in `MessagesService.commentsDeleting`: its loaded row goes, an earlier
+    /// held read does not bring it back, and a later read shows a comment reusing that id.
+    @Test func row_c49_2_wiringDeliversConfirmedDeleteWhenPendingSetWasMissed() async {
+        let service = MessagesService.preview()
+        let own = SiteComment(id: Self.comment, authorID: Self.me, handle: "abe", isOwn: true, body: "mine", created: Date())
+        let other = SiteComment(authorID: Self.ana, handle: "ana", body: "still here", created: Date())
+        let client = ConfirmedDeleteReadClient(page: SiteCommentsPage(comments: [own, other], mentionsOn: true))
+
+        let model = SiteCommentsModel(
+            host: Self.host, account: .signedIn(handle: "abe", hasConversations: true), client: client
+        )
+        let wiring = SiteCommentsMentionWiring(model: model, messages: service) { (nil, false) }
+        defer { wiring.stop(); model.close() }
+
+        await model.load()
+        #expect(model.threads.map(\.id) == [own.id, other.id])
+
+        // Hold an earlier refresh before the Delete confirms.
+        let started = ConfirmedDeleteGate(), hold = ConfirmedDeleteGate()
+        client.setReadGates(started: started, hold: hold)
+        let refresh = Task { await model.load() }
+        await started.wait()
+
+        // Never publish `own.id` in `commentsDeleting`; deliver only the empty set and the
+        // confirmation event (matching a fast DELETE overtaking the pending-set publication).
+        service.apply(.commentsDeleting([]))
+        service.apply(.commentDeleteConfirmed(own.id))
+        await until { model.threads.map(\.id) == [other.id] }
+        #expect(model.threads.map(\.id) == [other.id], "loaded row leaves even without observing commentsDeleting")
+        #expect(service.commentDeleteConfirms.isEmpty, "confirmation is pruned once the open sheet reads it")
+
+        // Release the earlier read containing `own`: the tombstone keeps it gone.
+        client.setReadGates(started: nil, hold: nil)
+        await hold.open()
+        await refresh.value
+        #expect(model.threads.map(\.id) == [other.id], "earlier read does not bring back the deleted comment")
+
+        // A later read shows a comment reusing the id.
+        let reused = SiteComment(id: own.id, authorID: Self.me, handle: "abe", isOwn: true, body: "reused", created: Date())
+        client.setPage(SiteCommentsPage(comments: [reused, other], mentionsOn: true))
+        await model.load()
+        #expect(model.threads.map(\.id) == [own.id, other.id], "later read shows a reused id")
+        #expect(model.threads.first?.root.body == "reused")
+
+        wiring.stop()
+        #expect(service.commentDeleteConfirmReaders.isEmpty)
+    }
+}
+
+private actor ConfirmedDeleteGate {
+    private var opened = false
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+
+    func wait() async {
+        if opened { return }
+        await withCheckedContinuation { waiters.append($0) }
+    }
+
+    func open() {
+        opened = true
+        for waiter in waiters { waiter.resume() }
+        waiters = []
+    }
+}
+
+private final class ConfirmedDeleteReadClient: SiteCommentsClient, @unchecked Sendable {
+    private let lock = NSLock()
+    private var page: SiteCommentsPage
+    private var readStarted: ConfirmedDeleteGate?
+    private var readHold: ConfirmedDeleteGate?
+
+    init(page: SiteCommentsPage) { self.page = page }
+
+    func setPage(_ next: SiteCommentsPage) { lock.withLock { page = next } }
+    func setReadGates(started: ConfirmedDeleteGate?, hold: ConfirmedDeleteGate?) {
+        lock.withLock {
+            readStarted = started
+            readHold = hold
+        }
+    }
+
+    func makeID() -> UUID { UUID() }
+    func read(host: String, cursor: String?) async throws(SiteCommentsReadError) -> SiteCommentsPage {
+        let (started, hold) = lock.withLock { (readStarted, readHold) }
+        if let started { await started.open() }
+        if let hold { await hold.wait() }
+        return lock.withLock { page }
+    }
+    func replies(to parent: UUID, host: String, cursor: String?) async throws(SiteCommentsActionError) -> SiteCommentsPage {
+        SiteCommentsPage(comments: [])
+    }
+    func post(_ comment: SiteComment, host: String, parent: UUID?, replyTo: String?) async throws(SiteCommentsPostFailure) -> SiteComment {
+        var stored = comment
+        stored.isPending = false
+        return stored
+    }
+    func setLiked(_ liked: Bool, comment: UUID) async throws(SiteCommentsActionError) -> (isLiked: Bool, count: Int) { (liked, 0) }
+    func delete(_ comment: UUID) async throws(SiteCommentsActionError) {}
+    func report(_ comment: UUID, category: SiteCommentReportCategory, note: String) async throws(SiteCommentsActionError) {}
+    func one(_ comment: UUID, host: String) async throws(SiteCommentsReadError) -> (comment: SiteComment, parent: SiteComment?)? { nil }
 }
 #endif

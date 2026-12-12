@@ -69,6 +69,14 @@ public final class MessagesService {
     @ObservationIgnored var commentDeleteRefusals: [(count: Int, comment: UUID)] = []
     /// Each open thread's reader, and the count it has read up to.
     @ObservationIgnored var commentDeleteRefusalReaders: [UUID: Int] = [:]
+    /// How many Deletes the server confirmed so far: an open thread follows it and reads the new
+    /// confirmations (`readCommentDeleteConfirmations`; Codex round 49, item 2).
+    public internal(set) var commentDeleteConfirmCount = 0
+    /// The confirmations some open thread has not read yet, oldest first, each with its place in
+    /// the count. Every open thread reads each one; none takes one from another.
+    @ObservationIgnored var commentDeleteConfirms: [(count: Int, comment: UUID)] = []
+    /// Each open thread's confirmation reader, and the count it has read up to.
+    @ObservationIgnored var commentDeleteConfirmReaders: [UUID: Int] = [:]
     /// How many Remove My Name calls succeeded so far: an open comment sheet follows it and reads
     /// the new removals (`readCommentNameRemovals`; independent round 45, item 2).
     public internal(set) var commentNameRemovalCount = 0
@@ -170,6 +178,8 @@ public final class MessagesService {
             if commentsDeleting != ids { commentsDeleting = ids }
         case .commentDeleteRefused(let id):
             commentDeleteRefused(id)
+        case .commentDeleteConfirmed(let id):
+            commentDeleteConfirmed(id)
         case .commentNameRemoved(let commentID, let accountID):
             commentNameRemoved(commentID, accountID: accountID)
         case .joinAvailability(let value):

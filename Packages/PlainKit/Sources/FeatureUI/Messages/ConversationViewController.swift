@@ -1912,14 +1912,18 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             let rest = line[address.upperBound...].drop { $0 != " " }.dropFirst()
             return String(rest.split(separator: " + ").first ?? "")
         }
-        let caller: String
-        if let own = frames.first(where: { $0.contains("ConversationViewController") && !$0.contains("scrollViewDidScroll") }),
-           let range = own.range(of: "ConversationViewController") {
-            caller = String(own[range.upperBound...].prefix(40))
-        } else {
-            caller = (frames.first ?? "?").replacingOccurrences(of: " ", with: "_")
+        // After this screen's own `scrollViewDidScroll` (and its Objective-C thunk): who set the
+        // offset. A frame of this class further down names this screen's code; else UIKit's.
+        let below = frames.drop { $0.contains("DidScroll") || $0.contains("noteOffsetMove") }
+        let own = below.prefix(30).first { $0.contains("ConversationViewController") }.flatMap { name in
+            name.range(of: "ConversationViewController").map { String(name[$0.upperBound...].prefix(40)) }
         }
-        noteStill("o\(Int((y - last).rounded()))/\(caller.replacingOccurrences(of: ";", with: ",").replacingOccurrences(of: "=", with: "~"))")
+        let uikit = below.prefix(4).map { String($0.prefix(60)) }.joined(separator: ",")
+        let caller = (own.map { "own:" + $0 + "," } ?? "") + uikit
+        let pastEnd = Int((y - (layout.contentHeight - collectionView.bounds.height)).rounded())
+        let flags = (collectionView.isTracking ? "T" : "") + (collectionView.isDragging ? "D" : "") + (collectionView.isDecelerating ? "E" : "")
+        let named = caller.replacingOccurrences(of: " ", with: "_").replacingOccurrences(of: ";", with: ",").replacingOccurrences(of: "=", with: "~")
+        noteStill("o\(Int((y - last).rounded()))/p\(pastEnd)/\(flags)/\(named)")
     }
 
     /// Under a still finger, where the rows on screen at the touch show, frame by frame, as the

@@ -1,0 +1,536 @@
+package notices_test
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"maps"
+	"reflect"
+	"slices"
+	"sort"
+	"strings"
+	"testing"
+	"time"
+
+	"plainbrowser.com/server/internal/ops"
+)
+
+// Dry runs (docs/moderation-cli.md, "Dry runs"): a write's --dry-run runs
+// its path and keeps nothing; the write gives the same effects and digest,
+// and --expect-effects binds it to them.
+
+// dry runs args with --json --dry-run.
+func (e *env) dry(args []string) map[string]any {
+	e.t.Helper()
+	return e.opsJSON(append(slices.Clone(args), "--json", "--dry-run")...)
+}
+
+// advisory counts the advisory locks held by this test's database's
+// sessions (other tests share the cluster).
+func (e *env) advisory() int {
+	return e.count(`SELECT count(*) FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid
+		WHERE l.locktype = 'advisory' AND a.datname = current_database()`)
+}
+
+// waiting counts the locks this test's database's sessions wait for.
+func (e *env) waiting() int {
+	return e.count(`SELECT count(*) FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid
+		WHERE NOT l.granted AND a.datname = current_database()`)
+}
+
+// summary is an effects object in a few words, for the cases' wants:
+// "person entry alert push email" for each person, "reporter xN entry ..."
+// for each group, then the reports closed, the bucket and the conditions.
+func summary(t *testing.T, eff any) string {
+	t.Helper()
+	m, ok := eff.(map[string]any)
+	if !ok {
+		t.Fatalf("effects: %v", eff)
+	}
+	var parts []string
+	yes := func(b any) string {
+		if b == true {
+			return "alert"
+		}
+		return "-"
+	}
+	for _, x := range m["recipients"].([]any) {
+		r := x.(map[string]any)
+		head := r["role"].(string)
+		if r["role"] == "reporter" {
+			if r["account"] != nil {
+				t.Fatalf("a reporter group names an account: %v", r)
+			}
+			head += fmt.Sprintf(" x%v", r["count"])
+		} else if r["account"] == nil || r["count"] != float64(1) {
+			t.Fatalf("a person without its account: %v", r)
+		}
+		if r["shown"] != "now" {
+			t.Fatalf("shown with notices all: %v", r)
+		}
+		parts = append(parts, fmt.Sprintf("%s %s %s push:%s email:%s", head, r["entry"], yes(r["app_alert"]), r["push"], r["email"]))
+	}
+	var cond []string
+	for _, x := range m["conditional"].([]any) {
+		c := x.(map[string]any)
+		cond = append(cond, c["effect"].(string)+":"+c["if"].(string))
+	}
+	parts = append(parts, fmt.Sprintf("closed %v", m["reports_closed"]), "bucket "+m["bucket"].(string), "if "+strings.Join(cond, ","))
+	return strings.Join(parts, "; ")
+}
+
+// dryThenWrite runs args as a dry run, checks that it changed nothing (the
+// database, the bucket, the locks), then as the write bound to its digest,
+// and checks that both say the same.
+func (e *env) dryThenWrite(name string, args []string, token string) (d, m map[string]any) {
+	e.t.Helper()
+	before, locks := e.world(), e.advisory()
+	d = e.dry(args)
+	if d["ok"] != true || d["dry_run"] != true || d["op"] != nil || d["log_id"] != nil || d["command"] != m2s(args) {
+		e.t.Fatalf("%s: the dry run: %v", name, d)
+	}
+	if after := e.world(); after != before {
+		e.t.Fatalf("%s: the dry run changed something:\n%s\n---\n%s", name, before, after)
+	}
+	if n := e.advisory(); n != locks {
+		e.t.Fatalf("%s: the dry run left %d advisory locks, %d before", name, n, locks)
+	}
+	m = e.opsJSON(append(withOp(args, token), "--expect-effects", d["effects_digest"].(string))...)
+	if m["ok"] != true {
+		e.t.Fatalf("%s: the write: %v", name, m)
+	}
+	if !reflect.DeepEqual(d["effects"], m["effects"]) || d["effects_digest"] != m["effects_digest"] || d["changed"] != m["changed"] ||
+		d["env"] != m["env"] || !reflect.DeepEqual(d["tells"], m["tells"]) {
+		e.t.Fatalf("%s: the dry run and the write differ:\n%v\n%v", name, d, m)
+	}
+	// The command's own members: the same names, and the same values but
+	// what only the write makes (a new decision's id, a report's revision,
+	// which comes from a sequence, the generation).
+	var dk, mk []string
+	for k := range d {
+		if k != "dry_run" {
+			dk = append(dk, k)
+		}
+	}
+	for k := range m {
+		if k != "log_id" {
+			mk = append(mk, k)
+		}
+	}
+	sort.Strings(dk)
+	sort.Strings(mk)
+	if !slices.Equal(dk, mk) {
+		e.t.Fatalf("%s: members %v, the write's %v", name, dk, mk)
+	}
+	for _, k := range []string{"comment", "result", "rule", "report", "verb", "answer", "note", "ban"} {
+		dv, mv := d[k], m[k]
+		if k == "report" && d["command"] == "reports close" {
+			a, b := maps.Clone(dv.(map[string]any)), maps.Clone(mv.(map[string]any))
+			delete(a, "rev")
+			delete(b, "rev")
+			dv, mv = a, b
+		}
+		if !reflect.DeepEqual(dv, mv) {
+			e.t.Fatalf("%s: %s: %v, the write's %v", name, k, d[k], m[k])
+		}
+	}
+	return d, m
+}
+
+// m2s is the command a write's words name.
+func m2s(args []string) string {
+	if args[0] == "ban" || args[0] == "unban" {
+		return args[0]
+	}
+	return args[0] + " " + args[1]
+}
+
+// (a) Every write and its main branches: the dry run changes nothing, and
+// the write that follows it has the same effects and digest.
+func TestDryRunEveryBranch(t *testing.T) {
+	e := newEnv(t)
+	n := 0
+	fresh := func() *user {
+		n++
+		return e.user("d" + itoa(n))
+	}
+	at := func(u *user) string { return "@" + u.handle }
+	ctx := context.Background()
+	// appealed is a comment decision of phase with a waiting appeal.
+	appealed := func(phase string) (*user, string) {
+		a := fresh()
+		c := e.post(a, "appealed")
+		e.report(fresh(), c)
+		if phase == "hidden" {
+			e.mustOps("comments", "hold", c.String(), "--account", at(a))
+		} else {
+			e.mustOps("comments", "remove", c.String(), "--account", at(a), "--rule", "6")
+		}
+		ev := e.commentEvent(c)
+		e.seen(a, ev.ID, ev.Rev)
+		e.want(e.appeal(a, ev.ID, phase, ev.Rev, "This is fine, really."), 200, "")
+		return a, ev.ID
+	}
+	bannedAppealed := func() (*user, string) {
+		a := fresh()
+		e.mustOps("ban", at(a), "--rule", "3", "--reason", "account")
+		ev := e.banEvent(a)
+		e.seen(a, ev.ID, ev.Rev)
+		e.want(e.appeal(a, ev.ID, "ban", ev.Rev, "Please lift my ban now."), 200, "")
+		return a, ev.ID
+	}
+	for i, c := range []struct {
+		name, want string
+		setup      func() []string
+	}{
+		{"close no_action", "reporter x1 quiet - push:none email:none; closed 1; bucket none; if ", func() []string {
+			r := e.report(fresh(), e.post(fresh(), "reported"))
+			return []string{"reports", "close", r.String(), "--outcome", "no_action", "--rev", itoa(e.crev(r))}
+		}},
+		{"close banned", "reporter x1 quiet - push:none email:none; closed 1; bucket none; if ", func() []string {
+			a := fresh()
+			r := e.report(fresh(), e.post(a, "reported"))
+			e.mustOps("ban", at(a), "--rule", "3", "--reason", "account")
+			return []string{"reports", "close", r.String(), "--outcome", "banned", "--rev", itoa(e.crev(r))}
+		}},
+		{"close again", "closed 0; bucket none; if ", func() []string {
+			r := e.report(fresh(), e.post(fresh(), "reported"))
+			e.mustOps("reports", "close", r.String(), "--outcome", "no_action", "--rev", itoa(e.crev(r)))
+			return []string{"reports", "close", r.String(), "--outcome", "no_action", "--rev", itoa(e.crev(r))}
+		}},
+		{"hold", "person quiet - push:none email:none; closed 0; bucket none; if ", func() []string {
+			a := fresh()
+			c := e.post(a, "x")
+			e.report(fresh(), c)
+			return []string{"comments", "hold", c.String(), "--account", at(a)}
+		}},
+		{"hold again", "closed 0; bucket none; if ", func() []string {
+			a := fresh()
+			c := e.post(a, "x")
+			e.mustOps("comments", "hold", c.String(), "--account", at(a))
+			return []string{"comments", "hold", c.String(), "--account", at(a)}
+		}},
+		{"remove", "person entry alert push:none email:none; reporter x1 quiet - push:none email:none; closed 1; bucket none; if ", func() []string {
+			a := fresh()
+			c := e.post(a, "x")
+			e.report(fresh(), c)
+			return []string{"comments", "remove", c.String(), "--account", at(a), "--rule", "6"}
+		}},
+		{"remove held", "person entry alert push:none email:none; reporter x1 quiet - push:none email:none; closed 1; bucket none; if ", func() []string {
+			a := fresh()
+			c := e.post(a, "x")
+			e.report(fresh(), c)
+			e.mustOps("comments", "hold", c.String(), "--account", at(a))
+			return []string{"comments", "remove", c.String(), "--account", at(a), "--rule", "6", "--rev", e.commentRev(c)}
+		}},
+		{"remove silent", "person none - push:none email:none; reporter x1 quiet - push:none email:none; closed 1; bucket none; if ", func() []string {
+			a := fresh()
+			c := e.post(a, "x")
+			e.report(fresh(), c)
+			return []string{"comments", "remove", c.String(), "--account", at(a), "--rule", "6", "--silent", "--reason", "bulk spam"}
+		}},
+		{"restore held", "person quiet - push:none email:none; reporter x1 quiet - push:none email:none; closed 1; bucket none; if ", func() []string {
+			a := fresh()
+			c := e.post(a, "x")
+			e.report(fresh(), c)
+			e.mustOps("comments", "hold", c.String(), "--account", at(a))
+			return []string{"comments", "restore", c.String(), "--account", at(a), "--rev", e.commentRev(c)}
+		}},
+		{"restore removed", "person entry alert push:queued email:none; closed 0; bucket none; if push:delivery", func() []string {
+			a := fresh()
+			c := e.post(a, "x")
+			e.mustOps("comments", "remove", c.String(), "--account", at(a), "--rule", "6")
+			ev := e.commentEvent(c)
+			e.seen(a, ev.ID, ev.Rev)
+			return []string{"comments", "restore", c.String(), "--account", at(a), "--rev", itoa(ev.Rev)}
+		}},
+		{"restore retracted", "person none - push:none email:none; closed 0; bucket none; if ", func() []string {
+			a := fresh()
+			c := e.post(a, "x")
+			e.mustOps("comments", "hold", c.String(), "--account", at(a))
+			return []string{"comments", "restore", c.String(), "--account", at(a), "--rev", e.commentRev(c), "--mistake"}
+		}},
+		{"restore no decision", "closed 0; bucket none; if ", func() []string {
+			a := fresh()
+			c := e.post(a, "x")
+			e.exec(`UPDATE comments SET state = 'held' WHERE id = $1`, c)
+			return []string{"comments", "restore", c.String(), "--account", at(a)}
+		}},
+		{"ban", "person entry alert push:queued email:queued; closed 0; bucket put; if push:delivery,email:delivery", func() []string {
+			return []string{"ban", at(fresh()), "--rule", "3", "--reason", "account"}
+		}},
+		{"ban again", "closed 0; bucket none; if ", func() []string {
+			a := fresh()
+			e.mustOps("ban", at(a), "--rule", "3", "--reason", "account")
+			return []string{"ban", at(a), "--rule", "3", "--reason", "account"}
+		}},
+		{"ban again, object lost", "closed 0; bucket put; if ", func() []string {
+			a := fresh()
+			e.mustOps("ban", at(a), "--rule", "3", "--reason", "account")
+			if err := e.bucket.Delete(ctx, "banned/"+a.id.String()+".json"); err != nil {
+				t.Fatal(err)
+			}
+			return []string{"ban", at(a), "--rule", "3", "--reason", "account"}
+		}},
+		{"unban", "person entry alert push:queued email:queued; closed 0; bucket delete; if push:delivery,email:delivery", func() []string {
+			a := fresh()
+			e.mustOps("ban", at(a), "--rule", "3", "--reason", "account")
+			return []string{"unban", at(a), "--rev", e.banRev(a)}
+		}},
+		{"unban not banned", "closed 0; bucket none; if ", func() []string {
+			return []string{"unban", at(fresh())}
+		}},
+		{"unban leftover", "closed 0; bucket delete; if ", func() []string {
+			a := fresh()
+			if err := e.bucket.Put(ctx, "banned/"+a.id.String()+".json", []byte(`{"v":1}`)); err != nil {
+				t.Fatal(err)
+			}
+			return []string{"unban", at(a)}
+		}},
+		{"uphold ban", "person entry alert push:queued email:queued; closed 0; bucket none; if push:delivery,email:delivery", func() []string {
+			a, id := bannedAppealed()
+			return []string{"appeals", "uphold", id, "--account", at(a), "--rev", e.str(`SELECT rev::text FROM mod_events WHERE id::text = $1`, id)}
+		}},
+		{"uphold removal", "person entry alert push:queued email:none; closed 0; bucket none; if push:delivery", func() []string {
+			a, id := appealed("removed")
+			return []string{"appeals", "uphold", id, "--account", at(a), "--rev", e.str(`SELECT rev::text FROM mod_events WHERE id::text = $1`, id)}
+		}},
+		{"uphold hold", "person entry alert push:queued email:none; reporter x1 quiet - push:none email:none; closed 1; bucket none; if push:delivery", func() []string {
+			a, id := appealed("hidden")
+			return []string{"appeals", "uphold", id, "--account", at(a), "--rev", e.str(`SELECT rev::text FROM mod_events WHERE id::text = $1`, id), "--rule", "6"}
+		}},
+		{"reverse ban", "person entry alert push:queued email:queued; closed 0; bucket delete; if push:delivery,email:delivery", func() []string {
+			a, id := bannedAppealed()
+			return []string{"appeals", "reverse", id, "--account", at(a), "--rev", e.str(`SELECT rev::text FROM mod_events WHERE id::text = $1`, id)}
+		}},
+		{"reverse hold", "person entry alert push:queued email:none; reporter x1 quiet - push:none email:none; closed 1; bucket none; if push:delivery", func() []string {
+			a, id := appealed("hidden")
+			return []string{"appeals", "reverse", id, "--account", at(a), "--rev", e.str(`SELECT rev::text FROM mod_events WHERE id::text = $1`, id)}
+		}},
+		{"reverse removal", "person entry alert push:queued email:none; closed 0; bucket none; if push:delivery", func() []string {
+			a, id := appealed("removed")
+			return []string{"appeals", "reverse", id, "--account", at(a), "--rev", e.str(`SELECT rev::text FROM mod_events WHERE id::text = $1`, id)}
+		}},
+	} {
+		d, _ := e.dryThenWrite(c.name, c.setup(), e.tok("dry"+itoa(i)+"x"))
+		if got := summary(t, d["effects"]); got != c.want {
+			t.Errorf("%s: effects\n got  %s\n want %s", c.name, got, c.want)
+		}
+	}
+}
+
+// Reporters with the same effects are one group with their count.
+func TestDryRunGroupsReporters(t *testing.T) {
+	e := newEnv(t)
+	ana := e.user("ana")
+	c := e.post(ana, "x")
+	for _, h := range []string{"r1", "r2", "r3"} {
+		e.report(e.user(h), c)
+	}
+	remove := []string{"comments", "remove", c.String(), "--account", "@ana", "--rule", "6"}
+	if rev := e.commentRev(c); rev != "0" {
+		remove = append(remove, "--rev", rev) // the automatic hold took it
+	}
+	d, _ := e.dryThenWrite("remove", remove, e.tok("group"))
+	if got := summary(t, d["effects"]); got != "person entry alert push:none email:none; reporter x3 quiet - push:none email:none; closed 3; bucket none; if " {
+		t.Fatalf("effects: %s", got)
+	}
+	// With the app's routes off, an entry waits for them.
+	off := newEnvMode(t, "off")
+	bo := off.user("bo")
+	cc := off.post(bo, "x")
+	m := off.dry([]string{"comments", "hold", cc.String(), "--account", "@bo"})
+	r := m["effects"].(map[string]any)["recipients"].([]any)[0].(map[string]any)
+	if r["shown"] != "when_notices_on" || len(m["tells"].([]any)) != 0 {
+		t.Fatalf("notices off: %v", m)
+	}
+}
+
+// (b) A dry run takes the write's row locks, in a short transaction, and
+// holds no advisory lock: on a row a stalled write holds, it waits; once
+// it returns, no lock of it is left.
+func TestDryRunLocks(t *testing.T) {
+	e := newEnv(t)
+	e.user("ana")
+	stalled, release := make(chan struct{}), make(chan struct{})
+	writeDone := make(chan error, 1)
+	go func() {
+		_, err := e.runEnv(func(env *ops.Env) {
+			env.BeforeFence = func() {
+				close(stalled)
+				<-release
+			}
+		}, withOp([]string{"ban", "@ana", "--rule", "3", "--reason", "account"}, e.tok("stall"))...)
+		writeDone <- err
+	}()
+	<-stalled
+	// The write holds the account's row and its op's advisory lock.
+	locks := e.advisory()
+	if locks == 0 {
+		t.Fatal("the stalled write holds no op lock")
+	}
+	dryDone := make(chan string, 1)
+	go func() {
+		out, _ := e.runEnv(nil, "ban", "@ana", "--rule", "3", "--reason", "account", "--json", "--dry-run")
+		dryDone <- out
+	}()
+	// The dry run waits on the write's row lock.
+	deadline := time.Now().Add(10 * time.Second)
+	for e.waiting() == 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("the dry run never waited on the write's lock")
+		}
+		select {
+		case out := <-dryDone:
+			t.Fatalf("the dry run passed a row the write holds: %s", out)
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
+	// It takes no op lock while it waits.
+	if n := e.advisory(); n != locks {
+		t.Fatalf("advisory locks while the dry run waits: %d, %d before", n, locks)
+	}
+	close(release)
+	if err := <-writeDone; err != nil {
+		t.Fatalf("the write: %v", err)
+	}
+	m := decode(t, <-dryDone)
+	if m["ok"] != true || m["result"] != "already_banned" || m["changed"] != false {
+		t.Fatalf("the dry run after the write: %v", m)
+	}
+	if n := e.advisory(); n != 0 {
+		t.Fatalf("%d advisory locks left", n)
+	}
+	// A write with any token runs at once after a dry run.
+	c := e.post(e.user("ben"), "x")
+	e.dry([]string{"comments", "hold", c.String(), "--account", "@ben"})
+	if m := e.opsJSON("comments", "hold", c.String(), "--account", "@ben", "--json", "--op", e.tok("after")); m["ok"] != true {
+		t.Fatalf("a write after a dry run: %v", m)
+	}
+}
+
+// (c) --expect-effects: a digest that is not the write's refuses it, before
+// any change, the bucket's included; the dry run's own passes.
+func TestExpectEffects(t *testing.T) {
+	e := newEnv(t)
+	ana, ben := e.user("ana"), e.user("ben")
+	bogus := strings.Repeat("0", 64)
+	// A comment write: nothing changes, and no row takes the token.
+	c := e.post(ana, "x")
+	hold := []string{"comments", "hold", c.String(), "--account", "@ana"}
+	before := e.world()
+	m := e.opsJSON(append(withOp(hold, e.tok("bogus1")), "--expect-effects", bogus)...)
+	if m["code"] != "wrong_effects" || m["changed"] != false || m["log_id"] != nil || m["message"] != "refused: the change would not do what its dry run said (run the dry run again). Nothing changed" {
+		t.Fatalf("a wrong digest: %v", m)
+	}
+	if e.world() != before {
+		t.Fatal("a refused write changed something")
+	}
+	e.dryThenWrite("hold", hold, e.tok("good1"))
+	// What the dry run read changed since: refused.
+	d := e.post(ana, "y")
+	remove := []string{"comments", "remove", d.String(), "--account", "@ana", "--rule", "6"}
+	dr := e.dry(remove)
+	e.report(ben, d)
+	before = e.world()
+	if m := e.opsJSON(append(withOp(remove, e.tok("stale")), "--expect-effects", dr["effects_digest"].(string))...); m["code"] != "wrong_effects" {
+		t.Fatalf("effects changed since the dry run: %v", m)
+	}
+	if e.world() != before {
+		t.Fatal("a refused write changed something")
+	}
+	// A bucket write: refused before its fence; the claim is abandoned,
+	// the bucket and the account untouched.
+	ban := []string{"ban", "@ana", "--rule", "3", "--reason", "account"}
+	m = e.opsJSON(append(withOp(ban, e.tok("bogus2")), "--expect-effects", bogus)...)
+	if m["code"] != "wrong_effects" || m["changed"] != false || e.bucket.Has("banned/"+ana.id.String()+".json") ||
+		e.count(`SELECT count(*) FROM accounts WHERE id = $1 AND banned_at IS NULL`, ana.id) != 1 ||
+		e.str(`SELECT command || ' ' || note || ' ' || coalesce(op_bucket::text, 'null') FROM ops_log WHERE op_id = $1`, e.tok("bogus2")) != "ops cancel abandoned: ban null" {
+		t.Fatalf("a wrong digest on a ban: %v", m)
+	}
+	e.dryThenWrite("ban", ban, e.tok("good2"))
+	// A bad digest is invalid.
+	if m := e.opsJSON(append(withOp(hold, e.tok("bad")), "--expect-effects", "abc")...); m["code"] != "invalid" {
+		t.Fatalf("a malformed digest: %v", m)
+	}
+}
+
+// A resume of a claim an attempt marked finishes the op whatever
+// --expect-effects says (its bucket may have changed); its object still
+// gives the effects.
+func TestExpectEffectsOnResume(t *testing.T) {
+	e := newEnv(t)
+	u := e.user("ana")
+	ban := []string{"ban", "@ana", "--rule", "3", "--reason", "account"}
+	d := e.dry(ban)
+	token := e.tok("resume")
+	lift := e.failFinal()
+	if m := e.opsJSON(append(withOp(ban, token), "--expect-effects", d["effects_digest"].(string))...); m["code"] != "internal" || m["changed"] != nil {
+		t.Fatalf("failing after the bucket: %v", m)
+	}
+	lift()
+	m := e.opsJSON(append(withOp(ban, token), "--expect-effects", strings.Repeat("0", 64))...)
+	if m["ok"] != true || m["effects_digest"] != d["effects_digest"] || e.count(`SELECT count(*) FROM accounts WHERE id = $1 AND banned_at IS NOT NULL`, u.id) != 1 {
+		t.Fatalf("the resume: %v", m)
+	}
+}
+
+// (d) The flags: --dry-run needs --json, refuses --op and --expect-effects,
+// is not for ops cancel, and not with --database; the expect flags are
+// checked as for the write; a refusal is the write's, marked dry.
+func TestDryRunFlags(t *testing.T) {
+	e := newEnv(t)
+	ana := e.user("ana")
+	c := e.post(ana, "x")
+	hold := []string{"comments", "hold", c.String(), "--account", "@ana"}
+	fails := func(code string, args ...string) map[string]any {
+		t.Helper()
+		before := e.world()
+		m := e.opsJSON(args...)
+		if m["ok"] != false || m["code"] != code || m["dry_run"] != true || m["op"] != nil || m["changed"] != false || m["log_id"] != nil {
+			t.Fatalf("%v: %v, want %s", args, m, code)
+		}
+		if e.world() != before {
+			t.Fatalf("%v changed something", args)
+		}
+		return m
+	}
+	fails("invalid", append(withOp(hold, e.tok("x")), "--dry-run")...)
+	fails("invalid", append(slices.Clone(hold), "--json", "--dry-run", "--expect-effects", strings.Repeat("0", 64))...)
+	fails("invalid", "ops", "cancel", "--json", "--dry-run")
+	fails("wrong_env", append(slices.Clone(hold), "--json", "--dry-run", "--expect-env", "dev")...)
+	fails("wrong_tells", append(slices.Clone(hold), "--json", "--dry-run", "--expect-tells", "app")...)
+	held := e.post(ana, "held")
+	e.mustOps("comments", "hold", held.String(), "--account", "@ana")
+	fails("stale_rev", "comments", "restore", held.String(), "--account", "@ana", "--rev", "4", "--json", "--dry-run")
+	fails("not_found", "comments", "hold", c.String(), "--account", "@nobody", "--json", "--dry-run")
+	fails("refused", "comments", "restore", c.String(), "--account", "@ana", "--json", "--dry-run")
+	if m := e.dry(append(slices.Clone(hold), "--expect-env", "prod", "--expect-tells", "app,push,email")); m["ok"] != true {
+		t.Fatalf("matching expectations: %v", m)
+	}
+	// Without --json: refused, nothing runs.
+	e.refused("--dry-run is only with --json", append(slices.Clone(hold), "--dry-run")...)
+	e.refused("--expect-effects is only with --json --op", append(slices.Clone(hold), "--expect-effects", strings.Repeat("0", 64))...)
+	// With --database (another database, read only): refused.
+	var out bytes.Buffer
+	before := e.world()
+	ro := &ops.Env{Pool: e.app.Pool, Bucket: e.bucket, Clock: e.clock, Auth: e.app.Auth, Out: &out, Warn: io.Discard, ReadOnly: true, ServerEnv: "prod", Notices: e.mode}
+	err := ro.Run(t.Context(), append(slices.Clone(hold), "--json", "--dry-run"))
+	m := decode(t, out.String())
+	if !errors.Is(err, ops.ErrReported) || m["code"] != "invalid" || m["dry_run"] != true || e.world() != before {
+		t.Fatalf("a dry run with --database: %v %v", err, m)
+	}
+	// A failure before the command ran (the configuration) is marked dry too.
+	var pre bytes.Buffer
+	ops.PrintJSONError(t.Context(), &pre, append(withOp(hold, e.tok("pre")), "--dry-run"), errors.New("PLAIN_ENV is not set"), nil)
+	if m := decode(t, pre.String()); m["dry_run"] != true || m["op"] != nil || m["changed"] != false {
+		t.Fatalf("a failure before the run: %v", m)
+	}
+	// capabilities lists dry_run.
+	caps := decode(t, e.mustOps("capabilities", "--json"))
+	if !slices.Contains(caps["capabilities"].([]any), any("dry_run")) {
+		t.Fatalf("capabilities: %v", caps)
+	}
+}

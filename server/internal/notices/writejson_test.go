@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 	"reflect"
 	"strings"
 	"testing"
@@ -90,6 +91,16 @@ func golden(t *testing.T, got, want map[string]any) {
 	var w map[string]any
 	if err := json.Unmarshal(b, &w); err != nil {
 		t.Fatal(err)
+	}
+	// A write's effects are their own tests' (dryrun_test.go): here only
+	// that a success has them.
+	if _, ok := w["effects"]; !ok && got["ok"] == true && got["log_id"] != nil {
+		if got["effects"] == nil || got["effects_digest"] == nil {
+			t.Fatalf("a write's success without its effects: %v", got)
+		}
+		got = maps.Clone(got)
+		delete(got, "effects")
+		delete(got, "effects_digest")
 	}
 	if !reflect.DeepEqual(got, w) {
 		g, _ := json.Marshal(got)

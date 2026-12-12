@@ -22,6 +22,7 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   - Reading: the pane's opening animation stalled (frame f9 took 81 ms while another lane's simulator job ran on the same Mac), then caught up 172 pt in one frame. A frame stall, not the pane moving against its state.
   - Rare: 1 run line of 8 at 375ebf5cc, 0 of 12 at 70a2ab92a; ipad-mini showed one pop (`testLeavingTheAppMidWay`, 756 to 506) that passed on rerun; matrix-pops failed the same way on ipad-mini on 2026-12-10, before the pane gate rounds. None of rounds 83-88 touched the button's open animation.
   - Logs: build/msg-button-taps-proof/matrix-rerun9a/duo-inner/xcodebuild.log, matrix-final9a/ipad-mini/xcodebuild.log, runs/bisect-duo-70a2ab92a.log, matrix-pops/ipad-mini/xcodebuild.log.
+  - Reliable repro (ci-green, 2026-12-12): matrix row `duo-inner`, `MessagesButtonTapsTests/testLeavingTheAppMidWay` with the new leave helper (leaves through Settings, waits for the background, returns); the pane's frame goes from 951 wide to 666 at f76 (about 9.27 s into the run), worst frame 1417 ms, right after the return from the background; passes on the iPhone 17 and the Duo closed; evidence path `build/ci-green-proof/duo/m-proof-80dc92e6e/duo-inner/xcodebuild.log`; the test is quarantined until the fix.
   - Next: rerun on a quiet host; if it shows there, find why the pane's open animation can skip ahead after a stalled frame.
 
 - **Show the page under Full Width or a covered split half (owner decision, 2026-12-10): open.**
@@ -122,6 +123,9 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 - **Open flakes (ci-green, 2026-12-12):**
   - **`WebEngineTests` `TierTests/forwardFromAHeldFormResultSendsOnlyThePageGoneForwardTo`:**
     hit a 60 s "timed out waiting for forward" failure once under load. Cause is open.
+  - **`WebEngineTests` `HiddenItemsTests/fullPageIsTheWholePageWithTheVisiblePartLocated(zoom:)`:**
+    failed once in an iOS package run (dev push b64) and passed on retry, with the earlier WebEngine
+    flake fix already in. Cause is open.
   - **`MessagesTests` `PendingRequestSendTests/aLinkCardGoesAsTheRequestsMessageWithItsPicture`:**
     hit a 30 s wait for Ben's card picture. A probe disproved the theory that the drain sends the
     card before its picture; cause is open.

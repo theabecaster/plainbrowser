@@ -1094,7 +1094,7 @@ struct ResetProofTests {
             try vault.record(token, .unknown(ResetProofVault.unknownAccount), nowMs: UInt64(1_000 + i))
         }
         let moved = tokens[3]
-        let old = try #require(try store.resetProofNames().first { $0.id == ResetProofName.id(of: moved) })
+        let old = try #require(try store.resetProofNames().first { (try? store.read(.resetProof($0))) == moved })
         // The move's write went; its delete did not.
         try store.write(.resetProof(ResetProofName(.toAsk, account: account, keptAtMs: old.keptAtMs, id: old.id)), moved)
         #expect(try store.resetProofNames().count == ResetProofName.limit + 1)

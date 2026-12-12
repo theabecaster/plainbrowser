@@ -509,6 +509,7 @@
         "Packages/PlainKit/Sources/ShellUI/BrowserViewController+PageFeatures.swift",
         "Packages/PlainKit/Sources/ShellUI/PageTranslators.swift",
         "Packages/PlainKit/Sources/ShellUI/PageSheet.swift",
+        "Packages/PlainKit/Sources/ShellUI/FittedSheet.swift",
         "Packages/PlainKit/Sources/ShellUI/BrowserViewController+TabFind.swift",
         "Packages/PlainKit/Sources/ShellUI/PagePopoverMotion.swift",
         "Packages/PlainKit/Sources/ShellUI/PaperPopoverBackground.swift",
@@ -516,6 +517,7 @@
       ],
       "classes": [
         "PageFeatureTests",
+        "PageSheetLandscapeTests",
         "MoreMenuCaptureTests",
         "StateRulesTests/testFailedPillAndFindReplacesTheBar",
         "SummaryTests/testForeignArticleOffersTranslateNotSummarize",

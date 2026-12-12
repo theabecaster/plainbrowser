@@ -7,20 +7,20 @@ import UIKit
 /// do. Lifting the finger on the control acts as a tap; sliding off cancels. It does nothing at
 /// the other text sizes, where `UILargeContentViewerInteraction.isEnabled` is false.
 ///
-/// Where the control also has a button menu on a long press (Back, Forward, Tabs, New Tab,
-/// Reload), UIKit shows the viewer first and opens the menu if the hold goes on, about a second
-/// later, as the `UILargeContentViewerInteraction` header asks ("so that a user can read text in
-/// the large content viewer first"); nothing here changes that order. Seen on the simulator at
-/// the largest accessibility size; docs/decisions.md, "Large Content Viewer".
+/// Where the control also has a button menu on a long press (the pill's Reload, Page Appearance
+/// and Listen), UIKit shows the viewer first and opens the menu if the hold goes on, about 1.5 s
+/// in, as the `UILargeContentViewerInteraction` header asks ("so that a user can read text in
+/// the large content viewer first"). The bar's buttons with a menu have no viewer, so their menu
+/// opens at a second (`BarButton.menu`). Seen on the simulator at the largest accessibility size;
+/// docs/decisions.md, "Large Content Viewer".
 public enum LargeContent {
-    /// Marks `view` for the viewer with `title` and `image` (a symbol, scaled to the viewer).
-    /// `interaction`: add the viewer's interaction to `view` itself; false where an ancestor
-    /// already has one for a row of controls (the button bar).
-    public static func show(_ view: UIView, title: String?, image: UIImage?, interaction: Bool = true) {
+    /// Marks `view` for the viewer with `title` and `image` (a symbol, scaled to the viewer), and
+    /// gives it the viewer's interaction.
+    public static func show(_ view: UIView, title: String?, image: UIImage?) {
         view.showsLargeContentViewer = true
         set(view, title: title, image: image)
         view.scalesLargeContentImage = true
-        if interaction, !view.interactions.contains(where: { $0 is UILargeContentViewerInteraction }) {
+        if !view.interactions.contains(where: { $0 is UILargeContentViewerInteraction }) {
             view.addInteraction(UILargeContentViewerInteraction())
         }
     }

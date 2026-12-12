@@ -89,6 +89,20 @@ def listed_tests(path):
 ENDED = ("Passed", "Failed", "Skipped", "Expected Failure")
 
 
+def is_bundle(ident):
+    # The list names a whole test bundle when xcodebuild cannot list its tests one by one (Swift
+    # Testing bundles under test-without-building, Xcode 26.6): "MessagesTests", no class, no test.
+    return "/" not in ident
+
+
+def reports_for(ident, results):
+    # Every report the run has for `ident`: its own, or for a whole bundle, every test in it.
+    if is_bundle(ident):
+        prefix = ident + "/"
+        return [r for key, rs in results.items() if key.startswith(prefix) for r in rs]
+    return results.get(test_key(ident), [])
+
+
 def swift_cases(paths, skipped_too=False):
     cases = []
     for p in paths:
@@ -157,8 +171,10 @@ def main():
         for ident, result, _ in xcresult_tests(args[0]):
             results.setdefault(test_key(ident), []).append(result)
         for ident in dict.fromkeys(args[1:]):
-            reports = results.get(test_key(ident), [])
-            bad = [r for r in reports if r not in ("Passed", "Expected Failure")]
+            reports = reports_for(ident, results)
+            # A whole bundle's own skipped tests are part of it passing; one asked test skipped is not.
+            fine = ("Passed", "Expected Failure") + (("Skipped",) if is_bundle(ident) else ())
+            bad = [r for r in reports if r not in fine]
             if reports and not bad:
                 continue
             print(f"{ident} {(bad[0] or 'unknown').lower() if bad else 'not run'}")
@@ -166,9 +182,21 @@ def main():
         # The listed tests the run has no ended result for: what a crash or a stopped runner took
         # with it. Matched by the whole id, target included. The list names both kinds with
         # parentheses, the form that selects either.
-        ended = {test_key(ident) for ident, result, _ in xcresult_tests(args[0]) if result in ENDED}
+        # A bundle the list names whole cannot be checked test by test: it counts as reached only
+        # when every test of it the run reports ended without failing. One failure (a crash, a
+        # test past its time) may have cut off tests the result never names, so the whole bundle
+        # goes to the second try.
+        ended, every = {}, {}
+        for ident, result, _ in xcresult_tests(args[0]):
+            every.setdefault(test_key(ident), []).append(result)
+            if result in ENDED:
+                ended.setdefault(test_key(ident), []).append(result)
         for ident in listed_tests(args[1]):
-            if test_key(ident) not in ended:
+            if is_bundle(ident):
+                reports = reports_for(ident, every)
+                if not reports or any(r not in ("Passed", "Expected Failure", "Skipped") for r in reports):
+                    print(ident)
+            elif not reports_for(ident, ended):
                 print(ident)
     elif cmd == "xcresult-count":
         cases = xcresult_tests(args[0])

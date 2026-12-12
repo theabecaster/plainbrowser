@@ -288,6 +288,27 @@ import Testing
         #expect(since > 0, "a chat made after the sign-out got no lease")
     }
 
+    /// Codex r30: a delete's event that comes after the chat was opened again ends only the leases
+    /// from before the delete: the chat opened since keeps its lease, and its entries are saved
+    /// once the erase is done.
+    @Test func aLateDeleteEventKeepsAChatOpenedSince() async throws {
+        let (folder, file) = try setUp()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let world = World()
+        let store = store(world)
+        let (_, before) = await store.open(file)
+        await store.write(Log(text: "before"), to: file, lease: before, revision: 1)
+        world.stored = .owed("1.a")
+        let (stored, since) = await store.open(file)
+        #expect(stored == nil, "a chat opened after the delete read the deleted log")
+        await store.write(Log(text: "since"), to: file, lease: since, revision: 1)
+        let ended = await store.deleted(file, through: "1.a")
+        #expect(ended == [before], "the late event ended \(ended), not only the chat from before the delete")
+        await store.eraseIfOwed(file, close: world.close)
+        await store.erased()
+        #expect(read(file) == Log(text: "since"), "the chat opened since lost its entries")
+    }
+
     /// Codex r29: the engine closes the gate and removes a signed-out account's files before the
     /// service hears of it; an open under way then gets nothing and makes no folder, and nothing
     /// opens until an account is ready again.

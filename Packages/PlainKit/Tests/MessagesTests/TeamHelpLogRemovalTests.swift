@@ -246,7 +246,7 @@ struct TeamHelpLogRemovalTests {
     /// opened wrote; nothing is written for a signed-out account until it opens a chat again; and
     /// a chat opened after the last delete is never closed by an erase and keeps its entries.
     @MainActor @Test func noSuspensionOrderReadsADeletedChat() async throws {
-        for run in 0..<200 {
+        for run in 0..<400 {
             let seed = UInt64(0x7EA4_2800) &+ UInt64(run)
             if let failure = try await suspended(seed: seed, steps: 60) {
                 Issue.record("seed \(seed): \(failure)")
@@ -305,7 +305,7 @@ struct TeamHelpLogRemovalTests {
         }
 
         for _ in 0..<steps {
-            let op = rng.next() % 13
+            let op = rng.next() % 14
             trace.append("\(op)")
             switch op {
             case 0, 1:
@@ -329,12 +329,12 @@ struct TeamHelpLogRemovalTests {
                 case 0:
                     let now = store, close = closer(storeID)
                     world.queue { _ in await now.eraseIfOwed(file, close: close) }
-                case 1:
+                case 1, 2:
                     events += 1
                 default:
                     deliver()
                 }
-            case 12:
+            case 12, 13:
                 // A delete's event that came late.
                 if events > 0 {
                     events -= 1

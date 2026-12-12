@@ -246,35 +246,33 @@ extension MessagesEngine {
         var held = LifecycleGateContext.heldEngines
         held.insert(lifecycleGateID)
         let adoptedKey: SessionKey = try await MessagesEngine.$bound.withValue(nil) {
-            try await MessagesEngine.$batchEpoch.withValue(nil) {
-                try await LifecycleGateContext.$heldEngines.withValue(held) {
-                    defer { if acquired { self.leaveLifecycleGate() } }
-                    let switching = self.current.stored.map { $0.accountID != accountID } ?? false
-                    if switching, !switchConfirmed {
-                        self.pendingSwitch = (signedIn, method)
-                        throw MessagesError.differentAccount
-                    }
-                    // A joined key an earlier sign-out or removal here could not delete goes before a new
-                    // session starts; while it cannot (a locked phone), no session of its account starts,
-                    // which could use it again (review final26), nor while the notes cannot be read (final29).
-                    // The sign-in can be tried again.
-                    if self.forgetNotedJoinedKeys()?.contains(account) != false {
-                        throw MessagesError.server(code: "keychain")
-                    }
-                    let event: AccountLifecycle.Event = switching || switchConfirmed
-                        ? .confirmSwitch(to: account, tokenID: tokenID)
-                        : .signIn(account: account, tokenID: tokenID)
-                    let adoption = LifecycleAdoption(signedIn: signedIn, raw: raw, method: method, suggestedName: suggestedName)
-                    let driver = LifecycleDriver(engine: self, adoption: adoption)
-                    do {
-                        try await AccountLifecycle.run(event, on: driver)
-                    } catch let error as MessagesError {
-                        throw error
-                    } catch {
-                        throw MessagesError.server(code: "keychain")
-                    }
-                    return driver.replacedKey() ?? self.current.key
+            try await LifecycleGateContext.$heldEngines.withValue(held) {
+                defer { if acquired { self.leaveLifecycleGate() } }
+                let switching = self.current.stored.map { $0.accountID != accountID } ?? false
+                if switching, !switchConfirmed {
+                    self.pendingSwitch = (signedIn, method)
+                    throw MessagesError.differentAccount
                 }
+                // A joined key an earlier sign-out or removal here could not delete goes before a new
+                // session starts; while it cannot (a locked phone), no session of its account starts,
+                // which could use it again (review final26), nor while the notes cannot be read (final29).
+                // The sign-in can be tried again.
+                if self.forgetNotedJoinedKeys()?.contains(account) != false {
+                    throw MessagesError.server(code: "keychain")
+                }
+                let event: AccountLifecycle.Event = switching || switchConfirmed
+                    ? .confirmSwitch(to: account, tokenID: tokenID)
+                    : .signIn(account: account, tokenID: tokenID)
+                let adoption = LifecycleAdoption(signedIn: signedIn, raw: raw, method: method, suggestedName: suggestedName)
+                let driver = LifecycleDriver(engine: self, adoption: adoption)
+                do {
+                    try await AccountLifecycle.run(event, on: driver)
+                } catch let error as MessagesError {
+                    throw error
+                } catch {
+                    throw MessagesError.server(code: "keychain")
+                }
+                return driver.replacedKey() ?? self.current.key
             }
         }
         await Self.$bound.withValue(adoptedKey) {
@@ -372,21 +370,23 @@ extension MessagesEngine {
 
     func setHandle(_ handle: String) async throws {
         try await withSession {
+            guard let s = scope else { throw MessagesError.notSignedIn }
             do {
                 let answer: AuthWire.AccountResponse = try await authed { token throws(APIError) in
                     try await self.api.call("PUT", "/v1/account/handle", token: token, body: AuthWire.Handle(handle: handle))
                 }
-                guard scope != nil else { throw MessagesError.notSignedIn }
+                try s.checkLive()
                 // The sign-up's profile step was this one (name and username): whatever name it
                 // has, empty included, is the new account's profile (protocol §9A).
-                if session?.handle == nil, session?.profilePending == nil { session?.profilePending = .kept }
-                session?.handle = answer.account.handle
+                if s.stored?.handle == nil, s.stored?.profilePending == nil { s.stored?.profilePending = .kept }
+                s.stored?.handle = answer.account.handle
                 saveSession()
-                if let own { self.own = OwnIdentity(account: own.account, device: own.device, handle: answer.account.handle) }
-                if let store, let h = answer.account.handle {
+                if let own = s.own { s.own = OwnIdentity(account: own.account, device: own.device, handle: answer.account.handle) }
+                if let store = s.store, let h = answer.account.handle {
                     // Lost, the session keeps the handle and the next account read writes it again.
                     await store.attempt("messages.ownHandle") { db -> Void in try db.execute(sql: "UPDATE account SET handle = ? WHERE id = 1", arguments: [h]) }
                 }
+                try s.checkLive()
                 emitAccount()
                 active = true
                 await resume()
@@ -424,33 +424,35 @@ extension MessagesEngine {
     func runEnrollment(replaceKey: Bool) async throws {
         // The session this was asked under: a sign-out or another sign-in while it waits its
         // turn ends it, so a Start Fresh chosen for one session never runs under the next.
-        let epoch = sessionEpoch, asking = token
+        guard let s = scope else { throw MessagesError.notSignedIn }
+        let key = s.key
         // A reinstall's old session signs out first, so its entry reads as signed out and this
         // enrollment removes it instead of counting it (review, account minors).
         if !pendingSignOutIDs().isEmpty { await retryPendingSignOut() }
-        while let running = enrollTask {
+        while let running = s.enrollTask {
             _ = try? await running.value
-            if enrollTask == running { enrollTask = nil }
+            if s.enrollTask == running { s.enrollTask = nil }
         }
+        try s.checkLive()
         // Ready, by this call's own earlier run or by the enrollment it waited for (the key came
         // while the person was deciding): a ready device never enrolls again, and never replaces.
-        if session?.enrolled == true, store != nil { return }
-        guard sessionEpoch == epoch, token == asking else { throw MessagesError.notSignedIn }
-        let task = MessagesEngine.$batchEpoch.withValue(nil) {
+        if s.stored?.enrolled == true, s.store != nil { return }
+        let task = Self.$bound.withValue(key) {
             Task {
                 do {
                     // Checked again where the work starts: nothing came between.
-                    guard self.sessionEpoch == epoch, self.token == asking else { throw MessagesError.notSignedIn }
+                    guard let active = self.scope, active.key == key else { throw MessagesError.notSignedIn }
+                    try active.checkLive()
                     try await self.enroll(replaceKey: replaceKey)
                 } catch {
                     // Before the next enrollment in line starts: the ask is on screen again.
-                    self.restoreAsk(epoch: epoch)
+                    self.restoreAsk(key: key)
                     throw error
                 }
             }
         }
-        enrollTask = task
-        defer { if enrollTask == task { enrollTask = nil } }
+        s.enrollTask = task
+        defer { if s.enrollTask == task { s.enrollTask = nil } }
         try await task.value
     }
 
@@ -463,19 +465,19 @@ extension MessagesEngine {
     /// makes a new key, and that key reaches iCloud Keychain only after the server took it
     /// (protocol §6 "Asking first", review B3).
     func enroll(replaceKey: Bool = false) async throws {
-        guard var session, let token, let account = ID16(uuidString: session.accountID) else { throw MessagesError.notSignedIn }
-        let epoch = sessionEpoch
+        guard let s = scope, var session = s.stored, let token = s.token, let account = ID16(uuidString: session.accountID) else {
+            throw MessagesError.notSignedIn
+        }
+        let sessionKey = s.key
         // The tokens for one more Start Fresh a day (auth §7.8), which the server reads only at the
         // limit: planned and read before anything changes (a device key, the enrollment's state),
         // so a Keychain that cannot say or an overflow that cannot be asked fails the Start Fresh
         // with nothing written (review rx-code7).
         let endedTokens: [Data]?
         if replaceKey {
-            let driver = LifecycleDriver(engine: self, startFreshCheck: (epoch: epoch, token: token))
+            let driver = LifecycleDriver(engine: self, startFreshCheck: sessionKey)
             try await MessagesEngine.$bound.withValue(nil) {
-                try await MessagesEngine.$batchEpoch.withValue(nil) {
-                    try await AccountLifecycle.run(.startFresh, on: driver)
-                }
+                try await AccountLifecycle.run(.startFresh, on: driver)
             }
             guard let read = driver.startFreshTokens() else { throw MessagesError.notSignedIn }
             endedTokens = read
@@ -484,11 +486,11 @@ extension MessagesEngine {
         }
         // Once asked, the ask stays on screen while the phone looks again (a return to Plain, a
         // launch): no spinner takes the choice away.
-        let asked = session.keyAsked == true && !replaceKey && setupStep == .keyMissing
+        let asked = session.keyAsked == true && !replaceKey && s.setupStep == .keyMissing
         if !asked { setSetupStep(.publishing) }
         emit(.account(accountState))
         let current: Wire.DevicesResponse = try await api.call("GET", "/v1/accounts/\(account.uuidString)/devices", token: token)
-        try stillCurrent(epoch, token)
+        try s.checkLive()
 
         // The device's keys: kept from an attempt whose answer never came, else new.
         let previousDevice = session.enrolled ? nil : session.deviceID.flatMap(ID16.init(uuidString:))
@@ -517,11 +519,12 @@ extension MessagesEngine {
         if !reused { session.enrollmentPrekeys = nil }
         // Onto the current session, not the snapshot taken before the request (a profile saved
         // meanwhile stays).
-        guard var stored = self.session, stored.accountID == session.accountID, self.token == token else { throw MessagesError.notSignedIn }
+        try s.checkLive()
+        guard var stored = s.stored, stored.accountID == session.accountID, s.token == token else { throw MessagesError.notSignedIn }
         stored.deviceID = session.deviceID
         stored.enrollmentKey = session.enrollmentKey
         stored.enrollmentPrekeys = session.enrollmentPrekeys
-        self.session = stored
+        s.stored = stored
         saveSession()
 
         // The key iCloud Keychain holds that signs the server's list (it may hold others: keys
@@ -543,7 +546,7 @@ extension MessagesEngine {
             }
         }
         // Signed out while the list was read: nothing below may write a key for this session.
-        try stillCurrent(epoch, token)
+        try s.checkLive()
         let pending = try config.secrets.pendingAccountKey(account)
         let pendingKey = pending?.key
         // A Start Fresh of this phone that the server took and that never settled (its answer
@@ -579,7 +582,7 @@ extension MessagesEngine {
             // this phone can vouch for counts: signed by a key it holds, and past the checkpoint
             // a scan brought with that key. Anything else is a server making up an answer.
             guard serverHead.isSignedByOwnKey, let vouching = accountKey, vouching.publicKey == serverHead.list.accountKey,
-                  try await headPassesJoinCheckpoint(serverHead, key: vouching, account: account, token: token, epoch: epoch)
+                  try await headPassesJoinCheckpoint(serverHead, key: vouching, account: account, token: token)
             else { throw MessagesError.server(code: "list_unverified") }
             signed = serverHead
             prekeys = (session.enrollmentPrekeys ?? []).compactMap { try? SignedPrekey(pk: $0.pk, sig: $0.sig) }
@@ -592,11 +595,11 @@ extension MessagesEngine {
             if accountKey?.publicKey != serverHead.list.accountKey, !replacing {
                 // The key is on the person's other device: iCloud Keychain brings it, usually in
                 // seconds. A first-time user sees "Waiting for iCloud Keychain", never a dead end.
-                keyWanted = (account, serverHead.list.accountKey)
-                accountKey = try await waitForAccountKey(account, serverHead.list.accountKey, asked: asked, epoch: epoch, token: token)
+                s.keyWanted = (account, serverHead.list.accountKey)
+                accountKey = try await waitForAccountKey(account, serverHead.list.accountKey, asked: asked)
             }
             if let key = accountKey, key.publicKey == serverHead.list.accountKey, !replacing,
-               try await headPassesJoinCheckpoint(serverHead, key: key, account: account, token: token, epoch: epoch) == false
+               try await headPassesJoinCheckpoint(serverHead, key: key, account: account, token: token) == false
             {
                 accountKey = nil
             }
@@ -610,7 +613,7 @@ extension MessagesEngine {
                 )
                 signed = try SignedDeviceList(signing: list, with: accountKey)
                 prekeys = try makePrekeys(account: account, device: deviceID, listVersion: list.version, key: key, existing: [])
-                try saveEnrollmentPrekeys(prekeys, epoch: epoch, token: token)
+                try saveEnrollmentPrekeys(prekeys)
                 try await sendEnrollment(token: token) { () async throws(APIError) in
                     try await self.api.run(
                         "POST", "/v1/devices", token: token,
@@ -622,9 +625,9 @@ extension MessagesEngine {
                 guard replacing else {
                     // The wait ran out: the person decides (Start Fresh), and the phone keeps
                     // looking for the key meanwhile.
-                    try stillCurrent(epoch, token)
-                    if self.session?.keyAsked != true {
-                        self.session?.keyAsked = true
+                    try s.checkLive()
+                    if s.stored?.keyAsked != true {
+                        s.stored?.keyAsked = true
                         saveSession()
                     }
                     setSetupStep(.keyMissing)
@@ -676,7 +679,7 @@ extension MessagesEngine {
                 )
                 signed = try SignedDeviceList(signing: list, with: newKey)
                 prekeys = try makePrekeys(account: account, device: deviceID, listVersion: list.version, key: key, existing: [])
-                try saveEnrollmentPrekeys(prekeys, epoch: epoch, token: token)
+                try saveEnrollmentPrekeys(prekeys)
                 // From here the server may take it, whatever this phone hears back (a refusal is
                 // its word too): the key stays on this phone, pending or kept apart, until it
                 // signs a list read here (`setAsideIfUnsynced`).
@@ -705,7 +708,7 @@ extension MessagesEngine {
                     // Keychain without it) only when the lists show that one retired too; a key a
                     // scan brought, or one iCloud Keychain holds, is still on another device. The
                     // refusal already cleared the request's device and idempotency key.
-                    try stillCurrent(epoch, token)
+                    try s.checkLive()
                     guard try await accountKeyWasRetired(newKey.publicKey, account: account, token: token) else {
                         throw MessagesError.server(code: "key_unconfirmed")
                     }
@@ -716,7 +719,7 @@ extension MessagesEngine {
                             throw MessagesError.server(code: "key_unconfirmed")
                         }
                     }
-                    try stillCurrent(epoch, token)
+                    try s.checkLive()
                     if (try config.secrets.localAccountKey(account))?.key != newKey {
                         try keepAsideBeforeReplacing(account, with: newKey)
                         try config.secrets.storeMade(newKey, replacing: pending?.replaces ?? serverHead.list.accountKey, account: account)
@@ -727,7 +730,7 @@ extension MessagesEngine {
                 // Signed out while the answer was on its way: this session writes nothing more.
                 // The new key stays pending, unresolved; the sign-out's pass settles it with its
                 // token while that still works (`settleUnresolvedKeys`).
-                try stillCurrent(epoch, token)
+                try s.checkLive()
                 // The server's yes is a moment old, and another phone may have started fresh
                 // since: the key reaches iCloud Keychain only once a list read now is signed by
                 // it, as every key that goes there (a lost answer, a sign-out's pass). No answer:
@@ -737,7 +740,7 @@ extension MessagesEngine {
                 // server just took: it stays pending too, and the next look settles it by the
                 // list then (a key that turns out replaced is kept until the next sign-in).
                 let now: Wire.DevicesResponse = try await api.call("GET", "/v1/accounts/\(account.uuidString)/devices", token: token)
-                try stillCurrent(epoch, token)
+                try s.checkLive()
                 guard let head = try now.list?.parsed(), head.isSignedByOwnKey, head.list.accountKey == newKey.publicKey else {
                     throw MessagesError.server(code: "replaced_since")
                 }
@@ -756,7 +759,7 @@ extension MessagesEngine {
         } else {
             // A scan proved the account has a list (its checkpoint): a server showing none is
             // refused, and no first list is ever signed under it (protocol §6A step 4).
-            if self.session?.joinCheckpointVersion != nil { throw MessagesError.server(code: "join_checkpoint") }
+            if s.stored?.joinCheckpointVersion != nil { throw MessagesError.server(code: "join_checkpoint") }
             // So is one shown to a phone holding a key only it has (a Start Fresh still pending; a
             // key it made that iCloud Keychain does not hold): replacing needed a list, and that
             // key may sign it. A first key now would see it deleted once the server says yes.
@@ -771,7 +774,7 @@ extension MessagesEngine {
             let list = try DeviceListBuilder.first(account: account, accountKey: first.publicKey, device: (deviceID, key.publicKey), nowMs: now)
             signed = try SignedDeviceList(signing: list, with: first)
             prekeys = try makePrekeys(account: account, device: deviceID, listVersion: 1, key: key, existing: [])
-            try saveEnrollmentPrekeys(prekeys, epoch: epoch, token: token)
+            try saveEnrollmentPrekeys(prekeys)
             try await sendEnrollment(token: token) { () async throws(APIError) in
                 try await self.api.run(
                     "POST", "/v1/account/identity", token: token,
@@ -785,19 +788,19 @@ extension MessagesEngine {
         let chain = [signed]
         // Signed out or signed in again meanwhile: nothing is written (a Sign Out during setup
         // stays signed out; the store is not made again under a session that is gone).
-        try stillCurrent(epoch, token)
+        try s.checkLive()
 
         // The store: a new one, or the one this phone kept (a returning device keeps its
         // history; its queue numbers start again under the new device id).
         let rawOpened: MessagesStore?
         let store: SessionStore
-        if let existing = self.store {
+        if let existing = s.store {
             rawOpened = nil
             store = existing
         } else {
             let raw = try openStore()
             rawOpened = raw
-            provisionalStores.append(raw)
+            s.provisionalStores.append(raw)
             store = SessionStore(base: raw)
         }
         let handle = session.handle ?? ""
@@ -865,56 +868,57 @@ extension MessagesEngine {
                 }
             }
         } catch {
-            if let rawOpened {
-                provisionalStores.removeAll { $0 === rawOpened }
+            if let rawOpened, let idx = s.provisionalStores.firstIndex(where: { $0 === rawOpened }) {
+                s.provisionalStores.remove(at: idx)
                 rawOpened.close()
             }
             throw error
         }
-        do { try stillCurrent(epoch, token) } catch {
-            // Signed out while the store was written: a store this enrollment made goes again.
-            if let rawOpened {
-                provisionalStores.removeAll { $0 === rawOpened }
+        if let hook = enrollAfterStoreWrite { await hook() }
+        do { try s.checkLive() } catch {
+            // Retired while the store was written: close only this enrollment's provisional handle
+            // and never remove files on disk (design §4 [r2]).
+            if let rawOpened, let idx = s.provisionalStores.firstIndex(where: { $0 === rawOpened }) {
+                s.provisionalStores.remove(at: idx)
                 rawOpened.close()
-                if self.current.stored == nil { removeStoreFiles() }
             }
             throw error
         }
         if let rawOpened {
-            provisionalStores.removeAll { $0 === rawOpened }
+            s.provisionalStores.removeAll { $0 === rawOpened }
         }
-        self.store = store
-        deviceKey = key
-        own = OwnIdentity(account: account, device: device, handle: session.handle)
-        trust = [:]
+        s.store = store
+        s.deviceKey = key
+        s.own = OwnIdentity(account: account, device: device, handle: session.handle)
+        s.trust = [:]
         resetTyping()
-        chains = [:]
-        offered = [:]
-        dataKeys = nil
-        lastSettings = nil
+        s.chains = [:]
+        s.offered = [:]
+        s.dataKeys = nil
+        s.lastSettings = nil
         // The own account's pin: the list this device just signed or found.
         if let pin = try? ContactTrust(firstContact: chain[0]) {
-            trust[account] = pin
+            s.trust[account] = pin
             await saveTrust(pin)
         }
         // The account's profile before the account shows as ready (protocol §9A): the name and
         // photo are there before anything asks for them.
         // The session may have changed while this enrollment waited (a profile saved, a session
         // ended): only the enrollment's own fields are written onto the current one.
-        try stillCurrent(epoch, token)
-        guard var current = self.session, current.accountID == session.accountID else { throw MessagesError.notSignedIn }
+        try s.checkLive()
+        guard var current = s.stored, current.accountID == session.accountID else { throw MessagesError.notSignedIn }
         current.deviceID = session.deviceID
         current.enrollmentKey = session.enrollmentKey
-        self.session = current
+        s.stored = current
         await syncProfile(force: true)
-        try stillCurrent(epoch, token)
-        guard var latest = self.session, latest.accountID == session.accountID else { throw MessagesError.notSignedIn }
+        try s.checkLive()
+        guard var latest = s.stored, latest.accountID == session.accountID else { throw MessagesError.notSignedIn }
         latest.enrolled = true
         latest.enrollmentKey = nil
         latest.enrollmentPrekeys = nil
         latest.keyAsked = nil
-        keyWanted = nil
-        self.session = latest
+        s.keyWanted = nil
+        s.stored = latest
         saveSession()
         // A Start Fresh that never became the account's key (refused, or the key came another way
         // meanwhile) leaves no copy of its key in a slot that could pass for the account's: it is
@@ -971,7 +975,8 @@ extension MessagesEngine {
     /// Waits for iCloud Keychain to bring the account key whose public half is `wanted`, up to
     /// the bounded wait. Nil when it did not come. Once the person was asked (`asked`), one look
     /// and no wait: the ask stays on screen.
-    private func waitForAccountKey(_ account: ID16, _ wanted: Bytes32, asked: Bool, epoch: Int, token: String) async throws -> AccountKey? {
+    private func waitForAccountKey(_ account: ID16, _ wanted: Bytes32, asked: Bool) async throws -> AccountKey? {
+        guard let s = scope else { throw MessagesError.notSignedIn }
         let deadline = nowMs + UInt64(asked ? 0 : max(0, config.accountKeyWait) * 1000)
         if !asked { setSetupStep(.waitingForKey) }
         while true {
@@ -981,7 +986,7 @@ extension MessagesEngine {
             }
             guard nowMs < deadline else { return nil }
             await config.sleep(config.accountKeyPoll)
-            try stillCurrent(epoch, token)
+            try s.checkLive()
         }
     }
 
@@ -989,12 +994,15 @@ extension MessagesEngine {
     /// request): the ask is back, with its action, and the phone looks for the key again unless
     /// it is already here (then the failure was not for lack of it, and the retry or the next
     /// return to Plain tries again; a watch would ask the server every two seconds).
-    func restoreAsk(epoch: Int) {
-        guard sessionEpoch == epoch, let session, session.keyAsked == true, !session.enrolled, !session.invalid, !session.banned else { return }
-        if setupStep == .publishing || setupStep == .waitingForKey { setSetupStep(.keyMissing) }
-        guard setupStep == .keyMissing, let wanted = keyWanted else { return }
-        if (try? config.secrets.accountKey(wanted.account, signing: wanted.key)) != nil { return }
-        watchForAccountKey()
+    func restoreAsk(key: SessionKey) {
+        guard current.key == key, current.live else { return }
+        Self.$bound.withValue(key) {
+            guard let s = scope, let session = s.stored, session.keyAsked == true, !session.enrolled, !session.invalid, !session.banned else { return }
+            if s.setupStep == .publishing || s.setupStep == .waitingForKey { setSetupStep(.keyMissing) }
+            guard s.setupStep == .keyMissing, let wanted = s.keyWanted else { return }
+            if (try? config.secrets.accountKey(wanted.account, signing: wanted.key)) != nil { return }
+            watchForAccountKey()
+        }
     }
 
     /// A sign-in, a sign-out, an erase: what watched or waited for the session before ends, so
@@ -1011,34 +1019,37 @@ extension MessagesEngine {
     /// server's list is signed by, and enrolls by itself the moment iCloud Keychain brings it
     /// (docs/research/new-device-keys.md §3.1). One watch at a time; it ends with the ask.
     func watchForAccountKey() {
-        guard keyWatch == nil, let wanted = keyWanted else { return }
-        let epoch = sessionEpoch, poll = config.accountKeyPoll, sleep = config.sleep
-        keyWatch = MessagesEngine.$batchEpoch.withValue(nil) {
-            LifecycleGateContext.$heldEngines.withValue([]) {
-                Task { [weak self] in
-                    while true {
-                        await sleep(poll)
-                        guard !Task.isCancelled, let self, await self.accountKeyWatchGoesOn(account: wanted.account, key: wanted.key, epoch: epoch) else { return }
+        guard let s = scope, s.keyWatch == nil, let wanted = s.keyWanted else { return }
+        let key = Self.bound ?? current.key, poll = config.accountKeyPoll, sleep = config.sleep
+        s.keyWatch = LifecycleGateContext.$heldEngines.withValue([]) {
+            Task { [weak self] in
+                while true {
+                    await sleep(poll)
+                    guard !Task.isCancelled, let self else { return }
+                    let keepGoing = Mutex(false)
+                    await self.inSession(key) {
+                        if await self.accountKeyWatchStep(account: wanted.account, key: wanted.key) {
+                            keepGoing.withLock { $0 = true }
+                        }
                     }
+                    guard keepGoing.withLock({ $0 }) else { return }
                 }
             }
         }
     }
 
     /// One look of the watch. False when it is over: the ask is gone, or the key came.
-    private func accountKeyWatchGoesOn(account: ID16, key wanted: Bytes32, epoch: Int) async -> Bool {
-        // Another session's watch: it ends, and leaves the current one's alone.
-        guard sessionEpoch == epoch else { return false }
-        guard active, !updateRequired, token != nil, setupStep == .keyMissing, let session, !session.enrolled, !session.invalid,
-              !session.banned, keyWanted?.account == account, keyWanted?.key == wanted
+    private func accountKeyWatchStep(account: ID16, key wanted: Bytes32) async -> Bool {
+        guard let s = scope, active, !updateRequired, s.token != nil, s.setupStep == .keyMissing, let session = s.stored,
+              !session.enrolled, !session.invalid, !session.banned, s.keyWanted?.account == account, s.keyWanted?.key == wanted
         else {
-            keyWatch = nil
+            scope?.keyWatch = nil
             return false
         }
         // Start Fresh is under way: its answer decides.
-        guard enrollTask == nil else { return true }
+        guard s.enrollTask == nil else { return true }
         guard (try? config.secrets.accountKey(account, signing: wanted)) != nil else { return true }
-        keyWatch = nil
+        s.keyWatch = nil
         await resume()
         return false
     }
@@ -1063,9 +1074,10 @@ extension MessagesEngine {
 
     /// The enrollment's prekeys are kept with the session before they are sent: a lost answer
     /// then still knows what the server holds (review M13).
-    private func saveEnrollmentPrekeys(_ prekeys: [SignedPrekey], epoch: Int, token: String) throws {
-        try stillCurrent(epoch, token)
-        session?.enrollmentPrekeys = prekeys.map { SavedPrekey(pk: $0.pk, sig: $0.sig) }
+    private func saveEnrollmentPrekeys(_ prekeys: [SignedPrekey]) throws {
+        guard let s = scope else { throw MessagesError.notSignedIn }
+        try s.checkLive()
+        s.stored?.enrollmentPrekeys = prekeys.map { SavedPrekey(pk: $0.pk, sig: $0.sig) }
         saveSession()
     }
 
@@ -1101,32 +1113,34 @@ extension MessagesEngine {
     /// it holds and the server lacks was lost in the restore, and goes back up. Against an older
     /// server (no `restores`) the union stays, as before.
     func syncBlocks(token: String) async {
+        guard let s = scope else { return }
         // One at a time. A caller while one runs waits for it, and for the pass it runs again
         // for that caller, so an enrollment still goes online only once the list was taken.
-        if let running = blocksSync {
-            blocksSyncAgain = true
+        if let running = s.blocksSync {
+            s.blocksSyncAgain = true
             await running.value
             return
         }
-        let sync = Task { await MessagesEngine.$batchEpoch.withValue(nil) { await self.runBlocksSyncs(token: token) } }
-        blocksSync = sync
+        let sync = Task { await self.runBlocksSyncs(token: token) }
+        s.blocksSync = sync
         await sync.value
     }
 
     private func runBlocksSyncs(token: String) async {
+        guard let s = scope else { return }
         var token = token
         while true {
-            blocksSyncAgain = false
+            s.blocksSyncAgain = false
             // A block or unblock made here, or a `block` row, while the list was on its way would
             // be undone by that older list: the list is read again (at most three times).
             for _ in 0..<3 {
-                let changes = blockChanges
+                let changes = s.blockChanges
                 guard await syncBlocksOnce(token: token, unless: changes) else { break }
             }
             // Asked for while this one ran: again, under the session there is now. Ended with no
             // suspension after the check, so no caller is left waiting on a sync that is over.
-            guard blocksSyncAgain, let current = self.token else {
-                blocksSync = nil
+            guard s.live, s.blocksSyncAgain, let current = s.token else {
+                s.blocksSync = nil
                 return
             }
             token = current
@@ -1141,33 +1155,31 @@ extension MessagesEngine {
 
     /// One retry waits at a time.
     func scheduleBlocksRetry() {
-        guard blocksRetry == nil else { return }
-        let epoch = sessionEpoch, sleep = config.sleep
-        blocksRetry = MessagesEngine.$batchEpoch.withValue(nil) {
-            LifecycleGateContext.$heldEngines.withValue([]) {
-                Task { [weak self] in
-                    await sleep(FixedChoices.messagesWriteRetryDelay)
-                    await self?.retryBlocksSync(epoch: epoch)
-                }
+        guard let s = scope, s.blocksRetry == nil else { return }
+        let key = Self.bound ?? current.key, sleep = config.sleep
+        s.blocksRetry = LifecycleGateContext.$heldEngines.withValue([]) {
+            Task { [weak self] in
+                await sleep(FixedChoices.messagesWriteRetryDelay)
+                guard !Task.isCancelled, let self else { return }
+                await self.inSession(key) { await self.retryBlocksSync() }
             }
         }
     }
 
-    private func retryBlocksSync(epoch: Int) async {
-        // Another session's retry, or one called off: it ends, and leaves the current one's alone.
-        guard sessionEpoch == epoch, !Task.isCancelled else { return }
-        blocksRetry = nil
+    private func retryBlocksSync() async {
+        guard let s = scope, !Task.isCancelled else { return }
+        s.blocksRetry = nil
         guard blocksSyncOwed else { return }
         // The session file does not hold the owed sync yet: written again, and again after a
         // rest until it holds, so a relaunch still sends it.
-        if !blocksOwedSaved {
-            blocksOwedSaved = saveSession()
-            if !blocksOwedSaved { scheduleBlocksRetry() }
+        if !s.blocksOwedSaved {
+            s.blocksOwedSaved = saveSession()
+            if !s.blocksOwedSaved { scheduleBlocksRetry() }
         }
         // Away from Plain, the owed sync itself waits for the next connect (`didConnect`). While
         // a sync runs, it is left alone: its own failure owes the next one, so retries never
         // wait on it or pile up behind a slow network.
-        guard active, blocksSync == nil, let token else { return }
+        guard active, s.blocksSync == nil, let token = s.token else { return }
         await syncBlocks(token: token)
     }
 
@@ -1185,14 +1197,14 @@ extension MessagesEngine {
 
     /// False when it is done; true when the blocks changed while the list was read.
     private func syncBlocksOnce(token: String, unless changes: Int) async -> Bool {
-        guard let store else { return false }
+        guard let s = scope, let startStore = s.store else { return false }
         let answer: Wire.BlocksResponse
         do { answer = try await api.call("GET", "/v1/blocks", token: token) } catch {
             handleSessionError(error, token: token)
-            if self.token == token { blocksSyncOwed = true }
+            if s.live, s.token == token { blocksSyncOwed = true }
             return false
         }
-        guard self.token == token else { return false }
+        guard s.live, s.token == token, let readStore = s.store, startStore.sameLease(readStore) else { return false }
         guard blocksSettled(since: changes) else { return true }
         let server = Set(answer.accounts.map(\.uuidString))
         // This phone's blocks and the last restore it saw, in one read. A read that fails ends
@@ -1201,7 +1213,7 @@ extension MessagesEngine {
         // marked seen, and the next sync would delete them here: a blocked person unblocked.
         let held: (local: Set<String>, seen: UInt64?)
         do {
-            held = try await store.read { db in
+            held = try await readStore.read { db in
                 let local = Set(try String.fetchAll(db, sql: "SELECT account_id FROM block"))
                 let seen = try db.engineValue("blocks.restores").flatMap { UInt64(String(decoding: $0, as: UTF8.self)) }
                 return (local, seen)
@@ -1209,15 +1221,17 @@ extension MessagesEngine {
         } catch {
             Self.logFailure("messages.syncBlocksRead", error)
             // A late failure of a session that ended owes the new one nothing.
-            if self.token == token { retryBlocksSyncLater() }
+            if s.live, s.token == token { retryBlocksSyncLater() }
             return false
         }
+        guard s.live, s.token == token else { return false }
         let local = held.local, seen = held.seen
         let restored = answer.restores.map { now in seen.map { now > $0 } ?? (now > 0) } ?? true
         var pushed = Set<String>()
         if restored {
             for account in local.subtracting(server) {
                 // An unblock made meanwhile is never put back from this older snapshot.
+                guard s.live, s.token == token else { return false }
                 guard blocksSettled(since: changes) else { return true }
                 do {
                     try await api.run("PUT", "/v1/blocks/\(account)", token: token)
@@ -1226,19 +1240,20 @@ extension MessagesEngine {
                     handleSessionError(error, token: token)
                     // Kept here: the next read of the list tries again.
                     if error.isUnknownOutcome {
-                        if self.token == token { blocksSyncOwed = true }
+                        if s.live, s.token == token { blocksSyncOwed = true }
                         return false
                     }
                 }
             }
         }
+        guard s.live, s.token == token, let writeStore = s.store, startStore.sameLease(writeStore) else { return false }
         let now = nowMs
         let gone = restored ? [] : local.subtracting(server)
         let missing = server.subtracting(local)
         guard blocksSettled(since: changes) else { return true }
         // Not stored: the list is read again after a rest, so a block made on another phone is
         // never left out here.
-        guard await store.attempt("messages.syncBlocks", { db -> Void in
+        guard await writeStore.attempt("messages.syncBlocks", { db -> Void in
             for account in missing {
                 try db.execute(sql: "INSERT OR IGNORE INTO block (account_id, blocked_at) VALUES (?, ?)", arguments: [account, Int64(now)])
                 try Self.dropOwedAccepts(of: account, in: db)
@@ -1246,10 +1261,11 @@ extension MessagesEngine {
                 for account in gone { try db.execute(sql: "DELETE FROM block WHERE account_id = ?", arguments: [account]) }
             if let restores = answer.restores { try db.setEngineValue("blocks.restores", Data(String(restores).utf8)) }
         }) != nil else {
-            if self.token == token { retryBlocksSyncLater() }
+            if s.live, s.token == token { retryBlocksSyncLater() }
             return false
         }
-        if self.token == token { blocksSyncOwed = false }
+        guard s.live, s.token == token else { return false }
+        blocksSyncOwed = false
         for account in missing.compactMap(ID16.init(uuidString:)) { await typingEnded(byBlocked: account) }
         if !missing.isEmpty || !gone.isEmpty || !pushed.isEmpty { await publishAll() }
         return false
@@ -1264,16 +1280,17 @@ extension MessagesEngine {
     /// windows pass). Private prekeys the store does not know (an attempt that never finished)
     /// are deleted (review M13).
     func maintainPrekeys() async {
-        guard !prekeyUpkeep, session?.enrolled == true, let store, let own, let deviceKey, let token else { return }
-        prekeyUpkeep = true
-        defer { prekeyUpkeep = false }
-        let epoch = sessionEpoch
+        guard let s = scope, !s.prekeyUpkeep, s.stored?.enrolled == true, let startStore = s.store, let own = s.own,
+              let deviceKey = s.deviceKey, let token = s.token
+        else { return }
+        s.prekeyUpkeep = true
+        defer { s.prekeyUpkeep = false }
         do {
             let now = nowMs
             struct Stored: Sendable {
                 let id: Data, pub: Data, notBefore: Int64, notAfter: Int64, state: Int64, watermark: Int64?, pk: Data?, sig: Data?
             }
-            let rows = try await store.read { db in
+            let rows = try await startStore.read { db in
                 try Row.fetchAll(db, sql: "SELECT prekey_id, public_key, not_before, not_after, state, watermark, signed_pk, signed_sig FROM own_prekey").map {
                     Stored(
                         id: $0["prekey_id"], pub: $0["public_key"], notBefore: $0["not_before"], notAfter: $0["not_after"], state: $0["state"],
@@ -1285,13 +1302,15 @@ extension MessagesEngine {
             // else can be making prekeys (an enrollment keeps its own beside the session until
             // they are recorded); no suspension between this check and the deletes.
             let known = Set(rows.compactMap { ID16($0.id) })
-            if enrollTask == nil, sessionEpoch == epoch, session?.enrolled == true, store.sameBase(self.store) {
+            if s.live, s.enrollTask == nil, s.stored?.enrolled == true, startStore.sameLease(s.store) {
                 for id in (try? config.secrets.prekeyIDs()) ?? [] where !known.contains(id) {
                     try? config.secrets.delete(.prekey(id))
                 }
             }
-            let committed = try await store.read { db in try db.int("SELECT queue_committed FROM account WHERE id = 1") ?? 0 }
-            let version = trust[own.account]?.head.list.version ?? 1
+            guard s.live, let readStore = s.store, startStore.sameLease(readStore) else { return }
+            let committed = try await readStore.read { db in try db.int("SELECT queue_committed FROM account WHERE id = 1") ?? 0 }
+            guard s.live else { return }
+            let version = s.trust[own.account]?.head.list.version ?? 1
             var existing = [Prekey]()
             var held = [(id: ID16, notAfter: UInt64)](), retired = [(id: ID16, watermark: UInt64)]()
             var pending = [SignedPrekey]()
@@ -1308,7 +1327,8 @@ extension MessagesEngine {
                     // Past it, unconfirmed: the server may have taken it (a lost answer) and
                     // friends may have sealed to it, so it is held like any other and goes by
                     // rule 6 (its watermark, or the hard limit), never early.
-                    try await store.write { db in
+                    guard s.live, let writeStore = s.store, startStore.sameLease(writeStore) else { return }
+                    try await writeStore.write { db in
                         try db.execute(
                             sql: "UPDATE own_prekey SET state = 0, signed_pk = NULL, signed_sig = NULL WHERE prekey_id = ? AND state = ?",
                             arguments: [row.id, Self.prekeyPending]
@@ -1321,23 +1341,25 @@ extension MessagesEngine {
                     existing.append(p)
                 }
             }
+            guard s.live, let activeStore = s.store, startStore.sameLease(activeStore) else { return }
             let deletable = PrekeyRules.deletable(held: held, retired: retired, queueCommitted: UInt64(committed), nowMs: now)
             if !deletable.isEmpty {
                 for id in deletable { try? config.secrets.delete(.prekey(id)) }
-                try await store.write { db in
+                try await activeStore.write { db in
                     for id in deletable { try db.execute(sql: "UPDATE own_prekey SET state = 2 WHERE prekey_id = ?", arguments: [id.bytes]) }
                 }
             }
+            guard s.live, s.token == token, s.stored != nil, startStore.sameLease(s.store) else { return }
             let fresh = try makePrekeys(account: own.account, device: own.device, listVersion: version, key: deviceKey, existing: existing)
             let upload = Array((pending + fresh).prefix(MessagesRules.maxPrekeyUpload))
             guard !upload.isEmpty else { return }
             // A sign-in or erase meanwhile: these keys belong to a device that is gone.
-            do { try stillCurrent(epoch, token) } catch {
+            guard s.live, s.token == token, s.stored != nil, let prekeyStore = s.store, startStore.sameLease(prekeyStore) else {
                 for p in fresh { try? config.secrets.delete(.prekey(p.prekey.prekeyID)) }
                 return
             }
             if !fresh.isEmpty {
-                try await store.write { db in
+                try await prekeyStore.write { db in
                     for p in fresh {
                         try db.execute(
                             sql: """
@@ -1352,6 +1374,7 @@ extension MessagesEngine {
                     }
                 }
             }
+            guard s.live, s.token == token else { return }
             do {
                 try await api.run(
                     "POST", "/v1/devices/me/prekeys", token: token, body: Wire.PrekeysRequest(prekeys: upload.map(Wire.SignedPK.init))
@@ -1361,14 +1384,16 @@ extension MessagesEngine {
                 // new keys are dropped; the next makes keys for whatever windows are still free.
                 // Keys sent before stay pending: an earlier answer may have been lost after the
                 // server took them.
+                guard s.live, let dropStore = s.store, startStore.sameLease(dropStore) else { throw error }
                 let dropped = fresh.filter { p in upload.contains { $0.prekey.prekeyID == p.prekey.prekeyID } }
                 for p in dropped { try? config.secrets.delete(.prekey(p.prekey.prekeyID)) }
-                try await store.write { db in
+                try await dropStore.write { db in
                     for p in dropped { try db.execute(sql: "DELETE FROM own_prekey WHERE prekey_id = ? AND state = ?", arguments: [p.prekey.prekeyID.bytes, Self.prekeyPending]) }
                 }
                 throw error
             }
-            try await store.write { db in
+            guard s.live, let finalStore = s.store, startStore.sameLease(finalStore) else { return }
+            try await finalStore.write { db in
                 for p in upload {
                     try db.execute(
                         sql: "UPDATE own_prekey SET state = 0, signed_pk = NULL, signed_sig = NULL WHERE prekey_id = ? AND state = ?",
@@ -1417,18 +1442,19 @@ extension MessagesEngine {
     func replaceAccountKey() async throws {
         await boot()
         try await withReplacingSession {
-            let startKey = Self.bound ?? current.key
-            guard let session, token != nil, !session.invalid, !session.banned, session.handle != nil else { throw MessagesError.notSignedIn }
+            guard let s = scope, let session = s.stored, let used = s.token, !session.invalid, !session.banned, session.handle != nil else {
+                throw MessagesError.notSignedIn
+            }
+            let startKey = s.key
             // Only while setting up: a ready device never replaces (it would enroll a second device).
-            guard !session.enrolled || store == nil else { return startKey }
-            let used = token, epoch = sessionEpoch
+            guard !session.enrolled || s.store == nil else { return startKey }
             do { try await runEnrollment(replaceKey: true) } catch {
                 // The choice stays on screen after a failure (offline, a fresh sign-in needed), for
                 // the session that chose it only.
                 let surfacedError = surfaced(error, token: used)
-                if sessionEpoch == epoch, token == used, self.session?.invalid == false, self.session?.banned == false {
-                    if setupStep == .publishing || setupStep == .waitingForKey { setSetupStep(.keyMissing) }
-                    restoreAsk(epoch: epoch)
+                if s.live, s.token == used, s.stored?.invalid == false, s.stored?.banned == false {
+                    if s.setupStep == .publishing || s.setupStep == .waitingForKey { setSetupStep(.keyMissing) }
+                    restoreAsk(key: startKey)
                 }
                 throw surfacedError
             }
@@ -1495,8 +1521,8 @@ extension MessagesEngine {
     func signOut() async throws {
         await boot()
         try await withReplacingSession {
+            let startKey = scope?.key ?? current.key
             let held = token
-            let epoch = sessionEpoch
             // A key a scan brought leaves the Keychain with Sign Out, not after it (§7.3: the phone
             // may be borrowed, and put away the moment it says signed out). What still needs it (the
             // settings, sealed under it as they go; the removal from the list, signed with it) gets a
@@ -1508,7 +1534,7 @@ extension MessagesEngine {
                 await flushBeforeSignOut()
                 leftovers = await accountDataLeftovers()
             }
-            // The epoch check, removal capture, planning, and erase all run atomically inside the
+            // The session check, removal capture, planning, and erase all run atomically inside the
             // lifecycle gate so a sign-in overtaking Sign Out never has its new session erased
             // (review rx-adv9, round 25 blocking 1).
             let heldID = held.flatMap(Base64URL.decode).flatMap(AccountLifecycle.tokenID(of:))
@@ -1518,15 +1544,13 @@ extension MessagesEngine {
             let driver = LifecycleDriver(
                 engine: self,
                 signOutLeftovers: signOutLeftovers,
-                expectedEpoch: epoch,
+                expectedKey: startKey,
                 signOutJoinedKey: leftovers == nil ? joinedKey : nil,
                 captureDeviceRemoval: leftovers == nil
             )
             do {
                 try await MessagesEngine.$bound.withValue(nil) {
-                    try await MessagesEngine.$batchEpoch.withValue(nil) {
-                        try await AccountLifecycle.run(.signOut, on: driver)
-                    }
+                    try await AccountLifecycle.run(.signOut, on: driver)
                 }
             } catch let error as MessagesError {
                 throw error
@@ -1541,10 +1565,8 @@ extension MessagesEngine {
                 joined = JoinedLeftovers(left: unsaved, token: held, key: joinedKey)
             }
             leavingTask = MessagesEngine.$bound.withValue(nil) {
-                MessagesEngine.$batchEpoch.withValue(nil) {
-                    LifecycleGateContext.$heldEngines.withValue([]) {
-                        Task { await self.retryPendingSignOut(removing: removal, sending: joined) }
-                    }
+                LifecycleGateContext.$heldEngines.withValue([]) {
+                    Task { await self.retryPendingSignOut(removing: removal, sending: joined) }
                 }
             }
             return driver.replacedKey() ?? current.key
@@ -1679,6 +1701,7 @@ extension MessagesEngine {
     private func leftoversURL(_ id: ID16) -> URL? { config.directory?.appending(path: "signout-\(id.hex).json") }
 
     func saveLeftovers(_ left: SignOutLeftovers?, id: ID16) {
+        guard scope != nil else { return }
         let data = left.flatMap { $0.isEmpty ? nil : try? JSONEncoder().encode($0) }
         guard let url = leftoversURL(id), let directory = config.directory else {
             memoryLeftovers[id.hex] = data
@@ -1890,16 +1913,14 @@ extension MessagesEngine {
             if signOutTask == running { signOutTask = nil }
         }
         let task = MessagesEngine.$bound.withValue(nil) {
-            MessagesEngine.$batchEpoch.withValue(nil) {
-                LifecycleGateContext.$heldEngines.withValue([]) {
-                    Task {
-                        if let removal { await self.removeOwnDevice(removal) }
-                        if let joined {
-                            var left = joined.left
-                            _ = await self.flushLeftovers(&left, token: joined.token, key: joined.key)
-                        }
-                        await self.signOutPendingTokens()
+            LifecycleGateContext.$heldEngines.withValue([]) {
+                Task {
+                    if let removal { await self.removeOwnDevice(removal) }
+                    if let joined {
+                        var left = joined.left
+                        _ = await self.flushLeftovers(&left, token: joined.token, key: joined.key)
                     }
+                    await self.signOutPendingTokens()
                 }
             }
         }
@@ -1985,9 +2006,7 @@ extension MessagesEngine {
             let driver = LifecycleDriver(engine: self)
             do {
                 try await MessagesEngine.$bound.withValue(nil) {
-                    try await MessagesEngine.$batchEpoch.withValue(nil) {
-                        try await AccountLifecycle.run(.deleteAccount, on: driver)
-                    }
+                    try await AccountLifecycle.run(.deleteAccount, on: driver)
                 }
             } catch {
                 throw surfaced(error)
@@ -2038,16 +2057,17 @@ extension MessagesEngine {
     /// when iCloud Keychain holds the key too: the server is refused and tried again later. The
     /// checkpoint stays either way.
     private func headPassesJoinCheckpoint(
-        _ head: SignedDeviceList, key: AccountKey, account: ID16, token: String, epoch: Int
+        _ head: SignedDeviceList, key: AccountKey, account: ID16, token: String
     ) async throws -> Bool {
+        guard let s = scope else { throw MessagesError.notSignedIn }
         guard let checkpoint = joinCheckpoint(for: key.publicKey) else { return true }
         do {
             guard head.isSignedByOwnKey else { throw JoinRefusal.failed }
             try await verifyJoinCheckpoint(account: account, key: key.publicKey, checkpoint: checkpoint, token: token, head: head)
-            try stillCurrent(epoch, token)
+            try s.checkLive()
             return true
         } catch is JoinRefusal {
-            try stillCurrent(epoch, token)
+            try s.checkLive()
             if (try? config.secrets.accountKey(account, signing: key.publicKey)) != nil {
                 throw MessagesError.server(code: "join_checkpoint")
             }
@@ -2110,11 +2130,9 @@ extension MessagesEngine {
         var held = LifecycleGateContext.heldEngines
         held.insert(lifecycleGateID)
         return try MessagesEngine.$bound.withValue(nil) {
-            try MessagesEngine.$batchEpoch.withValue(nil) {
-                try LifecycleGateContext.$heldEngines.withValue(held) {
-                    defer { if acquired { self.leaveLifecycleGate() } }
-                    return try body()
-                }
+            try LifecycleGateContext.$heldEngines.withValue(held) {
+                defer { if acquired { self.leaveLifecycleGate() } }
+                return try body()
             }
         }
     }
@@ -2124,14 +2142,15 @@ extension MessagesEngine {
         var held = LifecycleGateContext.heldEngines
         held.insert(lifecycleGateID)
         return MessagesEngine.$bound.withValue(nil) {
-            MessagesEngine.$batchEpoch.withValue(nil) {
-                LifecycleGateContext.$heldEngines.withValue(held) {
-                    defer { if acquired { self.leaveLifecycleGate() } }
-                    return body()
-                }
+            LifecycleGateContext.$heldEngines.withValue(held) {
+                defer { if acquired { self.leaveLifecycleGate() } }
+                return body()
             }
         }
     }
+
+    /// Integer generation fed into `AccountLifecycle`'s epoch fields (`MessagesCore`).
+    private var lifecycleGeneration: Int { Int(truncatingIfNeeded: current.key.generation) }
 
     /// Reads the durable facts `AccountLifecycle.plan` needs in one snapshot, recording any read
     /// failure in `unreadable` rather than treating an unavailable item as absent.
@@ -2208,7 +2227,7 @@ extension MessagesEngine {
             liveTokens: liveTokens,
             pendingDeletes: pendingDeletes,
             unreadable: unreadable,
-            sessionEpoch: sessionEpoch,
+            sessionEpoch: lifecycleGeneration,
             vaultGeneration: vaultGeneration
         )
     }
@@ -2219,7 +2238,7 @@ extension MessagesEngine {
         adoption: LifecycleAdoption? = nil,
         signOutLeftovers: LifecycleSignOutLeftovers? = nil,
         eraseNotice: MessagesSessionEnd? = nil,
-        startFreshCheck: (epoch: Int, token: String)? = nil
+        startFreshCheck: SessionKey? = nil
     ) async throws {
         let driver = LifecycleDriver(
             engine: self,
@@ -2229,9 +2248,7 @@ extension MessagesEngine {
             startFreshCheck: startFreshCheck
         )
         try await MessagesEngine.$bound.withValue(nil) {
-            try await MessagesEngine.$batchEpoch.withValue(nil) {
-                try await AccountLifecycle.run(event, on: driver)
-            }
+            try await AccountLifecycle.run(event, on: driver)
         }
     }
 
@@ -2244,19 +2261,17 @@ extension MessagesEngine {
         endedTokenRaw: Data? = nil
     ) -> Bool {
         MessagesEngine.$bound.withValue(nil) {
-            MessagesEngine.$batchEpoch.withValue(nil) {
-                let endedToken: (id: ID16, raw: Data)? = endedTokenRaw.flatMap { raw in
-                    AccountLifecycle.tokenID(of: raw).map { ($0, raw) }
-                }
-                let driver = LifecycleDriver(engine: self, eraseNotice: notice, endedToken: endedToken)
-                do {
-                    _ = try executeLifecycleLocalPrefixSync(event, driver: driver)
-                    return true
-                } catch {
-                    let site: StaticString = event == .deleteAccount ? "messages.deleteAccount" : "messages.resetProof"
-                    Self.logFailure(site, error)
-                    return false
-                }
+            let endedToken: (id: ID16, raw: Data)? = endedTokenRaw.flatMap { raw in
+                AccountLifecycle.tokenID(of: raw).map { ($0, raw) }
+            }
+            let driver = LifecycleDriver(engine: self, eraseNotice: notice, endedToken: endedToken)
+            do {
+                _ = try executeLifecycleLocalPrefixSync(event, driver: driver)
+                return true
+            } catch {
+                let site: StaticString = event == .deleteAccount ? "messages.deleteAccount" : "messages.resetProof"
+                Self.logFailure(site, error)
+                return false
             }
         }
     }
@@ -2265,8 +2280,8 @@ extension MessagesEngine {
         _ event: AccountLifecycle.Event,
         driver: LifecycleDriver
     ) throws -> [AccountLifecycle.PlannedStep] {
-        if let expectedEpoch = driver.expectedEpoch {
-            guard sessionEpoch == expectedEpoch else { throw MessagesError.server(code: "superseded") }
+        if let expectedKey = driver.expectedKey {
+            guard current.key == expectedKey, current.live else { throw MessagesError.server(code: "superseded") }
         }
         if driver.captureDeviceRemoval {
             driver.setCapturedDeviceRemoval(Self.$bound.withValue(current.key) { deviceRemoval(key: driver.signOutJoinedKey) })
@@ -2317,7 +2332,7 @@ extension MessagesEngine {
             }
 
         case .deleteInvalidSession(let id, let expectedEpoch, let requireHeld):
-            guard sessionEpoch == expectedEpoch, current.stored == nil || current.stored?.invalid == true else {
+            guard lifecycleGeneration == expectedEpoch, current.stored == nil || current.stored?.invalid == true else {
                 throw AccountLifecycle.StaleError.sessionChanged
             }
             guard let raw = try config.secrets.read(.session), AccountLifecycle.tokenID(of: raw) == id else { return }
@@ -2334,7 +2349,7 @@ extension MessagesEngine {
             if changed { try savePendingDeletes(current) }
 
         case .recordPendingDelete(let account, let expectedEpoch):
-            guard sessionEpoch == expectedEpoch, self.current.stored?.accountID == account.uuidString else {
+            guard lifecycleGeneration == expectedEpoch, self.current.stored?.accountID == account.uuidString else {
                 throw AccountLifecycle.StaleError.sessionChanged
             }
             var current = try readPendingDeletes()
@@ -2347,7 +2362,7 @@ extension MessagesEngine {
             }
 
         case .writeSession(let account, let tokenID, let expectedEpoch):
-            guard sessionEpoch == expectedEpoch else {
+            guard lifecycleGeneration == expectedEpoch else {
                 throw AccountLifecycle.StaleError.sessionChanged
             }
             guard let adoption = driver.adoption else { return }
@@ -2356,28 +2371,28 @@ extension MessagesEngine {
             driver.setReplacedKey(adoptedKey)
 
         case .keepCheck(let id, let expectedEpoch):
-            guard sessionEpoch == expectedEpoch else {
+            guard lifecycleGeneration == expectedEpoch else {
                 throw AccountLifecycle.StaleError.sessionChanged
             }
             guard let raw = driver.rawToken(for: id) ?? tokenBytes(for: id) else { return }
             try vault.keepCheck(raw)
 
         case .releaseCheck(let expectedTokenID, let expectedEpoch):
-            guard sessionEpoch == expectedEpoch else {
+            guard lifecycleGeneration == expectedEpoch else {
                 throw AccountLifecycle.StaleError.sessionChanged
             }
             guard let raw = try vault.check(), AccountLifecycle.tokenID(of: raw) == expectedTokenID else { return }
             try vault.releaseCheck()
 
         case .dropCheck(let expectedTokenID, let expectedEpoch):
-            guard sessionEpoch == expectedEpoch else {
+            guard lifecycleGeneration == expectedEpoch else {
                 throw AccountLifecycle.StaleError.sessionChanged
             }
             guard let raw = try vault.check(), AccountLifecycle.tokenID(of: raw) == expectedTokenID else { return }
             try vault.dropCheck()
 
         case .forget(let account, let expectedEpoch):
-            guard sessionEpoch == expectedEpoch, let s = current.stored, !s.invalid, s.accountID == account.uuidString else {
+            guard lifecycleGeneration == expectedEpoch, let s = current.stored, !s.invalid, s.accountID == account.uuidString else {
                 throw AccountLifecycle.StaleError.sessionChanged
             }
             // Defer forgetting if an unkept live sign-out's only copy is in another account's
@@ -2459,8 +2474,8 @@ extension MessagesEngine {
             }
 
         case .readStartFreshTokens(let account):
-            if let check = driver.startFreshCheck {
-                try Self.$bound.withValue(current.key) { try stillCurrent(check.epoch, check.token) }
+            if let expectedKey = driver.startFreshCheck {
+                guard current.key == expectedKey, current.live else { throw MessagesError.notSignedIn }
             }
             let candidates: (proofs: [Data], toAsk: [Data])
             do {
@@ -2489,7 +2504,7 @@ extension MessagesEngine {
         deleteAccountKey: Bool,
         checkSessionItem: Bool = true
     ) throws {
-        guard sessionEpoch == expected.sessionEpoch else {
+        guard lifecycleGeneration == expected.sessionEpoch else {
             throw AccountLifecycle.StaleError.sessionChanged
         }
         let currentAccount = current.stored.flatMap { ID16(uuidString: $0.accountID) }
@@ -2530,12 +2545,12 @@ extension MessagesEngine {
             let snapshot = LifecycleStatusSnapshot(
                 tokens: tokens,
                 generation: self.vaultGeneration,
-                epoch: self.sessionEpoch,
+                key: self.current.key,
                 account: self.current.stored?.accountID,
                 check: check
             )
             driver.setStatusSnapshot(snapshot)
-            return AccountLifecycle.StatusContext(generation: snapshot.generation, epoch: snapshot.epoch)
+            return AccountLifecycle.StatusContext(generation: snapshot.generation, epoch: self.lifecycleGeneration)
         }
     }
 
@@ -2572,7 +2587,8 @@ extension MessagesEngine {
             let snapshot = driver.statusSnapshot()
             guard let raw = snapshot.tokens[id] else { return false }
             let isActiveCheck = raw == snapshot.check
-                && self.sessionEpoch == context.epoch
+                && self.current.key == snapshot.key
+                && self.lifecycleGeneration == context.epoch
                 && self.current.stored?.accountID == snapshot.account
                 && self.current.stored?.invalid == true
                 && (try? self.vault.check()).flatMap({ $0 }) == snapshot.check
@@ -2762,13 +2778,22 @@ extension MessagesEngine {
     /// `deleteEverything` are separate planned steps in `AccountLifecycle`.
     @discardableResult
     private func performEraseLocal(deleteAccountKey: Bool, notice: MessagesSessionEnd? = nil) -> SessionKey {
+        let erasingKey = current.key
         let account = current.stored.flatMap { ID16(uuidString: $0.accountID) }
         let oldStore = current.store
         let oldStep = current.setupStep
+        let provisional = current.provisionalStores
+        current.provisionalStores = []
+        // Revoke leases, close handles and remove files under the key being erased before
+        // advancing `current` (design §4, §5 [r1]).
+        oldStore?.lease.revoke()
+        oldStore?.close()
+        for opened in provisional { opened.close() }
+        _ = removeStoreFiles(expected: erasingKey)
+        _ = removeSessionFile(expected: erasingKey)
+        removeProfilePhotoFile(expected: erasingKey)
         // Work begun under the session (an enrollment waiting for a key) stops before it writes.
         let fresh = replaceSession(.erase)
-        oldStore?.close()
-        removeStoreFiles()
         if deleteAccountKey, account != nil {
             vaultGeneration += 1
             liveTokens.removeAll()
@@ -2809,9 +2834,7 @@ extension MessagesEngine {
             emit(.joinCode(.idle))
             emit(.pendingJoins([]))
             emit(.setupProblem(nil))
-            storePhoto(nil)
             if oldStep != .publishing { emit(.setupStep(.publishing)) }
-            saveSession()
             writeSessionFile(signedIn: false)
             emitAccount()
             emit(.codeFingerprint(nil))
@@ -2829,16 +2852,16 @@ extension MessagesEngine {
 
     func banRule() async throws -> Int? {
         try await withSession {
-            guard let token else { throw MessagesError.notSignedIn }
-            statusAsks &+= 1
-            let ask = statusAsks
+            guard let s = scope, let token = s.token else { throw MessagesError.notSignedIn }
+            s.statusAsks &+= 1
+            let ask = s.statusAsks
             do {
                 let status: AuthWire.Status = try await api.call("GET", "/v1/account/status", token: token)
                 // Signed out, or another account, while the answer was on its way: it is not this
                 // account's standing (as `streamRevoked`).
-                guard self.token == token else { throw MessagesError.notSignedIn }
+                guard s.live, s.token == token else { throw MessagesError.notSignedIn }
                 // A newer answer already applied: it is the standing, not this older one.
-                guard await applyStatus(status, ask: ask) else { return session?.banned == true ? session?.bannedRule : nil }
+                guard await applyStatus(status, ask: ask) else { return s.stored?.banned == true ? s.stored?.bannedRule : nil }
                 return status.state == "banned" ? status.rule : nil
             } catch {
                 // Its own refusal never asks for the rule again: at most one ask per refusal
@@ -2865,21 +2888,22 @@ extension MessagesEngine {
     /// not shown as "Sign in again").
     @discardableResult
     func streamRevoked(token: String) async -> StreamRevokedOutcome {
-        statusAsks &+= 1
-        let ask = statusAsks
+        guard let s = scope else { return .stale }
+        s.statusAsks &+= 1
+        let ask = s.statusAsks
         do {
             let status: AuthWire.Status = try await api.call("GET", "/v1/account/status", token: token)
-            guard self.token == token else { return .stale }
+            guard s.live, s.token == token else { return .stale }
             await applyStatus(status, ask: ask)
             if status.state == "banned" { return .ended }
             guard status.state == "active" else { return .unreachable }
-            return session?.banned == true ? .ended : .active
+            return s.stored?.banned == true ? .ended : .active
         } catch {
-            let current = self.token == token
+            let stillLive = s.live && s.token == token
             // The refusal answered the status call itself: never ask for the rule again (review 130-3).
             handleSessionError(error, token: token, asksRule: false)
-            guard current else { return .stale }
-            if self.token != token || session == nil || session?.invalid == true || session?.banned == true || updateRequired {
+            guard stillLive else { return .stale }
+            if !s.live || s.token != token || s.stored == nil || s.stored?.invalid == true || s.stored?.banned == true || updateRequired {
                 return .ended
             }
             return .unreachable
@@ -2893,12 +2917,12 @@ extension MessagesEngine {
     /// lifted ban resumes Messages. Says whether it applied.
     @discardableResult
     func applyStatus(_ status: AuthWire.Status, ask: Int) async -> Bool {
-        guard ask > statusApplied else { return false }
-        statusApplied = ask
+        guard let s = scope, ask > s.statusApplied else { return false }
+        s.statusApplied = ask
         let banned = status.state == "banned"
-        if session?.banned != banned || session?.bannedRule != (banned ? status.rule : nil) {
-            session?.banned = banned
-            session?.bannedRule = banned ? status.rule : nil
+        if s.stored?.banned != banned || s.stored?.bannedRule != (banned ? status.rule : nil) {
+            s.stored?.banned = banned
+            s.stored?.bannedRule = banned ? status.rule : nil
             saveSession()
             if banned { stopLoops() }
             emitAccount()
@@ -2942,7 +2966,7 @@ struct LifecycleSignOutLeftovers: Sendable {
 struct LifecycleStatusSnapshot: Sendable {
     var tokens: [ID16: Data] = [:]
     var generation: Int = 0
-    var epoch: Int = 0
+    var key: SessionKey?
     var account: String?
     var check: Data?
 }
@@ -2963,8 +2987,8 @@ final class LifecycleDriver: AccountLifecycleExecutor, Sendable {
     let adoption: LifecycleAdoption?
     let signOutLeftovers: LifecycleSignOutLeftovers?
     let eraseNotice: MessagesSessionEnd?
-    let startFreshCheck: (epoch: Int, token: String)?
-    let expectedEpoch: Int?
+    let startFreshCheck: SessionKey?
+    let expectedKey: SessionKey?
     let signOutJoinedKey: AccountKey?
     let captureDeviceRemoval: Bool
     let endedToken: (id: ID16, raw: Data)?
@@ -2975,8 +2999,8 @@ final class LifecycleDriver: AccountLifecycleExecutor, Sendable {
         adoption: LifecycleAdoption? = nil,
         signOutLeftovers: LifecycleSignOutLeftovers? = nil,
         eraseNotice: MessagesSessionEnd? = nil,
-        startFreshCheck: (epoch: Int, token: String)? = nil,
-        expectedEpoch: Int? = nil,
+        startFreshCheck: SessionKey? = nil,
+        expectedKey: SessionKey? = nil,
         signOutJoinedKey: AccountKey? = nil,
         captureDeviceRemoval: Bool = false,
         endedToken: (id: ID16, raw: Data)? = nil
@@ -2986,7 +3010,7 @@ final class LifecycleDriver: AccountLifecycleExecutor, Sendable {
         self.signOutLeftovers = signOutLeftovers
         self.eraseNotice = eraseNotice
         self.startFreshCheck = startFreshCheck
-        self.expectedEpoch = expectedEpoch
+        self.expectedKey = expectedKey
         self.signOutJoinedKey = signOutJoinedKey
         self.captureDeviceRemoval = captureDeviceRemoval
         self.endedToken = endedToken

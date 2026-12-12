@@ -88,14 +88,14 @@ extension MessagesEngine {
 
     /// An upload after `historyUploadDelay`: the batches that come meanwhile go with it.
     func scheduleHistoryFlush() {
-        guard !historyFlushScheduled else { return }
-        historyFlushScheduled = true
+        guard let s = scope, !s.historyFlushScheduled else { return }
+        let key = Self.bound ?? current.key
+        s.historyFlushScheduled = true
         let delay = config.historyUploadDelay
-        Task {
-            await MessagesEngine.$batchEpoch.withValue(nil) {
-                try? await Task.sleep(for: .seconds(delay))
-                await self.runScheduledHistoryFlush()
-            }
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(delay))
+            guard let self else { return }
+            await self.inSession(key) { await self.runScheduledHistoryFlush() }
         }
     }
 
@@ -128,9 +128,7 @@ extension MessagesEngine {
                 guard let s = scope else { return }
                 s.historyFlushAgain = false
                 s.historyFlushPasses &+= 1
-                await MessagesEngine.$batchEpoch.withValue(nil) {
-                    await HistoryPass.$flushing.withValue(true) { await flushHistoryOnce() }
-                }
+                await HistoryPass.$flushing.withValue(true) { await flushHistoryOnce() }
                 guard let s = scope else { return }
                 let pass = s.historyFlushPasses
                 let ended = s.historyFlushWaiters.filter { $0.pass <= pass }
@@ -146,19 +144,18 @@ extension MessagesEngine {
     /// `messagesSignOutFlushWait`) stops at its next step, so it never seals with one account's
     /// keys into another's store or log.
     private func flushHistoryOnce() async {
-        guard let store, let keys = accountDataKeys() else { return }
-        let epoch = sessionEpoch
+        guard let s = scope, let startStore = s.store, let keys = accountDataKeys() else { return }
         // Forgetting first, whatever happens to uploads: an unsend must not wait on a full log.
-        await flushForgets(store, epoch: epoch)
-        guard sessionEpoch == epoch else { return }
-        await seedHistory(keys, store: store)
+        await flushForgets(startStore)
+        guard s.live, let seedStore = s.store, startStore.sameLease(seedStore) else { return }
+        await seedHistory(keys, store: seedStore)
         for _ in 0..<1000 {
-            guard sessionEpoch == epoch, let token else { return }
-            let rows = (try? await store.read { db in
+            guard s.live, let token = s.token, let readStore = s.store, startStore.sameLease(readStore) else { return }
+            let rows = (try? await readStore.read { db in
                 try Row.fetchAll(db, sql: "SELECT record_id, record FROM history_out ORDER BY created_at, record_id LIMIT 100")
                     .map { (id: $0["record_id"] as Data, plain: $0["record"] as Data) }
             }) ?? []
-            guard !rows.isEmpty else { break }
+            guard s.live, !rows.isEmpty else { break }
             var upload = [HistoryWire.Record]()
             var broken = [Data]()
             for row in rows {
@@ -177,12 +174,12 @@ extension MessagesEngine {
                     return
                 }
             }
-            guard sessionEpoch == epoch else { return }
+            guard s.live, let writeStore = s.store, startStore.sameLease(writeStore) else { return }
             let done = rows.map(\.id)
             // Lost, they go up again later (the server keeps one copy per id); this flush stops,
             // so the same batch is not sent again and again while writes fail.
             if !broken.isEmpty { Self.log.error("history: \(broken.count) records could not be sealed") }
-            guard await store.attempt("messages.historySent", { db -> Void in
+            guard await writeStore.attempt("messages.historySent", { db -> Void in
                 for id in done { try db.execute(sql: "DELETE FROM history_out WHERE record_id = ?", arguments: [id]) }
             }) != nil else {
                 retryHistoryAfterWriteFailure(flush: true)
@@ -191,11 +188,12 @@ extension MessagesEngine {
         }
     }
 
-    private func flushForgets(_ store: SessionStore, epoch: Int) async {
+    private func flushForgets(_ startStore: SessionStore) async {
+        guard let s = scope else { return }
         for _ in 0..<100 {
-            guard sessionEpoch == epoch, let token else { return }
-            let ids = (try? await store.read { db in try Data.fetchAll(db, sql: "SELECT record_id FROM history_forget LIMIT 200") }) ?? []
-            guard !ids.isEmpty else { break }
+            guard s.live, let token = s.token, let readStore = s.store, startStore.sameLease(readStore) else { return }
+            let ids = (try? await readStore.read { db in try Data.fetchAll(db, sql: "SELECT record_id FROM history_forget LIMIT 200") }) ?? []
+            guard s.live, !ids.isEmpty else { break }
             do {
                 try await api.run("POST", "/v1/history/forget", token: token, body: HistoryWire.Forget(ids: ids.map { Wire.B64($0) }))
             } catch {
@@ -210,9 +208,9 @@ extension MessagesEngine {
                 guard refused else { return }
                 Self.log.error("history: a forget batch was refused (\(Self.publicCode(error.code), privacy: .public)); dropped")
             }
-            guard sessionEpoch == epoch else { return }
+            guard s.live, let writeStore = s.store, startStore.sameLease(writeStore) else { return }
             // Lost, the same ids are forgotten again later; this flush stops.
-            guard await store.attempt("messages.historyForgotten", { db -> Void in
+            guard await writeStore.attempt("messages.historyForgotten", { db -> Void in
                 for id in ids { try db.execute(sql: "DELETE FROM history_forget WHERE record_id = ?", arguments: [id]) }
             }) != nil else {
                 retryHistoryAfterWriteFailure(flush: true)
@@ -361,10 +359,10 @@ extension MessagesEngine {
     /// the log is read again from the start for kind 4 only, whatever was seen. Resumes where it
     /// stopped; done when it reaches the head.
     private func rescanDeletions(_ keys: AccountData.Keys, touched: inout Set<ID16>) async {
-        guard let store, ((try? await store.read { db in try db.engineValue("history.rescan-deletions") }) ?? nil) != nil else { return }
+        guard let s = scope, let startStore = s.store, ((try? await startStore.read { db in try db.engineValue("history.rescan-deletions") }) ?? nil) != nil else { return }
         for _ in 0..<10_000 {
-            guard let token else { return }
-            let cursor = (try? await store.read { db in
+            guard s.live, let token = s.token, let readStore = s.store, startStore.sameLease(readStore) else { return }
+            let cursor = (try? await readStore.read { db in
                 (try db.engineValue("history.rescan-cursor")).flatMap { UInt64(String(decoding: $0, as: UTF8.self)) } ?? 0
             }) ?? 0
             let page: HistoryWire.Page
@@ -372,6 +370,7 @@ extension MessagesEngine {
                 handleSessionError(error, token: token)
                 return
             }
+            guard s.live, s.token == token, startStore.sameLease(s.store) else { return }
             for stored in page.records {
                 guard case .record(.deleted(let d)) = keys.openRecord(id: stored.id.data, blob: stored.blob.data) else { continue }
                 // Not stored: the rescan stops before this page and starts it again next time.
@@ -381,10 +380,11 @@ extension MessagesEngine {
                 }
                 if applied { touched.insert(d.conversation) }
             }
+            guard s.live, let writeStore = s.store, startStore.sameLease(writeStore) else { return }
             let through = page.records.last?.pos ?? cursor
             let done = page.records.isEmpty || through >= page.head
             // Not stored: this pass stops rather than reading the same page again and again.
-            guard await store.attempt("messages.rescanCursor", { db -> Void in
+            guard await writeStore.attempt("messages.rescanCursor", { db -> Void in
                 if done {
                     try db.setEngineValue("history.rescan-deletions", nil)
                     try db.setEngineValue("history.rescan-cursor", nil)
@@ -529,9 +529,7 @@ extension MessagesEngine {
                 guard let s = scope else { return }
                 s.historyReadAgain = false
                 s.historyReadPasses &+= 1
-                await MessagesEngine.$batchEpoch.withValue(nil) {
-                    await HistoryPass.$reading.withValue(true) { await readHistoryOnce() }
-                }
+                await HistoryPass.$reading.withValue(true) { await readHistoryOnce() }
                 guard let s = scope else { return }
                 let pass = s.historyReadPasses
                 let ended = s.historyReadWaiters.filter { $0.pass <= pass }
@@ -556,7 +554,9 @@ extension MessagesEngine {
     /// The parked records first, then the log from the cursor to its head. False when it stopped
     /// at a record that must wait.
     private func readHistoryPages(_ keys: AccountData.Keys, store: SessionStore, touched: inout Set<ID16>) async -> Bool {
+        guard let s = scope else { return false }
         guard await drainHistoryInbox(keys, touched: &touched), await drainHistoryWait(keys, touched: &touched) else { return false }
+        guard s.live, store.sameLease(s.store) else { return false }
         // After a re-enrollment (a restored server), this phone's deletions go up again.
         if ((try? await store.read { db in try db.engineValue("history.resend-deletions") }) ?? nil) != nil {
             guard await resendDeletions(keys, then: { db in try db.setEngineValue("history.resend-deletions", nil) }) else {
@@ -565,7 +565,7 @@ extension MessagesEngine {
             }
         }
         for _ in 0..<10_000 {
-            guard let token else { return false }
+            guard s.live, let token = s.token, store.sameLease(s.store) else { return false }
             let cursor = (try? await store.read { db in
                 (try db.engineValue("history.cursor")).flatMap { UInt64(String(decoding: $0, as: UTF8.self)) } ?? 0
             }) ?? 0
@@ -574,7 +574,7 @@ extension MessagesEngine {
                 handleSessionError(error, token: token)
                 return false
             }
-            guard self.token == token else { return false }
+            guard s.live, s.token == token, store.sameLease(s.store) else { return false }
             // A log behind this device's cursor was restored to an earlier point (operations
             // 7.4): read it again from the start. Records already applied are skipped by id.
             if page.head < cursor {
@@ -655,10 +655,12 @@ extension MessagesEngine {
     /// A history write failed: the flush or read that stopped goes again after a rest
     /// (`messagesWriteRetryDelay`), not at once, and not only at the next start.
     private func retryHistoryAfterWriteFailure(flush: Bool) {
-        MessagesEngine.$batchEpoch.withValue(nil) {
-            _ = Task { [weak self, sleep = config.sleep] in
-                await sleep(FixedChoices.messagesWriteRetryDelay)
-                if flush { await self?.flushHistory() } else { await self?.readHistory() }
+        let key = Self.bound ?? current.key
+        _ = Task { [weak self, sleep = config.sleep] in
+            await sleep(FixedChoices.messagesWriteRetryDelay)
+            guard let self else { return }
+            await self.inSession(key) {
+                if flush { await self.flushHistory() } else { await self.readHistory() }
             }
         }
     }

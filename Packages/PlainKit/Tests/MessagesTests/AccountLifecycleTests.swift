@@ -1078,9 +1078,9 @@ import Testing
 
         await server.setProofOnReplace(true)
         let server = self.server
-        let sawReplacedBatchEpoch = Flag()
+        let sawReplacedBinding = Flag()
         let endReplacedHook: @Sendable () async -> Void = {
-            if MessagesEngine.batchEpoch != nil { sawReplacedBatchEpoch.set() }
+            if MessagesEngine.bound != nil { sawReplacedBinding.set() }
             await server.endSessions(of: [anaDevice], except: nil, reason: "device_replaced")
         }
         await ana.engine.setQueueRowBeforeHandle(endReplacedHook)
@@ -1088,7 +1088,7 @@ import Testing
         await ana.engine.setQueueRowBeforeHandle(nil)
 
         #expect(!replacedDrained)
-        #expect(sawReplacedBatchEpoch.isSet, "expected hook to run inside a queue batch")
+        #expect(sawReplacedBinding.isSet, "expected hook to run inside a queue batch")
         #expect(await ana.engine.accountState == .signInAgain)
         #expect(await ana.engine.endNotice == .replaced)
         #expect(await ana.engine.token == nil)
@@ -1099,7 +1099,7 @@ import Testing
         await ana.probe.stop()
 
         // Phase 2: `account_deleted` lands while a queue batch is handling a row; `.deleteAccount`
-        // closes the real store and removes its files even though the batch epoch goes stale.
+        // closes the real store and removes its files even though the batch's session retires.
         let deletedDir = FileManager.default.temporaryDirectory.appending(path: "plain-batch-deleted-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: deletedDir) }
         let deletedSecrets = InMemorySecretStore()
@@ -1118,9 +1118,9 @@ import Testing
 
         _ = try await ben.engine.openConversation(withAccount: zoeAccountID)
 
-        let sawDeletedBatchEpoch = Flag()
+        let sawDeletedBinding = Flag()
         let endDeletedHook: @Sendable () async -> Void = {
-            if MessagesEngine.batchEpoch != nil { sawDeletedBatchEpoch.set() }
+            if MessagesEngine.bound != nil { sawDeletedBinding.set() }
             await server.endSessions(of: [zoeDevice], except: nil, reason: "account_deleted")
         }
         await zoe.engine.setQueueRowBeforeHandle(endDeletedHook)
@@ -1128,7 +1128,7 @@ import Testing
         await zoe.engine.setQueueRowBeforeHandle(nil)
 
         #expect(!deletedDrained)
-        #expect(sawDeletedBatchEpoch.isSet, "expected hook to run inside a queue batch")
+        #expect(sawDeletedBinding.isSet, "expected hook to run inside a queue batch")
         #expect(await zoe.engine.accountState == .signedOut)
         #expect(await zoe.engine.endNotice == .accountDeleted)
         #expect(await zoe.engine.store == nil)

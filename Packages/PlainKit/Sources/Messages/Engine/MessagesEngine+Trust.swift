@@ -22,12 +22,13 @@ extension MessagesEngine {
     /// A failed write is logged (`WriteFailures`); the pin stays in memory, as before. Dropping
     /// it there would also drop a hold the store does not have yet.
     func saveTrust(_ t: ContactTrust, notice: KeyNotice? = nil) async {
-        let wasChanged = trust[t.accountID]?.state == .changed
+        guard let s = scope else { return }
+        let wasChanged = s.trust[t.accountID]?.state == .changed
         // History records parked for this sender (a device not learned yet, a key change not
         // accepted yet) are tried again once its pin moves (review N7).
-        let moved = trust[t.accountID] != t
-        trust[t.accountID] = t
-        guard let store else { return }
+        let moved = s.trust[t.accountID] != t
+        s.trust[t.accountID] = t
+        guard let store = s.store else { return }
         let now = nowMs
         let account = t.accountID
         // A change that starts or ends here is a line in every conversation shared with the
@@ -106,6 +107,7 @@ extension MessagesEngine {
             }
             return ([], retry)
         }
+        guard s.live else { return }
         for conversation in saved?.noted ?? [] { emit(.messagesChanged(conversationID: conversation)) }
         if saved?.retry == true { Task { await self.readHistory() } }
     }
@@ -759,7 +761,7 @@ extension MessagesEngine {
     /// the version.
     /// `keys`: the account's data keys, for forgetting a group's records when this account is no
     /// longer in it (below). Nil forgets nothing (a caller that cannot have them).
-    nonisolated func saveChain(_ chain: MembershipChain, in db: Database, nowMs: UInt64, own: ID16, keys: AccountData.Keys? = nil) throws {
+    nonisolated func saveChain(_ chain: MembershipChain, in db: Database, nowMs: UInt64, own: ID16, keys: AccountData.Keys? = nil, sessionKey: SessionKey) throws {
         guard let row = try db.conversationRowID(chain.conversationID) else { return }
         try db.execute(sql: "DELETE FROM membership_change WHERE conversation_id = ?", arguments: [row])
         for (entries, received) in [(chain.receive, true), (chain.ahead, false)] {
@@ -825,7 +827,10 @@ extension MessagesEngine {
             // server's copy; the file at the sweep that follows), and its name, the lines that
             // say them, and their records in the account's history log.
             if chain.kind == .group { try Self.forgetGroupWords(row, server: chain.conversationID, through: nil, keys: keys, in: db) }
-            Task { await self.sweepAfterLeaving() }
+            Task { [weak self] in
+                guard let self else { return }
+                await self.inSession(sessionKey) { await self.sweepAfterLeaving() }
+            }
         } else {
             // Added back to a group this account was removed from.
             try db.execute(sql: "UPDATE conversation SET state = 0 WHERE id = ? AND state = 2", arguments: [row])
@@ -848,7 +853,7 @@ extension MessagesEngine {
     /// Creates the local row of a conversation whose chain was just verified.
     nonisolated func insertConversation(
         _ chain: MembershipChain, state: StoredConversationState, mutedUntil: UInt64?, generation: UInt64?, in db: Database, nowMs: UInt64,
-        own: ID16
+        own: ID16, sessionKey: SessionKey
     ) throws {
         let kind: Int64 = chain.kind == .dm ? 0 : 1
         let peer = chain.kind == .dm ? chain.receiveState.members.map(\.account).first { $0 != own } : nil
@@ -865,6 +870,6 @@ extension MessagesEngine {
                 Int64(nowMs), Int64(nowMs), peerContact,
             ]
         )
-        try saveChain(chain, in: db, nowMs: nowMs, own: own)
+        try saveChain(chain, in: db, nowMs: nowMs, own: own, sessionKey: sessionKey)
     }
 }

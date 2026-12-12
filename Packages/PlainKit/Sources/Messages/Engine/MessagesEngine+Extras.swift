@@ -570,14 +570,15 @@ extension MessagesEngine {
     /// bubble, and returns the attachment ref's JSON members for the body. Nil: the card goes
     /// without its picture.
     func uploadCardImage(_ jpeg: Data, conversation: ID16, messageID: Int64) async -> Data? {
-        guard let size = Self.pixelSize(jpeg),
+        guard let s = scope, let startStore = s.store, let size = Self.pixelSize(jpeg),
               let up = try? await uploadSealed(jpeg, conversation: conversation, kind: .cardImage, replying: true)
         else { return nil }
+        guard s.live, let writeStore = s.store, startStore.sameLease(writeStore) else { return nil }
         let file = saveCardImage(jpeg, id: up.id)
         let now = nowMs
         // Lost, this device's own bubble shows the card without its picture; the card that goes
         // carries the ref either way.
-        await store?.attempt("messages.ownCardPicture") { db -> Void in
+        await writeStore.attempt("messages.ownCardPicture") { db -> Void in
             try Self.insertCardImage(up, w: size.w, h: size.h, fileName: file, messageID: messageID, nowMs: now, in: db)
         }
         return up.ref(w: size.w, h: size.h, thumb: Self.thumb(jpeg))
@@ -586,7 +587,7 @@ extension MessagesEngine {
     /// A card picture that is on the server, kept as a file for this device's own bubble. The
     /// file's name, or nil when there is no folder or it could not be written.
     func saveCardImage(_ jpeg: Data, id: ID16) -> String? {
-        guard let directory = attachmentsDirectory() else { return nil }
+        guard scope != nil, let directory = attachmentsDirectory() else { return nil }
         let file = id.uuidString + ".jpg"
         return (try? jpeg.write(to: directory.appending(path: file), options: .atomic)) != nil ? file : nil
     }
@@ -706,7 +707,8 @@ extension MessagesEngine {
     /// Card pictures a previous run left waiting (it quit, or the network failed): one try each
     /// per run, off the launch path.
     func resumeCardImages() async {
-        guard let store else { return }
+        guard let s = scope, let store = s.store else { return }
+        let key = s.key
         let waiting = (try? await store.read { db in
             try Row.fetchAll(
                 db,
@@ -717,9 +719,10 @@ extension MessagesEngine {
                     """
             ).compactMap { r -> (Int64, ID16)? in ID16(uuidString: r["server_id"] as String).map { (r["message_id"] as Int64, $0) } }
         }) ?? []
+        guard s.live else { return }
         // One at a time, behind whatever this run receives: a backlog never fetches all at once.
-        MessagesEngine.$batchEpoch.withValue(nil) {
-            _ = Task { for (message, conversation) in waiting { await self.downloadCardImage(messageID: message, conversation: conversation) } }
+        _ = Self.$bound.withValue(key) {
+            Task { for (message, conversation) in waiting { await self.downloadCardImage(messageID: message, conversation: conversation) } }
         }
     }
 
@@ -739,9 +742,9 @@ extension MessagesEngine {
 
     /// One fetch of the waiting picture; returns the server id it fetched (nil: none waited).
     private func downloadCardImageOnce(messageID: Int64, conversation: ID16) async -> String? {
-        guard let store, let token else { return nil }
+        guard let s = scope, let startStore = s.store, let token = s.token else { return nil }
         struct Pending { let id: String, key: Data, sha256: Data, size: Int64, expiresAt: Int64 }
-        let read = try? await store.read { db -> Pending? in
+        let read = try? await startStore.read { db -> Pending? in
             try Row.fetchOne(
                 db, sql: "SELECT server_id, key, sha256, byte_size, expires_at FROM attachment WHERE message_id = ? AND kind = 2 AND direction = 0 AND state = 0",
                 arguments: [messageID]
@@ -750,11 +753,12 @@ extension MessagesEngine {
                 return Pending(id: id, key: key, sha256: sha, size: r["byte_size"], expiresAt: r["expires_at"])
             }
         }
-        guard let pending = read ?? nil, let sha256 = Bytes32(pending.sha256) else { return nil }
+        guard s.live, let pending = read ?? nil, let sha256 = Bytes32(pending.sha256) else { return nil }
         let now = nowMs
         func record(state: Int64, file: String?) async {
+            guard s.live, let writeStore = s.store, startStore.sameLease(writeStore) else { return }
             // Lost, the picture is fetched again at the next start (`resumeCardImages`).
-            await store.attempt("messages.cardPicture") { db -> Void in
+            await writeStore.attempt("messages.cardPicture") { db -> Void in
                 // A message unsent or deleted while its picture was on its way keeps none: its
                 // row is gone or no longer waiting.
                 guard try db.int("SELECT 1 FROM message WHERE id = ? AND state != ?", [messageID, StoredMessageState.unsent.rawValue]) != nil else { return }
@@ -778,6 +782,7 @@ extension MessagesEngine {
             // it arrives, never downloaded whole first (round 2 security minor).
             let sealed = AttachmentCipher.sealedLength(plaintextLength: Int(pending.size))
             let (object, response) = try await config.transport.data(for: URLRequest(url: url), limit: sealed)
+            guard s.live else { return nil }
             guard response.statusCode == 200 else { throw APIError.http(status: response.statusCode, code: "gone", body: Data(), retryAfter: nil) }
             let plain = try AttachmentCipher.open(object, key: pending.key, expectedSize: Int(pending.size), expectedSHA256: sha256)
             // Never trusted as an image until ImageIO reads its size.
@@ -786,8 +791,9 @@ extension MessagesEngine {
             try plain.write(to: directory.appending(path: file), options: .atomic)
             await record(state: 2, file: file)
             await sweepAttachmentFiles()
+            guard s.live, let readStore = s.store, startStore.sameLease(readStore) else { return nil }
             // A request's card shows its picture in the request's row too, which reads the lists.
-            let inRequest = try? await store.read { db in
+            let inRequest = try? await readStore.read { db in
                 try db.int(
                     "SELECT 1 FROM message m JOIN conversation c ON c.id = m.conversation_id WHERE m.id = ? AND c.state = ?",
                     [messageID, StoredConversationState.request.rawValue]
@@ -800,7 +806,7 @@ extension MessagesEngine {
         } catch {
             await record(state: 3, file: nil)
         }
-        guard scope != nil else { return nil }
+        guard s.live else { return nil }
         emit(.messagesChanged(conversationID: conversation.uuidString))
         return pending.id
     }

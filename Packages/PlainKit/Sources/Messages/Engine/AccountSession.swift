@@ -79,6 +79,11 @@ struct SessionStore: Sendable {
         guard let other else { return false }
         return base === other.base
     }
+
+    func sameLease(_ other: SessionStore?) -> Bool {
+        guard let other else { return false }
+        return base === other.base && lease === other.lease
+    }
 }
 
 /// All per-account state of `MessagesEngine`, replaced as a whole on sign-in, erase, session end
@@ -319,6 +324,11 @@ final class AccountSession {
         self.key = key
     }
 
+    /// Throws `.notSignedIn` when this session has been retired.
+    func checkLive() throws {
+        guard live else { throw MessagesError.notSignedIn }
+    }
+
     /// Ends this session: cancels its tasks, resumes every waiter once, revokes its store lease,
     /// closes provisional stores and clears credentials. Does not close `store.base`.
     func retire() {
@@ -348,6 +358,8 @@ final class AccountSession {
         uploadTasks = [:]
         for entry in loadTasks.values { entry.task.cancel() }
         loadTasks = [:]
+        copyingMessages = []
+        transferShown = [:]
         for task in listHistoryFetches.values { task.cancel() }
         listHistoryFetches = [:]
         joins.task?.cancel()

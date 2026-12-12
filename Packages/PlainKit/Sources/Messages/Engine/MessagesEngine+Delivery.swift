@@ -44,9 +44,11 @@ extension MessagesEngine {
     /// change made offline, a write that failed, a `settings` event missed while away), the
     /// profile (a rename on another phone, N9), and the history log's uploads.
     func syncAccountData() {
-        accountDataSyncs += 1
-        MessagesEngine.$batchEpoch.withValue(nil) {
-            _ = Task {
+        guard let s = scope else { return }
+        let key = s.key
+        s.accountDataSyncs += 1
+        _ = Self.$bound.withValue(key) {
+            Task {
                 await self.syncSettings()
                 await self.syncProfile()
                 await self.flushHistory()
@@ -81,16 +83,16 @@ extension MessagesEngine {
     /// Conversations the history log filled (`history.recount`) are counted here, once the
     /// positions are known (docs/messages-account-data.md §4.4 step 6).
     func refreshUnread() async {
-        guard let store, let token else { return }
+        guard let s = scope, let startStore = s.store, let token = s.token else { return }
         let summary: Wire.UnreadSummary
         do { summary = try await api.call("GET", "/v1/unread", token: token) } catch {
             handleSessionError(error, token: token)
             return
         }
-        guard self.token == token else { return }
+        guard s.live, s.token == token, let writeStore = s.store, startStore.sameLease(writeStore) else { return }
         let positions = summary.conversations.map { ($0.id, $0.readSeq) } + (summary.reads ?? []).map { ($0.id, $0.seq) }
         // Lost, the next connect's summary brings the positions again.
-        let changed = (await store.attempt("messages.refreshUnread") { db -> Bool in
+        let changed = (await writeStore.attempt("messages.refreshUnread") { db -> Bool in
             var changed = false
             for (conversation, seq) in positions {
                 guard seq > 0, let id = try db.conversationRowID(conversation) else { continue }
@@ -107,7 +109,7 @@ extension MessagesEngine {
             try db.setEngineValue("history.recount", nil)
             return changed
         }) ?? false
-        if changed { await publishAll() }
+        if changed, s.live { await publishAll() }
     }
 
     /// Conversations the history log filled whose unread count waits for the account's read

@@ -134,12 +134,14 @@ extension MessagesEngine {
     func noteSettings(_ ops: [SettingsOp]) async -> Bool {
         guard !ops.isEmpty else { return true }
         // No store (signed out, or not open yet): nothing was kept, so nothing reports success.
-        guard let store else { return false }
+        guard let s = scope, let store = s.store else { return false }
+        let key = s.key
         guard await store.attempt("messages.noteSettings", { db -> Void in try Self.keepSettings(ops, in: db) }) != nil else { return false }
+        guard s.live else { return false }
         // A hidden-messages change: the chat's open thread reads its messages again.
         for conversation in Set(ops.compactMap(\.hiddenConversation)) { emit(.messagesChanged(conversationID: conversation)) }
         await publishAll()
-        MessagesEngine.$batchEpoch.withValue(nil) { _ = Task { await self.syncSettings() } }
+        _ = Self.$bound.withValue(key) { Task { await self.syncSettings() } }
         return true
     }
 
@@ -282,29 +284,30 @@ extension MessagesEngine {
     /// Reads the record, writes this device's pending changes on top, and applies the result.
     /// A failure changes nothing; the next start, stream event or change tries again.
     func syncSettings() async {
-        guard !settingsSyncing else {
-            settingsAgain = true
+        guard let s = scope else { return }
+        guard !s.settingsSyncing else {
+            s.settingsAgain = true
             return
         }
-        settingsSyncing = true
-        defer { settingsSyncing = false }
-        await MessagesEngine.$batchEpoch.withValue(nil) {
-            repeat {
-                settingsAgain = false
-                await syncSettingsOnce()
-            } while settingsAgain
-        }
+        s.settingsSyncing = true
+        defer { s.settingsSyncing = false }
+        repeat {
+            s.settingsAgain = false
+            await syncSettingsOnce()
+        } while s.live && s.settingsAgain
     }
 
     private func syncSettingsOnce() async {
+        guard let s = scope else { return }
         for _ in 0..<3 {
-            guard let store, let token, let keys = accountDataKeys() else { return }
+            guard s.live, let startStore = s.store, let token = s.token, let keys = accountDataKeys() else { return }
             let persisted = await pendingSettings()
+            guard s.live, let readStore = s.store, startStore.sameLease(readStore) else { return }
             // A device that held its Read Receipts switch Off before the account kept it: Off
             // becomes the account's (On is the default and needs no write).
-            let receiptsOff = (try? await store.read({ db in try db.int("SELECT read_receipts FROM account WHERE id = 1") })) == 0
+            let receiptsOff = (try? await readStore.read({ db in try db.int("SELECT read_receipts FROM account WHERE id = 1") })) == 0
             let outcome = await settingsRound(pending: persisted, known: await knownSettings(), keys: keys, token: token, receiptsOff: receiptsOff)
-            guard self.token == token else { return }
+            guard s.live, s.token == token, let writeStore = s.store, startStore.sameLease(writeStore) else { return }
             switch outcome {
             case .read(let record, let revision):
                 await adoptSettings(record, revision: revision)
@@ -314,12 +317,13 @@ extension MessagesEngine {
                 // pending list (review round 1: the mirror would drop it). Not kept: everything
                 // stays pending and goes again (each operation is idempotent).
                 guard await keepOverflow(persisted, missingFrom: record) else { return }
+                guard s.live, let pendingStore = s.store, startStore.sameLease(pendingStore) else { return }
                 // Only operations that were stored count; one added for an older device's switch
                 // was not. Only what was written leaves the pending list; a change made meanwhile
                 // stays.
                 let count = persisted.count
                 // Lost, they stay pending and are written again on top (each is idempotent).
-                await store.attempt("messages.settingsWritten") { db -> Void in
+                await pendingStore.attempt("messages.settingsWritten") { db -> Void in
                     var now = (try db.engineValue("settings.pending")).flatMap { try? JSONDecoder().decode([SettingsOp].self, from: $0) } ?? []
                     now.removeFirst(min(count, now.count))
                     try db.setEngineValue("settings.pending", now.isEmpty ? nil : try JSONEncoder().encode(now))

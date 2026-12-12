@@ -4,6 +4,7 @@ import Foundation
 import PlainSQLite
 @testable import Messages
 import MessagesCore
+import Synchronization
 import Testing
 
 /// Collects what an engine publishes, so a test can wait for a state.
@@ -88,6 +89,38 @@ func eventually(_ what: String, seconds: Double = 30, _ condition: @Sendable () 
     while ContinuousClock.now < deadline {
         if await condition() { return }
         try await Task.sleep(for: .milliseconds(20))
+    }
+    throw TimedOut(what: what)
+}
+
+private final class WithinBox<T: Sendable>: Sendable {
+    let result = Mutex<Result<T, any Error>?>(nil)
+}
+
+/// Runs `operation` in an unstructured `Task` and waits up to `seconds` for its result. On
+/// timeout, throws `TimedOut(what: what)` and leaves the stuck task running instead of awaiting it.
+func within<T: Sendable>(
+    _ what: String, seconds: Double = 20, _ operation: @escaping @Sendable () async throws -> T
+) async throws -> T {
+    let box = WithinBox<T>()
+    Task {
+        let outcome: Result<T, any Error>
+        do {
+            outcome = .success(try await operation())
+        } catch {
+            outcome = .failure(error)
+        }
+        box.result.withLock { $0 = outcome }
+    }
+    let deadline = ContinuousClock.now + .seconds(seconds)
+    while ContinuousClock.now < deadline {
+        if let outcome = box.result.withLock({ $0 }) {
+            return try outcome.get()
+        }
+        try await Task.sleep(for: .milliseconds(20))
+    }
+    if let outcome = box.result.withLock({ $0 }) {
+        return try outcome.get()
     }
     throw TimedOut(what: what)
 }

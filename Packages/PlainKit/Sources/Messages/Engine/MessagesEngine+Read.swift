@@ -85,7 +85,7 @@ extension MessagesEngine {
         if s.publishPump == nil {
             s.publishPump = Self.$bound.withValue(key) {
                 LifecycleGateContext.$heldEngines.withValue([]) {
-                    Task { await MessagesEngine.$batchEpoch.withValue(nil) { await self.pumpPublishes() } }
+                    Task { await self.pumpPublishes() }
                 }
             }
         }
@@ -109,8 +109,9 @@ extension MessagesEngine {
 
     /// One round of `publishAll`: one read transaction, then its lists.
     private func publishOnce() async {
-        guard let store, let own else { return }
+        guard let s = scope, let startStore = s.store, let own = s.own else { return }
         if let hook = publishHook, await hook(.beforeRead) == false { return }
+        guard s.live, let readStore = s.store, startStore.sameLease(readStore) else { return }
         let me = own.account.uuidString
         let attachments = attachmentsFolder()
         struct Lists: Sendable {
@@ -125,7 +126,7 @@ extension MessagesEngine {
             var keyRowMissing: Set<String> = []
         }
         let waits = waitsSQL()
-        let lists = try? await store.read { db -> Lists in
+        let lists = try? await readStore.read { db -> Lists in
             var out = Lists()
             // Others' Read shows only while this account sends its own (plan §5, M18).
             let receiptsOn = try Self.readReceiptsOn(db)
@@ -343,14 +344,14 @@ extension MessagesEngine {
         // rows go, a push the extension starts reads that already (Codex code round 6).
         await writeTrustSnapshotIfNeeded()
         // Signed out meanwhile: nothing of that account goes out.
-        guard store.sameBase(self.store), self.own?.account == own.account else { return }
+        guard s.live, startStore.sameLease(s.store) else { return }
         emit(.conversations(lists.conversations))
         emit(.requests(lists.requests))
         emit(.friends(lists.friends))
         emit(.blocked(lists.blocked))
         emit(.unsentCount(lists.unsent))
         publishPhotos(friends: lists.photos)
-        if let key = trust[own.account]?.pinnedKey { emit(.codeFingerprint(SafetyNumber.codeFingerprint(accountKey: key))) }
+        if let key = s.trust[own.account]?.pinnedKey { emit(.codeFingerprint(SafetyNumber.codeFingerprint(accountKey: key))) }
     }
 
     func messages(conversationID: String, limit: Int) async -> (items: [MessageItem], hasEarlier: Bool, latestSeq: Int64) {

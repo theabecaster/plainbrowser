@@ -3,6 +3,7 @@ import Foundation
 import MessagesCore
 import PerfSignposts
 import PlainSQLite
+import Synchronization
 
 // What the UI asks for (the `MessagesBackend` calls about people, messages and conversation state).
 extension MessagesEngine {
@@ -155,22 +156,24 @@ extension MessagesEngine {
 
     private func performDeleteRequest(requestID: String) async throws {
         let conversation = try conversationID(requestID)
-        guard let store else { throw MessagesError.notSignedIn }
-        let row = try await store.read { db in
+        guard let s = scope, let startStore = s.store else { throw MessagesError.notSignedIn }
+        let row = try await startStore.read { db in
             try Row.fetchOne(db, sql: "SELECT id, kind, request_generation FROM conversation WHERE server_id = ?", arguments: [conversation.uuidString])
                 .map { (id: $0["id"] as Int64, kind: $0["kind"] as Int64, generation: $0["request_generation"] as Int64?) }
         }
+        try s.checkLive()
         guard let row else { throw MessagesError.notFound }
         if row.kind == 1 {
             // Deleting a group request is leaving the group (api §8).
             try await changeGroup(conversationID: requestID, change: .leave)
             return
         }
+        guard let refuseStore = s.store, startStore.sameLease(refuseStore) else { throw MessagesError.notSignedIn }
         // Stored before anything is sent, as a leave is: an Accept whose answer is still on its
         // way finishes nothing after this, whatever becomes of the delete itself.
         // Not stored: nothing is sent, and the person can try again.
         do {
-            try await store.write("messages.refuseOnDelete") { db -> Void in try db.execute(sql: "UPDATE conversation SET \(Self.refusedSQL) WHERE id = ?", arguments: [row.id]) }
+            try await refuseStore.write("messages.refuseOnDelete") { db -> Void in try db.execute(sql: "UPDATE conversation SET \(Self.refusedSQL) WHERE id = ?", arguments: [row.id]) }
         } catch { throw surfaced(error) }
         do {
             // The generation fences a delayed delete against a newer request (api §8).
@@ -189,8 +192,9 @@ extension MessagesEngine {
                 )
             }
         } catch { throw surfaced(error) }
+        guard s.live, let deleteStore = s.store, startStore.sameLease(deleteStore) else { return }
         // Lost, the server's `conversation_state` row (deleted) clears it here.
-        await store.attempt("messages.deleteRequest") { db -> Void in
+        await deleteStore.attempt("messages.deleteRequest") { db -> Void in
             try Self.clearConversation(row.id, in: db)
             try db.execute(sql: "UPDATE conversation SET state = 3, \(Self.refusedSQL) WHERE id = ?", arguments: [row.id])
         }
@@ -201,21 +205,23 @@ extension MessagesEngine {
 
     func setBlocked(_ blocked: Bool, accountID: String) async throws {
         try await withSession {
-            guard let account = ID16(uuidString: accountID), let store else { throw MessagesError.notFound }
-            blocksInFlight += 1
+            guard let s = scope, let account = ID16(uuidString: accountID), let startStore = s.store else { throw MessagesError.notFound }
+            s.blocksInFlight += 1
             defer {
-                blocksInFlight -= 1
-                blockChanges += 1
+                s.blocksInFlight -= 1
+                s.blockChanges += 1
             }
             do {
                 try await authed { token throws(APIError) in
                     try await self.api.run(blocked ? "PUT" : "DELETE", "/v1/blocks/\(account.uuidString)", token: token)
                 }
             } catch { throw surfaced(error) }
+            try s.checkLive()
+            guard let writeStore = s.store, startStore.sameLease(writeStore) else { throw MessagesError.notSignedIn }
             let now = nowMs
             // Not stored: the person is told it did not work (the server call repeats harmlessly), so
             // a block never looks made while messages from that person still show.
-            do { try await store.write("messages.setBlocked") { db -> Void in
+            do { try await writeStore.write("messages.setBlocked") { db -> Void in
                 if blocked {
                     try db.execute(sql: "INSERT OR IGNORE INTO block (account_id, blocked_at) VALUES (?, ?)", arguments: [accountID, Int64(now)])
                     try Self.dropOwedAccepts(of: account.uuidString, in: db)
@@ -284,7 +290,7 @@ extension MessagesEngine {
     ) async -> Bool {
         // A notification's reply can be the first thing a background launch does.
         await boot()
-        guard let store, let own, let client = ID16(uuidString: id), let conversation = ID16(uuidString: conversationID),
+        guard let s = scope, let startStore = s.store, let own = s.own, let client = ID16(uuidString: id), let conversation = ID16(uuidString: conversationID),
               let senderTs = Identifiers.clientIDTimestamp(client)
         else { return false }
         let now = nowMs
@@ -348,11 +354,12 @@ extension MessagesEngine {
         }
 
         enum Stored { case unknownConversation, exists, new(conversationRow: Int64, messageID: Int64, reply: (ID16, ID16)?) }
+        guard s.live, let writeStore = s.store, startStore.sameLease(writeStore) else { return false }
         // The bubble and its outbox row commit together, so a quit can neither lose the send nor
         // leave a bubble that never goes.
         // Not stored: false, and the caller keeps the words (the composer, a notification's
         // reply as the draft, the Share extension's record).
-        let stored = await store.attempt("messages.storeMessage") { db -> Stored in
+        let stored = await writeStore.attempt("messages.storeMessage") { db -> Stored in
             guard let conversationRow = try db.conversationRowID(conversation) else { return .unknownConversation }
             let me = try db.contactID(own.account, nowMs: now)
             try Self.replyAccepts(conversationRow: conversationRow, in: db)
@@ -424,11 +431,12 @@ extension MessagesEngine {
         if hasPicture, var withPicture = card, let jpeg = message.cardImage {
             // Encrypted and uploaded; then the stored body gains the picture's ref and goes.
             let ref = await uploadCardImage(jpeg, conversation: conversation, messageID: messageID)
+            guard s.live, let refStore = s.store, startStore.sameLease(refStore) else { return false }
             withPicture.imageRef = ref
             let final = content(withPicture, reply: reply)
             let after = nowMs
             // Lost, the stored body goes after its wait as the card without the picture.
-            await store.attempt("messages.cardPictureRef") { db -> Void in
+            await refStore.attempt("messages.cardPictureRef") { db -> Void in
                 // The picture did not go up (a request takes only its one message's picture, api
                 // §9, and a server from before 2026-12-07 none; no network): the card goes as its
                 // title, host and text, never failed, and this device's own bubble shows the
@@ -556,7 +564,7 @@ extension MessagesEngine {
     }
 
     private func performEdit(messageID: String, conversationID: String, text: String, mentions: [OutgoingMention]) async throws {
-        guard let store, let own, let conversation = ID16(uuidString: conversationID) else { throw MessagesError.notSignedIn }
+        guard let s = scope, let startStore = s.store, let own = s.own, let conversation = ID16(uuidString: conversationID) else { throw MessagesError.notSignedIn }
         let now = nowMs
         // The new text's mentions, cleaned and trimmed as a new message's (design §3.3, "Edit").
         let chain = await chain(of: conversation)
@@ -565,13 +573,15 @@ extension MessagesEngine {
             in: OutgoingMessage(text: text, mentions: mentions), mentionable: await mentionableHandles(members: members), own: own.account,
             limit: Int.max
         )
+        try s.checkLive()
+        guard let writeStore = s.store, startStore.sameLease(writeStore) else { throw MessagesError.notSignedIn }
         let mentionVersion = chain?.sendState.version ?? 0
         let cleaned = mentioned.text
         let ranges = BodyEncoder.fitting(mentioned.ranges, text: cleaned) { BodyEncoder.editText(target: ID16(hi: 0, lo: 0), text: cleaned, ranges: $0) }.ranges
         guard !cleaned.isEmpty else { throw MessagesError.notAllowed }
         guard cleaned.unicodeScalars.count <= MessagesRules.maxTextScalars else { throw MessagesError.tooLong }
         let client = Identifiers.makeClientID(nowMs: now)
-        let outcome = try await store.write { db -> MessagesError? in
+        let outcome = try await writeStore.write { db -> MessagesError? in
             guard let ref = try Self.messageRef(messageID, conversation: conversation, in: db) else { return .notFound }
             // Text, or a photo's or file's caption (a caption is never added where there is none).
             guard ref.author == own.account, Self.editableKinds.contains(ref.kind.rawValue), ref.kind == .text || !(ref.body ?? "").isEmpty,
@@ -912,7 +922,7 @@ extension MessagesEngine {
             return wasMarked
         }
         guard let wasMarked = changed ?? nil else { return }
-        if wasMarked { MessagesEngine.$batchEpoch.withValue(nil) { _ = Task { await self.syncSettings() } } }
+        if wasMarked { Task { await self.syncSettings() } }
         await publishAll()
         await sendReadPosition(conversation)
         wakeOutbox()
@@ -921,12 +931,12 @@ extension MessagesEngine {
     /// Tells the server this account's read position (api §7), which moves the badge and the
     /// account's other devices.
     func sendReadPosition(_ conversation: ID16) async {
-        guard let store, let token else { return }
-        let position = try? await store.read { db in
+        guard let s = scope, let startStore = s.store, let token = s.token else { return }
+        let position = try? await startStore.read { db in
             try Row.fetchOne(db, sql: "SELECT read_seq, read_seq_sent FROM conversation WHERE server_id = ?", arguments: [conversation.uuidString])
                 .map { (read: $0["read_seq"] as Int64, sent: $0["read_seq_sent"] as Int64) }
         }
-        guard let position = position ?? nil, position.read > position.sent else { return }
+        guard s.live, s.token == token, let position = position ?? nil, position.read > position.sent else { return }
         do {
             _ = try await api.call(
                 "POST", "/v1/conversations/\(conversation.uuidString)/read", token: token, body: Wire.ReadPosition(seq: UInt64(position.read)),
@@ -940,8 +950,9 @@ extension MessagesEngine {
                 return
             }
         }
+        guard s.live, s.token == token, let writeStore = s.store, startStore.sameLease(writeStore) else { return }
         // Lost, the position is sent again on the next connect (the server keeps the highest).
-        await store.attempt("messages.readPositionSent") { db -> Void in
+        await writeStore.attempt("messages.readPositionSent") { db -> Void in
             try db.execute(
                 sql: "UPDATE conversation SET read_seq_sent = max(read_seq_sent, ?) WHERE server_id = ?", arguments: [position.read, conversation.uuidString]
             )
@@ -982,20 +993,23 @@ extension MessagesEngine {
     /// still there (review round 2, minor: the other phone buzzed).
     func startVisibleSignal() {
         guard let s = scope else { return }
-        let key = s.key
-        visibleTask?.cancel()
-        visibleTask = nil
-        guard let conversation = visibleConversation else { return }
-        visibleTask = Self.$bound.withValue(key) {
-            MessagesEngine.$batchEpoch.withValue(nil) {
-                LifecycleGateContext.$heldEngines.withValue([]) {
-                    Task { [weak self, sleep = config.sleep] in
-                        while !Task.isCancelled {
-                            // Before the stream is up (a return from the background) it tries again soon.
-                            let sent = await self?.sendVisible(conversation) ?? false
-                            await sleep(sent ? FixedChoices.messagesVisibleInterval : FixedChoices.messagesVisibleRetry)
-                        }
+        let key = Self.bound ?? current.key
+        s.visibleTask?.cancel()
+        s.visibleTask = nil
+        guard let conversation = s.visibleConversation else { return }
+        s.visibleTask = LifecycleGateContext.$heldEngines.withValue([]) {
+            Task { [weak self, sleep = config.sleep] in
+                while !Task.isCancelled {
+                    guard let self else { return }
+                    let outcome = Mutex<(live: Bool, sent: Bool)>((false, false))
+                    await self.inSession(key) {
+                        // Before the stream is up (a return from the background) it tries again soon.
+                        let sent = await self.sendVisible(conversation)
+                        outcome.withLock { $0 = (true, sent) }
                     }
+                    let state = outcome.withLock { $0 }
+                    guard state.live, !Task.isCancelled else { return }
+                    await sleep(state.sent ? FixedChoices.messagesVisibleInterval : FixedChoices.messagesVisibleRetry)
                 }
             }
         }
@@ -1051,7 +1065,7 @@ extension MessagesEngine {
     func setMuted(until: Date?, conversationID: String) async throws {
         try await withSession {
             let conversation = try self.conversationID(conversationID)
-            guard let store else { throw MessagesError.notSignedIn }
+            guard let s = scope, let startStore = s.store else { throw MessagesError.notSignedIn }
             // "Always" is a null `until` on the wire and the far future in the store.
             let always = until.map { $0 >= Date.distantFuture.addingTimeInterval(-1) } ?? false
             let untilMs = until.map { UInt64(max(0, min($0.timeIntervalSince1970, 4_000_000_000) * 1000)) }
@@ -1066,10 +1080,12 @@ extension MessagesEngine {
                     }
                 }
             } catch { throw surfaced(error) }
+            try s.checkLive()
+            guard let writeStore = s.store, startStore.sameLease(writeStore) else { throw MessagesError.notSignedIn }
             let stored: Int64? = until == nil ? nil : (always ? Int64.max : Int64(untilMs ?? 0))
             // Not stored: the person is told, and trying again repeats the server's call harmlessly.
             do {
-                try await store.write("messages.setMuted") { db -> Void in
+                try await writeStore.write("messages.setMuted") { db -> Void in
                     try db.execute(sql: "UPDATE conversation SET muted_until = ? WHERE server_id = ?", arguments: [stored, conversationID])
                 }
             } catch { throw surfaced(error) }
@@ -1120,7 +1136,7 @@ extension MessagesEngine {
         await writeTrustSnapshotIfNeeded(force: true)
         if deleted != nil {
             Task { await self.flushHistory() }
-            MessagesEngine.$batchEpoch.withValue(nil) { _ = Task { await self.syncSettings() } }
+            Task { await self.syncSettings() }
         }
         await publishAll()
         emit(.messagesChanged(conversationID: conversationID))

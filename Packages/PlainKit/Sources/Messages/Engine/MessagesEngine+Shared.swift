@@ -53,7 +53,8 @@ extension MessagesEngine: HandoffOutbox {
     /// lifting). Only for a device whose file says signed in to this device; a sign-in, an
     /// enrollment and a sign-out write it themselves.
     func updateSessionFileEnded() {
-        guard let files = config.shared, let own, session != nil, let previous = MessagesSessionFile.read(files.session), previous.signedIn,
+        guard let s = scope, let files = config.shared, let own = s.own, s.stored != nil,
+              let previous = MessagesSessionFile.read(files.session), previous.signedIn,
               previous.accountID == own.account, previous.deviceID == own.device, previous.ended != sharedEnded
         else { return }
         writeSessionFile(signedIn: true)
@@ -65,21 +66,22 @@ extension MessagesEngine: HandoffOutbox {
     /// token goes unread. No answer (offline): it stays for the next activation, and the
     /// extension keeps saying what it heard.
     func checkSessionEndMark() async {
-        guard let files = config.shared, let mark = MessagesSessionEndMark.read(files.sessionEndMark) else { return }
+        guard let s = scope, let files = config.shared, let mark = MessagesSessionEndMark.read(files.sessionEndMark) else { return }
         // Only the mark that was read, under the mark's lock: one the extension wrote since is
         // left for the next pass.
         func remove() { MessagesSessionEndMark.remove(in: files, ifStill: mark) }
-        guard let token, let session = MessagesSessionFile.read(files.session), mark.applies(to: session, token: Base64URL.decode(token)) else {
+        guard let token = s.token, let session = MessagesSessionFile.read(files.session),
+              mark.applies(to: session, token: Base64URL.decode(token))
+        else {
             return remove()
         }
-        let epoch = sessionEpoch
-        statusAsks &+= 1
-        let ask = statusAsks
+        s.statusAsks &+= 1
+        let ask = s.statusAsks
         do {
             let status: AuthWire.Status = try await api.call("GET", "/v1/account/status", token: token)
             // Another sign-in or a sign-out while this asked: the answer is about a session that
             // is gone, and the mark with it (the next pass removes it).
-            guard sessionEpoch == epoch, self.token == token else { return }
+            guard s.live, s.token == token else { return }
             await applyStatus(status, ask: ask)
             // A write an earlier pass could not make is tried again here.
             updateSessionFileEnded()
@@ -87,7 +89,7 @@ extension MessagesEngine: HandoffOutbox {
             // keeps it, and the extension keeps refusing).
             if MessagesSessionFile.read(files.session)?.ended == sharedEnded { remove() }
         } catch {
-            guard sessionEpoch == epoch, self.token == token else { return }
+            guard s.live, s.token == token else { return }
             // The session's end, through the same path as any call's (it checks the token too).
             handleSessionError(error, token: token, asksRule: false)
             // No answer, or not now: asked again at the next activation.
@@ -102,6 +104,8 @@ extension MessagesEngine: HandoffOutbox {
     /// write runs once that write ends, so an older read never replaces a newer one on disk
     /// (TestFlight 2612070846: the sheet said "No conversations yet" to an account with friends).
     func writeTrustSnapshotIfNeeded(force: Bool = false) async {
+        guard let s = scope else { return }
+        snapshotRequestKey = s.key
         // Kept as a flag until the next write starts: clearing the inputs here was undone by a
         // write under way, which set them as it ended, so the forced write found nothing changed
         // and an older file stayed (a full parallel test run hit it).
@@ -112,16 +116,21 @@ extension MessagesEngine: HandoffOutbox {
         }
         snapshotWriting = true
         defer { snapshotWriting = false }
-        await MessagesEngine.$batchEpoch.withValue(nil) {
-            repeat {
-                snapshotAgain = false
-                if snapshotForced {
-                    snapshotForced = false
-                    snapshotInputs = nil
-                }
-                await writeTrustSnapshotOnce()
-            } while snapshotAgain
-        }
+        repeat {
+            snapshotAgain = false
+            let forced = snapshotForced
+            snapshotForced = false
+            let key = snapshotRequestKey
+            await inSession(key) {
+                await self.writeTrustSnapshotPass(forced: forced)
+            }
+        } while snapshotAgain
+    }
+
+    private func writeTrustSnapshotPass(forced: Bool) async {
+        guard let s = scope else { return }
+        if forced { s.snapshotInputs = nil }
+        await writeTrustSnapshotOnce()
     }
 
     /// The trust snapshot: the pins and accepted lists, the conversations (most recently active
@@ -130,7 +139,7 @@ extension MessagesEngine: HandoffOutbox {
     /// order of the conversations (a new message moves one up, the Share sheet lists by it) and
     /// the blocks (a block changes no trust row, yet the extensions must stop showing the person).
     private func writeTrustSnapshotOnce() async {
-        guard let files = config.shared, let store, let own, session?.enrolled == true else { return }
+        guard let s = scope, let files = config.shared, let startStore = s.store, let own = s.own, s.stored?.enrolled == true else { return }
         struct Read: Sendable {
             var generation: Int64 = 0
             var handle = ""
@@ -139,7 +148,7 @@ extension MessagesEngine: HandoffOutbox {
             var conversations: [(id: String, kind: Int64, state: Int64, title: String?, muted: Int64?, hides: Bool, photo: String?)] = []
             var marked: [String: Set<String>] = [:]
         }
-        guard let read = try? await store.read({ db -> Read in
+        guard let read = try? await startStore.read({ db -> Read in
             var out = Read()
             out.generation = try db.int("SELECT generation FROM trust_state WHERE id = 1") ?? 0
             out.handle = try String.fetchOne(db, sql: "SELECT handle FROM account WHERE id = 1") ?? ""
@@ -167,21 +176,24 @@ extension MessagesEngine: HandoffOutbox {
             }
             return out
         }) else {
-            failClosed(files: files, own: own)
+            if s.live { failClosed(files: files, own: own) }
             return
         }
+        guard s.live else { return }
         let inputs = SnapshotInputs(
             generation: read.generation, order: read.conversations.map(\.id), blocked: read.blocked,
             hidden: Set(read.conversations.filter(\.hides).map(\.id)), marked: read.marked,
             shown: read.conversations.map { "\($0.id)|\($0.title ?? "")|\($0.photo ?? "")" } + read.contacts.map { "\($0.account)|\($0.name)|\($0.photo ?? "")" }
         )
-        guard inputs != snapshotInputs else { return }
+        guard inputs != s.snapshotInputs else { return }
 
         var contacts = [TrustSnapshot.Contact]()
         // A friend's photo is the notification's sender picture: its App Group copy, by name.
         var avatars = [String: String]()
         for c in read.contacts {
+            guard s.live else { return }
             guard let account = ID16(uuidString: c.account), account != own.account, let pin = await pin(of: account) else { continue }
+            guard s.live else { return }
             var avatar: String?
             if let file = c.photo, file.hasPrefix("avatar-"), file.hasSuffix(".jpg") {
                 let name = String(file.dropFirst("avatar-".count).dropLast(".jpg".count))
@@ -192,7 +204,9 @@ extension MessagesEngine: HandoffOutbox {
         }
         var conversations = [TrustSnapshot.Conversation]()
         for c in read.conversations {
+            guard s.live else { return }
             guard let id = ID16(uuidString: c.id), let chain = await chain(of: id) else { continue }
+            guard s.live else { return }
             let state = chain.receiveState
             // A group's photo is the notification's and the share sheet's picture of it.
             var avatar: String?
@@ -209,11 +223,14 @@ extension MessagesEngine: HandoffOutbox {
                 hiddenMessages: Set((read.marked[c.id] ?? []).compactMap(ID16.init(uuidString:)))
             ))
         }
-        keepExtensionAvatars(avatars)
         guard let selfList = await pin(of: own.account)?.head else {
-            failClosed(files: files, own: own)
+            if s.live { failClosed(files: files, own: own) }
             return
         }
+        // Signed out, or another sign-in, while this was read: neither avatar pruning, snapshot-key
+        // creation nor publishing may run for a retired session (design §9 [r15]).
+        guard s.live, s.own?.account == own.account, s.own?.device == own.device, s.stored?.enrolled == true else { return }
+        keepExtensionAvatars(avatars)
         // The snapshot key: 32 random bytes in the shared Keychain group, made once.
         var key = (try? config.secrets.read(.snapshotKey)).flatMap { $0 }
         if key == nil {
@@ -226,16 +243,13 @@ extension MessagesEngine: HandoffOutbox {
             selfHandle: read.handle, contacts: contacts, conversations: conversations, selfList: selfList
         )
         snapshot.selfName = ownShownName
-        // Signed out, or another sign-in, while this was read: the sign-out deleted the snapshot,
-        // and nothing of the old session is put back.
-        guard self.own?.account == own.account, self.own?.device == own.device, session?.enrolled == true else { return }
         guard let key, let bytes = snapshot.file(key: key) else {
             failClosed(files: files, own: own)
             return
         }
         do {
             try DurableFile.publish(bytes, at: files.trustSnapshot)
-            snapshotInputs = inputs
+            s.snapshotInputs = inputs
             if let name = config.trustNotification {
                 CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(), CFNotificationName(name as CFString), nil, nil, true)
             }
@@ -251,9 +265,9 @@ extension MessagesEngine: HandoffOutbox {
     /// marked hidden). Without it the extension removes its message rows and shows "New message"
     /// for every push; the next write puts it back (Codex code rounds 9 and 10).
     private func failClosed(files: MessagesSharedFiles, own: OwnIdentity) {
-        snapshotInputs = nil
         // Signed out, or another sign-in, meanwhile: the sign-out deleted the file already.
-        guard self.own?.account == own.account, self.own?.device == own.device else { return }
+        guard let s = scope, s.live, s.own?.account == own.account, s.own?.device == own.device else { return }
+        s.snapshotInputs = nil
         do {
             if FileManager.default.fileExists(atPath: files.trustSnapshot.path) {
                 try FileManager.default.removeItem(at: files.trustSnapshot)

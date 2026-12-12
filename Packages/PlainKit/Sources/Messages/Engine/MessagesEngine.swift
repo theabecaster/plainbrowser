@@ -177,6 +177,9 @@ actor MessagesEngine: MessagesBackend {
         return bound == current.key && current.live ? current : nil
     }
 
+    var currentSessionKey: SessionKey { current.key }
+    var hasLiveScope: Bool { scope != nil }
+
     /// Runs `body` bound to the current session and throws `.notSignedIn` if the session retired
     /// before `body` returned (design §13 [r24]).
     func withSession<T>(_ body: () async throws -> T) async throws -> T {
@@ -217,6 +220,14 @@ actor MessagesEngine: MessagesBackend {
         guard current.key == successor, current.live else { throw MessagesError.notSignedIn }
     }
 
+    /// Runs `body` bound to `key` when that session is still the current live one; returns at
+    /// once otherwise. Escaping callbacks (progress handlers, timers, delegates) enter through
+    /// this (design §2 [r7]).
+    func inSession(_ key: SessionKey?, _ body: @Sendable () async -> Void) async {
+        guard let key, current.key == key, current.live else { return }
+        await Self.$bound.withValue(key) { await body() }
+    }
+
     /// Replaces `current` atomically with no suspension: builds the successor, runs `carry`,
     /// retires the old session, installs the successor, and sets `connection = .offline` under
     /// the new session key.
@@ -243,8 +254,6 @@ actor MessagesEngine: MessagesBackend {
             if let s = scope { yield &s.stored } else { var scratch: StoredSession? = nil; yield &scratch }
         }
     }
-    /// Kept compiling until the old epoch guards are removed in a later slice; generation replaces it.
-    var tokenEpoch = 0
     var token: String? {
         get { scope?.token }
         set { scope?.token = newValue }
@@ -273,28 +282,11 @@ actor MessagesEngine: MessagesBackend {
     /// sign-outs are exercised even when `.listOrphan` cannot write the list.
     var pendingSignOutsWriteFails = false
     func setPendingSignOutsWriteFails(_ value: Bool) { pendingSignOutsWriteFails = value }
-    /// Moves on with every assignment to `store` (nil included); paired with `sessionEpoch` and
-    /// `tokenEpoch` in `currentBatchEpoch` so any sign-in, erase, token change, or store
-    /// replacement makes an older queue batch see nil `store` and `own` without disturbing
-    /// `enroll`'s checks on `sessionEpoch`.
-    var storeEpoch = 0
-    /// The `currentBatchEpoch` of the queue batch running on the current task, if any.
-    @TaskLocal static var batchEpoch: Int? = nil
-
-    var currentBatchEpoch: Int { sessionEpoch + storeEpoch + tokenEpoch }
-
-    /// True when the current task runs a queue batch whose session, store, or token has since changed.
-    var batchIsStale: Bool {
-        if let batch = Self.batchEpoch, batch != currentBatchEpoch { return true }
-        return false
-    }
-
     var store: SessionStore? {
-        get { batchIsStale ? nil : scope?.store }
-        set {
-            guard let s = scope else { return }
-            s.store = newValue
-            storeEpoch += 1
+        get { scope?.store }
+        set { scope?.store = newValue }
+        _modify {
+            if let s = scope { yield &s.store } else { var scratch: SessionStore? = nil; yield &scratch }
         }
     }
     var provisionalStores: [MessagesStore] {
@@ -312,15 +304,14 @@ actor MessagesEngine: MessagesBackend {
         }
     }
     var own: OwnIdentity? {
-        get { batchIsStale ? nil : scope?.own }
+        get { scope?.own }
         set { scope?.own = newValue }
         _modify {
-            if !batchIsStale, let s = scope { yield &s.own } else { var scratch: OwnIdentity? = nil; yield &scratch }
+            if let s = scope { yield &s.own } else { var scratch: OwnIdentity? = nil; yield &scratch }
         }
     }
 
-    /// Closes and clears the underlying store directly (teardown can start from inside a batch
-    /// whose epoch has already advanced).
+    /// Closes and clears the active session's store.
     func closeStore() {
         scope?.store?.close()
         store = nil
@@ -424,6 +415,8 @@ actor MessagesEngine: MessagesBackend {
     var snapshotAgain = false
     /// A forced write is owed: the write after the one under way writes whatever it holds.
     var snapshotForced = false
+    /// The session key of the newest snapshot request; each pass runs bound to it (design §9 [r15]).
+    var snapshotRequestKey: SessionKey?
     var processGate: Task<Void, Never>? {
         get { scope?.processGate }
         set { scope?.processGate = newValue }
@@ -719,6 +712,9 @@ actor MessagesEngine: MessagesBackend {
     /// Tests only: called in `applyBody` right after its committing write returns.
     var applyAfterWrite: (@Sendable () async -> Void)?
     func setApplyAfterWrite(_ hook: (@Sendable () async -> Void)?) { applyAfterWrite = hook }
+    /// Tests only: called in `enroll` right after its first store write commits, before the live check.
+    var enrollAfterStoreWrite: (@Sendable () async -> Void)?
+    func setEnrollAfterStoreWrite(_ hook: (@Sendable () async -> Void)?) { enrollAfterStoreWrite = hook }
     var photosPublished: [String: ProfilePhotoFile]? {
         get { scope?.photosPublished }
         set { scope?.photosPublished = newValue }
@@ -843,8 +839,6 @@ actor MessagesEngine: MessagesBackend {
     }
 
     // Sign-in and enrollment in progress.
-    /// Moves on with every sign-in, session end and erase: backed by the current session's generation.
-    var sessionEpoch: Int { Int(truncatingIfNeeded: current.key.generation) }
     /// Bumped whenever the vault is emptied (Delete Account, another account signed in): an answer
     /// that left before never writes into it after (`checkEndedAccount`).
     var vaultGeneration = 0
@@ -955,15 +949,15 @@ actor MessagesEngine: MessagesBackend {
     /// (`blocksRetry`, one at a time), until one finishes. Kept in the session file, not the
     /// store, so a relaunch keeps it even when the store's reads were failing.
     var blocksSyncOwed: Bool {
-        get { session?.blocksSyncOwed == true }
+        get { scope?.stored?.blocksSyncOwed == true }
         set {
             // Written again while the file does not hold it yet: storage that failed the store
             // may fail the session file too.
-            guard session != nil, blocksSyncOwed != newValue || !blocksOwedSaved else { return }
-            session?.blocksSyncOwed = newValue ? true : nil
-            blocksOwedSaved = saveSession()
+            guard let s = scope, s.stored != nil, (s.stored?.blocksSyncOwed == true) != newValue || !s.blocksOwedSaved else { return }
+            s.stored?.blocksSyncOwed = newValue ? true : nil
+            s.blocksOwedSaved = saveSession()
             // Whatever the network does next, the write goes again until it holds.
-            if newValue, !blocksOwedSaved { scheduleBlocksRetry() }
+            if newValue, !s.blocksOwedSaved { scheduleBlocksRetry() }
         }
     }
     var blocksOwedSaved: Bool {
@@ -1241,31 +1235,45 @@ actor MessagesEngine: MessagesBackend {
     /// Tests without a folder keep the session here.
     private var memorySession: Data?
 
-    /// Writes the session to disk. False when it could not: a caller that must not go on before
-    /// the session is on disk (a session's end, before its token goes) checks it.
+    /// Writes the session to disk for the live bound session; never deletes. False when retired
+    /// or when the write failed: a caller that must not go on before the session is on disk (a
+    /// session's end, before its token goes) checks it.
     @discardableResult
     func saveSession() -> Bool {
         guard let s = scope else { return false }
-        guard let session = s.stored else {
-            memorySession = nil
-            guard let sessionURL, FileManager.default.fileExists(atPath: sessionURL.path) else { return true }
-            return (try? FileManager.default.removeItem(at: sessionURL)) != nil
+        guard let session = s.stored else { return true }
+        if sessionFileWriteFails {
+            s.blocksOwedSaved = false
+            return false
         }
         guard let data = try? JSONEncoder().encode(session) else { return false }
         memorySession = data
         guard let sessionURL, let directory = config.directory else { return true }
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         do { try data.write(to: sessionURL, options: [.atomic]) } catch {
-            blocksOwedSaved = false
+            s.blocksOwedSaved = false
             return false
         }
-        blocksOwedSaved = true
+        s.blocksOwedSaved = true
         #if os(iOS)
         try? FileManager.default.setAttributes(
             [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication], ofItemAtPath: sessionURL.path
         )
         #endif
         return true
+    }
+
+    /// Removes `session.json` and clears `memorySession` only when `current.key == expected`.
+    /// Returns true when the file is absent afterwards (design §5 [r1]).
+    @discardableResult
+    func removeSessionFile(expected: SessionKey) -> Bool {
+        guard current.key == expected else { return false }
+        memorySession = nil
+        guard let sessionURL else { return true }
+        if FileManager.default.fileExists(atPath: sessionURL.path) {
+            try? FileManager.default.removeItem(at: sessionURL)
+        }
+        return !FileManager.default.fileExists(atPath: sessionURL.path)
     }
 
     /// Reads the session, the token and the keys. No network, no database unless signed in and
@@ -1276,10 +1284,8 @@ actor MessagesEngine: MessagesBackend {
         // before it: a background launch's first call may be a notification's reply.
         if bootTask == nil {
             bootTask = MessagesEngine.$bound.withValue(nil) {
-                MessagesEngine.$batchEpoch.withValue(nil) {
-                    LifecycleGateContext.$heldEngines.withValue([]) {
-                        Task { await self.bootOnce() }
-                    }
+                LifecycleGateContext.$heldEngines.withValue([]) {
+                    Task { await self.bootOnce() }
                 }
             }
         }
@@ -1355,15 +1361,12 @@ actor MessagesEngine: MessagesBackend {
             current.provisionalStores.append(raw)
             let hash = try await raw.read { db in try Data.fetchOne(db, sql: "SELECT device_key_hash FROM account WHERE id = 1") }
             guard current.key == bootKey, current.live else { return }
-            current.provisionalStores.removeAll { $0 === raw }
             guard hash == Crypto.sha256(key.publicKey.raw).raw else {
                 Self.log.error("store does not match the device key; enrolling again")
-                raw.close()
-                removeStoreFiles()
-                current.stored?.enrolled = false
-                Self.$bound.withValue(bootKey) { saveSession() }
+                await rejectMismatchedStore(expected: bootKey)
                 return
             }
+            current.provisionalStores.removeAll { $0 === raw }
             Self.$bound.withValue(bootKey) {
                 self.store = SessionStore(base: raw)
                 deviceKey = key
@@ -1382,16 +1385,37 @@ actor MessagesEngine: MessagesBackend {
         }
     }
 
+    /// Closes provisional stores opened during boot, removes mismatched store files and marks the
+    /// session unenrolled (design §13 [r34]). Only runs when `current.key == expected` and live.
+    func rejectMismatchedStore(expected: SessionKey) async {
+        await withLifecycleGateSync {
+            guard current.key == expected, current.live else { return }
+            let provisional = current.provisionalStores
+            current.provisionalStores = []
+            for opened in provisional { opened.close() }
+            _ = removeStoreFiles(expected: expected)
+            current.stored?.enrolled = false
+            Self.$bound.withValue(expected) { saveSession() }
+        }
+    }
+
     func openStore() throws -> MessagesStore {
         if let directory = config.directory { return try MessagesStore.open(directory: directory) }
         return try MessagesStore.inMemory()
     }
 
-    func removeStoreFiles() {
-        guard let directory = config.directory else { return }
-        for name in ["messages.sqlite", "messages.sqlite-wal", "messages.sqlite-shm", "Attachments"] {
-            try? FileManager.default.removeItem(at: directory.appending(path: name))
+    @discardableResult
+    func removeStoreFiles(expected: SessionKey) -> Bool {
+        guard current.key == expected else { return false }
+        guard let directory = config.directory else { return true }
+        let names = ["messages.sqlite", "messages.sqlite-wal", "messages.sqlite-shm", "Attachments"]
+        for name in names {
+            let url = directory.appending(path: name)
+            if FileManager.default.fileExists(atPath: url.path) {
+                try? FileManager.default.removeItem(at: url)
+            }
         }
+        return names.allSatisfy { !FileManager.default.fileExists(atPath: directory.appending(path: $0).path) }
     }
 
     // MARK: Lifecycle
@@ -1404,12 +1428,10 @@ actor MessagesEngine: MessagesBackend {
             // status checks (review M15, N15, auth §7.8), run in order so the pending retry and
             // status checks never race on the same token.
             MessagesEngine.$bound.withValue(nil) {
-                MessagesEngine.$batchEpoch.withValue(nil) {
-                    LifecycleGateContext.$heldEngines.withValue([]) {
-                        _ = Task {
-                            await self.retryPendingSignOut()
-                            await self.checkEndedAccount()
-                        }
+                LifecycleGateContext.$heldEngines.withValue([]) {
+                    _ = Task {
+                        await self.retryPendingSignOut()
+                        await self.checkEndedAccount()
                     }
                 }
             }
@@ -1483,26 +1505,23 @@ actor MessagesEngine: MessagesBackend {
     /// request that failed once (docs/research/new-device-keys.md §4.3). A conflict (another
     /// device published meanwhile) is tried again too; any other refusal is not.
     private func scheduleEnrollRetry(after error: any Error) {
-        guard enrollRetry == nil, let delay = config.enrollRetryDelay, let error = error as? APIError,
+        guard let s = scope, s.enrollRetry == nil, let delay = config.enrollRetryDelay, let error = error as? APIError,
               error.isUnknownOutcome || error.status == 429 || error.status == 409
         else { return }
-        let epoch = sessionEpoch, sleep = config.sleep
-        enrollRetry = MessagesEngine.$batchEpoch.withValue(nil) {
-            LifecycleGateContext.$heldEngines.withValue([]) {
-                Task { [weak self] in
-                    await sleep(delay)
-                    guard !Task.isCancelled else { return }
-                    await self?.retryEnrollment(epoch: epoch)
-                }
+        let key = Self.bound ?? current.key, sleep = config.sleep
+        s.enrollRetry = LifecycleGateContext.$heldEngines.withValue([]) {
+            Task { [weak self] in
+                await sleep(delay)
+                guard !Task.isCancelled, let self else { return }
+                await self.inSession(key) { await self.retryEnrollment() }
             }
         }
     }
 
-    private func retryEnrollment(epoch: Int) async {
-        // Another session's retry: it ends, and leaves the current one's alone.
-        guard sessionEpoch == epoch else { return }
-        enrollRetry = nil
-        guard active, let session, !session.enrolled || store == nil else { return }
+    private func retryEnrollment() async {
+        guard let s = scope else { return }
+        s.enrollRetry = nil
+        guard active, let session = s.stored, !session.enrolled || s.store == nil else { return }
         await resume()
     }
 
@@ -1537,9 +1556,7 @@ actor MessagesEngine: MessagesBackend {
                 // At once, with no suspension: exactly the account this answer was about.
                 let deleting = s.deletingAccount
                 MessagesEngine.$bound.withValue(nil) {
-                    MessagesEngine.$batchEpoch.withValue(nil) {
-                        _ = runLifecycleSync(.deleteAccount, notice: deleting ? nil : .accountDeleted)
-                    }
+                    _ = runLifecycleSync(.deleteAccount, notice: deleting ? nil : .accountDeleted)
                 }
                 return
             }
@@ -1579,12 +1596,10 @@ actor MessagesEngine: MessagesBackend {
             if let token, let raw = Base64URL.decode(token), let tokenID = AccountLifecycle.tokenID(of: raw) {
                 let word = Self.word(error, bare: .cannotSay)
                 MessagesEngine.$bound.withValue(nil) {
-                    MessagesEngine.$batchEpoch.withValue(nil) {
-                        _ = runLifecycleSync(
-                            .sessionEnded(tokenID: tokenID, word: word, sessionSaved: sessionSaved),
-                            endedTokenRaw: raw
-                        )
-                    }
+                    _ = runLifecycleSync(
+                        .sessionEnded(tokenID: tokenID, word: word, sessionSaved: sessionSaved),
+                        endedTokenRaw: raw
+                    )
                 }
             }
             let ended = replaceSession(.ended) { old, new in
@@ -1677,11 +1692,6 @@ actor MessagesEngine: MessagesBackend {
         return (try? JSONDecoder().decode(Body.self, from: body))?.reason.flatMap(MessagesSessionEnd.init(rawValue:))
     }
 
-    /// Throws when the session this work began under is gone or another took its place.
-    func stillCurrent(_ epoch: Int, _ token: String) throws {
-        guard sessionEpoch == epoch, self.token == token, session != nil else { throw MessagesError.notSignedIn }
-    }
-
     func setSetupStep(_ step: MessagesSetupStep) {
         guard setupStep != step else { return }
         setupStep = step
@@ -1712,11 +1722,11 @@ actor MessagesEngine: MessagesBackend {
 
     /// Runs one authorized call; a session-wide failure changes the account state.
     func authed<T: Sendable>(_ body: @Sendable (String) async throws(APIError) -> T) async throws(APIError) -> T {
-        guard let token else { throw .http(status: 401, code: "session_invalid", body: Data(), retryAfter: nil) }
+        guard let s = scope, let token = s.token else { throw .http(status: 401, code: "session_invalid", body: Data(), retryAfter: nil) }
         do { return try await body(token) } catch {
             // An answer for a session this device no longer holds says nothing about the
             // current one: it is reported as no answer.
-            guard self.token == token else { throw .transport }
+            guard s.live, s.token == token else { throw .transport }
             handleSessionError(error, token: token)
             throw error
         }

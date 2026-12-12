@@ -1009,9 +1009,9 @@ struct ResetProofTests {
         await server.hold(profile)
         let leaving = Task { try await phone.engine.signOut() }
         try await eventually("the flush waits") { await server.waitingCount(profile) > 0 }
-        let epoch = await phone.engine.sessionEpoch
+        let generation = await phone.engine.currentSessionKey.generation
         let signingIn = Task { try await phone.engine.signInForDevelopment(name: "ana") }
-        try await eventually("signed in again") { await phone.engine.sessionEpoch > epoch }
+        try await eventually("signed in again") { await phone.engine.currentSessionKey.generation > generation }
         await server.release(profile)
         try await signingIn.value
         if case .failure(let error) = await leaving.result {

@@ -6,18 +6,39 @@ import Synchronization
 // The sync tables, their triggers and the two switches the triggers read (lane M of
 // docs/research/own-sqlite-design.md).
 
-/// The two switches of one database's change tracking, read by its triggers through SQL
-/// functions registered on every connection. `tracking`: this database syncs (persisted in
-/// `syncState`, read at open). `applying`: the write under way is sync applying another device's
-/// change, which must not be sent back. Writes are serialized on the one writer connection, so a
-/// flag set for the length of a write transaction holds for exactly that write.
+/// The in-memory sync state of one database: its two change-tracking switches (read by triggers
+/// through SQL functions registered on every connection), whether `otherDevices` is held until
+/// the signed-in account is confirmed, and an optional provider of this phone's kept install id.
+/// `tracking`: this database syncs (persisted in `syncState`, read at open). `applying`: the
+/// write under way is sync applying another device's change, which must not be sent back. Writes
+/// are serialized on the one writer connection, so a flag set for the length of a write
+/// transaction holds for exactly that write.
 final class SyncFlags: Sendable {
+    private struct InstallIDProvider: Sendable {
+        var read: @Sendable () -> String? = { nil }
+    }
+
     private let tracking = Mutex(false)
     private let applying = Mutex(false)
+    private let otherDevicesHeld = Mutex(false)
+    private let installIDProvider = Mutex(InstallIDProvider())
 
     var isTracking: Bool { tracking.withLock { $0 } }
 
     func setTracking(_ on: Bool) { tracking.withLock { $0 = on } }
+
+    var isOtherDevicesHeld: Bool { otherDevicesHeld.withLock { $0 } }
+
+    func setOtherDevicesHeld(_ held: Bool) { otherDevicesHeld.withLock { $0 = held } }
+
+    func setInstallIDProvider(_ provider: @escaping @Sendable () -> String?) {
+        installIDProvider.withLock { $0.read = provider }
+    }
+
+    func currentInstallID() -> String? {
+        let read = installIDProvider.withLock { $0.read }
+        return read()
+    }
 
     /// Runs `body` with `applying` set; called only inside a write transaction.
     func whileApplying<T>(_ body: () throws -> T) rethrows -> T {
@@ -37,6 +58,12 @@ final class SyncFlags: Sendable {
 enum SyncSchema {
     static let trackingKey = "tracking"
     static let deviceIDKey = "deviceID"
+    /// Set once `deviceIDKey` is written to this phone's Keychain, so a database restored onto
+    /// another phone (empty Keychain) takes a new id without deleting the original phone's record.
+    static let deviceIDBoundKey = "deviceIDBound"
+    /// The server time of this device's last saved Device record, kept across launches so a phone
+    /// whose local clock runs fast never hides or prunes other devices early.
+    static let serverTimeKey = "serverTime"
     /// With an account other than the last: history visits and tabs from before this date stay.
     static let eligibleSinceKey = "eligibleSince"
     /// The favorites' order last fetched or sent, kept to place favorites that arrive after it.
@@ -44,8 +71,13 @@ enum SyncSchema {
     /// Every iCloud account this device synced with (main database), so a database that starts
     /// syncing late knows whether its data predates the current account.
     static let accountsSeenKey = "accountsSeen"
+    /// This phone's own earlier Device record names waiting to be deleted in iCloud.
+    static let retiredDeviceIDsKey = "retiredDeviceIDs"
+    /// Set when the user deleted Plain's iCloud data; the daily refresh sends nothing until a tab
+    /// change sends this device's record again.
+    static let devicePurgedKey = "devicePurged"
     /// What `stopSyncTracking` keeps: about this device and its data, not the account's state.
-    static let keptKeys = [deviceIDKey, accountKey, eligibleSinceKey, accountsSeenKey]
+    static let keptKeys = [deviceIDKey, deviceIDBoundKey, accountKey, eligibleSinceKey, accountsSeenKey]
     /// A fingerprint of the iCloud account last synced (kept across sign-outs), so a different
     /// account never receives this device's existing data.
     static let accountKey = "account"

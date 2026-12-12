@@ -32,7 +32,7 @@
 # Waiting jobs take whichever slot frees first (polled every 20 s), in arrival order (below).
 # Bring results back with: rsync -az <ssh host>:plain-lanes/<lane>/<path> <local dest>
 # Clean up when the lane's work is done (not after each job):
-#   ssh <ssh host> 'rm -rf ~/plain-lanes/<lane>'  (and delete your plain-* sims there)
+#   ssh <ssh host> 'rm -rf ~/plain-lanes/<lane>'  (simulators are the Mac's set, scripts/sim-set.sh; never delete them)
 #   Lanes no job has used for 2 days are removed by the queue itself.
 #
 # Every job appends one line to the host's ~/plain-lanes/.queue.log (this Mac's slot:
@@ -120,9 +120,9 @@ build_index() {
 load_build_hosts
 # This Mac's slots: 1, or 2 once PLAIN_LOCAL_SLOTS=2 is set (the environment, else the main
 # checkout's scripts/local.env, one setting for every worktree). The second slot waits for that
-# switch because two jobs at once here are only safe when every job's scripts name their
-# simulators per lane and lock Device Hub, and no queue copy from before 2026-12-10 is still
-# waiting or running here (those know one slot and no checkout lock): docs/development.md.
+# switch because two jobs at once here are only safe with per-slot simulator sets
+# (scripts/lib/sim.zsh) and the Device Hub lock, and once no queue copy from before 2026-12-10 is
+# still waiting or running here (those know one slot and no checkout lock): docs/development.md.
 local_slots=${PLAIN_LOCAL_SLOTS:-}
 [[ -z $local_slots && -n $main && -f $main/scripts/local.env ]] && local_slots=$(source $main/scripts/local.env >/dev/null 2>&1; print -r -- ${PLAIN_LOCAL_SLOTS:-})
 local_slots=${local_slots:-1}

@@ -982,6 +982,11 @@ public enum FixedChoices {
     /// to spin while the disk stays full, short enough that a freed disk keeps it before most
     /// people quit.
     public static let storeWriteRetryDelay = Duration.seconds(15)
+    /// A launch read of what the person keeps (per-site choices, the settings, the Downloads list)
+    /// that failed goes again after this rest, until it works (`LaunchRead`): the store stays
+    /// unloaded meanwhile, never "nothing chosen". Shorter than a write's rest, since what was
+    /// chosen does not apply until the read works; long enough not to spin on a broken database.
+    public static let storeReadRetryDelay = Duration.seconds(5)
     /// How long a tab stays in the archive before it clears itself, with its state file; the page
     /// stays in History. One archive that tidies itself, not a second place for stale tabs to
     /// learn (docs/decisions.md, "The archive clears itself after 30 days"). With the day
@@ -1972,9 +1977,32 @@ public enum FixedChoices {
     public static let deviceTabsPublishInterval: TimeInterval = 60
     /// The most recent regular tabs a device shares; more would never be read from a menu.
     public static let deviceTabsLimit = 100
-    /// A device that has not sent its tabs for this long is no longer shown (an old phone, a
-    /// device signed out): Chrome hides devices idle for two weeks too.
+    /// A device that has not sent its tabs for this long is hidden (an old phone, a device signed
+    /// out): Chrome hides devices idle for two weeks too. No phone deletes another phone's record
+    /// from iCloud; a record nothing refreshes stays there unseen (a few KB, never shown), and its
+    /// local cache row is pruned once it is past this lifetime.
     public static let otherDeviceLifetime: TimeInterval = 14 * 24 * 3600
+    /// A device in use sends its record at least this often, even with no tab changed, so
+    /// `otherDeviceLifetime` only ever hides a device that is gone (an install deleted from its
+    /// phone never sends again). Daily: one small save per day of use.
+    public static let otherDeviceRefreshInterval: TimeInterval = 24 * 3600
+    /// Caps how far past the last confirmed server time this phone's clock may count when hiding
+    /// other devices, so a fast clock hides nothing early. Two days covers a day of use between
+    /// refreshes plus clock drift.
+    public static let otherDeviceClockMargin: TimeInterval = 2 * 24 * 3600
+    /// A record from a build before each install kept its record across reinstalls (every
+    /// reinstall added a device) is hidden after this: those builds never refresh it, so most
+    /// such entries are deleted installs, and a device still on such a build shows again when it
+    /// next sends its tabs. No phone deletes another phone's record from iCloud; a record nothing
+    /// refreshes stays there unseen (a few KB, never shown). Two days: an old entry is gone from
+    /// the menu soon after the update, and a device used every day or two never blinks out.
+    ///
+    /// A pre-fix entry is recognised by `OtherDevice.isPreFixDeviceRecordName` (an uppercase
+    /// record name, as shipped builds made with `UUID().uuidString`; new installs use lowercase).
+    /// Record-name case is used instead of a new field because adding a field would require a
+    /// CloudKit Production schema change, and a TestFlight build must never depend on a console
+    /// step.
+    public static let legacyOtherDeviceLifetime: TimeInterval = 2 * 24 * 3600
     /// Records per batch sent to iCloud: CloudKit takes at most 400 per request.
     public static let syncBatchSize = 300
 }

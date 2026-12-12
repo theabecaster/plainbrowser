@@ -3,6 +3,8 @@
 
     test_results.py xcresult-failed <bundle.xcresult>      -only-testing ids that failed, one per line
     test_results.py xcresult-count <bundle.xcresult>       "<passed> <failed> <skipped> <seconds>"
+    test_results.py xcresult-skipped <bundle.xcresult>     -only-testing ids the run skipped
+    test_results.py swift-skipped <swift.log> <xunit.xml>... swift test ids the run skipped
     test_results.py xcresult-unpassed <bundle.xcresult> <id>...
                                                             the ids (as given) the run did not pass:
                                                             "<id> failed|skipped|not run", one per line
@@ -73,15 +75,35 @@ def listed_tests(path):
     # configuration) or an entry with no id cannot be checked test by test: it is unreadable.
     with open(path) as f:
         listed = json.load(f)
+    # Every enabledTests array, wherever it sits (the same walk test.sh counts the list with), so
+    # the ids read here are never fewer than the tests the list holds.
     ids = []
-    for value in listed.get("values", []):
-        for test in value.get("enabledTests", []):
-            ident = test.get("identifier") or ""
-            if not ident:
-                sys.exit("a listed test has no id")
-            ids.append(ident)
+
+    def walk(node):
+        if isinstance(node, dict):
+            for test in node.get("enabledTests", []) or []:
+                ident = test.get("identifier") if isinstance(test, dict) else None
+                if not ident:
+                    sys.exit("a listed test has no id")
+                ids.append(ident)
+            # Everything else, the entries' own members included, exactly as jq's `..` walks it.
+            for key, child in node.items():
+                if key == "enabledTests":
+                    for test in child or []:
+                        if isinstance(test, dict):
+                            walk({k: v for k, v in test.items() if k != "identifier"})
+                else:
+                    walk(child)
+        elif isinstance(node, list):
+            for child in node:
+                walk(child)
+
+    walk(listed)
     if len({test_key(i) for i in ids}) != len(ids):
         sys.exit("a test is listed more than once (several configurations)")
+    # A list in a shape this does not read names nothing it can check: unreadable, never empty.
+    if not ids:
+        sys.exit("the list names no test")
     return ids
 
 
@@ -103,12 +125,15 @@ def reports_for(ident, results):
     return results.get(test_key(ident), [])
 
 
-def swift_cases(paths, skipped_too=False):
+def swift_cases(paths, skipped_too=False, strict=False):
+    # strict: a file that cannot be read fails the command, for the reads that decide a verdict.
     cases = []
     for p in paths:
         try:
             root = ET.parse(p).getroot()
         except (OSError, ET.ParseError):
+            if strict:
+                sys.exit(f"cannot read {p}")
             continue
         for tc in root.iter("testcase"):
             failed = tc.find("failure") is not None or tc.find("error") is not None
@@ -129,7 +154,7 @@ def swift_id(cls, name):
 XCTEST_LINE = re.compile(r"^Test Case '-\[(\S+) (\S+)\]' (passed|failed|skipped)")
 
 
-def xctest_cases(log, skipped_too=False):
+def xctest_cases(log, skipped_too=False, strict=False):
     # XCTest's own end line per case: (Module.Class, test, failed[, skipped]).
     cases = []
     try:
@@ -140,7 +165,8 @@ def xctest_cases(log, skipped_too=False):
                     case = (m.group(1), m.group(2), m.group(3) == "failed")
                     cases.append(case + (m.group(3) == "skipped",) if skipped_too else case)
     except OSError:
-        pass
+        if strict:
+            sys.exit(f"cannot read {log}")
     return cases
 
 
@@ -163,6 +189,18 @@ def main():
         for ident, result, url in xcresult_tests(args[0]):
             if result == "Failed":
                 print(only_testing_id(ident, url))
+    elif cmd == "xcresult-skipped":
+        # The tests the run skipped, as -only-testing ids: a run where every one skipped is named.
+        for ident, result, url in xcresult_tests(args[0]):
+            if result == "Skipped":
+                print(only_testing_id(ident, url))
+    elif cmd == "swift-skipped":
+        # The tests swift test skipped (disabled, or skipped by a trait or XCTSkip), by filter id.
+        log, xmls = args[0], args[1:]
+        skipped = {swift_id(c, n) for c, n, bad, skip in swift_cases(xmls, True, strict=True) if skip}
+        skipped |= {f"{c}/{n}" for c, n, bad, skip in xctest_cases(log, True, strict=True) if skip}
+        for ident in sorted(skipped):
+            print(ident)
     elif cmd == "xcresult-unpassed":
         # A retry by id that selects nothing runs nothing and still ends cleanly: every asked id
         # is named, failed or not run, so a missing one can never read as passed. A test reported
@@ -175,6 +213,8 @@ def main():
             # A whole bundle's own skipped tests are part of it passing; one asked test skipped is not.
             fine = ("Passed", "Expected Failure") + (("Skipped",) if is_bundle(ident) else ())
             bad = [r for r in reports if r not in fine]
+            if is_bundle(ident) and reports and all(r == "Skipped" for r in reports):
+                bad = ["Skipped"]  # every test of it skipped itself: named as skipped, not passed
             if reports and not bad:
                 continue
             print(f"{ident} {(bad[0] or 'unknown').lower() if bad else 'not run'}")
@@ -228,17 +268,19 @@ def main():
         except OSError:
             sys.exit(1)
     elif cmd == "swift-complete":
-        # Counted per kind: a listed Swift Testing test ends with ")", an XCTest one does not.
+        # By id, never by count: a parameterized test's cases or a test reported twice would
+        # hide one never reached. A listed Swift Testing id may end with its source location.
         listed, pattern, rest = args[0], re.compile(args[1]), args[2:]
         with open(listed) as f:
             ids = [line.strip() for line in f if line.strip() and pattern.search(line.strip())]
-        want_st = sum(1 for i in ids if i.endswith(")"))
-        want_xc = len(ids) - want_st
-        cases = swift_all(rest)
-        ran_xc = sum(1 for c in cases if c[2])
-        ran_st = len(cases) - ran_xc
-        print(f"Swift Testing {ran_st} of {want_st}, XCTest {ran_xc} of {want_xc}")
-        sys.exit(0 if ids and ran_st >= want_st and ran_xc >= want_xc else 1)
+        location = re.compile(r"/[^/]+\.swift:\d+:\d+$")
+        want = {location.sub("", i) for i in ids}
+        ran = {c[0] for c in swift_all(rest)}
+        lost = sorted(want - ran)
+        print(f"{len(want) - len(lost)} of {len(want)} listed tests reached")
+        for ident in lost[:20]:
+            print(f"  not reached: {ident}")
+        sys.exit(0 if ids and not lost else 1)
     else:
         sys.exit(f"unknown command {cmd}")
 

@@ -41,11 +41,13 @@ extension MessagesEngine {
     /// profile (a rename on another phone, N9), and the history log's uploads.
     func syncAccountData() {
         accountDataSyncs += 1
-        Task {
-            await self.syncSettings()
-            await self.syncProfile()
-            await self.flushHistory()
-            await self.endAccountDataSync()
+        MessagesEngine.$batchEpoch.withValue(nil) {
+            _ = Task {
+                await self.syncSettings()
+                await self.syncProfile()
+                await self.flushHistory()
+                await self.endAccountDataSync()
+            }
         }
     }
 

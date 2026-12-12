@@ -139,7 +139,7 @@ extension MessagesEngine {
         // A hidden-messages change: the chat's open thread reads its messages again.
         for conversation in Set(ops.compactMap(\.hiddenConversation)) { emit(.messagesChanged(conversationID: conversation)) }
         await publishAll()
-        Task { await self.syncSettings() }
+        MessagesEngine.$batchEpoch.withValue(nil) { _ = Task { await self.syncSettings() } }
         return true
     }
 
@@ -276,10 +276,12 @@ extension MessagesEngine {
         }
         settingsSyncing = true
         defer { settingsSyncing = false }
-        repeat {
-            settingsAgain = false
-            await syncSettingsOnce()
-        } while settingsAgain
+        await MessagesEngine.$batchEpoch.withValue(nil) {
+            repeat {
+                settingsAgain = false
+                await syncSettingsOnce()
+            } while settingsAgain
+        }
     }
 
     private func syncSettingsOnce() async {

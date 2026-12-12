@@ -287,8 +287,8 @@ extension SystemAccessPresenter {
 /// Where the Downloads list is kept across launches (the shell's database). Finished downloads
 /// from regular tabs only; `DownloadCoordinator` never hands it a private one.
 nonisolated public protocol DownloadListStore: Sendable {
-    /// Oldest first.
-    func entries() async -> [DownloadEntry]
+    /// Oldest first. Throws when the list could not be read (it is then not empty: it is unread).
+    func entries() async throws -> [DownloadEntry]
     func save(_ entry: DownloadEntry) async
     func remove(_ ids: [UUID]) async
     func removeAll() async

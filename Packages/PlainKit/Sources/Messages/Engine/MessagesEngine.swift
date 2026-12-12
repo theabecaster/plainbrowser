@@ -163,13 +163,58 @@ actor MessagesEngine: MessagesBackend {
     nonisolated let clientHeader: String
 
     var session: StoredSession?
-    var token: String?
+    private var tokenStorage: String?
+    /// Moves on whenever `token` changes (set, replaced, or cleared); paired with `sessionEpoch`
+    /// and `storeEpoch` in `currentBatchEpoch` so invalidating a session makes any running queue
+    /// batch stale without disturbing `enroll`'s checks on `sessionEpoch`.
+    var tokenEpoch = 0
+    var token: String? {
+        get { tokenStorage }
+        set {
+            if tokenStorage != newValue { tokenEpoch += 1 }
+            tokenStorage = newValue
+        }
+    }
     /// Tests: the session file's writes fail (a full disk), so what must survive one is checked.
     var sessionFileWriteFails = false
     func setSessionFileWriteFails(_ value: Bool) { sessionFileWriteFails = value }
-    var store: MessagesStore?
+    private var storeStorage: MessagesStore?
+    private var ownStorage: OwnIdentity?
+    /// Moves on with every assignment to `store` (nil included); paired with `sessionEpoch` and
+    /// `tokenEpoch` in `currentBatchEpoch` so any sign-in, erase, token change, or store
+    /// replacement makes an older queue batch see nil `store` and `own` without disturbing
+    /// `enroll`'s checks on `sessionEpoch`.
+    var storeEpoch = 0
+    /// The `currentBatchEpoch` of the queue batch running on the current task, if any.
+    @TaskLocal static var batchEpoch: Int? = nil
+
+    var currentBatchEpoch: Int { sessionEpoch + storeEpoch + tokenEpoch }
+
+    /// True when the current task runs a queue batch whose session, store, or token has since changed.
+    var batchIsStale: Bool {
+        if let batch = Self.batchEpoch, batch != currentBatchEpoch { return true }
+        return false
+    }
+
+    var store: MessagesStore? {
+        get { batchIsStale ? nil : storeStorage }
+        set {
+            storeStorage = newValue
+            storeEpoch += 1
+        }
+    }
     var deviceKey: DeviceKey?
-    var own: OwnIdentity?
+    var own: OwnIdentity? {
+        get { batchIsStale ? nil : ownStorage }
+        set { ownStorage = newValue }
+    }
+
+    /// Closes and clears the underlying store directly (teardown can start from inside a batch
+    /// whose epoch has already advanced).
+    func closeStore() {
+        storeStorage?.close()
+        store = nil
+    }
 
     // Protocol state, cached from the store.
     var trust: [ID16: ContactTrust] = [:]
@@ -225,7 +270,7 @@ actor MessagesEngine: MessagesBackend {
     // Photos, videos and files (`MessagesEngine+Media`).
     /// Uploads running, by message row; downloads running, by attachment row.
     var uploadTasks: [Int64: Task<Void, Never>] = [:]
-    var loadTasks: [Int64: Task<Void, Never>] = [:]
+    var loadTasks: [Int64: (id: UUID, task: Task<Void, Never>)] = [:]
     /// Messages whose card picture is being fetched now (`downloadCardImage`), so a resume never
     /// fetches one twice.
     var cardImageLoads: Set<Int64> = []
@@ -299,6 +344,12 @@ actor MessagesEngine: MessagesBackend {
     /// Tests only: called in a sweep between its read of what names the files and its removals.
     var sweepHook: (@Sendable () async -> Void)?
     func setSweepHook(_ hook: (@Sendable () async -> Void)?) { sweepHook = hook }
+    /// Tests only: called in `processNow` right before each row is handled.
+    var queueRowBeforeHandle: (@Sendable () async -> Void)?
+    func setQueueRowBeforeHandle(_ hook: (@Sendable () async -> Void)?) { queueRowBeforeHandle = hook }
+    /// Tests only: called in `applyBody` right after its committing write returns.
+    var applyAfterWrite: (@Sendable () async -> Void)?
+    func setApplyAfterWrite(_ hook: (@Sendable () async -> Void)?) { applyAfterWrite = hook }
     /// The photos last published to the interface, by account id.
     var photosPublished: [String: ProfilePhotoFile]?
     /// When the last pass over expiring and owed photos ran.
@@ -581,7 +632,7 @@ actor MessagesEngine: MessagesBackend {
     func boot() async {
         // A second caller waits for the boot in progress (its store opening), never returns
         // before it: a background launch's first call may be a notification's reply.
-        if bootTask == nil { bootTask = Task { await self.bootOnce() } }
+        if bootTask == nil { bootTask = MessagesEngine.$batchEpoch.withValue(nil) { Task { await self.bootOnce() } } }
         await bootTask?.value
     }
 
@@ -688,9 +739,11 @@ actor MessagesEngine: MessagesBackend {
             // A sign-out the server never heard of, then the start's owed clean-up and ended-token
             // status checks (review M15, N15, auth §7.8), run in order so the pending retry and
             // status checks never race on the same token.
-            Task {
-                await self.retryPendingSignOut()
-                await self.checkEndedAccount()
+            MessagesEngine.$batchEpoch.withValue(nil) {
+                _ = Task {
+                    await self.retryPendingSignOut()
+                    await self.checkEndedAccount()
+                }
             }
             if session?.banned == true, token != nil { Task { _ = try? await self.banRule() } }
             // The Share extension heard the server refuse the session: Plain asks it too.
@@ -762,10 +815,12 @@ actor MessagesEngine: MessagesBackend {
               error.isUnknownOutcome || error.status == 429 || error.status == 409
         else { return }
         let epoch = sessionEpoch, sleep = config.sleep
-        enrollRetry = Task { [weak self] in
-            await sleep(delay)
-            guard !Task.isCancelled else { return }
-            await self?.retryEnrollment(epoch: epoch)
+        enrollRetry = MessagesEngine.$batchEpoch.withValue(nil) {
+            Task { [weak self] in
+                await sleep(delay)
+                guard !Task.isCancelled else { return }
+                await self?.retryEnrollment(epoch: epoch)
+            }
         }
     }
 
@@ -793,7 +848,9 @@ actor MessagesEngine: MessagesBackend {
                 // Deleted from another device (or this one's answer was lost): everything this
                 // device holds for the account goes, the account key too (review M14).
                 // At once, with no suspension: exactly the account this answer was about.
-                runLifecycleSync(.deleteAccount, notice: deletingAccount ? nil : .accountDeleted)
+                MessagesEngine.$batchEpoch.withValue(nil) {
+                    _ = runLifecycleSync(.deleteAccount, notice: deletingAccount ? nil : .accountDeleted)
+                }
                 return
             }
             // This device's own copy of the key (key-recovery-design §7.3): a replacement elsewhere
@@ -831,10 +888,12 @@ actor MessagesEngine: MessagesBackend {
             // and delete `.session` only once the vault has recorded it and the session file saved.
             if let token, let raw = Base64URL.decode(token), let tokenID = AccountLifecycle.tokenID(of: raw) {
                 let word = Self.word(error, bare: .cannotSay)
-                runLifecycleSync(
-                    .sessionEnded(tokenID: tokenID, word: word, sessionSaved: sessionSaved),
-                    endedTokenRaw: raw
-                )
+                MessagesEngine.$batchEpoch.withValue(nil) {
+                    _ = runLifecycleSync(
+                        .sessionEnded(tokenID: tokenID, word: word, sessionSaved: sessionSaved),
+                        endedTokenRaw: raw
+                    )
+                }
             }
             token = nil
             stopLoops()

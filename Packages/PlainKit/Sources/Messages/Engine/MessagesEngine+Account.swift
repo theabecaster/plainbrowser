@@ -208,31 +208,33 @@ extension MessagesEngine {
         let acquired = await enterLifecycleGate()
         var held = LifecycleGateContext.heldEngines
         held.insert(lifecycleGateID)
-        try await LifecycleGateContext.$heldEngines.withValue(held) {
-            defer { if acquired { self.leaveLifecycleGate() } }
-            let switching = self.session.map { $0.accountID != accountID } ?? false
-            if switching, !switchConfirmed {
-                self.pendingSwitch = (signedIn, method)
-                throw MessagesError.differentAccount
-            }
-            // A joined key an earlier sign-out or removal here could not delete goes before a new
-            // session starts; while it cannot (a locked phone), no session of its account starts,
-            // which could use it again (review final26), nor while the notes cannot be read (final29).
-            // The sign-in can be tried again.
-            if self.forgetNotedJoinedKeys()?.contains(account) != false {
-                throw MessagesError.server(code: "keychain")
-            }
-            let event: AccountLifecycle.Event = switching || switchConfirmed
-                ? .confirmSwitch(to: account, tokenID: tokenID)
-                : .signIn(account: account, tokenID: tokenID)
-            let adoption = LifecycleAdoption(signedIn: signedIn, raw: raw, method: method, suggestedName: suggestedName)
-            let driver = LifecycleDriver(engine: self, adoption: adoption, adoptionAccount: account)
-            do {
-                try await AccountLifecycle.run(event, on: driver)
-            } catch let error as MessagesError {
-                throw error
-            } catch {
-                throw MessagesError.server(code: "keychain")
+        try await MessagesEngine.$batchEpoch.withValue(nil) {
+            try await LifecycleGateContext.$heldEngines.withValue(held) {
+                defer { if acquired { self.leaveLifecycleGate() } }
+                let switching = self.session.map { $0.accountID != accountID } ?? false
+                if switching, !switchConfirmed {
+                    self.pendingSwitch = (signedIn, method)
+                    throw MessagesError.differentAccount
+                }
+                // A joined key an earlier sign-out or removal here could not delete goes before a new
+                // session starts; while it cannot (a locked phone), no session of its account starts,
+                // which could use it again (review final26), nor while the notes cannot be read (final29).
+                // The sign-in can be tried again.
+                if self.forgetNotedJoinedKeys()?.contains(account) != false {
+                    throw MessagesError.server(code: "keychain")
+                }
+                let event: AccountLifecycle.Event = switching || switchConfirmed
+                    ? .confirmSwitch(to: account, tokenID: tokenID)
+                    : .signIn(account: account, tokenID: tokenID)
+                let adoption = LifecycleAdoption(signedIn: signedIn, raw: raw, method: method, suggestedName: suggestedName)
+                let driver = LifecycleDriver(engine: self, adoption: adoption, adoptionAccount: account)
+                do {
+                    try await AccountLifecycle.run(event, on: driver)
+                } catch let error as MessagesError {
+                    throw error
+                } catch {
+                    throw MessagesError.server(code: "keychain")
+                }
             }
         }
         // The profile first: a screen that follows the account finds the name already there.
@@ -371,15 +373,17 @@ extension MessagesEngine {
         // while the person was deciding): a ready device never enrolls again, and never replaces.
         if session?.enrolled == true, store != nil { return }
         guard sessionEpoch == epoch, token == asking else { throw MessagesError.notSignedIn }
-        let task = Task {
-            do {
-                // Checked again where the work starts: nothing came between.
-                guard self.sessionEpoch == epoch, self.token == asking else { throw MessagesError.notSignedIn }
-                try await self.enroll(replaceKey: replaceKey)
-            } catch {
-                // Before the next enrollment in line starts: the ask is on screen again.
-                self.restoreAsk(epoch: epoch)
-                throw error
+        let task = MessagesEngine.$batchEpoch.withValue(nil) {
+            Task {
+                do {
+                    // Checked again where the work starts: nothing came between.
+                    guard self.sessionEpoch == epoch, self.token == asking else { throw MessagesError.notSignedIn }
+                    try await self.enroll(replaceKey: replaceKey)
+                } catch {
+                    // Before the next enrollment in line starts: the ask is on screen again.
+                    self.restoreAsk(epoch: epoch)
+                    throw error
+                }
             }
         }
         enrollTask = task
@@ -405,7 +409,9 @@ extension MessagesEngine {
         let endedTokens: [Data]?
         if replaceKey {
             let driver = LifecycleDriver(engine: self, startFreshCheck: (epoch: epoch, token: token))
-            try await AccountLifecycle.run(.startFresh, on: driver)
+            try await MessagesEngine.$batchEpoch.withValue(nil) {
+                try await AccountLifecycle.run(.startFresh, on: driver)
+            }
             guard let read = driver.startFreshTokens() else { throw MessagesError.notSignedIn }
             endedTokens = read
         } else {
@@ -921,10 +927,12 @@ extension MessagesEngine {
     func watchForAccountKey() {
         guard keyWatch == nil, let wanted = keyWanted else { return }
         let epoch = sessionEpoch, poll = config.accountKeyPoll, sleep = config.sleep
-        keyWatch = Task { [weak self] in
-            while true {
-                await sleep(poll)
-                guard !Task.isCancelled, let self, await self.accountKeyWatchGoesOn(account: wanted.account, key: wanted.key, epoch: epoch) else { return }
+        keyWatch = MessagesEngine.$batchEpoch.withValue(nil) {
+            Task { [weak self] in
+                while true {
+                    await sleep(poll)
+                    guard !Task.isCancelled, let self, await self.accountKeyWatchGoesOn(account: wanted.account, key: wanted.key, epoch: epoch) else { return }
+                }
             }
         }
     }
@@ -1012,7 +1020,7 @@ extension MessagesEngine {
             await running.value
             return
         }
-        let sync = Task { await self.runBlocksSyncs(token: token) }
+        let sync = Task { await MessagesEngine.$batchEpoch.withValue(nil) { await self.runBlocksSyncs(token: token) } }
         blocksSync = sync
         await sync.value
     }
@@ -1047,9 +1055,11 @@ extension MessagesEngine {
     func scheduleBlocksRetry() {
         guard blocksRetry == nil else { return }
         let epoch = sessionEpoch, sleep = config.sleep
-        blocksRetry = Task { [weak self] in
-            await sleep(FixedChoices.messagesWriteRetryDelay)
-            await self?.retryBlocksSync(epoch: epoch)
+        blocksRetry = MessagesEngine.$batchEpoch.withValue(nil) {
+            Task { [weak self] in
+                await sleep(FixedChoices.messagesWriteRetryDelay)
+                await self?.retryBlocksSync(epoch: epoch)
+            }
         }
     }
 
@@ -1410,7 +1420,9 @@ extension MessagesEngine {
             captureDeviceRemoval: leftovers == nil
         )
         do {
-            try await AccountLifecycle.run(.signOut, on: driver)
+            try await MessagesEngine.$batchEpoch.withValue(nil) {
+                try await AccountLifecycle.run(.signOut, on: driver)
+            }
         } catch let error as MessagesError {
             throw error
         } catch is AccountLifecycle.StaleError {
@@ -1423,7 +1435,9 @@ extension MessagesEngine {
         if let joinedKey, let unsaved = driver.signOutUnsaved(), let held {
             joined = JoinedLeftovers(left: unsaved, token: held, key: joinedKey)
         }
-        leavingTask = Task { await self.retryPendingSignOut(removing: removal, sending: joined) }
+        leavingTask = MessagesEngine.$batchEpoch.withValue(nil) {
+            Task { await self.retryPendingSignOut(removing: removal, sending: joined) }
+        }
     }
 
     /// A joined key's settings left over, sent once by the Sign Out that made them with the copy of
@@ -1762,13 +1776,15 @@ extension MessagesEngine {
             await running.value
             if signOutTask == running { signOutTask = nil }
         }
-        let task = Task {
-            if let removal { await self.removeOwnDevice(removal) }
-            if let joined {
-                var left = joined.left
-                _ = await self.flushLeftovers(&left, token: joined.token, key: joined.key)
+        let task = MessagesEngine.$batchEpoch.withValue(nil) {
+            Task {
+                if let removal { await self.removeOwnDevice(removal) }
+                if let joined {
+                    var left = joined.left
+                    _ = await self.flushLeftovers(&left, token: joined.token, key: joined.key)
+                }
+                await self.signOutPendingTokens()
             }
-            await self.signOutPendingTokens()
         }
         signOutTask = task
         await task.value
@@ -1965,9 +1981,11 @@ extension MessagesEngine {
         let acquired = await enterLifecycleGate()
         var held = LifecycleGateContext.heldEngines
         held.insert(lifecycleGateID)
-        return try LifecycleGateContext.$heldEngines.withValue(held) {
-            defer { if acquired { self.leaveLifecycleGate() } }
-            return try body()
+        return try MessagesEngine.$batchEpoch.withValue(nil) {
+            try LifecycleGateContext.$heldEngines.withValue(held) {
+                defer { if acquired { self.leaveLifecycleGate() } }
+                return try body()
+            }
         }
     }
 
@@ -1975,9 +1993,11 @@ extension MessagesEngine {
         let acquired = await enterLifecycleGate()
         var held = LifecycleGateContext.heldEngines
         held.insert(lifecycleGateID)
-        return LifecycleGateContext.$heldEngines.withValue(held) {
-            defer { if acquired { self.leaveLifecycleGate() } }
-            return body()
+        return MessagesEngine.$batchEpoch.withValue(nil) {
+            LifecycleGateContext.$heldEngines.withValue(held) {
+                defer { if acquired { self.leaveLifecycleGate() } }
+                return body()
+            }
         }
     }
 
@@ -2076,7 +2096,9 @@ extension MessagesEngine {
             eraseNotice: eraseNotice,
             startFreshCheck: startFreshCheck
         )
-        try await AccountLifecycle.run(event, on: driver)
+        try await MessagesEngine.$batchEpoch.withValue(nil) {
+            try await AccountLifecycle.run(event, on: driver)
+        }
     }
 
     /// Plans and executes a purely local lifecycle event synchronously with no suspension point
@@ -2087,17 +2109,19 @@ extension MessagesEngine {
         notice: MessagesSessionEnd? = nil,
         endedTokenRaw: Data? = nil
     ) -> Bool {
-        let endedToken: (id: ID16, raw: Data)? = endedTokenRaw.flatMap { raw in
-            AccountLifecycle.tokenID(of: raw).map { ($0, raw) }
-        }
-        let driver = LifecycleDriver(engine: self, eraseNotice: notice, endedToken: endedToken)
-        do {
-            _ = try executeLifecycleLocalPrefixSync(event, driver: driver)
-            return true
-        } catch {
-            let site: StaticString = event == .deleteAccount ? "messages.deleteAccount" : "messages.resetProof"
-            Self.logFailure(site, error)
-            return false
+        MessagesEngine.$batchEpoch.withValue(nil) {
+            let endedToken: (id: ID16, raw: Data)? = endedTokenRaw.flatMap { raw in
+                AccountLifecycle.tokenID(of: raw).map { ($0, raw) }
+            }
+            let driver = LifecycleDriver(engine: self, eraseNotice: notice, endedToken: endedToken)
+            do {
+                _ = try executeLifecycleLocalPrefixSync(event, driver: driver)
+                return true
+            } catch {
+                let site: StaticString = event == .deleteAccount ? "messages.deleteAccount" : "messages.resetProof"
+                Self.logFailure(site, error)
+                return false
+            }
         }
     }
 
@@ -2615,8 +2639,7 @@ extension MessagesEngine {
         groupChangesWaiting = []
         groupPhotoUploads = [:]
         let account = session.flatMap { ID16(uuidString: $0.accountID) }
-        store?.close()
-        store = nil
+        closeStore()
         removeStoreFiles()
         if deleteAccountKey, account != nil {
             vaultGeneration += 1
@@ -2664,6 +2687,11 @@ extension MessagesEngine {
         own = nil
         trust = [:]
         resetTyping()
+        // Per-account batch state never outlives a session: another account must never send or
+        // apply receipts or typing ends gathered for this one.
+        pendingDelivered = [:]
+        pendingRead = [:]
+        typingEndedInBatch = []
         chains = [:]
         offered = [:]
         dataKeys = nil

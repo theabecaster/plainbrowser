@@ -166,6 +166,7 @@ public final class LiveAddressBarData: AddressBarData {
     public var isPrivate = false
     /// True once the saved settings are read (or a save replaced them).
     private var hasSettings = false
+    private let settingsRead = LaunchRead("settings.read")
     public var archiveAfter: ArchiveAfter? { hasSettings ? settings.archiveAfter : nil }
     public var tabLayout: TabLayout? { hasSettings ? settings.tabLayout : nil }
     public var appearance: Appearance? { hasSettings ? settings.appearance : nil }
@@ -224,14 +225,22 @@ public final class LiveAddressBarData: AddressBarData {
     public func attach(_ database: AppDatabase, profiles: ((ProfileID) async -> AppDatabase?)? = nil) async {
         self.database = database
         profileDatabase = profiles
-        let edits = settingsEdits
         // Once per install, before the settings are read: a saved One Week becomes One Day. A
         // failure leaves the marker unwritten, so the next launch tries again.
         _ = try? await database.applyArchiveDayOnce()
-        // A failed read leaves the settings unread (nil to the shell), so nothing launch kept, such
-        // as Dark Pages' switch, is replaced by a default.
-        if let custom = try? await database.savedCustomSearchEngine(), savedCustomEngine == nil { savedCustomEngine = custom }
-        guard let stored = try? await database.settings() else { return }
+        await settingsRead.run { [weak self] in try await self?.readSettings(from: database) }
+    }
+
+    /// Tests: a settings read that failed has gone again.
+    func settingsReadFinished() async { await settingsRead.finished() }
+
+    /// A failed read leaves the settings unread (nil to the shell), so nothing launch kept, such
+    /// as Dark Pages' switch, is replaced by a default, and goes again (`LaunchRead`).
+    private func readSettings(from database: AppDatabase) async throws {
+        let edits = settingsEdits
+        let custom = try await database.savedCustomSearchEngine()
+        if let custom, savedCustomEngine == nil { savedCustomEngine = custom }
+        let stored = try await database.settings()
         if edits == settingsEdits { settings = stored }
         hasSettings = true
         settingsDidChange()

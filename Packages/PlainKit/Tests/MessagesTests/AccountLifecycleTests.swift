@@ -725,4 +725,147 @@ import Testing
         await other.engine.setActive(false)
         await probe.stop()
     }
+
+    /// Reinstall after reinstall on the same phone (owner, 2026-12-12): each one replaces the
+    /// last, whose app never signed out; the list never holds more than the phones in use.
+    @Test func reinstallsNeverPileUpInTheList() async throws {
+        let keychain = InMemorySecretStore()
+        let cloud = InMemorySecretStore()
+        let first = await TestDevice.make(transport: server, baseURL: Self.base, secret: "x", secrets: keychain, cloud: cloud)
+        try await first.signUp(name: "ana", handle: "ana")
+        let other = await device(cloud: cloud)
+        try await other.engine.signInForDevelopment(name: "ana")
+        try await eventually("the other phone is ready") { await other.probe.account.isReady }
+        var previous = try #require(await first.engine.own?.device)
+        await first.engine.setActive(false)
+        // Each install's folder and defaults stay until the end: an engine still finishing work
+        // must never find its own install's mark gone and take itself for a new install.
+        var folders: [URL] = []
+        var suites: [String] = []
+        defer {
+            for folder in folders { try? FileManager.default.removeItem(at: folder) }
+            for suite in suites { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+        }
+
+        for round in 1...3 {
+            // Plain deleted (without signing out) and installed again: a new folder and
+            // defaults, the same Keychain.
+            let directory = FileManager.default.temporaryDirectory.appending(path: "plain-reinstall-\(UUID().uuidString)")
+            folders.append(directory)
+            let suite = "AccountLifecycleTests.\(UUID().uuidString)"
+            suites.append(suite)
+            let defaults = try #require(UserDefaults(suiteName: suite))
+            var config = MessagesEngineConfiguration(
+                server: .dev, directory: directory, clientHeader: "ios/1/1",
+                secrets: FreshInstallSecrets(SyncedSecretStore(local: keychain, cloud: cloud), defaults: defaults, directory: directory),
+                transport: server, devAuthSecret: "x"
+            )
+            config.accountKeyWait = 0.4
+            config.accountKeyPoll = 0.05
+            config.enrollRetryDelay = nil
+            config.baseURL = Self.base
+            let engine = MessagesEngine(config)
+            let probe = Probe()
+            await probe.attach(engine)
+            try await engine.signInForDevelopment(name: "ana")
+            try await eventually("reinstall \(round) is ready") { await probe.account.isReady }
+            let devices = await server.devicesOf("ana")
+            #expect(!devices.contains(previous), "round \(round)")
+            #expect(devices.count == 2, "round \(round)")
+            previous = try #require(await engine.own?.device)
+            await engine.setActive(false)
+            await probe.stop()
+        }
+        await other.engine.setActive(false)
+    }
+
+    /// A session ending (`session_invalid` with a reason) while a queue batch is running still
+    /// runs its lifecycle steps under a nil `batchEpoch`: `.sessionEnded` records the proof in
+    /// the vault and removes `.session`, and `.deleteAccount` closes the real store and removes
+    /// `messages.sqlite` and `session.json`.
+    @Test func sessionEndingDuringAQueueBatchRunsLifecycleFully() async throws {
+        let ben = await device(cloud: InMemorySecretStore())
+        try await ben.signUp(name: "ben", handle: "ben")
+        try await ben.engine.closeForTest()
+
+        // Phase 1: `device_replaced` (with proof) lands while a queue batch is handling a row.
+        let replacedDir = FileManager.default.temporaryDirectory.appending(path: "plain-batch-replaced-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: replacedDir) }
+        let replacedSecrets = InMemorySecretStore()
+        let ana = await TestDevice.make(
+            transport: server, baseURL: Self.base, secret: "x", secrets: replacedSecrets, directory: replacedDir, cloud: InMemorySecretStore()
+        )
+        try await ana.signUp(name: "ana", handle: "ana")
+        let anaAccountID = await ana.accountID
+        let anaDevice = try #require(await ana.engine.own?.device)
+        let anaTokenRaw = try #require(try replacedSecrets.read(.session))
+        try await ana.engine.closeForTest()
+
+        _ = try await ben.engine.openConversation(withAccount: anaAccountID)
+
+        await server.setProofOnReplace(true)
+        let server = self.server
+        let sawReplacedBatchEpoch = Flag()
+        let endReplacedHook: @Sendable () async -> Void = {
+            if MessagesEngine.batchEpoch != nil { sawReplacedBatchEpoch.set() }
+            await server.endSessions(of: [anaDevice], except: nil, reason: "device_replaced")
+        }
+        await ana.engine.setQueueRowBeforeHandle(endReplacedHook)
+        let replacedDrained = await ana.engine.drainQueue()
+        await ana.engine.setQueueRowBeforeHandle(nil)
+
+        #expect(!replacedDrained)
+        #expect(sawReplacedBatchEpoch.isSet, "expected hook to run inside a queue batch")
+        #expect(await ana.engine.accountState == .signInAgain)
+        #expect(await ana.engine.endNotice == .replaced)
+        #expect(await ana.engine.token == nil)
+        #expect(try replacedSecrets.read(.session) == nil)
+        #expect(try ResetProofVault(replacedSecrets).holdsProof(anaTokenRaw))
+        #expect(try ResetProofVault(replacedSecrets).holds(anaTokenRaw))
+        try await ana.engine.closeForTest()
+        await ana.probe.stop()
+
+        // Phase 2: `account_deleted` lands while a queue batch is handling a row; `.deleteAccount`
+        // closes the real store and removes its files even though the batch epoch goes stale.
+        let deletedDir = FileManager.default.temporaryDirectory.appending(path: "plain-batch-deleted-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: deletedDir) }
+        let deletedSecrets = InMemorySecretStore()
+        let zoe = await TestDevice.make(
+            transport: server, baseURL: Self.base, secret: "x", secrets: deletedSecrets, directory: deletedDir, cloud: InMemorySecretStore()
+        )
+        try await zoe.signUp(name: "zoe", handle: "zoe")
+        let zoeAccountID = await zoe.accountID
+        let zoeDevice = try #require(await zoe.engine.own?.device)
+        let zoeStoreFile = deletedDir.appending(path: "messages.sqlite")
+        let zoeSessionFile = deletedDir.appending(path: "session.json")
+        #expect(await zoe.engine.store != nil)
+        #expect(FileManager.default.fileExists(atPath: zoeStoreFile.path))
+        #expect(FileManager.default.fileExists(atPath: zoeSessionFile.path))
+        try await zoe.engine.closeForTest()
+
+        _ = try await ben.engine.openConversation(withAccount: zoeAccountID)
+
+        let sawDeletedBatchEpoch = Flag()
+        let endDeletedHook: @Sendable () async -> Void = {
+            if MessagesEngine.batchEpoch != nil { sawDeletedBatchEpoch.set() }
+            await server.endSessions(of: [zoeDevice], except: nil, reason: "account_deleted")
+        }
+        await zoe.engine.setQueueRowBeforeHandle(endDeletedHook)
+        let deletedDrained = await zoe.engine.drainQueue()
+        await zoe.engine.setQueueRowBeforeHandle(nil)
+
+        #expect(!deletedDrained)
+        #expect(sawDeletedBatchEpoch.isSet, "expected hook to run inside a queue batch")
+        #expect(await zoe.engine.accountState == .signedOut)
+        #expect(await zoe.engine.endNotice == .accountDeleted)
+        #expect(await zoe.engine.store == nil)
+        #expect(await zoe.engine.session == nil)
+        #expect(!FileManager.default.fileExists(atPath: zoeStoreFile.path))
+        #expect(!FileManager.default.fileExists(atPath: zoeSessionFile.path))
+        #expect(try deletedSecrets.read(.session) == nil)
+        #expect(try deletedSecrets.read(.deviceKey) == nil)
+        try await zoe.engine.closeForTest()
+        await zoe.probe.stop()
+        await ben.probe.stop()
+    }
 }

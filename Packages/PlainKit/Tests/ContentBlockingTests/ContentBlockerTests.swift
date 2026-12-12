@@ -157,6 +157,71 @@ import WebKit
         #expect(!blocker.isBlockingEnabled(for: URL(string: "https://kept.example/")))
     }
 
+    /// A stored-choices read that fails leaves them unread, never empty (`LaunchRead`): blocking
+    /// stays on meanwhile, nothing is saved over the stored sets, and the choices apply once the
+    /// read goes again, with the edits made meanwhile on top.
+    @Test func aFailedChoicesReadGoesAgainAndSavesNothingOverThem() async throws {
+        let (store, url) = try makeTemporaryStore()
+        defer { removeStore(at: url) }
+        let allowList = UnreadableAllowListStore(sites: ["kept.example"], openedPages: ["opened.example"])
+        let blocker = ContentBlocker(allowListStore: allowList, store: store, readRetryDelay: .seconds(600))
+        await blocker.waitForPendingSaves()
+        #expect(blocker.isBlockingEnabled(for: URL(string: "https://kept.example/")), "not read yet: blocking stays on")
+        blocker.setBlockingEnabled(false, forHost: "new.example")
+        blocker.openPageAnyway(host: "other.example")
+        await blocker.waitForPendingSaves()
+        #expect(await allowList.sites == ["kept.example"], "nothing saved over the stored allow-list")
+        #expect(await allowList.openedPages == ["opened.example"], "nothing saved over the stored Open Anyway set")
+
+        await allowList.heal()
+        await blocker.allowListReadFinished()
+        #expect(!blocker.isBlockingEnabled(for: URL(string: "https://kept.example/")), "the stored choice applies after the retry")
+        #expect(!blocker.isBlockingEnabled(for: URL(string: "https://new.example/")))
+        #expect(blocker.isPageOpenedAnyway(URL(string: "https://opened.example/")))
+        #expect(blocker.isPageOpenedAnyway(URL(string: "https://other.example/")))
+        await blocker.waitForPendingSaves()
+        #expect(await allowList.sites == ["kept.example", "new.example"])
+        #expect(await allowList.openedPages == ["opened.example", "other.example"])
+    }
+
+    /// The two stored sets are read apart: an Open Anyway set that cannot be read holds back
+    /// neither the allow-list's choices nor their saves.
+    @Test func anUnreadableOpenAnywaySetLeavesTheAllowListWorking() async throws {
+        let (store, url) = try makeTemporaryStore()
+        defer { removeStore(at: url) }
+        let allowList = UnreadableAllowListStore(sites: ["kept.example"], openedPages: ["opened.example"], failsAllowed: false)
+        let blocker = ContentBlocker(allowListStore: allowList, store: store, readRetryDelay: .seconds(600))
+        await blocker.waitForPendingSaves()
+        #expect(!blocker.isBlockingEnabled(for: URL(string: "https://kept.example/")), "the allow-list is read")
+        blocker.setBlockingEnabled(false, forHost: "new.example")
+        await blocker.waitForPendingSaves()
+        #expect(await allowList.sites == ["kept.example", "new.example"], "a new choice is saved")
+        #expect(!blocker.isPageOpenedAnyway(URL(string: "https://opened.example/")), "the Open Anyway set is not read yet")
+        #expect(await allowList.openedPages == ["opened.example"], "nothing saved over it")
+    }
+
+    /// Clear History and Data while the stored sets are unread: both empty sets are saved at once,
+    /// and the read that comes after is not taken over the clear.
+    @Test func aClearWhileTheChoicesAreUnreadSavesEmptySets() async throws {
+        let (store, url) = try makeTemporaryStore()
+        defer { removeStore(at: url) }
+        let allowList = UnreadableAllowListStore(sites: ["kept.example"], openedPages: ["opened.example"])
+        let blocker = ContentBlocker(allowListStore: allowList, store: store, readRetryDelay: .seconds(600))
+        await blocker.waitForPendingSaves()
+        blocker.removeAllSiteChoices()
+        await blocker.waitForPendingSaves()
+        #expect(await allowList.sites.isEmpty, "the cleared allow-list is saved")
+        #expect(await allowList.openedPages.isEmpty, "the cleared Open Anyway set is saved")
+        // Nothing is left to read: a retry asks the store nothing.
+        let reads = await allowList.reads
+        await blocker.allowListReadFinished()
+        #expect(await allowList.reads == reads, "no read after the clear")
+        await allowList.heal()
+        await blocker.allowListReadFinished()
+        #expect(blocker.isBlockingEnabled(for: URL(string: "https://kept.example/")), "the read does not bring a cleared choice back")
+        #expect(!blocker.isPageOpenedAnyway(URL(string: "https://opened.example/")))
+    }
+
     /// A list whose file does not match the manifest's hash is skipped, not compiled.
     @Test func rejectsAListWithAWrongHash() async throws {
         let (store, url) = try makeTemporaryStore()

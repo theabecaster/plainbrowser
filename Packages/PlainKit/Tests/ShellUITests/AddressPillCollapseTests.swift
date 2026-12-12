@@ -382,6 +382,7 @@ struct AddressPillCollapseTests {
         let lineStart: CGFloat
         let cut: CGFloat
         let hidden: CGFloat
+        let fade: CGFloat
         /// The most any pixel differs from the reference, and where.
         let most: Double
         let mostAt: CGFloat
@@ -398,11 +399,17 @@ struct AddressPillCollapseTests {
         /// Rounding: each layer's 8-bit drawing and its resampling.
         static let tolerance = 8.0 / 255
         /// Mid-crossover the fade is drawn in strips a point wide (`HostReveal`): a strip's
-        /// opacity is the ramp at its middle, a step of a strip's share of the fade (1/18) from
-        /// the next. A column's mean lies within half a step of the smooth ramp (run 19: within
-        /// 0.024); a pixel at a glyph's edge, resampled from two strips' columns, can be a whole
-        /// step off it (run 19: 0.094 at most). So a step, on top of the rounding, and 0.01.
-        static let stepped = tolerance + FixedChoices.pillHostRevealStrip / FixedChoices.pillHostFadeWidth + 0.01
+        /// opacity is the ramp at its middle, a step of a strip's share of the fade from the next.
+        /// The fade narrows as the head comes whole, so a strip is a larger share of a narrow fade
+        /// (run 21: 0.105 at a 3.6 pt fade, e 0.4, 3x). A column's mean lies within half a step of
+        /// the smooth ramp (run 19: within 0.024); a pixel at a glyph's edge, resampled from two
+        /// strips' columns, can be a whole step off it (run 19: 0.094 at most). So the bound is a
+        /// strip's share of the fade as it is in that frame, plus rounding and 0.01.
+        static func stepped(fade: CGFloat) -> Double {
+            let strip = CGFloat(FixedChoices.pillHostRevealStrip)
+            let width = max(min(fade, CGFloat(FixedChoices.pillHostFadeWidth)), strip)
+            return tolerance + Double(strip / width) + 0.01
+        }
 
         init?(
             pill: AddressPill, renderer: Renderer, frame: UIImage, widening e: CGFloat, wideWidth: CGFloat = 560, scale: CGFloat = 3,
@@ -454,7 +461,7 @@ struct AddressPillCollapseTests {
             let fadeWidth = CGFloat(FixedChoices.pillHostFadeWidth)
             let restHidden = restLead.start + restLead.width - restHostCaret
             let fade = fadeWidth * min(1, max(hidden, 0) / min(fadeWidth, max(restHidden, 0.5)))
-            (self.edge, self.lineStart, self.cut, self.hidden) = (edge, lineStart, cut, hidden)
+            (self.edge, self.lineStart, self.cut, self.hidden, self.fade) = (edge, lineStart, cut, hidden, fade)
             func alpha(at x: CGFloat) -> Double {
                 guard hidden > 0 else { return 1 }
                 return Double(fade > 0.001 ? min(max((x - cut) / fade, 0), 1) : (x >= cut ? 1 : 0))
@@ -482,7 +489,9 @@ struct AddressPillCollapseTests {
         /// Mid-crossover (strictly between its ends) the stepped fade's bound; at either end the
         /// rounding alone. And the crossover reported is the widening.
         func holds() -> Bool {
-            let bound = crossover > 0 && crossover < 1 ? Self.stepped : Self.tolerance
+            let bound = crossover > 0 && crossover < 1
+                ? Self.stepped(fade: hidden > 0 ? fade : CGFloat(FixedChoices.pillHostFadeWidth))
+                : Self.tolerance
             return most <= bound && ink > 0.3 && abs(crossover - reported) < 0.000_1
         }
 
@@ -495,8 +504,8 @@ struct AddressPillCollapseTests {
                               named: "\(name)-alphas.txt")
         }
         var description: String {
-            String(format: "shared from %d, edge %.2f, line %.2f, cut %.2f (hides %.2f): most %.4f at %.2f, ink %.3f, crossover %.3f (spec %.3f)",
-                   index, edge, lineStart, cut, hidden, most, mostAt, ink, reported, crossover)
+            String(format: "shared from %d, edge %.2f, line %.2f, cut %.2f (hides %.2f, fade %.2f): most %.4f at %.2f, ink %.3f, crossover %.3f (spec %.3f)",
+                   index, edge, lineStart, cut, hidden, fade, most, mostAt, ink, reported, crossover)
         }
     }
 
@@ -588,8 +597,9 @@ struct AddressPillCollapseTests {
                 let line = String(format: "e %.2f: first ink %.2f, edge %.2f, line %.2f (%@), allowed %.2f to %.2f",
                                   e, firstX, check.edge, check.lineStart, cut ? "cut" : "whole", check.edge, latest)
                 notes.append(line)
-                // (A glyph's ink starts up to a point and a half past its origin: its side bearing.)
-                if firstX < min(check.edge, inset) - 0.5 || firstX > latest + 1.5 { failing.append(line) }
+                // (A glyph's ink starts up to a point and a half past its origin: its side bearing,
+                // read in whole pixels — run 21, 2x: 1.53 to 1.58 pt for the warning symbol.)
+                if firstX < min(check.edge, inset) - 0.5 || firstX > latest + 1.5 + 1 / scale { failing.append(line) }
             }
             Attachment.record(notes.joined(separator: "\n"), named: "\(name)-leading-edge-\(Int(scale))x.txt")
             #expect(failing.isEmpty, "\(name) at \(scale)x: the text leaves the pill's start empty: \(failing)")
@@ -696,7 +706,28 @@ struct AddressPillCollapseTests {
             // (Nothing lies before a host shared from its first letter.)
             if check.start > 0 {
                 let before = CGRect(x: 0, y: 0, width: check.start, height: all.height)
-                #expect(Self.inkDifference(start, rest, in: before, most: true) <= Self.same, "the start before the shared host, at \(scale)x")
+                // The resting host starts at the glass's leading edge, so before it lies Page
+                // Appearance's empty room and both renders may be blank there.
+                let beforeDiff = Self.inkDifference(start, rest, in: before, most: true, blankAllowed: true)
+                var worstX: CGFloat = 0
+                if beforeDiff > Self.same {
+                    let pa = Self.gray(start), pb = Self.gray(rest)
+                    let w = start.cgImage!.width, h = start.cgImage!.height
+                    let x0 = max(1, Int((before.minX * scale).rounded(.down))), x1 = min(w - 1, Int((before.maxX * scale).rounded(.up)))
+                    let y0 = max(1, Int(before.minY * scale)), y1 = min(h - 1, Int(before.maxY * scale))
+                    var worst = -1.0
+                    for px in x0..<max(x0, x1) {
+                        let contentX = (CGFloat(px) + 0.5) / scale
+                        for py in y0..<max(y0, y1) {
+                            let d = abs(Double(pa[py * w + px]) - Double(pb[py * w + px])) / 255
+                            if d > worst { (worst, worstX) = (d, contentX) }
+                        }
+                    }
+                    Attachment.record(try #require(start.pngData()), named: "\(name)-start-before-\(Int(scale))x-frame.png")
+                    Attachment.record(try #require(rest.pngData()), named: "\(name)-start-before-\(Int(scale))x-rest.png")
+                }
+                #expect(beforeDiff <= Self.same,
+                        "the start before the shared host, at \(scale)x: \(String(format: "diff %.4f at %.2f (start %.2f, cut %.2f, edge %.2f)", beforeDiff, worstX, check.start, check.cut, check.edge))")
             }
             let end = try hostEnd().maxX
             let region = CGRect(x: check.start, y: 0, width: end - check.start, height: all.height)

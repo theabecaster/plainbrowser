@@ -3296,7 +3296,7 @@ import Testing
         await server.add(Self.removed(), seen: true)
         let center = Self.relaunch(server, defaults)
         let clock = VirtualDraftClock()
-        center.draftSleep = { [clock] duration in try await clock.sleep(for: duration) }
+        center.draftSleep = { [clock] duration in try await clock.pause(for: duration) }
 
         #expect(center.draftSaveDelay == FixedChoices.noticesDraftSaveDelay)
         #expect(center.draftSaveMaxInterval == FixedChoices.noticesDraftSaveMaxInterval)
@@ -3584,7 +3584,7 @@ private final class CountingDefaults: UserDefaults {
     private var waiters: [Waiter] = []
     var activeWaiters: Int { waiters.count }
 
-    func sleep(for duration: Duration) async throws {
+    func pause(for duration: Duration) async throws {
         let id = nextID
         nextID += 1
         let deadline = now + duration

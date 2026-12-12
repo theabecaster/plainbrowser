@@ -5,7 +5,7 @@ import Synchronization
 
 /// Identifies one `AccountSession` of one `MessagesEngine` instance.
 struct SessionKey: Sendable, Hashable {
-    let engine: ObjectIdentifier
+    let engine: UUID
     let generation: UInt64
 }
 

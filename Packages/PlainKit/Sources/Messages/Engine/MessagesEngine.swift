@@ -161,6 +161,7 @@ actor MessagesEngine: MessagesBackend {
     let config: MessagesEngineConfiguration
     let api: MessagesAPI
     nonisolated let apiBaseURL: URL
+    nonisolated let engineID: UUID
     nonisolated let clientHeader: String
 
     enum Replacement {
@@ -224,7 +225,7 @@ actor MessagesEngine: MessagesBackend {
         let old = current
         let shownTyping = Array(old.typingIn.keys)
         generations &+= 1
-        let new = AccountSession(key: SessionKey(engine: ObjectIdentifier(self), generation: generations))
+        let new = AccountSession(key: SessionKey(engine: engineID, generation: generations))
         carry(old, new)
         old.retire()
         current = new
@@ -1148,10 +1149,11 @@ actor MessagesEngine: MessagesBackend {
     init(_ config: MessagesEngineConfiguration) {
         self.config = config
         apiBaseURL = config.baseURL ?? config.server.apiBaseURL
+        let id = UUID()
+        engineID = id
         clientHeader = config.clientHeader
         api = MessagesAPI(baseURL: config.baseURL ?? config.server.apiBaseURL, clientHeader: config.clientHeader, transport: config.transport)
-        current = AccountSession(key: SessionKey(engine: ObjectIdentifier(MessagesEngine.self), generation: 0))
-        current = AccountSession(key: SessionKey(engine: ObjectIdentifier(self), generation: 0))
+        current = AccountSession(key: SessionKey(engine: id, generation: 0))
     }
 
     var nowMs: UInt64 { config.now() }

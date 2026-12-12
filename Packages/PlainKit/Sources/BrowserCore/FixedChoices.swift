@@ -982,6 +982,11 @@ public enum FixedChoices {
     /// to spin while the disk stays full, short enough that a freed disk keeps it before most
     /// people quit.
     public static let storeWriteRetryDelay = Duration.seconds(15)
+    /// A launch read of what the person keeps (per-site choices, the settings, the Downloads list)
+    /// that failed goes again after this rest, until it works (`LaunchRead`): the store stays
+    /// unloaded meanwhile, never "nothing chosen". Shorter than a write's rest, since what was
+    /// chosen does not apply until the read works; long enough not to spin on a broken database.
+    public static let storeReadRetryDelay = Duration.seconds(5)
     /// How long a tab stays in the archive before it clears itself, with its state file; the page
     /// stays in History. One archive that tidies itself, not a second place for stale tabs to
     /// learn (docs/decisions.md, "The archive clears itself after 30 days"). With the day

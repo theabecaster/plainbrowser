@@ -13940,15 +13940,33 @@ research it and use the same method." The research, with dated sources and what 
   six buttons and the sidebar toggle (Show Sidebar, Hide Sidebar or Tabs, as it reads); the pill's
   Reload or Stop, Page Appearance (its moon, sun or slashed circle), Messages and Site Comments;
   the field's Copy Link (Copied while it says so), Dictate or Stop Dictation, and Browse; the side
-  pane's Hide Side Pane and Show Page or Full Width. The bar keeps its one interaction on the row;
-  each other control carries its own. UIKit turns the viewer on only at the accessibility sizes.
+  pane's Hide Side Pane and Show Page or Full Width. Each control carries its own interaction
+  (the bar's buttons too since 2026-12-11, below). UIKit turns the viewer on only at the
+  accessibility sizes.
 - **Apple's behavior, unchanged:** lifting on the glyph acts as a tap (More opens), sliding off
   lets go without acting (Messages).
+- **Superseded for the bar's buttons (2026-12-11, fix-page-sheet-landscape): each bar button has
+  its own viewer, and only while it has no hold menu** (`BarButton.menu`). Back with a history
+  list, Forward, Tabs and New Tab have none; More, Messages, and Back with no list (a tab opened
+  from a link) keep it. Another lane found the tabs menu out of reach by touch at the accessibility
+  sizes. Measured on the iPhone 17 simulator at the largest size (a throwaway diagnostic, holds of
+  1.0, 1.6 and 2.5 s on Back with history, each on a fresh launch): with the bar's one interaction
+  on the row, a 1.0 s hold opened no menu and 1.6 s did, also when the button showed no viewer and
+  also when the interaction's delegate gave no item for it. With no viewer interaction on the
+  button or above it, 1.0 s opened the menu, as at the default size. So the interaction itself
+  holds a menu back, and a menu button must have none above it. The menu's own words grow with the
+  text size, so it is the large view of that control.
+  - **The trade (lead, 2026-12-11):** no sliding from one glyph to the next while the viewer is up,
+    as a toolbar's row allows; in return every bar menu opens at a one-second hold at every size.
+  - `LargeContentViewerTests` (UI) holds Back and Tabs for a second and captures the viewer on
+    Messages and on Back with no list; the unit test checks a menu button has no interaction on it
+    or above it. The pill's Reload, Page Appearance and Listen still show the viewer first (below);
+    they are the pill's, not the bar's, and are left for a follow-up (docs/polish-backlog.md).
 - **Where a glyph also has a long-press menu (Back, Forward, Tabs, New Tab, Reload): the viewer
-  first, then the menu.** The `UILargeContentViewerInteraction` header asks for this ("so that a
+  first, then the menu** (the bar's buttons: superseded above). The `UILargeContentViewerInteraction` header asks for this ("so that a
   user can read text in the large content viewer first"). UIKit already orders it so for a
   button's menu: on the iPhone 17 simulator at the largest size, the viewer shows at once and the
-  menu opens about a second into the hold, with the viewer gone (screen captures every half
+  menu opens about 1.5 s into the hold (measured 2026-12-11, above), with the viewer gone (screen captures every half
   second, `build/shell-fixes-proof/large-content/`). Nothing in Plain changes that timing.
   `LargeContentViewerTests` (UI) holds each one and checks the menu opens and nothing acts by
   mistake.
@@ -15512,3 +15530,35 @@ the screen.
   screen must show it; iOS 27 shows it on the phones too, where the bottom sheet is also
   accepted), and that each dismissal leaves the control usable; the class is in the Wide plan
   for the iPad run.
+
+## Content-sized sheets stay on the bottom edge on a phone on its side (2026-12-11, fix-page-sheet-landscape)
+
+Found by the phone-bar-plain matrix (CaptureTests:408 failed on 17-land on dev, every run): on an
+iPhone on its side More covered the whole window with paper, its rows at the top, the bar under
+it. UIKit draws a sheet full screen in compact height unless `prefersEdgeAttachedInCompactHeight`
+is set (default false), and the page sheet's fitted detent was ignored there. A tap outside landed
+on the sheet, so the bar stayed covered.
+
+- **Chosen: every content-sized UIKit sheet goes through `UISheetPresentationController.fitContent`**
+  (`FittedSheet.swift`): one detent at the content's height (capped at the screen's room; the
+  content scrolls past it), the grabber, no expand on scroll, and edge-attached in compact height.
+- **In compact height it takes at most 80% of the room** (`FixedChoices.compactHeightSheetFraction`,
+  lead, 2026-12-11): the page stays visible above it, so it reads as a sheet, and a tap there
+  closes it. The page sheet on a page is about as tall as a phone's window on its side (the first
+  run of the fix still filled it on the iPhone 17 and the SE); its rows scroll inside the sheet.
+  UIKit floats an edge-attached sheet a few points above the bottom edge there (8 pt on the
+  iPhone 17 and the SE), its own form, kept.
+  Upright and on wide screens nothing changes: the sheet was already edge-attached at regular
+  height, and wide screens use the popover.
+- **Sheets it changes:** the page sheet (More, the pill's long press, the side tabs' More). It is
+  the only UIKit sheet sized to its content alone.
+- **Sheets it leaves as they are, and why:** Messages' Info (a fold detent plus `.large`), Send in
+  Plain (a share of the screen plus `.large`) and a person's card (`.medium`, `.large`) grow to the
+  whole screen by design. Site Comments (`.formSheet`, medium and large), the report sheet and the
+  Wallet stand-in are not content-sized. Passport's found card is a SwiftUI sheet with
+  `.presentationDetents([.height])` and its own Done button: SwiftUI has no edge-attached setting
+  for a sheet in compact height, so it stays full screen on a phone on its side (closable by Done).
+- **Rejected: a fix at the caller only.** The next content-sized sheet would repeat it.
+- Test: `PageSheetLandscapeTests` (Start and a page, on a phone on its side: the sheet leaves the
+  window's top clear, rests on the bottom edge within UIKit's float, and a tap outside closes it;
+  the pill opens the field after).

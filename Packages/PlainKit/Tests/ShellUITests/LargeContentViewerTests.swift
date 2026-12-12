@@ -46,6 +46,24 @@ struct LargeContentViewerTests {
         }
     }
 
+    /// A button with a hold menu has no viewer interaction on it or above it, so the menu opens at
+    /// an ordinary hold; without the menu it has its own viewer again (`BarButton.menu`).
+    @Test func aBarButtonWithAMenuHasNoViewer() {
+        let bar = ButtonBar(frame: CGRect(x: 0, y: 0, width: 300, height: 50))
+        let back = bar.button(.back)
+        back.menu = UIMenu(children: [UIAction(title: "Page A") { _ in }])
+        #expect(!back.showsLargeContentViewer)
+        var ancestor: UIView? = back
+        while let current = ancestor {
+            #expect(!current.interactions.contains { $0 is UILargeContentViewerInteraction }, "no viewer on \(type(of: current))")
+            ancestor = current.superview
+        }
+        expectViewer(bar.button(.messages), PageButton.messages.title)
+        back.menu = nil
+        expectViewer(back, PageButton.back.title)
+        #expect(back.interactions.filter { $0 is UILargeContentViewerInteraction }.count == 1)
+    }
+
     @Test func theSidebarToggleShowsWhatItDoes() {
         let bar = ButtonBar(frame: CGRect(x: 0, y: 0, width: 300, height: 50))
         bar.setSidebarToggle(.leading, sidebarShown: false)

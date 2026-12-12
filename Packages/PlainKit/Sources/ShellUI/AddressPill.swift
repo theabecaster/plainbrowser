@@ -271,8 +271,6 @@ final class AddressPill: UIView {
     var hostCrossoverForTest: CGFloat? { wideHostShown ? hostCrossover : nil }
     /// The least room the host keeps from the glass's edges.
     var hostInsetForTest: CGFloat { hostLeading.constant }
-    /// Where the host label starts in the glass as the bar rests.
-    var restingHostLeftForTest: CGFloat { restingHostLeft }
     #if DEBUG
     /// How many times the two lines were compared to find what they share.
     private(set) var hostShareComparisonsForTest = 0
@@ -477,8 +475,6 @@ final class AddressPill: UIView {
 
     /// How far the glass reaches past the pill's frame on each side.
     private(set) var collapseOutset: CGFloat = 0
-    /// The host label's start in the glass while the bar rests (`setCollapseOutset`).
-    private(set) var restingHostLeft: CGFloat = 0
     /// The host's width while the glass widens: its resting room, so the collapse never fits or
     /// draws its text again (`setCollapseOutset`; kept current by `layoutSubviews`).
     private lazy var hostCollapseRoom: NSLayoutConstraint = hostLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 0)
@@ -496,9 +492,6 @@ final class AddressPill: UIView {
     ///   - wideWidth: the glass's width once wide, in the pill's own points (the row's width).
     func setCollapseOutset(_ outset: CGFloat, widening: CGFloat = 0, wideWidth: CGFloat = 0) {
         let outset = max(0, outset)
-        // Where the host starts in the glass as it rests (past Page Appearance's room): the
-        // widening's text starts there and moves to the small pill's inset (`applyHostWidening`).
-        if collapseOutset == 0, !wideHostShown { restingHostLeft = hostLabel.frame.minX }
         let holdsHostRoom = outset > 0
         if holdsHostRoom != hostCollapseRoom.isActive {
             if holdsHostRoom { hostCollapseRoom.constant = max(0, hostRoom) }
@@ -690,11 +683,12 @@ final class AddressPill: UIView {
         func onGlass(_ label: UIView, _ t: CGAffineTransform, _ x: CGFloat) -> CGFloat {
             label.center.x + t.tx + t.a * (x - label.bounds.width / 2)
         }
-        // The text's leading edge follows the glass's: from the host's start as the bar rests
-        // (past Page Appearance's room) to the small pill's inset, as far from the glass's
-        // leading edge as the widening has gone. Where a line fits whole, it starts where it is
-        // centred instead (`leadStart`).
-        let edge = restingHostLeft + (lead - restingHostLeft) * e
+        // The text's leading edge follows the glass's: from where the resting label starts in
+        // the glass (past Page Appearance's room; it keeps its room centred as the glass widens)
+        // to the small pill's inset, as far as the widening has gone. Where a line fits whole,
+        // it starts where it is centred instead (`leadStart`).
+        let restLeft = hostLabel.center.x - rest / 2
+        let edge = restLeft + (lead - restLeft) * e
         let leadWidth = k * restLead.width * (1 - crossover) + m * wideLead.width * crossover
         let hostOnGlass = onGlass(wideHost, wideTransform, hostStart)
         // The lead at the edge, or where the line puts it once the line fits; the host after it,
@@ -3277,10 +3271,12 @@ nonisolated private final class HiddenAttachment: NSTextAttachment {
 /// glass while only opacities change: nothing draws per frame and nothing is masked
 /// (`docs/ui-motion.md`). The strips tile the image on its own pixels (their edges fall between
 /// its pixels, and a layer's edges are not antialiased), so every pixel of the host is drawn once.
-private final class HostReveal: UIView {
+final class HostReveal: UIView {
     /// The strips over the head, in this view's points (the label's), and the strip past them.
     private var strips: [(layer: CALayer, mid: CGFloat)] = []
     private let rest = CALayer()
+    /// The image the strips show, its frame in this view's points, and its scale.
+    private var image: (image: CGImage, frame: CGRect, scale: CGFloat)?
     /// The label drawing the generation the image was made from (`HostLabel.drawGeneration`).
     private(set) var source: (label: ObjectIdentifier, generation: Int, from: CGFloat, to: CGFloat)?
 
@@ -3297,6 +3293,7 @@ private final class HostReveal: UIView {
     /// rest past them in one. Made as the widening starts, and again only if the label drew again.
     func load(_ label: HostLabel, from: CGFloat, to: CGFloat) {
         guard let (image, frame) = label.snapshot() else { return }
+        self.image = (image, frame, label.contentScaleFactor)
         source = (ObjectIdentifier(label), label.drawGeneration, from, to)
         #if DEBUG
         loadsForTest += 1
@@ -3347,6 +3344,51 @@ private final class HostReveal: UIView {
     }
 
     #if DEBUG
+    /// The strips as one image with each strip's opacity applied to its columns, shown in one
+    /// layer instead of the strips: what the strips show where they tile the image's pixels, as
+    /// the screen's compositor draws them (its layer edges are not antialiased). A software
+    /// render (`CALayer.render(in:)`, the tests') antialiases every layer's edges, which would
+    /// blend each strip's edge columns twice.
+    var compositedForTest = false {
+        didSet {
+            guard compositedForTest != oldValue else { return }
+            composite.removeFromSuperlayer()
+            for (layer, _) in strips { layer.isHidden = compositedForTest }
+            rest.isHidden = compositedForTest
+            // Before the first strip (a lead the line leaves clear) nothing shows.
+            let head = (image?.frame.minX ?? 0, strips.first?.layer.frame.minX ?? rest.frame.minX, Float(0))
+            guard compositedForTest, let image, let baked = Self.baked(image.image, opacities: [head] + strips.map {
+                ($0.layer.frame.minX, $0.layer.frame.maxX, $0.layer.opacity)
+            }, frame: image.frame, scale: image.scale) else { return }
+            composite.contents = baked
+            composite.contentsScale = image.scale
+            composite.frame = image.frame
+            layer.addSublayer(composite)
+        }
+    }
+    private let composite = CALayer()
+
+    /// `image` with the columns between each span's ends (this view's points) at its opacity.
+    private static func baked(_ image: CGImage, opacities: [(CGFloat, CGFloat, Float)], frame: CGRect, scale: CGFloat) -> CGImage? {
+        let w = image.width, h = image.height
+        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let context = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: space,
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+              let data = context.data else { return nil }
+        context.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+        let pixels = data.bindMemory(to: UInt8.self, capacity: w * h * 4)
+        for (a, b, opacity) in opacities {
+            let from = max(0, Int(((a - frame.minX) * scale).rounded())), to = min(w, Int(((b - frame.minX) * scale).rounded()))
+            guard from < to else { continue }
+            for y in 0..<h {
+                for x in from..<to {
+                    for c in 0..<4 { pixels[(y * w + x) * 4 + c] = UInt8((Float(pixels[(y * w + x) * 4 + c]) * opacity).rounded()) }
+                }
+            }
+        }
+        return context.makeImage()
+    }
+
     private(set) var loadsForTest = 0
     var scaleForTest: CGFloat { strips.first?.layer.contentsScale ?? rest.contentsScale }
     /// The strips' opacities, first to last, and the rest's.

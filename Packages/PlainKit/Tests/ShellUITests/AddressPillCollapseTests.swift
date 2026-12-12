@@ -270,7 +270,7 @@ struct AddressPillCollapseTests {
             content.window?.layoutIfNeeded()
             let labels = content.subviews.compactMap { $0 as? HostLabel }
             // The shared line's reveal (not a label): hidden where one label is drawn alone.
-            let others = content.subviews.filter { !($0 is HostLabel) && String(describing: type(of: $0)) == "HostReveal" }
+            let others = content.subviews.filter { $0 is HostReveal }
             let saved = labels.map { ($0.isHidden, $0.alpha, $0.part, $0.contentScaleFactor, $0.transform, $0.center, $0.plainLineForTest) }
             let savedOthers = others.map { ($0.isHidden, $0.transform) }
             func alone(_ only: HostLabel) {
@@ -301,17 +301,16 @@ struct AddressPillCollapseTests {
                 label.setNeedsDisplay()
             }
             Self.display(labels)
+            // The shared line's strips as the screen's compositor shows them (`compositedForTest`).
+            let reveals = content.subviews.compactMap { $0 as? HostReveal }
+            for reveal in reveals { reveal.compositedForTest = true }
+            defer { for reveal in reveals { reveal.compositedForTest = false } }
             let format = UIGraphicsImageRendererFormat()
             format.scale = scale
             let image = UIGraphicsImageRenderer(bounds: content.bounds, format: format).image { context in
                 (lightLetters ? UIColor.black : UIColor.white).setFill()
                 context.fill(content.bounds)
-                // Layer edges unantialiased, as the screen's compositor draws them (a layer's
-                // `allowsEdgeAntialiasing` is off): the shared line's strips tile its pixels there,
-                // where this software render would otherwise blend each strip's edge twice.
-                context.cgContext.setShouldAntialias(false)
                 content.layer.render(in: context.cgContext)
-                context.cgContext.setShouldAntialias(true)
                 if lightLetters {
                     // (`fill(_:)` alone copies, whatever the context's blend mode.)
                     UIColor.white.setFill()
@@ -441,9 +440,9 @@ struct AddressPillCollapseTests {
                 return (start, (label.caretX(at) ?? start) - start)
             }
             let restLead = lead(host, restFit, restIndex), wideLead = lead(wide, wideFit, index)
-            // The leading edge: from the host's start as the bar rests to the small pill's inset,
-            // as far from the glass's leading edge as the widening has gone.
-            let restLeft = pill.restingHostLeftForTest, inset = pill.hostInsetForTest
+            // The leading edge: from where the resting label starts in the glass (as laid out, its
+            // room centred) to the small pill's inset, as far as the widening has gone.
+            let restLeft = host.center.x - host.bounds.width / 2, inset = pill.hostInsetForTest
             let edge = restLeft + (inset - restLeft) * e
             let leadWidth = restScaleNow * restLead.width * (1 - e) + wideScaleNow * wideLead.width * e
             let hostOnGlass = wideCenter.x + widePlaced.tx + widePlaced.a * (hostCaret - wide.bounds.width / 2)
@@ -587,7 +586,8 @@ struct AddressPillCollapseTests {
                 let line = String(format: "e %.2f: first ink %.2f, edge %.2f, line %.2f (%@), allowed %.2f to %.2f",
                                   e, firstX, check.edge, check.lineStart, cut ? "cut" : "whole", check.edge, latest)
                 notes.append(line)
-                if firstX < min(check.edge, inset) - 0.5 || firstX > latest + 0.5 { failing.append(line) }
+                // (A glyph's ink starts up to a point and a half past its origin: its side bearing.)
+                if firstX < min(check.edge, inset) - 0.5 || firstX > latest + 1.5 { failing.append(line) }
             }
             Attachment.record(notes.joined(separator: "\n"), named: "\(name)-leading-edge-\(Int(scale))x.txt")
             #expect(failing.isEmpty, "\(name) at \(scale)x: the text leaves the pill's start empty: \(failing)")

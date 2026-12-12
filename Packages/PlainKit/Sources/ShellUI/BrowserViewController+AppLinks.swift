@@ -160,6 +160,7 @@ extension BrowserViewController {
             open(externalURL: url, source: source)
             return .nothing
         }
+        let messagesGeneration = sidePaneUI.messagesGeneration
         // A post frame's tab may move on while iOS is asked (an address typed, Back): the link
         // then loads nothing over what the user chose.
         let frameTab: Tab? = if case .frameExit(let id) = source { session.tabs.existingTab(id) } else { nil }
@@ -182,7 +183,8 @@ extension BrowserViewController {
             if isShowingGallery { dismissGalleryFading() }
             endAddressEditing()
             // The link's page takes the screen: Messages over it gives it back.
-            givePageItsRoom(for: .outside)
+            // If Messages was opened or closed while iOS answered, that newer choice stands (second round 31).
+            if sidePaneUI.messagesGeneration == messagesGeneration { givePageItsRoom(for: .outside) }
             let previous = currentTab
             // After the tab on screen, in its mode and profile; with none (the start screen), a
             // tab of the window's mode.

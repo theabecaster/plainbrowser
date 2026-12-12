@@ -28,6 +28,21 @@ final class SilentAppLinkOpener: AppLinkOpening {
         return false
     }
 }
+
+/// `-PlainAppLinkAnswer late` (or `late:<ms>`, e.g. `late:6000`): the check sleeps 1.5 s (or the
+/// given milliseconds) and answers false, so actions taken while iOS answers can be tested.
+final class LateAppLinkOpener: AppLinkOpening {
+    private let delay: Duration
+
+    init(delay: Duration = .seconds(1.5)) {
+        self.delay = delay
+    }
+
+    func openInApp(_ url: URL) async -> Bool {
+        try? await Task.sleep(for: delay)
+        return false
+    }
+}
 #endif
 
 /// Links that belong to an app, for the whole process (docs/research/app-links.md): the app
@@ -62,9 +77,24 @@ public final class AppLinkCenter {
     init(opener: (any AppLinkOpening)? = nil) {
         #if DEBUG
         if opener == nil, let index = ProcessInfo.processInfo.arguments.firstIndex(of: "-PlainAppLinkAnswer"),
-           ProcessInfo.processInfo.arguments.dropFirst(index + 1).first == "never" {
-            self.opener = SilentAppLinkOpener()
-            return
+           let answer = ProcessInfo.processInfo.arguments.dropFirst(index + 1).first {
+            switch answer {
+            case "never":
+                self.opener = SilentAppLinkOpener()
+                return
+            case "late":
+                self.opener = LateAppLinkOpener()
+                return
+            case let value where value.hasPrefix("late:"):
+                if let ms = Int(value.dropFirst(5)), ms >= 0 {
+                    self.opener = LateAppLinkOpener(delay: .milliseconds(ms))
+                } else {
+                    self.opener = LateAppLinkOpener()
+                }
+                return
+            default:
+                break
+            }
         }
         #endif
         self.opener = opener ?? LiveAppLinkOpener()

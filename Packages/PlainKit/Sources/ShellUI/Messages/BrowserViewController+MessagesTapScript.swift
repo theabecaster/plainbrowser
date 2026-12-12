@@ -10,6 +10,7 @@ import WebEngine
 // message tab open [while] the button shows open"). After its taps a run may go on: `d<ms>` asks
 // for the page back that long later, as Messages' Done and its pane's close button do; `l<ms>`
 // taps a link in the chat (the address after `-PlainMessagesTapsLink`), as a bubble sends it;
+// `c<ms>` sends that address as a Site Comments link does (`openLink(from: .comments)`: iOS is asked first).
 // `n<ms>` and `b<ms>` open that address from a link's menu, in a new tab or in the background;
 // `s<ms>` swipes Messages away (the pane's divider to the edge; Done over the window).
 // `t<ms>` taps the button once more. `w<ms>` steps the pane's divider one width (wider, or
@@ -146,6 +147,9 @@ extension BrowserViewController {
                         if isMessagesOpen { chat?.onOpenLink?(link) }
                         // Over the page it gives the page back; beside it, it stays.
                         if !messagesShowsInPane { want = false }
+                    } else if step.op == "c", let link {
+                        // A link sent as Site Comments sends it: asks iOS first, then opens a tab.
+                        Task { await self.openLink(link, from: .comments) }
                     } else if step.op == "s" {
                         // A swipe that sends Messages away: the pane's divider flung to the edge,
                         // as a drag does, through the divider's own gate (refused while the pane

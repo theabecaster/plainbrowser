@@ -878,6 +878,7 @@ extension BrowserViewController {
         }
         state.isOfferingCardToApp = true
         let offer = state.cardOfferGeneration
+        let messagesGeneration = sidePaneUI.messagesGeneration
         // The page beside (or under) Messages now, and how many pages had been asked of it.
         let page = currentTab
         let pageRequests = page?.pageRequests
@@ -893,9 +894,11 @@ extension BrowserViewController {
             self.messagesUI.isOfferingCardToApp = false
             // A page asked for meanwhile (a tab picked, an address, a page from outside) is the
             // newer intent: the post does not open over it.
-            // So does Messages closed or another section in the pane meanwhile (Codex r54), and
-            // any page asked of that tab, by whatever door (Codex r55).
+            // So does Messages closed or left for another section meanwhile, even if opened again
+            // (Codex r54, second round 31), and any page asked of that tab, by whatever door
+            // (Codex r55).
             guard !opened, let controller, self.messagesUI.cardOfferGeneration == offer, self.isMessagesOpen,
+                  self.sidePaneUI.messagesGeneration == messagesGeneration,
                   self.currentTab === page, self.currentTab?.pageRequests == pageRequests,
                   viewerPage?.pageRequests == viewerRequests else { return }
             self.messagesOpenPostInPlain(post, from: controller)

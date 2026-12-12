@@ -401,6 +401,83 @@ final class MessagesButtonTapsTests: XCTestCase {
         app.terminate()
     }
 
+    /// Two taps in one turn open and close Messages, a Site Comments link is sent at once, and the
+    /// button opens Messages 150 ms later while iOS takes 1.5 s to answer no app (second round 31):
+    /// the newer Messages choice stands (Messages stays open), while the link's tab still opens.
+    func testALinkAnsweredLateLeavesMessagesAsLastAsked() throws {
+        let script = "2@0c0t150"
+        let app = launch([
+            "-PlainAppLinkAnswer", "late",
+            "-PlainMessagesTaps", script,
+            "-PlainMessagesTapsLink", "http://" + server.address("/a"),
+        ])
+        let text = finish(app, runs: script)
+        check(text)
+        let line = try XCTUnwrap(text.split(separator: "\n").first { $0 != "done" })
+        func value(_ key: String) -> String? {
+            line.split(separator: " ").first { $0.hasPrefix(key + "=") }.map { String($0.dropFirst(key.count + 1)) }
+        }
+        XCTAssertEqual(value("want"), "1", "the last intent was Messages open (\(line))")
+        XCTAssertEqual(value("owner"), "1", "Messages stays open after the late link answer (\(line))")
+        XCTAssertEqual(value("shown"), "1", "Messages stays on screen (\(line))")
+        // One tab at the start; the link still opens its tab (start + 1).
+        XCTAssertEqual(value("tabs"), "2", "the link's tab still opened (\(line))")
+        app.terminate()
+    }
+
+    /// A post card tapped in the side pane whose app check answers late (6 s) while the person
+    /// switched the pane to History and back to Messages (second round 31): a control tap first
+    /// proves the card opens the post viewer when nothing changes, then the race switches away and
+    /// back before iOS answers — leaving Messages ends the card offer even though Messages is open
+    /// again when iOS answers, so the stale post viewer does not open over the page. Wide windows
+    /// only (where Messages shows in the side pane).
+    func testAPostAnsweredLateDoesNotOpenAfterMessagesLeftAndCameBack() throws {
+        let origin = "http://" + server.address("")
+        let app = XCUIApplication.introSeen()
+        app.launchArguments += [
+            "-PlainMessagesDesign", "standard", "-PlainMessagesOpen", "conversation:3", "-PlainPostViewTestSite", origin,
+            "-PlainFixturePost", origin + "/post/www.instagram.com/p/ABC123/", "-PlainAppLinkAnswer", "late:6000",
+        ]
+        app.launch()
+        defer { app.terminate() }
+        let window = app.windows.firstMatch
+        XCTAssertTrue(window.waitFor(timeout: 10))
+        try XCTSkipUnless(window.frame.width >= 600, "needs a wide window: the Duo's inner screen or an iPad (window is \(Int(window.frame.width)) pt wide)")
+        let chat = app.descendants(matching: .any)["chat.conversation"].firstMatch
+        XCTAssertTrue(chat.waitFor(timeout: 30), "the chat beside the page")
+        if app.keyboards.firstMatch.exists {
+            app.closeSearchSheet()
+            XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5), "the search sheet closed")
+            pause(1)
+        }
+        let card = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Ivy Tran")).firstMatch
+        XCTAssertTrue(card.waitFor(timeout: 10), "the post's card")
+        let history = app.buttons["sidePane.section.history"].firstMatch
+        let messages = app.buttons["sidePane.section.messages"].firstMatch
+        XCTAssertTrue(history.waitFor(timeout: 5), "the pane's History section")
+        XCTAssertTrue(messages.waitFor(timeout: 5), "the pane's Messages section")
+        // Control: tapping the card with nothing else happening opens the viewer after the 6 s answer.
+        let viewer = app.descendants(matching: .any)["postViewer"].firstMatch
+        app.tapMiddle(of: card)
+        XCTAssertTrue(viewer.waitFor(timeout: 12), "the card opens the viewer when nothing changed")
+        let close = app.buttons["postViewer.close"].firstMatch
+        XCTAssertTrue(close.waitFor(timeout: 5), "the post viewer's close button")
+        app.tapMiddle(of: close)
+        let closed = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in !viewer.exists && app.showsInWindow(chat) }, object: nil)
+        XCTAssertEqual(fastWait(for: [closed], timeout: 10), .completed, "closing the viewer leaves the chat beside the page")
+        // Race: tap the card, then switch to History and back to Messages before the 6 s check answers.
+        let start = Date()
+        app.tapMiddle(of: card)
+        history.tap()
+        messages.tap()
+        let elapsed = Date().timeIntervalSince(start)
+        XCTAssertLessThan(elapsed, 5, "the switch landed before iOS answered (\(elapsed) s)")
+        // Wait past the 6 s late answer so a stale open would have shown the viewer.
+        pause(8)
+        XCTAssertFalse(viewer.exists, "the stale post viewer did not open after Messages left and came back")
+        XCTAssertTrue(chat.exists, "Messages is back in the pane")
+    }
+
     /// A link's menu while Messages is open (the post viewer's page over a chat): Open in New Tab
     /// brings the page to the front, so Messages over it closes; Open in Background keeps
     /// Messages, and the tab waits behind. Beside the page (the pane) Messages stays for both.

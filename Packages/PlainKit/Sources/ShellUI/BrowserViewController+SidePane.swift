@@ -21,6 +21,10 @@ final class SidePaneUIState {
     /// fold. On Messages, where the pane cannot show, Messages fills the window instead.
     private(set) var isRequested = false
     private(set) var section: SidePaneSection = .reader
+    /// Counts flips of "open on Messages" (`isRequested && section == .messages`), bumped only by
+    /// `set(requested:section:)`, so an async link or card check can tell Messages changed state
+    /// while iOS answered.
+    private(set) var messagesGeneration = 0
     /// The window draws what follows from the state (the bar, Messages' surface), in the same
     /// turn as the change. Set by the window.
     var onChange: () -> Void = {}
@@ -31,8 +35,10 @@ final class SidePaneUIState {
         let requested = requested ?? isRequested
         let section = section ?? self.section
         guard requested != isRequested || section != self.section else { return }
+        let wasMessages = isRequested && self.section == .messages
         isRequested = requested
         self.section = section
+        if (isRequested && self.section == .messages) != wasMessages { messagesGeneration += 1 }
         onChange()
     }
 

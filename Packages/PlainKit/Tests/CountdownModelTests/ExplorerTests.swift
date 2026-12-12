@@ -333,7 +333,8 @@ struct ExplorerTests {
         #expect(!w.quiescentFailures(0, cfg).contains { $0.property == "unmatchedCardEnds" })
         let (done, finished) = w.completed(cfg)
         #expect(finished)
-        #expect(!done.phones[0].cards.contains(where: \.stray), "the card stayed after S's send failed")
+        let strayLeft = done.phones[0].cards.contains { $0.stray }
+        #expect(!strayLeft, "the card stayed after S's send failed")
         #expect(done.alwaysFailures(cfg).isEmpty && done.eventualFailures(cfg).isEmpty,
                 "\(done.alwaysFailures(cfg) + done.eventualFailures(cfg))")
         var broken = w

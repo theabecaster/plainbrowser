@@ -20,8 +20,8 @@
 #   --local      run on this Mac even when PLAIN_TEST_HOST is set.
 #   --no-build   reuse the last scripts/build.sh output (build/sim).
 #   --resizable  skip Device Hub: the Duo's inner rows use the resizable window stand-in.
-#   --app-arg <arg>  pass <arg> to the app on every launch (repeatable; Debug switches such as
-#                -PlainIdleProbe). With -PlainIdleProbe the probe's log comes back as
+#   --app-arg <arg>  pass <arg>, one word, to the app on every launch, the window warm-up's
+#                too (repeatable; Debug switches such as -PlainIdleProbe). With -PlainIdleProbe the probe's log comes back as
 #                <out>/<row>/plain-idle-probe.log (docs/development.md).
 #   -only-testing:PlainUITests/<Class>[/<test>]   the tests to run (repeatable). Without a
 #                capture test among them, the default capture test runs too. Default:
@@ -103,9 +103,12 @@ while (( $# )); do
     --sheets-only) sheets_only=1 ;;
     --no-build) build=0; forward+=$1 ;;
     --resizable) resizable=1; forward+=$1 ;;
-    --app-arg) app_args+=$2; forward+=($1 $2); shift ;;
+    --app-arg)
+      # One word each: the test runner splits PLAIN_MATRIX_ARGS on spaces (IsolatedApplication).
+      [[ -n ${2:-} && $2 != *[[:space:]]* ]] || { print -u2 -r -- "--app-arg takes one word: '${2:-}'"; exit 1; }
+      app_args+=$2; forward+=($1 $2); shift ;;
     -only-testing:*) tests+=$1; forward+=$1 ;;
-    -h|--help) sed -n '2,37p' $0; exit 0 ;;
+    -h|--help) sed -n '2,43p' $0; exit 0 ;;
     *) print -u2 "unknown argument: $1 (see --help)"; exit 1 ;;
   esac
   shift
@@ -386,7 +389,7 @@ for row in $rows; do
   if [[ -n $held ]]; then
     # A new install's first scene comes up full screen whatever its size restrictions say: one
     # run of the warm-up test first saves the window's scene, which the row's own run restores.
-    env TEST_RUNNER_PLAIN_MATRIX_ARGS="-PlainWindowSize $held" TEST_RUNNER_PLAIN_MATRIX_WINDOW=$held \
+    env TEST_RUNNER_PLAIN_MATRIX_ARGS="-PlainWindowSize $held${app_args:+ ${app_args[*]}}" TEST_RUNNER_PLAIN_MATRIX_WINDOW=$held \
       TEST_RUNNER_PLAIN_MATRIX_ORIENTATION=$orientation \
       xcodebuild -project Plain.xcodeproj -scheme Plain -destination "id=$udid" -derivedDataPath build/sim \
       -only-testing:PlainUITests/IPadCaptureTests/testCapture0WindowWarmUp test-without-building \

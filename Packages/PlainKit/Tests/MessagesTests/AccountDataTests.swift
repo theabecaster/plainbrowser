@@ -985,14 +985,16 @@ import Testing
         await ana2.engine.setActive(true)
         try await eventually("ana2's stream waits") { await server.waitingCount("GET /v1/events") == 1 }
         try await eventually("ana2 read the log so far") {
-            await ana2.texts(in: chat) == ["first words"] && !(await ana2.engine.historyReading)
+            let texts = await ana2.texts(in: chat), reading = await ana2.engine.historyReading
+            return texts == ["first words"] && !reading
         }
 
         // ana1's upload lands; its notice reaches only open streams, not ana2's.
         let logged = await server.historyCount("ana")
         await server.release("POST /v1/history/records")
         try await eventually("ana1's upload landed") {
-            await server.historyCount("ana") > logged && (await server.waitingCount("POST /v1/history/records")) == 0
+            let count = await server.historyCount("ana"), waiting = await server.waitingCount("POST /v1/history/records")
+            return count > logged && waiting == 0
         }
 
         await server.release("GET /v1/events")
@@ -1005,7 +1007,7 @@ import Testing
         try await eventually("ana2 offline") { await ana2.probe.connection != .connected }
         try await online(ana2)
         try await eventually("ana2 read the log again") { await server.count("GET /v1/history/records") > readsBefore }
-        try await eventually("ana2's read ended") { !(await ana2.engine.historyReading) }
+        try await eventually("ana2's read ended") { await ana2.engine.historyReading == false }
         #expect(await ana2.texts(in: chat) == ["first words", "hello"], "no duplicates after a reconnect")
         await stop(ana1, ana2, ben)
     }

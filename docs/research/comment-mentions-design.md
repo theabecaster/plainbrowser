@@ -620,7 +620,7 @@ mode change first and no opener.
 | Offline at the tap | The chat path |
 | The network drops after the check | "You're offline." / "Site Comments couldn't load." with Try Again |
 | The page moved, redirects, 404s | The tab shows what the site serves; the sheet stays on the card's host |
-| Wide layouts (Duo inner, iPad) | The focused pane; the centered form sheet; the side pane untouched |
+| Wide layouts (Duo inner, iPad) | The centered form sheet; the page as a tab of its own, alone in the window, as any new tab from a split (docs/state-rules.md, "A split's focused pane"); a split stays an entry with both halves untouched (lead, 2026-12-11) |
 | Several windows (iPad) | The front window when the route runs |
 | Cold start | The route runs after the saved tabs load |
 | Signed out, or another account | The chat path |
@@ -836,7 +836,7 @@ Friend's device
 | 37 | Reply mentioned | Under its parent | existing + route |
 | 38 | Page redirects to another host | Sheet stays on the card's host | unit, route |
 | 39 | Nothing marked read | Unread count unchanged | engine |
-| 40 | Duo inner, iPad two windows | Focused pane; front window | UI test, matrix |
+| 40 | Duo inner, iPad two windows | A tab of its own, the split stays an entry; front window | UI test, matrix |
 | 41 | Old build receives a mention card | Comment card | fixture |
 | 42 | Stored card through outbox, store, UI model, snapshot | `mention.page` kept | engine |
 | 43 | Author's other devices | Self copy; counted | engine |

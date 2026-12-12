@@ -229,10 +229,11 @@ final class CommentMentionTapTests: XCTestCase {
 
     // MARK: Wide
 
-    /// Row 40: a wide window (the Duo's inner screen, an iPad) opens the page in the focused pane,
-    /// the thread as the centered form sheet; the other pane keeps its page. The split is Page A
-    /// beside Page B, B focused (Open in Other Pane); the card's page takes B's pane.
-    func test40_aWideWindowOpensInTheFocusedPane() throws {
+    /// Row 40: a wide window (the Duo's inner screen, an iPad) opens the thread as the centered
+    /// form sheet and the page as a tab of its own, alone in the window; the split stays an entry
+    /// with A and B untouched (docs/state-rules.md, "A split's focused pane"; lead, 2026-12-11).
+    /// The split is Page A beside Page B, B focused (Open in Other Pane).
+    func test40_aWideWindowOpensThePageAsATabOfItsOwn() throws {
         try skipUnlessAWideWindowIsPossible()
         let app = launch(thread: "shared", later: true)
         let window = app.windows.firstMatch
@@ -259,12 +260,21 @@ final class CommentMentionTapTests: XCTestCase {
         XCTAssertLessThan(form.width, window.frame.width, "a centered form sheet, not the whole window")
         attachEveryScreen("wide-found")
         closeSheet(app)
+        // The page arrives as a tab of its own, alone in the window; the split stays an entry
+        // (docs/state-rules.md, "A split's focused pane": a new tab from a split is its own).
         let page = app.webViews.staticTexts["Long Read"].firstMatch
         XCTAssertTrue(page.waitFor(timeout: 30), "the card's page loads")
-        XCTAssertGreaterThanOrEqual(page.frame.minX, paneB - 1, "in the focused pane, where Page B was")
-        XCTAssertTrue(pageA.exists && pageA.frame.maxX <= page.frame.minX, "the other pane keeps Page A")
-        XCTAssertFalse(pageB.exists, "the focused pane shows the card's page now")
+        XCTAssertLessThan(page.frame.minX, paneB - 1, "alone in the window, not in B's pane: \(page.frame)")
+        XCTAssertFalse(pageA.exists || pageB.exists, "neither half of the split is on screen")
+        let strip = app.otherElements["tabStrip"]
+        let split = strip.descendants(matching: .any).matching(identifier: "stripSplit").firstMatch
+        XCTAssertTrue(split.waitFor(timeout: 10), "the split is still an entry in the strip")
+        XCTAssertEqual(split.label, "Split, Plain Test A and Plain Test B", "A | B as they were")
         attachEveryScreen("wide-page")
+        // A and B untouched: the split's entry brings them back side by side, B where it was.
+        split.tap()
+        XCTAssertTrue(waitUntil(timeout: 10) { pageA.exists && pageB.exists && pageA.frame.maxX <= pageB.frame.minX }, "the split comes back")
+        XCTAssertEqual(pageB.frame.minX, paneB, accuracy: 1, "B in its pane")
     }
 
     /// Row 40, several windows (iPad): the route opens in the window in front when it runs; the

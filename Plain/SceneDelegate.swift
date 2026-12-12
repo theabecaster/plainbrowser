@@ -945,6 +945,8 @@ enum TestIsolationMarker {
     private static var switching = false
     /// Next Tab / Previous Tab presses that waited behind a running switch (Debug): `queued:N`.
     private static var queuedPresses = 0
+    /// The moments UI tests wait on, counted (`TestIsolation.note`, Debug): `ev:name=N;...`.
+    private static var events: [String: Int] = [:]
 
     static func install(in window: UIWindow) {
         guard TestIsolation.isActive else { return }
@@ -971,6 +973,10 @@ enum TestIsolationMarker {
             switching = now
             for marker in markers.allObjects { marker.accessibilityValue = value }
         }
+        TestIsolation.noted = { event in
+            events[event, default: 0] += 1
+            for marker in markers.allObjects { marker.accessibilityValue = value }
+        }
         BrowserWindow.tabSwitchQueued = {
             queuedPresses += 1
             for marker in markers.allObjects { marker.accessibilityValue = value }
@@ -989,7 +995,7 @@ enum TestIsolationMarker {
         let mode = TestIsolation.mode.rawValue
         let base = storeReady ? "\(mode) \(TestIsolation.storeReadyValue)" : mode
         #if DEBUG
-        return "\(base) keys:\(keyEvents) swiping:\(switching ? 1 : 0) queued:\(queuedPresses)"
+        return "\(base) keys:\(keyEvents) swiping:\(switching ? 1 : 0) queued:\(queuedPresses) ev:\(events.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: ";"))"
         #else
         return base
         #endif

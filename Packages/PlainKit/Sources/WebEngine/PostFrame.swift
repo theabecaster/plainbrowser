@@ -247,6 +247,7 @@ public final class PostFrame: EmbedObserver {
         guard let interval = loadInterval else { return }
         loadInterval = nil
         Signposts.signposter.endInterval(Signposts.postFrameLoad, interval, "\(how)")
+        TestIsolation.note("postFrameLoaded")
     }
 
     #if DEBUG

@@ -120,6 +120,9 @@ public actor TeamLogStore {
     /// read from before it is from before that erase was done, and is read again.
     private var grants = 0
     private var erase = Erase()
+    /// The newest delete whose file this store removed: a late event for it, or an older one, ends
+    /// nothing, since every lease from before it ended then (Codex r30, job 23).
+    private var erasedSerial: UInt64 = 0
     /// The log the erase runs for (the signed-in account's), and how its chats close.
     private var target: URL?
     private var close: (@MainActor @Sendable (Set<Int>) -> Void)?
@@ -295,6 +298,7 @@ public actor TeamLogStore {
         changes += 1
         generation += 1
         erase = Erase()
+        erasedSerial = 0
         target = nil
         close = nil
         eraseAgain = false
@@ -321,6 +325,9 @@ public actor TeamLogStore {
     /// - Returns: the leases that ended: the service closes their chats.
     @discardableResult
     public func deleted(_ url: URL, through token: String? = nil) -> Set<Int> {
+        // A late event for a delete whose file is already gone: a valid lease now was given after.
+        // (A token from before serials, 0, takes the usual path.)
+        if let token, case let serial = TeamEraseToken.serial(token), serial > 0, serial <= erasedSerial { return [] }
         let before = files[url] ?? Leases()
         if let token {
             _ = owe(url, token: token)
@@ -412,6 +419,7 @@ public actor TeamLogStore {
             // A newer delete: the older one's waiting chats were from before it (`owe` dropped them).
             if erase.unsettled != token { erase.unsettled = nil }
             guard remover(url) else { return .later }
+            erasedSerial = max(erasedSerial, TeamEraseToken.serial(token))
             await acknowledge(token)
             guard generation == started else { return .next }
             // Read again now: none settles, a newer delete goes on. The same token again means the

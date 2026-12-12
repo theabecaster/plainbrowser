@@ -309,6 +309,26 @@ import Testing
         #expect(read(file) == Log(text: "since"), "the chat opened since lost its entries")
     }
 
+    /// Job 23: the service read "owed" before the erase ran, and its event acts after the erase is
+    /// done and a chat opened again: that chat's lease (given after the file went) stays.
+    @Test func aLateDeleteEventAfterItsEraseEndsNothing() async throws {
+        let (folder, file) = try setUp()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let world = World()
+        let store = store(world)
+        let (_, before) = await store.open(file)
+        world.stored = .owed("1.a")
+        await store.eraseIfOwed(file, close: world.close)
+        await store.erased()
+        #expect(world.closes.flatMap { $0 } == [before], "the erase did not close the chat from before the delete")
+        let (_, since) = await store.open(file)
+        #expect(since > 0)
+        let ended = await store.deleted(file, through: "1.a")
+        #expect(ended.isEmpty, "a late event ended \(ended), given after its erase")
+        await store.write(Log(text: "since"), to: file, lease: since, revision: 1)
+        #expect(read(file) == Log(text: "since"), "the chat opened after the erase cannot save")
+    }
+
     /// Codex r29: the engine closes the gate and removes a signed-out account's files before the
     /// service hears of it; an open under way then gets nothing and makes no folder, and nothing
     /// opens until an account is ready again.

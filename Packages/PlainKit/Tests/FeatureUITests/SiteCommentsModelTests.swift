@@ -634,9 +634,10 @@ import Testing
         client.likeFailure = .changed(.off)
         let model = model(client)
         await model.load()
-        client.pages = [:]
+        client.readError = .off(.host)
         model.toggleLike(ana)
-        await until { model.phase != .thread && model.phase != .loading }
+        await until { model.phase == .off(.host) }
+        #expect(model.phase == .off(.host))
         #expect(model.threads.isEmpty)
         model.close()
     }
@@ -2881,6 +2882,151 @@ import Testing
         #expect(fixture.openedAt == fixtureTarget)
         #expect(fixture.threads.map(\.id) == initialIDs)
         #endif
+    }
+
+    /// Codex round 56, item 1: an `.off` action answer followed by a transient read failure keeps
+    /// the displayed window, kept posts and card target and retries with backoff until answered.
+    @Test func row_c56_1_offActionFollowedByTransientReadFailureKeepsWindowAndRetries() async {
+        let client = Client()
+        let base = Date(timeIntervalSince1970: 1_700_000_000)
+        let cardComment = SiteComment(authorID: "c", handle: "clara", body: "opened from card", created: base)
+        let parent = SiteComment(authorID: "a", handle: "ana", body: "root", created: base.addingTimeInterval(1), replyCount: 25)
+        let replies = (1...25).map { i in
+            SiteComment(authorID: "u\(i)", handle: "u\(i)", body: "reply \(i)", created: base.addingTimeInterval(TimeInterval(10 + i)))
+        }
+        client.pages = [
+            nil: SiteCommentsPage(comments: [parent, sam], next: "p2"),
+            "p2": SiteCommentsPage(comments: [cardComment], next: nil),
+        ]
+        client.repliesByParent = [
+            parent.id: [
+                nil: SiteCommentsPage(comments: Array(replies[0..<20]), next: "20"),
+                "20": SiteCommentsPage(comments: Array(replies[20..<25]), next: nil),
+            ],
+        ]
+        client.stored = [cardComment.id: (cardComment, nil)]
+
+        let model = model(client, openAt: cardComment.id)
+        model.restoreRetry = .zero
+        defer { model.close() }
+        await model.load()
+        model.toggleReplies(of: parent.id)
+        await until { model.threads[1].didLoadReplies && model.isIdleForTesting }
+
+        let postedID = UUID()
+        client.enqueueID(postedID)
+        model.reply(to: model.threads[1].root)
+        model.draft = "kept reply"
+        model.post()
+        await until { !model.isPosting && model.windowReadsForTesting >= 1 && model.isIdleForTesting }
+        #expect(model.threads.map(\.id) == [cardComment.id, parent.id, sam.id])
+        #expect(model.threads[1].replies.last?.id == postedID)
+        #expect(model.openedAt == cardComment.id)
+
+        // Action answers `.off`, then reads fail transiently: window, kept post and card target stay while retrying.
+        client.likeFailure = .changed(.off)
+        client.readError = .failed(.offline)
+        let readsBefore = client.reads.count
+        let windowReadsBefore = model.windowReadsForTesting
+        model.toggleLike(sam)
+        await until { client.reads.count >= readsBefore + 2 }
+        #expect(model.phase == .thread, "transient read failure after .off keeps the thread")
+        #expect(model.threads.map(\.id) == [cardComment.id, parent.id, sam.id], "rows and card target stay")
+        #expect(model.threads[1].replies.last?.id == postedID, "kept post stays")
+        #expect(model.openedAt == cardComment.id)
+        #expect(!model.isIdleForTesting, "window retry loop stays active")
+
+        // When the server answers with the thread still on, the retry refreshes and preserves everything.
+        client.readError = nil
+        await until { model.windowReadsForTesting > windowReadsBefore && model.isIdleForTesting }
+        #expect(model.phase == .thread)
+        #expect(model.threads.map(\.id) == [cardComment.id, parent.id, sam.id])
+        #expect(model.threads[1].replies.last?.id == postedID)
+        #expect(model.openedAt == cardComment.id)
+
+        // A second `.off` action with a transient failure that later answers `.off(.optedOut)` settles to off.
+        client.readError = .failed(.server)
+        let readsBeforeOff = client.reads.count
+        model.toggleLike(sam)
+        await until { client.reads.count >= readsBeforeOff + 2 }
+        #expect(model.phase == .thread)
+        #expect(model.threads.map(\.id) == [cardComment.id, parent.id, sam.id])
+
+        client.readError = .off(.optedOut)
+        await until { model.phase == .off(.optedOut) && model.isIdleForTesting }
+        #expect(model.phase == .off(.optedOut))
+        #expect(model.threads.isEmpty)
+    }
+
+    /// Codex round 56, item 2: account A posts a pending reply under a liked parent, then switches
+    /// to account B while a newer comment pushes that parent outside the loaded window; nothing of
+    /// A (neither the pending reply nor A's liked parent snapshot) appears for B.
+    @Test func row_c56_2_switchingAccountWithPendingReplyUnderLikedParentShowsNothingOfA() async {
+        let client = Client()
+        let base = Date(timeIntervalSince1970: 1_700_000_000)
+        let other = SiteComment(authorID: "o", handle: "otto", body: "top", created: base)
+        let parentLikedByA = SiteComment(
+            authorID: "a", handle: "ana", body: "liked parent", created: base.addingTimeInterval(1),
+            likeCount: 1, isLiked: true, replyCount: 1
+        )
+        var parentForB = parentLikedByA
+        parentForB.isLiked = false
+        let newerRoot = SiteComment(authorID: "n", handle: "nora", body: "newer root", created: base.addingTimeInterval(2))
+
+        client.pages = [
+            nil: SiteCommentsPage(comments: [other, parentLikedByA], next: "p2"),
+            "p2": SiteCommentsPage(comments: [sam], next: nil),
+        ]
+        client.repliesByParent = [parentLikedByA.id: [nil: SiteCommentsPage(comments: [leo], next: nil)]]
+
+        var currentID: String? = "acct-a"
+        let model = model(client, account: .signedIn(handle: "alice", hasConversations: true))
+        model.ownAccountID = { currentID }
+        defer { model.close() }
+        await model.load()
+        model.toggleReplies(of: parentLikedByA.id)
+        await until { model.threads[1].didLoadReplies && model.isIdleForTesting }
+        #expect(model.threads[1].root.isLiked, "account A liked the parent")
+
+        // Hold A's reply Post so it remains pending with a cached liked parent snapshot.
+        let postStarted = ReadGate(), postHold = ReadGate()
+        client.postStarted = postStarted
+        client.postHold = postHold
+        let pendingReplyID = UUID()
+        client.enqueueID(pendingReplyID)
+        model.reply(to: model.threads[1].root)
+        model.draft = "reply from A"
+        model.post()
+        await postStarted.wait()
+        #expect(model.threads[1].replies.last?.id == pendingReplyID)
+        #expect(model.threads[1].replies.last?.isPending == true)
+
+        // Switch to B while a newer top-level comment pushes `parent` onto page 2.
+        client.pages = [
+            nil: SiteCommentsPage(comments: [newerRoot, other], next: "p2"),
+            "p2": SiteCommentsPage(comments: [parentForB, sam], next: nil),
+        ]
+        currentID = "acct-b"
+        model.accountChanged(.signedIn(handle: "bob", hasConversations: true))
+        await until { model.windowReadsForTesting >= 1 }
+        #expect(model.threads.map(\.id) == [newerRoot.id, other.id], "A's parent snapshot and pending reply do not show for B")
+        #expect(model.threads.allSatisfy { !$0.root.isLiked && $0.replies.allSatisfy { !$0.isLiked } }, "no filled heart from A")
+
+        // Release A's held Post (refused for the switched account): still nothing of A appears.
+        client.postFailure = .changed(.signedOut)
+        client.postStarted = nil
+        client.postHold = nil
+        await postHold.open()
+        await until { !model.isPosting && model.windowReadsForTesting >= 2 && model.isIdleForTesting }
+        #expect(model.threads.map(\.id) == [newerRoot.id, other.id])
+        #expect(model.threads.allSatisfy { !$0.root.isLiked && $0.replies.allSatisfy { !$0.isLiked } })
+
+        // Paging to page 2 as B loads B's truth for `parent` without A's heart or pending reply.
+        model.loadMore()
+        await until { !model.hasMore && model.isIdleForTesting }
+        #expect(model.threads.map(\.id) == [newerRoot.id, other.id, parentForB.id, sam.id])
+        #expect(!model.threads[2].root.isLiked, "B sees the parent unliked")
+        #expect(!model.threads[2].replies.contains { $0.id == pendingReplyID })
     }
 }
 #endif

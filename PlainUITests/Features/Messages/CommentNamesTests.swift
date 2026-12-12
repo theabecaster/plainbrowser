@@ -75,7 +75,11 @@ final class CommentNamesTests: XCTestCase {
         // comment opened at an id carries this mark; the thread alone would not).
         let opened = app.descendants(matching: .any)["siteComment.openedAt"].firstMatch
         XCTAssertTrue(opened.waitFor(timeout: 10), "the sheet opened at the row's comment")
-        XCTAssertTrue(opened.label.contains("Long reads are better in Reader here"), "that comment: \(opened.label)")
+        // Read the comment text on its child element so the row container does not repeat it to
+        // VoiceOver (Codex round 56, item 3).
+        let openedText = opened.descendants(matching: .any)
+            .matching(NSPredicate(format: "label CONTAINS %@", "Long reads are better in Reader here")).firstMatch
+        XCTAssertTrue(openedText.waitFor(timeout: 5), "that comment")
         XCTAssertFalse(list(app).exists, "the Passport gave way")
         XCTAssertTrue(sheet.waitForStableFrame(timeout: 5), "the sheet has settled")
         XCTAssertTrue(opened.waitForStableFrame(timeout: 5), "the opened comment has settled")

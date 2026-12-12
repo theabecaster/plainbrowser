@@ -643,12 +643,15 @@ public struct SiteCommentPerson: Identifiable {
         // Clear in-flight like state only on an identity change, not for `hasConversations` (Codex round 54, item 2).
         if identityChanged {
             (likesInFlight, confirmedLikes, snapshotParentIDs) = ([:], [:], [])
-            ownPosts = ownPosts.filter { $0.value.comment.isPending }
-            (hiddenDeletes, settledDeletes, handledDeleteRefusals, deletingTarget) = ([], [], [], nil)
+            // Drop the previous account's kept posts and parent snapshots so the new account's
+            // window read is the truth (Codex round 56, item 2).
+            (ownPosts, failedPost, mentionCountsRead) = ([:], nil, [:])
+            (hiddenDeletes, settledDeletes, activeDeletes, handledDeleteRefusals, deletingTarget) = ([], [], [:], [], nil)
         }
         withAnimation(SiteCommentsMotion.quick) {
             self.account = account
             if !isSignedIn { replyTarget = nil }
+            if identityChanged { (postFailure, limitEnds) = (nil, nil) }
             markOwn(clearLikes: identityChanged)
         }
         friendsChanged()
@@ -660,6 +663,7 @@ public struct SiteCommentPerson: Identifiable {
     /// unique. Hearts are not known for rows read signed out: a tap answers with the truth.
     private func markOwn(clearLikes: Bool = false) {
         for index in threads.indices {
+            if clearLikes { threads[index].posted = [] }
             threads[index].root = ownComment(threads[index].root, clearLikes: clearLikes)
             for reply in threads[index].replies.indices {
                 threads[index].replies[reply] = ownComment(threads[index].replies[reply], clearLikes: clearLikes)
@@ -1267,8 +1271,8 @@ public struct SiteCommentPerson: Identifiable {
                     self.ownPosts[stored.id] = .init(comment: stored, parent: entry.parent, order: entry.order)
                 }
                 withAnimation(SiteCommentsMotion.quick) {
-                    if wasPending, !self.hiddenDeletes.contains(pending.id), self.comment(pending.id)?.isPending == true {
-                        self.update(pending.id) { $0 = self.ownComment(stored) }
+                    if (wasPending || self.accountKey != asker), !self.hiddenDeletes.contains(pending.id), self.comment(pending.id)?.isPending == true {
+                        self.update(pending.id) { $0 = self.ownComment(stored, clearLikes: self.accountKey != asker) }
                     }
                     // Posted as the account that tapped; another account (or none) since then
                     // sees it as someone else's, as `accountChanged` made the pending row
@@ -1866,23 +1870,34 @@ public struct SiteCommentPerson: Identifiable {
 
     /// Bumps the generation counter and coalesces a window re-read so a burst of events causes one
     /// read; failed reads retry with backoff until answered (window re-read, lead decision).
-    private func refreshWindow() {
+    private func refreshWindow(delayFirst: Bool = false) {
         guard !isClosed, didStartLoad, phase == .thread || phase == .loading else { return }
         windowGeneration += 1
         windowDirty = true
         windowSleep?.cancel()
         guard windowTask == nil else { return }
         windowTask = Task { [weak self] in
-            await self?.runWindowLoop()
+            await self?.runWindowLoop(delayFirst: delayFirst)
             self?.windowTask = nil
         }
     }
 
-    private func runWindowLoop() async {
+    private func runWindowLoop(delayFirst: Bool = false) async {
         var wait = restoreRetry
+        var sleepBeforeRead = delayFirst
         while !isClosed, windowDirty {
             guard phase == .thread || phase == .loading else { windowDirty = false; return }
             let gen = windowGeneration
+            if sleepBeforeRead {
+                sleepBeforeRead = false
+                let sleep = Task { _ = try? await Task.sleep(for: wait) }
+                windowSleep = sleep
+                await sleep.value
+                windowSleep = nil
+                guard !isClosed else { return }
+                wait = gen != windowGeneration ? restoreRetry : min(wait * 2, FixedChoices.commentRestoreRetryCap)
+                if gen != windowGeneration { continue }
+            }
             windowDirty = false
             let plan = makeWindowPlan()
             let fetched = await SiteCommentsWindow.fetch(plan, client: client)
@@ -1930,10 +1945,17 @@ public struct SiteCommentPerson: Identifiable {
         do throws(SiteCommentsReadError) { result = .success(try await client.read(host: host, cursor: nil)) } catch { result = .failure(error) }
         guard !isClosed, !Task.isCancelled, gen == windowGeneration else { return }
         switch result {
-        case .failure:
-            applyFirstPage(result)
+        case .failure(.off(let off)):
+            spinner?.cancel()
+            applyFirstPage(.failure(.off(off)))
+            onFirstShown?()
+            onFirstShown = nil
+        case .failure(.failed):
+            // Keep the displayed window, kept posts and card target on a transient read failure
+            // and retry through the window loop with backoff (Codex round 56, item 1).
+            refreshWindow(delayFirst: true)
         case .success:
-            if phase == .thread { refreshWindow() } else { applyFirstPage(result) }
+            if didStartLoad, phase == .thread || phase == .loading { refreshWindow() } else { applyFirstPage(result) }
         }
     }
 

@@ -357,8 +357,8 @@ import Testing
             source.pages = [
                 .success(CommentNamesPage(rows: [Self.row(1), Self.row(2)], count: 2)),
                 .success(CommentNamesPage(rows: [Self.row(1), Self.row(2)], count: 2)),
-                // The read once the removal settles (done first: the server's own count).
-                .success(CommentNamesPage(rows: [Self.row(2)], count: 1)),
+                // The read once the removal settles: the server's own rows and count.
+                .success(refusalFirst ? CommentNamesPage(rows: [Self.row(1), Self.row(2)], count: 2) : CommentNamesPage(rows: [Self.row(2)], count: 1)),
             ]
             source.removals = [refusalFirst ? .failure(.offline) : .success(())]
             let removal = Gate(), reread = Gate()
@@ -460,6 +460,52 @@ import Testing
             #expect(model.value == (refused ? "3" : "2"), "the server's count once it settled")
             #expect(model.removalFailed == refused)
             #expect(model.rows == [Self.row(1)])
+        }
+    }
+
+    /// Codex round 36, item 1: a refused removal of the last loaded row while more pages wait
+    /// comes back here (the next page starts past it), and the list pages on.
+    @Test func aRefusedLastLoadedRowComesBack() async {
+        let source = Source()
+        source.pages = [
+            .success(CommentNamesPage(rows: [Self.row(1), Self.row(2)], cursor: "c1", count: 3)),
+            .success(CommentNamesPage(rows: [Self.row(3)], cursor: nil)),
+        ]
+        source.removals = [.failure(.offline)]
+        let model = PassportNamesModel(source: source)
+        await model.load()
+        await model.remove(Self.row(2))
+        #expect(model.rows == [Self.row(1), Self.row(2)], "back, though no loaded row is older")
+        #expect(model.value == "3")
+        await model.loadMore()
+        #expect(model.rows == [Self.row(1), Self.row(2), Self.row(3)])
+    }
+
+    /// Codex round 36, item 2: a removal that settles while a reread is out, both outcomes. The
+    /// list is read again once the reread comes back, so the count is the server's.
+    @Test func aRemovalSettlingDuringARereadKeepsTheCountTrue() async {
+        for refused in [false, true] {
+            let source = Source()
+            source.pages = [
+                .success(CommentNamesPage(rows: [Self.row(1), Self.row(2)], count: 2)),
+                .success(CommentNamesPage(rows: [Self.row(1), Self.row(2)], count: 2)),
+                .success(CommentNamesPage(rows: refused ? [Self.row(1), Self.row(2)] : [Self.row(2)], count: refused ? 2 : 1)),
+            ]
+            source.removals = [refused ? .failure(.offline) : .success(())]
+            let model = PassportNamesModel(source: source)
+            await model.load()
+            let gate = Gate()
+            source.readGate = gate
+            let reading = Task { await model.refresh() }
+            await until { source.reads.count == 2 }
+            await model.remove(Self.row(1))
+            gate.release()
+            await reading.value
+            await until { source.reads.count == 3 && model.phase == .loaded && model.value == (refused ? "2" : "1") }
+            #expect(source.reads.count == 3, "read again after the overlap")
+            #expect(model.value == (refused ? "2" : "1"))
+            #expect(model.rows == (refused ? [Self.row(1), Self.row(2)] : [Self.row(2)]))
+            #expect(model.removalFailed == refused)
         }
     }
 

@@ -86,6 +86,15 @@ public final class PassportNamesModel {
     /// A reread came back while a removal was out: its count may hold that removal or not, so
     /// the list is read again once every removal has settled (Codex round 35, item 3).
     @ObservationIgnored private var countUnsure = false
+    /// How many removals have settled for this list: a read that saw one settle meanwhile is
+    /// not sure of its count either (Codex round 36, item 2).
+    @ObservationIgnored private var settled = 0
+    /// The oldest row the loaded pages reached, removed or not: the cursor stands past it, so a
+    /// refused row up to it goes back here, never left to a page that will not bring it (Codex
+    /// round 36, item 1).
+    @ObservationIgnored private var reached: CommentNameRow?
+    /// The oldest row the loaded pages reached (tests: the loaded range).
+    var loadedThrough: CommentNameRow? { reached }
     /// Following the account and the phone's readiness (`startFollowing`).
     @ObservationIgnored private var follows = false
     /// A row tapped: the comment where it stands (a tab at the site, the sheet at the comment).
@@ -168,6 +177,7 @@ public final class PassportNamesModel {
         removed = []
         readsFirstPage = false
         countUnsure = false
+        reached = nil
         phase = .loading
     }
 
@@ -191,6 +201,7 @@ public final class PassportNamesModel {
         pagingFailed = false
         readsFirstPage = true
         defer { if mine == generation { readsFirstPage = false } }
+        let settledBefore = settled
         let state = Signposts.signposter.beginInterval(Signposts.commentsNamesList)
         defer { Signposts.signposter.endInterval(Signposts.commentsNamesList, state) }
         if phase != .loaded { phase = .loading }
@@ -199,11 +210,16 @@ public final class PassportNamesModel {
             guard mine == generation else { return }
             rows = shown(page.rows)
             cursor = page.cursor
+            reached = page.rows.last
             // A removal still out may or may not be in the server's count: taken as not yet,
-            // and read again once it settles.
+            // and read again once it settles; one that settled while this read was out, now.
             count = max(0, (page.count ?? page.rows.count) - removing.count)
-            if !removing.isEmpty { countUnsure = true }
             phase = .loaded
+            if !removing.isEmpty {
+                countUnsure = true
+            } else if settled != settledBefore {
+                Task { await load() }
+            }
         } catch CommentsError.notFound {
             guard mine == generation else { return }
             phase = .unavailable
@@ -226,6 +242,7 @@ public final class PassportNamesModel {
             let known = Set(rows.map(\.id))
             rows += shown(page.rows).filter { !known.contains($0.id) }
             self.cursor = page.cursor
+            if let last = page.rows.last { reached = last }
         } catch {
             guard mine == generation else { return }
             isPaging = false
@@ -252,6 +269,7 @@ public final class PassportNamesModel {
         }
         guard mine == epoch else { return }
         removing[row.commentID] = nil
+        settled += 1
         switch outcome {
         case .success, .failure(.notFound):
             // Done, or gone meanwhile: nothing shows the name, which is what was asked.
@@ -260,7 +278,7 @@ public final class PassportNamesModel {
         case .failure:
             if let count { self.count = count + 1 }
             // Back only where the loaded rows reach; past them, the next page brings it.
-            if !rows.contains(row), !hasMore || rows.contains(where: { isOlder($0, than: row) }) { putBack(row) }
+            if !rows.contains(row), !hasMore || reached.map({ !isOlder(row, than: $0) }) == true { putBack(row) }
             removalFailed = true
             Haptic.failed.play()
         }

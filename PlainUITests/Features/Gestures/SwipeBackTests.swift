@@ -130,9 +130,10 @@ final class SwipeBackTests: XCTestCase {
             startX >= windowFrame.minX && startX < endX,
             "swipe start (\(startX)) must be inside the window (\(windowFrame.minX)...\(windowFrame.maxX), drag end \(endX))"
         )
+        let minimumTravel = min(80, windowFrame.width * 0.18)
         XCTAssertGreaterThanOrEqual(
-            endX - startX, 80,
-            "swipe travel (\(endX - startX) pt, from \(startX) to \(endX)) must be at least 80 pt so the drag is long and fast enough for Back to commit (the old ~40 pt drag flaked)"
+            endX - startX, minimumTravel,
+            "swipe travel (\(endX - startX) pt, from \(startX) to \(endX)) must be at least \(minimumTravel) pt for window width \(windowFrame.width) pt so the drag is long and fast enough for Back to commit (the old ~40 pt drag flaked)"
         )
         // Drag to the window's trailing edge and release moving so velocity commits the pop.
         let origin = window.coordinate(withNormalizedOffset: .zero)

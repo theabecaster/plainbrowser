@@ -49,7 +49,11 @@ final class LargeContentViewerTests: XCTestCase {
             mark("more")
             more.press(forDuration: 2.0)
         }
-        XCTAssertTrue(app.buttons["menu.share"].waitFor(timeout: 3), "More opens")
+        let share = app.buttons["menu.share"]
+        XCTAssertTrue(share.waitFor(timeout: 3), "More opens")
+        // The sheet settles first: a tap above it while it still rises lands on its header (the
+        // address, which opens the field) on the smallest phones at this text size.
+        XCTAssertTrue(share.waitForStableFrame(), "the page sheet settled")
         attachMainScreen("more-after-hold")
         dismissMenu(app)
 

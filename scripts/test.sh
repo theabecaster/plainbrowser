@@ -303,9 +303,12 @@ run_tests() {
   notrun=(${(M)unpassed:#* not run})
   # A test the first run never reached that skipped itself on the second try ran: not a failure.
   # A test that failed and then skipped stays a failure.
-  local kept=() line
+  local kept=() line retryskips=()
   for line in $unpassed; do
-    [[ $line == *' skipped' ]] && (( ! ${fails[(Ie)${line% skipped}]} )) && continue
+    if [[ $line == *' skipped' ]] && (( ! ${fails[(Ie)${line% skipped}]} )); then
+      retryskips+=${line% skipped}
+      continue
+    fi
     kept+=$line
   done
   unpassed=($kept)
@@ -324,9 +327,18 @@ run_tests() {
       note "SKIPPED $label: all tests skipped themselves, a second try included ($bundle)"
       { python3 $results xcresult-skipped $bundle; python3 $results xcresult-skipped ${bundle:r}-rerun.xcresult; } | sed 's/^/  /' | tee -a $summary
     else
-      note "FLAKY $label: $first, then passed alone ($bundle)"
-      print -l -- ${asked/#/  } | tee -a $summary
-      print -l -- $asked | sed "s/^/$plan /" >> build/test/flaky.txt
+      # The tests that passed alone are the flaky ones; those that skipped themselves are named apart.
+      local passedalone=(${asked:|retryskips})
+      if (( ${#passedalone} )); then
+        note "FLAKY $label: $first, then passed alone${retryskips:+ (${#retryskips} skipped themselves)} ($bundle)"
+        print -l -- ${passedalone/#/  } ${retryskips/#/  skipped: } | tee -a $summary
+        print -l -- $passedalone | sed "s/^/$plan /" >> build/test/flaky.txt
+      else
+        # Nothing failed; the tests the first run never reached ran on the second try and
+        # skipped themselves.
+        note "PASS $label: $p passed; ${#retryskips} not reached at first, then skipped themselves ($bundle)"
+        print -l -- ${retryskips/#/  skipped: } | tee -a $summary
+      fi
     fi
   fi
 }

@@ -184,6 +184,11 @@ if [[ -s $out/flaky.txt ]]; then
 fi
 
 result=pass
+# No summary back from the test Mac: nothing can be confirmed, so it is not a pass.
+if (( ! rc )) && [[ ! -f $out/summary.txt ]]; then
+  print -u2 "check.sh: the run's summary did not come back from $host: the result cannot be confirmed"
+  rc=1
+fi
 (( rc )) && result=fail
 [[ $result == pass && -s $out/flaky.txt ]] && result=flaky
 # Every step skipped all its tests: not a failure, never a pass.

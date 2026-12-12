@@ -299,6 +299,21 @@ struct BarMotionCheckTests {
         #expect(result.steps.contains { $0.hasPrefix("frame 2: drawn") && $0.contains("before the one") }, "\(result.steps)")
     }
 
+    /// Codex round 11's sequence: frame 1 sets `[8, 9.5, 10]` and draws `10`, and frame 2 replays
+    /// `8` (2 pt back). Picking the earliest match within 0.5 pt assigns frame 1 to `9.5`, and
+    /// frame 2's `8` is also within 1.5 pt of `9.5`, so both get the same place index. One place is
+    /// one commit and draws the same pixels each frame, so frame 2 fails because its drawing is
+    /// more than 0.5 pt from frame 1's drawing.
+    @Test func aReplayInsideOnePlaceFails() {
+        let frames = [Self.frame(0, 0, drawn: 0, model: 0),
+                      Self.frame(1, 0.1, drawn: 10, model: 10, sets: [8, 9.5, 10]),
+                      Self.frame(2, 0.2, drawn: 8, model: 20),
+                      Self.frame(3, 0.3, drawn: 30, model: 30),
+                      Self.frame(4, 0.4, drawn: 40, model: 40)]
+        let result = Self.judged(frames)
+        #expect(result.steps.contains { $0.hasPrefix("frame 2: drawn") && $0.contains("drawn off the place") }, "\(result.steps)")
+    }
+
     /// A short reveal window spanning a 0.2 s main-thread hold (`[before, reveal, next]`, where
     /// `next` still draws where the reveal drew while the model moved) passes when given the
     /// recording's 1/60 s tick: the 0.2 s gap counts as a missed tick instead of inflating the

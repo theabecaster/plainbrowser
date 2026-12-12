@@ -182,7 +182,11 @@ struct BarMotionCheck {
     /// of order; taking the nearest beyond rounding keeps a drawn glass from being assigned to an
     /// earlier set within the 1.5 pt tolerance, which let a stale replay pass in round 9. If every
     /// match was set before the one the frame before drew it fails (a place already replaced on
-    /// screen, drawn again, is a stutter). And no held frame while moving: the screen shows the newest commit
+    /// screen, drawn again, is a stutter). And when a frame is assigned the same place index as the
+    /// frame before, its drawn glass must be within 0.5 pt of the frame before's drawn glass: one
+    /// place is one commit, and a commit draws the same pixels each frame, so two drawings more
+    /// than pixel rounding apart cannot both be that place and one tolerance cannot be spent twice.
+    /// And no held frame while moving: the screen shows the newest commit
     /// each frame; a place already on screen shown again while the bar moved is a dropped frame,
     /// then the next frame jumps two steps. Held is geometric, not by set index: a repeated or near
     /// set must neither hide a hold nor make a moving glass look held. A held frame shows the same
@@ -203,6 +207,7 @@ struct BarMotionCheck {
             ends.append(places.count)
         }
         var lastDrawn = -1
+        var lastDrawnRect: CGRect?
         for (index, s) in frames.enumerated() {
             let previous = index > 0 ? frames[index - 1] : s
             let from = index > 1 ? ends[index - 2] : 0
@@ -232,6 +237,12 @@ struct BarMotionCheck {
                 steps.append("frame \(index): \(describe), a place set before the one the frame before drew")
                 continue
             }
+            // Only real set places (`>= 0`): `-1` is the placeholder before any set-event exists.
+            if place >= 0, place == lastDrawn, let lastDrawnRect, Self.distance(s.drawn, lastDrawnRect) > 0.5 {
+                failing.insert(index)
+                steps.append("frame \(index): \(describe), drawn off the place the frame before drew (one commit draws the same pixels)")
+                continue
+            }
             if index > 1,
                Self.distance(s.drawn, previous.drawn) <= 0.1,
                Self.distance(s.model, previous.model) > 1.5,
@@ -242,6 +253,7 @@ struct BarMotionCheck {
                 continue
             }
             lastDrawn = place
+            lastDrawnRect = s.drawn
             if !onModel && !onPreviousModel { unsampled.insert(index) }
         }
         return (steps, unsampled, failing)

@@ -308,9 +308,18 @@ run_tests() {
     note "FAIL $label: $first; on a second try ${#unpassed} did not pass, ${#notrun} of them not run ($bundle)"
     print -l -- ${${unpassed:-$asked}/#/  } | tee -a $summary
   else
-    note "FLAKY $label: $first, then passed alone ($bundle)"
-    print -l -- ${asked/#/  } | tee -a $summary
-    print -l -- $asked | sed "s/^/$plan /" >> build/test/flaky.txt
+    local rp=0
+    read rp _ _ _ <<<"$(python3 $results xcresult-count ${bundle:r}-rerun.xcresult 2>/dev/null || print 0)"
+    if (( ! ${#fails} && p == 0 && ${rp:-0} == 0 )); then
+      # Nothing failed and nothing passed on either try: every test skipped itself, a whole
+      # bundle the first run never reached included.
+      note "SKIPPED $label: all tests skipped themselves, a second try included ($bundle)"
+      { python3 $results xcresult-skipped $bundle; python3 $results xcresult-skipped ${bundle:r}-rerun.xcresult; } | sed 's/^/  /' | tee -a $summary
+    else
+      note "FLAKY $label: $first, then passed alone ($bundle)"
+      print -l -- ${asked/#/  } | tee -a $summary
+      print -l -- $asked | sed "s/^/$plan /" >> build/test/flaky.txt
+    fi
   fi
 }
 

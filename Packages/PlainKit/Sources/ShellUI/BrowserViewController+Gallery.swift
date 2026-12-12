@@ -94,15 +94,8 @@ extension BrowserViewController: GalleryHost {
     /// (`update(progress:)`, `finish(at:)`); nil when there is no page to zoom (the gallery fades
     /// in instead) or the gallery is already up.
     @discardableResult
-    func presentGallery(
-        source: StaticString, interactive: Bool = false, allowsOverMessagesSurface: Bool = false
-    ) -> TabGalleryTransition? {
+    func presentGallery(source: StaticString, interactive: Bool = false) -> TabGalleryTransition? {
         guard !isShowingGallery, presentedViewController == nil else { return nil }
-        // On direct user input (bar tap, swipe up, key command), Messages over the whole window is
-        // the screen (arriving too): no switcher from under it; Done or the Messages button goes
-        // back to the page first. A deferred Show Tabs (`allowsOverMessagesSurface == true`) whose
-        // pane step was dropped still presents the gallery behind Messages as dev does.
-        guard allowsOverMessagesSurface || !isMessagesSurfaceOpen else { return nil }
         // The post viewer over Messages is the screen: no switcher from under it. Beside the
         // chat (the page area) the bar is still there, and the switcher takes the viewer's place.
         if isShowingPostViewer {
@@ -176,8 +169,7 @@ extension BrowserViewController: GalleryHost {
         let splitFrame = currentTab.flatMap { splitPageFrame(for: $0.id, in: gallery) }
         // A fallback alone in its list has no card to zoom into: the gallery fades in on that
         // list's empty state.
-        guard let tab = currentTab, !(duo.layout?.sidePaneTakesOver ?? false), !isMessagesSurfaceOpen,
-              tab.isPrivate == tabs.isShowingPrivateTabs,
+        guard let tab = currentTab, !(duo.layout?.sidePaneTakesOver ?? false), tab.isPrivate == tabs.isShowingPrivateTabs,
               session.tabs.loneFallback(private: tab.isPrivate, profile: tab.isPrivate ? nil : tab.profileID) != tab.id,
               tab.isPrivate || tab.profileID == tabs.shownProfile,
               let snapshot = splitFrame.flatMap({ splitSnapshot($0) }) ?? (isStart && wasEditing

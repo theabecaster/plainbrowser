@@ -271,9 +271,10 @@ public final class PassportCoordinator {
             self?.prepareConversationDelivery() ?? { [weak self] id in self?.onOpenConversation?(id) }
         }
         home.onDeliverPreparedConversation = { [weak self] id, deliver in
-            self?.open(conversation: id, deliver: deliver)
+            guard let self else { return }
+            if let handle = self.onDeliverPreparedConversation { handle(id, deliver) } else { deliver(id) }
         }
-        home.onOpenConversation = { [weak self] id in self?.open(conversation: id) }
+        home.onOpenConversation = { [weak self] id in self?.onOpenConversation?(id) }
     }
 
     // MARK: Routes

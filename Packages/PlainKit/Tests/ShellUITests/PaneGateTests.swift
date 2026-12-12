@@ -512,7 +512,10 @@ import WebEngine
         defer { coordinator.home.codeDisappeared() }
         await Self.waitUntil { coordinator.home.code != nil }
 
-        // 1. Scan arrives; user accepts. Prepared delivery must be captured BEFORE `accept` awaits.
+        // 1. Scan arrives; user accepts. Prepared delivery must be captured BEFORE `accept` awaits,
+        //    and home-scanner completion leaves coordinator navigation state untouched (S5).
+        coordinator.showsMyCode = true
+        coordinator.showsScanner = true
         service.simulateScan(by: "ana", accepted: false)
         await Self.waitUntil { coordinator.home.scan != nil }
         let acceptTask1 = Task { await coordinator.home.answerScan() }
@@ -535,6 +538,8 @@ import WebEngine
         #expect(!result1.appliedPane)
         #expect(browserA.sidePaneUI.section == .history)
         #expect(!browserB.sidePaneUI.isRequested)
+        #expect(coordinator.showsMyCode)
+        #expect(coordinator.showsScanner)
 
         // 2. Same originating window stays in front, but user switches pane section mid-accept:
         //    the pre-await ticket is stale, so the newer section stays.
@@ -1318,20 +1323,28 @@ import WebEngine
             MessagesEntry.service = previousService
         }
 
-        // 1. Post-restore stale `perform(.showTabs, cause: .late)`: skips only the pane step so
-        //    Messages stays open, presents the gallery behind it, and preserves dev's exact
-        //    `presentGallery(...) == nil` fallback.
+        // 1. Post-restore stale `perform(.showTabs, cause: .late)` on a window-backed browser
+        //    whose page can snapshot: gallery zooms open, Messages stays, and address editing is
+        //    NOT invoked (dev eligibility, S1).
         let browser1 = try Self.makeBrowser()
-        browser1.view.bounds = CGRect(x: 0, y: 0, width: 390, height: 844)
-        browser1.duo.layout = DuoLayout(DuoLayoutInput(
-            pageArea: CGRect(x: 0, y: 0, width: 390, height: 844),
-            isRegularWidth: false, isRegularHeight: true, tabLayout: .above, requestedSidebar: .hidden,
-            paneCount: 1, tabCount: 1, division: nil, isDivisionActive: false,
-            sidePaneOpen: false, sidePaneWidth: .narrow, sidePaneTakesOver: false
-        ))
+        let window1 = Self.makeWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        browser1.traitOverrides.horizontalSizeClass = .compact
+        browser1.traitOverrides.verticalSizeClass = .regular
+        window1.rootViewController = browser1
+        window1.isHidden = false
+        defer {
+            browser1.tabsUI.galleryTransition?.cancel()
+            window1.isHidden = true
+            window1.rootViewController = nil
+        }
         _ = await browser1.session.tabs.restoreSession()
         let tab1 = browser1.session.tabs.newTab(url: URL(string: "https://example.com/page")!)
         browser1.show(tab1)
+        browser1.endAddressEditing()
+        browser1.view.layoutIfNeeded()
+        CATransaction.flush()
+        await Self.waitUntil { browser1.webContainer.snapshotView(afterScreenUpdates: false) != nil }
+        try #require(browser1.webContainer.snapshotView(afterScreenUpdates: false) != nil)
 
         let staleTicket = browser1.sidePaneUI.ticket()
         browser1.setMessagesOpen(true, motion: .instant, cause: .user)
@@ -1340,31 +1353,170 @@ import WebEngine
         browser1.perform(.showTabs, cause: .late(staleTicket, door: "system.showTabs"))
         #expect(browser1.isShowingGallery)
         #expect(browser1.isMessagesSurfaceOpen)
-        #expect(browser1.focusUI.debugBeginAddressEditingCount == 1)
+        #expect(browser1.focusUI.debugBeginAddressEditingCount == 0)
 
-        // 2. Cold-launch deferred Show Tabs (`sessionDidLoadForCommands`) after Messages opened:
-        //    skips only the pane step, presents the gallery, and preserves dev's fallback.
+        // 2. Cold-launch deferred Show Tabs (`sessionDidLoadForCommands`) on a window-backed
+        //    browser whose page can snapshot after Messages opened: gallery zooms open, Messages
+        //    stays, and address editing is NOT invoked (S1).
         let browser2 = try Self.makeBrowser()
-        browser2.view.bounds = CGRect(x: 0, y: 0, width: 390, height: 844)
-        browser2.duo.layout = DuoLayout(DuoLayoutInput(
+        let tab2 = browser2.session.tabs.newTab(url: URL(string: "https://example.com/page-two")!)
+        browser2.show(tab2)
+        browser2.endAddressEditing()
+        #expect(!browser2.session.tabs.isRestoreDone)
+
+        browser2.perform(.showTabs, cause: .user)
+        #expect(browser2.showTabsAwaitingSession)
+
+        let window2 = Self.makeWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        browser2.traitOverrides.horizontalSizeClass = .compact
+        browser2.traitOverrides.verticalSizeClass = .regular
+        window2.rootViewController = browser2
+        window2.isHidden = false
+        defer {
+            browser2.tabsUI.galleryTransition?.cancel()
+            window2.isHidden = true
+            window2.rootViewController = nil
+        }
+        browser2.view.layoutIfNeeded()
+        CATransaction.flush()
+        browser2.setMessagesOpen(true, motion: .instant, cause: .user)
+        #expect(browser2.isMessagesSurfaceOpen)
+
+        await Self.waitUntil { browser2.webContainer.snapshotView(afterScreenUpdates: false) != nil }
+        try #require(browser2.webContainer.snapshotView(afterScreenUpdates: false) != nil)
+        if browser2.showTabsAwaitingSession {
+            browser2.sessionDidLoadForCommands()
+        }
+        #expect(!browser2.showTabsAwaitingSession)
+        #expect(browser2.isShowingGallery)
+        #expect(browser2.isMessagesSurfaceOpen)
+        #expect(browser2.focusUI.debugBeginAddressEditingCount == 0)
+    }
+
+    @Test func staleShowTabsWithUnavailableSnapshotRunsDevFallback() async throws {
+        let model = MessagesFixtureModel(.standard)
+        let previousModel = MessagesEntry.debugModelOverride
+        let previousService = MessagesEntry.service
+        MessagesEntry.debugModelOverride = model
+        MessagesEntry.service = nil
+        defer {
+            MessagesEntry.debugModelOverride = previousModel
+            MessagesEntry.service = previousService
+        }
+
+        let browser = try Self.makeBrowser()
+        browser.view.bounds = CGRect(x: 0, y: 0, width: 390, height: 844)
+        browser.duo.layout = DuoLayout(DuoLayoutInput(
             pageArea: CGRect(x: 0, y: 0, width: 390, height: 844),
             isRegularWidth: false, isRegularHeight: true, tabLayout: .above, requestedSidebar: .hidden,
             paneCount: 1, tabCount: 1, division: nil, isDivisionActive: false,
             sidePaneOpen: false, sidePaneWidth: .narrow, sidePaneTakesOver: false
         ))
-        let tab2 = browser2.session.tabs.newTab(url: URL(string: "https://example.com/page-two")!)
-        browser2.show(tab2)
-        #expect(!browser2.session.tabs.isRestoreDone)
+        _ = await browser.session.tabs.restoreSession()
+        let tab = browser.session.tabs.newTab(url: URL(string: "https://example.com/no-snapshot")!)
+        browser.show(tab)
+        #expect(browser.webContainer.snapshotView(afterScreenUpdates: false) == nil)
 
-        browser2.perform(.showTabs, cause: .user)
-        #expect(browser2.showTabsAwaitingSession)
-        browser2.setMessagesOpen(true, motion: .instant, cause: .user)
-        #expect(browser2.isMessagesSurfaceOpen)
+        let staleTicket = browser.sidePaneUI.ticket()
+        browser.setMessagesOpen(true, motion: .instant, cause: .user)
+        #expect(browser.isMessagesSurfaceOpen)
 
-        browser2.sessionDidLoadForCommands()
-        #expect(browser2.isShowingGallery)
-        #expect(browser2.isMessagesSurfaceOpen)
-        #expect(browser2.focusUI.debugBeginAddressEditingCount == 1)
+        browser.perform(.showTabs, cause: .late(staleTicket, door: "system.showTabs"))
+        #expect(browser.isShowingGallery)
+        #expect(browser.isMessagesSurfaceOpen)
+        #expect(browser.focusUI.debugBeginAddressEditingCount == 1)
+    }
+
+    @Test func showTabsKeepsPostViewerOverMessages() async throws {
+        let model = MessagesFixtureModel(.standard)
+        let previousModel = MessagesEntry.debugModelOverride
+        let previousService = MessagesEntry.service
+        MessagesEntry.debugModelOverride = model
+        MessagesEntry.service = nil
+        defer {
+            MessagesEntry.debugModelOverride = previousModel
+            MessagesEntry.service = previousService
+        }
+
+        let browser = try Self.makeBrowser()
+        defer { browser.dismissPostViewer() }
+        browser.view.bounds = CGRect(x: 0, y: 0, width: 390, height: 844)
+        browser.duo.layout = DuoLayout(DuoLayoutInput(
+            pageArea: CGRect(x: 0, y: 0, width: 390, height: 844),
+            isRegularWidth: false, isRegularHeight: true, tabLayout: .above, requestedSidebar: .hidden,
+            paneCount: 1, tabCount: 1, division: nil, isDivisionActive: false,
+            sidePaneOpen: false, sidePaneWidth: .narrow, sidePaneTakesOver: false
+        ))
+        _ = await browser.session.tabs.restoreSession()
+        let tab = browser.session.tabs.newTab(url: URL(string: "https://example.com/viewer-page")!)
+        browser.show(tab)
+        browser.setMessagesOpen(true, motion: .instant, cause: .user)
+        let surface = try #require(browser.messagesUI.surface)
+        let post = Self.makePost(url: URL(string: "https://example.com/over-messages-post")!)
+        #expect(browser.openPostViewer(post, from: surface, cause: .user))
+        #expect(browser.isShowingPostViewer)
+        #expect(browser.messagesUI.viewer.placement == .overMessages)
+
+        let currentTicket = browser.sidePaneUI.ticket()
+        browser.perform(.showTabs, cause: .late(currentTicket, door: "system.showTabs"))
+        #expect(browser.isShowingPostViewer)
+        #expect(browser.messagesUI.viewer.placement == .overMessages)
+        #expect(!browser.isShowingGallery)
+        #expect(browser.isMessagesSurfaceOpen)
+    }
+
+    // MARK: S3 — Stale narrow conversation open ends address editing and reads conversation once
+
+    @Test func staleNarrowConversationOpenEndsAddressEditingAndReadsOnce() throws {
+        let countingModel = CountingMessagesModel()
+        let targetID = try #require(countingModel.conversations.first?.id)
+        let baselineModel = CountingMessagesModel()
+        let baselineSurface = MessagesViewController(model: baselineModel, style: .fullScreen)
+        baselineSurface.open(targetID, animated: false)
+        let expectedReads = baselineModel.messagesReadCounts[targetID, default: 0]
+
+        let previousModel = MessagesEntry.debugModelOverride
+        let previousService = MessagesEntry.service
+        MessagesEntry.debugModelOverride = countingModel
+        MessagesEntry.service = nil
+        defer {
+            MessagesEntry.debugModelOverride = previousModel
+            MessagesEntry.service = previousService
+        }
+
+        let browser = try Self.makeBrowser()
+        browser.view.bounds = CGRect(x: 0, y: 0, width: 390, height: 844)
+        browser.duo.layout = DuoLayout(DuoLayoutInput(
+            pageArea: CGRect(x: 0, y: 0, width: 390, height: 844),
+            isRegularWidth: false, isRegularHeight: true, tabLayout: .above, requestedSidebar: .hidden,
+            paneCount: 1, tabCount: 1, division: nil, isDivisionActive: false,
+            sidePaneOpen: false, sidePaneWidth: .narrow, sidePaneTakesOver: false
+        ))
+        #expect(browser.isEditingAddress)
+
+        let staleTicket = browser.sidePaneUI.ticket()
+        browser.sidePaneUI.set(requested: true, section: .history, cause: .user)
+
+        let opened = browser.openMessages(
+            conversationID: targetID.uuidString, cause: .late(staleTicket, door: "notification")
+        )
+        #expect(!opened)
+        #expect(!browser.isEditingAddress)
+        #expect(!browser.isMessagesSurfaceOpen)
+        #expect(browser.sidePaneUI.section == .history)
+        let surface = try #require(browser.messagesUI.surface)
+        #expect(surface.openConversation == targetID)
+        #expect(!surface.isShown)
+        #expect(surface.view.isHidden)
+        #expect(countingModel.messagesReadCounts[targetID, default: 0] == expectedReads)
+
+        // Unknown conversation ID preserves dev's `summary(id) != nil` eligibility with zero reads.
+        let unknownID = UUID()
+        let openedUnknown = browser.openMessages(
+            conversationID: unknownID.uuidString, cause: .late(staleTicket, door: "notification")
+        )
+        #expect(!openedUnknown)
+        #expect(countingModel.messagesReadCounts[unknownID, default: 0] == 0)
     }
     #endif
 
@@ -1458,6 +1610,15 @@ import WebEngine
         return browser
     }
 
+    private static func makeWindow(frame: CGRect) -> BrowserWindow {
+        if let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first {
+            let window = BrowserWindow(windowScene: scene)
+            window.frame = frame
+            return window
+        }
+        return BrowserWindow(frame: frame)
+    }
+
     private static func waitUntil(_ condition: @MainActor () -> Bool, maxYields: Int = 500) async {
         for _ in 0..<maxYields where !condition() {
             await Task.yield()
@@ -1543,6 +1704,87 @@ import WebEngine
                 identityToken: "token", authorizationCode: "code", nonce: nonce,
                 givenName: "Abraham", familyName: "Gonzalez"
             )
+        }
+    }
+
+    @MainActor
+    private final class CountingMessagesModel: MessagesUIModel {
+        private let base = MessagesFixtureModel(.standard)
+        private(set) var messagesReadCounts: [UUID: Int] = [:]
+
+        var me: ChatPerson { base.me }
+        var conversations: [ChatSummary] { base.conversations }
+        var friends: [ChatPerson] { base.friends }
+        var requested: [ChatPerson] { base.requested }
+        var requestCount: Int { base.requestCount }
+        var connection: ChatConnection { base.connection }
+        var setup: ChatSetup? { base.setup }
+        var joinAvailable: Bool { base.joinAvailable }
+        var pendingJoinIsPad: Bool? { base.pendingJoinIsPad }
+        var setupProblemIsOffline: Bool? { base.setupProblemIsOffline }
+        func refreshJoins() { base.refreshJoins() }
+        var capabilities: ChatCapabilities { base.capabilities }
+        var failure: ChatFailure? { base.failure }
+        func clearFailure() { base.clearFailure() }
+        func setVisible(_ visible: Bool, conversation: UUID) { base.setVisible(visible, conversation: conversation) }
+        func hasEarlier(in conversation: UUID) -> Bool { base.hasEarlier(in: conversation) }
+        func loadEarlier(in conversation: UUID) async { await base.loadEarlier(in: conversation) }
+
+        func messages(in conversation: UUID) -> [ChatMessage] {
+            messagesReadCounts[conversation, default: 0] += 1
+            return base.messages(in: conversation)
+        }
+
+        func members(of conversation: UUID) -> [ChatMember] { base.members(of: conversation) }
+        func draft(in conversation: UUID) -> String { base.draft(in: conversation) }
+        func draftMentions(in conversation: UUID) -> [ChatComposerMention] { base.draftMentions(in: conversation) }
+        func setDraft(_ text: String, mentions: [ChatComposerMention], in conversation: UUID) {
+            base.setDraft(text, mentions: mentions, in: conversation)
+        }
+        func setTyping(_ typing: Bool, in conversation: UUID) { base.setTyping(typing, in: conversation) }
+        @discardableResult
+        func send(text: String, mentions: [ChatComposerMention], card: PostCard?, replyingTo: UUID?, in conversation: UUID) -> UUID {
+            base.send(text: text, mentions: mentions, card: card, replyingTo: replyingTo, in: conversation)
+        }
+        @discardableResult
+        func send(text: String, mentions: [ChatComposerMention], attachments: [ChatAttachmentDraft], replyingTo: UUID?, in conversation: UUID) -> [UUID] {
+            base.send(text: text, mentions: mentions, attachments: attachments, replyingTo: replyingTo, in: conversation)
+        }
+        func transfer(of message: UUID) -> Double? { base.transfer(of: message) }
+        func load(_ message: UUID, item index: Int, in conversation: UUID) { base.load(message, item: index, in: conversation) }
+        func retry(_ message: UUID, in conversation: UUID) { base.retry(message, in: conversation) }
+        func discard(_ message: UUID, in conversation: UUID) { base.discard(message, in: conversation) }
+        func toggleReaction(_ emoji: String, on message: UUID, in conversation: UUID) {
+            base.toggleReaction(emoji, on: message, in: conversation)
+        }
+        func edit(_ message: UUID, text: String, mentions: [ChatComposerMention], in conversation: UUID) async -> Bool {
+            await base.edit(message, text: text, mentions: mentions, in: conversation)
+        }
+        func unsend(_ message: UUID, in conversation: UUID) { base.unsend(message, in: conversation) }
+        func markRead(_ conversation: UUID) { base.markRead(conversation) }
+        func markUnread(_ conversation: UUID) { base.markUnread(conversation) }
+        func setMute(_ mute: ChatMute?, for conversation: UUID) { base.setMute(mute, for: conversation) }
+        func setPinned(_ pinned: Bool, for conversation: UUID) { base.setPinned(pinned, for: conversation) }
+        func setHidesMedia(_ on: Bool, for conversation: UUID) { base.setHidesMedia(on, for: conversation) }
+        func setHidden(_ hidden: Bool, message: UUID, in conversation: UUID) {
+            base.setHidden(hidden, message: message, in: conversation)
+        }
+        func delete(_ conversation: UUID) { base.delete(conversation) }
+        func startConversation(with people: [UUID], name: String?) async -> UUID? {
+            await base.startConversation(with: people, name: name)
+        }
+        func rename(_ conversation: UUID, to name: String) { base.rename(conversation, to: name) }
+        func setPhoto(_ jpeg: Data?, for conversation: UUID) async -> GroupPhotoResult {
+            await base.setPhoto(jpeg, for: conversation)
+        }
+        func add(_ people: [UUID], to conversation: UUID) { base.add(people, to: conversation) }
+        func remove(_ person: UUID, from conversation: UUID) { base.remove(person, from: conversation) }
+        func leave(_ conversation: UUID) { base.leave(conversation) }
+        func acceptKeyChange(of person: UUID, change: ChatKeyChange, in conversation: UUID) {
+            base.acceptKeyChange(of: person, change: change, in: conversation)
+        }
+        func card(for url: URL, textReady: @escaping @MainActor (PostCard) -> Void) async -> PostCard? {
+            await base.card(for: url, textReady: textReady)
         }
     }
     #endif

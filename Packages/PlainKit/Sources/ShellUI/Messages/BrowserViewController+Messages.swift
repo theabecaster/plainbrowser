@@ -247,24 +247,6 @@ extension BrowserViewController {
         }
     }
 
-    /// Selects and loads `conversationID` in the Messages controller for the current layout
-    /// without changing side-pane state (used when a late notification or Passport dismissal drops
-    /// its pane effect while still opening its conversation content; F1, F5, C5).
-    public func selectMessagesConversation(_ conversationID: String) {
-        guard let id = UUID(uuidString: conversationID) else { return }
-        selectMessagesConversation(id)
-    }
-
-    private func selectMessagesConversation(_ id: UUID) {
-        _ = messagesModel?.messages(in: id)
-        if currentRules().messagesInSidePane {
-            guard duo.layout?.sidePaneAvailable == true else { return }
-            makeSidePaneIfNeeded().prepareMessages()?.open(id, animated: false)
-        } else {
-            makeMessagesSurfaceIfNeeded()?.open(id, animated: false)
-        }
-    }
-
     /// The Messages chip: the Passport screen until the account has a username (signed out, the
     /// profile to finish, a session to sign in again), else Messages, beside the page where the
     /// side pane can show and full screen elsewhere. An account still making its keys opens
@@ -295,23 +277,21 @@ extension BrowserViewController {
         }
         (model as? MessagesServiceModel).map(noteMessagesActive)
         if currentRules().messagesInSidePane {
-            if let conversation {
-                _ = model.messages(in: conversation)
-                if duo.layout?.sidePaneAvailable == true {
-                    makeSidePaneIfNeeded().prepareMessages()?.open(conversation, animated: false)
-                }
-            }
+            let opened: Bool
             switch pane {
             case .drop(let door):
                 dropStalePaneIntent(door: door)
-                return false
+                opened = false
             case .cause(let cause):
-                let opened = openSidePane(.messages, cause: cause)
-                if opened, let conversation {
-                    sidePaneUI.controller?.messages?.open(conversation, animated: false)
-                }
-                return opened
+                opened = openSidePane(.messages, cause: cause)
             }
+            if let conversation {
+                let messages = opened
+                    ? sidePaneUI.controller?.messages
+                    : (duo.layout?.sidePaneAvailable == true ? makeSidePaneIfNeeded().prepareMessages() : nil)
+                messages?.open(conversation, animated: false)
+            }
+            return opened
         }
         return showMessagesSurface(opening: conversation, animated: true, pane: pane)
     }
@@ -879,20 +859,21 @@ extension BrowserViewController {
             }
             return false
         }
-        if let conversation {
-            _ = messagesModel?.messages(in: conversation)
-            makeMessagesSurfaceIfNeeded()?.open(conversation, animated: false)
+        if isEditingAddress { endAddressEditing() }
+        guard let surface = makeMessagesSurfaceIfNeeded() else {
+            switch pane {
+            case .cause(let cause): _ = sidePaneUI.allows(cause)
+            case .drop(let door): dropStalePaneIntent(door: door)
+            }
+            return false
         }
+        if let conversation { surface.open(conversation, animated: false) }
         switch pane {
         case .drop(let door):
             dropStalePaneIntent(door: door)
             return false
         case .cause(let cause):
-            guard sidePaneUI.allows(cause) else { return false }
-            if isEditingAddress { endAddressEditing() }
-            let opened = setMessagesOpen(true, motion: animated ? .animated : .instant, cause: cause)
-            if opened, let conversation { state.surface?.open(conversation, animated: false) }
-            return opened
+            return setMessagesOpen(true, motion: animated ? .animated : .instant, cause: cause)
         }
     }
 

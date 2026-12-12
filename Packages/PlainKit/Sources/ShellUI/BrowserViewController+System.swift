@@ -26,77 +26,57 @@ extension BrowserViewController {
         if case .open(let url, _) = command, PassportLinkCenter.shared.take(url) { return }
         // A comment's link (`plainbrowser.com/c#<host>/<id>`) opens its thread, not a page.
         if case .open(let url, _) = command, let target = SiteCommentLink.target(of: url), siteCommentsHooks.messages != nil {
-            // Its thread opens over its site's page: Messages over that page goes first (gated via
-            // `LateWork` when deferred; F3).
-            switch cause {
-            case .user:
-                givePageItsRoom(for: .outside, animated: false, cause: .user)
-                openSiteComments(host: target.host, comment: target.comment)
-            case .late(let ticket, let door):
-                sidePaneUI.finish(LateWork(ticket: ticket), door: door, content: {
-                    self.openSiteComments(host: target.host, comment: target.comment)
-                }, pane: {
-                    self.givePageItsRoom(for: .outside, animated: false, cause: .late(ticket, door: door))
-                })
-            }
-            return
+            // Its thread opens over its site's page: Messages over that page goes first, gated by `cause`.
+            givePageItsRoom(for: .outside, animated: false, cause: cause)
+            return openSiteComments(host: target.host, comment: target.comment)
         }
         if case .open(let url, let origin) = command {
             return open(externalURL: url, source: origin == .otherApp ? .otherApp : .system, cause: cause)
         }
-        let performContent = {
-            switch command {
-            case .focusSearch, .newTab, .newPrivateTab:
-                // The window's fallback on screen is the new tab when it is of that mode
-                // (`openNewTab`, principle 1); otherwise a new one.
-                self.openNewTab(private: command == .newPrivateTab)
-            case .search(let query):
-                if self.isShowingGallery { self.dismissGalleryFading() }
-                guard let url = self.data.searchEngine.resultsURL(for: query) else { return }
-                // A tab of the window's mode, as a link from another app (owner D11 = B): the
-                // window's fallback on screen takes the results (principle 1); otherwise a new tab.
-                _ = self.tabForArrivingContent(private: self.showsPrivateMode)
-                self.load(url, kind: .typed)
-            case .showTabs:
-                // On a cold launch the saved tabs come in after the first frame; the switcher waits
-                // for them, or for the restore to end without them (a failed read).
-                guard self.session.tabs.isRestoreDone else {
-                    self.showTabsAwaitingSession = true
-                    self.showTabsTicket = cause.ticket ?? self.sidePaneUI.ticket()
-                    return
-                }
-                guard !self.isShowingGallery else { return }
-                self.endAddressEditing()
-                // With nothing to switch to, the gallery has no cards and stays shut: the search
-                // field, where Plain starts, is what shows.
-                if self.presentGallery(source: "system", allowsOverMessagesSurface: !cause.isUser) == nil {
-                    self.beginAddressEditing()
-                }
-            case .open:
-                break
-            }
-        }
         let root = navigationController ?? self
         // Not animated: the app is coming forward, and the gallery checks for a sheet at once.
         if root.presentedViewController != nil { root.dismiss(animated: false) }
-        // New Tab, Search, Show Tabs from outside act on the browser: Messages over it goes, at
-        // once, as the sheet above did (the search field or the switcher comes up next). Deferred
-        // commands gate only the pane effect through `LateWork` while still opening content (F3).
-        switch cause {
-        case .user:
-            givePageItsRoom(for: .outside, animated: false, cause: .user)
-            performContent()
-        case .late(let ticket, let door):
-            if command == .showTabs, !session.tabs.isRestoreDone {
-                // Keep the original command's ticket intact until the saved tabs arrive so a newer
-                // pane choice while restoring drops only the pane effect then.
+        switch command {
+        case .focusSearch, .newTab, .newPrivateTab:
+            // New Tab and Search from outside act on the browser: Messages over it goes, at once,
+            // as the sheet above did (gated by `cause`).
+            givePageItsRoom(for: .outside, animated: false, cause: cause)
+            // The window's fallback on screen is the new tab when it is of that mode
+            // (`openNewTab`, principle 1); otherwise a new one.
+            openNewTab(private: command == .newPrivateTab)
+        case .search(let query):
+            givePageItsRoom(for: .outside, animated: false, cause: cause)
+            if isShowingGallery { dismissGalleryFading() }
+            guard let url = data.searchEngine.resultsURL(for: query) else { return }
+            // A tab of the window's mode, as a link from another app (owner D11 = B): the
+            // window's fallback on screen takes the results (principle 1); otherwise a new tab.
+            _ = tabForArrivingContent(private: showsPrivateMode)
+            load(url, kind: .typed)
+        case .showTabs:
+            // On a cold launch the saved tabs come in after the first frame; the switcher waits
+            // for them, or for the restore to end without them (a failed read).
+            guard session.tabs.isRestoreDone else {
                 showTabsAwaitingSession = true
-                showTabsTicket = ticket
+                showTabsTicket = cause.ticket ?? sidePaneUI.ticket()
                 return
             }
-            sidePaneUI.finish(LateWork(ticket: ticket), door: door, content: performContent, pane: {
-                self.givePageItsRoom(for: .outside, animated: false, cause: .late(ticket, door: door))
-            })
+            performShowTabs(cause: cause)
+        case .open:
+            break
+        }
+    }
+
+    /// Runs dev's Show Tabs steps in dev's order (`presentGallery` with its viewer guard and
+    /// fallback first), then applies the gated room-making step unless a post viewer over Messages
+    /// refused the switcher.
+    private func performShowTabs(cause: PaneCause) {
+        guard !isShowingGallery else { return }
+        endAddressEditing()
+        // With nothing to switch to, the gallery has no cards and stays shut: the search
+        // field, where Plain starts, is what shows.
+        if presentGallery(source: "system") == nil { beginAddressEditing() }
+        if !(isShowingPostViewer && messagesUI.viewer.placement == .overMessages) {
+            givePageItsRoom(for: .outside, animated: false, cause: cause)
         }
     }
 
@@ -108,15 +88,7 @@ extension BrowserViewController {
         showTabsTicket = nil
         let root = navigationController ?? self
         if root.presentedViewController != nil { root.dismiss(animated: false) }
-        sidePaneUI.finish(LateWork(ticket: ticket), door: "system.showTabs", content: {
-            guard !self.isShowingGallery else { return }
-            self.endAddressEditing()
-            if self.presentGallery(source: "system", allowsOverMessagesSurface: true) == nil {
-                self.beginAddressEditing()
-            }
-        }, pane: {
-            self.givePageItsRoom(for: .outside, animated: false, cause: .late(ticket, door: "system.showTabs"))
-        })
+        performShowTabs(cause: .late(ticket, door: "system.showTabs"))
     }
 }
 

@@ -507,7 +507,7 @@ private final class Session: SiteCommentsSession, @unchecked Sendable {
 
         // Server removes Ana's mention when the block lands; Messages notifies the wired sheet.
         own["mentions"] = []
-        Reads.set("/v1/comments/one", ["comment": own, "mentions": true])
+        Reads.set("/v1/comments/read", ["mode": "open", "mentions": true, "comments": [own]])
         try await service.block(accountID: Self.ana)
         await until { model.threads.first?.root.mentions.isEmpty == true }
         #expect(model.threads.first?.root.mentions.isEmpty == true)
@@ -539,16 +539,18 @@ private final class Session: SiteCommentsSession, @unchecked Sendable {
 
         // Never publish `own.id` in `commentsDeleting`; deliver only the empty set and the
         // confirmation event (matching a fast DELETE overtaking the pending-set publication).
+        client.setPage(SiteCommentsPage(comments: [other], mentionsOn: true))
+        client.setReadGates(started: nil, hold: nil)
         service.apply(.commentsDeleting([]))
         service.apply(.commentDeleteConfirmed(own.id))
         await until { model.threads.map(\.id) == [other.id] }
         #expect(model.threads.map(\.id) == [other.id], "loaded row leaves even without observing commentsDeleting")
         #expect(service.commentDeleteConfirms.isEmpty, "confirmation is pruned once the open sheet reads it")
 
-        // Release the earlier read containing `own`: the confirmation reread keeps it gone.
-        client.setReadGates(started: nil, hold: nil)
+        // Release the earlier read containing `own`: the confirmation window re-read keeps it gone.
         await hold.open()
         await refresh.value
+        await until { model.isIdleForTesting }
         #expect(model.threads.map(\.id) == [other.id], "earlier read does not bring back the deleted comment")
 
         // A later read shows a comment reusing the id.
@@ -597,9 +599,12 @@ private final class ConfirmedDeleteReadClient: SiteCommentsClient, @unchecked Se
 
     func makeID() -> UUID { UUID() }
     func read(host: String, cursor: String?) async throws(SiteCommentsReadError) -> SiteCommentsPage {
-        let (started, hold) = lock.withLock { (readStarted, readHold) }
+        let (started, hold, snapshot) = lock.withLock { (readStarted, readHold, page) }
         if let started { await started.open() }
-        if let hold { await hold.wait() }
+        if let hold {
+            await hold.wait()
+            return snapshot
+        }
         return lock.withLock { page }
     }
     func replies(to parent: UUID, host: String, cursor: String?) async throws(SiteCommentsActionError) -> SiteCommentsPage {

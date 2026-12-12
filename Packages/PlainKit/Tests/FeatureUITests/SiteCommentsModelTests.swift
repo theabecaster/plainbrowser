@@ -2,6 +2,8 @@
 import BrowserCore
 @testable import FeatureUI
 import Foundation
+import Messages
+import MessagesCore
 import Testing
 
 /// The Site Comments sheet's model on a scripted client (docs/research/site-comments.md,
@@ -45,14 +47,38 @@ import Testing
         private var _likeHold: ReadGate?
         private var _deleteWindowStarted: ReadGate?
         private var _deleteWindowHold: ReadGate?
+        private var _readHolds: [(cursor: String?, anyCursor: Bool, started: ReadGate, hold: ReadGate, snapshotBeforeHold: Bool)] = []
+        private var _replyHolds: [(parent: UUID, cursor: String?, started: ReadGate, hold: ReadGate, snapshotBeforeHold: Bool)] = []
         private var _oneHolds: [UUID: [(started: ReadGate, hold: ReadGate, snapshotBeforeHold: Bool)]] = [:]
         private var _nextIDs: [UUID] = []
-        var pages: [String?: SiteCommentsPage] = [:]
-        var replyPages: [String?: SiteCommentsPage] = [:]
-        var repliesByParent: [UUID: [String?: SiteCommentsPage]] = [:]
-        var repliesGone: Set<UUID> = []
+        private var _pages: [String?: SiteCommentsPage] = [:]
+        private var _replyPages: [String?: SiteCommentsPage] = [:]
+        private var _repliesByParent: [UUID: [String?: SiteCommentsPage]] = [:]
+        private var _repliesGone: Set<UUID> = []
+        private var _readError: SiteCommentsReadError?
+        var pages: [String?: SiteCommentsPage] {
+            get { lock.withLock { _pages } }
+            set { lock.withLock { _pages = newValue } }
+        }
+        var replyPages: [String?: SiteCommentsPage] {
+            get { lock.withLock { _replyPages } }
+            set { lock.withLock { _replyPages = newValue } }
+        }
+        var repliesByParent: [UUID: [String?: SiteCommentsPage]] {
+            get { lock.withLock { _repliesByParent } }
+            set { lock.withLock { _repliesByParent = newValue } }
+        }
+        var repliesGone: Set<UUID> {
+            get { lock.withLock { _repliesGone } }
+            set { lock.withLock { _repliesGone = newValue } }
+        }
+        var readError: SiteCommentsReadError? {
+            get { lock.withLock { _readError } }
+            set { lock.withLock { _readError = newValue } }
+        }
         var postFailure: SiteCommentsPostFailure?
         var storeBeforePostFailure = false
+        var storedMentionsForNextPost: [SiteCommentMention]?
         var likeFailure: SiteCommentsActionError?
         var deleteWithinWindowOutcome: SiteCommentDeleteOutcome = .outsideWindow
         var removeMyNameSucceeds = false
@@ -110,6 +136,14 @@ import Testing
 
         func enqueueID(_ id: UUID) { lock.withLock { _nextIDs.append(id) } }
 
+        func holdNextRead(cursor: String? = nil, anyCursor: Bool = false, started: ReadGate, hold: ReadGate, snapshotBeforeHold: Bool = true) {
+            lock.withLock { _readHolds.append((cursor, anyCursor, started, hold, snapshotBeforeHold)) }
+        }
+
+        func holdNextReply(parent: UUID, cursor: String? = nil, started: ReadGate, hold: ReadGate, snapshotBeforeHold: Bool = true) {
+            lock.withLock { _replyHolds.append((parent, cursor, started, hold, snapshotBeforeHold)) }
+        }
+
         func holdNextOne(_ id: UUID, started: ReadGate, hold: ReadGate, snapshotBeforeHold: Bool = false) {
             lock.withLock { _oneHolds[id, default: []].append((started, hold, snapshotBeforeHold)) }
         }
@@ -123,22 +157,112 @@ import Testing
         }
 
         func read(host: String, cursor: String?) async throws(SiteCommentsReadError) -> SiteCommentsPage {
-            let (started, hold) = lock.withLock {
+            let (queued, started, hold, preSnapshot, preErr) = lock.withLock {
+                () -> ((started: ReadGate, hold: ReadGate, snapshotBeforeHold: Bool)?, ReadGate?, ReadGate?, SiteCommentsPage?, SiteCommentsReadError?) in
                 _reads.append(cursor)
-                return (_readStarted, _readHold)
+                var q: (started: ReadGate, hold: ReadGate, snapshotBeforeHold: Bool)?
+                if let index = _readHolds.firstIndex(where: { $0.anyCursor || $0.cursor == cursor }) {
+                    let item = _readHolds.remove(at: index)
+                    q = (item.started, item.hold, item.snapshotBeforeHold)
+                }
+                let err: SiteCommentsReadError? = (offCursor != nil && cursor == offCursor) ? .off(.host) : _readError
+                return (q, _readStarted, _readHold, _pages[cursor], err)
             }
-            if let started { await started.open() }
-            if let hold { await hold.wait() }
+            if let queued {
+                await queued.started.open()
+                await queued.hold.wait()
+                if queued.snapshotBeforeHold {
+                    if let preErr { throw preErr }
+                    guard let preSnapshot else { throw .failed(.server) }
+                    return preSnapshot
+                }
+            } else {
+                if let started { await started.open() }
+                if let hold {
+                    await hold.wait()
+                    if let preErr { throw preErr }
+                    guard let preSnapshot else { throw .failed(.server) }
+                    return preSnapshot
+                }
+            }
             if let offCursor, cursor == offCursor { throw .off(.host) }
+            if let err = readError { throw err }
             guard let page = pages[cursor] else { throw .failed(.server) }
             return page
         }
 
         func replies(to parent: UUID, host: String, cursor: String?) async throws(SiteCommentsActionError) -> SiteCommentsPage {
-            lock.withLock { _replies.append(cursor) }
+            let (queued, preGone, preSnapshot) = lock.withLock {
+                () -> ((started: ReadGate, hold: ReadGate, snapshotBeforeHold: Bool)?, Bool, SiteCommentsPage?) in
+                _replies.append(cursor)
+                var q: (started: ReadGate, hold: ReadGate, snapshotBeforeHold: Bool)?
+                if let index = _replyHolds.firstIndex(where: { $0.parent == parent && $0.cursor == cursor }) {
+                    let item = _replyHolds.remove(at: index)
+                    q = (item.started, item.hold, item.snapshotBeforeHold)
+                }
+                let snap = _repliesByParent[parent]?[cursor] ?? _replyPages[cursor]
+                return (q, _repliesGone.contains(parent), snap)
+            }
+            if let queued {
+                await queued.started.open()
+                await queued.hold.wait()
+                if queued.snapshotBeforeHold {
+                    if preGone { throw .changed(.gone) }
+                    guard let preSnapshot else { throw .server }
+                    return preSnapshot
+                }
+            }
             if repliesGone.contains(parent) { throw .changed(.gone) }
             guard let page = repliesByParent[parent]?[cursor] ?? replyPages[cursor] else { throw .server }
             return page
+        }
+
+        private func storeOnServerLocked(_ stored: SiteComment, parent: UUID?) {
+            let parentComment = parent.flatMap { id in _pages.values.flatMap(\.comments).first { $0.id == id } }
+            _stored[stored.id] = (stored, parentComment)
+            if let parent {
+                var byParent = _repliesByParent[parent] ?? _replyPages
+                var first = byParent[nil] ?? SiteCommentsPage(comments: [])
+                if !first.comments.contains(where: { $0.id == stored.id }) {
+                    first.comments.append(stored)
+                    byParent[nil] = first
+                    _repliesByParent[parent] = byParent
+                    for key in _pages.keys {
+                        if let idx = _pages[key]?.comments.firstIndex(where: { $0.id == parent }) {
+                            _pages[key]?.comments[idx].replyCount += 1
+                        }
+                    }
+                }
+            } else {
+                var first = _pages[nil] ?? SiteCommentsPage(comments: [])
+                if !first.comments.contains(where: { $0.id == stored.id }) {
+                    first.comments.insert(stored, at: 0)
+                    _pages[nil] = first
+                }
+            }
+        }
+
+        private func deleteOnServerLocked(_ id: UUID) {
+            for key in _pages.keys {
+                if let idx = _pages[key]?.comments.firstIndex(where: { $0.id == id }) {
+                    var comment = _pages[key]!.comments[idx]
+                    if comment.replyCount > 0 {
+                        comment.state = .deleted
+                        comment.authorID = nil
+                        comment.handle = nil
+                        comment.body = ""
+                        comment.isOwn = false
+                        comment.isLiked = false
+                        comment.likeCount = 0
+                        comment.mentions = []
+                        _pages[key]!.comments[idx] = comment
+                        _stored[id] = (comment, nil)
+                    } else {
+                        _pages[key]!.comments.remove(at: idx)
+                        _stored[id] = nil
+                    }
+                }
+            }
         }
 
         func post(_ comment: SiteComment, host: String, parent: UUID?, replyTo: String?) async throws(SiteCommentsPostFailure) -> SiteComment {
@@ -151,12 +275,14 @@ import Testing
             if postDelay > 0 { try? await Task.sleep(for: .milliseconds(postDelay)) }
             var stored = comment
             stored.isPending = false
-            let parentComment = parent.flatMap { id in pages.values.flatMap(\.comments).first { $0.id == id } }
+            if let mentions = lock.withLock({ let m = storedMentionsForNextPost; storedMentionsForNextPost = nil; return m }) {
+                stored.mentions = mentions
+            }
             if let postFailure {
-                if storeBeforePostFailure { lock.withLock { _stored[stored.id] = (stored, parentComment) } }
+                if storeBeforePostFailure { lock.withLock { storeOnServerLocked(stored, parent: parent) } }
                 throw postFailure
             }
-            lock.withLock { _stored[stored.id] = (stored, parentComment) }
+            lock.withLock { storeOnServerLocked(stored, parent: parent) }
             return stored
         }
 
@@ -169,18 +295,50 @@ import Testing
             if let hold { await hold.wait() }
             if likeDelay > 0 { try? await Task.sleep(for: .milliseconds(likeDelay)) }
             if let likeFailure { throw likeFailure }
-            return (liked, liked ? 1 : 0)
+            let count = liked ? 1 : 0
+            lock.withLock {
+                for key in _pages.keys {
+                    if let idx = _pages[key]?.comments.firstIndex(where: { $0.id == comment }) {
+                        _pages[key]!.comments[idx].isLiked = liked
+                        _pages[key]!.comments[idx].likeCount = count
+                    }
+                }
+                for parent in _repliesByParent.keys {
+                    for key in _repliesByParent[parent]!.keys {
+                        if let idx = _repliesByParent[parent]![key]?.comments.firstIndex(where: { $0.id == comment }) {
+                            _repliesByParent[parent]![key]!.comments[idx].isLiked = liked
+                            _repliesByParent[parent]![key]!.comments[idx].likeCount = count
+                        }
+                    }
+                }
+            }
+            return (liked, count)
         }
 
-        func delete(_ comment: UUID) async throws(SiteCommentsActionError) {}
+        func delete(_ comment: UUID) async throws(SiteCommentsActionError) {
+            lock.withLock { deleteOnServerLocked(comment) }
+        }
         func deleteWithinWindow(_ comment: UUID, host: String, tappedAt: Date) async -> SiteCommentDeleteOutcome {
             let (started, hold) = lock.withLock { (_deleteWindowStarted, _deleteWindowHold) }
             if let started { await started.open() }
             if let hold { await hold.wait() }
-            return deleteWithinWindowOutcome
+            let outcome = deleteWithinWindowOutcome
+            if outcome == .deleted { lock.withLock { deleteOnServerLocked(comment) } }
+            return outcome
         }
         func removeMyName(from comment: UUID) async throws(SiteCommentsActionError) {
             guard removeMyNameSucceeds else { throw .server }
+            lock.withLock {
+                for key in _pages.keys {
+                    if let idx = _pages[key]?.comments.firstIndex(where: { $0.id == comment }) {
+                        _pages[key]!.comments[idx].mentions.removeAll { $0.accountID.lowercased() == "me" }
+                    }
+                }
+                if var entry = _stored[comment] {
+                    entry.comment.mentions.removeAll { $0.accountID.lowercased() == "me" }
+                    _stored[comment] = entry
+                }
+            }
         }
         func report(_ comment: UUID, category: SiteCommentReportCategory, note: String) async throws(SiteCommentsActionError) {}
 
@@ -285,6 +443,8 @@ import Testing
         let client = Client()
         client.pages = [nil: SiteCommentsPage(comments: [ana, sam])]
         let model = model(client)
+        var blocked: Set<String> = []
+        model.isBlocked = { blocked.contains($0.lowercased()) }
         await model.load()
         var asked = 0
         model.onBlock = { _ in
@@ -295,9 +455,12 @@ import Testing
         await until { asked == 1 }
         try? await Task.sleep(for: .milliseconds(30))
         #expect(model.threads.map(\.root.handle) == ["ana", "sam"])
-        model.onBlock = { _ in true }
+        model.onBlock = { comment in
+            if let author = comment.authorID { blocked.insert(author.lowercased()) }
+            return true
+        }
         model.block(model.threads[0].root)
-        await until { model.threads.count == 1 }
+        await until { model.threads.count == 1 && model.isIdleForTesting }
         #expect(model.threads.map(\.root.handle) == ["sam"])
         model.close()
     }
@@ -356,8 +519,9 @@ import Testing
         client.likeFailure = .changed(.gone)
         let model = model(client)
         await model.load()
+        client.pages = [nil: SiteCommentsPage(comments: [ana])]
         model.toggleLike(sam)
-        await until { model.threads.count == 1 }
+        await until { model.threads.count == 1 && model.isIdleForTesting }
         #expect(model.threads.map(\.id) == [ana.id])
         #expect(model.toast == SiteCommentsWording.gone)
         model.close()
@@ -845,15 +1009,17 @@ import Testing
 
         // First sheet deletes; Messages marks it pending then confirms the deletion.
         first.delete(own)
+        client.pages = [nil: SiteCommentsPage(comments: [ana])]
         second.deletingChanged([own.id])
         second.deletingChanged([])
+        client.readStarted = nil
+        client.readHold = nil
         second.deleteConfirmed(own.id)
 
         // Release the earlier stale read: the deleted comment does not come back.
-        client.readStarted = nil
-        client.readHold = nil
         await hold.open()
         await refresh.value
+        await until { second.isIdleForTesting }
         #expect(second.threads.map(\.id) == [ana.id], "stale read does not bring the deleted comment back")
 
         // A read started after the deletion shows a comment with the same id.
@@ -913,15 +1079,17 @@ import Testing
         await started.wait()
 
         // The server confirms the Delete and the pending set empties.
+        client.pages = [nil: SiteCommentsPage(comments: [ana])]
         deleting = []
         model.deletingChanged([])
+        client.readStarted = nil
+        client.readHold = nil
         model.deleteConfirmed(own.id)
 
         // The stale first read returns containing the deleted comment: it does not show.
-        client.readStarted = nil
-        client.readHold = nil
         await hold.open()
         await firstLoad.value
+        await until { model.isIdleForTesting }
         #expect(model.threads.map(\.id) == [ana.id], "confirmed deletion keeps the stale first read from showing the deleted comment")
     }
 
@@ -1084,6 +1252,9 @@ import Testing
 
         // The second sheet never sees either id pending (only the empty set, or nothing), then
         // receives confirmed-delete events directly.
+        client.pages = [nil: SiteCommentsPage(comments: [deletedParent, ana])]
+        client.readStarted = nil
+        client.readHold = nil
         second.deletingChanged([])
         second.deleteConfirmed(own.id)
         second.deleteConfirmed(parentWithReply.id)
@@ -1091,10 +1262,9 @@ import Testing
         #expect(second.threads[0].root.state == .deleted && second.threads[0].root.body.isEmpty, "parent with replies becomes deleted placeholder")
 
         // The earlier stale read returns: neither confirmed comment comes back.
-        client.readStarted = nil
-        client.readHold = nil
         await hold.open()
         await refresh.value
+        await until { second.isIdleForTesting }
         #expect(second.threads.map(\.id) == [parentWithReply.id, ana.id], "earlier read does not bring the confirmed delete back")
         #expect(second.threads[0].root.state == .deleted)
 
@@ -1134,17 +1304,18 @@ import Testing
         #expect(deletedOne == nil)
 
         model.delete(parent)
-        await until { client.oneReads >= 2 && client.replyReads.count >= 2 && model.outstandingWorkForTesting == 0 }
+        await until { model.windowReadsForTesting >= 1 && model.isIdleForTesting }
         #expect(model.threads.map(\.id) == [parent.id, sam.id], "surviving replies keep the deleted placeholder")
         #expect(model.threads[0].root.state == .deleted)
         #expect(model.threads[0].root.body.isEmpty)
         #expect(model.threads[0].replies.map(\.id) == [leo.id])
 
         // Once its last reply is deleted too, the confirmation read removes the thread.
+        client.pages = [nil: SiteCommentsPage(comments: [sam])]
         client.stored[leo.id] = nil
         client.repliesGone = [parent.id]
         model.deleteConfirmed(leo.id)
-        await until { model.threads.map(\.id) == [sam.id] }
+        await until { model.threads.map(\.id) == [sam.id] && model.isIdleForTesting }
         #expect(model.threads.map(\.id) == [sam.id])
     }
 
@@ -1188,7 +1359,7 @@ import Testing
         // pages and the expanded sub-thread.
         model.block(robinRoot1)
         await until {
-            client.oneReads >= 3
+            model.windowReadsForTesting >= 1 && model.isIdleForTesting
                 && model.threads.map(\.id) == [rootWithReplies.id, sam.id]
                 && model.threads[0].replies.map(\.id) == [leo.id]
         }
@@ -1199,17 +1370,19 @@ import Testing
         blocked.remove("r")
         model.friendsChanged(blocksChanged: ["r"])
         await until {
-            model.threads.map(\.id) == [rootWithReplies.id, robinRoot1.id, sam.id, robinRoot2.id]
+            model.windowReadsForTesting >= 2 && model.isIdleForTesting
+                && model.threads.map(\.id) == [rootWithReplies.id, robinRoot1.id, sam.id, robinRoot2.id]
                 && model.threads[0].replies.map(\.id) == [leo.id, robinReply.id]
         }
         #expect(model.threads.map(\.id) == [rootWithReplies.id, robinRoot1.id, sam.id, robinRoot2.id])
         #expect(model.threads[0].replies.map(\.id) == [leo.id, robinReply.id])
     }
 
-    /// Codex round 51, item 3: a Post whose response is lost after storage reconciles with its
-    /// recovery reread and never inserts a duplicate row on an unchanged retry.
+    /// Codex round 51, item 3 / round 52, item 7: a Post whose response is lost after storage
+    /// reconciles with its recovery window re-read and never inserts a duplicate row on an
+    /// unchanged retry.
     @Test func row_c51_3_lostPostResponseRecoveredByRereadNeverDuplicatesOnRetry() async {
-        // Case A: recovery reread completes before Try Again — clears failed state and retry draft.
+        // Case A: recovery window re-read completes before Try Again — clears failed state and retry draft.
         do {
             let client = Client()
             client.pages = [nil: SiteCommentsPage(comments: [ana])]
@@ -1221,18 +1394,23 @@ import Testing
 
             model.draft = "stored then lost"
             model.post()
-            await until { model.threads.count == 2 && model.threads[0].root.body == "stored then lost" && model.postFailure == nil }
+            // Wait for the recovery window read, nonpending stored row, and idle model (c52 item 7).
+            await until {
+                client.reads.count >= 2 && model.windowReadsForTesting >= 1
+                    && !model.isPosting && model.threads.first?.root.isPending == false && model.isIdleForTesting
+            }
             #expect(model.threads.count == 2)
+            #expect(model.threads[0].root.body == "stored then lost")
             #expect(!model.threads[0].root.isPending)
             #expect(model.postFailure == nil, "recovery read cleared failed state")
             #expect(model.draft.isEmpty, "recovery read cleared the matching retry draft")
             model.post()
-            await until { !model.isPosting && model.outstandingWorkForTesting == 0 }
+            await until { !model.isPosting && model.isIdleForTesting }
             #expect(client.posts.count == 1, "no duplicate post after recovery")
             #expect(Set(model.threads.map(\.id)).count == model.threads.count)
         }
 
-        // Case B: unchanged retry tapped while recovery reread is still held — id stays unique.
+        // Case B: unchanged retry tapped while recovery window re-read is still held — id stays unique.
         do {
             let client = Client()
             let postID = UUID()
@@ -1240,21 +1418,22 @@ import Testing
             client.pages = [nil: SiteCommentsPage(comments: [ana])]
             client.storeBeforePostFailure = true
             client.postFailure = .offline
-            let oneStarted = ReadGate(), oneHold = ReadGate()
-            client.holdNextOne(postID, started: oneStarted, hold: oneHold)
 
             let model = model(client)
             defer { model.close() }
             await model.load()
 
+            let readStarted = ReadGate(), readHold = ReadGate()
+            client.holdNextRead(cursor: nil, started: readStarted, hold: readHold, snapshotBeforeHold: false)
+
             model.draft = "unchanged retry"
             model.post()
-            await oneStarted.wait()
+            await readStarted.wait()
             await until { model.postFailure == .offline }
             #expect(model.draft == "unchanged retry")
             #expect(model.threads.map(\.id) == [ana.id])
 
-            // Tap Try Again unchanged while recovery reread is held, and hold the retry response.
+            // Tap Try Again unchanged while recovery window re-read is held, and hold the retry response.
             client.postFailure = nil
             let retryStarted = ReadGate(), retryHold = ReadGate()
             client.postStarted = retryStarted
@@ -1263,13 +1442,13 @@ import Testing
             await retryStarted.wait()
             #expect(model.threads.map(\.id) == [postID, ana.id], "single pending row")
 
-            // Recovery reread finishes before the retry response arrives, then retry returns.
-            await oneHold.open()
+            // Recovery window re-read finishes before the retry response arrives, then retry returns.
+            await readHold.open()
             await until { model.threads.first?.root.isPending == false }
             client.postStarted = nil
             client.postHold = nil
             await retryHold.open()
-            await until { !model.isPosting && model.outstandingWorkForTesting == 0 }
+            await until { !model.isPosting && model.isIdleForTesting }
             #expect(client.posts.map(\.id) == [postID, postID])
             #expect(model.threads.map(\.id) == [postID, ana.id], "no duplicate row after recovery and retry")
             #expect(Set(model.threads.map(\.id)).count == model.threads.count)
@@ -1282,40 +1461,40 @@ import Testing
     }
 
     /// Codex round 51, item 4: a refused Delete delivered via both direct `.notDeleted` and
-    /// `commentDeleteRefused` restores the comment in both delivery orders when the first reread
-    /// is held.
+    /// `commentDeleteRefused` restores the comment in both delivery orders when the first window
+    /// re-read is held.
     @Test func row_c51_4_refusedDeleteRestoresInBothDeliveryOrdersWithHeldReread() async {
-        // Order 1: direct `.notDeleted` arrives first, first reread is held, then `deleteRefused`
-        // arrives and starts a newer reread.
+        // Order 1: direct `.notDeleted` arrives first, first window re-read is held, then
+        // `deleteRefused` arrives and marks the window dirty for one coalesced follow-up read.
         do {
             let client = Client()
             let own = SiteComment(authorID: "me", handle: "me", isOwn: true, body: "keep me", created: Date())
             client.pages = [nil: SiteCommentsPage(comments: [own, ana])]
             client.stored = [own.id: (own, nil)]
             client.deleteWithinWindowOutcome = .notDeleted(.server)
-            let reread1Started = ReadGate(), reread1Hold = ReadGate()
-            client.holdNextOne(own.id, started: reread1Started, hold: reread1Hold)
 
             let model = model(client)
             defer { model.close() }
             await model.load()
 
+            let read1Started = ReadGate(), read1Hold = ReadGate()
+            client.holdNextRead(cursor: nil, started: read1Started, hold: read1Hold, snapshotBeforeHold: true)
+
             model.delete(own)
-            await reread1Started.wait()
-            #expect(model.threads.map(\.id) == [ana.id], "still hidden while first reread is held")
+            await read1Started.wait()
+            #expect(model.threads.map(\.id) == [ana.id], "still hidden while first window re-read is held")
             #expect(model.toast != nil)
 
-            // Refusal observer runs before the first reread finishes.
+            // Refusal observer runs before the first window re-read finishes.
             #expect(!model.deleteRefused(own.id), "direct answer already handled this attempt")
-            await until { model.threads.map(\.id) == [own.id, ana.id] }
-            await reread1Hold.open()
-            await until { model.outstandingWorkForTesting == 0 }
-            #expect(model.threads.map(\.id) == [own.id, ana.id], "superseding reread kept restoration intent")
+            await read1Hold.open()
+            await until { model.threads.map(\.id) == [own.id, ana.id] && model.isIdleForTesting }
+            #expect(model.threads.map(\.id) == [own.id, ana.id], "coalesced window re-read restores the comment")
             #expect(model.threads[0].root.body == "keep me")
         }
 
-        // Order 2: `deleteRefused` arrives first, first reread is held, then direct `.notDeleted`
-        // arrives second.
+        // Order 2: `deleteRefused` arrives first, first window re-read is held, then direct
+        // `.notDeleted` arrives second.
         do {
             let client = Client()
             let own = SiteComment(authorID: "me", handle: "me", isOwn: true, body: "keep me too", created: Date())
@@ -1325,27 +1504,26 @@ import Testing
             let delStarted = ReadGate(), delHold = ReadGate()
             client.deleteWindowStarted = delStarted
             client.deleteWindowHold = delHold
-            let reread1Started = ReadGate(), reread1Hold = ReadGate()
-            client.holdNextOne(own.id, started: reread1Started, hold: reread1Hold)
 
             let model = model(client)
             defer { model.close() }
             await model.load()
 
+            let read1Started = ReadGate(), read1Hold = ReadGate()
+            client.holdNextRead(cursor: nil, started: read1Started, hold: read1Hold, snapshotBeforeHold: true)
+
             model.delete(own)
             await delStarted.wait()
 
-            // Refusal observer arrives first and starts the held restoring reread.
+            // Refusal observer arrives first and starts the held window re-read.
             #expect(model.deleteRefused(own.id), "observer handles this attempt once")
-            await reread1Started.wait()
+            await read1Started.wait()
 
             // Direct `.notDeleted` arrives second and is a no-op.
             await delHold.open()
-            await until { model.outstandingWorkForTesting == 1 }
-            #expect(client.oneReads == 1, "second path did not supersede the restoring reread")
-
-            await reread1Hold.open()
-            await until { model.threads.map(\.id) == [own.id, ana.id] }
+            await read1Hold.open()
+            await until { model.threads.map(\.id) == [own.id, ana.id] && model.isIdleForTesting }
+            #expect(client.reads.count == 2, "second path did not trigger an extra window re-read")
             #expect(model.threads.map(\.id) == [own.id, ana.id])
             #expect(model.threads[0].root.body == "keep me too")
         }
@@ -1378,24 +1556,26 @@ import Testing
         let loadTask = Task { await model.load() }
         await replyStarted.wait()
 
-        // Passport removes our name from the absent parent and its newer reread finishes first.
+        // Passport removes our name from the absent parent; the window re-read reads fresh parent
+        // and card reply while the initial `/one(reply)` is still held.
         client.stored[parentWithMention.id] = (parentWithoutMention, nil)
+        client.stored[sharedReply.id] = (sharedReply, parentWithoutMention)
         model.nameRemoved(from: parentWithMention.id, account: "me")
-        await until { client.oneReads >= 2 && model.outstandingWorkForTesting == 0 }
-        #expect(model.threads.map(\.id) == [sam.id], "absent parent was not inserted by nameRemoved")
+        await until { model.windowReadsForTesting >= 1 && model.isIdleForTesting }
 
         // Release the older `/one(reply)` holding the stale parent with our mention.
         await replyHold.open()
         await loadTask.value
-        await until { model.threads.first?.id == parentWithMention.id && model.openedAt == sharedReply.id }
+        await until { model.isIdleForTesting }
         #expect(model.threads.first?.id == parentWithMention.id)
         #expect(model.threads.first?.root.mentions.isEmpty == true, "parent shows current content without the removed name")
         #expect(model.threads.first?.replies.map(\.id) == [sharedReply.id])
         #expect(model.openedAt == sharedReply.id)
     }
 
-    /// Codex round 51, item 6: a convergence reread during an in-flight Like merges content without
-    /// overwriting the user's desired like state, so only one Like request leaves.
+    /// Codex round 51, item 6: a window re-read during an in-flight Like applies the server's
+    /// truth without issuing a spurious Unlike, and when the single Like finishes the sheet settles
+    /// with both the name removal and the like.
     @Test func row_c51_6_rereadDuringInFlightLikeKeepsUserIntentAndSendsOneRequest() async {
         let client = Client()
         let meMention = SiteCommentMention(accountID: "me", handle: "me", start: 0, length: 3, name: "Me")
@@ -1421,22 +1601,317 @@ import Testing
         #expect(model.threads[0].root.isLiked)
         #expect(model.threads[0].root.likeCount == 1)
 
-        // Complete Remove My Name while Like is still in flight: its reread carries `isLiked: false`.
+        // Complete Remove My Name while Like is still in flight: its window re-read carries
+        // `isLiked: false` (truth before Like settles) and removes the mention.
         model.removeMyName(from: model.threads[0].root)
-        await until { client.oneReads >= 1 && model.threads[0].root.mentions.isEmpty && model.outstandingWorkForTesting == 1 }
-        #expect(model.threads[0].root.mentions.isEmpty, "reread applied the name removal")
-        #expect(model.threads[0].root.isLiked, "reread preserved optimistic heart")
-        #expect(model.threads[0].root.likeCount == 1)
+        await until { model.windowReadsForTesting >= 1 && model.threads[0].root.mentions.isEmpty }
+        #expect(model.threads[0].root.mentions.isEmpty, "window re-read applied the name removal")
 
-        // Release the single Like request: no Unlike follows.
+        // Release the single Like request: no Unlike follows, and Like's server answer settles.
         client.likeStarted = nil
         client.likeHold = nil
         await likeHold.open()
-        await until { model.outstandingWorkForTesting == 0 }
+        await until { model.threads[0].root.isLiked && model.isIdleForTesting }
         #expect(client.likes == [true], "only one Like request left")
         #expect(model.threads[0].root.isLiked)
         #expect(model.threads[0].root.likeCount == 1)
         #expect(model.threads[0].root.mentions.isEmpty)
+    }
+
+    /// Codex round 52, item 1: deleting your own comment offline reports a refusal, retries the
+    /// window re-read while offline without discarding it, and restores the comment on reconnect.
+    @Test func row_c52_1_offlineDeleteRefusalRetriesWindowReadUntilReconnect() async {
+        let client = Client()
+        let own = SiteComment(authorID: "me", handle: "me", isOwn: true, body: "offline mine", created: Date())
+        client.pages = [nil: SiteCommentsPage(comments: [own, ana])]
+        client.deleteWithinWindowOutcome = .notDeleted(.offline)
+
+        let model = model(client)
+        model.restoreRetry = .zero
+        defer { model.close() }
+        await model.load()
+        #expect(model.threads.map(\.id) == [own.id, ana.id])
+
+        // Go offline and tap Delete: refusal arrives, and window re-reads fail offline and retry.
+        client.readError = .failed(.offline)
+        model.delete(own)
+        await until { model.toast != nil && client.reads.count >= 3 }
+        #expect(!model.deleteRefused(own.id), "duplicate refusal event does not repeat toast")
+        #expect(model.threads.map(\.id) == [ana.id], "still waiting to reconnect")
+
+        // Reconnect without closing the sheet: the retrying window re-read restores the comment.
+        client.readError = nil
+        await until { model.windowReadsForTesting >= 1 && model.isIdleForTesting }
+        #expect(model.threads.map(\.id) == [own.id, ana.id], "reconnecting restores the refused comment")
+        #expect(model.threads[0].root.body == "offline mine")
+    }
+
+    /// Codex round 52, item 2: if a root with surviving replies is deleted in another sheet and
+    /// confirmed while this sheet's initial page load is still in flight, the settled sheet keeps
+    /// the deleted placeholder and its surviving replies.
+    @Test func row_c52_2_deleteConfirmedBeforeInitialPageKeepsDeletedRootPlaceholder() async {
+        let client = Client()
+        let parent = SiteComment(authorID: "me", handle: "me", isOwn: true, body: "parent", created: Date(), replyCount: 1)
+        var deletedParent = parent
+        deletedParent.state = .deleted
+        deletedParent.authorID = nil
+        deletedParent.handle = nil
+        deletedParent.body = ""
+        deletedParent.isOwn = false
+        client.pages = [nil: SiteCommentsPage(comments: [parent, sam])]
+        client.repliesByParent = [parent.id: [nil: SiteCommentsPage(comments: [leo])]]
+
+        let initialStarted = ReadGate(), initialHold = ReadGate()
+        client.holdNextRead(cursor: nil, started: initialStarted, hold: initialHold, snapshotBeforeHold: true)
+
+        let model = model(client)
+        defer { model.close() }
+        let loadTask = Task { await model.load() }
+        await initialStarted.wait()
+
+        // Another sheet deletes `parent` before the initial page returns; confirmation's window
+        // re-read returns the deleted placeholder first.
+        client.pages = [nil: SiteCommentsPage(comments: [deletedParent, sam])]
+        model.deleteConfirmed(parent.id)
+        await until { model.windowReadsForTesting >= 1 && model.isIdleForTesting }
+        #expect(model.threads.map(\.id) == [parent.id, sam.id])
+        #expect(model.threads[0].root.state == .deleted)
+
+        // Release the stale initial page: generation check drops it and keeps the placeholder.
+        await initialHold.open()
+        await loadTask.value
+        await until { model.isIdleForTesting }
+        #expect(model.threads.map(\.id) == [parent.id, sam.id], "deleted placeholder stays")
+        #expect(model.threads[0].root.state == .deleted)
+        #expect(model.threads[0].root.replyCount == 1)
+
+        model.toggleReplies(of: parent.id)
+        await until { model.threads[0].didLoadReplies && model.isIdleForTesting }
+        #expect(model.threads[0].replies.map(\.id) == [leo.id], "surviving replies load under the placeholder")
+    }
+
+    /// Codex round 52, item 3: deleting a root with 21 replies whose first 20 authors are blocked
+    /// (empty filtered first reply page with a continuation cursor) keeps the deleted placeholder
+    /// and follows the cursor to the surviving visible reply.
+    @Test func row_c52_3_deletingRootWithBlockedFirstReplyPageKeepsPlaceholderAndVisibleReply() async {
+        let client = Client()
+        let parent = SiteComment(authorID: "me", handle: "me", isOwn: true, body: "parent", created: Date(), replyCount: 21)
+        let visibleReply = SiteComment(authorID: "v", handle: "val", body: "reply 21", created: Date())
+        client.pages = [nil: SiteCommentsPage(comments: [parent, sam])]
+        // Production filters the 20 blocked replies on page 1 to `[]` while keeping cursor `"20"`.
+        client.repliesByParent = [
+            parent.id: [
+                nil: SiteCommentsPage(comments: [], next: "20"),
+                "20": SiteCommentsPage(comments: [visibleReply], next: nil),
+            ],
+        ]
+        client.deleteWithinWindowOutcome = .deleted
+
+        let model = model(client)
+        defer { model.close() }
+        await model.load()
+
+        model.delete(parent)
+        await until { model.windowReadsForTesting >= 1 && model.isIdleForTesting }
+        #expect(model.threads.map(\.id) == [parent.id, sam.id], "deleted placeholder stays despite filtered reply page")
+        #expect(model.threads[0].root.state == .deleted)
+        #expect(model.threads[0].root.replyCount == 21)
+
+        // Expanding replies follows the empty first page's cursor to the 21st visible reply.
+        model.toggleReplies(of: parent.id)
+        await until { model.threads[0].replies.map(\.id) == [visibleReply.id] && model.isIdleForTesting }
+        #expect(model.threads[0].replies.map(\.id) == [visibleReply.id])
+        #expect(!model.threads[0].hasMoreReplies)
+
+        // A later window re-read also follows the empty filtered reply page to reply 21.
+        model.friendsChanged(blocksChanged: ["other"])
+        await until { model.windowReadsForTesting >= 2 && model.isIdleForTesting }
+        #expect(model.threads[0].root.state == .deleted)
+        #expect(model.threads[0].replies.map(\.id) == [visibleReply.id])
+    }
+
+    /// Codex round 52, item 4: unblocking an author while the second (and final) filtered-empty
+    /// page is in flight extends the window and re-reads page two on both top-level and reply paging.
+    @Test func row_c52_4_unblockDuringHeldFinalPageExtendsWindowForTopAndReplies() async {
+        // Top-level paging path.
+        do {
+            let client = Client()
+            let robinRoot = SiteComment(authorID: "r", handle: "robin", body: "on page 2", created: Date())
+            client.pages = [
+                nil: SiteCommentsPage(comments: [ana], next: "p2"),
+                "p2": SiteCommentsPage(comments: [], next: nil), // filtered empty while blocked
+            ]
+            let model = model(client)
+            defer { model.close() }
+            await model.load()
+            #expect(model.threads.map(\.id) == [ana.id])
+            #expect(model.hasMore)
+
+            let p2Started = ReadGate(), p2Hold = ReadGate()
+            client.holdNextRead(cursor: "p2", started: p2Started, hold: p2Hold, snapshotBeforeHold: true)
+            model.loadMore()
+            await p2Started.wait()
+
+            // Unblock Robin before page 2 reaches the model; hold the unblock's window read.
+            client.pages["p2"] = SiteCommentsPage(comments: [robinRoot], next: nil)
+            let unblockStarted = ReadGate(), unblockHold = ReadGate()
+            client.holdNextRead(cursor: nil, started: unblockStarted, hold: unblockHold, snapshotBeforeHold: false)
+            model.friendsChanged(blocksChanged: ["r"])
+            await unblockStarted.wait()
+
+            // Deliver page 2 first, then the unblock refresh: the window extends to re-read page 2.
+            await p2Hold.open()
+            await unblockHold.open()
+            await until { model.threads.map(\.id) == [ana.id, robinRoot.id] && model.isIdleForTesting }
+            #expect(model.threads.map(\.id) == [ana.id, robinRoot.id], "unblocked author on page 2 appears")
+            #expect(!model.hasMore)
+        }
+
+        // Reply paging path.
+        do {
+            let client = Client()
+            let parent = SiteComment(authorID: "a", handle: "ana", body: "parent", created: Date(), replyCount: 2)
+            let robinReply = SiteComment(authorID: "r", handle: "robin", body: "reply p2", created: Date())
+            client.pages = [nil: SiteCommentsPage(comments: [parent])]
+            client.repliesByParent = [
+                parent.id: [
+                    nil: SiteCommentsPage(comments: [leo], next: "r2"),
+                    "r2": SiteCommentsPage(comments: [], next: nil), // filtered empty while blocked
+                ],
+            ]
+            let model = model(client)
+            defer { model.close() }
+            await model.load()
+            model.toggleReplies(of: parent.id)
+            await until { model.threads[0].didLoadReplies && model.isIdleForTesting }
+            #expect(model.threads[0].replies.map(\.id) == [leo.id])
+            #expect(model.threads[0].hasMoreReplies)
+
+            let r2Started = ReadGate(), r2Hold = ReadGate()
+            client.holdNextReply(parent: parent.id, cursor: "r2", started: r2Started, hold: r2Hold, snapshotBeforeHold: true)
+            model.moreReplies(of: parent.id)
+            await r2Started.wait()
+
+            // Unblock Robin before reply page 2 reaches the model; hold the unblock's window read.
+            client.repliesByParent[parent.id]?["r2"] = SiteCommentsPage(comments: [robinReply], next: nil)
+            let unblockStarted = ReadGate(), unblockHold = ReadGate()
+            client.holdNextRead(cursor: nil, started: unblockStarted, hold: unblockHold, snapshotBeforeHold: false)
+            model.friendsChanged(blocksChanged: ["r"])
+            await unblockStarted.wait()
+
+            // Deliver reply page 2 first, then the unblock refresh: reply window extends to page 2.
+            await r2Hold.open()
+            await unblockHold.open()
+            await until { model.threads[0].replies.map(\.id) == [leo.id, robinReply.id] && model.isIdleForTesting }
+            #expect(model.threads[0].replies.map(\.id) == [leo.id, robinReply.id], "unblocked reply on page 2 appears")
+            #expect(!model.threads[0].hasMoreReplies)
+        }
+    }
+
+    /// Codex round 52, item 5: blocking a mentioned friend while a lost-answer Post's recovery
+    /// window re-read is held discards the stale mention and settles to plain `@handle`.
+    @Test func row_c52_5_blockingFriendWhileLostPostRecoveryReadIsHeldStripsMention() async {
+        let client = Client()
+        let postID = UUID()
+        client.enqueueID(postID)
+        let samMention = SiteCommentMention(accountID: "s", handle: "sam", start: 0, length: 4, name: "Sam")
+        client.pages = [nil: SiteCommentsPage(comments: [ana], mentionsOn: true)]
+        client.storeBeforePostFailure = true
+        client.storedMentionsForNextPost = [samMention]
+        client.postFailure = .offline
+
+        var samBlocked = false
+        let model = model(client)
+        model.ownAccountID = { "me" }
+        model.isBlocked = { samBlocked && $0.lowercased() == "s" }
+        model.mentionFriends = {
+            [Friend(id: "s", handle: "sam", name: "Sam", conversationID: "dm-s", isBlocked: samBlocked)]
+        }
+        defer { model.close() }
+        await model.load()
+
+        // Hold the recovery window re-read so it snapshots the pre-block row carrying Sam's mention.
+        let recoveryStarted = ReadGate(), recoveryHold = ReadGate()
+        client.holdNextRead(cursor: nil, started: recoveryStarted, hold: recoveryHold, snapshotBeforeHold: true)
+
+        model.draft = "@sam hi"
+        model.post()
+        await recoveryStarted.wait()
+        await until { model.postFailure == .offline }
+        #expect(model.threads.map(\.id) == [ana.id], "failed post is absent from the sheet while recovery is held")
+
+        // Block Sam while the failed post is absent: server strips Sam's mention.
+        samBlocked = true
+        var withoutMention = client.pages[nil]!.comments.first { $0.id == postID }!
+        #expect(withoutMention.mentions == [samMention], "recovery read snapshotted the mention before the block")
+        withoutMention.mentions = []
+        client.pages = [nil: SiteCommentsPage(comments: [withoutMention, ana], mentionsOn: true)]
+        model.friendsChanged(blocksChanged: ["s"])
+
+        // Release the stale recovery read: superseded generation is dropped; newer read has plain `@sam`.
+        await recoveryHold.open()
+        await until { model.threads.map(\.id) == [postID, ana.id] && model.isIdleForTesting }
+        #expect(model.threads.map(\.id) == [postID, ana.id])
+        #expect(model.threads[0].root.body == "@sam hi")
+        #expect(model.threads[0].root.mentions.isEmpty, "stale recovery read never restores blocked friend's mention")
+        #expect(model.postFailure == nil)
+        #expect(model.draft.isEmpty)
+    }
+
+    /// Codex round 52, item 6: opening a shared reply outside page 1 and removing our name from
+    /// both its parent and the reply through Passport while the reply lookup is held settles with
+    /// both names removed and the reply placed under its parent.
+    @Test func row_c52_6_passportRemovalsOnParentAndReplyDuringHeldSharedReplyLookupConverge() async {
+        let client = Client()
+        let meMention = SiteCommentMention(accountID: "me", handle: "me", start: 0, length: 3, name: "Me")
+        let parentWithMention = SiteComment(
+            authorID: "a", handle: "ana", body: "@me parent", created: Date(), replyCount: 1, mentions: [meMention]
+        )
+        var parentWithoutMention = parentWithMention
+        parentWithoutMention.mentions = []
+        let replyWithMention = SiteComment(
+            authorID: "l", handle: "leo", body: "@me reply", created: Date(), mentions: [meMention]
+        )
+        var replyWithoutMention = replyWithMention
+        replyWithoutMention.mentions = []
+
+        client.pages = [nil: SiteCommentsPage(comments: [sam])]
+        client.stored = [
+            replyWithMention.id: (replyWithMention, parentWithMention),
+            parentWithMention.id: (parentWithMention, nil),
+        ]
+        let replyStarted = ReadGate(), replyHold = ReadGate()
+        client.holdNextOne(replyWithMention.id, started: replyStarted, hold: replyHold, snapshotBeforeHold: true)
+
+        let model = model(client, openAt: replyWithMention.id)
+        model.ownAccountID = { "me" }
+        defer { model.close() }
+
+        let loadTask = Task { await model.load() }
+        await replyStarted.wait()
+
+        // Remove our name from the parent first; hold the resulting window re-read.
+        client.stored[parentWithMention.id] = (parentWithoutMention, nil)
+        client.stored[replyWithMention.id] = (replyWithMention, parentWithoutMention)
+        let firstWindowStarted = ReadGate(), firstWindowHold = ReadGate()
+        client.holdNextRead(cursor: nil, started: firstWindowStarted, hold: firstWindowHold, snapshotBeforeHold: true)
+        model.nameRemoved(from: parentWithMention.id, account: "me")
+        await firstWindowStarted.wait()
+
+        // Before that parent-removal read finishes, remove our name from the reply through Passport.
+        client.stored[replyWithMention.id] = (replyWithoutMention, parentWithoutMention)
+        model.nameRemoved(from: replyWithMention.id, account: "me")
+
+        // Release both held reads: the coalesced newest window re-read places parent + reply with both names gone.
+        await firstWindowHold.open()
+        await replyHold.open()
+        await loadTask.value
+        await until { model.isIdleForTesting }
+        #expect(model.threads.first?.id == parentWithMention.id, "parent is placed at top")
+        #expect(model.threads.first?.root.mentions.isEmpty == true, "parent's name is removed")
+        #expect(model.threads.first?.replies.map(\.id) == [replyWithMention.id], "shared reply is attached under its parent")
+        #expect(model.threads.first?.replies.first?.mentions.isEmpty == true, "reply's name is removed")
+        #expect(model.openedAt == replyWithMention.id, "opening target stays marked")
     }
 }
 #endif

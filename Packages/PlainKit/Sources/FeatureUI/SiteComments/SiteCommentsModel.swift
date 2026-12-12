@@ -363,24 +363,19 @@ public struct SiteCommentPerson: Identifiable {
     /// Everything on its way to or from the client, cancelled when the sheet closes.
     @ObservationIgnored private var work: [UUID: Task<Void, Never>] = [:]
     @ObservationIgnored private var isClosed = false
-    /// Bumped by each read that replaces the thread: an answer for an older thread is dropped.
-    @ObservationIgnored private var generation = 0
     /// Sub-threads with a page of replies on its way: one request per thread at a time.
     @ObservationIgnored private var loadingReplies: Set<UUID> = []
     @ObservationIgnored private var isLoadingMore = false
-    /// Per comment: a like request on its way (one at a time) and the last state the server
-    /// confirmed (what a failure goes back to).
-    @ObservationIgnored private var likesInFlight: Set<UUID> = []
+    /// One request per comment at a time (value is a tap queued while in flight), and the last
+    /// state the server confirmed (for rollback).
+    @ObservationIgnored private var likesInFlight: [UUID: Bool?] = [:]
     @ObservationIgnored private var confirmedLikes: [UUID: (isLiked: Bool, count: Int)] = [:]
-    /// User's desired like state while a like write is in flight so concurrent rereads merge
-    /// without reversing a tap (Codex round 51, item 6).
-    @ObservationIgnored private var desiredLikes: [UUID: Bool] = [:]
-    /// Last settled like answer and its sequence number so an earlier-started read never
-    /// overwrites a newer confirmed like (Codex round 51, item 6).
-    @ObservationIgnored private var settledLikes: [UUID: (seq: Int, isLiked: Bool, count: Int)] = [:]
     /// The post that failed: Try Again with the same words sends the same id (the retry key), so
     /// a post whose answer was lost is never stored twice.
     @ObservationIgnored private var failedPost: (id: UUID, text: String, thread: UUID?, replyTo: String?, mentions: [CommentMentionOut])?
+    /// The optimistic row of a Post still in flight, kept across window replaces until its answer
+    /// arrives (window re-read, lead decision).
+    @ObservationIgnored private var pendingPost: SiteCommentsWindow.PendingPost?
     /// The post on its way: its words (each name as `@handle`) go back to the draft if the sheet
     /// closes before the answer.
     @ObservationIgnored private var pendingText: String?
@@ -397,72 +392,44 @@ public struct SiteCommentPerson: Identifiable {
     @ObservationIgnored private var focusTaken = 0
     /// A fixture's page: the tab's address does not replace it.
     @ObservationIgnored var pageIsFixed = false
-    /// The comment a card opened at that Messages was still deleting: a refusal reads it again and
-    /// puts it in.
+    /// The comment a card opened at that Messages was still deleting: a refusal reports it once.
     @ObservationIgnored private var deletingTarget: UUID?
-    /// The first wait before that read is asked again (`FixedChoices.commentRestoreRetryFirst`;
+    /// The first wait before a failed window re-read retries (`FixedChoices.commentRestoreRetryFirst`;
     /// shorter in tests).
     @ObservationIgnored var restoreRetry = FixedChoices.commentRestoreRetryFirst
-    private struct RereadIntent {
-        var insertIfMissing = false
-        var retryUntilAnswered = false
-        var clearsGoneNotice = false
-    }
-
-    private struct WaitingReply {
-        var reply: SiteComment
-        var readAt: Int
-        var retryUntilAnswered: Bool
-        var clearsGoneNotice: Bool
-        var openMarks: Bool?
-    }
-
-    private struct ReplyPaging {
-        var pages = 0
-        var version = 0
-        var appliedRefresh = 0
-    }
-
-    /// Monotonic sequence number for reads (`load`, `loadMore`, `loadReplies`, `open`, `reread`):
-    /// newest-started read wins per comment id.
-    @ObservationIgnored private var readSeq = 0
-    /// Highest `readSeq` started for (or page-read applied to) each comment id.
-    @ObservationIgnored private var latestRead: [UUID: Int] = [:]
-    /// OR of outstanding reread intents per comment id so superseding reads preserve restoration
-    /// intent (Codex round 51, item 4).
-    @ObservationIgnored private var rereadIntent: [UUID: RereadIntent] = [:]
-    /// Replies whose read carried parent content older than the parent's newest read, waiting to
-    /// be placed under the parent's newest answer (Codex round 51, item 5).
-    @ObservationIgnored private var waitingReplies: [UUID: [UUID: WaitingReply]] = [:]
-    /// Sequence number of the latest block or unblock: a page read begun before it rereads its
-    /// returned comments so mentions and hidden authors converge.
-    @ObservationIgnored private var lastBlockSeq = 0
-    /// Sequence number of the latest unblock: a top-level load begun before it refreshes once it
-    /// lands so newly unblocked authors appear (Codex round 51, item 2).
-    @ObservationIgnored private var lastUnblockSeq = 0
-    /// Loaded top-level page count, version and newest applied refresh sequence for unblock
-    /// refreshes (Codex round 51, item 2).
+    /// Bumped when a window re-read replaces the sheet's rows so the view anchors its scroll
+    /// position on the first visible row (window re-read, lead decision).
+    public private(set) var windowVersion = 0
+    /// Completed window re-reads applied to the sheet, for tests to synchronize without sleeps.
+    @ObservationIgnored private(set) var windowReadsForTesting = 0
+    /// Single generation counter: newest load or window re-read wins (window re-read, lead decision).
+    @ObservationIgnored private var windowGeneration = 0
+    /// Events during a running window re-read mark it dirty so one more read runs when it ends
+    /// (window re-read, lead decision).
+    @ObservationIgnored private var windowDirty = false
+    @ObservationIgnored private var windowTask: Task<Void, Never>?
+    @ObservationIgnored private var windowSleep: Task<Void, Never>?
+    @ObservationIgnored private var highlightTask: Task<Void, Never>?
+    @ObservationIgnored private var didStartLoad = false
+    /// Loaded top-level page count and per-thread loaded reply page counts for window re-reads.
     @ObservationIgnored private var loadedTopPages = 0
-    @ObservationIgnored private var topPageVersion = 0
-    @ObservationIgnored private var appliedTopRefresh = 0
-    /// Per-thread reply paging counts and refresh watermarks for unblock refreshes (Codex round
-    /// 51, item 2).
-    @ObservationIgnored private var replyPaging: [UUID: ReplyPaging] = [:]
+    @ObservationIgnored private var loadedReplyPages: [UUID: Int] = [:]
+    /// Navigation target from `openAt` or `startAt`, kept while the sheet may re-read it.
+    @ObservationIgnored private var cardTarget: SiteCommentsWindow.CardTarget?
+    @ObservationIgnored private var didMarkCardTarget = false
     /// Friends last seen blocked in `mentionFriends()` (nil until the first `friendsChanged()`),
     /// so direct `friendsChanged()` calls detect friend block/unblock transitions.
     @ObservationIgnored private var knownBlockedFriends: Set<String>?
     /// Comments hidden locally while a Delete is pending in this sheet or in Messages.
     @ObservationIgnored private var hiddenDeletes: Set<UUID> = []
+    /// Comments whose Delete outcome already landed while `isDeleting` has not yet cleared.
+    @ObservationIgnored private var settledDeletes: Set<UUID> = []
     /// Active local `delete(_:)` attempts, keyed by comment id to a per-attempt token: cleared
     /// when a confirmation or refusal arrives so a late `.pending` answer never re-hides the row.
     @ObservationIgnored private var activeDeletes: [UUID: UUID] = [:]
     /// Refusals already handled via `deleteWithinWindow`'s direct `.notDeleted` answer so the
-    /// duplicate `commentDeleteRefused` event does not repeat handling or drop restoration intent
-    /// (Codex round 51, item 4).
+    /// duplicate `commentDeleteRefused` event does not repeat the toast.
     @ObservationIgnored private var handledDeleteRefusals: Set<UUID> = []
-    /// Last location of a comment hidden by Delete (its thread root and index), so a refusal puts
-    /// a root back in place and a reply's confirmation rereads its parent too.
-    @ObservationIgnored private var hiddenPlace: [UUID: (root: UUID, index: Int)] = [:]
 
     /// - Parameters:
     ///   - openAt: the comment a Messages card named; the sheet opens at it.
@@ -498,8 +465,15 @@ public struct SiteCommentPerson: Identifiable {
         if let pendingText, draft.isEmpty { draft = pendingText }
         countsRead?.cancel()
         pendingText = nil
+        pendingPost = nil
         spinner?.cancel()
         toastTask?.cancel()
+        highlightTask?.cancel()
+        windowDirty = false
+        windowSleep?.cancel()
+        windowSleep = nil
+        windowTask?.cancel()
+        windowTask = nil
         work.values.forEach { $0.cancel() }
         work = [:]
         onClosed?()
@@ -516,9 +490,10 @@ public struct SiteCommentPerson: Identifiable {
         }
     }
 
-    /// In-flight `run(_:)` tasks (rereads, posts, likes, deletes), for tests to wait on
-    /// completion without fixed sleeps.
-    var outstandingWorkForTesting: Int { work.count }
+    /// True when no client work or window re-read is in flight, for tests to wait without sleeps.
+    var isIdleForTesting: Bool { work.isEmpty && windowTask == nil && !windowDirty }
+    /// The top-level cursor currently loaded, for tests to compare against a window read of truth.
+    var loadedTopCursorForTesting: String? { nextCursor }
 
     // MARK: What can act (one predicate per action: the buttons, the menu and VoiceOver)
 
@@ -657,10 +632,8 @@ public struct SiteCommentPerson: Identifiable {
     /// composer's place holds follows it.
     public func accountChanged(_ account: SiteCommentsAccount) {
         guard account != self.account else { return }
-        likesInFlight = []
+        likesInFlight = [:]
         confirmedLikes = [:]
-        desiredLikes = [:]
-        settledLikes = [:]
         withAnimation(SiteCommentsMotion.quick) {
             self.account = account
             if !isSignedIn { replyTarget = nil }
@@ -734,13 +707,15 @@ public struct SiteCommentPerson: Identifiable {
 
     public func load() async {
         guard !isClosed else { return }
-        readSeq += 1
-        let readAt = readSeq
-        generation += 1
-        let generation = generation
-        phase = .loading
-        moreFailed = false
-        showsSpinner = false
+        didStartLoad = true
+        windowGeneration += 1
+        let gen = windowGeneration
+        windowDirty = false
+        windowSleep?.cancel()
+        (phase, moreFailed, showsSpinner, isLoadingMore) = (.loading, false, false, false)
+        (loadingReplies, loadedTopPages, nextCursor, hasMore, loadedReplyPages) = ([], 0, nil, false, [:])
+        cardTarget = openAt.map { .init(id: $0, marks: true) } ?? startAt.map { .init(id: $0, marks: false) }
+        (openAt, startAt, didMarkCardTarget) = (nil, nil, false)
         spinner?.cancel()
         spinner = Task { [weak self] in
             try? await Task.sleep(for: FixedChoices.commentsLoadingDelay)
@@ -748,334 +723,193 @@ public struct SiteCommentPerson: Identifiable {
             withAnimation(SiteCommentsMotion.arrive) { self.showsSpinner = true }
         }
         let result: Result<SiteCommentsPage, SiteCommentsReadError>
-        do {
-            result = .success(try await client.read(host: host, cursor: nil))
-        } catch {
-            result = .failure(error)
-        }
+        do { result = .success(try await client.read(host: host, cursor: nil)) } catch { result = .failure(error) }
         spinner?.cancel()
-        guard !isClosed, !Task.isCancelled, generation == self.generation else { return }
-        show(result, readAt: readAt)
-        if case .success = result, let openAt {
-            self.openAt = nil
-            await open(at: openAt)
-        } else if case .success = result, let startAt {
-            // Back from a link: the thread starts at the comment it was in, with no tint and no
-            // word if that comment has gone meanwhile.
-            await open(at: startAt, marks: false)
+        guard !isClosed, !Task.isCancelled, gen == windowGeneration else { return }
+        applyFirstPage(result)
+        if case .success(let page) = result {
+            if let target = cardTarget {
+                await openCardTarget(target, in: page, generation: gen)
+                guard !isClosed, !Task.isCancelled, gen == windowGeneration else { return }
+            }
+            // A first page of which nothing shows here still has the rest of the thread behind it.
+            if threads.isEmpty, hasMore { loadMore() }
         }
-        startAt = nil
-        // A first page of which nothing shows here still has the rest of the thread behind it.
-        if case .success = result, threads.isEmpty { loadMore() }
         onFirstShown?()
         onFirstShown = nil
     }
 
     /// The thread's own state: a later read can turn an open thread off (it wins over the list).
     public func show(_ result: Result<SiteCommentsPage, SiteCommentsReadError>) {
-        readSeq += 1
-        show(result, readAt: readSeq)
+        windowGeneration += 1
+        windowDirty = false
+        windowSleep?.cancel()
+        applyFirstPage(result)
     }
 
-    private func show(_ result: Result<SiteCommentsPage, SiteCommentsReadError>, readAt: Int) {
+    /// Keeps a thread's comments consistent with `isAuthorHidden`, `isPendingDelete` and ownership.
+    private func acceptComments(_ comments: [SiteComment], seen: inout Set<UUID>, keepPlace: Bool) -> [SiteComment] {
+        var accepted: [SiteComment] = []
+        for comment in comments where !isAuthorHidden(comment) && seen.insert(comment.id).inserted {
+            if isPendingDelete(comment.id) {
+                hiddenDeletes.insert(comment.id)
+                if keepPlace, comment.replyCount > 0 || pendingPost?.parentID == comment.id {
+                    accepted.append(SiteCommentsWindow.deletedPlaceholder(from: comment))
+                }
+                continue
+            }
+            accepted.append(ownComment(comment))
+        }
+        return accepted
+    }
+
+    private func applyFirstPage(_ result: Result<SiteCommentsPage, SiteCommentsReadError>) {
+        didStartLoad = true
         let wasLoading = phase == .loading
-        let next: SiteCommentsPhase
-        switch result {
-        case .success: next = .thread
-        case .failure(.failed(let failure)): next = .failed(failure)
-        case .failure(.off(let off)): next = .off(off)
+        let next: SiteCommentsPhase = switch result {
+        case .success: .thread
+        case .failure(.failed(let failure)): .failed(failure)
+        case .failure(.off(let off)): .off(off)
         }
-        generation += 1
-        loadingReplies = []
-        isLoadingMore = false
-        replyPaging = [:]
-        topPageVersion += 1
+        (loadingReplies, isLoadingMore, loadedReplyPages) = ([], false, [:])
         if next != .thread {
-            likesInFlight = []
-            confirmedLikes = [:]
-            desiredLikes = [:]
-            settledLikes = [:]
-            loadedTopPages = 0
-            waitingReplies = [:]
+            (likesInFlight, confirmedLikes, loadedTopPages, nextCursor, hasMore) = ([:], [:], 0, nil, false)
+            (showsGoneNotice, cardTarget, deletingTarget) = (false, nil, nil)
         }
-        var raced: Set<UUID> = [], racedMissing: Set<UUID> = []
-        var reconcileIDs: [UUID] = [], acceptedIDs: [UUID] = []
+        var seen: Set<UUID> = []
         // From nothing the state fades in; from another state, the old one leaves first.
         withAnimation(wasLoading ? SiteCommentsMotion.arrive : SiteCommentsMotion.stateLeave) {
             showsSpinner = false
             phase = next
             if case .success(let page) = result {
-                appliedTopRefresh = max(appliedTopRefresh, readAt)
                 loadedTopPages = 1
-                let previous = Dictionary(threads.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-                let pageIDs = Set(page.comments.map(\.id))
-                var builtIDs: Set<UUID> = []
-                var built: [SiteCommentThread] = []
-                for thread in threads where !pageIDs.contains(thread.id) && (thread.root.isPending || (latestRead[thread.id] ?? 0) > readAt) {
-                    if builtIDs.insert(thread.id).inserted { built.append(thread) }
+                var built = acceptComments(page.comments, seen: &seen, keepPlace: true).map(SiteCommentThread.init)
+                if let pending = pendingPost, !isPendingDelete(pending.comment.id), !seen.contains(pending.comment.id) {
+                    SiteCommentsWindow.insertPending(pending, into: &built, seenIDs: &seen, account: account, ownID: ownAccountID()?.lowercased())
                 }
-                var seenPage: Set<UUID> = []
-                for comment in page.comments where seenPage.insert(comment.id).inserted {
-                    if let latest = latestRead[comment.id], readAt < latest {
-                        if let existing = previous[comment.id] {
-                            if builtIDs.insert(existing.id).inserted { built.append(existing) }
-                        } else {
-                            racedMissing.insert(comment.id)
-                        }
-                        continue
-                    }
-                    guard let accepted = acceptPageComment(comment, readAt: readAt, keepPlace: true, raced: &raced) else { continue }
-                    rereadIntent[comment.id] = nil
-                    reconcileIDs.append(accepted.id)
-                    guard builtIDs.insert(accepted.id).inserted else { continue }
-                    acceptedIDs.append(accepted.id)
-                    var thread = SiteCommentThread(root: accepted)
-                    if let pending = previous[comment.id]?.replies.filter(\.isPending), !pending.isEmpty {
-                        thread.replies = pending
-                        thread.posted = Set(pending.map(\.id))
-                        thread.root.replyCount += pending.count
-                        thread.isExpanded = true
-                    }
-                    built.append(thread)
-                }
-                threads = built
-                hasMore = page.hasMore
-                nextCursor = page.next
-                isReadOnly = page.isReadOnly
-                mentionsOn = page.mentionsOn
+                (threads, hasMore, nextCursor, isReadOnly, mentionsOn) = (built, page.hasMore, page.next, page.isReadOnly, page.mentionsOn)
             } else {
-                threads = []
-                hasMore = false
-                replyTarget = nil
-                postFailure = nil
+                (threads, replyTarget, postFailure) = ([], nil, nil)
             }
         }
-        for id in reconcileIDs { reconcileFailedPost(id) }
-        for id in acceptedIDs {
-            if let waiting = waitingReplies.removeValue(forKey: id) { attachWaitingReplies(waiting, to: id) }
-        }
+        if let failed = failedPost, seen.contains(failed.id), comment(failed.id)?.isPending == false { reconcileFailedPost(failed.id) }
         friendsChanged()
-        reread(raced)
-        reread(racedMissing, insertIfMissing: true)
-        if case .success = result, readAt < lastUnblockSeq { refreshLoadedPages() }
     }
 
     /// The last loaded comment is on screen: the next page, ranked within itself and appended,
     /// so nothing on screen moves. A page of which nothing shows here (every comment by a
     /// blocked account) is followed by the next, a few times at most.
-    public func loadMore() {
-        loadMore(emptyPagesLeft: 5)
-    }
+    public func loadMore() { loadMore(emptyPagesLeft: 5) }
 
     private func loadMore(emptyPagesLeft: Int) {
         guard hasMore, !isLoadingMore, phase == .thread, let cursor = nextCursor else { return }
         isLoadingMore = true
         if moreFailed { withAnimation(SiteCommentsMotion.quick) { moreFailed = false } }
-        readSeq += 1
-        let readAt = readSeq
-        let generation = generation
+        let (startGen, startTopPages) = (windowGeneration, max(1, loadedTopPages))
         run { [weak self] in
             guard let self else { return }
             let interval = Signposts.signposter.beginInterval(Signposts.commentsPage, id: Signposts.signposter.makeSignpostID())
             let result: Result<SiteCommentsPage, SiteCommentsReadError>
-            do throws(SiteCommentsReadError) {
-                result = .success(try await self.client.read(host: self.host, cursor: cursor))
-            } catch {
-                result = .failure(error)
-            }
+            do throws(SiteCommentsReadError) { result = .success(try await self.client.read(host: self.host, cursor: cursor)) } catch { result = .failure(error) }
             Signposts.signposter.endInterval(Signposts.commentsPage, interval)
-            guard !self.isClosed, generation == self.generation else { return }
+            guard !self.isClosed, self.phase == .thread else { return }
             self.isLoadingMore = false
             switch result {
             case .failure(.off):
-                // The thread turned off: that state wins over the comments already read.
                 self.show(result)
             case .failure:
-                // A failed page keeps `hasMore`: Try Again at the foot asks again.
+                guard startGen == self.windowGeneration, self.windowTask == nil else { return }
                 withAnimation(SiteCommentsMotion.quick) { self.moreFailed = true }
                 UIAccessibility.post(notification: .announcement, argument: SiteCommentsWording.moreFailed)
             case .success(let page):
-                var known = Set(self.threads.map(\.id))
-                var new: [SiteComment] = [], raced: Set<UUID> = [], racedMissing: Set<UUID> = []
-                for comment in page.comments where known.insert(comment.id).inserted {
-                    if let latest = self.latestRead[comment.id], readAt < latest {
-                        racedMissing.insert(comment.id)
-                        continue
-                    }
-                    if let accepted = self.acceptPageComment(comment, readAt: readAt, keepPlace: true, raced: &raced) {
-                        self.rereadIntent[comment.id] = nil
-                        new.append(accepted)
-                    }
+                if startGen != self.windowGeneration || self.windowTask != nil {
+                    // Extend the window and re-read from the start so filtered pages converge (window re-read, lead decision).
+                    self.loadedTopPages = max(self.loadedTopPages, startTopPages + 1)
+                    self.refreshWindow()
+                    return
                 }
-                let mentionsChanged = page.mentionsOn != self.mentionsOn
-                let readOnlyChanged = page.isReadOnly != self.isReadOnly
+                var known = Set(self.threads.map(\.id))
+                let new = self.acceptComments(page.comments, seen: &known, keepPlace: true)
+                let (mentionsChanged, readOnlyChanged) = (page.mentionsOn != self.mentionsOn, page.isReadOnly != self.isReadOnly)
                 if mentionsChanged { self.mentionsOn = page.mentionsOn }
                 withAnimation(SiteCommentsMotion.arrive) {
                     self.threads += new.map(SiteCommentThread.init)
-                    self.hasMore = page.hasMore
-                    self.nextCursor = page.next
-                    self.loadedTopPages += 1
-                    self.topPageVersion += 1
+                    (self.hasMore, self.nextCursor, self.loadedTopPages) = (page.hasMore, page.next, startTopPages + 1)
                     if readOnlyChanged {
                         self.isReadOnly = page.isReadOnly
                         if page.isReadOnly { self.replyTarget = nil }
                     }
                 }
-                for comment in new {
-                    self.reconcileFailedPost(comment.id)
-                    if let waiting = self.waitingReplies.removeValue(forKey: comment.id) {
-                        self.attachWaitingReplies(waiting, to: comment.id)
-                    }
-                }
-                // Strip eligibility depends on both `mentionsOn` and `isReadOnly`: refresh once
-                // after both updates land (Codex round 45, item 5).
+                if let failed = self.failedPost, new.contains(where: { $0.id == failed.id }) { self.reconcileFailedPost(failed.id) }
+                // Strip eligibility depends on both `mentionsOn` and `isReadOnly` (Codex round 45, item 5).
                 if mentionsChanged || readOnlyChanged { self.friendsChanged() }
-                self.reread(raced)
-                self.reread(racedMissing, insertIfMissing: true)
-                if new.isEmpty, emptyPagesLeft > 0 { self.loadMore(emptyPagesLeft: emptyPagesLeft - 1) }
+                if new.isEmpty, page.hasMore, emptyPagesLeft > 0 { self.loadMore(emptyPagesLeft: emptyPagesLeft - 1) }
             }
         }
     }
 
-    /// Opens the thread at a shared comment: scrolled to, its ground tinted for a moment. A shared
-    /// reply shows under its parent alone, with the rest of the sub-thread one tap above it. A
-    /// comment that is gone leaves the thread at its top, with one line saying so.
-    private func open(at id: UUID, marks: Bool = true) async {
-        if let existing = position(of: id) {
-            let found = existing.reply.map { threads[existing.thread].replies[$0] } ?? threads[existing.thread].root
-            if found.state == .deleted {
-                // A deleted placeholder on the first page is gone: show the notice without
-                // highlighting or marking `openedAt`, and keep its replies (independent round 44,
-                // item 2). When Messages is still deleting it, remember `deletingTarget` so a
-                // refusal clears the gone notice and restores the comment (Codex round 48, item 4).
-                if isPendingDelete(id) { deletingTarget = id }
-                showsGoneNotice = marks
-                return
-            }
-        } else {
-            readSeq += 1
-            let readAt = readSeq
-            latestRead[id] = readAt
-            let found: (comment: SiteComment, parent: SiteComment?)?
-            do throws(SiteCommentsReadError) {
-                found = try await client.one(id, host: host)
-            } catch {
-                guard !isClosed else { return }
-                // The thread's own state wins; a lookup that only failed leaves the thread at its top.
-                if case .off = error { show(.failure(error)) }
-                return
-            }
-            guard !isClosed else { return }
-            if latestRead[id] != readAt {
-                if position(of: id) != nil {
-                    markOpened(id: id, marks: marks)
-                } else {
-                    await open(at: id, marks: marks)
-                }
-                return
-            }
-            guard let found, found.comment.state != .deleted,
-                  !isAuthorHidden(found.comment), found.parent.map({ !isAuthorHidden($0) }) ?? true
-            else {
-                showsGoneNotice = marks
-                return
-            }
-            guard !isPendingDelete(found.comment.id) else {
-                // Messages is still deleting it: gone for now, kept for a refusal, which puts it
-                // where the card would have opened it.
-                deletingTarget = found.comment.id
-                hiddenDeletes.insert(found.comment.id)
-                showsGoneNotice = marks
-                return
-            }
-            // If a reply's parent is missing and a newer read of that parent has started or
-            // finished, reread the parent before placing the thread so stale parent content is
-            // never displayed (Codex round 51, item 5).
-            if let parent = found.parent, !threads.contains(where: { $0.id == parent.id }),
-               (latestRead[parent.id] ?? 0) > readAt {
-                let item = applyingLikeState(to: ownComment(found.comment), readAt: readAt)
-                waitingReplies[parent.id, default: [:]][item.id] = WaitingReply(
-                    reply: item, readAt: readAt, retryUntilAnswered: false, clearsGoneNotice: false, openMarks: marks
-                )
-                reread([parent.id], insertIfMissing: true)
-                return
-            }
-            place(found, readAt: readAt)
-            if readAt < lastBlockSeq {
-                var raced: Set<UUID> = [found.comment.id]
-                if let parent = found.parent { raced.insert(parent.id) }
-                reread(raced, insertIfMissing: false)
-            }
+    /// Opens the thread at a shared comment using `/one` for navigation only when absent from page 1.
+    private func openCardTarget(_ target: SiteCommentsWindow.CardTarget, in firstPage: SiteCommentsPage, generation gen: Int) async {
+        if let raw = firstPage.comments.first(where: { $0.id == target.id }) {
+            if raw.state == .deleted || isAuthorHidden(raw) { return applyCardOutcome(.gone) }
+            if isPendingDelete(raw.id) { hiddenDeletes.insert(raw.id); return applyCardOutcome(.pendingDelete(raw.id)) }
+            return applyCardOutcome(.found(raw.id))
         }
-        markOpened(id: id, marks: marks)
+        let found: (comment: SiteComment, parent: SiteComment?)?
+        do throws(SiteCommentsReadError) { found = try await client.one(target.id, host: host) } catch {
+            guard !isClosed, gen == windowGeneration else { return }
+            if case .off = error { show(.failure(error)) }
+            return
+        }
+        guard !isClosed, !Task.isCancelled, gen == windowGeneration else { return }
+        guard let found, found.comment.state != .deleted, !isAuthorHidden(found.comment), found.parent.map({ !isAuthorHidden($0) }) ?? true else {
+            return applyCardOutcome(.gone)
+        }
+        guard !isPendingDelete(found.comment.id) else {
+            hiddenDeletes.insert(found.comment.id)
+            return applyCardOutcome(.pendingDelete(found.comment.id))
+        }
+        var seen = Set(threads.flatMap { [$0.id] + $0.replies.map(\.id) })
+        var (hidden, forceExpanded): (Set<UUID>, Set<UUID>) = ([], [])
+        let pendingDeletes: Set<UUID> = found.parent.flatMap { isPendingDelete($0.id) ? [$0.id] : nil } ?? []
+        SiteCommentsWindow.placeCard(
+            .init(comment: found.comment, parent: found.parent), into: &threads, seenIDs: &seen, hiddenByDelete: &hidden,
+            forceExpanded: &forceExpanded, pendingDeleteIDs: pendingDeletes, account: account, ownID: ownAccountID()?.lowercased(),
+            repliesByParent: [:], blockedAuthors: [], expandedIDs: []
+        )
+        hiddenDeletes.formUnion(hidden)
+        applyCardOutcome(.found(found.comment.id))
+    }
+
+    private func applyCardOutcome(_ outcome: SiteCommentsWindow.CardOutcome) {
+        switch outcome {
+        case .none: break
+        case .found(let id):
+            showsGoneNotice = false
+            let wasDeleting = deletingTarget == id
+            if wasDeleting { deletingTarget = nil }
+            if !didMarkCardTarget {
+                didMarkCardTarget = true
+                if !wasDeleting, let target = cardTarget { markOpened(id: id, marks: target.marks) }
+            }
+        case .pendingDelete(let id):
+            deletingTarget = id
+            if !didMarkCardTarget, let target = cardTarget { showsGoneNotice = target.marks }
+        case .gone:
+            if !didMarkCardTarget, let target = cardTarget { showsGoneNotice = target.marks }
+            cardTarget = nil
+        }
     }
 
     private func markOpened(id: UUID, marks: Bool) {
-        // A shared reply shows with its parent: the parent at the top, the reply right under it.
         if let (thread, reply) = position(of: id) { scroll(to: reply == nil ? id : threads[thread].id, atTop: true, reply: reply == nil ? nil : id) }
         guard marks else { return }
-        openedAt = id
-        highlighted = id
-        run { [weak self, tintHold] in
+        (openedAt, highlighted) = (id, id)
+        highlightTask?.cancel()
+        highlightTask = Task { [weak self, tintHold] in
             try? await Task.sleep(for: tintHold)
-            guard let self, !self.isClosed else { return }
-            // The row fades its own tint (`SiteCommentRow.arrived`).
+            guard let self, !self.isClosed, !Task.isCancelled else { return }
             self.highlighted = nil
-        }
-    }
-
-    /// A comment a card opened that was not on the first page goes to the top: a reply under its
-    /// parent, alone, with the rest of the sub-thread one tap above it. Parent content older than
-    /// the parent's newest read is never used (Codex round 51, item 5), and duplicate ids are
-    /// never inserted (Codex round 51, item 3).
-    private func place(_ found: (comment: SiteComment, parent: SiteComment?), readAt: Int? = nil) {
-        let comment = applyingLikeState(to: ownComment(found.comment), readAt: readAt)
-        if let parent = found.parent {
-            // A parent Messages is still deleting shows as "Deleted comment" above the reply,
-            // as a read shows it, and is kept for a refusal.
-            let root: SiteComment
-            if isPendingDelete(parent.id) {
-                hiddenDeletes.insert(parent.id)
-                root = Self.deletedPlaceholder(from: parent)
-            } else {
-                root = applyingLikeState(to: ownComment(parent), readAt: readAt)
-            }
-            let parentIsFresh = readAt.map { (latestRead[parent.id] ?? 0) <= $0 } ?? true
-            if let readAt, parentIsFresh { latestRead[parent.id] = readAt }
-            var thread: SiteCommentThread
-            if let existing = threads.first(where: { $0.id == parent.id }) {
-                thread = existing
-                if parentIsFresh {
-                    var updated = root
-                    updated.replyCount += thread.replies.filter(\.isPending).count
-                    thread.root = updated
-                }
-            } else {
-                thread = SiteCommentThread(root: root)
-            }
-            if thread.didLoadReplies {
-                if let existingReply = thread.replies.firstIndex(where: { $0.id == comment.id }) {
-                    thread.replies[existingReply] = comment
-                } else {
-                    let at = thread.replies.firstIndex { $0.isPending || $0.created > comment.created } ?? thread.replies.count
-                    thread.replies.insert(comment, at: at)
-                }
-            } else {
-                let pending = thread.replies.filter { $0.isPending && $0.id != comment.id }
-                thread.replies = [comment] + pending
-                thread.earlierReplies = max(0, thread.root.replyCount - thread.replies.count)
-            }
-            thread.isExpanded = true
-            threads.removeAll { $0.id == parent.id }
-            threads.insert(thread, at: 0)
-        } else if let existing = threads.firstIndex(where: { $0.id == comment.id }) {
-            var thread = threads.remove(at: existing)
-            var updated = comment
-            updated.replyCount += thread.replies.filter(\.isPending).count
-            thread.root = updated
-            threads.insert(thread, at: 0)
-        } else {
-            threads.insert(SiteCommentThread(root: comment), at: 0)
         }
     }
 
@@ -1088,64 +922,53 @@ public struct SiteCommentPerson: Identifiable {
         if opens, !threads[index].didLoadReplies, threads[index].earlierReplies == 0 { loadReplies(of: id) }
     }
 
-    public func moreReplies(of id: UUID) {
-        loadReplies(of: id)
-    }
+    public func moreReplies(of id: UUID) { loadReplies(of: id) }
 
     /// The next page of a sub-thread's replies (the first, or the whole sub-thread in the place of
     /// a lone shared reply). One request per sub-thread at a time; a reply already on screen is
     /// never added twice; replies posted here stay last.
-    private func loadReplies(of id: UUID) {
+    private func loadReplies(of id: UUID, emptyPagesLeft: Int = 5) {
         guard let thread = threads.first(where: { $0.id == id }), !loadingReplies.contains(id) else { return }
         loadingReplies.insert(id)
         let fromStart = thread.earlierReplies > 0 || !thread.didLoadReplies
         let cursor = fromStart ? nil : thread.cursor
-        readSeq += 1
-        let readAt = readSeq
-        let generation = generation
+        let (startGen, startPages) = (windowGeneration, fromStart ? 0 : max(1, loadedReplyPages[id] ?? 1))
         run { [weak self] in
             guard let self else { return }
             let result: Result<SiteCommentsPage, SiteCommentsActionError>
             let interval = Signposts.signposter.beginInterval(Signposts.commentsReplies, id: Signposts.signposter.makeSignpostID())
-            do throws(SiteCommentsActionError) {
-                result = .success(try await self.client.replies(to: id, host: self.host, cursor: cursor))
-            } catch {
-                result = .failure(error)
-            }
+            do throws(SiteCommentsActionError) { result = .success(try await self.client.replies(to: id, host: self.host, cursor: cursor)) } catch { result = .failure(error) }
             Signposts.signposter.endInterval(Signposts.commentsReplies, interval)
-            guard !self.isClosed, generation == self.generation else { return }
+            guard !self.isClosed, self.phase == .thread else { return }
             self.loadingReplies.remove(id)
             guard let index = self.threads.firstIndex(where: { $0.id == id }) else { return }
             switch result {
             case .success(let page):
-                var paging = self.replyPaging[id] ?? ReplyPaging()
-                if fromStart, readAt < paging.appliedRefresh { return }
-                if fromStart {
-                    paging.appliedRefresh = readAt
-                    paging.pages = 1
-                } else {
-                    paging.pages += 1
+                if startGen != self.windowGeneration || self.windowTask != nil {
+                    // Extend the reply window and re-read from the start (window re-read, lead decision).
+                    self.loadedReplyPages[id] = max(self.loadedReplyPages[id] ?? 0, startPages + 1)
+                    (self.threads[index].didLoadReplies, self.threads[index].earlierReplies) = (true, 0)
+                    self.refreshWindow()
+                    return
                 }
-                paging.version += 1
-                self.replyPaging[id] = paging
-                var raced: Set<UUID> = [], racedMissing: Set<UUID> = []
-                var reconcileIDs: [UUID] = []
+                let loaded = fromStart ? [] : self.threads[index].replies.filter { !$0.isPending }
+                var seen = Set(loaded.map(\.id))
+                let incoming = self.acceptComments(page.comments, seen: &seen, keepPlace: false)
+                let pending = self.threads[index].replies.filter { $0.isPending && !seen.contains($0.id) }
                 withAnimation(SiteCommentsMotion.reflow) {
-                    self.mergeReplies(
-                        page.comments, into: index, fromStart: fromStart, hasMore: page.hasMore, readAt: readAt,
-                        raced: &raced, racedMissing: &racedMissing, reconcileIDs: &reconcileIDs
-                    )
-                    self.threads[index].hasMoreReplies = page.hasMore
-                    self.threads[index].cursor = page.next
-                    self.threads[index].didLoadReplies = true
-                    self.threads[index].earlierReplies = 0
+                    self.threads[index].replies = loaded + incoming + pending
+                    self.threads[index].posted = Set(pending.map(\.id))
+                    (self.threads[index].hasMoreReplies, self.threads[index].cursor) = (page.hasMore, page.next)
+                    (self.threads[index].didLoadReplies, self.threads[index].earlierReplies) = (true, 0)
                 }
-                for replyID in reconcileIDs { self.reconcileFailedPost(replyID) }
-                self.reread(raced)
-                self.reread(racedMissing, insertIfMissing: true)
+                self.loadedReplyPages[id] = startPages + 1
+                if let failed = self.failedPost, incoming.contains(where: { $0.id == failed.id }) { self.reconcileFailedPost(failed.id) }
+                // Follow empty filtered reply pages while a continuation cursor exists (window re-read, lead decision).
+                if incoming.isEmpty, page.hasMore, emptyPagesLeft > 0 { self.loadReplies(of: id, emptyPagesLeft: emptyPagesLeft - 1) }
             case .failure(.changed(let change)):
                 self.apply(change, comment: id)
             case .failure(let error):
+                guard startGen == self.windowGeneration, self.windowTask == nil else { return }
                 self.show(toast: Self.message(error, else: SiteCommentsWording.message(SiteCommentsLoadFailure.server)))
             }
         }
@@ -1346,6 +1169,7 @@ public struct SiteCommentPerson: Identifiable {
             scroll(to: pending.id, atTop: target == nil)
             return
         }
+        pendingPost = SiteCommentsWindow.PendingPost(comment: pending, parentID: target?.thread)
         withAnimation(SiteCommentsMotion.reflow) {
             if position(of: pending.id) == nil {
                 if let target, let index = threads.firstIndex(where: { $0.id == target.thread }) {
@@ -1364,9 +1188,13 @@ public struct SiteCommentPerson: Identifiable {
         }
         pendingText = text
         // A reply into a sub-thread not read yet: its earlier replies load above the new one.
-        if let target, let thread = threads.first(where: { $0.id == target.thread }), !thread.didLoadReplies,
-           thread.earlierReplies == 0, thread.root.replyCount > thread.posted.count {
-            loadReplies(of: target.thread)
+        if let target, let index = threads.firstIndex(where: { $0.id == target.thread }), !threads[index].didLoadReplies {
+            if threads[index].earlierReplies > 0 {
+                threads[index].earlierReplies = 0
+                loadReplies(of: target.thread)
+            } else if threads[index].root.replyCount > threads[index].posted.count {
+                loadReplies(of: target.thread)
+            }
         }
         scroll(to: pending.id, atTop: target == nil)
         let asker = accountKey
@@ -1384,10 +1212,12 @@ public struct SiteCommentPerson: Identifiable {
             Signposts.signposter.endInterval(Signposts.commentsPost, interval)
             guard !self.isClosed else { return }
             self.pendingText = nil
+            let wasPending = self.pendingPost?.comment.id == pending.id
+            if wasPending { self.pendingPost = nil }
             switch result {
             case .success(let stored):
                 withAnimation(SiteCommentsMotion.quick) {
-                    if !self.hiddenDeletes.contains(pending.id), self.comment(pending.id)?.isPending == true {
+                    if wasPending, !self.hiddenDeletes.contains(pending.id), self.comment(pending.id)?.isPending == true {
                         self.update(pending.id) { $0 = self.ownComment(stored) }
                     }
                     // Posted as the account that tapped; another account (or none) since then
@@ -1402,7 +1232,7 @@ public struct SiteCommentPerson: Identifiable {
                 Haptic.success.play()
                 // The post's cards count against today's limit.
                 if mentioning != nil { self.readCounts() }
-                self.reread([pending.id], insertIfMissing: true)
+                self.refreshWindow()
             case .failure where self.accountKey != asker:
                 // Another account (or none) since the tap, and the post was refused for it
                 // (Messages sends a post only as the account that tapped): the words come back
@@ -1413,6 +1243,7 @@ public struct SiteCommentPerson: Identifiable {
                         self.isPosting = false
                         self.pageRemoved = false
                     }
+                    self.refreshWindow()
                     return
                 }
                 withAnimation(SiteCommentsMotion.reflow) {
@@ -1420,7 +1251,7 @@ public struct SiteCommentPerson: Identifiable {
                     self.isPosting = false
                     self.setDraft(text)
                 }
-                self.reread([pending.id], insertIfMissing: true)
+                self.refreshWindow()
             case .failure(let failure):
                 // A concurrent read already confirmed the comment is stored: keep it and do not
                 // restore a retry draft (Codex round 51, item 3).
@@ -1429,6 +1260,7 @@ public struct SiteCommentPerson: Identifiable {
                         self.isPosting = false
                         self.pageRemoved = false
                     }
+                    if failure != .changed(.off) { self.refreshWindow() }
                     return
                 }
                 self.failedPost = (pending.id, text, target?.thread, replyToAccount, sent.mentions)
@@ -1444,7 +1276,7 @@ public struct SiteCommentPerson: Identifiable {
                     if case .changed = failure {} else { self.postFailure = failure }
                 }
                 Haptic.failed.play()
-                if failure != .changed(.off) { self.reread([pending.id], insertIfMissing: true) }
+                if failure != .changed(.off) { self.refreshWindow() }
                 if case .changed(let change) = failure {
                     self.apply(change, comment: target?.thread)
                     return
@@ -1473,16 +1305,14 @@ public struct SiteCommentPerson: Identifiable {
     // MARK: A comment's actions
 
     /// Like or unlike: the heart answers at once. One request per comment at a time, so the
-    /// server sees taps in the order they were made: a tap during a request is sent when that
-    /// request has answered, if the heart then differs from the server's truth. A failure goes
-    /// back to what the server last confirmed.
+    /// server sees taps in the order they were made; a window read during a like write is truth
+    /// (window re-read, lead decision).
     public func toggleLike(_ comment: SiteComment) {
         guard isSignedIn else { return onNeedsPassport(.like(comment.id)) }
         guard let current = self.comment(comment.id) else { return }
         let id = current.id
-        let liked = !(desiredLikes[id] ?? current.isLiked)
+        let liked = !current.isLiked
         if confirmedLikes[id] == nil { confirmedLikes[id] = (current.isLiked, current.likeCount) }
-        desiredLikes[id] = liked
         Haptic.selection.play()
         withAnimation(SiteCommentsMotion.like) {
             update(id) {
@@ -1490,13 +1320,17 @@ public struct SiteCommentPerson: Identifiable {
                 $0.likeCount = max(0, $0.likeCount + (liked ? 1 : -1))
             }
         }
-        guard !likesInFlight.contains(id) else { return }
+        if likesInFlight[id] != nil {
+            likesInFlight[id] = .some(liked)
+            return
+        }
         sendLike(liked, comment: id)
     }
 
     private func sendLike(_ liked: Bool, comment id: UUID) {
-        likesInFlight.insert(id)
+        likesInFlight[id] = .some(nil)
         let asker = accountKey
+        let startGen = windowGeneration
         run { [weak self] in
             guard let self else { return }
             let result: Result<(isLiked: Bool, count: Int), SiteCommentsActionError>
@@ -1507,75 +1341,77 @@ public struct SiteCommentPerson: Identifiable {
                 result = .failure(error)
             }
             Signposts.signposter.endInterval(Signposts.commentsLike, interval)
-            guard !self.isClosed, self.accountKey == asker, self.phase == .thread else { return }
-            self.likesInFlight.remove(id)
-            // The server's answer is the truth (the heart is this phone's memory).
-            if case .success(let answer) = result {
-                self.confirmedLikes[id] = answer
-                self.readSeq += 1
-                self.settledLikes[id] = (self.readSeq, answer.isLiked, answer.count)
-            }
-            guard let confirmed = self.confirmedLikes[id] else {
-                self.desiredLikes[id] = nil
+            guard !self.isClosed, self.accountKey == asker else { return }
+            if self.phase != .thread {
+                self.likesInFlight.removeValue(forKey: id)
+                self.confirmedLikes[id] = nil
+                if self.phase == .loading {
+                    if case .success = result { self.refreshWindow() }
+                    else if case .failure(.changed(.gone)) = result { self.refreshWindow() }
+                }
                 return
             }
-            // Compare against the separately tracked user intent so a concurrent reread never
-            // reverses a single tap (Codex round 51, item 6).
-            if case .success = result, let wanted = self.desiredLikes[id], wanted != confirmed.isLiked {
-                return self.sendLike(wanted, comment: id)
+            let queued = self.likesInFlight.removeValue(forKey: id) ?? nil
+            // The server's answer is the truth (the heart is this phone's memory).
+            if case .success(let answer) = result { self.confirmedLikes[id] = answer }
+            guard let confirmed = self.confirmedLikes[id] else { return }
+            if case .success = result, let queued, queued != confirmed.isLiked {
+                return self.sendLike(queued, comment: id)
             }
             self.confirmedLikes[id] = nil
-            self.desiredLikes[id] = nil
-            withAnimation(SiteCommentsMotion.like) {
-                self.update(id) {
-                    guard $0.state == .visible else { return }
-                    $0.isLiked = confirmed.isLiked
-                    $0.likeCount = confirmed.count
+            let shouldApply = if case .success = result { true } else { self.windowGeneration == startGen && self.windowTask == nil }
+            if shouldApply {
+                withAnimation(SiteCommentsMotion.like) {
+                    self.update(id) {
+                        guard $0.state == .visible else { return }
+                        $0.isLiked = confirmed.isLiked
+                        $0.likeCount = confirmed.count
+                    }
                 }
             }
             switch result {
-            case .success: break
-            case .failure(.changed(.gone)):
-                // A deleted root with surviving replies also answers 404 to Like: confirm via
-                // reread instead of dropping its sub-thread (Codex round 51, item 1).
-                if let index = self.threads.firstIndex(where: { $0.id == id }),
-                   self.threads[index].root.replyCount > 0 || !self.threads[index].replies.isEmpty || self.threads[index].root.state == .deleted {
-                    self.show(toast: SiteCommentsWording.gone)
-                    self.reread([id])
-                } else {
-                    self.apply(.gone, comment: id)
+            case .success:
+                // If any read was in flight while this like settled, re-read the window so the
+                // older read cannot overwrite the newer like state (window re-read, lead decision).
+                if self.windowTask != nil || self.isLoadingMore || !self.loadingReplies.isEmpty {
+                    self.refreshWindow()
                 }
+            case .failure(.changed(.gone)):
+                self.show(toast: SiteCommentsWording.gone)
+                self.refreshWindow()
             case .failure(.changed(let change)): self.apply(change, comment: id)
-            case .failure(let error): self.show(toast: Self.message(error, else: String(localized: "Couldn't like.")))
+            case .failure(let error):
+                if !shouldApply { self.refreshWindow() }
+                self.show(toast: Self.message(error, else: String(localized: "Couldn't like.")))
             }
         }
     }
 
-    private func finishDelete(id: UUID, attempt: UUID, confirmed: Bool, parentID: UUID?) -> Bool {
+    private func finishDelete(id: UUID, attempt: UUID, confirmed: Bool) -> Bool {
         guard !isClosed, activeDeletes[id] == attempt else { return false }
         activeDeletes[id] = nil
         hiddenDeletes.remove(id)
+        if isDeleting(id) { settledDeletes.insert(id) }
         if confirmed {
-            hiddenPlace[id] = nil
-            reread(parentID.map { [id, $0] } ?? [id])
+            if cardTarget?.id == id { cardTarget = nil }
+            refreshWindow()
         }
         return true
     }
 
     /// Deletes one's own comment, with no confirmation (it affects one item). A reply, or a
-    /// comment without replies, goes; a comment with replies stays as "Deleted comment". A
-    /// failure rereads that comment from the server so it comes back as it stands now.
+    /// comment without replies, goes; a comment with replies stays as "Deleted comment". Every
+    /// definite outcome re-reads the loaded window (window re-read, lead decision).
     public func delete(_ comment: SiteComment) {
         guard let place = position(of: comment.id) else { return }
         let id = comment.id
-        let parentID = place.reply != nil ? threads[place.thread].id : nil
         Haptic.close.play()
         hideForDelete(id, at: place)
+        settledDeletes.remove(id)
         hiddenDeletes.insert(id)
         handledDeleteRefusals.remove(id)
         let attempt = UUID()
         activeDeletes[id] = attempt
-        let generation = generation
         let tappedAt = now()
         // The account that tapped Delete: Messages sends it only while that account is signed in.
         let account = ownAccountID()?.lowercased()
@@ -1587,40 +1423,32 @@ public struct SiteCommentPerson: Identifiable {
             var failure: SiteCommentsActionError?
             switch await self.client.deleteWithinWindow(id, host: self.host, tappedAt: tappedAt, as: account) {
             case .deleted:
-                _ = self.finishDelete(id: id, attempt: attempt, confirmed: true, parentID: parentID)
+                _ = self.finishDelete(id: id, attempt: attempt, confirmed: true)
                 return
             case .pending:
-                // An earlier confirmation or refusal already ended this attempt: honor it without
-                // re-hiding the row (Codex round 50, item 4).
                 return
             case .notDeleted(let error):
                 // Messages tells every open sheet of a refusal, this one too: whichever comes
-                // first puts the comment back, once, with one line (Codex round 51, item 4).
-                guard self.finishDelete(id: id, attempt: attempt, confirmed: false, parentID: parentID) else { return }
+                // first puts the comment back, once, with one line.
+                guard self.finishDelete(id: id, attempt: attempt, confirmed: false) else { return }
                 if error != .changed(.gone) { self.handledDeleteRefusals.insert(id) }
                 failure = error
             case .outsideWindow:
                 do throws(SiteCommentsActionError) {
                     try await self.client.delete(id)
-                    _ = self.finishDelete(id: id, attempt: attempt, confirmed: true, parentID: parentID)
+                    _ = self.finishDelete(id: id, attempt: attempt, confirmed: true)
                     return
                 } catch {
-                    guard self.finishDelete(id: id, attempt: attempt, confirmed: false, parentID: parentID) else { return }
+                    guard self.finishDelete(id: id, attempt: attempt, confirmed: false) else { return }
                     failure = error
                 }
             }
             guard !self.isClosed, let failure else { return }
-            // Already gone on the server: what the delete wanted.
-            if failure == .changed(.gone) {
-                self.hiddenPlace[id] = nil
-                self.reread(parentID.map { [id, $0] } ?? [id])
-                return
-            }
-            self.reread([id], insertIfMissing: true)
-            guard generation == self.generation else { return }
+            if failure != .changed(.off) { self.refreshWindow() }
+            if failure == .changed(.gone) { return }
             // Another account (or none) since the tap: the comment is still there, the sheet
             // already shows the new account, and the old one's answer changes nothing else.
-            if self.accountKey != asker { return }
+            if self.accountKey != asker || self.phase != .thread { return }
             if case .changed(let change) = failure { return self.apply(change) }
             self.show(toast: Self.message(failure, else: String(localized: "Couldn't delete.")))
         }
@@ -1670,12 +1498,8 @@ public struct SiteCommentPerson: Identifiable {
     }
 
     private func didBlock(_ comment: SiteComment) {
-        let accounts: Set<String> = comment.authorID.map { [$0.lowercased()] } ?? []
-        let touched = commentIDs(touching: accounts, handle: comment.handle)
         hideAuthor(of: comment)
-        readSeq += 1
-        lastBlockSeq = readSeq
-        reread(touched, insertIfMissing: false)
+        refreshWindow()
     }
 
     private func hideAuthor(of comment: SiteComment) {
@@ -1772,42 +1596,16 @@ public struct SiteCommentPerson: Identifiable {
 
     /// The friends or the DMs changed (a block, a new friend, a card sent): the field's people
     /// follow, a name whose person is no longer eligible becomes `@handle` at once, and any
-    /// blocked or unblocked accounts trigger a reread of every loaded comment that touches them.
+    /// blocked or unblocked accounts trigger a window re-read (window re-read, lead decision).
     public func friendsChanged(blocksChanged: Set<String> = []) {
         refreshFriends()
         readCounts()
         let blockedNow = Set(mentionFriends().filter(\.isBlocked).map { $0.id.lowercased() })
-        let unblockedFriends = knownBlockedFriends.map { $0.subtracting(blockedNow) } ?? []
         let friendBlockChanges = knownBlockedFriends.map { $0.symmetricDifference(blockedNow) } ?? []
         knownBlockedFriends = blockedNow
         let changed = Set(blocksChanged.map { $0.lowercased() }).union(friendBlockChanges)
         guard !changed.isEmpty else { return }
-        readSeq += 1
-        lastBlockSeq = readSeq
-        let unblocked = unblockedFriends.union(changed.filter { !isBlocked($0) && !blockedNow.contains($0) })
-        if !unblocked.isEmpty {
-            lastUnblockSeq = readSeq
-            if phase == .thread {
-                // Hidden authors' rows left memory on block: refresh the loaded top-level pages
-                // and every expanded or loaded reply list through newest-started-wins (Codex round
-                // 51, item 2).
-                refreshLoadedPages()
-                for thread in threads where thread.didLoadReplies || (thread.isExpanded && thread.earlierReplies == 0) {
-                    refreshReplies(of: thread.id)
-                }
-                let blockedChanged = changed.subtracting(unblocked)
-                if !blockedChanged.isEmpty { reread(commentIDs(touching: blockedChanged), insertIfMissing: false) }
-                let unexpandedReplies = Set(threads.filter { !$0.didLoadReplies && $0.earlierReplies > 0 }.flatMap(\.replies).filter {
-                    !$0.isPending && (
-                        ($0.authorID.map { changed.contains($0.lowercased()) } ?? false)
-                        || $0.mentions.contains { changed.contains($0.accountID.lowercased()) }
-                    )
-                }.map(\.id))
-                reread(unexpandedReplies, insertIfMissing: false)
-            }
-            return
-        }
-        reread(commentIDs(touching: changed), insertIfMissing: false)
+        refreshWindow()
     }
 
     private func refreshFriends() {
@@ -1989,13 +1787,13 @@ public struct SiteCommentPerson: Identifiable {
             withAnimation(.easeInOut(duration: Motion.crossfadeDuration)) {
                 self.update(id) { $0.mentions.removeAll(where: mine.contains) }
             }
-            self.reread([id], insertIfMissing: false)
+            self.refreshWindow()
         }
     }
 
     /// A Remove My Name completed elsewhere (such as Passport or Messages) and reached this sheet
     /// (`MessagesService.readCommentNameRemovals`): drops that account's mention provisionally and
-    /// rereads the comment from the store.
+    /// re-reads the loaded window (window re-read, lead decision).
     public func nameRemoved(from id: UUID, account: String) {
         guard !isClosed else { return }
         let account = account.lowercased()
@@ -2004,519 +1802,134 @@ public struct SiteCommentPerson: Identifiable {
                 update(id) { $0.mentions.removeAll { $0.accountID.lowercased() == account } }
             }
         }
-        reread([id], insertIfMissing: false)
+        refreshWindow()
     }
 
-    // MARK: Convergence reads and pending Deletes
+    // MARK: Window re-read and pending Deletes
 
-    /// Re-reads each comment in `ids` from `client.one` and applies the answer only if no newer
-    /// reread or page read started for that id meanwhile (newest-started wins per id). Outstanding
-    /// restoration intent is OR'd per id so superseding reads keep it (Codex round 51, item 4).
-    private func reread(
-        _ ids: Set<UUID>, insertIfMissing: Bool = false, retryUntilAnswered: Bool = false, clearsGoneNotice: Bool = false
-    ) {
-        guard !isClosed, !ids.isEmpty else { return }
-        for id in ids {
-            readSeq += 1
-            let seq = readSeq
-            latestRead[id] = seq
-            var intent = rereadIntent[id] ?? RereadIntent()
-            intent.insertIfMissing = intent.insertIfMissing || insertIfMissing
-            intent.retryUntilAnswered = intent.retryUntilAnswered || retryUntilAnswered
-            intent.clearsGoneNotice = intent.clearsGoneNotice || clearsGoneNotice
-            rereadIntent[id] = intent
-            run { [weak self] in
-                guard let self else { return }
-                var wait = self.restoreRetry
-                let found: (comment: SiteComment, parent: SiteComment?)?
-                reading: while true {
-                    do throws(SiteCommentsReadError) {
-                        found = try await self.client.one(id, host: self.host)
-                        break reading
-                    } catch .off(let off) {
-                        guard !self.isClosed, self.latestRead[id] == seq else { return }
-                        let applied = self.rereadIntent.removeValue(forKey: id) ?? RereadIntent()
-                        self.waitingReplies.removeValue(forKey: id)
-                        if applied.clearsGoneNotice { self.showsGoneNotice = false }
-                        self.show(.failure(.off(off)))
-                        return
-                    } catch {
-                        guard !self.isClosed, self.latestRead[id] == seq else { return }
-                        guard self.rereadIntent[id]?.retryUntilAnswered == true else {
-                            self.rereadIntent.removeValue(forKey: id)
-                            self.waitingReplies.removeValue(forKey: id)
-                            return
-                        }
-                        do { try await Task.sleep(for: wait) } catch { return }
-                        guard !self.isClosed, self.latestRead[id] == seq else { return }
-                        wait = min(wait * 2, FixedChoices.commentRestoreRetryCap)
-                    }
-                }
-                guard !self.isClosed, self.latestRead[id] == seq else { return }
-                // Production `/one` answers nil for a deleted root even while it still has replies:
-                // confirm with `replies` before dropping a thread that holds replies (Codex round
-                // 51, item 1).
-                if found == nil, let index = self.threads.firstIndex(where: { $0.id == id }),
-                   !self.isAuthorHidden(self.threads[index].root),
-                   self.threads[index].root.replyCount > 0 || !self.threads[index].replies.isEmpty || self.threads[index].root.state == .deleted {
-                    await self.confirmDeletedRoot(id: id, seq: seq)
-                    return
-                }
-                let applied = self.rereadIntent.removeValue(forKey: id) ?? RereadIntent()
-                self.applyReread(
-                    id: id, seq: seq, found: found,
-                    insertIfMissing: applied.insertIfMissing,
-                    retryUntilAnswered: applied.retryUntilAnswered,
-                    clearsGoneNotice: applied.clearsGoneNotice
+    /// Bumps the generation counter and coalesces a window re-read so a burst of events causes one
+    /// read; failed reads retry with backoff until answered (window re-read, lead decision).
+    private func refreshWindow() {
+        guard !isClosed, didStartLoad, phase == .thread || phase == .loading else { return }
+        windowGeneration += 1
+        windowDirty = true
+        windowSleep?.cancel()
+        guard windowTask == nil else { return }
+        windowTask = Task { [weak self] in
+            await self?.runWindowLoop()
+            self?.windowTask = nil
+        }
+    }
+
+    private func runWindowLoop() async {
+        var wait = restoreRetry
+        while !isClosed, windowDirty {
+            guard phase == .thread || phase == .loading else { windowDirty = false; return }
+            let gen = windowGeneration
+            windowDirty = false
+            let plan = makeWindowPlan()
+            let fetched = await SiteCommentsWindow.fetch(plan, client: client)
+            guard !isClosed else { return }
+            if gen != windowGeneration { wait = restoreRetry; continue }
+            switch fetched {
+            case .off(let off):
+                spinner?.cancel()
+                applyFirstPage(.failure(.off(off)))
+                onFirstShown?()
+                onFirstShown = nil
+                return
+            case .offReadNeeded:
+                run { [weak self] in await self?.load() }
+                return
+            case .failed:
+                windowDirty = true
+                let sleep = Task { try? await Task.sleep(for: wait) }
+                windowSleep = sleep
+                await sleep.value
+                windowSleep = nil
+                guard !isClosed else { return }
+                wait = gen != windowGeneration ? restoreRetry : min(wait * 2, FixedChoices.commentRestoreRetryCap)
+            case .fetched(let raw):
+                let blocked = Set(raw.authorIDs.filter { isBlocked($0) }).union(plan.blockedFriends)
+                let deleting = Set(raw.commentIDs.filter { isPendingDelete($0) })
+                let built = await SiteCommentsWindow.build(
+                    raw: raw, plan: plan, blockedAuthors: blocked, pendingDeleteIDs: deleting,
+                    pendingPost: pendingPost, previous: threads
                 )
+                guard !isClosed else { return }
+                if gen != windowGeneration { wait = restoreRetry; continue }
+                if raw.commentIDs.contains(where: { isPendingDelete($0) && !deleting.contains($0) }) { windowDirty = true; continue }
+                wait = restoreRetry
+                applyWindow(built)
             }
         }
     }
 
-    /// Confirms whether a root for which `/one` answered nil still has surviving replies on the
-    /// server (Codex round 51, item 1).
-    private func confirmDeletedRoot(id: UUID, seq: Int) async {
-        let result: Result<SiteCommentsPage, SiteCommentsActionError>
-        do throws(SiteCommentsActionError) {
-            result = .success(try await client.replies(to: id, host: host, cursor: nil))
-        } catch {
-            result = .failure(error)
+    private func makeWindowPlan() -> SiteCommentsWindow.Plan {
+        var replyPlans: [UUID: SiteCommentsWindow.ReplyPlan] = [:]
+        for thread in threads where thread.didLoadReplies || (thread.isExpanded && thread.earlierReplies == 0) {
+            replyPlans[thread.id] = .init(pages: max(1, loadedReplyPages[thread.id] ?? 1), exhausted: thread.didLoadReplies && !thread.hasMoreReplies)
         }
-        guard !isClosed, latestRead[id] == seq else { return }
-        let applied = rereadIntent.removeValue(forKey: id) ?? RereadIntent()
-        let waiting = waitingReplies.removeValue(forKey: id)
-        switch result {
-        case .failure(.changed(.off)):
-            if applied.clearsGoneNotice { showsGoneNotice = false }
-            apply(.off)
-        case .failure(.changed(.gone)):
-            hiddenPlace[id] = nil
-            if position(of: id) != nil { withAnimation(SiteCommentsMotion.reflow) { remove(id) } }
-            requeueWaitingReplies(waiting, parentMissing: true)
-        case .failure:
-            // If the confirmation read fails, keep or show the deleted placeholder rather than
-            // dropping surviving replies (Codex round 51, item 1).
-            if let index = threads.firstIndex(where: { $0.id == id }) {
-                if isAuthorHidden(threads[index].root) {
-                    hiddenPlace[id] = nil
-                    withAnimation(SiteCommentsMotion.reflow) { remove(id) }
-                    requeueWaitingReplies(waiting, parentMissing: true)
-                } else {
-                    if threads[index].root.state != .deleted {
-                        withAnimation(SiteCommentsMotion.inPlace) {
-                            threads[index].root = Self.deletedPlaceholder(from: threads[index].root)
-                        }
-                    }
-                    if let waiting, !waiting.isEmpty { attachWaitingReplies(waiting, to: id) }
-                }
-            }
-        case .success(let page):
-            guard !page.comments.isEmpty else {
-                hiddenPlace[id] = nil
-                if position(of: id) != nil { withAnimation(SiteCommentsMotion.reflow) { remove(id) } }
-                requeueWaitingReplies(waiting, parentMissing: true)
-                return
-            }
-            guard let index = threads.firstIndex(where: { $0.id == id }) else {
-                requeueWaitingReplies(waiting, parentMissing: false)
-                return
-            }
-            if isAuthorHidden(threads[index].root) {
-                hiddenPlace[id] = nil
-                withAnimation(SiteCommentsMotion.reflow) { remove(id) }
-                requeueWaitingReplies(waiting, parentMissing: true)
-                return
-            }
-            var raced: Set<UUID> = [], racedMissing: Set<UUID> = []
-            var reconcileIDs: [UUID] = []
-            withAnimation(SiteCommentsMotion.inPlace) {
-                if threads[index].root.state != .deleted {
-                    threads[index].root = Self.deletedPlaceholder(from: threads[index].root)
-                }
-                let pendingCount = threads[index].replies.filter(\.isPending).count
-                threads[index].root.replyCount = page.hasMore
-                    ? max(threads[index].root.replyCount, page.comments.count + pendingCount)
-                    : page.comments.count + pendingCount
-                if threads[index].didLoadReplies, !page.hasMore {
-                    mergeReplies(
-                        page.comments, into: index, fromStart: true, hasMore: false, readAt: seq,
-                        raced: &raced, racedMissing: &racedMissing, reconcileIDs: &reconcileIDs
-                    )
-                }
-            }
-            for replyID in reconcileIDs { reconcileFailedPost(replyID) }
-            if let waiting, !waiting.isEmpty { attachWaitingReplies(waiting, to: id) }
-            reread(raced)
-            reread(racedMissing, insertIfMissing: true)
+        if let failedThread = failedPost?.thread {
+            replyPlans[failedThread] = .init(pages: max(1, loadedReplyPages[failedThread] ?? 1), exhausted: true)
         }
+        return .init(
+            host: host, topPages: max(1, loadedTopPages), topExhausted: loadedTopPages > 0 && !hasMore,
+            replyPlans: replyPlans, expandedIDs: Set(threads.filter(\.isExpanded).map(\.id)),
+            cardTarget: cardTarget, account: account, ownAccountID: ownAccountID()?.lowercased(),
+            blockedFriends: Set(mentionFriends().filter(\.isBlocked).map { $0.id.lowercased() })
+        )
     }
 
-    private func applyReread(
-        id: UUID, seq: Int, found: (comment: SiteComment, parent: SiteComment?)?,
-        insertIfMissing: Bool, retryUntilAnswered: Bool, clearsGoneNotice: Bool
-    ) {
-        guard let found else {
-            hiddenPlace[id] = nil
-            if position(of: id) != nil { withAnimation(SiteCommentsMotion.reflow) { remove(id) } }
-            requeueWaitingReplies(waitingReplies.removeValue(forKey: id), parentMissing: false)
-            return
+    private func applyWindow(_ built: SiteCommentsWindow.Built) {
+        let wasLoading = phase == .loading
+        if wasLoading { spinner?.cancel() }
+        let currentExpanded = Dictionary(threads.map { ($0.id, $0.isExpanded) }, uniquingKeysWith: { first, _ in first })
+        var updated = built.threads
+        for i in updated.indices where !built.forceExpanded.contains(updated[i].id) {
+            if let expanded = currentExpanded[updated[i].id] { updated[i].isExpanded = expanded }
         }
-        guard !isAuthorHidden(found.comment), found.parent.map({ !isAuthorHidden($0) }) ?? true else {
-            hiddenPlace[id] = nil
-            if position(of: id) != nil { withAnimation(SiteCommentsMotion.reflow) { remove(id) } }
-            requeueWaitingReplies(waitingReplies.removeValue(forKey: id), parentMissing: true)
-            return
+        var present = built.presentIDs
+        if let pending = pendingPost, !isPendingDelete(pending.comment.id), !present.contains(pending.comment.id) {
+            SiteCommentsWindow.insertPending(pending, into: &updated, seenIDs: &present, account: account, ownID: ownAccountID()?.lowercased())
         }
-        if hiddenDeletes.contains(id) {
-            reconcileFailedPost(id)
-            if let waiting = waitingReplies.removeValue(forKey: id), !waiting.isEmpty {
-                if threads.firstIndex(where: { $0.id == id }) == nil {
-                    withAnimation(SiteCommentsMotion.reflow) {
-                        threads.insert(SiteCommentThread(root: Self.deletedPlaceholder(from: found.comment)), at: 0)
-                    }
-                }
-                attachWaitingReplies(waiting, to: id)
-                return
+        hiddenDeletes.formUnion(built.hiddenByDelete)
+        let (mentionsChanged, readOnlyChanged) = (built.mentionsOn != mentionsOn, built.isReadOnly != isReadOnly)
+        if mentionsChanged { mentionsOn = built.mentionsOn }
+        let changed = built.changed || updated != threads || wasLoading
+        withAnimation(wasLoading ? SiteCommentsMotion.arrive : SiteCommentsMotion.quick) {
+            (showsSpinner, phase, hasMore, nextCursor, loadedTopPages) = (false, .thread, built.topNext != nil, built.topNext, built.topPages)
+            if changed { threads = updated }
+            if readOnlyChanged {
+                isReadOnly = built.isReadOnly
+                if built.isReadOnly { replyTarget = nil }
             }
-            if let place = position(of: id), comment(id)?.state != .deleted { hideForDelete(id, at: place) }
-            return
+            if let target = replyTarget, !threads.contains(where: { $0.id == target.thread }) { replyTarget = nil }
         }
-        let placeIndex = hiddenPlace.removeValue(forKey: id)?.index
-        let item = applyingLikeState(to: ownComment(found.comment), readAt: seq)
-        if let parent = found.parent {
-            guard item.state != .deleted else {
-                if position(of: id) != nil { withAnimation(SiteCommentsMotion.reflow) { remove(id) } }
-                return
-            }
-            if let (thread, reply) = position(of: id), let reply {
-                withAnimation(SiteCommentsMotion.quick) {
-                    if clearsGoneNotice { showsGoneNotice = false }
-                    threads[thread].replies[reply] = item
-                    updateParentRoot(parent, in: thread, seq: seq)
-                }
-            } else if insertIfMissing, position(of: id) == nil {
-                if let index = threads.firstIndex(where: { $0.id == parent.id }) {
-                    withAnimation(SiteCommentsMotion.reflow) {
-                        if clearsGoneNotice { showsGoneNotice = false }
-                        let at = threads[index].replies.firstIndex { $0.isPending || $0.created > item.created } ?? threads[index].replies.count
-                        threads[index].replies.insert(item, at: at)
-                        updateParentRoot(parent, in: index, seq: seq)
-                        if !threads[index].didLoadReplies {
-                            threads[index].earlierReplies = max(threads[index].earlierReplies, threads[index].root.replyCount - threads[index].replies.count, 0)
-                        }
-                        threads[index].isExpanded = true
-                    }
-                } else if (latestRead[parent.id] ?? 0) > seq {
-                    // Parent is not loaded and has a newer read: fetch the parent's newest state
-                    // before building the thread (Codex round 51, item 5).
-                    waitingReplies[parent.id, default: [:]][id] = WaitingReply(
-                        reply: item, readAt: seq, retryUntilAnswered: retryUntilAnswered,
-                        clearsGoneNotice: clearsGoneNotice, openMarks: nil
-                    )
-                    reread([parent.id], insertIfMissing: true, retryUntilAnswered: retryUntilAnswered)
-                } else {
-                    withAnimation(SiteCommentsMotion.reflow) {
-                        if clearsGoneNotice { showsGoneNotice = false }
-                        place((item, parent), readAt: seq)
-                    }
-                }
-            }
-            reconcileFailedPost(id)
-            return
+        if changed { windowVersion += 1 }
+        loadedReplyPages = built.replyPages.filter { id, _ in threads.contains { $0.id == id } }
+        windowReadsForTesting += 1
+        applyCardOutcome(built.cardOutcome)
+        if let failed = failedPost, present.contains(failed.id), let shown = comment(failed.id), !shown.isPending {
+            if let parentID = failed.thread, let idx = threads.firstIndex(where: { $0.id == parentID }) { threads[idx].isExpanded = true }
+            reconcileFailedPost(failed.id)
         }
-        if let index = threads.firstIndex(where: { $0.id == id }) {
-            var updated = item
-            updated.replyCount += threads[index].replies.filter(\.isPending).count
-            if updated.state == .deleted, updated.replyCount == 0, threads[index].replies.isEmpty {
-                withAnimation(SiteCommentsMotion.reflow) { remove(id) }
-            } else {
-                withAnimation(updated.state == .deleted ? SiteCommentsMotion.inPlace : SiteCommentsMotion.quick) {
-                    if clearsGoneNotice, updated.state != .deleted { showsGoneNotice = false }
-                    threads[index].root = updated
-                }
-            }
-        } else if position(of: id) == nil, (item.state == .deleted && item.replyCount > 0) || (item.state != .deleted && insertIfMissing) {
-            withAnimation(SiteCommentsMotion.reflow) {
-                if clearsGoneNotice, item.state != .deleted { showsGoneNotice = false }
-                threads.insert(SiteCommentThread(root: item), at: min(placeIndex ?? 0, threads.count))
-            }
-        }
-        reconcileFailedPost(id)
-        if let waiting = waitingReplies.removeValue(forKey: id) {
-            attachWaitingReplies(waiting, to: id)
-        }
+        if wasLoading || mentionsChanged || readOnlyChanged { friendsChanged() }
+        if let shown = onFirstShown { onFirstShown = nil; shown() }
+        if threads.isEmpty, hasMore { loadMore() }
     }
 
-    /// Refreshes the loaded top-level pages (first page through the loaded cursor) after an
-    /// unblock while preserving expanded sub-threads (Codex round 51, item 2).
-    private func refreshLoadedPages() {
-        guard !isClosed, phase == .thread else { return }
-        readSeq += 1
-        let readAt = readSeq
-        let generation = generation
-        let targetPages = max(1, loadedTopPages)
-        let targetCursor = nextCursor
-        let startVersion = topPageVersion
-        run { [weak self] in
-            guard let self else { return }
-            var cursor: String? = nil
-            var pages = 0
-            var collected: [SiteComment] = []
-            var lastPage: SiteCommentsPage?
-            while true {
-                let page: SiteCommentsPage
-                do throws(SiteCommentsReadError) {
-                    page = try await self.client.read(host: self.host, cursor: cursor)
-                } catch .off(let off) {
-                    guard !self.isClosed, generation == self.generation else { return }
-                    self.show(.failure(.off(off)))
-                    return
-                } catch {
-                    return
-                }
-                guard !self.isClosed, generation == self.generation, self.phase == .thread else { return }
-                collected.append(contentsOf: page.comments)
-                lastPage = page
-                pages += 1
-                guard let next = page.next, next != cursor else { break }
-                if let targetCursor, next == targetCursor || pages >= targetPages { break }
-                cursor = next
-            }
-            guard let lastPage, readAt >= self.appliedTopRefresh else { return }
-            self.appliedTopRefresh = readAt
-            var raced: Set<UUID> = [], racedMissing: Set<UUID> = []
-            var reconcileIDs: [UUID] = [], acceptedIDs: [UUID] = []
-            var mentionsChanged = false, readOnlyChanged = false
-            withAnimation(SiteCommentsMotion.arrive) {
-                let previous = Dictionary(self.threads.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-                var seen: Set<UUID> = []
-                let unique = collected.filter { seen.insert($0.id).inserted }
-                let collectedIDs = Set(unique.map(\.id))
-                let lastOverlap = self.threads.lastIndex { collectedIDs.contains($0.id) }
-                var keptFront: [SiteCommentThread] = [], keptBack: [SiteCommentThread] = []
-                var builtIDs: Set<UUID> = []
-                for (oldIndex, thread) in self.threads.enumerated() where !collectedIDs.contains(thread.id) {
-                    let isOpenedOutside = lastPage.hasMore && self.openedAt.map { target in
-                        thread.id == target || thread.replies.contains { $0.id == target }
-                    } == true
-                    guard thread.root.isPending || (self.latestRead[thread.id] ?? 0) > readAt || isOpenedOutside else { continue }
-                    guard builtIDs.insert(thread.id).inserted else { continue }
-                    if isOpenedOutside {
-                        raced.insert(thread.id)
-                        if let openedAt = self.openedAt, openedAt != thread.id { raced.insert(openedAt) }
-                    }
-                    if let lastOverlap, oldIndex > lastOverlap { keptBack.append(thread) } else { keptFront.append(thread) }
-                }
-                var built: [SiteCommentThread] = []
-                for comment in unique {
-                    if let latest = self.latestRead[comment.id], readAt < latest {
-                        if let existing = previous[comment.id], builtIDs.insert(existing.id).inserted {
-                            built.append(existing)
-                        } else if !builtIDs.contains(comment.id) {
-                            racedMissing.insert(comment.id)
-                        }
-                        continue
-                    }
-                    guard let accepted = self.acceptPageComment(comment, readAt: readAt, keepPlace: true, raced: &raced) else { continue }
-                    self.rereadIntent[comment.id] = nil
-                    reconcileIDs.append(accepted.id)
-                    guard builtIDs.insert(accepted.id).inserted else { continue }
-                    acceptedIDs.append(accepted.id)
-                    if var existing = previous[comment.id] {
-                        var root = accepted
-                        root.replyCount += existing.replies.filter(\.isPending).count
-                        existing.root = root
-                        built.append(existing)
-                    } else {
-                        built.append(SiteCommentThread(root: accepted))
-                    }
-                }
-                self.threads = keptFront + built + keptBack
-                if self.topPageVersion == startVersion {
-                    self.hasMore = lastPage.hasMore
-                    self.nextCursor = lastPage.next
-                    self.loadedTopPages = pages
-                }
-                mentionsChanged = lastPage.mentionsOn != self.mentionsOn
-                readOnlyChanged = lastPage.isReadOnly != self.isReadOnly
-                if mentionsChanged { self.mentionsOn = lastPage.mentionsOn }
-                if readOnlyChanged {
-                    self.isReadOnly = lastPage.isReadOnly
-                    if lastPage.isReadOnly { self.replyTarget = nil }
-                }
-                if let target = self.replyTarget, !self.threads.contains(where: { $0.id == target.thread }) {
-                    self.replyTarget = nil
-                }
-            }
-            for id in reconcileIDs { self.reconcileFailedPost(id) }
-            for id in acceptedIDs {
-                if let waiting = self.waitingReplies.removeValue(forKey: id) { self.attachWaitingReplies(waiting, to: id) }
-            }
-            if mentionsChanged || readOnlyChanged { self.friendsChanged() }
-            self.reread(raced)
-            self.reread(racedMissing, insertIfMissing: true)
-            if self.threads.isEmpty, self.hasMore { self.loadMore() }
-        }
-    }
-
-    /// Refreshes one sub-thread's loaded reply pages after an unblock through newest-started-wins
-    /// (Codex round 51, item 2).
-    private func refreshReplies(of id: UUID) {
-        guard !isClosed, phase == .thread, let thread = threads.first(where: { $0.id == id }) else { return }
-        readSeq += 1
-        let readAt = readSeq
-        let generation = generation
-        let paging = replyPaging[id] ?? ReplyPaging()
-        let targetPages = max(1, paging.pages)
-        let targetCursor = thread.cursor
-        let startVersion = paging.version
-        run { [weak self] in
-            guard let self else { return }
-            var cursor: String? = nil
-            var pages = 0
-            var collected: [SiteComment] = []
-            var lastPage: SiteCommentsPage?
-            while true {
-                let page: SiteCommentsPage
-                do throws(SiteCommentsActionError) {
-                    page = try await self.client.replies(to: id, host: self.host, cursor: cursor)
-                } catch .changed(let change) {
-                    guard !self.isClosed, generation == self.generation else { return }
-                    if change == .off { self.apply(.off) } else { self.apply(change, comment: id) }
-                    return
-                } catch {
-                    return
-                }
-                guard !self.isClosed, generation == self.generation, self.phase == .thread else { return }
-                collected.append(contentsOf: page.comments)
-                lastPage = page
-                pages += 1
-                guard let next = page.next, next != cursor else { break }
-                if let targetCursor, next == targetCursor || pages >= targetPages { break }
-                cursor = next
-            }
-            guard let lastPage, let index = self.threads.firstIndex(where: { $0.id == id }) else { return }
-            var currentPaging = self.replyPaging[id] ?? ReplyPaging()
-            guard readAt >= currentPaging.appliedRefresh else { return }
-            currentPaging.appliedRefresh = readAt
-            var raced: Set<UUID> = [], racedMissing: Set<UUID> = []
-            var reconcileIDs: [UUID] = []
-            withAnimation(SiteCommentsMotion.reflow) {
-                self.mergeReplies(
-                    collected, into: index, fromStart: true, hasMore: lastPage.hasMore, readAt: readAt,
-                    raced: &raced, racedMissing: &racedMissing, reconcileIDs: &reconcileIDs
-                )
-                if currentPaging.version == startVersion {
-                    self.threads[index].hasMoreReplies = lastPage.hasMore
-                    self.threads[index].cursor = lastPage.next
-                    currentPaging.pages = pages
-                }
-                self.threads[index].didLoadReplies = true
-                self.threads[index].earlierReplies = 0
-            }
-            self.replyPaging[id] = currentPaging
-            for replyID in reconcileIDs { self.reconcileFailedPost(replyID) }
-            self.reread(raced)
-            self.reread(racedMissing, insertIfMissing: true)
-        }
-    }
-
-    private func mergeReplies(
-        _ incomingComments: [SiteComment], into index: Int, fromStart: Bool, hasMore: Bool, readAt: Int,
-        raced: inout Set<UUID>, racedMissing: inout Set<UUID>, reconcileIDs: inout [UUID]
-    ) {
-        let thread = threads[index]
-        let previous = Dictionary(thread.replies.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        let loaded = fromStart ? [] : thread.replies.filter { !thread.posted.contains($0.id) }
-        var local = thread.replies.filter {
-            thread.posted.contains($0.id) && (!fromStart || hasMore || $0.isPending || (latestRead[$0.id] ?? 0) > readAt)
-        }
-        if fromStart, !hasMore {
-            threads[index].posted = Set(local.map(\.id))
-        }
-        var seen = Set(loaded.map(\.id))
-        let pageIDs = Set(incomingComments.map(\.id))
-        var incoming: [SiteComment] = []
-        for reply in incomingComments where seen.insert(reply.id).inserted {
-            if let existingLocal = local.first(where: { $0.id == reply.id }) {
-                local.removeAll { $0.id == reply.id }
-                threads[index].posted.remove(reply.id)
-                if existingLocal.isPending || readAt < (latestRead[reply.id] ?? 0) {
-                    incoming.append(existingLocal)
-                    continue
-                }
-            }
-            if let latest = latestRead[reply.id], readAt < latest {
-                if let existing = previous[reply.id] { incoming.append(existing) } else { racedMissing.insert(reply.id) }
-                continue
-            }
-            if let accepted = acceptPageComment(reply, readAt: readAt, keepPlace: false, raced: &raced) {
-                rereadIntent[reply.id] = nil
-                reconcileIDs.append(accepted.id)
-                incoming.append(accepted)
-            }
-        }
-        let shownIDs = Set(loaded.map(\.id)).union(incoming.map(\.id)).union(local.map(\.id))
-        let kept = fromStart ? thread.replies.filter {
-            !pageIDs.contains($0.id) && !shownIDs.contains($0.id) && ($0.isPending || (latestRead[$0.id] ?? 0) > readAt)
-        } : []
-        threads[index].replies = loaded + incoming + kept + local
-    }
-
-    private func attachWaitingReplies(_ waiting: [UUID: WaitingReply], to parentID: UUID) {
-        guard !waiting.isEmpty else { return }
-        for w in waiting.values.sorted(by: { $0.reply.created < $1.reply.created }) {
-            guard latestRead[w.reply.id] == w.readAt, !hiddenDeletes.contains(w.reply.id), !isAuthorHidden(w.reply) else { continue }
-            guard let index = threads.firstIndex(where: { $0.id == parentID }) else { return }
-            let item = applyingLikeState(to: ownComment(w.reply), readAt: w.readAt)
-            withAnimation(SiteCommentsMotion.reflow) {
-                if w.clearsGoneNotice { showsGoneNotice = false }
-                if let existingReply = threads[index].replies.firstIndex(where: { $0.id == item.id }) {
-                    threads[index].replies[existingReply] = item
-                } else {
-                    let at = threads[index].replies.firstIndex { $0.isPending || $0.created > item.created } ?? threads[index].replies.count
-                    threads[index].replies.insert(item, at: at)
-                }
-                if !threads[index].didLoadReplies {
-                    threads[index].earlierReplies = max(threads[index].earlierReplies, threads[index].root.replyCount - threads[index].replies.count, 0)
-                }
-                threads[index].isExpanded = true
-                if w.openMarks != nil, index != 0 {
-                    let moved = threads.remove(at: index)
-                    threads.insert(moved, at: 0)
-                }
-            }
-            if let marks = w.openMarks { markOpened(id: item.id, marks: marks) }
-            if w.readAt < lastBlockSeq { reread([item.id], insertIfMissing: false) }
-        }
-    }
-
-    private func requeueWaitingReplies(_ waiting: [UUID: WaitingReply]?, parentMissing: Bool) {
-        guard let waiting, !waiting.isEmpty else { return }
-        for w in waiting.values where latestRead[w.reply.id] == w.readAt && !hiddenDeletes.contains(w.reply.id) {
-            if parentMissing {
-                if w.openMarks == true { showsGoneNotice = true }
-                continue
-            }
-            // `/one` on a deleted root returns nil even when replies survive; re-reading the reply
-            // fetches the reply paired with its deleted parent (Codex round 51, item 1 & item 5).
-            if let marks = w.openMarks {
-                run { [weak self] in await self?.open(at: w.reply.id, marks: marks) }
-            } else {
-                reread([w.reply.id], insertIfMissing: true, retryUntilAnswered: w.retryUntilAnswered, clearsGoneNotice: w.clearsGoneNotice)
-            }
-        }
-    }
-
-    /// Reconciles a failed Post with a recovery or page read that found its id already stored on
-    /// the server: clears the failed state and the matching retry draft (Codex round 51, item 3).
+    /// Reconciles a failed Post when a window or page read finds its id stored on the server:
+    /// clears the failed state and the matching retry draft (window re-read, lead decision).
     private func reconcileFailedPost(_ id: UUID) {
         guard let failed = failedPost, failed.id == id else { return }
         failedPost = nil
         let destination = postDestination()
         let current = postedDraft
+        let eligibleIDs = Set(eligibleFriends.map(\.accountID))
+        let expectedMentions = failed.mentions.filter { eligibleIDs.contains($0.accountID) }
         let matchesRetryDraft = current.body == failed.text
-            && current.mentions == failed.mentions
+            && (current.mentions == failed.mentions || current.mentions == expectedMentions)
             && destination.target?.thread == failed.thread
             && destination.replyToAccount == failed.replyTo
         withAnimation(SiteCommentsMotion.quick) {
@@ -2529,69 +1942,6 @@ public struct SiteCommentPerson: Identifiable {
         }
     }
 
-    /// Merges a read's comment with any in-flight user like intent or newer settled like answer
-    /// (Codex round 51, item 6).
-    private func applyingLikeState(to comment: SiteComment, readAt: Int?) -> SiteComment {
-        guard comment.state == .visible else { return comment }
-        var copy = comment
-        if let wanted = desiredLikes[comment.id] {
-            copy.isLiked = wanted
-            if let shown = self.comment(comment.id) {
-                copy.likeCount = shown.likeCount
-            } else if let confirmed = confirmedLikes[comment.id] {
-                let delta = (wanted ? 1 : 0) - (confirmed.isLiked ? 1 : 0)
-                copy.likeCount = max(0, confirmed.count + delta)
-            }
-            return copy
-        }
-        if let settled = settledLikes[comment.id], let readAt {
-            if readAt < settled.seq {
-                copy.isLiked = settled.isLiked
-                copy.likeCount = settled.count
-            } else if readAt > settled.seq {
-                settledLikes[comment.id] = nil
-            }
-        }
-        return copy
-    }
-
-    private func acceptPageComment(_ comment: SiteComment, readAt: Int, keepPlace: Bool, raced: inout Set<UUID>) -> SiteComment? {
-        latestRead[comment.id] = readAt
-        guard !isAuthorHidden(comment) else { return nil }
-        if isPendingDelete(comment.id) {
-            hiddenDeletes.insert(comment.id)
-            return keepPlace && comment.replyCount > 0 ? Self.deletedPlaceholder(from: comment) : nil
-        }
-        if readAt < lastBlockSeq { raced.insert(comment.id) }
-        return applyingLikeState(to: ownComment(comment), readAt: readAt)
-    }
-
-    private func updateParentRoot(_ parent: SiteComment, in index: Int, seq: Int) {
-        guard (latestRead[parent.id] ?? 0) <= seq else { return }
-        latestRead[parent.id] = seq
-        let pending = threads[index].replies.filter(\.isPending).count
-        var root = hiddenDeletes.contains(parent.id)
-            ? Self.deletedPlaceholder(from: parent)
-            : applyingLikeState(to: ownComment(parent), readAt: seq)
-        root.replyCount += pending
-        threads[index].root = root
-    }
-
-    private func commentIDs(touching accounts: Set<String>, handle: String? = nil) -> Set<UUID> {
-        var ids: Set<UUID> = []
-        func matches(_ comment: SiteComment) -> Bool {
-            guard !comment.isPending else { return false }
-            if let handle, comment.handle == handle { return true }
-            if let author = comment.authorID?.lowercased(), accounts.contains(author) { return true }
-            return comment.mentions.contains { accounts.contains($0.accountID.lowercased()) }
-        }
-        for thread in threads {
-            if matches(thread.root) { ids.insert(thread.root.id) }
-            for reply in thread.replies where matches(reply) { ids.insert(reply.id) }
-        }
-        return ids
-    }
-
     private func isAuthorHidden(_ comment: SiteComment) -> Bool {
         guard comment.state != .deleted, let author = comment.authorID?.lowercased() else { return false }
         if isBlocked(author) { return true }
@@ -2599,44 +1949,22 @@ public struct SiteCommentPerson: Identifiable {
     }
 
     private func isPendingDelete(_ id: UUID) -> Bool {
-        hiddenDeletes.contains(id) || isDeleting(id)
+        if settledDeletes.contains(id) {
+            if !isDeleting(id) { settledDeletes.remove(id) }
+            return hiddenDeletes.contains(id)
+        }
+        return hiddenDeletes.contains(id) || isDeleting(id)
     }
 
     private func ownComment(_ comment: SiteComment) -> SiteComment {
-        var comment = comment
-        switch account {
-        case .signedIn(let handle, _):
-            if let own = ownAccountID()?.lowercased(), let author = comment.authorID?.lowercased() {
-                comment.isOwn = author == own
-            } else if let authorHandle = comment.handle {
-                comment.isOwn = authorHandle.lowercased() == handle.lowercased()
-            }
-        case .signedOut, .banned, .settingUp:
-            comment.isOwn = false
-            if account == .signedOut { comment.isLiked = false }
-        }
-        return comment
-    }
-
-    private static func deletedPlaceholder(from comment: SiteComment) -> SiteComment {
-        var placeholder = comment
-        placeholder.state = .deleted
-        placeholder.authorID = nil
-        placeholder.handle = nil
-        placeholder.body = ""
-        placeholder.isOwn = false
-        placeholder.isLiked = false
-        placeholder.likeCount = 0
-        placeholder.mentions = []
-        return placeholder
+        SiteCommentsWindow.ownComment(comment, account: account, ownID: ownAccountID()?.lowercased())
     }
 
     private func hideForDelete(_ id: UUID, at place: (thread: Int, reply: Int?)) {
         guard let stored = comment(id) else { return }
         if place.reply == nil, stored.replyCount > 0 || !threads[place.thread].replies.isEmpty {
-            withAnimation(SiteCommentsMotion.inPlace) { threads[place.thread].root = Self.deletedPlaceholder(from: stored) }
+            withAnimation(SiteCommentsMotion.inPlace) { threads[place.thread].root = SiteCommentsWindow.deletedPlaceholder(from: stored) }
         } else {
-            hiddenPlace[id] = (threads[place.thread].id, place.thread)
             withAnimation(SiteCommentsMotion.reflow) { remove(id) }
         }
     }
@@ -2646,7 +1974,8 @@ public struct SiteCommentPerson: Identifiable {
     /// set emptying; confirmations and refusals arrive on their own durable streams.
     public func deletingChanged(_ ids: Set<UUID>) {
         guard !isClosed else { return }
-        for id in ids {
+        settledDeletes.formIntersection(ids)
+        for id in ids where !settledDeletes.contains(id) {
             guard let place = position(of: id), let stored = comment(id), stored.state != .deleted, !stored.isPending else { continue }
             hiddenDeletes.insert(id)
             hideForDelete(id, at: place)
@@ -2654,44 +1983,37 @@ public struct SiteCommentPerson: Identifiable {
     }
 
     /// Messages' Delete was confirmed by the server (`MessagesService.readCommentDeleteConfirmations`):
-    /// hides any still-loaded row provisionally and rereads the comment from the store.
+    /// hides any still-loaded row provisionally and re-reads the loaded window (window re-read, lead decision).
     public func deleteConfirmed(_ id: UUID) {
         guard !isClosed else { return }
         hiddenDeletes.remove(id)
         activeDeletes[id] = nil
         handledDeleteRefusals.remove(id)
+        if isDeleting(id) { settledDeletes.insert(id) }
         if failedPost?.id == id { failedPost = nil }
-        let saved = hiddenPlace.removeValue(forKey: id)
+        if pendingPost?.comment.id == id { pendingPost = nil }
         if deletingTarget == id { deletingTarget = nil }
-        var touched: Set<UUID> = [id]
-        if let saved, saved.root != id { touched.insert(saved.root) }
-        if let place = position(of: id) {
-            if place.reply != nil { touched.insert(threads[place.thread].id) }
-            if comment(id)?.state != .deleted { hideForDelete(id, at: place) }
-        } else if saved == nil {
-            for thread in threads where thread.root.state == .deleted { touched.insert(thread.id) }
-        }
-        reread(touched)
+        if cardTarget?.id == id { cardTarget = nil }
+        if let place = position(of: id), comment(id)?.state != .deleted { hideForDelete(id, at: place) }
+        refreshWindow()
     }
 
-    /// Messages' repeated Delete was refused (`MessagesService.readCommentDeleteRefusals`): rereads
-    /// the comment from the store so it comes back as it stands now, showing "Couldn't delete."
-    /// once if this sheet hid it or opened at it.
+    /// Messages' repeated Delete was refused (`MessagesService.readCommentDeleteRefusals`): clears
+    /// pending-delete hiding and re-reads the loaded window, showing "Couldn't delete." once if
+    /// this sheet hid it or opened at it (window re-read, lead decision).
     @discardableResult public func deleteRefused(_ id: UUID) -> Bool {
         guard !isClosed else { return false }
-        // Direct `.notDeleted` for this attempt already handled the refusal: only issue a
-        // restoring reread without repeating the toast or dropping restoration intent (Codex round
-        // 51, item 4).
         if handledDeleteRefusals.remove(id) != nil {
-            reread([id], insertIfMissing: true)
+            refreshWindow()
             return false
         }
         let wasHidden = hiddenDeletes.remove(id) != nil
         let wasActive = activeDeletes.removeValue(forKey: id) != nil
         let isTarget = deletingTarget == id
         if isTarget { deletingTarget = nil }
+        if isDeleting(id) { settledDeletes.insert(id) }
         let shouldShow = wasHidden || wasActive || isTarget
-        reread([id], insertIfMissing: shouldShow || phase == .loading, retryUntilAnswered: isTarget, clearsGoneNotice: isTarget)
+        refreshWindow()
         guard shouldShow else { return false }
         show(toast: String(localized: "Couldn't delete."))
         return true

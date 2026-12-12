@@ -17,6 +17,10 @@ public struct SiteCommentsView: View {
     /// phone's sheet to its large detent.
     private let onFieldFocus: () -> Void
     @State private var sheetHeight: CGFloat = 600
+    /// Visible top-level threads and the first visible row before a window replace, so a replace
+    /// keeps the reader's place anchored (window re-read, lead decision).
+    @State private var visibleThreads: Set<UUID> = []
+    @State private var scrollAnchor: (id: UUID, prefix: [UUID])?
     @Environment(\.dynamicTypeSize) private var typeSize
 
     public init(model: SiteCommentsModel, onFieldFocus: @escaping () -> Void = {}) {
@@ -165,6 +169,10 @@ public struct SiteCommentsView: View {
                             .id(thread.id)
                             .transition(.siteCommentsReveal)
                             .onAppear { if thread.id == model.threads.last?.id { model.loadMore() } }
+                            .onScrollVisibilityChange(threshold: 0.01) { visible in
+                                if visible { visibleThreads.insert(thread.id) } else { visibleThreads.remove(thread.id) }
+                                updateScrollAnchor()
+                            }
                     }
                     if model.moreFailed { moreFailed.transition(.opacity) }
                 }
@@ -172,6 +180,25 @@ public struct SiteCommentsView: View {
             }
             .scrollDismissesKeyboard(.interactively)
             .accessibilityIdentifier("siteComments.list")
+            .onDisappear {
+                visibleThreads = []
+                scrollAnchor = nil
+            }
+            // Keep the first visible row anchored when a window re-read changes rows above it
+            // (window re-read, lead decision).
+            .onChange(of: model.windowVersion) { _, _ in
+                guard let anchor = scrollAnchor else { return }
+                if let index = model.threads.firstIndex(where: { $0.id == anchor.id }) {
+                    let prefix = model.threads.prefix(index).map(\.id)
+                    if prefix != anchor.prefix { proxy.scrollTo(anchor.id, anchor: .top) }
+                    scrollAnchor = (anchor.id, Array(prefix))
+                } else if let fallback = model.threads.first(where: { visibleThreads.contains($0.id) }) {
+                    proxy.scrollTo(fallback.id, anchor: .top)
+                    updateScrollAnchor()
+                } else {
+                    scrollAnchor = nil
+                }
+            }
             // Also as the list first shows: a thread opened at a shared comment has its target
             // before it has rows.
             .task(id: model.scrollTarget?.request) {
@@ -188,6 +215,14 @@ public struct SiteCommentsView: View {
                 withAnimation(SiteCommentsMotion.reflow) { proxy.scrollTo(reply, anchor: nil) }
             }
         }
+    }
+
+    private func updateScrollAnchor() {
+        guard let index = model.threads.firstIndex(where: { visibleThreads.contains($0.id) }) else {
+            scrollAnchor = nil
+            return
+        }
+        scrollAnchor = (model.threads[index].id, Array(model.threads.prefix(index).map(\.id)))
     }
 
     /// The foot of the list when the next page failed: what happened, and Try Again.
@@ -268,7 +303,7 @@ struct SiteCommentThreadView: View {
             SiteCommentRow(comment: thread.root, model: model, thread: thread)
             // The sub-thread comes and goes as one piece, once it has something to show (the
             // first opening's replies are on their way while the button already reads "Hide").
-            if thread.isExpanded, !thread.replies.isEmpty || thread.earlierReplies > 0 {
+            if thread.isExpanded, !thread.replies.isEmpty || thread.earlierReplies > 0 || thread.hasMoreReplies {
                 VStack(alignment: .leading, spacing: 0) {
                     if thread.earlierReplies > 0 {
                         more(SiteCommentsWording.moreReplies(thread.earlierReplies))

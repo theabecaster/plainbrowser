@@ -15,7 +15,8 @@ import Observation
 /// - a change to the friends, the blocks or a DM: the field's people follow and the counts are
 ///   read again;
 /// - a pending Delete that Messages confirmed or refused in the end: confirmations and refusals
-///   reread the touched comment from the store, and refusals show "Couldn't delete.".
+///   re-read the sheet's loaded window (window re-read, lead decision), and refusals show
+///   "Couldn't delete.".
 ///   Each sheet reads confirmations and refusals through its own readers, so every open sheet
 ///   learns each outcome regardless of snapshot coalescing (Codex round 49, items 1 and 2).
 ///
@@ -169,8 +170,9 @@ import Observation
         _ = withObservationTracking { messages.commentDeleteConfirmCount } onChange: { [weak self] in
             Task { @MainActor in self?.followConfirmations() }
         }
-        // Each open sheet drops the comment and rereads it from the store, even if it missed the
-        // pending-delete set publication (Codex round 49, item 2).
+        // Each open sheet drops the comment provisionally and re-reads its loaded window, even if
+        // it missed the pending-delete set publication (Codex round 49, item 2; window re-read,
+        // lead decision).
         for id in messages.readCommentDeleteConfirmations(reader) { model.deleteConfirmed(id) }
     }
 

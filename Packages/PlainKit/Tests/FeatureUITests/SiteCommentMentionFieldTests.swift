@@ -81,6 +81,8 @@ import UIKit
         private var _deletedOnServer: Set<UUID> = []
         private var _blockedOnServer: Set<String> = []
         private var _blockedMentionsByAuthor: [String: Set<String>] = [:]
+        private var _postedRoots: [UUID] = []
+        private var _postedReplies: [UUID: [UUID]] = [:]
         var posts: [Post] { lock.withLock { _posts } }
         var removed: [UUID] { lock.withLock { _removed } }
         /// The account each Remove My Name and each Delete within the window was sent as.
@@ -146,26 +148,53 @@ import UIKit
             }
         }
 
+        private func projectLocked(_ base: SiteCommentsPage, extraIDs: [UUID], prependExtra: Bool) -> SiteCommentsPage {
+            var seen: Set<UUID> = []
+            var comments: [SiteComment] = []
+            func appendIfVisible(_ comment: SiteComment) {
+                guard !_deletedOnServer.contains(comment.id), seen.insert(comment.id).inserted else { return }
+                let live = _truth[comment.id]?.comment ?? comment
+                if live.state != .deleted, let author = live.authorID?.lowercased(), _blockedOnServer.contains(author) {
+                    return
+                }
+                comments.append(live)
+            }
+            if prependExtra {
+                for id in extraIDs {
+                    if let entry = _truth[id] { appendIfVisible(entry.comment) }
+                }
+            }
+            for comment in base.comments { appendIfVisible(comment) }
+            if !prependExtra {
+                for id in extraIDs {
+                    if let entry = _truth[id] { appendIfVisible(entry.comment) }
+                }
+            }
+            return SiteCommentsPage(comments: comments, next: base.next, isReadOnly: base.isReadOnly, mentionsOn: base.mentionsOn)
+        }
+
         func read(host: String, cursor: String?) async throws(SiteCommentsReadError) -> SiteCommentsPage {
             if cursor != nil {
                 if let nextPageStarted { await nextPageStarted.open() }
-                let page = nextPage ?? self.page
-                seedTruth(page.comments)
+                let base = nextPage ?? self.page
+                seedTruth(base.comments)
+                let snapshot = lock.withLock { projectLocked(base, extraIDs: [], prependExtra: false) }
                 if let nextPageHold { await nextPageHold.wait() }
-                return page
+                return snapshot
             }
             if let readStarted { await readStarted.open() }
-            let snapshot = page
-            seedTruth(snapshot.comments)
+            let base = page
+            seedTruth(base.comments)
+            let snapshot = lock.withLock { projectLocked(base, extraIDs: _postedRoots, prependExtra: true) }
             if let readHold { await readHold.wait() }
             return snapshot
         }
 
         func replies(to parent: UUID, host: String, cursor: String?) async throws(SiteCommentsActionError) -> SiteCommentsPage {
-            let page = repliesPage ?? SiteCommentsPage(comments: [])
+            let base = repliesPage ?? SiteCommentsPage(comments: [])
             let parentComment = lock.withLock { _truth[parent]?.comment }
-            seedTruth(page.comments, parent: parentComment)
-            return page
+            seedTruth(base.comments, parent: parentComment)
+            return lock.withLock { projectLocked(base, extraIDs: _postedReplies[parent] ?? [], prependExtra: false) }
         }
 
         func post(_ comment: SiteComment, host: String, parent: UUID?, replyTo: String?) async throws(SiteCommentsPostFailure) -> SiteComment {
@@ -197,6 +226,13 @@ import UIKit
                 if failure == nil {
                     let parentComment = parent.flatMap { _truth[$0]?.comment }
                     _truth[stored.id] = (stored, parentComment)
+                    if let parent {
+                        if !(_postedReplies[parent] ?? []).contains(stored.id) {
+                            _postedReplies[parent, default: []].append(stored.id)
+                        }
+                    } else if !_postedRoots.contains(stored.id) {
+                        _postedRoots.insert(stored.id, at: 0)
+                    }
                 }
                 return postHold
             }
@@ -1322,6 +1358,10 @@ import UIKit
         case "other": model.reply(to: second)
         default:
             // Blocking its author takes the thread out of the sheet.
+            model.onBlock = { _ in
+                client.blockOnServer(first.authorID!, by: Self.me)
+                return true
+            }
             model.block(first)
             await until { !model.threads.contains { $0.id == first.id } }
         }
@@ -1582,12 +1622,12 @@ import UIKit
 
         model.removeMyName(from: comment)
         await until { client.removesAnswered == 1 }
-        // The stale read carrying the old name arrives after the removal: the reread wins.
+        // The stale read carrying the old name arrives after the removal: the window re-read wins.
         client.readStarted = nil
         client.readHold = nil
         await hold.open()
         await staleRead.value
-        await settle()
+        await until { model.isIdleForTesting }
         #expect(model.threads.first?.root.mentions == [robinMention], "the name stays gone")
         // Codex round 38, item 2: after Sign Out, a fresh read from the server also sees it gone.
         var updated = comment
@@ -2148,7 +2188,7 @@ import UIKit
         client.readHold = nil
         await hold.open()
         await staleRead.value
-        await settle()
+        await until { model.isIdleForTesting }
         #expect(model.threads.first?.root.mentions == [robinMention])
     }
 

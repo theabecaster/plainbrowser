@@ -507,7 +507,7 @@ private final class Removal: @unchecked Sendable {
     private var deleted: Set<Int> = []
     private(set) var closedByErase: Set<Int> = []
     private(set) var failure: String?
-    /// Signed out, and no chat opened since: the account's log must stay gone.
+    /// Signed out, and no chat opened since: the account's folder must stay gone.
     private(set) var mustStayGone = false
     private var tasks: [Task<Void, Never>] = []
 
@@ -516,6 +516,11 @@ private final class Removal: @unchecked Sendable {
     }
 
     func open(_ store: TeamLogStore, file: URL, storeID: Int) {
+        // A chat opened after the sign-out may make the account's folder again. Cleared here, when
+        // the open starts, not when its answer reaches this actor: an open that made the folder
+        // has not told us yet. An open from before the sign-out never gets a lease
+        // (TeamLogEraseTests.aSignOutStopsTheEraseAndAnOpenUnderWay).
+        mustStayGone = false
         nextID += 1
         let id = nextID
         chats[id] = Chat(id: id, store: storeID)
@@ -527,7 +532,6 @@ private final class Removal: @unchecked Sendable {
     }
 
     private func opened(_ id: Int, data: Data?, lease: Int, gone: Set<Int>) {
-        if lease > 0 { mustStayGone = false }
         guard var chat = chats[id] else { return }
         chat.lease = lease
         chats[id] = chat

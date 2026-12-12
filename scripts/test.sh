@@ -301,6 +301,9 @@ run_tests() {
     unpassed=(${^asked}' not run')
   fi
   notrun=(${(M)unpassed:#* not run})
+  # A test that skipped itself on the second try ran: it is not a failure. Only the others are.
+  local skippedagain=(${(M)unpassed:#* skipped})
+  unpassed=(${unpassed:#* skipped})
   local first="$f failed${missing:+, ${#missing} not reached}"
   # FLAKY only when the second run ended cleanly and passed every asked test.
   if (( rerun_rc || ${#unpassed} )); then
@@ -310,7 +313,7 @@ run_tests() {
   else
     local rp=0
     read rp _ _ _ <<<"$(python3 $results xcresult-count ${bundle:r}-rerun.xcresult 2>/dev/null || print 0)"
-    if (( ! ${#fails} && p == 0 && ${rp:-0} == 0 )); then
+    if (( ! ${#fails} && p == 0 && ${rp:-0} == 0 )); then  # (skips only, on both tries)
       # Nothing failed and nothing passed on either try: every test skipped itself, a whole
       # bundle the first run never reached included.
       note "SKIPPED $label: all tests skipped themselves, a second try included ($bundle)"

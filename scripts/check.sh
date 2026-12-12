@@ -186,6 +186,9 @@ fi
 result=pass
 (( rc )) && result=fail
 [[ $result == pass && -s $out/flaky.txt ]] && result=flaky
+# Every step skipped all its tests: not a failure, never a pass.
+[[ $result == pass && -f $out/summary.txt ]] && grep -q '^SKIPPED' $out/summary.txt \
+  && ! grep -q '^PASS' $out/summary.txt && result=skipped
 # Recorded for --status only for the content that really ran: the lane's tree, when it is a
 # commit's tree here (HEAD's, or an earlier one if HEAD moved during the run).
 if (( tier >= 2 )) && [[ -n $lane_tree ]]; then

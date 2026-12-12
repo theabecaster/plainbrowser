@@ -8,6 +8,7 @@ import (
 
 	"plainbrowser.com/server/internal/db"
 	"plainbrowser.com/server/internal/ids"
+	"plainbrowser.com/server/internal/modevents"
 )
 
 // What other layers' transactions do to comments (§11 "Transactions").
@@ -150,11 +151,14 @@ func OpenReportNames(ctx context.Context, q db.Querier, account ids.ID) (bool, e
 
 // ExpireReports is comment reports' part of the daily expire_reports job
 // (moderation 9): 90 days after receipt; a held one never; one released
-// from hold 7 days after the release at the earliest.
-func ExpireReports(ctx context.Context, q db.Querier, now time.Time) error {
-	_, err := q.Exec(ctx, `DELETE FROM comment_reports WHERE NOT hold AND created_at < $1
-		AND (hold_released_at IS NULL OR hold_released_at < $2)`, now.Add(-90*24*time.Hour), now.Add(-7*24*time.Hour))
-	return err
+// from hold 7 days after the release at the earliest; one a moderation
+// decision rests on (report_holds) not while that row stays
+// (modevents.PurgeReports).
+func ExpireReports(ctx context.Context, pool interface {
+	db.Beginner
+	db.Querier
+}, now time.Time) error {
+	return modevents.PurgeReports(ctx, pool, modevents.ReportTables[1], "created_at", now)
 }
 
 // expireBatch is how many threads one transaction of the job removes.

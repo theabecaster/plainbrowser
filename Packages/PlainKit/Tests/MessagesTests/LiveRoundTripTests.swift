@@ -22,8 +22,8 @@ struct LiveRoundTripTests {
         let ben = await TestDevice.make(transport: URLSessionTransport(), baseURL: url, secret: secret)
         defer {
             Task {
-                await ana.engine.signOut()
-                await ben.engine.signOut()
+                try? await ana.engine.signOut()
+                try? await ben.engine.signOut()
             }
         }
         try await ana.signUp(name: "ty_ana_\(run)", handle: "tyana\(run)")
@@ -87,8 +87,8 @@ struct LiveRoundTripTests {
         let ben = await TestDevice.make(transport: URLSessionTransport(), baseURL: url, secret: secret)
         defer {
             Task {
-                await ana.engine.signOut()
-                await ben.engine.signOut()
+                try? await ana.engine.signOut()
+                try? await ben.engine.signOut()
             }
         }
         try await ana.signUp(name: "mc_ana_\(run)", handle: "mcana\(run)")
@@ -175,7 +175,7 @@ struct LiveRoundTripTests {
         }
         let all = people
         let ana = all[0], ben = all[1], cara = all[2], dan = all[3]
-        defer { Task { for p in all { await p.engine.signOut() } } }
+        defer { Task { for p in all { try? await p.engine.signOut() } } }
         let benID = await ben.accountID, caraID = await cara.accountID, danID = await dan.accountID, anaID = await ana.accountID
 
         let group = try await ana.engine.createGroup(name: "Saturday", memberAccountIDs: [benID, caraID])
@@ -264,7 +264,7 @@ struct LiveRoundTripTests {
         try await second.engine.replaceAccountKey()
         try await eventually("enrolled again", seconds: 20) { await second.probe.account.isReady }
         #expect(await second.accountID == account)
-        await second.engine.signOut()
+        try await second.engine.signOut()
     }
 
     /// B3 on the live path, without the dev sign-in route (which grants a re-authentication by
@@ -303,7 +303,7 @@ struct LiveRoundTripTests {
         try await eventually("the first phone is told", seconds: 20) { await first.probe.sessionEnd == .replaced }
         #expect(await first.probe.account == .signInAgain)
         await first.engine.setActive(false)
-        await second.engine.signOut()
+        try await second.engine.signOut()
     }
 
     /// Add Friends' Add (docs/research/add-friends-redesign.md §3.2): Add sends no message, and
@@ -345,8 +345,8 @@ struct LiveRoundTripTests {
         }
         await ana.engine.setActive(false)
         await ben.engine.setActive(false)
-        await ana.engine.signOut()
-        await ben.engine.signOut()
+        try await ana.engine.signOut()
+        try await ben.engine.signOut()
     }
 
     /// Owner feedback 2026-12-07: Ana adds Ben by username and Ben accepts; each then shows the
@@ -391,8 +391,8 @@ struct LiveRoundTripTests {
         try await eventually("Ben shows the new name", seconds: 30) { await Self.name(ben, of: anaID) == "Ana R \(run)" }
         await ana.engine.setActive(false)
         await ben.engine.setActive(false)
-        await ana.engine.signOut()
-        await ben.engine.signOut()
+        try await ana.engine.signOut()
+        try await ben.engine.signOut()
     }
 
     /// The name `d` keeps for `account` (nil: none came).

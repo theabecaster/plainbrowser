@@ -266,6 +266,8 @@ public final class WebViewPool {
     ///     `dataStore`): its own, so profiles never share cookies or logins.
     ///   - iconDatabases: each profile's database, where its site icons are stored; nil keeps
     ///     icons in memory only.
+    ///   - iconNotices: where Clear History and Data posts the site icons' pair
+    ///     (`FaviconService.storedIconsWillClear`): `.default` in the app, a test's own center.
     ///   - allowsSyntheticPresses: whether presses a page dispatched itself count for the link
     ///     menu (`UserScripts.trustCheck`). Nil reads the launch argument (off outside UI tests);
     ///     the package tests pass true to press with `dispatchEvent`.
@@ -291,6 +293,7 @@ public final class WebViewPool {
         hiddenItems: any HiddenItemsStore = InMemoryHiddenItemsStore(),
         translator: (any PageTranslator)? = nil,
         iconDatabases: FaviconService.Databases? = nil,
+        iconNotices: NotificationCenter = .default,
         allowsSyntheticPresses: Bool? = nil,
         widePanesGetDesktop: Bool = EngineChoices.widePanesGetDesktopSites(on: UIDevice.current.userInterfaceIdiom),
         sessionCookies: @escaping (WKWebsiteDataStore) -> SessionCookieKeeper? = { AppWebsiteData.sessionCookies(for: $0) }
@@ -298,7 +301,7 @@ public final class WebViewPool {
         self.widePanesGetDesktop = widePanesGetDesktop
         self.sessionCookies = sessionCookies
         self.allowsSyntheticPresses = allowsSyntheticPresses ?? UserScripts.allowsSyntheticPresses
-        favicons = FaviconService(databases: iconDatabases)
+        favicons = FaviconService(databases: iconDatabases, notices: iconNotices)
         self.translator = translator
         self.passkeysEnabled = passkeysEnabled
         signInScripts = passkeysEnabled ? nil : SignInScripts()
@@ -926,6 +929,7 @@ public final class WebViewPool {
     public func close(_ tab: Tab, keepingSavedState: Bool = false) {
         let keep = keepingSavedState && !tab.isPrivate && tabStates != nil
         tab.appLinkHold = nil
+        dropAskedLoad(in: tab)
         restPostFrame(of: tab)
         if let slot = slots.removeValue(forKey: tab.id) {
             endReveal(slot)
@@ -1171,7 +1175,38 @@ public final class WebViewPool {
 
     func load(_ url: URL, in tab: Tab) {
         userNavigated(in: tab)
-        perform(in: tab) { $0.load(URLRequest(url: url)) }
+        performAskedLoad(url, in: tab) { $0.load(URLRequest(url: url)) }
+    }
+
+    /// Runs a load Plain was asked for. In a tab with no address it may wait for the saved cookies
+    /// or a restore: the tab is not empty meanwhile (`Tab.askedURL`). The load is known by its own
+    /// token, not by what the tab shows (a warm web view's empty page publishes an address of its
+    /// own): a later load asked meanwhile replaces it, and Stop or a discard drops it.
+    func performAskedLoad(_ url: URL, in tab: Tab, _ load: @escaping (WKWebView) -> Void) {
+        var token: UUID?
+        // A tab with no address, or one whose asked load still waits (the address it shows is
+        // the warm web view's own).
+        if tab.url == nil || tab.askedLoad != nil {
+            let id = UUID()
+            token = id
+            tab.askedLoad = id
+            tab.set(\.askedURL, url)
+        }
+        perform(in: tab) { [weak tab] webView in
+            guard let token else { return load(webView) }
+            guard let tab, tab.askedLoad == token else { return }
+            tab.askedLoad = nil
+            // WebKit publishes the load's address as it starts (`WKWebView.url`, in `load`): it
+            // stands for the tab from here, in the same turn.
+            load(webView)
+            tab.set(\.askedURL, nil)
+        }
+    }
+
+    /// Stop on a tab whose asked load still waits: it never goes out, and the tab is empty again.
+    func dropAskedLoad(in tab: Tab) {
+        tab.askedLoad = nil
+        tab.set(\.askedURL, nil)
     }
 
     /// Reloads; a discarded tab's restore is its reload.
@@ -1787,6 +1822,8 @@ public final class WebViewPool {
             }
             self.slots[tab.id] = nil
             self.tearDown(slot)
+            // A load still waiting went with the web view.
+            self.dropAskedLoad(in: tab)
             tab.restoration = state
             tab.set(\.tier, .discarded)
             tab.set(\.isLoading, false)
@@ -2064,7 +2101,8 @@ public final class WebViewPool {
         slot.lastUse = tick()
         slots[child.id] = slot
         child.tier = .live
-        host.pool(self, didOpen: child, from: opener)
+        let ticket = gate.replaying ? gate.ticket : host.popupPaneTicket(for: opener)
+        host.pool(self, didOpen: child, from: opener, ticket: ticket)
         enforceTiers()
         return webView
     }

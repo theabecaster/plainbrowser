@@ -285,8 +285,9 @@ final class EmbedProofViewController: UIViewController, EmbedObserver {
         result?.fullSiteOpened = true
         save()
         tearDown()
+        let ticket = browser.sidePaneUI.ticket()
         navigationController?.dismiss(animated: true) {
-            browser.openInThisWindow(link.url, isPrivate: false)
+            browser.openInThisWindow(link.url, isPrivate: false, cause: .late(ticket, door: "embedProof.fullSite"))
         }
     }
 

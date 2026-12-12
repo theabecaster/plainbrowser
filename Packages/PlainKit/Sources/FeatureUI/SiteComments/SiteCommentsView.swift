@@ -59,6 +59,7 @@ public struct SiteCommentsView: View {
                 openConversation: { conversation in
                     if let message = model.onMessageFriend { message(conversation) } else { model.person = nil }
                 },
+                prepareOpenConversation: model.prepareMessageFriend,
                 report: model.canReport(shown.comment) ? { model.reportFromCard(shown) } : nil,
                 block: model.canBlock(shown.comment) ? { model.blockFromCard(shown) } : nil
             ))

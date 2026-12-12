@@ -176,6 +176,9 @@ public struct SiteCommentPerson: Identifiable {
     @ObservationIgnored public var onAddFriend: ((String) -> Void)?
     /// "Message @leo" for an author who is a friend: their conversation.
     @ObservationIgnored public var onMessageFriend: ((String) -> Void)?
+    /// Captures the originating window's side-pane ticket synchronously at the tap before a person
+    /// card awaits `service.add` / `freshCheck` (B3).
+    @ObservationIgnored public var prepareMessageFriend: (() -> (@MainActor (String) -> Void))?
     /// The conversation with an author who is a friend (by account id); nil for anyone else.
     @ObservationIgnored public var friendConversation: (String) -> String? = { _ in nil }
     /// Block @ana: the Messages block of the comment's author. True once the server has it; on

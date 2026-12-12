@@ -3,7 +3,6 @@ import BrowserCore
 import FeatureUI
 import Foundation
 import Messages
-import Network
 import Observation
 import UniformTypeIdentifiers
 
@@ -72,6 +71,15 @@ final class MessagesServiceModel: MessagesUIModel {
             )
             row.isReadOnly = summary.isReadOnly
             row.hidesMedia = service.hidesMediaAhead[summary.id.lowercased()] ?? summary.hidesMedia
+            // With the Hide and Unhide made on this phone that the store has not taken yet, so the
+            // chat's other window (its gallery) agrees with this one at once (Codex round 52).
+            var marked = Set(summary.hiddenMessageIDs.compactMap { UUID(uuidString: $0) })
+            let chat = summary.id.lowercased()
+            for (id, ahead) in service.hiddenAhead where ahead.conversationID == chat {
+                guard let message = UUID(uuidString: id) else { continue }
+                if ahead.hidden { marked.insert(message) } else { marked.remove(message) }
+            }
+            row.hiddenMessageIDs = marked
             // A Hide set here that the line may not know of yet: no line until it does, rather
             // than the words the Hide was for (its search reads the same).
             if service.hidesAhead(in: summary.id, published: summary.hidesMedia) { row.preview = "" }
@@ -136,8 +144,15 @@ final class MessagesServiceModel: MessagesUIModel {
         }
     }
 
-    /// Whether this phone has a network at all, for the line above (`MessagesNetwork`).
-    @ObservationIgnored private let network = MessagesNetwork()
+    var joinAvailable: Bool { service.joinAvailability != .none }
+    var pendingJoinIsPad: Bool? { service.account.isReady ? service.pendingJoins.first?.isPad : nil }
+    var setupProblemIsOffline: Bool? { service.setupProblem.map { $0 == .offline } }
+    func refreshJoins() {
+        if service.account.isReady { service.refreshLiveJoins() } else { service.refreshJoinAvailability() }
+    }
+
+    /// Whether this phone has a network at all, for the line above: the app's one watcher.
+    @ObservationIgnored private let network = NetworkPath.shared
 
     /// Set by the shell with the app's state: before the first `setActive(true)` the stream is
     /// off by design, and that is no reason to say "You're offline."
@@ -693,29 +708,5 @@ final class MessagesServiceModel: MessagesUIModel {
                 : (change.isDevicesOnly ? String(localized: "You accepted \(who)'s devices.") : String(localized: "You accepted \(who)'s new key."))
         }
     }
-}
-/// The phone's network path, followed for Messages' connection line: "You're offline." only when
-/// there is no network; with one, a gone connection means the server can't be reached.
-@Observable
-@MainActor
-final class MessagesNetwork {
-    enum State { case unknown, online, offline, cellularOff }
-    private(set) var state = State.unknown
-    @ObservationIgnored private let monitor = NWPathMonitor()
-
-    init() {
-        // On a queue of its own: the handler is @Sendable and hops to the main actor.
-        monitor.pathUpdateHandler = { @Sendable [weak self] path in
-            let state: State = path.status == .satisfied ? .online
-                : path.unsatisfiedReason == .cellularDenied ? .cellularOff : .offline
-            Task { @MainActor in
-                guard let self, self.state != state else { return }
-                self.state = state
-            }
-        }
-        monitor.start(queue: DispatchQueue(label: "Plain.Messages.path", qos: .utility))
-    }
-
-    isolated deinit { monitor.cancel() }
 }
 #endif

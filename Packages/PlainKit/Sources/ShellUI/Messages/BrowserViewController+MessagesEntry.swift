@@ -68,28 +68,34 @@ extension BrowserViewController {
     var isMessagesInPane: Bool { isSidePaneShown && sidePaneUI.section == .messages }
 
     /// An entry point's tap: Messages opens (the Passport signed out), beside the page where the
-    /// pane can show. The pill's glyph while Messages is already the pane's section hides the
-    /// pane, as Safari's sidebar button does.
-    func messagesEntryTapped(source: String) {
+    /// pane can show. The bar's button while Messages is open goes back to the page, as Safari's
+    /// sidebar button hides its sidebar.
+    ///
+    /// The tap is an intent and nothing more: it reads the one state (`isMessagesOpen`), never
+    /// the button's face or a copy of the rules, and asks for the other. The button, the pane and
+    /// the surface then draw themselves from the state, so the last tap of a fast run always
+    /// wins and the button cannot show what is not there (owner, 2026-12-09).
+    func messagesEntryTapped(source: String, cause: PaneCause) {
         Signposts.signposter.emitEvent(Signposts.messagesEntry, "\(source, privacy: .public)")
-        // The bar's button while Messages is on screen goes back to the page, as Safari's
-        // sidebar button hides its sidebar.
-        if source == "bar", rules.messagesButtonSelected {
-            if isMessagesInPane { closeSidePane(animated: true) } else { hideMessagesSurface(animated: true) }
+        if source == "bar", isMessagesOpen {
+            if messagesShowsInPane { closeSidePane(animated: true, cause: cause) } else { hideMessagesSurface(animated: true, cause: cause) }
             return
         }
         if messagesModel == nil { MessagesEntry.makeService?() }
-        showMessages()
+        showMessages(cause: cause)
     }
 
-    /// Applies the entry points' faces: the bar's Messages button (selected while Messages is on
-    /// screen, its red dot while something is unread: the phone or top bar's button, or the Duo's
-    /// vertical bar item) and the pane's segment. Cheap: each view acts only on a change.
+    /// Draws the entry points' faces from the state: the bar's Messages button (selected while
+    /// Messages is open, its red dot while something is unread: the phone or top bar's button, or
+    /// the Duo's vertical bar item) and the pane's segment. The views keep nothing of their own
+    /// to decide by: what they show is what this last drew from `isMessagesOpen`, and it is
+    /// drawn again on every change of it (`sideRequestDidChange`). Cheap: each view acts only on
+    /// a change.
     func applyMessagesEntry() {
         // Under the full-screen Messages surface the bar is out of sight: its glyph and dots
         // change at once. Animated there, the fades never ended (a conversation read on a phone:
         // UIKit kept their animation states open, and a UI test waited 60 s a step for them).
-        if messagesUI.isSurfaceShown, UIView.areAnimationsEnabled {
+        if isMessagesSurfaceOpen, UIView.areAnimationsEnabled {
             return UIView.performWithoutAnimation(applyMessagesEntry)
         }
         let unread = MessagesUnreadWatch.unread
@@ -97,56 +103,17 @@ extension BrowserViewController {
         let selected = rules.messagesButtonSelected
         buttonBar.setMessages(selected: selected, unread: unread)
         if let item = barItems[.messages] {
-            let image = UIImage(glyph: selected ? .messagesShown : .messages)
-            if item.image != image { item.image = image }
+            // The system bar's item keeps one image: selected is the system's own look
+            // (`isSelected`). Changing the item's image makes the bar rebuild its button, and the
+            // next tap, if it comes fast, is lost (measured 2026-12-09 on the Duo closed: with the
+            // image swapped, every second tap of a fast run did nothing; `isSelected` and the
+            // badge cost no tap). A symbol transition (`setSymbolImage`) loses it too.
             if item.isSelected != selected { item.isSelected = selected }
             let dot = unread.showsDot && !selected
             if (item.badge != nil) != dot { item.badge = dot ? .indicator() : nil }
             if item.accessibilityValue != unread.spoken { item.accessibilityValue = unread.spoken }
         }
         sidePaneUI.controller?.setMessagesUnread(unread)
-    }
-}
-
-extension BrowserViewController {
-    /// A link or a card in a thread opened in the page beside the pane (owner, 2026-12-07: "if
-    /// I'm full screen chat I don't even realize it went"). With the pane wider than Narrow, or
-    /// with the whole width, it steps down to Narrow, so the page that
-    /// opened is plainly there; the user's resize is the undo. Either way the page arrives: it
-    /// slides out from under the pane and comes up from a dim, once (Reduce Motion: the fade
-    /// alone). Narrowing, the pane's step and the page's arrival are one move on one spring
-    /// (`Motion.surfaceArrive`; design review, 2026-12-07: as two steps it read as two).
-    func messagesMakeWayForPage() {
-        guard isMessagesInPane else { return }
-        let signposter = Signposts.signposter
-        if FixedChoices.messagesLinkNarrowsPane, sidePaneDividerMayAct, let divider = duo.layout?.sidePaneDivider,
-           divider.rests.count > 1 || sidePaneUI.takesOver {
-            let shown = divider.rest(for: sidePaneUI.restWidth).width
-            if sidePaneUI.takesOver || shown > .narrow {
-                signposter.emitEvent(Signposts.messagesLinkBeside, "narrowed")
-                sidePaneUI.divider?.move(
-                    to: .rest(divider.rests.count > 1 ? .narrow : divider.rests[0].width), spring: Motion.surfaceArriveSpring
-                )
-                pageArrivesFromPane()
-                return
-            }
-        }
-        signposter.emitEvent(Signposts.messagesLinkBeside, "arrival")
-        pageArrivesFromPane()
-    }
-
-    /// The page comes out from under the pane and up from a dim, on `Motion.surfaceArrive`.
-    private func pageArrivesFromPane() {
-        let page = webContainer
-        guard page.window != nil, !isShowingGallery else { return }
-        // Toward the pane: the page comes out from under it.
-        let fromPane = (view.effectiveUserInterfaceLayoutDirection == .rightToLeft ? -1 : 1) * CGFloat(FixedChoices.messagesPageArrivalTravel)
-        page.alpha = CGFloat(FixedChoices.messagesPageArrivalDim)
-        if !Motion.prefersCrossfade { page.transform = CGAffineTransform(translationX: fromPane, y: 0) }
-        UIView.animate(Motion.surfaceArrive) {
-            page.alpha = 1
-            page.transform = .identity
-        }
     }
 }
 

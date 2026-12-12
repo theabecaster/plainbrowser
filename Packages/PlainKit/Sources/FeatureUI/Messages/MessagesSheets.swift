@@ -113,10 +113,10 @@ struct ChatInfoView: View {
                     muteRow(summary)
                     hideMediaRow(summary)
                 } footer: {
-                    // What Hide Media covers is not in its name: the note says (design review 1).
-                    VStack(alignment: .leading, spacing: Spacing.xs) {
-                        if summary.isGroup { Text(MessagesWording.mutedGroupNote) }
-                        Text(MessagesWording.hideMediaNote)
+                    // No note under Hide Media: no hints under settings rows (owner, 2026-12-09).
+                    // The footer stays as the section's end, where the sheet first opens to.
+                    Group {
+                        if summary.isGroup { Text(MessagesWording.mutedGroupNote) } else { Color.clear.frame(height: 1) }
                     }
                     .foregroundStyle(.secondary)
                     .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).maxY } action: { y in

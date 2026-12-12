@@ -19,14 +19,16 @@ import WebEngine
         let hiddenItems: StorageHiddenItemsStore
         let popups: StorageSitePopupStore
 
-        init(_ database: AppDatabase, defaults: UserDefaults) {
+        /// `notices`: the test's own center, shared with its clearer, so a clear in another test
+        /// never empties these stores (and this test's clear never empties another's).
+        init(_ database: AppDatabase, defaults: UserDefaults, notices: NotificationCenter) {
             let provider: DatabaseProvider = { database }
-            contentModes = StorageSiteContentModeStore(database: provider)
-            zooms = StorageSitePageZoomStore(database: provider)
-            cookies = StorageSiteCookieBannersStore(database: provider)
-            appearances = StoragePageAppearanceStore(database: provider, defaults: defaults)
-            hiddenItems = StorageHiddenItemsStore(database: provider, defaults: defaults)
-            popups = StorageSitePopupStore(database: provider)
+            contentModes = StorageSiteContentModeStore(database: provider, notices: notices)
+            zooms = StorageSitePageZoomStore(database: provider, notices: notices)
+            cookies = StorageSiteCookieBannersStore(database: provider, notices: notices)
+            appearances = StoragePageAppearanceStore(database: provider, defaults: defaults, notices: notices)
+            hiddenItems = StorageHiddenItemsStore(database: provider, defaults: defaults, notices: notices)
+            popups = StorageSitePopupStore(database: provider, notices: notices)
         }
 
         func load() async {
@@ -59,7 +61,8 @@ import WebEngine
     @Test func choicesAreRememberedAcrossARelaunch() async throws {
         let database = try AppDatabase.inMemory()
         try await withDefaults { defaults in
-            let first = Stores(database, defaults: defaults)
+            let notices = NotificationCenter()
+            let first = Stores(database, defaults: defaults, notices: notices)
             await first.load()
             first.contentModes.setContentMode(.desktop, forSite: "a.example")
             first.zooms.setPageZoom(1.25, forSite: "a.example")
@@ -75,7 +78,7 @@ import WebEngine
             // The launch copies go: the next launch reads Storage only.
             defaults.removeObject(forKey: StoragePageAppearanceStore.launchKey)
             defaults.removeObject(forKey: StorageHiddenItemsStore.launchKey)
-            let next = Stores(database, defaults: defaults)
+            let next = Stores(database, defaults: defaults, notices: notices)
             // A choice made before the stored ones arrive wins over them.
             next.zooms.setPageZoom(1.5, forSite: "b.example")
             next.popups.setPopupsAllowed(true, forSite: "b.example")
@@ -94,7 +97,8 @@ import WebEngine
     @Test func clearHistoryAndDataForgetsSiteChoicesInStorageAndMemory() async throws {
         let database = try AppDatabase.inMemory()
         try await withDefaults { defaults in
-            let stores = Stores(database, defaults: defaults)
+            let notices = NotificationCenter()
+            let stores = Stores(database, defaults: defaults, notices: notices)
             await stores.load()
 
             stores.contentModes.setContentMode(.desktop, forSite: "a.example")
@@ -107,7 +111,7 @@ import WebEngine
             try await database.setSitePermission(false, "location", forSite: "https://a.example")
             try await database.saveBlockingAllowList(["a.example"])
 
-            let clearer = LiveBrowsingDataClearer(database: database, settle: {})
+            let clearer = LiveBrowsingDataClearer(database: database, settle: {}, notices: notices)
             try await clearer.clearHistoryAndData()
 
             #expect(stores.contentModes.contentMode(forSite: "a.example") == nil)
@@ -130,7 +134,7 @@ import WebEngine
             #expect(try await database.blockingAllowList().isEmpty)
 
             // Nor on the next launch, from Storage or the launch copies.
-            let next = Stores(database, defaults: defaults)
+            let next = Stores(database, defaults: defaults, notices: notices)
             await next.load()
             #expect(next.zooms.pageZoom(forSite: "a.example") == nil)
             #expect(next.appearances.choices.sites.isEmpty)

@@ -220,6 +220,45 @@ public enum Motion {
         }
     }
 
+    /// Runs `changes` on `spring` as a Core Animation spring (`UIView.animate(springDuration:bounce:)`,
+    /// the same curve): the render server draws every frame of it at the screen's rate from the
+    /// commit, where UIKit steps a SwiftUI `Animation` itself on the main thread (60 Hz on a 120 Hz
+    /// phone for about its first second: docs/research/tab-gallery-feel.md). For a tap's move. It
+    /// starts from what is on screen and lets touches through. Reduce Motion: as `animate`.
+    public static func animate(
+        spring: Spring,
+        crossfading view: UIView? = nil,
+        changes: @escaping () -> Void,
+        completion: (() -> Void)? = nil
+    ) {
+        if prefersCrossfade, let view {
+            crossfade(view, changes: changes, completion: completion)
+        } else if prefersCrossfade {
+            UIView.performWithoutAnimation(changes)
+            completion?()
+        } else {
+            UIView.animate(
+                springDuration: spring.duration, bounce: spring.bounce, initialSpringVelocity: 0, delay: 0,
+                options: [.beginFromCurrentState, .allowUserInteraction], animations: changes, completion: { _ in completion?() }
+            )
+        }
+    }
+
+    /// When a move on `spring` from rest (`animate(spring:)`) first covers `fraction` of its way,
+    /// in seconds from its start: a part that must wait for a moving edge to pass it starts then.
+    /// 0 or less: at once; 1 or more: the spring's settling duration.
+    public static func time(of spring: Spring, toReach fraction: Double) -> TimeInterval {
+        guard fraction > 0 else { return 0 }
+        var low = 0.0, high = spring.settlingDuration
+        guard fraction < 1 else { return high }
+        // Bisection: a spring with no bounce never goes back, so the first crossing is the only one.
+        for _ in 0..<30 {
+            let mid = (low + high) / 2
+            if spring.value(target: 1.0, time: mid) < fraction { low = mid } else { high = mid }
+        }
+        return high
+    }
+
     /// A change of mode (into private or out of it): the whole screen turns Night to paper or
     /// back in one crossfade, nothing moving: the page area crossfades from its picture, the
     /// chrome's material and the root's ground ease with it (`modeChange`), and a tab list swaps

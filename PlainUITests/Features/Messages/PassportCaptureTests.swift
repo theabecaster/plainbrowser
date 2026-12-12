@@ -98,6 +98,13 @@ final class PassportCaptureTests: XCTestCase {
             app.launchArguments += ["-PlainPassport", scene == "setup-confirm" ? "setup-missing" : scene]
             app.launch()
             pause(4)
+            // The other account's question comes once the made-up sign-in has run, later on a
+            // slower screen (duo-inner-ax5 caught the code step): the shot waits for it.
+            if scene == "switch" {
+                let asked = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'This is a different account'")).firstMatch
+                XCTAssertTrue(asked.waitFor(timeout: 20), "the switch scene never asked")
+                pause(1)
+            }
             if scene == "setup-confirm" {
                 let button = app.buttons["passportStartFresh"]
                 if button.waitFor(timeout: 5) { button.tap() }

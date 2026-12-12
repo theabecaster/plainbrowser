@@ -5480,6 +5480,62 @@ keyboard as they were.
   idled again. A start screen off screen, or under a hidden or clear view, now sets its alphas
   without the fade; there was nothing to see.
 
+**Freed states report their stop (2026-12-10, ipad-idle).** The keyboard fix above closed one
+path. The iPad stalls after `typeText("<url>\n")` (IPadSplitTests, DuoTests, SidebarBarTests,
+TopBarOrderTests) came back from another. The smallest repro,
+`SearchSheetIdleTests.testSubmittingAnAddressLetsTheAppIdle`, stalled in 1 of 10 iterations
+on an iPad Pro 13" simulator. In that launch, and in no other, the probe caught one state
+"freed with 1 open": the keyboard's 0.38 s move (the shortcuts bar's `bounds` and `position`,
+the keyboard glass's opacity and filters). It was freed 0.17 s after `typeText`'s second
+hardware-keyboard flip. UIKit freed the state without calling its stop, so XCUITest's count
+never came back to zero. As before, nothing is left on any layer, and nothing the app does
+starts it.
+
+The cure covers every such state, not one keyboard path. XCTest's counter is
+`+[XCTAnimationsIdleNotifier animationDidStart]` and `animationDidStop`, called from its
+wrappers of the two `UIViewAnimationState` callbacks. In Debug builds under test isolation,
+`Plain/TestAnimationIdle.swift` installs its hooks in `Plain/main.swift` before `UIApplicationMain`
+so every UIKit animation start the app makes is observed from the first callback (an idempotent
+fallback call remains in `AppDelegate` before `IdleProbe`; if the early install ever misses,
+`installedBeforeLaunch` stays false and synthetic stops are suppressed for the whole run). It keeps
+a small `Ledger` on every state that starts, counting its open starts.
+- **Flush only when nothing is live (`liveOpen` / `phantom`, 2026-12-12, `fix-dev-flakes-c`).**
+  Five review rounds against an earlier design that inferred XCTest's hidden counter (splitting
+  counted vs. uncounted starts, tracking a deficit and reserving synthetic stops) kept finding
+  orders around XCTest's wrapper installation and stale deficits that broke the inference. The
+  ledger now uses one rule that needs no knowledge of how or when XCTest counts:
+  - Global `liveOpen` tracks starts observed whose `UIViewAnimationState` has neither stopped them
+    nor been freed. Every start increments its state's `open` count and `liveOpen`. A stop
+    decrements its state's `open` count and `liveOpen` (only when that state has open starts). A
+    freed state with open starts subtracts them from `liveOpen` and adds them to `phantom` (starts
+    XCTest may still be waiting for that can never stop), on a later main-queue turn.
+  - Synthetic stops are reported only when `liveOpen == 0` and `phantom > 0`: then nothing real is
+    animating as far as UIKit's animation states go, so any count XCTest still holds is phantom.
+    When `liveOpen` drops to 0 (on a stop or a free) with `phantom > 0`, a flush is scheduled on a
+    later main-queue turn. On that turn, `flush()` calls
+    `+[XCTAnimationsIdleNotifier animationDidStop]` while
+    `+[XCTAnimationsIdleNotifier isAnimationInProgress]` is true, at most `phantom` times,
+    re-checking `liveOpen == 0` before each call, and then sets `phantom = 0` (once XCTest is
+    idle, any remaining phantom no longer matters; if a start arrives synchronously mid-flush, the
+    unspent phantom stops stay until `liveOpen` returns to 0). When a start arrives, nothing is
+    cancelled: the scheduled flush re-checks `liveOpen == 0`.
+  - Probe evidence (`6a335c562`, iPad, `build/dev-flakes-proof/c/ipr-6a335c562/probe-1.log`):
+    `XCTAnimationsIdleNotifier` has class methods `animationDidStart`, `animationDidStop` and
+    `isAnimationInProgress`; 3487 stops for starts made before XCTest wrapped arrived with XCTest
+    idle (`false`) before and after, while 50 counted stops arrived busy (`true`) before and after.
+  - Over-reporting (XCTest acting while a UIKit animation state is still open) is never acceptable;
+    under-reporting can only cost a 60 s wait.
+- Release builds don't contain it.
+
+It does not cover a state that stays alive and never stops, such as the paused drag lift under
+a menu. A state that is still alive may yet stop, so only a freed one is known to be lost.
+IframeLinkMenuTests (a long press on a link's picture, iPhone 17) now pass
+`-PlainUITestNoMenuDrag`, as the menu bullet above says. Rejected:
+- Balancing a state that has been open too long. A long animation, or one paused on purpose,
+  would then count as done while it still moves.
+- Calling UIKit's own `animationDidStop:finished:` on a freed state. It runs completion
+  blocks.
+
 ## Top band polish: the smooth scroll's last step, the release spring a drag takes over, the handoff's exact match (2026-11-30, band lane)
 
 The top band's polish items (docs/polish-backlog.md, "Wait" and "Phone bar").
@@ -13940,15 +13996,33 @@ research it and use the same method." The research, with dated sources and what 
   six buttons and the sidebar toggle (Show Sidebar, Hide Sidebar or Tabs, as it reads); the pill's
   Reload or Stop, Page Appearance (its moon, sun or slashed circle), Messages and Site Comments;
   the field's Copy Link (Copied while it says so), Dictate or Stop Dictation, and Browse; the side
-  pane's Hide Side Pane and Show Page or Full Width. The bar keeps its one interaction on the row;
-  each other control carries its own. UIKit turns the viewer on only at the accessibility sizes.
+  pane's Hide Side Pane and Show Page or Full Width. Each control carries its own interaction
+  (the bar's buttons too since 2026-12-11, below). UIKit turns the viewer on only at the
+  accessibility sizes.
 - **Apple's behavior, unchanged:** lifting on the glyph acts as a tap (More opens), sliding off
   lets go without acting (Messages).
+- **Superseded for the bar's buttons (2026-12-11, fix-page-sheet-landscape): each bar button has
+  its own viewer, and only while it has no hold menu** (`BarButton.menu`). Back with a history
+  list, Forward, Tabs and New Tab have none; More, Messages, and Back with no list (a tab opened
+  from a link) keep it. Another lane found the tabs menu out of reach by touch at the accessibility
+  sizes. Measured on the iPhone 17 simulator at the largest size (a throwaway diagnostic, holds of
+  1.0, 1.6 and 2.5 s on Back with history, each on a fresh launch): with the bar's one interaction
+  on the row, a 1.0 s hold opened no menu and 1.6 s did, also when the button showed no viewer and
+  also when the interaction's delegate gave no item for it. With no viewer interaction on the
+  button or above it, 1.0 s opened the menu, as at the default size. So the interaction itself
+  holds a menu back, and a menu button must have none above it. The menu's own words grow with the
+  text size, so it is the large view of that control.
+  - **The trade (lead, 2026-12-11):** no sliding from one glyph to the next while the viewer is up,
+    as a toolbar's row allows; in return every bar menu opens at a one-second hold at every size.
+  - `LargeContentViewerTests` (UI) holds Back and Tabs for a second and captures the viewer on
+    Messages and on Back with no list; the unit test checks a menu button has no interaction on it
+    or above it. The pill's Reload, Page Appearance and Listen still show the viewer first (below);
+    they are the pill's, not the bar's, and are left for a follow-up (docs/polish-backlog.md).
 - **Where a glyph also has a long-press menu (Back, Forward, Tabs, New Tab, Reload): the viewer
-  first, then the menu.** The `UILargeContentViewerInteraction` header asks for this ("so that a
+  first, then the menu** (the bar's buttons: superseded above). The `UILargeContentViewerInteraction` header asks for this ("so that a
   user can read text in the large content viewer first"). UIKit already orders it so for a
   button's menu: on the iPhone 17 simulator at the largest size, the viewer shows at once and the
-  menu opens about a second into the hold, with the viewer gone (screen captures every half
+  menu opens about 1.5 s into the hold (measured 2026-12-11, above), with the viewer gone (screen captures every half
   second, `build/shell-fixes-proof/large-content/`). Nothing in Plain changes that timing.
   `LargeContentViewerTests` (UI) holds each one and checks the menu opens and nothing acts by
   mistake.
@@ -14330,6 +14404,278 @@ before and after contact sheets, counts.md).
   `menu.zoomIn`, `menu.zoomOut`, `menu.zoomReset`, `menu.hideItems`, `menu.hiddenItems` and
   `menu.showHiddenItems` are inside Site Settings (helper `openSiteSettings()`); the percent's
   label is "Zoom, 100%" as before. `PageSheetModel.Row.stepper` and `onChips` are gone.
+
+## A control never stores the state it shows (2026-12-09, msg-button-taps)
+
+Owner, on his phone: "if I press the message button fast I can end up having no message tab open
+[while] the button shows open; it's broken when I tap it fast." Then: "the button shouldn't have
+this state discrepancy with the app; the app state should drive the button state, not this sync
+thing", and "research how to do this properly and fix it properly"
+(docs/research/notes.md, "A toggle and what it shows").
+
+- **What was wrong.** "Messages is open" lived in four places: `MessagesShellState.isSurfaceShown`
+  (phones, the Duo closed), the side pane's `isRequested` and `section` (the Duo open, iPad), the
+  cached `rules` the tap branched on, and the view's own place, left to one animation per tap.
+  Three fast taps on the Duo's outer screen ended with the state open, the button selected and
+  the surface off screen (`showMessagesSurface` set the view's `frame` while the hide's
+  translation was still on it). Each animation's end acted on what its own call had asked for;
+  the divider's close changed the state without telling the bar; a fold copied the fact from
+  one store to the other afterwards.
+- **Chosen: one state, drawn.** Messages is open in a window when the window's side request is
+  open on Messages (`SidePaneUIState.isRequested`, `.section`; `isMessagesOpen`). It changes only
+  through `SidePaneUIState.set(requested:section:)`, both values at once, which tells the window
+  in the same turn (`sideRequestDidChange`): the surface is drawn (`renderMessagesSurface`) and
+  the bar is drawn (`rules = currentRules()`, `applyMessagesEntry`). `isSurfaceShown` is gone.
+  - **The form is the layout's.** Open where the pane can show is the pane on Messages; open
+    elsewhere is the full-screen surface. A fold changes the form and carries the conversation;
+    the state does not move (`messagesFollowLayout` no longer writes it).
+  - **A tap is an intent.** `messagesEntryTapped` reads `isMessagesOpen` and asks for the other
+    (`setMessagesOpen`). Done, a link from a thread, a notification, the pane's close, the
+    divider, the edge swipe and the picker go through the same mutator. An intent may be refused
+    before it writes (a card's zoom is running, the switcher or a sheet is up); then nothing
+    changes anywhere.
+  - **Motion turns around.** The surface moves on one value (`SpringDriver`, the tokens
+    `surfaceArriveSpring` and `surfaceLeaveSpring`): a new target starts from where it is with
+    the speed it has, and the bar's own leaving and coming back ride the same value. Its end
+    reads what was last drawn and only then hides the view. The value moves the surface on
+    screen only (a constant layer animation per frame); the view itself rests in place, so its
+    safe area and its touches are the resting surface's from the first frame. Moved by its
+    transform it was laid out off screen with no safe area and kept that: the header sat under
+    the status bar and Done could not be reached (caught by the real-touch test on the iPhone
+    17). While it arrives a clear shield takes the touches, so a second fast tap never lands on
+    the row passing under the finger. Reduce Motion: a fade from the
+    opacity it has. The pane keeps its `UIView.animate` spring (the page lays out once inside
+    it), with one newest run whose end reads the state, and a reopen during a close no longer
+    throws the pane back off screen first.
+  - **No completion writes state or draws a face.** `setSidePane` no longer sets the button
+    after the fact; the divider's close and the edge swipe's slide back are covered by the same
+    newest-run rule.
+  - **Done is where it is drawn** (Codex review, 2026-12-10). The surface rises by a
+    presentation-only offset, so UIKit hit-tests Messages at its resting place. The shield
+    (`MessagesSurfaceShield`) takes every touch while Messages arrives and fires Done itself
+    when the touch is on Done as drawn this frame (the presentation tree); a touch where Done
+    will rest does nothing. Before, a hole at Done's resting place swallowed a tap on the visible
+    Done and fired it from the empty top of the screen. A press on Done still down when
+    Messages comes to rest ends on Done: the shield lets new touches through and leaves when
+    that finger lifts (Codex round 7). Closing Messages removes it at once.
+  - **The divider turns around too** (Codex review, 2026-12-10). The Messages button pressed
+    while the divider's close still settles turns that same spring back to the rest, from where
+    the pane is and with its speed (`SidePaneDividerController.reopen`); the page narrows once
+    inside it, as in any opening. A close asked for while a width settle runs turns toward the
+    edge the same way (`closeWhileSettling`). Before, the divider's motion was ended first: the
+    pane hid and slid in again from the edge, or jumped to its width before closing.
+- **What follows from one state at the edges.** The switcher does not open from under the
+  full-screen Messages (`presentGallery` refuses, as Messages refuses under the switcher): its
+  Done or the Messages button goes back to the page first. A fold with Messages in the pane
+  while the switcher or a sheet has the screen closes Messages rather than covering them. The
+  pane always shows the section the state names, so Messages opened on the folded phone is what
+  the pane shows unfolded. After a card's zoom, where Messages shows is checked again
+  (`messagesFollowLayout`, safe to call at any time). Leaving the app mid-way puts the surface
+  where the state says.
+- **The Duo's vertical bar keeps one glyph.** With the state right, real double taps on the
+  Duo's outer screen still ended open: every second tap of a fast run did nothing. Measured by
+  leaving out one change at a time: the system bar rebuilds an item's button when its `image`
+  changes and the next fast tap is lost; `isSelected` and the badge cost no tap;
+  `setSymbolImage` loses it too. So the system bar's Messages item keeps the outline glyph and
+  shows selected with the system's own look. Plain's own bars (the phone bar, the top bar) draw
+  their button themselves and keep the filled glyph in the accent. Cost: on the Duo closed the
+  selected glyph is the outline, not the filled one.
+- **Why not `present`/`dismiss`, an animator or a library.** None of these surfaces was a
+  presented controller, so no call was being dropped; they are views Plain owns. Apps that use
+  `present` drop or queue a tap mid-way (DuckDuckGo, Signal, Firefox: notes); none turns the
+  motion around, which is what a fast second tap means. `UIViewPropertyAnimator` reverses only
+  along its own curve; the spring keeps the speed. UIKit's observation tracking
+  (`updateProperties()`, iOS 26) draws on the next update pass, one turn after the tap; the
+  window's `onChange` draws in the same turn, and a tap reads the owner either way. No TCA, no
+  coordinator (AGENTS.md).
+- **What changes for a person.** Fast taps on Messages end on the last tap, on every screen, and
+  the surface turns around mid-way instead of restarting. Closing Messages on the Duo's outer
+  screen closes the side request: unfolding then shows the page alone, where before the pane
+  came back on Messages. A launch on a phone or the Duo closed never opens Messages by itself
+  (as before); there a pane left open on Messages comes back closed.
+- **Siblings checked** (ShellUI, against dev of 2026-12-09 evening). Each tap reads a state that
+  is derived, never a control's face:
+  - Tabs (the switcher): `tabsButtonTapped` (`BrowserViewController+Tabs.swift:24`) reads
+    `isShowingGallery` (`+Gallery.swift:90`, derived from `tabsUI.gallery`);
+    `TabGalleryTransition` is its own reversible run; the button has no selected face. No change.
+  - The sidebar's toggle: `toggleSidebar` (`+SideTabs.swift:385`) reads the layout drawn from
+    `duo.sidebarRequest`; its face is drawn from the layout (`applySidebarToggle`, `:301`). No
+    change.
+  - The side pane: `toggleSidePane` (`+SidePane.swift:156`) reads `SidePaneUIState.isRequested`,
+    the owner itself (`:22`, written only by `set(requested:section:)`, `:30`). Converted here:
+    the divider's close and every run's end used to write or act on their own copy.
+  - Site Comments: the pill's glyph (`SiteComments/…+SiteComments.swift:158`) opens a sheet; the
+    glyph's only face is shown or hidden (`AddressPill.swift:685`), drawn from the page. No change.
+  - Reader: `openReader` (`+Tab.swift:1283`); "showing" is `ReaderPresenter.isShowing`
+    (`ReaderPresenter.swift:27`, the reader's web view exists). No stored face. No change.
+  - Listen: `applyListen` (`+Listen.swift:143`) draws the glyph from the player;
+    `listenUI.shownFace` (`:24`) only keeps a signpost from repeating, and decides nothing. No
+    change.
+  - Messages: the tap (`messagesEntryTapped`, `Messages/…+MessagesEntry.swift:78`) reads
+    `isMessagesOpen` (`Messages/…+Messages.swift:322`); the face is drawn in
+    `applyMessagesEntry` (`:94`). Converted here.
+- **Tests.** `MessagesButtonTapsTests`: 2 to 5 taps at 0, 50, 120 and 250 ms, 7 and 8 taps, Done
+  mid-way, upright, on its side, while the window turns, across leaving the app; real touches
+  with no wait; a tap while Messages leaves and while the divider settles; Done where it is
+  drawn mid-rise and held across the rest (the script routes the touch through the window and
+  the shield's own press and lift, since XCUITest waits for an idle app; UIKit's own delivery
+  of that touch is not exercised); Show Website pressed while the post viewer still fades in
+  (`testShowWebsiteWhileTheViewerOpens`, on the local stand-in for the platform). Each run: the last intent won, button = state = screen, at rest and at every
+  frame, no pop (below), and the page takes touches once Messages is gone.
+- **What counts as a pop** (`DebugDrawnMotion`, Codex rounds 12 to 23). A first measure, one
+  share of the window per frame moving against the state, could not tell a jump from a spring
+  turning around. Reading from the main thread at an unknown point of each frame then made every
+  timing guess wrong somewhere: a stalled main thread read as a jump, and padding every interval
+  let a 400 pt jump through. Each view of Messages (the surface; the pane on Messages) is now read
+  once per UI update, at the start of the next one before its movers run (`UIUpdateLink`,
+  `beforeEventDispatch`; read right after the commit, an animation added in that update had not
+  begun, and the surface read as fully up for frames on the SE), from the presentation tree only, within its mask, each edge held
+  inside the window, from before the run's first tap. Each frame carries its update's window
+  (its start or model time to the read), and every check takes the timing in that spread that is
+  kindest to the motion. A pop is a view that comes into or goes out of sight in place, an opacity
+  faster than the fades, or an edge whose speed or change of speed is beyond what the fastest
+  spring that moves Messages can produce (0.32 s, ω = 2π / 0.32, over the view's travel); only
+  the step into a new crossfade (Reduce Motion's form of a move) is exempt. Its resolution is
+  stated in the code: about 0.3 of the travel from rest at 60 Hz, 0.05 at 120 Hz, when updates
+  run on time; each run reports how many moving frames were too loosely timed to judge (`wide`).
+  Frame strips remain the eye's check below that.
+- **What the measure found.** On first open the surface came most of the way up in one frame:
+  its spring's clock started at the call, and making Messages and laying it out in the same turn
+  ate the start of the rise. It now starts at its first drawn frame (`fromFirstFrame`, as the
+  search sheet), and a slow frame moves it on by two frames at most. Under Reduce Motion the side
+  pane cut in and out (`Motion.animate` with no view to crossfade applies at once), against
+  `docs/ui-motion.md` rule 5; its open, close and slide back now crossfade the window's content
+  for 0.2 s, as the side tabs do. Rows `duo-inner-motion` and `ipad-mini-motion` capture it.
+- **Taps on the Duo's inner screen go through the window.** XCUITest computes an element's hit
+  point in the screen's portrait axes and finds none there (`{-1, -1}`); a card's tap could land
+  nowhere and a row's swipe started on the side pane's seam, which closed the pane. Those failed
+  on origin/dev too (testCapture5Platforms, testARowsSwipeTowardTheEdgeKeepsThePane). Tests tap
+  and swipe through window coordinates (`point(in:at:)`, `tapMiddle(of:)`, `swipeRow`).
+
+## A page that takes the screen closes Messages over it (2026-12-09, msg-button-taps)
+
+Owner, on TestFlight: "when I click a link and Messages was open in the browser before ... it
+stays on the Messages sheet; it should dismiss then and just show me the link I clicked in a tab."
+
+- **What was wrong.** A link tapped in a chat closed Messages itself (`messagesOpenLink`). Every
+  other way a page came to the screen did not look at Messages: a link from another app, a
+  widget, Shortcuts, Spotlight, Handoff or a notification (`arrivalTab`) closed sheets and the
+  switcher but loaded under the full-screen Messages; so did a link from Site Comments or a
+  card once no app took it (`openWebLink`), and New Tab or a search from outside (`perform`).
+- **Chosen: one rule at the doors a page comes through** (now `givePageItsRoom(for:)`), an intent to
+  the one state ("A control never stores the state it shows"). Where Messages covers the page
+  (its full-screen surface; the layout decides, never the device) it closes: the state says so,
+  the button with it, and the surface goes down as the page comes in, one move on the surface's
+  own spring (Reduce Motion: its fade). Where both show (the pane beside the page) Messages
+  stays and the page loads beside it; a pane that has the whole width gives the page back
+  beside it.
+- **The doors, and what each does now.**
+  - A link or a link card tapped in a chat (`messagesOpenLink`): as before, closes over the
+    page, stays beside it and makes way.
+  - A link from another app, a notification that targets a page, a widget, Siri, Shortcuts,
+    Spotlight, Handoff, a dropped link, a new window's page (`arrivalTab` under `showArrival`,
+    `openInThisWindow`): gives the page back. An app that takes the link first opens no tab,
+    and Messages stays. Not in `tabForArrivingContent` itself: a capture's launch pages come
+    through it and must leave Messages up.
+  - A link in Site Comments or on a person's card, once no app takes it (`openWebLink`, sources
+    `.chat`, `.comments`): gives the page back. A comment's link opened from a chat already
+    closed Messages for the thread (`messagesOpenSiteComment`).
+  - New Tab, New Private Tab, Search, Show Tabs and a comment's link from outside (`perform`):
+    give the browser back first, at once (the search field, the switcher or the thread comes
+    up next).
+  - A post card: the post viewer over the chat, which stays inside Messages by design
+    (`openPostViewer`); its Open as Tab and a card's zoom into a tab close Messages as part of
+    their own motion (`.placed`), as before. Its Show Website is a page asked for: the viewer's
+    page becomes a tab first (`postFrameWillShowWebsite`, then Open as Tab's way), then the
+    website loads in it. Beside the page the pane stays. Tapped while the viewer still fades in
+    beside the pane, the opening ends in the same turn and the change of place leaves from a
+    picture of the screen as drawn (the page under the part-faded viewer), so nothing jumps;
+    where the page cannot become a tab (a sheet, a zoom), the fade simply runs on (Codex and
+    Neon reviews, 2026-12-10: a request kept for later outlived its viewer, and forcing the fade
+    to full opacity popped).
+  - A fold or unfold while the viewer's own zoom runs: Messages follows the layout at the zoom's
+    end, as after a card's zoom into a tab (`messagesFollowLayout`). A post open over the chat
+    goes with it into the page area beside the pane (`carryPostViewerBesidePane`), at rest or as
+    the zoom lands, and VoiceOver is told once it is there. Before, a widening discarded the
+    post (Codex second round, 2026-12-10; at rest the same was true on dev). How it holds:
+    - The page area is made ready before the pane is laid out, so nothing waits on the resize
+      (a divider move is refused mid-resize, Codex r30): a pane left at the whole width comes
+      back at its rest width, and in a split the first page takes the focus, as `openSidePane`
+      does, without closing the post (`focusPane(_:keepingPostViewer:)`).
+    - Beside the pane the viewer lies in the page area as a page does (`placePostViewer`): just
+      over the pages, under the bar's band, strip and controls, and under the pane and its
+      divider, so the bar stays in reach (state-rules, "The post viewer") and Full Width covers
+      the post as it covers a page. Its header's controls start below the whole bar, its own
+      paper fills the space above, so a bar that collapses or tucks its strip never shows the
+      page under the post. Before, the viewer was in front of everything (second round 2; true
+      of a post opened beside the pane on dev too), and a first fix that started it under the
+      expanded bar left a strip of the page when the bar collapsed (Codex r31, r32). Placing
+      the post also brings a collapsed bar back.
+    - VoiceOver follows what is drawn (`updatePostViewerAccessibility`, every layout pass): the
+      viewer is modal only over Messages; beside the pane the page it covers leaves the tree,
+      and the post leaves it under a pane with the whole width (Codex r30, second round 3).
+    - After an unfold the pane's Messages resumes (`show(.messages)`): the fold had put it out
+      of sight, and the layout shows the pane again without telling it, so the draft and what
+      counts as read follow the chat again (second round 3). The side it lands on first shows
+      what the other showed (the chat, or the list) while still out of sight, both ways, so a
+      chat it held before is never marked read on its way out (second round 4).
+    - A page arriving from outside closes a post beside the pane, as another tab does, also
+      when it fills the tab on screen (second round 4). Open as Tab's picture of the viewer
+      keeps the viewer's place under the bar (Codex r33).
+    - The pane's switch to Messages waits while the surface still holds it, so the chat lands
+      before it shows (Codex r34, second round 5: the layout's own section switch ran first).
+      Messages leaving the pane (another section, the pane closed) takes a post beside it,
+      with its Close fade; before, the post filled the window over whatever was there. A page
+      arriving mid-resize, from outside or from a chat's link, clears Full Width in the state,
+      and the resize's layout draws it. A post still fading in when Messages leaves fades out
+      from where it is drawn (second round 6).
+    - Open in Other Pane closes the side pane first: in a split it covers the second page, so
+      the page asked for would open out of sight. A Site Comments link from a chat gives the
+      page back as any page asked for does, Full Width included (second round 7).
+    Proof: `MessagesButtonTapsTests/testWideningKeepsThePostOpen` (during the zoom, at rest, and
+    with a pane left at the whole width), which lays the window out narrow until the post opens
+    (`-PlainStartNarrow`) because a test cannot unfold at a chosen moment.
+  - Reduce Motion: the bar fades with Messages' surface, its place set at once, instead of
+    vanishing before the 0.2 s fade (Codex second round, 2026-12-10; ui-motion §4.4).
+  - A link's menu (the post viewer's page over a chat), Open in New Tab, Open in Private Tab,
+    Open in Other Pane, and the "Opened in background" toast's Show (`tab(_:open:placement:)`):
+    give the page back. Open in Background and Open in New Window keep Messages.
+  - A tab opened behind the one on screen, and a tab that changes under Messages by itself (one
+    closed, a sync): never close Messages. Only a page someone asked to see does.
+  - A pane with the whole width, while the sheet or the switcher the page replaces is still
+    leaving: it gives the page its room at once; the divider's own gate, which waits for them,
+    is for the person's own drags and keys.
+- **One way in, from the state (msg-button-taps, 2026-12-10).** Each door once made room its
+  own way (`messagesGiveWayToPage`, `messagesMakeWayForPage`, `showPageBesideSidePane`, the
+  split's own close, `hideMessagesSurface` on its own), each with its own gate (the divider may
+  act, a resize, a zoom), and the post viewer's close apart from them. Four second-review rounds
+  in a row (SR4 to SR7) each found one more door that left the page covered in some in-between
+  state: mid-resize, under Full Width, under a split's covered pane, under a post beside the
+  chat. Now `givePageItsRoom(for: PageAsk)` is the only way any page asked for gets its room,
+  and it decides from the state, whatever is moving: the post viewer closes (except for
+  `.post`, where it is the page); Messages over the page closes; Full Width (or settling to it)
+  ends, by the divider's spring when it can move, else in the state at once with the layout
+  drawing it (a resize's own layout, or one glide during the pane's own open); a chat's link or
+  post also steps the pane to Narrow and the page comes out from under it; a page for a split's
+  other pane closes the side pane. Rejected: another patch per door (the class kept coming
+  back one door at a time).
+  - Its boundary is what Messages and the lane's owner request put over the page: the surface,
+    the post viewer, and Full Width for the doors the owner named (a chat's link, a page from
+    outside the window, Switch to Window from another window). Inside the window the surface
+    covers every control that could ask, and the post viewer goes with any other tab (`show`)
+    or address (`load`). Tried and reverted (ba51b7ef3): ending Full Width for every tab picked
+    or address typed. It changed the state rules' Full Width row ("kept out of sight; the bar
+    acts on the page the pane serves", on dev before this lane) and each review found more doors
+    (gallery exits, mode switches, drag to split, Browse for Me): a browser-wide rule, not this
+    lane's. Whether Full Width (or a split half under the pane) should end when the user picks
+    a tab or types an address is an owner question, filed with the lead (2026-12-10).
+- **Coming back.** Messages keeps its place: the surface's controller stays, so opening Messages
+  again is the same chat where it was.
+- **Tests.** `MessagesButtonTapsTests/testALinkFromAChatGivesThePageBack` (at rest, while
+  Messages arrives, three in a row, after Done, after fast taps) and
+  `testALinkFromOutsideGivesThePageBack` (a link from another app over a chat; reopening shows
+  the same chat) and `testALinksMenuGivesThePageBackOnlyInFront` (New Tab closes Messages over
+  the page, Background keeps it), on a phone, the Duo closed and open, and an iPad.
 
 ## Site Comments: a tap on a person (2026-12-09, comment-person lane)
 
@@ -14902,6 +15248,80 @@ went to the owner's phone (at most one per 10 minutes), and nothing else acted. 
 - **Machine-readable CLI:** `--json` on `reports list|show|summary`, `comments show|held` and
   the new `log`; human output unchanged. New: `reports summary`, `comments held`, `log`.
 
+## Moderation notices and appeals: the server (2026-12-09, mod-notices)
+
+Owner, 2026-12-09: "the whole appeals thing and moderation TUI has to be properly set up with
+limitations and properly designed and planned"; "only ban on my command from the TUI, never
+automated"; "do allow me to unban from the TUI"; "I do want to be able to see when a user keeps
+getting these so I can ban them". Design: `docs/research/mod-notices-design.md` (three review
+rounds; §15 lists where the build differs).
+
+- **Decisions always recorded.** Migration `0032_mod_notices`, after `0031_report_revisions` (whose insert triggers refuse a new comment or report an id a decision still names, from either build, once 0032's tables exist; additive; numbered after `0030`, as the loader refuses a gap; whichever of this and `new-device-journey` lands second renumbers)
+  adds `mod_events`, `mod_appeals`, `report_holds`, `mod_outbox` and backfills what stands
+  (bans, held comments, removals of the last 90 days). Every hold, automatic hold, removal,
+  restore, ban and unban changes its decision in the same transaction. `PLAIN_MOD_NOTICES`
+  (`off` default, `routes`, `all`) only opens the app's four routes (wire §12b) and the push
+  and email. Why one variable with three values: the email must not start before its privacy
+  sentence is published (R4), while the routes can be on earlier (R1).
+- **Only a person bans**, as a test: `ops/invariant_test.go` fails on any non-ops path to a ban.
+  The terms' "Only a person ends an account, never a machine." holds for sanctions. Two
+  machine deletions exist and are not sanctions: an account that never picks a handle is
+  deleted after 30 days, and Apple's account-delete notice deletes an Apple-only account.
+- **The operator names the target** (`--account`, `--rev`) on every change, and repeats are safe
+  (`ban` of a banned account, `unban` of an unbanned one change nothing; `comments remove`
+  refuses a removed comment). Why: a wrong id or a stale screen must not act, and a command
+  retried after a lost answer must not tell the person twice.
+- **Appeals reach the operator by email only** (owner, 2026-12-09: "don't push anything to my
+  phone, just email"): the report alert mail and the digest name each waiting appeal by
+  decision id, kind, age and handle; never its text or who reported. `reports summary --json`
+  counts them for the terminal client.
+- **Reporters** get a quiet "Report reviewed" entry ("Plain acted on it." or "No rule was
+  broken."), never which action.
+- **Comment commands log the author's account id** in `ops_log` (ids only), so the 12-month
+  counts behind the `Repeat` marker cover holds and removals and survive Delete Account.
+- **The person's push and email**: generic push text, 2 a day; email only to an email sign-in
+  address, for a ban, unban and ban appeal answer, text only, no sign-in link, with an
+  idempotency key; 10 minutes held so `--mistake` retracts.
+- **One rule for the deploy overlap** (2026-12-10). The previous build changes comments and bans
+  without decisions while the new one starts. Triggers count every change of a target
+  (`target_changes`: a comment's insert, delete, state and text; an account's ban), and a
+  decision notes the count at each revision (`changes_seen`). A decision is its target's while
+  the two agree, or while the only change since is its comment's deletion. Every command,
+  answer and send checks that in one place (`modevents.Lock`); anything else is refused or
+  cancelled until the backfill decides it again. Why: twenty review rounds added a check per
+  transition (lifted holds, the author, `banned_at` in the outbox) and each round found one
+  more; a count does not care which transition happened. Cost: `0031` takes a short share lock
+  on `accounts` for its trigger, capped at 3 seconds a wait and retried; a `ban` of an account
+  whose standing decision the previous build moved past waits for the backfill.
+- **A command acts only on what was just read** (lead, 2026-12-11, reviews 88 to 96). A verb
+  that changes a person's content or standing passes the token of the read the operator just
+  made, and every token changes on every change of its target: a comment's (`--incarnation`:
+  the comment in its state, with its decisions), an account's (`--generation`), a decision's or
+  a report's (`--rev`). The tokens are opaque. Why: per-verb checks each left a replay (after
+  retention, after the previous build's change, after a repost) that the next review found; one
+  property test (`TestEveryTokenGoesStaleOnEveryChange`) holds every verb to the rule.
+- **A token is a stamp from one sequence** (lead, 2026-12-11, after reviews 97 and 99). A
+  comment's and an account's token name the target's stamp (`target_stamps`), which triggers
+  set to the next value of one database sequence on every change of the target and on every
+  decision made, changed or deleted, by either build. An account with no stamp reads the stamp
+  floor, which takes a fresh value whenever retention forgets a stamp; a comment's stamp stays
+  while the comment does. Why: the token had been a tuple of counts, revisions and a floor;
+  each could be reset or left unmoved by some path, and rounds 91 to 99 each found one more. A
+  sequence gives no value twice, so no path needs its own argument
+  (`TestATokenMovesWithEveryWrite`). Cost: a stamp row per moderated target, gone with it,
+  and a stamp is a row every writer of its target locks: retention, which deleted decisions in
+  one statement with no target lock, now deletes them one target per transaction under the
+  locks that target's writers take, in Delete Account's order (reviews 108-3 and 110), and
+  forgets a count before its stamp. A deleted account's sanction takes the floors' lock too.
+- **`invite hold|release` and `moderators add|remove` take no `--generation`** (lead,
+  2026-12-11): they are operator set-up verbs with no person's content at stake, and they set
+  the value they name. They refuse the flag rather than ignore it.
+- **No switch for moderation notices (2026-12-12).** Owner rule: no feature flags or off
+  switches; the feature ships on. `PLAIN_MOD_NOTICES` and its three modes (`off`, `routes`,
+  `all`) are removed: the four app routes always answer, and the account push and ban emails
+  always run (the variable is ignored if still set in an environment). The iOS app keeps
+  treating a 404 for Notices as an older server without the routes.
+
 ## Messages: pasting photos into the composer (2026-12-09, paste-image)
 
 A TestFlight friend could not paste a picture into a message. The composer's field was a plain
@@ -15080,6 +15500,169 @@ in the root list; history, bookmarks and downloads are never in Settings.
   settled; `settings.passport` (event) for the row's tap, before the Passport's own
   `passport.open`. `PerfTests/testSettingsOpen` measures it, outside the Perf plan (no budget).
 
+## Moderation notices in the app (2026-12-09, mod-notices-app)
+
+The app side of design step 3 (`docs/research/mod-notices-design.md`, branch `mod-notices`),
+coded against `docs/messages-api.md` §12b with a fixture server, not merged with the server lane.
+
+- **Where Notices live: the Passport, only while there is an entry.** One row, no count, no
+  dot, no empty state; the 99% never see it (owner: "don't overdo it"). The Passport is the
+  account's one place (Settings opens it too) and where a banned person already lands; a second
+  place (Settings, Messages) would be clutter. The toast's Show and the account push open it.
+- **An entry is drawn only after the server agrees it was shown** (`seen` before draw): the
+  appeal window starts when the person could read it, a retracted slip never shows, and seen
+  is per revision, so another device's later change still shows here. The cost is a moment's
+  wait for a new entry, which arrives in place.
+- **Each activation reads once** (design §7); in-app opens read at most every 30 s
+  (`FixedChoices.noticesRefreshInterval`). A read is one of 120 an hour.
+- **One toast per open, the gravest, no haptic.** A hold and a report's outcome are quiet. The
+  shell's toast and its 4 s; it waits under a sheet or the gallery.
+- **The appeal is a field in place,** with every limit the server keeps mirrored in
+  `FixedChoices` (10 to 1,000 characters, the counter only from 900). No local draft store: a
+  draft lives in memory until sent (an appeal is short and rare; writing it to disk would keep
+  a person's case on the phone after a sign-out).
+- **Any session of the account** (`MessagesBackend.accountData`), banned or unbound: the routes
+  are `NeedBanOK`; a 401 ends the session as any call does, nothing else does.
+- **A server without Notices hides everything** (`404` on the list or `seen`): no row, no
+  toast, and the banned Passport keeps its support link.
+- **Design round 2 (lead, after the sheets):** the banned Passport's "For messages you sent." on a
+  line of its own, under "Your comments are hidden.", read as that sentence's reason; it joins the
+  reason line ("Reason: Harassment, for messages you sent."), in the design's words (§3). In the
+  list it goes under the rule it qualifies. The banned Passport reads top to bottom: what
+  happened and why, the appeal and its date, Notices, Sign Out, then Delete Account as quiet red
+  words (as on the signed-in Passport); at the accessibility sizes the glyph goes and the margin
+  shrinks so the appeal is above the fold on an iPhone 17 at AX3. The support line and Rules open
+  in a Plain tab, the Passport closing first (`PassportHost.onOpenURL`); production shows
+  plainbrowser.com/support (`FixedChoices.messagesSupportURL`, tested). The send arrow is cut in
+  the card's color: white on the dark accent was 2:1.
+- **Design round 3 (lead): the ban says where the rule was broken, in plain words.** "For
+  messages you sent." (and ", for messages you sent." after the reason) did not say what it was
+  about. The rule and the place now read as one phrase: "Reason: Harassment in messages you
+  sent." on the banned Passport, and "Harassment in messages you sent · Rules" as the list's rule
+  line; "…in comments you posted", "…on this account". No line of its own.
+- **The toast under a top bar rides the keyboard:** a cold launch into search on an iPad or the
+  Duo open put the address keyboard over the toast's place (the safe area's bottom), so a
+  claimed notice toast was never seen. `toastLow` now pins to the keyboard layout guide, whose
+  top is the safe area's bottom when no keyboard is up: every toast there, not only Notices'.
+- **Review rounds 6 and 7 (Codex):** the low toast rides the keyboard except while the AutoFill bar
+  is up: the bar holds that place and is in front, so the toast keeps its old place then rather than
+  lie under the bar and take its taps (`placeLowToast`). A held toast for an entry past the pages
+  read since asks the server for that entry before it shows, so a decision that moved on never
+  toasts. A notice toast waits while the AutoFill bar is up. Notices shown while a claim was still
+  on its way keep that toast from being held. The ban notice drops only the ban's held toast, never
+  another entry's. An appeal's 404 while the entry still stands (the list, else the entry's own
+  route) keeps it and its words. The banned Passport takes the rule and the basis from the ban's
+  entry together, the service's rule only without one. Left: the toast looks 3 pages deep per open
+  and does not continue across opens, so a removal behind 150 newer unseen holds and report outcomes
+  is listed in Notices without a toast; that many quiet entries is not a real account's state, and
+  each open reading further would cost every open.
+- **A notice toast goes when its entry is on screen:** on an iPad the Passport is a form sheet
+  over the page, so a toast that came just before it stayed in view beside the same answer. When
+  Notices or the ban notice shows the entry, the toast leaves (`NoticesCenter.onTold`).
+- **Review round 11 (Neon), all five blocking findings fixed:**
+  - A held toast is kept across a quit (`notices.pendingToast` in the app's defaults). The server
+    counts its entry seen when it answers the claim, so a toast lost with the process never came
+    again. It is saved before the claim is sent: an answer lost to a quit or a dropped connection
+    may still have counted. The next open shows it only if the server says the entry is seen at
+    that revision; if the server never got the claim, the entry is claimed again like any
+    unseen one. A sign-out forgets it.
+  - A toast shows only for an entry the server agreed was seen (`stillCurrent` checks it).
+  - A placeholder asks for the entry at the revision held now, not the one it appeared with. A read
+    that moved the entry on meanwhile left the placeholder up for good.
+  - A new appeal field on an entry starts from its own draft, never from the words already sent.
+  - A 404 clears the page spinner and the first-read state: once Notices came back, later pages
+    stayed unreachable.
+  - An appeal's 404 keeps the field sending while the server is asked what happened. Before, it
+    showed a failure for a moment and allowed a second send.
+- **Review rounds 11 to 16 (Codex), a toast owed across a quit.** Each round found another way to
+  lose or repeat the kept toast, so it was redesigned rather than patched: one kept toast (a toast
+  held for later, or a claim under way at the revision it sends) ends only on positive evidence.
+  That is the toast shown, its entry's row drawn (at each revision), or the server's word that the
+  entry moved on, was never counted seen, or is gone. An entry past the pages read is read on to,
+  page by page, before anything else decides; a 404 while doing so means Notices are off, and the
+  toast stays. The toast belongs to the account's session, not to the request counter a 404
+  bumps. Accepted limit: past `noticesToastPages` (20) pages, a one-entry 404 decides "gone". The
+  server answers 404 `not_found` both for a gone entry and for Notices turned off (messages-api
+  §12b), so only an operator switching Notices off in the instant of that one read, on an account
+  with over 150 entries, could drop a toast. Telling the two apart needs a distinct server error
+  (the server lane's spec).
+- **Review round 18 (Codex), toasts owed by the screen and a list read in this open.** The
+  Notices screen's own acknowledgments now keep a toast too: each entry that deserves one keeps
+  it, at the revision sent, until its row is drawn. An answer lost to a closed screen or a quit
+  may still have counted the entry seen, and a later open then shows it. So more than one toast
+  can be owed: they are kept as a list, gravest first, and each open shows the first that still
+  stands (still one toast per open). A kept toast is checked only against a list read in this
+  open: a failed read leaves an older list, where a decision since reversed still looks as it
+  was, so the toast waits.
+- **Review round 19 (Codex), "unseen" is not an answer.** A `seen` call that has left can still
+  land after a later read, so a kept toast whose entry reads unseen stays owed instead of ending.
+  It ends only when it shows, when its row is drawn, when the entry moves on or is gone, or when
+  the entry, unseen, is claimed and shown as any other. This also covers a quit while the call is
+  on its way: nothing about the call needs to be known.
+- **Review round 21 (Codex, whole lane).** The account update's tap, overtaken by a
+  conversation's tap while Notices are read, no longer opens the Passport over the conversation
+  (`NoticesCenter.openFromNotification` returns nil once its task is cancelled). The toast's
+  signpost moved to the shell's show, so a toast owed from an earlier open counts and one held
+  under a sheet does not; opening and cancelling an appeal's field get their own events.
+- **The banned Passport's Notices link arrives on an explicit animation (strip, 2026-12-10).**
+  Its arrival still stepped Sign Out and Delete Account 27 pt in one 90 ms frame at a quarter
+  speed: the value-scoped `.animation` on the stack did not carry that relayout. The link now
+  shows from local state set in `withAnimation`. Under Reduce Motion the buttons take their
+  place at once and the link alone fades in (round 23).
+- **A late iPad keyboard, not the app, made the banned appeal test flaky.** On the iPad
+  simulator the full keyboard can rise a second after the typing and slide the sheet up; a tap
+  computed before the slide lands on nothing (log: field shot without a keyboard at 12.38 s, tap
+  at 12.93 s, keyboard up at 14.15 s, no send). The Notices tests wait for the full keyboard,
+  tap Send where it rests, and tap again only when the first changed nothing (rounds 23 to 28:
+  a send that started, or failed, is never sent again by the test). The rest of the flake is
+  XCUITest's: on a loaded iPad simulator its typing can leave its wait for the app to idle stuck
+  at 60 s before every later action, while the app's main thread is idle (spindump), so the test
+  ran past 2 minutes. The same signature shows on origin/dev in AutoFillTests (typing into the
+  search field). The banned appeal gets a 300 s ceiling, the runner's cap, which its four
+  idle-waiting actions fit (rounds 29 to 31). No plan runs NoticesTests on an iPad.
+- Notices under Reduce Motion use the project's own form (`crossfadesUnderReduceMotion` with no
+  animation on the change), not `Motion.crossfadeAnimation` on the change: a frame strip with
+  Reduce Motion on showed Sign Out sliding as the ban's entry arrived, because an ease still moves
+  what changes place (docs/ui-motion.md §4.4). The list, an entry, the appeal field and the banned
+  Passport now take their places at once inside a 0.2 s crossfade (rounds 35 to 39). The
+  Passport's own screen change and its scan line (`PassportView.swift`, from dev) still use the
+  crossfade curve: left to the Passport's owner.
+- The Notices tests leave Plain for Settings (`leaveForAnotherApp`), not Home: Home does not
+  background Plain on the iPhone Duo simulator, and two tests failed there.
+- **The banned Passport's buttons move with the ban's entry.** The strip showed Sign Out and
+  Delete Account jump 41 pt in one frame while the notice above eased in. The animation now sits
+  on the stack that holds both.
+- **Review round 4 (two Codex reads; Neon out of quota):** a toast the server agreed to but
+  that could not show (a sheet came up, or Plain left the front, while it answered) is held and
+  shows at the next free open with no second claim; Notices or the ban notice showing first drops
+  it. The open's toast reads on while the server counts unseen entries not yet read, up to
+  `noticesToastPages` (20) pages, so quiet entries can't bury a removal: nothing caps how many are
+  unseen, so three pages could (review 105-3). An appeal's 404 is
+  checked against the list: routes turned off keep the words for when Notices return; only an
+  entry that really went drops them. Left as they are: two devices of one account opening in the
+  same second can both show one toast (the `seen` route grants no exclusive claim; the server
+  would have to answer which device told it), and the arrow is on while offline until a send
+  says "You're offline." (no reachability watch for one rare field).
+- **Review rounds 96 to 103: one ledger of server facts, the list derived from it.** Each round
+  found another way a later or partial answer removed an entry someone still saw, or let one
+  back, through guards spread over the center (ticks, write marks, removal stamps, page-read
+  marks). They are replaced by `NoticeLedger`, a value type that keeps the newest fact per entry
+  and one rule: between two presences the higher revision stands (one revision merges forward);
+  between a presence and an absence the later-started request stands. Only the server's word on
+  the entry itself (a 404, or an acknowledgment that leaves it out) or a complete first page
+  newer than its last presence makes an entry absent. One missing from a partial or later page is
+  unplaced: it stays drawn, in place, while a row, a placeholder, an open field or a toast's
+  claim still shows it, and rows in view are placed by reading on page by page (one read a page,
+  then one entry read only past the list's end). A toast's claim is decided by its own
+  acknowledgment's answer (seen, at the revision claimed), not by the list. `NoticesClient` checks
+  every answer about one entry names that entry (a 409's too) and an `appeal_exists` carries
+  its appeal; anything else is "Couldn't send.", words kept.
+- **Matrix sheets are auto-oriented:** the Duo open's screenshots are a portrait buffer marked
+  RightTop; `pick_shots` now applies the mark (`magick -auto-orient`), so the duo-inner sheets
+  are upright for every lane.
+- **Not in this lane:** the terms and privacy sentences of design §10 (R3) belong with the server
+  lane's `docs/privacy.md` edits; Spanish strings come with the catalog pass.
+
 ## A held message lifts by itself (2026-12-09, msg-hold-menu)
 
 - **The bug:** the owner, on TestFlight: "when I hold a message in a group the person's profile
@@ -15169,6 +15752,81 @@ itself, its re-authentication and the trust policy are unchanged.
   one account until step 2; a friend who never verified moves to the new key with the quiet row
   only (owner, 2026-12-06).
 
+## A new device's journey: Use Another Device, the Start Fresh limit and notice (2026-12-09, new-device-journey)
+
+Design: `docs/research/key-recovery-design.md` (branch `key-recovery-design`), owner rulings of
+2026-12-09: recovery is iCloud Keychain, a scan from another signed-in device, or Start Fresh;
+never a passkey, recovery code, PIN or server-held key; Read Receipts keep the normal default.
+
+- **Use Another Device** (protocol §6A, wire §4D): the new phone shows a QR code (the text
+  `plainjoin1:…`, read only by Plain's scanner: a custom URL scheme can be claimed by any app);
+  the account's other devices show "Scan Code for New iPhone" while the code is live; the scan
+  asks "Let another iPhone in?" / "Allow only if you're holding it." behind Face ID or the
+  passcode; the key travels sealed (HPKE PSK mode, the PSK only in the code) through a 10-minute
+  relay the server cannot open; the new phone checks the seed against the head list and the
+  sealed checkpoint, keeps it on this device only (never in another Apple Account's iCloud
+  Keychain), and enrolls. Reason: it is the only way, short of Start Fresh, for a phone on another
+  Apple Account, and it never gives the server anything it could open.
+- **Only when it can work** (owner): the card offers Use Another Device when the server's
+  `can_join` is `ready` (a device that can scan is signed in) or `update` (the line asks to update
+  Plain there); otherwise Start Fresh is the main button. Review accounts get `none`.
+- **History stays with its key**: a device seeds the history log only under a key it made or got
+  from its own iCloud Keychain, never under a joined one.
+- **Sign Out of a phone let in by a scan** asks first ("Messages and the key on this iPhone are
+  deleted."), then forgets the key.
+- **Every failure after a scan has its one way on** (design lead, 2026-12-10): a spent or wrong
+  code, or a new phone that did not finish, offers Scan Again (the new code is on the other
+  device); a network failure offers Try Again (the same check, or the question again); Done
+  closes either. Where the way on is elsewhere (too many devices; no word from the new phone
+  before the 2-minute wait ends: "Your iPhone may still be setting up." / "Check Messages on
+  your iPhone."), the line says where and OK closes it. A failed check says "Couldn't check this
+  code.", a failed send "Couldn't send.". A new phone that closed its code (the person closed
+  the sheet or left the app) has none: "Your iPhone closed its code." / "On your iPhone, tap Use
+  Another Device, then scan." with Scan Again (Codex design round 21).
+- **Start Fresh** (step 1b, server): 3 in 24 hours per account (review accounts exempt; checked
+  before the re-authentication is spent); ends every other session of the account; one text-only
+  email to the account's address (the lead's words; no link), counted against the email budget,
+  skipped and logged when it is spent. The confirmation: "Earlier messages stay on your other
+  devices, which are signed out. Friends see a new key."
+- **Strings** cut to one short title and at most one line (design lead), `JoinWording` and
+  `MessagesWording`.
+- **Start Fresh retires the old key on the server's yes** (lead, 2026-12-10, Codex adv23): once
+  the server answers yes and a list read right after is signed by the new key, the replaced key
+  leaves iCloud Keychain (its own item goes; the older builds' item moves to the new key), even
+  though only the server says the old key was retired: the new key's signature proves the phone
+  proposed it, not that the server took it. Accepted, not fixed. A server that lies gains nothing
+  it lacks: it never holds the old key's private half, so the worst it can do is leave the account
+  stuck or denied, which a dishonest server can always do (threat model,
+  `docs/research/new-device-keys.md` §4.1: the server can already publish a list under its own
+  key, and can show a phone a list under a key it does not hold so that Start Fresh replaces the
+  real key in iCloud Keychain). Keeping the old key after the person chose to give it up would
+  break the rule that a Start Fresh takes the retired key out of iCloud Keychain, so it never
+  signs again (`docs/messages-protocol.md` §4 rule 1; key-recovery-design §7.3, branch
+  `key-recovery-design`). If an honest server later disagrees (the old key current, this phone in
+  no list), the phone is signed out with that reason, then signing in asks for the key again (Use
+  Another Device or Start Fresh), and Start Fresh works once:
+  `NewDeviceJoinTests.aStartFreshTheServerLiedAboutEndsInAWayBack`.
+- Server: migration `0036_new_device_journey.sql` (`start_fresh_mail`, `device_joins`,
+  `devices.supports_joins`), additive and safe for the build serving during the deploy;
+  `0037_reset_extra.sql` (`ended_sessions.bound`, `retired_account_keys.extra`) on reset-extra.
+- **Owner always gets one more** (owner, 2026-12-10; branch `reset-extra`): after 3 Start
+  Freshes in 24 hours, one more in any 24 hours to a phone that had Messages set up before the
+  first Start Fresh of the run (a run ends after a quiet day), proved by its ended session's
+  token, which the server tells it to keep. Reason: the server already held the proof
+  (`ended_sessions`, same clock as the retired key); the phone only had to keep the token
+  through signing in again. No new secret, no new question for the person: the fourth just works
+  for the owner. Accepted limits and details: docs/messages-auth.md §7.8.
+- **One owner for ended tokens: `ResetProofVault`** (lead, 2026-12-10, after review round 3
+  found the proof lost on one more path in each round). The check credential, the proofs and
+  the tokens still to ask about are one type's items; every path that ends, replaces or clears a
+  session calls it, and none handles them itself. Its rule (nothing leaves before it is
+  recorded; a write that fails throws, and the token stays where it was; deletes are best effort,
+  so a clean-up can stop part way, and what is left is asked about or cleared again later) is
+  tested as a property
+  (`ResetProofModelTests`), not path by path. Consequences: a bare `session_invalid` is kept to
+  ask about at the next start instead of being trusted as "no proof"; Sign Out fails ("Couldn't
+  sign out.") when the Keychain cannot keep an ended token, rather than erase it.
+
 ## The keyboard sheet holds still while it is dragged (2026-12-09, signin-sheet-stutter)
 
 The owner, on TestFlight after signing out of Messages: "when I scroll the sign-in view when I
@@ -15220,6 +15878,40 @@ the keyboard out; this seems like a huge bug". Two per-frame loops, both in
 - **Edit Profile's pushed screen** holds the sheet still under the same drag (before and after),
   so it has no drag to trace; it gets the same keyboard rule. The cause is open
   (docs/polish-backlog.md, "Keyboard sheets").
+## Hidden messages, reworked: one rule, a reveal that opens in place (2026-12-09, hidden-rework)
+
+Owner, 2026-12-09 night: "the hidden to show animation needs to be reviewed, seems weird … I got
+a weird scroll up trying to see it … I'm not sure when things hide again or when all of them
+unhide." Findings, numbers and the review: docs/research/hidden-rework.md.
+
+- **Chosen, the rule:** covered things stay covered; a tap shows that one; Show All shows them
+  all; everything shown covers again when you leave the chat. The header's trailing word is the
+  way out of the state the chat is in: Show All while it holds a covered message and nothing
+  hidden shows, Hide Again while anything hidden shows. While anything hidden shows the chat is
+  open and taps need no Face ID; once nothing hidden shows (Hide Again, leaving, the last shown
+  message hidden or gone) the next show asks. A tap shows only what was tapped, and a message
+  that arrives hidden comes covered even while others show (both the owner's, 2026-12-10;
+  `FixedChoices.messagesHiddenTapShowsAll`). Face ID: the unlock lasts "Until I leave the chat",
+  one Face ID per visit, later taps show at once (the owner's own answer, 2026-12-10). Hide Again,
+  or hiding the last shown message, also ends the unlock, so the next tap asks (the owner,
+  2026-12-10: "sounds good to me"): a cover put back by hand stays shut for anyone who taps it.
+- **Chosen, the place:** the message acted on (a tap, a cover's Show All, Hide, Unhide) keeps its
+  top on screen; what is below makes room. One that would open past the bottom rises just enough
+  to show whole, never past the top (`ConversationViewController.pinnedOffset`). Show All and
+  Hide Again from the header keep the history's place as any change does (the newest message
+  stays put at the end).
+- **Chosen, the motion:** one `Motion.contentSpring`, run as a Core Animation spring
+  (`Motion.animate(spring:)`), for the rows, the scroll, the cover and the parts around the
+  message; the message shows through the opening cover (its parts cut to the cover's outline)
+  while the cover's tint lifts in `Motion.suggestionFade`. Hide is the same move reversed, with
+  the cover opaque from its first frame. Signposts `messages.hidden.revealMove` and
+  `messages.hidden.coverMove`.
+- **Rejected:** a tap that shows everything (shows more than was pointed at, while someone may
+  be watching; kept one constant away); `eye` / `eye.slash` in the header (a glyph there read as a
+  state, design review 1 of hidden-media); a mark on each shown hidden message (noise on every
+  bubble: the header and the covers already say it); a timer that covers again (the moment to
+  cover is leaving, not a clock); a blank cover growing first and the message fading in after it
+  (the old two-step: it read as a pop).
 
 ## The bar's collapse follows the finger (2026-12-09, bar-scroll-stutter)
 
@@ -15468,6 +16160,15 @@ the screen.
   scrolls its text; the same state asks (`asksStartFresh`), so one question at a time still
   holds. Sign Out's and Delete Account's shorter questions fit beside their controls at AX3 and
   keep the popover.
+- **Superseded (2026-12-11): at the accessibility text sizes these questions are Plain's own
+  question sheet, not the system's alert** (`AccessibleQuestion`, `PlainQuestionSheet`). Sign Out
+  and Delete Account moved to the same form after 17-ax5 showed their popovers as narrow columns
+  over their own controls, words broken mid-word. Then on the Duo's inner screen at AX5 the
+  system's alert cut its Cancel in half at its edge, over the page's own Start Fresh, and wrapped
+  its message a word a line (matrix-t). Plain cannot lay out the system's alert, so it draws the
+  question itself: the title and message scroll at the top, and both answers stay pinned whole at
+  the bottom, each across the sheet: the destructive one in Delete's red, then Cancel. A swipe
+  down is Cancel. On a wide window it is a form sheet. The wording is unchanged.
 - **The same fix elsewhere:** the banned Passport's Sign Out and Delete Account
   (`BannedNoticeView` asks from each button, given `Questions`), History's Clear menu, and
   Downloads' Delete File (on the row). "This is a different account" after a sign-in is an alert:
@@ -15484,3 +16185,95 @@ the screen.
   screen must show it; iOS 27 shows it on the phones too, where the bottom sheet is also
   accepted), and that each dismissal leaves the control usable; the class is in the Wide plan
   for the iPad run.
+
+## Content-sized sheets stay on the bottom edge on a phone on its side (2026-12-11, fix-page-sheet-landscape)
+
+Found by the phone-bar-plain matrix (CaptureTests:408 failed on 17-land on dev, every run): on an
+iPhone on its side More covered the whole window with paper, its rows at the top, the bar under
+it. UIKit draws a sheet full screen in compact height unless `prefersEdgeAttachedInCompactHeight`
+is set (default false), and the page sheet's fitted detent was ignored there. A tap outside landed
+on the sheet, so the bar stayed covered.
+
+- **Chosen: every content-sized UIKit sheet goes through `UISheetPresentationController.fitContent`**
+  (`FittedSheet.swift`): one detent at the content's height (capped at the screen's room; the
+  content scrolls past it), the grabber, no expand on scroll, and edge-attached in compact height.
+- **In compact height it takes at most 80% of the room** (`FixedChoices.compactHeightSheetFraction`,
+  lead, 2026-12-11): the page stays visible above it, so it reads as a sheet, and a tap there
+  closes it. The page sheet on a page is about as tall as a phone's window on its side (the first
+  run of the fix still filled it on the iPhone 17 and the SE); its rows scroll inside the sheet.
+  UIKit floats an edge-attached sheet a few points above the bottom edge there (8 pt on the
+  iPhone 17 and the SE), its own form, kept.
+  Upright and on wide screens nothing changes: the sheet was already edge-attached at regular
+  height, and wide screens use the popover.
+- **Sheets it changes:** the page sheet (More, the pill's long press, the side tabs' More). It is
+  the only UIKit sheet sized to its content alone.
+- **Sheets it leaves as they are, and why:** Messages' Info (a fold detent plus `.large`), Send in
+  Plain (a share of the screen plus `.large`) and a person's card (`.medium`, `.large`) grow to the
+  whole screen by design. Site Comments (`.formSheet`, medium and large), the report sheet and the
+  Wallet stand-in are not content-sized. Passport's found card is a SwiftUI sheet with
+  `.presentationDetents([.height])` and its own Done button: SwiftUI has no edge-attached setting
+  for a sheet in compact height, so it stays full screen on a phone on its side (closable by Done).
+- **Rejected: a fix at the caller only.** The next content-sized sheet would repeat it.
+- Test: `PageSheetLandscapeTests` (Start and a page, on a phone on its side: the sheet leaves the
+  window's top clear, rests on the bottom edge within UIKit's float, and a tap outside closes it;
+  the pill opens the field after).
+
+## Simulators: one set per test slot (2026-12-12)
+
+Owner's request: stop making and deleting per-lane simulators and template simulators, and keep one
+plainly named set per test slot on each Mac instead.
+
+- **Chosen: fixed sets per slot, pinned in `~/Library/Developer/plain-sim-set.json` (default 2
+  sets).** Set 1 uses each device type's own name (`iPhone 17`, `iPhone Duo`); set `n > 1` appends
+  ` (<n>)`. The queue already caps simulator jobs per Mac; set 2 is created on first use (usually
+  when two simulator jobs overlap, and also for `nearby-pair.sh` or `PLAIN_SIM_SET=2`). A pinned
+  UDID is accepted only when its exact name, device type,
+  runtime and availability match and no other set or type pins it; the locked pin writer validates
+  the JSON before and after writing and refuses duplicate UDIDs. Jobs shut down the devices they
+  used and never delete simulators: an unavailable device from a removed runtime is left alone and a
+  new available device with the same plain name is created and pinned instead.
+- **Stock devices adopted as set 1.** When Xcode already has an available device with set 1's exact
+  name, device type and runtime (not pinned elsewhere), `sim_set_device_in` pins and uses it rather
+  than creating a duplicate. Missing devices are created on first use.
+- **Reset by restore over erase and clone.** Before touching a device's folder, `sim_set_reset` and
+  `sim_set_prime` confirm `Shutdown` state (`_sim_set_shutdown`, polling up to 120 s with 30 s
+  per-call timeouts; the job fails if not confirmed) and `sim_set_reset` cleans stale
+  `plain-clean.new.*`, `plain-clean-ready.new.*`, `data.restore.*` and `data.old.*` entries before
+  choosing the reset mode. Restore stages the APFS clone (`cp -cR`) of `plain-clean/` into
+  `data.restore.<pid>`, moves `data/` aside to `data.old.<pid>`, moves the stage into `data/`, and
+  then removes `data.old.<pid>` (so a kill mid-publish is repaired by the next reset), and priming
+  stages into `plain-clean.new.<pid>` before replacing `plain-clean/` and writing
+  `plain-clean-ready` (any invalidation removes `plain-clean-ready` before `plain-clean/`). Restore
+  keeps the primed post-setup state and quiet daemon settings per job with stable UDIDs and no
+  extra simulators. Erase repeats first-boot setup and loses the quiet daemon settings on every
+  job, so it is the fallback: when priming is needed with under 25 GB free (the 25 GB threshold
+  applies to priming only, since restore is an APFS clone and needs no free space), on failed prime
+  or failed restore, or when `PLAIN_SIM_RESET=erase`. Cloning needed a template simulator per
+  device type and created and deleted a new simulator every job.
+- **Lock over queue slot numbers, plus reconcile on claim.** `sim_set_claim` holds an exclusive
+  `zsystem flock` on `/tmp/plain-simset-<n>.lock` for the life of the shell (freed by the kernel on
+  exit or kill). Claims take `/tmp/plain-simset-maint.lock` shared while acquiring a set lock, and
+  `--cleanup-old` takes it exclusive alongside all four queue locks and every set lock, so unqueued
+  claims cannot create and take a new set lock during cleanup. On claim, any device pinned to that
+  set that was left booted by an earlier job is shut down before use (after validating name, type,
+  availability and sole ownership). A killed job's orphaned children do not hold the set lock and
+  are stopped by the next claim's shutdown. That leaves the job queue unchanged and also protects
+  jobs run outside the queue.
+- **Timings (2026-12-12, one iPhone 17, iOS 27.2):** restore = 6.9 s copy + 2.5 s boot; old
+  template clone = 4.0 s + 2.6 s; erase = 0.3 s + 19.4 s boot + 17.8 s to quiet the daemons again.
+  A previous job's defaults key and appearance were gone after restore; the quiet daemon settings
+  were kept.
+
+## iCloud tabs: other devices are hidden, never deleted (2026-12-12, fix-reinstall-devices)
+
+- **Chosen:** no phone deletes another phone's `Device` record from iCloud. Each phone deletes only
+  its own earlier record (a reinstall takeover or the one-time uppercase-to-lowercase move). Entries
+  past their lifetime are hidden from "On Other Devices" (pre-fix after 2 days, kept after 14, by
+  server date against a server-capped reference time) and pruned locally from `syncDevice` after 14
+  days so dead rows stop taking space on the phone.
+- **Pre-fix marker:** record-name case (`OtherDevice.isPreFixDeviceRecordName`: uppercase UUID from
+  shipped builds vs. lowercase UUID from fixed installs), so no CloudKit Production schema change
+  is needed.
+- **Why:** deleting other phones' records from iCloud could remove live devices after restarts,
+  clock skew or cache purges (found across review rounds on this lane).
+- **Cost:** dead `Device` records stay in iCloud, a few KB each, and are never shown.

@@ -15,7 +15,10 @@ import WebKit
 /// pill. `BarScrollMotionTests` reads the frames from the element `chrome.probe`, whose value is
 /// one sample per frame, `;`-separated, once a gesture is
 /// over; while it waits for that it reads `chrome.probe.state`, a few numbers about the last
-/// frames. Debug builds, on request. Observes only: it lays nothing out.
+/// frames. Each sample also carries every place the bar set for the glass since the last one
+/// (`sets`, noted by `applyCollapse` and `applyFocusProgress` as they set it, with the time): a
+/// commit held up by a stall draws a place set between two samples, and the test then reads it
+/// as set, not as guessed. Debug builds, on request. Observes only: it lays nothing out.
 @MainActor
 final class ChromeProbe: UIView {
     struct Sample {
@@ -41,6 +44,8 @@ final class ChromeProbe: UIView {
         var wideHostText: String
         /// The search sheet's morph scales the pill (`AddressPill.isSheetMorphing`).
         var morphing: Bool
+        /// Every place the bar set for the glass since the last sample, with the time it set it.
+        var sets: [(time: CFTimeInterval, rect: CGRect)] = []
     }
 
     /// About 50 s of frames at 60 Hz, 25 s at 120 Hz.
@@ -48,7 +53,16 @@ final class ChromeProbe: UIView {
     private var samples: [Sample] = []
     private var cursor = 0
     private var link: CADisplayLink?
+    /// The places set since the last sample (`noteSet`), at most a stall's worth.
+    private var pendingSets: [(time: CFTimeInterval, rect: CGRect)] = []
     weak var controller: BrowserViewController?
+
+    /// The bar set the glass at `rect`: kept for the next sample. Only while the probe ticks.
+    func noteSet(_ rect: CGRect) {
+        guard link != nil else { return }
+        if pendingSets.count >= 64 { pendingSets.removeFirst() }
+        pendingSets.append((CACurrentMediaTime(), rect))
+    }
 
     /// Notes frames while the probe is in a window; the link (which retains the probe) goes when
     /// it leaves one, so a closed window leaves nothing ticking.
@@ -67,7 +81,9 @@ final class ChromeProbe: UIView {
     }
 
     @objc private func tick(_ link: CADisplayLink) {
-        guard let controller, let sample = controller.chromeProbeSample(at: link.timestamp) else { return }
+        guard let controller, var sample = controller.chromeProbeSample(at: link.timestamp) else { return }
+        sample.sets = pendingSets
+        pendingSets.removeAll(keepingCapacity: true)
         if samples.count < Self.capacity {
             samples.append(sample)
         } else {
@@ -89,7 +105,9 @@ final class ChromeProbe: UIView {
                 return ([String(format: "%.4f", s.time), f(s.offset), s.tracking ? "1" : "0", String(format: "%.4f", s.progress)]
                     + r(s.drawn) + r(s.model)
                     + [f(s.barTop), f(s.barAlpha), "\(s.animations)", f(s.inset), Self.clean(s.keys)]
-                    + r(s.host) + [f(s.hostAlpha)] + r(s.wideHost) + [f(s.wideHostAlpha), Self.clean(s.hostText), Self.clean(s.wideHostText), s.morphing ? "1" : "0"])
+                    + r(s.host) + [f(s.hostAlpha)] + r(s.wideHost) + [f(s.wideHostAlpha), Self.clean(s.hostText), Self.clean(s.wideHostText), s.morphing ? "1" : "0"]
+                    // The places set since the last sample: "time x y w h", `|`-separated.
+                    + [s.sets.map { ([String(format: "%.4f", $0.time)] + r($0.rect)).joined(separator: " ") }.joined(separator: "|")])
                     .joined(separator: ",")
             }.joined(separator: ";")
         }
@@ -135,6 +153,7 @@ extension BrowserViewController {
     func installChromeProbe() {
         guard ProcessInfo.processInfo.arguments.contains("-PlainChromeProbe") else { return }
         let probe = ChromeProbe(frame: CGRect(x: 0, y: 0, width: 1, height: 1))
+        chromeProbe = probe
         probe.isAccessibilityElement = true
         probe.accessibilityIdentifier = "chrome.probe"
         probe.isUserInteractionEnabled = false
@@ -146,6 +165,14 @@ extension BrowserViewController {
         state.isUserInteractionEnabled = false
         state.probe = probe
         view.addSubview(state)
+    }
+
+    /// The bar set the glass's place (`applyCollapse`, `applyFocusProgress`): the probe, when it
+    /// runs, notes it as set, in its own coordinates (`chromeProbeSample`'s model).
+    func noteChromeSet() {
+        guard let probe = chromeProbe else { return }
+        let glass = pill.glassView
+        probe.noteSet(glass.layer.convert(glass.layer.bounds, to: view.layer))
     }
 
     /// One frame's sample: nil without a page on screen.

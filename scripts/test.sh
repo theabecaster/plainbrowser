@@ -195,7 +195,12 @@ run_tests() {
   local label=$1 bundle=$2 log=$3; shift 3
   local rc=0 counts fails again out=
   rm -rf $bundle ${bundle:r}-rerun.xcresult
-  "$@" -resultBundlePath $bundle > $log 2>&1 || rc=$?
+  xcb_idle_guard "$xcb_idle" "$log" "$@" -resultBundlePath "$bundle" || rc=$?
+  if (( rc == 124 )); then
+    failed=1
+    note "FAIL $label: xcodebuild wrote nothing for $xcb_idle s and was stopped ($log)"
+    return
+  fi
   if [[ ! -d $bundle ]]; then
     failed=1
     note "FAIL $label: no results, the build or the runner failed ($log)"
@@ -354,6 +359,12 @@ run_tests() {
 }
 
 timeouts=(-test-timeouts-enabled YES -default-test-execution-time-allowance 120 -maximum-test-execution-time-allowance 300)
+# Idle guard for xcodebuild: must stay above the 300 s maximum test allowance.
+xcb_idle=${PLAIN_XCODEBUILD_IDLE:-600}
+if [[ ! $xcb_idle =~ '^[1-9][0-9]*$' ]] || (( xcb_idle <= 300 )); then
+  print -u2 "test.sh: PLAIN_XCODEBUILD_IDLE must be an integer greater than 300 (got $xcb_idle)"
+  exit 2
+fi
 
 # --- PlainKit on an iOS simulator ---
 if [[ $pkg_ios != none ]]; then

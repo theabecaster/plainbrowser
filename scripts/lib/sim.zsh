@@ -70,6 +70,60 @@ with_timeout() {
   perl -e 'alarm shift; exec @ARGV or die "exec: $!"' $secs "$@"
 }
 
+# Runs <command...> with stdout and stderr truncated into <log file>. Checks every 15 s; if the
+# log's mtime is older than <idle seconds>, logs the stall, stops that pid (TERM, 30 s, KILL),
+# and returns 124. Otherwise returns the command's exit status.
+xcb_idle_guard() {
+  setopt localoptions localtraps
+  if (( $# < 3 )) || [[ ! $1 =~ '^[1-9][0-9]*$' ]] || [[ -z $2 || -z $3 ]]; then
+    print -u2 "usage: xcb_idle_guard <idle seconds> <log file> <command...>"
+    return 2
+  fi
+  local idle=$1 log=$2
+  shift 2
+
+  : >"$log" || return 1
+  local start=${EPOCHSECONDS:-$(date +%s)}
+  "$@" >"$log" 2>&1 &
+  local pid=$!
+
+  trap "kill -TERM $pid 2>/dev/null || true; wait $pid 2>/dev/null || true; exit 143" TERM
+  trap "kill -TERM $pid 2>/dev/null || true; wait $pid 2>/dev/null || true; exit 130" INT
+  trap "kill -TERM $pid 2>/dev/null || true; wait $pid 2>/dev/null || true; exit 129" HUP
+
+  local last_check=$start now mtime age msg stop_deadline rc=0
+  while kill -0 "$pid" 2>/dev/null; do
+    sleep 1
+    kill -0 "$pid" 2>/dev/null || break
+    now=${EPOCHSECONDS:-$(date +%s)}
+    (( now - last_check >= 15 )) || continue
+    last_check=$now
+    mtime=$(stat -f %m "$log" 2>/dev/null) || mtime=$start
+    [[ $mtime =~ '^[0-9]+$' ]] || mtime=$start
+    age=$(( now - mtime ))
+    if (( age >= idle )); then
+      msg="xcb_idle_guard: no output for $age s; stopping $pid"
+      print -r -- "$msg" >>"$log" 2>/dev/null || true
+      print -u2 -r -- "$msg"
+      kill -TERM "$pid" 2>/dev/null || true
+      stop_deadline=$(( now + 30 ))
+      while kill -0 "$pid" 2>/dev/null; do
+        now=${EPOCHSECONDS:-$(date +%s)}
+        if (( now >= stop_deadline )); then
+          kill -KILL "$pid" 2>/dev/null || true
+          break
+        fi
+        sleep 1
+      done
+      wait "$pid" 2>/dev/null || true
+      return 124
+    fi
+  done
+
+  wait "$pid" || rc=$?
+  return $rc
+}
+
 # Boots <udid> and waits until it has finished booting (at most 10 minutes).
 sim_boot() {
   with_timeout 60 xcrun simctl boot "$1" 2>/dev/null || true

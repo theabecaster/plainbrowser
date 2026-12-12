@@ -128,6 +128,13 @@ does not exist.
   and the lane that fixes it. Tiers 1 and 2 skip it; tier 3 still runs it.
 - A test that fails twice is a failure.
 
+An idle guard (`xcb_idle_guard` in `scripts/lib/sim.zsh`) watches each simulator `xcodebuild` run
+and stops it (`TERM`, then `KILL` after 30 s) if it writes nothing to its log for too long,
+covering stalls before XCTest's execution time allowance starts. The default limit is 600 s in
+`scripts/test.sh` and 900 s in `scripts/matrix.sh`; set `PLAIN_XCODEBUILD_IDLE` (greater than each
+runner's maximum test allowance: 300 s for `test.sh`, 600 s for `matrix.sh`) to change it. A run
+stopped by the idle guard is a FAIL and is never retried.
+
 ## Writing tests that survive load
 
 The test Macs run several lanes at once: load averages of 50 to 400 are normal (2026-12-09). A

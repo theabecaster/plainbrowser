@@ -228,6 +228,14 @@ if [[ -n ${PLAIN_SIM_RESET:-} ]]; then
   }
   sim_reset_env="PLAIN_SIM_RESET=$PLAIN_SIM_RESET "
 fi
+# Idle guard for xcodebuild: must stay above the 600 s maximum test allowance.
+xcb_idle=${PLAIN_XCODEBUILD_IDLE:-900}
+if [[ ! $xcb_idle =~ '^[1-9][0-9]*$' ]] || (( xcb_idle <= 600 )); then
+  print -u2 "matrix.sh: PLAIN_XCODEBUILD_IDLE must be an integer greater than 600 (got $xcb_idle)"
+  exit 2
+fi
+xcb_idle_env=""
+[[ -n ${PLAIN_XCODEBUILD_IDLE:-} ]] && xcb_idle_env="PLAIN_XCODEBUILD_IDLE=$PLAIN_XCODEBUILD_IDLE "
 
 # --host local, or auto:<name> while one of this Mac's shared slots is free: the same matrix here,
 # nice'd, in that slot (scripts/lib/remote.zsh), then the build output removed. Otherwise, on a
@@ -238,7 +246,7 @@ if [[ ${PLAIN_MATRIX_ON_HOST:-0} != 1 ]] && (( ! local_run )); then
   source scripts/lib/remote.zsh
   [[ -n $host ]] || host=$(remote_default_host)
   if [[ $host == local || $host == auto:* ]]; then
-    here="${sim_reset_env}PLAIN_MATRIX_ON_HOST=1 scripts/matrix.sh ${(j: :)${(@q)forward}} --out ${(q)out}; r=\$?; rm -rf build/sim build/build.log; exit \$r"
+    here="${sim_reset_env}${xcb_idle_env}PLAIN_MATRIX_ON_HOST=1 scripts/matrix.sh ${(j: :)${(@q)forward}} --out ${(q)out}; r=\$?; rm -rf build/sim build/build.log; exit \$r"
     rc=0
     if [[ $host == local ]]; then
       print "== matrix on this Mac (local slot)"
@@ -259,7 +267,7 @@ if [[ ${PLAIN_MATRIX_ON_HOST:-0} != 1 ]] && (( ! local_run )); then
     print "== matrix on $host (lane $lane)"
     rc=0
     remote_run $host $lane \
-      "rm -rf $remote_out; ${sim_reset_env}PLAIN_MATRIX_ON_HOST=1 scripts/matrix.sh ${(j: :)${(@q)forward}} --out $remote_out" \
+      "rm -rf $remote_out; ${sim_reset_env}${xcb_idle_env}PLAIN_MATRIX_ON_HOST=1 scripts/matrix.sh ${(j: :)${(@q)forward}} --out $remote_out" \
       || rc=$?
     rm -rf $out
     mkdir -p $out
@@ -488,20 +496,23 @@ for row in $rows; do
   if [[ -n $held ]]; then
     # A new install's first scene comes up full screen whatever its size restrictions say: one
     # run of the warm-up test first saves the window's scene, which the row's own run restores.
-    env TEST_RUNNER_PLAIN_MATRIX_ARGS="-PlainWindowSize $held${app_args:+ ${app_args[*]}}" TEST_RUNNER_PLAIN_MATRIX_WINDOW=$held \
-      TEST_RUNNER_PLAIN_MATRIX_ORIENTATION=$orientation \
+    xcb_idle_guard "$xcb_idle" "$dir/warmup.log" \
+      env TEST_RUNNER_PLAIN_MATRIX_ARGS="-PlainWindowSize $held${app_args:+ ${app_args[*]}}" TEST_RUNNER_PLAIN_MATRIX_WINDOW="$held" \
+      TEST_RUNNER_PLAIN_MATRIX_ORIENTATION="$orientation" \
       xcodebuild -project Plain.xcodeproj -scheme Plain -destination "id=$udid" -derivedDataPath build/sim \
-      -only-testing:PlainUITests/IPadCaptureTests/testCapture0WindowWarmUp test-without-building \
-      > $dir/warmup.log 2>&1 || true
+      -only-testing:PlainUITests/IPadCaptureTests/testCapture0WindowWarmUp test-without-building || true
   fi
-  if env TEST_RUNNER_PLAIN_CAPTURE=1 TEST_RUNNER_PLAIN_CAPTURE_FAVORITES=1 TEST_RUNNER_PLAIN_CAPTURE_HISTORY=1 \
-      TEST_RUNNER_PLAIN_CAPTURE_TAG=focus TEST_RUNNER_PLAIN_MATRIX_ARGS="$extra${held:+ -PlainWindowSize $held}${app_args:+ ${app_args[*]}}" TEST_RUNNER_PLAIN_MATRIX_WINDOW=$held \
-      TEST_RUNNER_PLAIN_MATRIX_ORIENTATION=$orientation TEST_RUNNER_PLAIN_MATRIX_TEXT_SIZE=$size \
-      xcodebuild -project Plain.xcodeproj -scheme Plain -destination "id=$udid" \
-      -derivedDataPath build/sim -resultBundlePath $result \
-      -test-timeouts-enabled YES -default-test-execution-time-allowance 300 \
-      -maximum-test-execution-time-allowance 600 $tests \
-      test-without-building > $dir/xcodebuild.log 2>&1; then
+  xcb_rc=0
+  xcb_idle_guard "$xcb_idle" "$dir/xcodebuild.log" \
+    env TEST_RUNNER_PLAIN_CAPTURE=1 TEST_RUNNER_PLAIN_CAPTURE_FAVORITES=1 TEST_RUNNER_PLAIN_CAPTURE_HISTORY=1 \
+    TEST_RUNNER_PLAIN_CAPTURE_TAG=focus TEST_RUNNER_PLAIN_MATRIX_ARGS="$extra${held:+ -PlainWindowSize $held}${app_args:+ ${app_args[*]}}" TEST_RUNNER_PLAIN_MATRIX_WINDOW="$held" \
+    TEST_RUNNER_PLAIN_MATRIX_ORIENTATION="$orientation" TEST_RUNNER_PLAIN_MATRIX_TEXT_SIZE="$size" \
+    xcodebuild -project Plain.xcodeproj -scheme Plain -destination "id=$udid" \
+    -derivedDataPath build/sim -resultBundlePath "$result" \
+    -test-timeouts-enabled YES -default-test-execution-time-allowance 300 \
+    -maximum-test-execution-time-allowance 600 $tests \
+    test-without-building || xcb_rc=$?
+  if (( xcb_rc == 0 )); then
     verdict=passed
   else
     verdict=failed
@@ -542,7 +553,9 @@ for row in $rows; do
     # top left corner.
     [[ -n $extra ]] && print -r -- "$(( ${window%x*} * 3 ))x$(( ${window#*x} * 3 ))+0+0" > $dir/.crop
   fi
-  note "$id: $verdict${counts:+ ($counts)}$([[ -f $result/Info.plist ]] || print ' (no complete result bundle)'); log: $id/xcodebuild.log"
+  idle_note=""
+  (( xcb_rc == 124 )) && idle_note="; xcodebuild stopped after $xcb_idle s without output"
+  note "$id: $verdict${counts:+ ($counts)}$([[ -f $result/Info.plist ]] || print ' (no complete result bundle)')${idle_note}; log: $id/xcodebuild.log"
   # The idle probe's log is in the app's container, which goes with the simulator: keep it first.
   if (( ${app_args[(I)-PlainIdleProbe]} )); then
     container=$(with_timeout 60 xcrun simctl get_app_container $udid dev.abrahamgonzalez.plainbrowser data 2>/dev/null) \

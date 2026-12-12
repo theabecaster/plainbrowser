@@ -569,8 +569,11 @@ the command prints and behaves exactly as above.
   of the command or its lock (two attempts that overlap after a lost lock included): the error
   says `"changed": null`. The same command sent again with the same token and the same arguments
   resumes it: the bucket change is made again (writing or removing the `banned/` object twice is
-  harmless) and the row made final, with the success object. Once any attempt marked the claim,
-  the op's `changed` is true, though the resume found nothing left to do. Other arguments are
+  harmless) and the row made final, with the success object. A resume of a claim an attempt
+  marked makes a repair again too (a missing object written by a repeated `ban`, a leftover one
+  removed by `unban`) even when the bucket no longer needs it, so it does and reports what its
+  claim was confirmed with (`unban`'s `result` is then `not_banned_leftover_removed`). Once any
+  attempt marked the claim, the op's `changed` is true, though the resume found nothing left to do. Other arguments are
   refused `invalid`; another command with the token, `op_used`. A claim keeps the
   `--expect-effects` digest its first attempt was sent with (migration 0035): a resume sends the
   same one, or is refused `wrong_effects` ("Dry runs" below).
@@ -747,10 +750,11 @@ the form (64 of `0-9`, `a-f`) is `invalid`.
 A claim (`ban`, `unban`, `appeals reverse`) keeps the effects it was confirmed with: the
 `--expect-effects` digest of its first attempt, or none when that attempt was sent without one.
 A resume (the same command sent again with a pending op's token) must send the same
-`--expect-effects`. Another digest, or none while the claim has one, is refused `wrong_effects`
-under the op's lock, before any mark, fence or bucket change: that attempt never touches the
-bucket and writes no final row. The digest stays out of the op's arguments (other arguments are
-still `invalid`): it is compared on its own.
+`--expect-effects`. Another digest, or none while the claim has one, is the caller's mistake: it
+is refused `wrong_effects` at once, under the op's lock, before anything is read or done. That
+attempt never touches the bucket, writes no row and leaves the claim exactly as it was, marked or
+not, never abandoned: a retry with the right digest goes on. The digest stays out of the op's
+arguments (other arguments are still `invalid`): it is compared on its own.
 
 A resume sent with the confirmed digest then computes its own effects, in its own transaction,
 and compares them with it as any write does: at its bucket step, before its fence, and before its
@@ -758,12 +762,14 @@ commit. A mismatch (what the change would do now differs from what was confirmed
 `PLAIN_MOD_NOTICES` changed since) is refused `wrong_effects` the same way. There is no exception
 for a claim an attempt marked: its first attempt's database change rolled back, so the resume
 takes the same path and reports the same effects, its bucket step included (the `banned/` object
-written or removed again, which is harmless).
+written or removed again, which is harmless). A repair a marked attempt already made (a missing
+object written, a leftover one removed) is made again by the resume whatever the bucket holds
+now, so its effects keep that bucket step.
 
-After a refused resume: a claim an attempt marked stays pending and marked, with no new row
-(send the resume again with its digest once what it would do is what was confirmed); a claim no
-attempt marked is abandoned, its row becoming an `ops cancel` row (`abandoned: <command>`,
-`changed` false). A claim stored without a digest (an older client) resumes as before, and a
+After a resume refused because its own effects differ: a claim an attempt marked stays pending
+and marked, with no new row (send the resume again with its digest once what it would do is what
+was confirmed); a claim no attempt marked is abandoned, as after any refusal, its row becoming an
+`ops cancel` row (`abandoned: <command>`, `changed` false), and its token is used up. A claim stored without a digest (an older client) resumes as before, and a
 resume of it that sends `--expect-effects` has its own effects checked against that.
 
 ## Receiving mail at plainbrowser.com (for `PLAIN_REPORT_ALERT_EMAIL`)

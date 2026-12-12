@@ -6,6 +6,7 @@ post-`await` flow, `.user)` / `PaneCause.user` form, user-input closure form, an
 """
 import os
 import sys
+import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import pane_gate_lint as lint  # noqa: E402
@@ -436,6 +437,21 @@ POSITIVE_CASES = [
         """,
         "after await",
     ),
+    (
+        "deferred opener label 300+ chars before { in long argument list",
+        (
+            "func f() {\n"
+            "    NotificationCenter.default.addObserver(\n"
+            "        forName: .myEvent,\n"
+            + ("        extraArg: someLongArgumentValueName,\n" * 6)
+            + "        queue: .main\n"
+            "    ) { _ in\n"
+            "        closeSidePane(animated: true, cause: .user)\n"
+            "    }\n"
+            "}\n"
+        ),
+        "inside addObserver(forName:",
+    ),
 ]
 
 
@@ -661,6 +677,36 @@ NEGATIVE_CASES = [
 ]
 
 
+TIMING_BUDGET_SECONDS = 10.0
+
+
+def _build_synthetic_large_source(target_lines: int = 20000) -> str:
+    """Build a synthetic Swift file of nested closures for the linear-time guard."""
+    block = (
+        "func benchBlock_{i}(flag: Bool) async {{\n"
+        "    if flag {{\n"
+        "        items.forEach {{ item in\n"
+        "            let action = UIAction(title: \"Tap\") {{ _ in\n"
+        "                if item.isReady {{\n"
+        "                    work(value: item.id) {{ result in\n"
+        "                        switch result {{\n"
+        "                        case .ok:\n"
+        "                            update(item)\n"
+        "                        case .none:\n"
+        "                            break\n"
+        "                        }}\n"
+        "                    }}\n"
+        "                }}\n"
+        "            }}\n"
+        "            _ = action\n"
+        "        }}\n"
+        "    }}\n"
+        "}}\n\n"
+    )
+    blocks = target_lines // 20
+    return "".join(block.format(i=i) for i in range(blocks))
+
+
 def run_tests() -> int:
     failures = []
 
@@ -707,11 +753,27 @@ def run_tests() -> int:
     ):
         failures.append("FAIL [allowlist] ShellUI-relative allowlist for init should suppress violation")
 
+    synthetic_src = _build_synthetic_large_source(20000)
+    t0 = time.monotonic()
+    synthetic_violations = lint.scan_source(synthetic_src, rel_repo="SyntheticLarge.swift")
+    elapsed = time.monotonic() - t0
+    if synthetic_violations:
+        failures.append(
+            f"FAIL [timing] synthetic 20k-line file produced unexpected violations: {synthetic_violations[:3]!r}"
+        )
+    if elapsed > TIMING_BUDGET_SECONDS:
+        failures.append(
+            f"FAIL [timing] synthetic 20k-line scan took {elapsed:.2f}s (budget {TIMING_BUDGET_SECONDS:.1f}s)"
+        )
+
     if failures:
         for line in failures:
             print(line, file=sys.stderr)
         return 1
-    print(f"pane_gate_lint_test: ok ({len(POSITIVE_CASES)} positive, {len(NEGATIVE_CASES)} negative, allowlist)")
+    print(
+        f"pane_gate_lint_test: ok ({len(POSITIVE_CASES)} positive, "
+        f"{len(NEGATIVE_CASES)} negative, allowlist, 20k-line {elapsed:.2f}s)"
+    )
     return 0
 
 

@@ -79,7 +79,9 @@ fi
 # Fixed sleeps in tests only go down: a sleep before a check fails on a loaded test Mac.
 python3 scripts/lib/test_sleeps.py || exit 2
 # Deferred work in PlainKit and Plain must change the side pane only with `cause: .late(...)`.
+pane_lint_start=$(date +%s)
 python3 scripts/lib/pane_gate_lint.py || exit 2
+echo "pane gate lint: $(( $(date +%s) - pane_lint_start )) s"
 python3 scripts/lib/pane_gate_lint_test.py || exit 2
 # Frameworks the app loads on first use, never at launch: an import in any app source links the
 # framework, and dyld then loads it before main on every launch (docs/decisions.md, "PassKit

@@ -43,6 +43,9 @@ Limits:
   - Unlabeled `.user)` without `cause:` or `PaneCause.` is checked only when the enclosing call
     matches a known pane mutator name, to avoid false positives on unrelated Swift enums.
   - `addAction(` is treated as a user-input opener even on non-UIControl APIs (e.g. UIUpdateLink).
+  - Opener and callee look-backs inspect a bounded window (`LOOKBACK_WINDOW = 512` chars before
+    `{` or `(`, and up to `PAREN_LOOKBACK_WINDOW = 4096` chars across an enclosing `(...)`
+    argument list) so scanning stays linear in file size.
 """
 import bisect
 import os
@@ -86,6 +89,50 @@ TOKEN = re.compile(
 )
 
 DEFERRED_SUFFIXES = ("Completion", "Handler", "Ended", "Finished")
+
+# Bounded look-back window (characters) before `{` or `(` for end-anchored opener/callee regexes.
+# Keeps every per-brace check O(1) instead of scanning the entire file prefix.
+LOOKBACK_WINDOW = 512
+# Extended bound used only when walking back across a long `(...)` argument list (e.g. multi-line
+# `UIView.animate(animations: { ... }) { ... }`) or finding an enclosing call's `(`.
+PAREN_LOOKBACK_WINDOW = 4096
+
+_DEFERRED_DIRECT_IDENTS = frozenset({
+    "afterSheetsClose", "closeSheet", "setCompletionBlock", "sink", "completionHandler",
+})
+_DEFERRED_PAREN_IDENTS = frozenset({
+    "asyncAfter", "afterSheetsClose", "closeSheet", "setCompletionBlock",
+    "loadObject", "loadItem", "sink", "completionHandler",
+})
+_DEFERRED_POS_IDENTS = frozenset({
+    "async", "asyncAfter", "afterSheetsClose", "closeSheet",
+    "setCompletionBlock", "loadObject", "loadItem", "sink", "completionHandler",
+})
+
+# Precompiled regexes (never recompile or pass raw pattern strings inside per-token hot paths).
+_RE_CALLEE = re.compile(
+    r"([A-Za-z_][A-Za-z0-9_]*(?:[?!]?\s*\.\s*[A-Za-z_][A-Za-z0-9_]*)*)$"
+)
+_RE_CALLEE_STRIP = re.compile(r"[?!\s]+")
+_RE_TRAILING_IDENT = re.compile(r"\b([A-Za-z_][A-Za-z0-9_]*)$")
+_RE_PRIMARY_ACTION_COLON = re.compile(r"\bprimaryAction\s*:$")
+_RE_HANDLER_COLON = re.compile(r"\bhandler\s*:$")
+_RE_ON_ASSIGN = re.compile(r"\b(on[A-Z][A-Za-z0-9_]*)\s*(?<![=!<>])=$")
+_RE_TYPED_ON_ASSIGN = re.compile(
+    r"\b(?:var|let)\s+(on[A-Z][A-Za-z0-9_]*)\s*:[^={;\n]{1,512}(?<![=!<>])=$"
+)
+_RE_LABEL_COLON = re.compile(r"\b([A-Za-z_][A-Za-z0-9_]*)\s*:$")
+_RE_TASK_DETACHED = re.compile(r"\bTask\.detached$")
+_RE_DOT_ASYNC = re.compile(r"\.\s*async$")
+_RE_FUNC_OR_GET_ASYNC = re.compile(r"(?:\)|\bget)\s+async$")
+_RE_UIVIEW_OR_MOTION_ANIMATE = re.compile(r"\b(?:UIView|Motion)\.(?:animate|crossfade)$")
+_RE_ANIMATED = re.compile(r"\banimated\s*:")
+_RE_FOR_NAME = re.compile(r"\bforName\s*:")
+_RE_ANIMATIONS_OR_CHANGES = re.compile(r"\b(?:animations|changes)\s*:")
+_RE_FUNC_NAME = re.compile(r"\s+([A-Za-z_][A-Za-z0-9_]*)")
+_RE_INIT_HEADER = re.compile(r"\s*[?!]?\s*(?:<[^>]+>\s*)?\(")
+_RE_COLON = re.compile(r"\s*:")
+_RE_WHITESPACE = re.compile(r"\s+")
 
 
 def _skip_string(src: str, i: int, out: list, hashes: int, multiline: bool) -> int:
@@ -208,10 +255,10 @@ def strip_comments_and_strings(src: str) -> str:
     return "".join(out)
 
 
-def find_matching_open_paren(text: str, close_pos: int) -> int:
+def find_matching_open_paren(text: str, close_pos: int, min_pos: int = 0) -> int:
     depth = 0
     i = close_pos
-    while i >= 0:
+    while i >= min_pos:
         ch = text[i]
         if ch == ")":
             depth += 1
@@ -223,24 +270,40 @@ def find_matching_open_paren(text: str, close_pos: int) -> int:
     return -1
 
 
+def _before_matching_paren(clean: str, win_start: int, prefix: str):
+    """For a `prefix` ending in `)`, return `(before, args_start, args_end)` or None."""
+    close_p = win_start + len(prefix) - 1
+    open_p_local = find_matching_open_paren(prefix, len(prefix) - 1)
+    if open_p_local >= 0:
+        open_p = win_start + open_p_local
+    else:
+        # Long argument list (e.g. multi-line `UIView.animate(animations: { ... })`):
+        # extend only the paren walk up to PAREN_LOOKBACK_WINDOW, then bound `before`.
+        open_p = find_matching_open_paren(
+            clean, close_p, min_pos=max(0, close_p - PAREN_LOOKBACK_WINDOW)
+        )
+        if open_p < 0:
+            return None
+    before = clean[max(0, open_p - LOOKBACK_WINDOW):open_p].rstrip()
+    return (before, open_p + 1, close_p)
+
+
 def enclosing_call(clean: str, pos: int):
     """Return `(callee, open_paren_pos)` for the immediately enclosing `callee(...)` call, or None."""
     p = b = c = 0
     i = pos - 1
-    while i >= 0:
+    min_pos = max(0, pos - PAREN_LOOKBACK_WINDOW)
+    while i >= min_pos:
         ch = clean[i]
         if ch == ")":
             p += 1
         elif ch == "(":
             if p == 0 and b == 0 and c == 0:
-                before = clean[:i].rstrip()
-                m = re.search(
-                    r"([A-Za-z_][A-Za-z0-9_]*(?:[?!]?\s*\.\s*[A-Za-z_][A-Za-z0-9_]*)*)$",
-                    before,
-                )
+                before = clean[max(0, i - LOOKBACK_WINDOW):i].rstrip()
+                m = _RE_CALLEE.search(before)
                 if not m:
                     return None
-                callee = re.sub(r"[?!\s]+", "", m.group(1))
+                callee = _RE_CALLEE_STRIP.sub("", m.group(1))
                 return (callee, i)
             if p > 0:
                 p -= 1
@@ -268,34 +331,44 @@ def enclosing_call(clean: str, pos: int):
 
 def user_input_opener(clean: str, brace_pos: int):
     """Return the user-input closure label if `{` at `brace_pos` opens an allowed user-input closure."""
-    prefix = clean[:brace_pos].rstrip()
+    win_start = max(0, brace_pos - LOOKBACK_WINDOW)
+    prefix = clean[win_start:brace_pos].rstrip()
     if not prefix:
         return None
-    if re.search(r"\bUIAction$", prefix):
-        return "UIAction"
-    if re.search(r"\baddAction$", prefix):
-        return "addAction"
-    if re.search(r"\bprimaryAction(?:\s*:)?$", prefix):
-        return "primaryAction"
-    if re.search(r"\bhandler\s*:$", prefix):
-        call = enclosing_call(clean, brace_pos)
-        if call is not None:
-            tail = call[0].split(".")[-1]
-            if tail == "UIAction":
-                return "UIAction(handler:)"
-            if tail == "addAction":
-                return "addAction("
-    if prefix.endswith(")"):
-        open_p = find_matching_open_paren(prefix, len(prefix) - 1)
-        if open_p >= 0:
-            before = prefix[:open_p].rstrip()
-            if re.search(r"\bUIAction$", before):
-                return "UIAction("
-            if re.search(r"\baddAction$", before):
-                return "addAction("
-            if re.search(r"\bprimaryAction$", before):
-                return "primaryAction"
-    if prefix.endswith(("(", ",")):
+    last = prefix[-1]
+    if last == ":":
+        if _RE_PRIMARY_ACTION_COLON.search(prefix):
+            return "primaryAction"
+        if _RE_HANDLER_COLON.search(prefix):
+            call = enclosing_call(clean, brace_pos)
+            if call is not None:
+                tail = call[0].split(".")[-1]
+                if tail == "UIAction":
+                    return "UIAction(handler:)"
+                if tail == "addAction":
+                    return "addAction("
+        return None
+    if last.isalnum() or last == "_":
+        m = _RE_TRAILING_IDENT.search(prefix)
+        if m:
+            ident = m.group(1)
+            if ident in ("UIAction", "addAction", "primaryAction"):
+                return ident
+        return None
+    if last == ")":
+        paren = _before_matching_paren(clean, win_start, prefix)
+        if paren is not None:
+            m = _RE_TRAILING_IDENT.search(paren[0])
+            if m:
+                ident = m.group(1)
+                if ident == "UIAction":
+                    return "UIAction("
+                if ident == "addAction":
+                    return "addAction("
+                if ident == "primaryAction":
+                    return "primaryAction"
+        return None
+    if last in ("(", ","):
         call = enclosing_call(clean, brace_pos)
         if call is not None:
             tail = call[0].split(".")[-1]
@@ -306,112 +379,109 @@ def user_input_opener(clean: str, brace_pos: int):
 
 def deferred_opener(clean: str, brace_pos: int):
     """Return the deferred-closure reason if `{` at `brace_pos` opens a tracked deferred closure."""
-    prefix = clean[:brace_pos].rstrip()
+    win_start = max(0, brace_pos - LOOKBACK_WINDOW)
+    prefix = clean[win_start:brace_pos].rstrip()
     if not prefix:
         return None
+    last = prefix[-1]
 
     # 1. `onOpen...` / `on...` property assignments (`= {`) or typed `var`/`let` declarations.
-    m = re.search(r"\b(on[A-Z][A-Za-z0-9_]*)\s*(?<![=!<>])=$", prefix)
-    if not m:
-        m = re.search(r"\b(?:var|let)\s+(on[A-Z][A-Za-z0-9_]*)\s*:[^={;\n]+(?<![=!<>])=$", prefix)
-    if m:
-        return f"{m.group(1)} ="
+    if last == "=":
+        if len(prefix) >= 2 and prefix[-2] in "=!<>":
+            return None
+        m = _RE_ON_ASSIGN.search(prefix)
+        if not m:
+            m = _RE_TYPED_ON_ASSIGN.search(prefix)
+        if m:
+            return f"{m.group(1)} ="
+        return None
 
     # 2. Labeled closure parameters (`completion:`, `completionHandler:`, `execute:`, `using:`, ...).
-    m = re.search(r"\b([A-Za-z_][A-Za-z0-9_]*)\s*:$", prefix)
-    if m:
-        label = m.group(1)
-        if label == "completion":
-            return "completion:"
-        if label == "completionHandler":
-            return "completionHandler"
-        if label in ("receiveValue", "receiveCompletion"):
-            return "sink"
-        if label.endswith(DEFERRED_SUFFIXES):
-            return f"{label}:"
-        if label == "execute":
-            call = enclosing_call(clean, brace_pos)
-            if call is not None:
-                tail = call[0].split(".")[-1]
-                if tail in ("async", "asyncAfter"):
-                    return tail
-        if label == "using":
-            call = enclosing_call(clean, brace_pos)
-            if call is not None and call[0].split(".")[-1] == "addObserver":
-                if re.search(r"\bforName\s*:", clean[call[1] + 1:brace_pos]):
-                    return "addObserver(forName:"
-        if label == "operation":
-            call = enclosing_call(clean, brace_pos)
-            if call is not None:
-                if call[0].endswith("Task.detached"):
-                    return "Task.detached"
-                if call[0].split(".")[-1] == "Task":
-                    return "Task"
+    if last == ":":
+        m = _RE_LABEL_COLON.search(prefix)
+        if m:
+            label = m.group(1)
+            if label == "completion":
+                return "completion:"
+            if label == "completionHandler":
+                return "completionHandler"
+            if label in ("receiveValue", "receiveCompletion"):
+                return "sink"
+            if label.endswith(DEFERRED_SUFFIXES):
+                return f"{label}:"
+            if label == "execute":
+                call = enclosing_call(clean, brace_pos)
+                if call is not None:
+                    tail = call[0].split(".")[-1]
+                    if tail in ("async", "asyncAfter"):
+                        return tail
+            if label == "using":
+                call = enclosing_call(clean, brace_pos)
+                if call is not None and call[0].split(".")[-1] == "addObserver":
+                    if _RE_FOR_NAME.search(clean, call[1] + 1, brace_pos):
+                        return "addObserver(forName:"
+            if label == "operation":
+                call = enclosing_call(clean, brace_pos)
+                if call is not None:
+                    if call[0].endswith("Task.detached"):
+                        return "Task.detached"
+                    if call[0].split(".")[-1] == "Task":
+                        return "Task"
+        return None
 
     # 3. Direct trailing closure without `(...)`.
-    if re.search(r"\bTask\.detached$", prefix):
-        return "Task.detached"
-    if re.search(r"\bTask$", prefix):
-        return "Task"
-    if re.search(r"\.\s*async$", prefix):
-        return "async"
-    if re.search(r"\basync$", prefix) and not re.search(r"(?:\)|\bget)\s+async$", prefix):
-        return "async"
-    if re.search(r"\bafterSheetsClose$", prefix):
-        return "afterSheetsClose"
-    if re.search(r"\bcloseSheet$", prefix):
-        return "closeSheet"
-    if re.search(r"\bsetCompletionBlock$", prefix):
-        return "setCompletionBlock"
-    if re.search(r"\bsink$", prefix):
-        return "sink"
-    if re.search(r"\bcompletionHandler$", prefix):
-        return "completionHandler"
-    m = re.search(r"\b([A-Za-z_][A-Za-z0-9_]*(?:Completion|Handler|Ended|Finished))$", prefix)
-    if m:
-        return m.group(1)
+    if last.isalnum() or last == "_":
+        m = _RE_TRAILING_IDENT.search(prefix)
+        if m:
+            ident = m.group(1)
+            if ident == "detached":
+                if _RE_TASK_DETACHED.search(prefix):
+                    return "Task.detached"
+                return None
+            if ident == "Task":
+                return "Task"
+            if ident == "async":
+                if _RE_DOT_ASYNC.search(prefix) or not _RE_FUNC_OR_GET_ASYNC.search(prefix):
+                    return "async"
+                return None
+            if ident in _DEFERRED_DIRECT_IDENTS:
+                return ident
+            if ident.endswith(DEFERRED_SUFFIXES):
+                return ident
+        return None
 
     # 4. Trailing closure after `(...)`.
-    if prefix.endswith(")"):
-        open_p = find_matching_open_paren(prefix, len(prefix) - 1)
-        if open_p >= 0:
-            before = prefix[:open_p].rstrip()
-            args = prefix[open_p + 1:-1]
-            if re.search(r"\bTask\.detached$", before):
-                return "Task.detached"
-            if re.search(r"\bTask$", before):
-                return "Task"
-            if re.search(r"\.\s*async$", before) or re.search(r"\basync$", before):
-                return "async"
-            if re.search(r"\basyncAfter$", before):
-                return "asyncAfter"
-            if re.search(r"\bafterSheetsClose$", before):
-                return "afterSheetsClose"
-            if re.search(r"\bcloseSheet$", before):
-                return "closeSheet"
-            if re.search(r"\bdismiss$", before) and re.search(r"\banimated\s*:", args):
-                return "dismiss(animated:)"
-            if re.search(r"\bsetCompletionBlock$", before):
-                return "setCompletionBlock"
-            if re.search(r"\bloadObject$", before):
-                return "loadObject"
-            if re.search(r"\bloadItem$", before):
-                return "loadItem"
-            if re.search(r"\bsink$", before):
-                return "sink"
-            if re.search(r"\baddObserver$", before) and re.search(r"\bforName\s*:", args):
-                return "addObserver(forName:"
-            if re.search(r"\bcompletionHandler$", before):
-                return "completionHandler"
-            if re.search(r"\b(?:UIView|Motion)\.(?:animate|crossfade)$", before):
-                if re.search(r"\b(?:animations|changes)\s*:", args):
-                    return "completion:"
-            m = re.search(r"\b([A-Za-z_][A-Za-z0-9_]*(?:Completion|Handler|Ended|Finished))$", before)
+    if last == ")":
+        paren = _before_matching_paren(clean, win_start, prefix)
+        if paren is not None:
+            before, args_start, args_end = paren
+            m = _RE_TRAILING_IDENT.search(before)
             if m:
-                return m.group(1)
+                ident = m.group(1)
+                if ident == "detached":
+                    if _RE_TASK_DETACHED.search(before):
+                        return "Task.detached"
+                    return None
+                if ident == "Task":
+                    return "Task"
+                if ident == "async":
+                    return "async"
+                if ident in _DEFERRED_PAREN_IDENTS:
+                    return ident
+                if ident == "dismiss" and _RE_ANIMATED.search(clean, args_start, args_end):
+                    return "dismiss(animated:)"
+                if ident == "addObserver" and _RE_FOR_NAME.search(clean, args_start, args_end):
+                    return "addObserver(forName:"
+                if ident in ("animate", "crossfade"):
+                    if _RE_UIVIEW_OR_MOTION_ANIMATE.search(before):
+                        if _RE_ANIMATIONS_OR_CHANGES.search(clean, args_start, args_end):
+                            return "completion:"
+                if ident.endswith(DEFERRED_SUFFIXES):
+                    return ident
+        return None
 
     # 5. Positional closure argument directly inside `(...)`.
-    if prefix.endswith(("(", ",")):
+    if last in ("(", ","):
         call = enclosing_call(clean, brace_pos)
         if call is not None:
             callee, open_p = call
@@ -420,14 +490,11 @@ def deferred_opener(clean: str, brace_pos: int):
                 return "Task.detached"
             if tail == "Task":
                 return "Task"
-            if tail in (
-                "async", "asyncAfter", "afterSheetsClose", "closeSheet",
-                "setCompletionBlock", "loadObject", "loadItem", "sink", "completionHandler",
-            ):
+            if tail in _DEFERRED_POS_IDENTS:
                 return tail
-            if tail == "dismiss" and re.search(r"\banimated\s*:", clean[open_p + 1:brace_pos]):
+            if tail == "dismiss" and _RE_ANIMATED.search(clean, open_p + 1, brace_pos):
                 return "dismiss(animated:)"
-            if tail == "addObserver" and re.search(r"\bforName\s*:", clean[open_p + 1:brace_pos]):
+            if tail == "addObserver" and _RE_FOR_NAME.search(clean, open_p + 1, brace_pos):
                 return "addObserver(forName:"
             if tail.endswith(DEFERRED_SUFFIXES):
                 return tail
@@ -550,11 +617,13 @@ def scan_source(src: str, rel_repo: str = "<snippet>", rel_shell=None, allowed: 
                 pending_func = None
         elif tok == "func":
             if paren_depth == 0:
-                nm = re.match(r"\s+([A-Za-z_][A-Za-z0-9_]*)", clean[m.end():])
+                nm = _RE_FUNC_NAME.match(clean, m.end())
                 pending_func = (nm.group(1), False) if nm else None
         elif tok == "init":
             if paren_depth == 0:
-                if (pos == 0 or clean[pos - 1] != ".") and re.match(r"\s*[?!]?\s*(?:<[^>]+>\s*)?\(", clean[m.end():]):
+                if (pos == 0 or clean[pos - 1] != ".") and _RE_INIT_HEADER.match(
+                    clean, m.end(), min(len(clean), m.end() + LOOKBACK_WINDOW)
+                ):
                     pending_func = ("init", False)
                 elif pending_func is not None and pending_func[1]:
                     pending_func = None
@@ -585,7 +654,7 @@ def scan_source(src: str, rel_repo: str = "<snippet>", rel_shell=None, allowed: 
         elif tok == "await":
             if pos > 0 and clean[pos - 1] == ".":
                 continue
-            if re.match(r"\s*:", clean[m.end():]):
+            if _RE_COLON.match(clean, m.end()):
                 continue
             for frame in reversed(stack):
                 if frame["kind"] in ("func", "deferred", "user_input", "closure"):
@@ -593,7 +662,7 @@ def scan_source(src: str, rel_repo: str = "<snippet>", rel_shell=None, allowed: 
                     break
         else:
             # One of the `.user` cause forms.
-            tok_compact = re.sub(r"\s+", " ", tok).strip()
+            tok_compact = _RE_WHITESPACE.sub(" ", tok).strip()
             if tok_compact.startswith("."):
                 # Bare `.user)` without `cause:` or `PaneCause.`: only flag inside a pane mutator call.
                 call = enclosing_call(clean, pos)

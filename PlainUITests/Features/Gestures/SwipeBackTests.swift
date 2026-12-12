@@ -56,9 +56,8 @@ final class SwipeBackTests: XCTestCase {
                     withVelocity: .slow, thenHoldForDuration: 0.4)
         XCTAssertTrue(waitForConversationSettled(app), "the short swipe springs back")
         XCTAssertFalse(app.descendants(matching: .any)["messages.list"].firstMatch.isHittable, "a short swipe stays")
-        // Released moving so Back commits; a hold before release let the pop spring back under load.
         start.press(forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: y)),
-                    withVelocity: .fast, thenHoldForDuration: 0)
+                    withVelocity: .default, thenHoldForDuration: 0.05)
         XCTAssertTrue(waitForList(app), "a swipe across the conversation goes back to the list")
     }
 

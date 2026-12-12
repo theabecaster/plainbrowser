@@ -764,7 +764,9 @@ for a claim an attempt marked: its first attempt's database change rolled back, 
 takes the same path and reports the same effects, its bucket step included (the `banned/` object
 written or removed again, which is harmless). A repair a marked attempt already made (a missing
 object written, a leftover one removed) is made again by the resume whatever the bucket holds
-now, so its effects keep that bucket step.
+now, so its effects keep that bucket step. Whether an attempt marked the claim is read again in
+each of the resume's transactions, under the account's lock: a resume that waited there on an
+attempt that marked the claim and then failed repeats that attempt's repair too.
 
 After a resume refused because its own effects differ: a claim an attempt marked stays pending
 and marked, with no new row (send the resume again with its digest once what it would do is what

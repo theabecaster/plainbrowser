@@ -685,10 +685,13 @@ extension MessagesEngine {
             return conversation
         }
 
+        guard !batchIsStale else { return nil }
         // A conversation that can't be verified stays so: a later row never builds it again.
-        if try await store.read({ db in
+        let isUnverifiable = try await store.read({ db in
             try db.int("SELECT 1 FROM conversation WHERE server_id = ? AND state = ?", [conversation.uuidString, StoredConversationState.unverifiable.rawValue])
-        }) != nil {
+        }) != nil
+        guard !batchIsStale else { return nil }
+        if isUnverifiable {
             try await store.write { db in try self.commitQueue(row.q, in: db) }
             return nil
         }
@@ -1159,6 +1162,7 @@ extension MessagesEngine {
         for held in rows where !stopped.contains(held.conversation) {
             guard !batchIsStale else { return moved }
             guard let conversation = ID16(uuidString: held.conversation), var chain = await chain(of: conversation) else {
+                guard !batchIsStale else { return moved }
                 // A conversation that is gone or can't be verified applies nothing more.
                 stopped.insert(held.conversation)
                 await store.attempt("messages.dropHeld") { db -> Void in
@@ -1170,6 +1174,7 @@ extension MessagesEngine {
                 }
                 continue
             }
+            guard !batchIsStale else { return moved }
             guard let (c, sig) = SignedBlob.decode(held.change), let commit = try? SignedCommit(c: c, sig: sig) else {
                 await store.attempt("messages.dropUnreadableHeld") { db -> Void in try db.execute(sql: "DELETE FROM held_commit WHERE id = ?", arguments: [held.id]) }
                 continue

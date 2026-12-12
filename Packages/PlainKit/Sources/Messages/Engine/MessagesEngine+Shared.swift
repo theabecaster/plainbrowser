@@ -118,14 +118,16 @@ extension MessagesEngine: HandoffOutbox {
         }
         snapshotWriting = true
         defer { snapshotWriting = false }
-        repeat {
-            snapshotAgain = false
-            if snapshotForced {
-                snapshotForced = false
-                snapshotInputs = nil
-            }
-            await writeTrustSnapshotOnce()
-        } while snapshotAgain
+        await MessagesEngine.$batchEpoch.withValue(nil) {
+            repeat {
+                snapshotAgain = false
+                if snapshotForced {
+                    snapshotForced = false
+                    snapshotInputs = nil
+                }
+                await writeTrustSnapshotOnce()
+            } while snapshotAgain
+        }
     }
 
     /// The trust snapshot: the pins and accepted lists, the conversations (most recently active

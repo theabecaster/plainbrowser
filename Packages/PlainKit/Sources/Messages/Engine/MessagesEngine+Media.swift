@@ -197,7 +197,7 @@ extension MessagesEngine {
     /// Starts the uploads and downloads that are due, and sets a wake for the next retry.
     func kickTransfers() {
         guard store != nil, token != nil, session?.enrolled == true else { return }
-        Task { await self.startDueTransfers() }
+        Task { await MessagesEngine.$batchEpoch.withValue(nil) { await self.startDueTransfers() } }
     }
 
     private func startDueTransfers() async {
@@ -979,6 +979,7 @@ extension MessagesEngine {
 
     /// Rows committed by a batch: their downloads queue up.
     func startLoads(_ rows: [Int64], conversation: ID16) {
+        guard !batchIsStale else { return }
         for row in rows where loadTasks[row] == nil && !loadQueue.contains(row) { loadQueue.append(row) }
         startQueuedLoads()
     }
@@ -1007,17 +1008,21 @@ extension MessagesEngine {
     }
 
     private func startQueuedLoads() {
+        guard !batchIsStale else { return }
         while loadTasks.count < FixedChoices.messagesMaxDownloads, !loadQueue.isEmpty {
             let row = loadQueue.removeFirst()
             guard loadTasks[row] == nil else { continue }
-            loadTasks[row] = Task { await self.download(row) }
+            loadTasks[row] = Task { await MessagesEngine.$batchEpoch.withValue(nil) { await self.download(row) } }
         }
     }
 
     private func download(_ row: Int64) async {
+        let epoch = currentBatchEpoch
         defer {
-            loadTasks[row] = nil
-            startQueuedLoads()
+            if !batchIsStale, currentBatchEpoch == epoch, !Task.isCancelled {
+                loadTasks[row] = nil
+                startQueuedLoads()
+            }
         }
         guard let store, let token, let folder = attachmentsFolder() else { return }
         let now = nowMs

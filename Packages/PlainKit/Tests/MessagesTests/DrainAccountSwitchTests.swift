@@ -455,6 +455,163 @@ import Testing
         await device.engine.setActive(false)
         await device.probe.stop()
     }
+
+    @Test func aSessionInvalidatedMidBatchWritesNothingMore() async throws {
+        let server = FakeServer()
+        let device = await TestDevice.make(transport: server, baseURL: Self.base, secret: "x")
+        try await device.signUp(name: "ana", handle: "ana")
+        await device.engine.setActive(true)
+        try await eventually("ana connected") { await device.probe.connection == .connected }
+
+        // Stop Ana's stream so both queued rows stay in the queue for `drainQueue` to fetch.
+        try await device.engine.closeForTest()
+        await server.dropStreams()
+
+        let first = ID16.random(), second = ID16.random()
+        let now = await device.engine.nowMs
+        await server.inject([
+            "kind": "block", "at": now, "account_id": first.uuidString, "blocked": true,
+        ], to: "ana")
+        await server.inject([
+            "kind": "block", "at": now, "account_id": second.uuidString, "blocked": true,
+        ], to: "ana")
+
+        // Let the first row handle under Ana, then hold right before the second row.
+        let gate = RowGate(holdOnCall: 2)
+        let staleFlag = DrainBatchStaleFlag()
+        await device.engine.setQueueRowBeforeHandle {
+            await gate.pass()
+            if await device.engine.batchIsStale { await staleFlag.mark() }
+        }
+        let drain = Task { await device.engine.drainQueue() }
+        try await eventually("held before the second row") { await gate.isHeld }
+
+        let store = try #require(await device.engine.store)
+        let committedBefore = await device.engine.committedQueue()
+        let epochBefore = await device.engine.currentBatchEpoch
+        #expect(committedBefore >= 1)
+        let blocksBefore = try await store.read { db in try String.fetchAll(db, sql: "SELECT account_id FROM block") }
+        #expect(blocksBefore == [first.uuidString])
+
+        // Invalidate Ana's session on the server and let another request trigger `session_invalid`
+        // while the batch is held mid-flight.
+        await server.expireSessions(of: "ana")
+        _ = try? await device.engine.banRule()
+        try await eventually("sign in again") { await device.probe.account == .signInAgain }
+        #expect(await device.engine.token == nil)
+        #expect(await device.engine.currentBatchEpoch > epochBefore)
+
+        // Release the held batch: the second row must not apply and `queue_committed` must not move.
+        await device.engine.setQueueRowBeforeHandle(nil)
+        await gate.release()
+        let drained = await drain.value
+        #expect(!drained)
+        #expect(await staleFlag.value)
+
+        let blocksAfter = try await store.read { db in try String.fetchAll(db, sql: "SELECT account_id FROM block") }
+        let committedAfter = await device.engine.committedQueue()
+        #expect(blocksAfter == [first.uuidString])
+        #expect(committedAfter == committedBefore)
+
+        await device.engine.setActive(false)
+        await device.probe.stop()
+    }
+
+    @Test func aCommitWaitingOnItsChainNeverMovesTheNextCursor() async throws {
+        let server = FakeServer()
+        let directory = FileManager.default.temporaryDirectory.appending(path: "plain-messages-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let anaSecrets = InMemorySecretStore()
+        let ana = await TestDevice.make(transport: server, baseURL: Self.base, secret: "x", secrets: anaSecrets, directory: directory)
+        let carla = await TestDevice.make(transport: server, baseURL: Self.base, secret: "x")
+        try await ana.signUp(name: "ana", handle: "ana")
+        try await carla.signUp(name: "carla", handle: "carla")
+        await ana.engine.setActive(true)
+        await carla.engine.setActive(true)
+        try await eventually("ana and carla connected") {
+            let a = await ana.probe.connection, c = await carla.probe.connection
+            return a == .connected && c == .connected
+        }
+
+        // Settle one DM message so Ana stores the conversation and Carla's create commit.
+        let anaID = await ana.accountID
+        let carlaID = await carla.accountID
+        let conversation = try await carla.engine.openConversation(withAccount: anaID)
+        _ = await carla.send("seed", in: conversation)
+        try await eventually("ana receives seed and acknowledges it") {
+            let delivered = await carla.item("seed", in: conversation)?.delivery == .delivered
+            let queued = await server.queuedEnvelopes("ana") == 0
+            return delivered && queued
+        }
+        try await carla.engine.closeForTest()
+        await carla.probe.stop()
+
+        let conversationUUID = try #require(ID16(uuidString: conversation))
+        let firstStore = try #require(await ana.engine.store)
+        let commitBlob = try #require(try await firstStore.read { db in
+            try Data.fetchOne(
+                db,
+                sql: "SELECT mc.change FROM membership_change mc JOIN conversation c ON c.id = mc.conversation_id WHERE c.server_id = ? ORDER BY mc.version LIMIT 1",
+                arguments: [conversation]
+            )
+        })
+        let decoded = try #require(SignedBlob.decode(commitBlob))
+        let signedCommit = try SignedCommit(c: decoded.0, sig: decoded.1)
+
+        try await ana.engine.closeForTest()
+        await server.dropStreams()
+        // Drop Carla's stored pin so the reopened engine must fetch Carla's device list in `chain(of:)`.
+        try await firstStore.write { db in
+            try db.execute(sql: "UPDATE contact SET trust_record = NULL, device_list = NULL WHERE account_id = ?", arguments: [carlaID])
+            try db.execute(sql: "DELETE FROM contact_list WHERE contact_id = (SELECT id FROM contact WHERE account_id = ?)", arguments: [carlaID])
+        }
+        await ana.engine.closeStore()
+        await ana.probe.stop()
+
+        let reopened = await TestDevice.make(transport: server, baseURL: Self.base, secret: "x", secrets: anaSecrets, directory: directory)
+        try await eventually("ana reopened") { await reopened.probe.account.isReady }
+
+        // Queue a commit row for the conversation and hold `chain(of:)` on Carla's device-list fetch.
+        await server.injectCommit(conversationUUID, commit: signedCommit, to: "ana")
+        let devicesPath = "/v1/accounts/\(carlaID)/devices"
+        await server.hold(devicesPath)
+        let drain = Task { await reopened.engine.drainQueue() }
+        try await eventually("ana's chain lookup is waiting on carla's devices") {
+            await server.waitingCount(devicesPath) == 1
+        }
+
+        // Expire Ana's old session and sign Ana back in as a returning device: enroll reuses the
+        // same store and resets `queue_committed` to 0. Hold `/v1/queue` so the returning device's
+        // own stream does not advance the cursor.
+        await server.expireSessions(of: "ana")
+        await server.hold("/v1/queue")
+        try await reopened.engine.signInForDevelopment(name: "ana")
+        try await eventually("ana re-enrolled") { await reopened.probe.account.isReady }
+
+        let returnedStore = try #require(await reopened.engine.store)
+        #expect(await reopened.engine.committedQueue() == 0)
+
+        // Mark the conversation unverifiable in the reused store so the stale `handleCommit` falls
+        // into the unverifiable-conversation commit write if it fails to recheck `batchIsStale`.
+        try await returnedStore.write { db in
+            try db.execute(
+                sql: "UPDATE conversation SET state = ? WHERE server_id = ?",
+                arguments: [StoredConversationState.unverifiable.rawValue, conversation]
+            )
+        }
+
+        // Release the held device-list fetch (now 401 under Ana's expired token): `chain(of:)`
+        // returns nil, and the stale `handleCommit` must not advance the returning device's cursor.
+        await server.release(devicesPath)
+        let drained = await drain.value
+        #expect(!drained)
+        #expect(await reopened.engine.committedQueue() == 0)
+
+        await reopened.engine.setActive(false)
+        await reopened.engine.stopLoops()
+        await server.release("/v1/queue")
+        await reopened.probe.stop()
+    }
 }
 
 /// Suspends `queueRowBeforeHandle` on one numbered call until released.
@@ -505,4 +662,10 @@ private actor DrainRecordingTransport: MessagesTransport {
     func stream(for request: URLRequest) async throws -> (HTTPURLResponse, AsyncThrowingStream<Data, any Error>) {
         try await inner.stream(for: request)
     }
+}
+
+/// Records whether a suspended queue batch observed `batchIsStale == true` upon resuming.
+private actor DrainBatchStaleFlag {
+    private(set) var value = false
+    func mark() { value = true }
 }

@@ -92,8 +92,10 @@ extension MessagesEngine {
         historyFlushScheduled = true
         let delay = config.historyUploadDelay
         Task {
-            try? await Task.sleep(for: .seconds(delay))
-            await self.runScheduledHistoryFlush()
+            await MessagesEngine.$batchEpoch.withValue(nil) {
+                try? await Task.sleep(for: .seconds(delay))
+                await self.runScheduledHistoryFlush()
+            }
         }
     }
 
@@ -122,7 +124,9 @@ extension MessagesEngine {
         repeat {
             historyFlushAgain = false
             historyFlushPasses &+= 1
-            await HistoryPass.$flushing.withValue(true) { await flushHistoryOnce() }
+            await MessagesEngine.$batchEpoch.withValue(nil) {
+                await HistoryPass.$flushing.withValue(true) { await flushHistoryOnce() }
+            }
             let pass = historyFlushPasses
             let ended = historyFlushWaiters.filter { $0.pass <= pass }
             historyFlushWaiters.removeAll { $0.pass <= pass }
@@ -515,7 +519,9 @@ extension MessagesEngine {
         repeat {
             historyReadAgain = false
             historyReadPasses &+= 1
-            await HistoryPass.$reading.withValue(true) { await readHistoryOnce() }
+            await MessagesEngine.$batchEpoch.withValue(nil) {
+                await HistoryPass.$reading.withValue(true) { await readHistoryOnce() }
+            }
             let pass = historyReadPasses
             let ended = historyReadWaiters.filter { $0.pass <= pass }
             historyReadWaiters.removeAll { $0.pass <= pass }

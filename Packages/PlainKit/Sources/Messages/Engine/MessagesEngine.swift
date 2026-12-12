@@ -158,22 +158,34 @@ actor MessagesEngine: MessagesBackend {
     nonisolated let clientHeader: String
 
     var session: StoredSession?
-    var token: String?
+    private var tokenStorage: String?
+    /// Moves on whenever `token` changes (set, replaced, or cleared); paired with `sessionEpoch`
+    /// and `storeEpoch` in `currentBatchEpoch` so invalidating a session makes any running queue
+    /// batch stale without disturbing `enroll`'s checks on `sessionEpoch`.
+    var tokenEpoch = 0
+    var token: String? {
+        get { tokenStorage }
+        set {
+            if tokenStorage != newValue { tokenEpoch += 1 }
+            tokenStorage = newValue
+        }
+    }
     /// Tests: the session file's writes fail (a full disk), so what must survive one is checked.
     var sessionFileWriteFails = false
     func setSessionFileWriteFails(_ value: Bool) { sessionFileWriteFails = value }
     private var storeStorage: MessagesStore?
     private var ownStorage: OwnIdentity?
-    /// Moves on with every assignment to `store` (nil included); paired with `sessionEpoch` in
-    /// `currentBatchEpoch` so any sign-in, erase, or store replacement makes an older queue batch
-    /// see nil `store` and `own` without disturbing `enroll`'s checks on `sessionEpoch`.
+    /// Moves on with every assignment to `store` (nil included); paired with `sessionEpoch` and
+    /// `tokenEpoch` in `currentBatchEpoch` so any sign-in, erase, token change, or store
+    /// replacement makes an older queue batch see nil `store` and `own` without disturbing
+    /// `enroll`'s checks on `sessionEpoch`.
     var storeEpoch = 0
     /// The `currentBatchEpoch` of the queue batch running on the current task, if any.
     @TaskLocal static var batchEpoch: Int? = nil
 
-    var currentBatchEpoch: Int { sessionEpoch + storeEpoch }
+    var currentBatchEpoch: Int { sessionEpoch + storeEpoch + tokenEpoch }
 
-    /// True when the current task runs a queue batch whose session or store has since changed.
+    /// True when the current task runs a queue batch whose session, store, or token has since changed.
     var batchIsStale: Bool {
         if let batch = Self.batchEpoch, batch != currentBatchEpoch { return true }
         return false

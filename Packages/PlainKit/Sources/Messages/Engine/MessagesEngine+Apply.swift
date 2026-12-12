@@ -795,6 +795,7 @@ extension MessagesEngine {
                     )
                 } catch { continue }
             }
+            guard !batchIsStale else { return }
             // Lost, it is applied again at the next start, which sets the same effect again.
             await store.attempt("messages.parkedDone") { db -> Void in try db.execute(sql: "DELETE FROM pending_effect WHERE id = ?", arguments: [id]) }
         }
@@ -878,7 +879,7 @@ extension MessagesEngine {
             for name in marked where !name.contains("..") && !named.contains(name) {
                 if await removeIfUnnamed(name, in: directory) == true, !copying { done.append(name) }
             }
-            if !done.isEmpty {
+            if !done.isEmpty, !batchIsStale {
                 let removed = done
                 // Lost, the next sweep finds the files gone and removes the records then.
                 await store.attempt("messages.fileRemovalDone") { db -> Void in

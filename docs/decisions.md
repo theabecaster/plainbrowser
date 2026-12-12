@@ -15268,12 +15268,16 @@ and from 75% to full size in one frame. Basement's pill moved at most 5.5 px a f
   ruling of 2026-12-11, from strips beside dev's: the head of a host cut at rest stayed blank
   until late in the widening, half the pill empty while the text hugged its end). The shared
   host's head is revealed at the glass's leading edge behind the same 18 pt fade it has at rest,
-  so the text's leading edge follows the glass's on every frame: the leads (the resting one's
-  symbol, the small pill's words) sit at that edge and cross over with the widening, the host
-  is cut after them and faded there, and the fade narrows to nothing as the head comes whole
+  so the text's leading edge follows the glass's on every frame (from where the resting label
+  starts, past Page Appearance's room, to the small pill's inset): the leads (the resting
+  one's symbol, the small pill's words) sit at that edge and cross over with the widening, the
+  host is cut after the lead's width as far as the crossover has gone and faded there, the
+  wider lead revealed from its start and faded at its end where the host's head fades in (so
+  the words never lie over the host), and each fade narrows to nothing as its text comes whole
   into the glass. Neither a mask nor a drawing per frame: the shared host is one image of the
   small pill's line drawn plain (`HostLabel.snapshot`, on the label backing's own pixels),
-  shown through strips of it a point wide (`HostReveal`, `FixedChoices.pillHostRevealStrip`)
+  and each lead likewise, shown through strips a point wide (`HostReveal`,
+  `FixedChoices.pillHostRevealStrip`)
   whose opacities make the fade, so it moves with only opacities changing. A strip's opacity is
   the ramp at its middle, at most a thirty-sixth off a smooth ramp; the strips tile the image's
   pixels (no edge antialiasing), so each pixel is drawn once. About 150 small layers for the

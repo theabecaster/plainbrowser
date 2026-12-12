@@ -398,9 +398,11 @@ struct AddressPillCollapseTests {
         /// Rounding: each layer's 8-bit drawing and its resampling.
         static let tolerance = 8.0 / 255
         /// Mid-crossover the fade is drawn in strips a point wide (`HostReveal`): a strip's
-        /// opacity is the ramp at its middle, so a column can be up to half a strip's share of
-        /// the fade off the smooth ramp (1/36 on 18 pt), on top of the rounding.
-        static let stepped = tolerance + 0.5 * FixedChoices.pillHostRevealStrip / FixedChoices.pillHostFadeWidth + 0.01
+        /// opacity is the ramp at its middle, a step of a strip's share of the fade (1/18) from
+        /// the next. A column's mean lies within half a step of the smooth ramp (run 19: within
+        /// 0.024); a pixel at a glyph's edge, resampled from two strips' columns, can be a whole
+        /// step off it (run 19: 0.094 at most). So a step, on top of the rounding, and 0.01.
+        static let stepped = tolerance + FixedChoices.pillHostRevealStrip / FixedChoices.pillHostFadeWidth + 0.01
 
         init?(
             pill: AddressPill, renderer: Renderer, frame: UIImage, widening e: CGFloat, wideWidth: CGFloat = 560, scale: CGFloat = 3,

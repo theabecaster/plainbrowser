@@ -257,10 +257,10 @@ final class AddressPill: UIView {
     var hostRevealLoadsForTest: Int { hostReveal.loadsForTest }
     var hostRevealScaleForTest: CGFloat { hostReveal.scaleForTest }
     /// The resting drawing while it stands in for the resting label (`restingLead`), else that label.
-    var restingHostDrawingView: UILabel { wideHostShown && !restingLead.isHidden ? restingLead : hostLabel }
+    var restingHostDrawingView: UILabel { wideHostShown && !restLeadReveal.isHidden ? restingLead : hostLabel }
     /// The small pill's drawing as shown: its lead while it stands in mid-crossover
     /// (`wideLead`), else the whole label.
-    var smallHostDrawingView: UILabel? { wideHostShown ? (wideLead.isHidden ? wideHost : wideLead) : nil }
+    var smallHostDrawingView: UILabel? { wideHostShown ? (wideLeadReveal.isHidden ? wideHost : wideLead) : nil }
     /// Whether the two drawings share a part (drawn once by `wideHostTail` while they cross over).
     var hostSharedForTest: Bool { wideHostShown && hostShareKey?.share != nil }
     /// The host labels a frame shows (not hidden, not clear), bottom first.
@@ -546,8 +546,23 @@ final class AddressPill: UIView {
         glass.contentView.insertSubview(view, aboveSubview: wideHostTail)
         return view
     }()
+    /// The leads as shown mid-crossover: `restingLead` and `wideLead` are drawn, never shown
+    /// themselves, and revealed so, each faded at its end where the host's head is cut.
+    private lazy var restLeadReveal: HostReveal = {
+        let view = HostReveal()
+        view.isHidden = true
+        glass.contentView.insertSubview(view, aboveSubview: hostReveal)
+        return view
+    }()
+    private lazy var wideLeadReveal: HostReveal = {
+        let view = HostReveal()
+        view.isHidden = true
+        glass.contentView.insertSubview(view, aboveSubview: restLeadReveal)
+        return view
+    }()
     private lazy var restingLead: HostLabel = {
         let label = Self.wideHostLabel()
+        label.onTraitRedraw = { [weak self] in self?.hostDrawingChanged() }
         glass.contentView.insertSubview(label, aboveSubview: hostLabel)
         return label
     }()
@@ -555,6 +570,7 @@ final class AddressPill: UIView {
     /// for the rest after the crossover) while the two cross over.
     private lazy var wideLead: HostLabel = {
         let label = Self.wideHostLabel()
+        label.onTraitRedraw = { [weak self] in self?.hostDrawingChanged() }
         glass.contentView.insertSubview(label, aboveSubview: wideHost)
         return label
     }()
@@ -664,7 +680,7 @@ final class AddressPill: UIView {
                 wideHost.transform = wideTransform
                 hostLabel.alpha = min(1, 2 * (1 - crossover))
                 wideHost.alpha = min(1, 2 * crossover)
-                for view in [restingLead, wideLead, hostReveal] as [UIView] where !view.isHidden { view.isHidden = true }
+                for view in [restLeadReveal, wideLeadReveal, hostReveal] where !view.isHidden { view.isHidden = true }
             }
             return
         }
@@ -717,16 +733,22 @@ final class AddressPill: UIView {
                 label.layer.displayIfNeeded()
             }
             wideHost.layer.displayIfNeeded()
-            if hostReveal.bounds != wideHost.bounds { hostReveal.bounds = wideHost.bounds }
-            if hostReveal.center != wideHost.center { hostReveal.center = wideHost.center }
-            // The image, made once: again only if the line drew again or the head needs more strips.
-            let cutOnLine = (cut - wideHost.center.x - wideTransform.tx) / m + wide / 2
-            let reach = cutOnLine + fade / m + 1
-            let loaded = hostReveal.source
-            if loaded == nil || loaded?.label != ObjectIdentifier(wideHostTail) || loaded?.generation != wideHostTail.drawGeneration
-                || loaded?.from != hostStart || (loaded?.to ?? 0) < reach {
-                hostReveal.load(wideHostTail, from: hostStart, to: max(reach, loaded?.to ?? 0))
+            // Each image made once: again only if its line drew again, or the head needs more
+            // strips. The host's strips start a point before its first letter (a glyph can reach
+            // past its origin); the leads are stripped whole.
+            func show(_ reveal: HostReveal, _ label: HostLabel, from: CGFloat, to: CGFloat) {
+                if reveal.bounds != label.bounds { reveal.bounds = label.bounds }
+                if reveal.center != label.center { reveal.center = label.center }
+                let loaded = reveal.source
+                if loaded == nil || loaded?.label != ObjectIdentifier(label) || loaded?.generation != label.drawGeneration
+                    || loaded?.from != from || (loaded?.to ?? 0) < to {
+                    reveal.load(label, from: from, to: max(to, loaded?.to ?? 0))
+                }
             }
+            let cutOnLine = (cut - wideHost.center.x - wideTransform.tx) / m + wide / 2
+            show(hostReveal, wideHostTail, from: hostStart - 1, to: cutOnLine + fade / m + 1)
+            show(restLeadReveal, restingLead, from: restLead.start - 1, to: restLead.start + restLead.width + 1)
+            show(wideLeadReveal, self.wideLead, from: wideLead.start - 1, to: wideLead.start + wideLead.width + 1)
             // At either rest, no crossover running (none yet, or all of it), one label alone:
             // the resting drawing or the small pill's, each whole. The shared drawing and the
             // leads show only while the two cross over, so a resting bar is the plain label by
@@ -735,24 +757,39 @@ final class AddressPill: UIView {
                 let small = crossover >= 1
                 hostLabel.alpha = small ? 0 : 1
                 wideHost.alpha = small ? 1 : 0
-                for view in [restingLead, self.wideLead, hostReveal] as [UIView] where !view.isHidden { view.isHidden = true }
+                for view in [restLeadReveal, wideLeadReveal, hostReveal] where !view.isHidden { view.isHidden = true }
                 return
             }
             hostLabel.alpha = 0
             wideHost.alpha = 0
             // One of the two leads always fully drawn: the small pill's comes in over the first
             // half, the resting one leaves over the second, so a lead never lightens midway.
+            // Both leads start at the edge; the host's head is cut after the lead's width as far
+            // as the crossover has gone, so the wider lead (the warning's words) is revealed from
+            // its start as it comes in, its end faded where the host's head fades in, and the
+            // narrower one never meets the host. Each fade narrows to nothing as its lead comes
+            // whole, so at either end each lead is whole.
             let hasLeads = share.rest > 0 || share.wide > 0
-            restingLead.transform = restTransform.concatenating(
-                CGAffineTransform(translationX: leadStart - onGlass(hostLabel, restTransform, restLead.start), y: 0)
-            )
-            restingLead.alpha = min(1, 2 * (1 - crossover))
-            restingLead.isHidden = !hasLeads
-            self.wideLead.transform = wideTransform.concatenating(
-                CGAffineTransform(translationX: leadStart - onGlass(wideHost, wideTransform, wideLead.start), y: 0)
-            )
-            self.wideLead.alpha = min(1, 2 * crossover)
-            self.wideLead.isHidden = !hasLeads
+            for (reveal, label, model, span, transform, scale, alpha) in [
+                (restLeadReveal, restingLead, hostLabel as HostLabel, restLead, restTransform, k, min(1, 2 * (1 - crossover))),
+                (wideLeadReveal, self.wideLead, wideHost, wideLead, wideTransform, m, min(1, 2 * crossover)),
+            ] {
+                let placed = transform.concatenating(CGAffineTransform(translationX: leadStart - onGlass(model, transform, span.start), y: 0))
+                // The label stays hidden (its pixels are the reveal's); placed and faded the same,
+                // for the bar's probe and the tests.
+                label.transform = placed
+                label.alpha = alpha
+                reveal.transform = placed
+                reveal.alpha = alpha
+                let over = leadStart + scale * span.width - cut
+                let leadFade = min(fadeWidth, max(over, 0))
+                reveal.reveal { x in
+                    guard over > 0 else { return 1 }
+                    let at = model.center.x + placed.tx + placed.a * (x - model.bounds.width / 2)
+                    return leadFade > 0.001 ? (cut - at) / leadFade : (at < cut ? 1 : 0)
+                }
+                reveal.isHidden = !hasLeads
+            }
             hostReveal.transform = wideTransform
             hostReveal.reveal { x in
                 guard hidden > 0 else { return 1 }
@@ -830,8 +867,8 @@ final class AddressPill: UIView {
         wideHost.transform = .identity
         wideHostTail.isHidden = true
         hostReveal.isHidden = true
-        restingLead.isHidden = true
-        wideLead.isHidden = true
+        restLeadReveal.isHidden = true
+        wideLeadReveal.isHidden = true
         hostLabel.transform = .identity
         hostLabel.alpha = isEditing ? 0 : 1
     }

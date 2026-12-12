@@ -233,12 +233,17 @@ actor MessagesEngine: MessagesBackend {
     }
 
     /// Replaces `current` atomically with no suspension: builds the successor, runs `carry`,
-    /// retires the old session, installs the successor, and sets `connection = .offline` under
-    /// the new session key.
+    /// retires the old session, installs the successor, emits any listener-visible per-session
+    /// state that changed, and sets `connection = .offline` under the new session key.
     @discardableResult
     func replaceSession(_ reason: Replacement, carry: (AccountSession, AccountSession) -> Void = { _, _ in }) -> AccountSession {
         let old = current
         let shownTyping = Array(old.typingIn.keys)
+        let oldJoinCode = old.joins.code
+        let oldPendingJoins = old.joins.pending
+        let oldJoinAvailability = old.joins.availability
+        let oldSetupProblem = old.joins.problem
+        let oldSetupStep = old.setupStep
         generations &+= 1
         let new = AccountSession(key: SessionKey(engine: engineID, generation: generations))
         carry(old, new)
@@ -246,6 +251,11 @@ actor MessagesEngine: MessagesBackend {
         current = new
         Self.$bound.withValue(new.key) {
             for conversation in shownTyping { emit(.typing(conversationID: conversation.uuidString, people: [])) }
+            if new.joins.code != oldJoinCode { emit(.joinCode(new.joins.code)) }
+            if new.joins.pending != oldPendingJoins { emitPendingJoins() }
+            if new.joins.availability != oldJoinAvailability { emit(.joinAvailability(new.joins.availability)) }
+            if new.joins.problem != oldSetupProblem { emit(.setupProblem(new.joins.problem)) }
+            if new.setupStep != oldSetupStep { emit(.setupStep(new.setupStep)) }
             setConnection(.offline)
         }
         return new

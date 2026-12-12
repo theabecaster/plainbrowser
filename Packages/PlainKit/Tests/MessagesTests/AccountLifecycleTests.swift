@@ -1517,7 +1517,7 @@ import Testing
 
     /// A same-account sign-in completing while the old stream run awaits `/v1/account/status`
     /// after a bare 401 must not leave the new session offline: the stale run exits without
-    /// touching the new session and starts a stream for it.
+    /// touching the new session, and the new session stays connected on its own stream.
     @Test func streamConnectBare401SameAccountSignInDuringStatusLeavesNewSessionConnected() async throws {
         let server = self.server
         let cloud = InMemorySecretStore()
@@ -1537,22 +1537,26 @@ import Testing
         }
         #expect(await server.exact("GET /v1/account/status") - statusBefore == 1)
 
-        // Same-account sign-in completes while the old run still holds `streamTask` on status.
+        // Same-account sign-in completes while the old run still awaits status.
+        let streamsBefore = await server.count("STREAM /v1/events")
         try await phone.engine.signInForDevelopment(name: "ana")
         let newToken = try #require(await phone.engine.token)
         let newDevice = try #require(await phone.engine.own?.device)
         #expect(newToken != oldToken)
         #expect(newDevice != oldDevice)
         #expect(await phone.engine.accountState.isReady)
-        #expect(await phone.engine.connection == .connecting)
+        try await eventually("new session stream starts") {
+            await phone.engine.connection != .offline
+        }
+        #expect(await phone.engine.connection != .offline)
 
-        let streamsBefore = await server.count("STREAM /v1/events")
         await server.release("GET /v1/account/status")
         try await awaitTask("old stream run to exit after same-account sign-in", oldStream)
         #expect(await phone.engine.accountState.isReady)
         #expect(await phone.engine.token == newToken)
         #expect(await phone.engine.session?.invalid == false)
         #expect(await phone.engine.endNotice == nil)
+        #expect(await phone.engine.connection != .offline)
         try #require(await phone.engine.streamTask != nil)
 
         try await eventually("new session stream connects") {

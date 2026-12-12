@@ -294,7 +294,6 @@ extension MessagesEngine {
     private func applyAdoptedSession(_ adoption: LifecycleAdoption, accountID: String, tokenID: ID16) -> SessionKey {
         pendingSwitch = nil
         endNotice = nil
-        let oldStep = current.setupStep
         let sameAccount = current.stored?.accountID == accountID
         var next = (sameAccount ? current.stored : nil) ?? StoredSession(
             accountID: accountID, handle: nil, memberNumber: adoption.signedIn.account.member_number,
@@ -330,7 +329,6 @@ extension MessagesEngine {
             }
         }
         Self.$bound.withValue(newSession.key) {
-            if oldStep != .publishing { emit(.setupStep(.publishing)) }
             saveSession()
         }
         return newSession.key
@@ -2894,7 +2892,6 @@ extension MessagesEngine {
         let account = current.stored.flatMap { ID16(uuidString: $0.accountID) }
         let joinedKeyHex = current.stored?.joinCheckpointKey ?? current.stored?.joinRevoked
         let oldStore = current.store
-        let oldStep = current.setupStep
         let provisional = current.provisionalStores
         current.provisionalStores = []
         // Revoke leases, close handles and remove files under the key being erased before
@@ -2945,11 +2942,6 @@ extension MessagesEngine {
         endNotice = notice
         Self.$bound.withValue(fresh.key) {
             emit(.joinedKey(false))
-            emit(.joinAvailability(.none))
-            emit(.joinCode(.idle))
-            emit(.pendingJoins([]))
-            emit(.setupProblem(nil))
-            if oldStep != .publishing { emit(.setupStep(.publishing)) }
             writeSessionFile(signedIn: false)
             emitAccount()
             emit(.codeFingerprint(nil))

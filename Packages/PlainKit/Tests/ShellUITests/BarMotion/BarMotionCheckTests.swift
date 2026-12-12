@@ -160,6 +160,20 @@ struct BarMotionCheckTests {
         #expect(result.relaxed == 0)
     }
 
+    /// Codex round 5's case: a fast move up drawn through progress 0.15 between two samples (0.1
+    /// and 0.4), a turn, then a late frame on the way back replaying that drawing. No sample lies
+    /// between the late frame's two (0.3 and 0.12) and the last move does not turn, but the bar's
+    /// path crossed that span before: no allowance, it fails.
+    @Test func aDrawingFromAnUnsampledPassFails() {
+        var frames = [Self.frame(0, 0, drawn: 0, model: 0), Self.frame(1, 0.1, drawn: 0, model: 22),
+                      Self.frame(4, 0.4, drawn: 33, model: 88), Self.frame(5, 0.3, drawn: 66, model: 66),
+                      Self.frame(8, 0.12, drawn: 33, model: 26.4), Self.frame(9, 0, drawn: 26.4, model: 0)]
+        for k in 10...23 { frames.append(Self.frame(Double(k), 0, drawn: 0, model: 0)) }
+        let result = Self.judged(frames)
+        #expect(result.steps.contains { $0.hasPrefix("frame 4: drawn") }, "\(result.steps)")
+        #expect(!result.steps.contains { $0.hasPrefix("frame 2: drawn") }, "\(result.steps)")
+    }
+
     /// A late frame on a model the probe never sampled, half way between two it did, with no
     /// turn: it passes. What the allowance is for.
     @Test func anUnsampledModelPasses() {

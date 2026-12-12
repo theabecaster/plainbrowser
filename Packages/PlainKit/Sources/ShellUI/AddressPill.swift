@@ -271,6 +271,8 @@ final class AddressPill: UIView {
     var hostCrossoverForTest: CGFloat? { wideHostShown ? hostCrossover : nil }
     /// The least room the host keeps from the glass's edges.
     var hostInsetForTest: CGFloat { hostLeading.constant }
+    /// Where the host label starts in the glass as the bar rests.
+    var restingHostLeftForTest: CGFloat { restingHostLeft }
     #if DEBUG
     /// How many times the two lines were compared to find what they share.
     private(set) var hostShareComparisonsForTest = 0
@@ -475,6 +477,8 @@ final class AddressPill: UIView {
 
     /// How far the glass reaches past the pill's frame on each side.
     private(set) var collapseOutset: CGFloat = 0
+    /// The host label's start in the glass while the bar rests (`setCollapseOutset`).
+    private(set) var restingHostLeft: CGFloat = 0
     /// The host's width while the glass widens: its resting room, so the collapse never fits or
     /// draws its text again (`setCollapseOutset`; kept current by `layoutSubviews`).
     private lazy var hostCollapseRoom: NSLayoutConstraint = hostLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 0)
@@ -492,6 +496,9 @@ final class AddressPill: UIView {
     ///   - wideWidth: the glass's width once wide, in the pill's own points (the row's width).
     func setCollapseOutset(_ outset: CGFloat, widening: CGFloat = 0, wideWidth: CGFloat = 0) {
         let outset = max(0, outset)
+        // Where the host starts in the glass as it rests (past Page Appearance's room): the
+        // widening's text starts there and moves to the small pill's inset (`applyHostWidening`).
+        if collapseOutset == 0, !wideHostShown { restingHostLeft = hostLabel.frame.minX }
         let holdsHostRoom = outset > 0
         if holdsHostRoom != hostCollapseRoom.isActive {
             if holdsHostRoom { hostCollapseRoom.constant = max(0, hostRoom) }
@@ -683,13 +690,11 @@ final class AddressPill: UIView {
         func onGlass(_ label: UIView, _ t: CGAffineTransform, _ x: CGFloat) -> CGFloat {
             label.center.x + t.tx + t.a * (x - label.bounds.width / 2)
         }
-        // The text's leading edge follows the glass's: from where the resting line starts in the
-        // resting glass to where the small pill's starts in the whole row, the same distance from
-        // the glass's leading edge as each (the host keeps its room centred while the glass widens
-        // by `collapseOutset` each side).
-        let restEdge = hostLabel.center.x - rest / 2 - collapseOutset + restLead.start
-        let wideEdge = wideWidth / 2 - wide / 2 + wideLead.start
-        let edge = restEdge + (wideEdge - restEdge) * e
+        // The text's leading edge follows the glass's: from the host's start as the bar rests
+        // (past Page Appearance's room) to the small pill's inset, as far from the glass's
+        // leading edge as the widening has gone. Where a line fits whole, it starts where it is
+        // centred instead (`leadStart`).
+        let edge = restingHostLeft + (lead - restingHostLeft) * e
         let leadWidth = k * restLead.width * (1 - crossover) + m * wideLead.width * crossover
         let hostOnGlass = onGlass(wideHost, wideTransform, hostStart)
         // The lead at the edge, or where the line puts it once the line fits; the host after it,
@@ -701,8 +706,7 @@ final class AddressPill: UIView {
         // The fade narrows to nothing as the head comes whole into the glass, so the line goes
         // from cut to whole without a step; where the resting head was cut by less than a fade,
         // it narrows from that much, so the first frame is the rest's own fade.
-        let restHostStart = hostLabel.center.x - rest / 2 - collapseOutset + (hostLabel.caretX(share.rest) ?? 0)
-        let restHidden = restEdge + restLead.width - restHostStart
+        let restHidden = restLead.start + restLead.width - (hostLabel.caretX(share.rest) ?? 0)
         let fade = fadeWidth * min(1, max(hidden, 0) / min(fadeWidth, max(restHidden, 0.5)))
         UIView.performWithoutAnimation {
             hostLabel.transform = restTransform

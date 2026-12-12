@@ -306,7 +306,12 @@ struct AddressPillCollapseTests {
             let image = UIGraphicsImageRenderer(bounds: content.bounds, format: format).image { context in
                 (lightLetters ? UIColor.black : UIColor.white).setFill()
                 context.fill(content.bounds)
+                // Layer edges unantialiased, as the screen's compositor draws them (a layer's
+                // `allowsEdgeAntialiasing` is off): the shared line's strips tile its pixels there,
+                // where this software render would otherwise blend each strip's edge twice.
+                context.cgContext.setShouldAntialias(false)
                 content.layer.render(in: context.cgContext)
+                context.cgContext.setShouldAntialias(true)
                 if lightLetters {
                     // (`fill(_:)` alone copies, whatever the context's blend mode.)
                     UIColor.white.setFill()
@@ -371,8 +376,9 @@ struct AddressPillCollapseTests {
         /// host's start where it is whole), and the first shared character.
         let start: CGFloat
         let index: Int
-        /// The spec's geometry: where the text's leading edge is, where the line would start
-        /// whole, the cut, and how much of the host's head it hides.
+        /// The spec's geometry: where the text's leading edge is (the inset it keeps from the
+        /// glass's leading edge), where the line would start whole, the cut, and how much of the
+        /// host's head it hides.
         let edge: CGFloat
         let lineStart: CGFloat
         let cut: CGFloat
@@ -435,19 +441,17 @@ struct AddressPillCollapseTests {
                 return (start, (label.caretX(at) ?? start) - start)
             }
             let restLead = lead(host, restFit, restIndex), wideLead = lead(wide, wideFit, index)
-            // The leading edge, each rest's distance from the glass's leading edge (the resting
-            // label as it rests: its centre moved by the outset each side).
-            let restLeft = host.center.x - host.bounds.width / 2 - pill.collapseOutset
-            let restEdge = restLeft + restLead.start
-            let wideEdge = wideWidth / 2 - wide.bounds.width / 2 + wideLead.start
-            let edge = restEdge + (wideEdge - restEdge) * e
+            // The leading edge: from the host's start as the bar rests to the small pill's inset,
+            // as far from the glass's leading edge as the widening has gone.
+            let restLeft = pill.restingHostLeftForTest, inset = pill.hostInsetForTest
+            let edge = restLeft + (inset - restLeft) * e
             let leadWidth = restScaleNow * restLead.width * (1 - e) + wideScaleNow * wideLead.width * e
             let hostOnGlass = wideCenter.x + widePlaced.tx + widePlaced.a * (hostCaret - wide.bounds.width / 2)
             let lineStart = hostOnGlass - leadWidth
             let cut = max(edge, lineStart) + leadWidth + cutError
             let hidden = cut - hostOnGlass
             let fadeWidth = CGFloat(FixedChoices.pillHostFadeWidth)
-            let restHidden = restEdge + restLead.width - (restLeft + restHostCaret)
+            let restHidden = restLead.start + restLead.width - restHostCaret
             let fade = fadeWidth * min(1, max(hidden, 0) / min(fadeWidth, max(restHidden, 0.5)))
             (self.edge, self.lineStart, self.cut, self.hidden) = (edge, lineStart, cut, hidden)
             func alpha(at x: CGFloat) -> Double {
@@ -536,9 +540,10 @@ struct AddressPillCollapseTests {
     }
 
     /// The text always fills the pill as it widens (the lead's rule, 2026-12-11): at every frame
-    /// mid-crossover, the first glyph drawn sits within the fade's width of the glass's leading
-    /// inset, wherever the line does not fit whole (where it fits, where the line starts whole);
-    /// never before the inset. The head is revealed at the glass's leading edge as it widens, so
+    /// mid-crossover, the first glyph drawn sits within the fade's width of the host's leading
+    /// inset in the glass (from its resting start, past Page Appearance's room, to the small
+    /// pill's `Spacing.l`, as the widening goes), wherever the line does not fit whole (where it
+    /// fits, where the line starts whole); never before it. The head is revealed at the glass's leading edge as it widens, so
     /// no part of the pill is left empty while the text hugs its end. Read from the rendered
     /// frames (the first column with ink), on a 3x and a 2x screen.
     @Test(arguments: [
@@ -576,11 +581,13 @@ struct AddressPillCollapseTests {
                 let firstX = first.map { CGFloat($0) / scale } ?? .infinity
                 let cut = check.lineStart < check.edge
                 if cut { cutSeen += 1 }
-                let latest = cut ? inset + fadeWidth : max(inset + fadeWidth, check.lineStart)
+                // The inset goes from the host's resting start (past Page Appearance's room) to the
+                // small pill's (`Spacing.l`) with the widening; never nearer the glass's edge.
+                let latest = cut ? check.edge + fadeWidth : max(check.edge + fadeWidth, check.lineStart)
                 let line = String(format: "e %.2f: first ink %.2f, edge %.2f, line %.2f (%@), allowed %.2f to %.2f",
-                                  e, firstX, check.edge, check.lineStart, cut ? "cut" : "whole", inset, latest)
+                                  e, firstX, check.edge, check.lineStart, cut ? "cut" : "whole", check.edge, latest)
                 notes.append(line)
-                if firstX < inset - 0.5 || firstX > latest + 0.5 { failing.append(line) }
+                if firstX < min(check.edge, inset) - 0.5 || firstX > latest + 0.5 { failing.append(line) }
             }
             Attachment.record(notes.joined(separator: "\n"), named: "\(name)-leading-edge-\(Int(scale))x.txt")
             #expect(failing.isEmpty, "\(name) at \(scale)x: the text leaves the pill's start empty: \(failing)")

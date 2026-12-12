@@ -3,6 +3,7 @@ import Foundation
 import ImageIO
 import MessagesCore
 import PlainSQLite
+import Synchronization
 import UniformTypeIdentifiers
 
 // Invites, the share-profile checks, reports and card pictures.
@@ -239,24 +240,23 @@ extension MessagesEngine {
     nonisolated func scans() -> AsyncStream<CodeScan> {
         AsyncStream { continuation in
             let key = UUID()
-            continuation.onTermination = { [weak self] _ in Task { await self?.removeScan(key) } }
-            Task { await self.addScan(key, continuation) }
+            listeners.withLock { $0.scans[key] = continuation }
+            continuation.onTermination = { [weak self] _ in
+                self?.listeners.withLock { $0.scans[key] = nil }
+            }
         }
     }
-
-    private func addScan(_ key: UUID, _ continuation: AsyncStream<CodeScan>.Continuation) { scanContinuations[key] = continuation }
 
     /// The account ids of people who accept this account's requests, as they do.
     nonisolated func accepts() -> AsyncStream<String> {
         AsyncStream { continuation in
             let key = UUID()
-            continuation.onTermination = { [weak self] _ in Task { await self?.setAccept(key, nil) } }
-            Task { await self.setAccept(key, continuation) }
+            listeners.withLock { $0.accepts[key] = continuation }
+            continuation.onTermination = { [weak self] _ in
+                self?.listeners.withLock { $0.accepts[key] = nil }
+            }
         }
     }
-
-    private func setAccept(_ key: UUID, _ continuation: AsyncStream<String>.Continuation?) { acceptContinuations[key] = continuation }
-    private func removeScan(_ key: UUID) { scanContinuations[key] = nil }
 
     /// Whether the person accepted this account's DM, as the server says: true, false (their side
     /// is still a request), or nil (no DM, or no answer). A DM this account started shows as a
@@ -317,7 +317,8 @@ extension MessagesEngine {
             isRequest = info?.members.first { $0.accountID == own.account }?.state == .request
         }
         let scan = CodeScan(n: n, from: from, requestID: isRequest ? conversation.uuidString : nil, via: via)
-        for c in scanContinuations.values { c.yield(scan) }
+        let targets = listeners.withLock { $0.scans }
+        for c in targets.values { c.yield(scan) }
     }
 
     // MARK: Reports (protocol §12, moderation §5.1, storage `report_outbox`)

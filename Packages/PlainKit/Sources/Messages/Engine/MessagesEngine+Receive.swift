@@ -3,6 +3,7 @@ import Foundation
 import MessagesCore
 import PerfSignposts
 import PlainSQLite
+import Synchronization
 
 // The queue and the event stream (docs/messages-api.md §6): fetch, open, check, store, dedupe,
 // acknowledge. One row at a time, in queue order; a row is acknowledged only after its effect is
@@ -1501,6 +1502,7 @@ extension MessagesEngine {
         Task { await self.resendProfile(to: conversation) }
         // People Nearby shows the match live.
         let accepted = account.uuidString.lowercased()
-        for c in acceptContinuations.values { c.yield(accepted) }
+        let targets = listeners.withLock { $0.accepts }
+        for c in targets.values { c.yield(accepted) }
     }
 }

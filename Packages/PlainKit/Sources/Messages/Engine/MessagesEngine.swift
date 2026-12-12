@@ -3,6 +3,7 @@ import Foundation
 import MessagesCore
 import PerfSignposts
 import PlainSQLite
+import Synchronization
 import os
 
 /// What the live engine is built from. Every outside thing is a seam, so tests script them.
@@ -306,9 +307,6 @@ actor MessagesEngine: MessagesBackend {
     /// People Nearby's meet codes for this phone's published ids: recognized, never consumed
     /// (several people nearby may add the same phone).
     var nearbyCodes: [(n: String, issued: ContinuousClock.Instant)] = []
-    var scanContinuations: [UUID: AsyncStream<CodeScan>.Continuation] = [:]
-    /// Told the account id of each person who accepts this account's request, live.
-    var acceptContinuations: [UUID: AsyncStream<String>.Continuation] = [:]
 
     // The profile's photo, read once from its file (`MessagesEngine+Profile`).
     var profilePhoto: Data?
@@ -532,13 +530,24 @@ actor MessagesEngine: MessagesBackend {
     /// batch is published, with the message.
     var typingEndedInBatch: [(conversation: ID16, account: ID16)] = []
 
-    private var continuations: [UUID: AsyncStream<MessagesBackendEvent>.Continuation] = [:]
+    struct Listeners: Sendable {
+        var events: [UUID: AsyncStream<MessagesBackendEvent>.Continuation] = [:]
+        var scans: [UUID: AsyncStream<CodeScan>.Continuation] = [:]
+        /// Told the account id of each person who accepts this account's request, live.
+        var accepts: [UUID: AsyncStream<String>.Continuation] = [:]
+    }
+
+    nonisolated let listeners = Mutex(Listeners())
 
     deinit {
         // A listener never holds the engine; the engine ends its listeners.
-        for c in continuations.values { c.finish() }
-        for c in scanContinuations.values { c.finish() }
-        for c in acceptContinuations.values { c.finish() }
+        let taken = listeners.withLock { state -> Listeners in
+            defer { state = Listeners() }
+            return state
+        }
+        for c in taken.events.values { c.finish() }
+        for c in taken.scans.values { c.finish() }
+        for c in taken.accepts.values { c.finish() }
         try? FileManager.default.removeItem(at: scratchFolder)
     }
 
@@ -556,13 +565,17 @@ actor MessagesEngine: MessagesBackend {
     nonisolated func events() -> AsyncStream<MessagesBackendEvent> {
         AsyncStream { continuation in
             let key = UUID()
-            continuation.onTermination = { [weak self] _ in Task { await self?.removeContinuation(key) } }
-            Task { await self.addContinuation(key, continuation) }
+            listeners.withLock { $0.events[key] = continuation }
+            continuation.onTermination = { [weak self] _ in
+                self?.listeners.withLock { $0.events[key] = nil }
+            }
+            Task { [weak self] in
+                await self?.publishInitialState(to: continuation)
+            }
         }
     }
 
-    private func addContinuation(_ key: UUID, _ continuation: AsyncStream<MessagesBackendEvent>.Continuation) async {
-        continuations[key] = continuation
+    private func publishInitialState(to continuation: AsyncStream<MessagesBackendEvent>.Continuation) async {
         await boot()
         continuation.yield(.account(accountState))
         continuation.yield(.connection(connection))
@@ -574,11 +587,15 @@ actor MessagesEngine: MessagesBackend {
         await publishAll()
     }
 
-    private func removeContinuation(_ key: UUID) { continuations[key] = nil }
-
     func emit(_ event: MessagesBackendEvent) {
-        for c in continuations.values { c.yield(event) }
+        let targets = listeners.withLock { $0.events }
+        for c in targets.values { c.yield(event) }
         if case .account(let state) = event { noteSettingUpForExtensions(state) }
+    }
+
+    /// Tests only: counts of registered listener continuations.
+    nonisolated func listenerCountsForTest() -> (events: Int, scans: Int, accepts: Int) {
+        listeners.withLock { (events: $0.events.count, scans: $0.scans.count, accepts: $0.accepts.count) }
     }
 
     var accountState: MessagesAccountState {

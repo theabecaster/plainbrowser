@@ -109,4 +109,126 @@ struct EngineFilesTests {
         try await eventually("the engine to go", seconds: 5) { box.engine == nil }
         try await eventually("the listener loop to end", seconds: 5) { ended.isSet }
     }
+
+    @Test func listenersCancelledAtOnceLeaveNoRegistration() async throws {
+        let server = FakeServer()
+        var config = MessagesEngineConfiguration(
+            server: .dev, directory: nil, clientHeader: "ios/1/1",
+            secrets: InMemorySecretStore(), transport: server, devAuthSecret: "s"
+        )
+        config.baseURL = ResetProofTests.base
+        let engine = MessagesEngine(config)
+
+        for _ in 0..<500 {
+            let events = engine.events()
+            let eventsTask = Task { for await _ in events {} }
+            eventsTask.cancel()
+            _ = engine.events()
+
+            let scans = engine.scans()
+            let scansTask = Task { for await _ in scans {} }
+            scansTask.cancel()
+            _ = engine.scans()
+
+            let accepts = engine.accepts()
+            let acceptsTask = Task { for await _ in accepts {} }
+            acceptsTask.cancel()
+            _ = engine.accepts()
+        }
+
+        try await eventually("registrations to go", seconds: 5) {
+            let counts = engine.listenerCountsForTest()
+            return counts.events == 0 && counts.scans == 0 && counts.accepts == 0
+        }
+        try await engine.closeForTest()
+    }
+
+    @Test func aScanListenerEndsWhenItsEngineGoes() async throws {
+        let ended = Flag()
+
+        func makeEngineAndListen() async throws -> (WeakBox, Task<Void, Never>) {
+            let server = FakeServer()
+            var config = MessagesEngineConfiguration(
+                server: .dev, directory: nil, clientHeader: "ios/1/1",
+                secrets: InMemorySecretStore(), transport: server, devAuthSecret: "s"
+            )
+            config.baseURL = ResetProofTests.base
+            let engine = MessagesEngine(config)
+            let scans = engine.scans()
+            let task = Task {
+                for await _ in scans {}
+                ended.set()
+            }
+            try await eventually("the scan listener to attach", seconds: 5) { engine.listenerCountsForTest().scans == 1 }
+            try await engine.closeForTest()
+            return (WeakBox(engine), task)
+        }
+
+        let (box, task) = try await makeEngineAndListen()
+        defer { task.cancel() }
+        try await eventually("the engine to go", seconds: 5) { box.engine == nil }
+        try await eventually("the listener loop to end", seconds: 5) { ended.isSet }
+    }
+
+    @Test func anAcceptListenerEndsWhenItsEngineGoes() async throws {
+        let ended = Flag()
+
+        func makeEngineAndListen() async throws -> (WeakBox, Task<Void, Never>) {
+            let server = FakeServer()
+            var config = MessagesEngineConfiguration(
+                server: .dev, directory: nil, clientHeader: "ios/1/1",
+                secrets: InMemorySecretStore(), transport: server, devAuthSecret: "s"
+            )
+            config.baseURL = ResetProofTests.base
+            let engine = MessagesEngine(config)
+            let accepts = engine.accepts()
+            let task = Task {
+                for await _ in accepts {}
+                ended.set()
+            }
+            try await eventually("the accept listener to attach", seconds: 5) { engine.listenerCountsForTest().accepts == 1 }
+            try await engine.closeForTest()
+            return (WeakBox(engine), task)
+        }
+
+        let (box, task) = try await makeEngineAndListen()
+        defer { task.cancel() }
+        try await eventually("the engine to go", seconds: 5) { box.engine == nil }
+        try await eventually("the listener loop to end", seconds: 5) { ended.isSet }
+    }
+
+    @Test func aListenerCancelledDuringFanOutLeavesNoRegistration() async throws {
+        let server = FakeServer()
+        var config = MessagesEngineConfiguration(
+            server: .dev, directory: nil, clientHeader: "ios/1/1",
+            secrets: InMemorySecretStore(), transport: server, devAuthSecret: "s"
+        )
+        config.baseURL = ResetProofTests.base
+        let engine = MessagesEngine(config)
+
+        var tasks: [Task<Void, Never>] = []
+        tasks.reserveCapacity(20)
+        for _ in 0..<20 {
+            let events = engine.events()
+            let task = Task {
+                for await _ in events {
+                    withUnsafeCurrentTask { $0?.cancel() }
+                    break
+                }
+            }
+            tasks.append(task)
+        }
+        defer { for task in tasks { task.cancel() } }
+
+        await engine.setActive(true)
+        for _ in 0..<20 {
+            await engine.emitAccount()
+        }
+
+        try await eventually("registrations to go", seconds: 5) {
+            engine.listenerCountsForTest().events == 0
+        }
+        for task in tasks { await task.value }
+        try await engine.closeForTest()
+    }
 }

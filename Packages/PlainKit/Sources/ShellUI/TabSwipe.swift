@@ -46,6 +46,8 @@ final class TabSwipe: NSObject, UIGestureRecognizerDelegate {
     var releasesHoldOnQueueForTests = true
     /// Unit tests only: invoked right after `reportSwitching()` notifies the browser.
     var onSwitchReportedForTests: ((Bool) -> Void)?
+    /// Unit tests only: invoked right after a swipe handoff completes, with the new current tab's id.
+    var onHandoffForTests: ((UUID) -> Void)?
     /// Isolated Debug test hold: waits at the slide's end until a press queues or
     /// `TestIsolation.tabSwitchHoldLimit` passes.
     private var heldFinish: (swipe: Swipe, target: CGFloat, timer: Task<Void, Never>)?
@@ -537,12 +539,18 @@ final class TabSwipe: NSObject, UIGestureRecognizerDelegate {
             signposter.endInterval(Signposts.tabSwipe, swipe.interval)
             if let settle = swipe.settleInterval { signposter.endInterval(Signposts.tabSwipeSettle, settle) }
             signposter.emitEvent(Signposts.tabSwipeEnd, "switched")
+            #if DEBUG
+            if let id = browser.currentTab?.id { onHandoffForTests?(id) }
+            #endif
         } else if target != 0, swipe.isNewTabCard {
             reset(swipe, browser: browser, detachingNeighbour: false)
             browser.openNewTabFromSwipe()
             signposter.endInterval(Signposts.tabSwipe, swipe.interval)
             if let settle = swipe.settleInterval { signposter.endInterval(Signposts.tabSwipeSettle, settle) }
             signposter.emitEvent(Signposts.tabSwipeEnd, "newTab")
+            #if DEBUG
+            if let id = browser.currentTab?.id { onHandoffForTests?(id) }
+            #endif
         } else {
             // Against nothing, the release already played the "nothing there" bump.
             reset(swipe, browser: browser, detachingNeighbour: true)

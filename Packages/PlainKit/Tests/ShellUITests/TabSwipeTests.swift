@@ -263,6 +263,10 @@ import WebEngine
         browser.show(a)
         #expect(browser.currentTab === a)
 
+        var handoffs: [UUID] = []
+        browser.tabsUI.swipe.onHandoffForTests = { handoffs.append($0) }
+        defer { browser.tabsUI.swipe.onHandoffForTests = nil }
+
         // Hold A -> B, then queue Previous, Previous, Next.
         browser.tabsUI.swipe.holdsEndForTests = true
         browser.tabsUI.swipe.switchTab(side: 1)
@@ -276,15 +280,15 @@ import WebEngine
         #expect(browser.currentTab === b)
         #expect(browser.tabsUI.swipe.isSwitchingTabs)
 
-        // First queued step: Previous from B lands on A, with [Previous, Next] still waiting.
-        await drainMainQueue()
-        #expect(browser.currentTab === a)
-        #expect(browser.tabsUI.swipe.isSwitchingTabs)
-
-        // Second queued step: Previous at A has no neighbour and is dropped, then Next runs A -> B.
-        await drainMainQueue()
-        #expect(browser.currentTab === b)
+        // Queued steps: Previous from B lands on A, the second Previous at A has no neighbour and
+        // is dropped, then Next runs A -> B.
+        for _ in 0..<50 {
+            if !browser.tabsUI.swipe.isSwitchingTabs { break }
+            await drainMainQueue()
+        }
         #expect(!browser.tabsUI.swipe.isSwitchingTabs)
+        #expect(handoffs == [b.id, a.id, b.id])
+        #expect(browser.currentTab === b)
         #expect(browser.rules.menuPreviousTab == .shown)
         #expect(browser.rules.menuNextTab == .shown)
         #expect(browser.session.tabs.entry(c.id) != nil)

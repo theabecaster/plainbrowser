@@ -739,13 +739,18 @@ extension MessagesEngine {
             return result
         }
 
+        if let hook = applyAfterWrite { await hook() }
+        if batchIsStale { return }
+
         if !result.forget.isEmpty || result.forgot { Task { await self.flushHistory() } }
         if let account = result.acceptedBy {
             noteAccept(fields.conversationID)
             didAccept(fields.conversationID, by: account)
             kickTransfers()
         }
-        if let name = result.ownName, Self.cleanName(name) != session?.profileName { Task { await self.syncProfile(force: true) } }
+        if let name = result.ownName, Self.cleanName(name) != session?.profileName {
+            MessagesEngine.$batchEpoch.withValue(nil) { _ = Task { await self.syncProfile(force: true) } }
+        }
         if let id = result.photoFetch { Task { await self.fetchProfilePhoto(id) } }
         if let id = result.groupPhotoFetch { Task { await self.fetchProfilePhoto(id) } }
         // A photo removed or replaced leaves its file (the sweep keeps what a row still names).
@@ -779,6 +784,7 @@ extension MessagesEngine {
     func applyParked(_ effects: [ParkedEffect], conversation: ID16) async {
         guard let store else { return }
         for parked in effects {
+            guard !batchIsStale else { return }
             let id = parked.id
             if let (headerBytes, rest) = SignedBlob.decode(parked.bytes), let (bodyBytes, sig) = SignedBlob.decode(rest),
                let h = try? EnvelopeHeader(parsing: headerBytes), let parsed = try? Body.parse(bodyBytes) {
@@ -791,6 +797,7 @@ extension MessagesEngine {
                     )
                 } catch { continue }
             }
+            guard !batchIsStale else { return }
             // Lost, it is applied again at the next start, which sets the same effect again.
             await store.attempt("messages.parkedDone") { db -> Void in try db.execute(sql: "DELETE FROM pending_effect WHERE id = ?", arguments: [id]) }
         }
@@ -874,7 +881,7 @@ extension MessagesEngine {
             for name in marked where !name.contains("..") && !named.contains(name) {
                 if await removeIfUnnamed(name, in: directory) == true, !copying { done.append(name) }
             }
-            if !done.isEmpty {
+            if !done.isEmpty, !batchIsStale {
                 let removed = done
                 // Lost, the next sweep finds the files gone and removes the records then.
                 await store.attempt("messages.fileRemovalDone") { db -> Void in

@@ -64,12 +64,14 @@ extension MessagesEngine {
         let deadline = ContinuousClock.now + .seconds(seconds)
         // The drain runs beside the wait, so the deadline bounds the wait even when a send is
         // slow; at the deadline it is cancelled (an item cut off mid-send stays in the outbox).
-        let drain = Task { [weak self] in
-            while !Task.isCancelled {
-                // A drain already running (the active loop's) is asked to look again instead.
-                await self?.drainOutbox()
-                guard let self, await self.dueMessages() > 0 else { return }
-                try? await Task.sleep(for: .milliseconds(200))
+        let drain = MessagesEngine.$batchEpoch.withValue(nil) {
+            Task { [weak self] in
+                while !Task.isCancelled {
+                    // A drain already running (the active loop's) is asked to look again instead.
+                    await self?.drainOutbox()
+                    guard let self, await self.dueMessages() > 0 else { return }
+                    try? await Task.sleep(for: .milliseconds(200))
+                }
             }
         }
         while ContinuousClock.now < deadline, !Task.isCancelled, await dueMessages() > 0 {
@@ -145,9 +147,11 @@ extension MessagesEngine {
                 // Only the active loop is woken; a background send waits in `sendDueNow`.
                 if outboxWake != nil, let next = due?.next, UInt64(next) > now {
                     let wait = Double(UInt64(next) - now) / 1000
-                    Task { [weak self, sleep = config.sleep] in
-                        await sleep(wait)
-                        await self?.wakeOutbox()
+                    MessagesEngine.$batchEpoch.withValue(nil) {
+                        _ = Task { [weak self, sleep = config.sleep] in
+                            await sleep(wait)
+                            await self?.wakeOutbox()
+                        }
                     }
                 }
                 await publishUnsent()
@@ -172,9 +176,11 @@ extension MessagesEngine {
     func retryOutboxAfterWriteFailure() {
         guard !outboxResting else { return }
         outboxResting = true
-        Task { [weak self, sleep = config.sleep] in
-            await sleep(FixedChoices.messagesWriteRetryDelay)
-            await self?.endOutboxRest()
+        MessagesEngine.$batchEpoch.withValue(nil) {
+            _ = Task { [weak self, sleep = config.sleep] in
+                await sleep(FixedChoices.messagesWriteRetryDelay)
+                await self?.endOutboxRest()
+            }
         }
     }
 
@@ -736,9 +742,11 @@ extension MessagesEngine {
         // Photos and files held the same way, and requests whose accept this device missed: off
         // this call, the connect does not wait for it.
         // Then the statements this device owes for accepts made on it (protocol §10A).
-        Task {
-            await self.recheckRequests()
-            await self.sendOwedAccepts()
+        MessagesEngine.$batchEpoch.withValue(nil) {
+            _ = Task {
+                await self.recheckRequests()
+                await self.sendOwedAccepts()
+            }
         }
         guard moved > 0 else { return }
         await publishAll()

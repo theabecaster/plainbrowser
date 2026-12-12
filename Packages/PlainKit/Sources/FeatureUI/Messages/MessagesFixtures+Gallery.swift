@@ -72,14 +72,17 @@ extension MessagesFixtureModel {
         return nil
     }
 
-    /// A message of a chat's history by its place, kept while it holds (a send or a delete moves
-    /// the places: found again then).
+    /// A message of a chat's history by its place. The places are worked out once per change of
+    /// the chat (its gallery revision), as a store keeps its index on write: a read, found or not,
+    /// costs the same whatever the chat holds (review code-15).
     private func historyMessage(_ id: UUID, in conversation: UUID) -> ChatMessage? {
         guard let messages = history[conversation] else { return nil }
-        if let at = historyPlaces[conversation]?[id], messages.indices.contains(at), messages[at].id == id { return messages[at] }
-        let places = Dictionary(messages.enumerated().map { ($0.element.id, $0.offset) }, uniquingKeysWith: { _, last in last })
-        historyPlaces[conversation] = places
-        return places[id].map { messages[$0] }
+        let revision = galleryRevision(of: conversation)
+        if historyPlaces[conversation]?.revision != revision {
+            historyPlaces[conversation] = (revision, Dictionary(messages.enumerated().map { ($0.element.id, $0.offset) }, uniquingKeysWith: { _, last in last }))
+        }
+        guard let at = historyPlaces[conversation]?.places[id], messages.indices.contains(at), messages[at].id == id else { return nil }
+        return messages[at]
     }
 
     public func setGalleryPinned(_ pinned: Bool, item: ChatGalleryItem, in conversation: UUID) {

@@ -37,6 +37,9 @@ protocol MediaViewerSource: AnyObject {
 /// Save (add-only photo access) in its chrome; videos play with the system's controls.
 final class MediaViewerController: UIViewController, UICollectionViewDataSource, UICollectionViewDelegateFlowLayout, UIGestureRecognizerDelegate {
     private var items: [MediaViewerItem]
+    /// The photos and videos the viewer can page to, by media id, kept as its items change (the
+    /// gallery's lease asks it at each landing; review code-15).
+    private(set) var mediaIDs: Set<String> = []
     private(set) var index: Int
     /// The message of the photo or video on screen.
     var currentMessage: UUID? { items.indices.contains(index) ? items[index].message : nil }
@@ -77,6 +80,7 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
 
     init(items: [MediaViewerItem], index: Int, source: any MediaViewerSource, pictures: ChatMediaPictures) {
         self.items = items
+        mediaIDs = Set(items.map(\.media.id))
         self.index = min(max(0, index), max(0, items.count - 1))
         self.source = source
         self.pictures = pictures
@@ -400,11 +404,11 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
                 self.loadMore = nil
                 return
             }
-            let known = Set(self.items.map { $0.media.id })
-            let fresh = more.filter { !known.contains($0.media.id) }
+            let fresh = more.filter { !self.mediaIDs.contains($0.media.id) }
             guard !fresh.isEmpty, !self.closing else { return }
             let start = self.items.count
             self.items += fresh
+            self.mediaIDs.formUnion(fresh.map(\.media.id))
             self.pages.performBatchUpdates {
                 self.pages.insertItems(at: (start..<self.items.count).map { IndexPath(item: $0, section: 0) })
             }

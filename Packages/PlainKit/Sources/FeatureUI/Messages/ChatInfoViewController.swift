@@ -321,15 +321,17 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             let interval = Signposts.signposter.beginInterval(Signposts.messagesGalleryPage)
             let page = await self.model.galleryPage(tab, in: self.conversation, after: cursor, includeHidden: true)
             Signposts.signposter.endInterval(Signposts.messagesGalleryPage, interval)
-            guard var data = self.tabs[tab], data.generation == generation else {
+            guard self.tabs[tab]?.generation == generation else {
                 self.pageTasks[tab] = nil
                 return false
             }
             self.pageTasks[tab] = nil
-            data.items += page.items
-            data.next = page.next
-            data.loading = false
-            self.tabs[tab] = data
+            // Joined in place: a copy of the tab's list taken out and put back would copy every
+            // item loaded on the main thread (review code-15).
+            self.tabs[tab]?.items.append(contentsOf: page.items)
+            self.tabs[tab]?.next = page.next
+            self.tabs[tab]?.loading = false
+            guard let data = self.tabs[tab] else { return false }
             if data.stale, tab == self.selectedTab {
                 // The chat changed while the page came: the whole list is read again.
                 self.noteItems()
@@ -694,7 +696,6 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         var byMedia: [String: String] = [:]
         /// What shows, whether or not it is listed (a Pin's move waiting for the menu to close).
         var shownIDs: Set<String> = []
-        var shownMessages: Set<UUID> = []
         var left: [ChatGalleryItem] = []
         var anyLoading = false
         /// The change from the list last applied, section by section, when the sections are the
@@ -769,7 +770,6 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         let data = inputs.data
         let shown = shown(data, cover: inputs.cover)
         plan.shownIDs = Set((shown.pinned + shown.items).map(\.id))
-        plan.shownMessages = Set((shown.pinned + shown.items).map(\.message))
         guard let structure = inputs.structure, structure.exists else {
             plan.empty = true
             plan.left = Array(inputs.before.values)
@@ -953,7 +953,8 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             // delete) is read before the viewer opens (review code-12).
             gate(id) { controller, now in
                 guard now.media?.state == .ready, now.media?.file != nil, controller.presentedViewController == nil else { return }
-                controller.openViewer(at: now)
+                // Still behind the model: opens at the next landing, on a current list.
+                if controller.reading { controller.openWhenHere = now.id } else { controller.openViewer(at: now) }
             }
         } else if let id = openWhenHere, byID[id] == nil {
             openWhenHere = nil
@@ -989,7 +990,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         #if DEBUG
         listAppliesForTest.append((ContinuousClock.now - listStarted, steps != nil))
         #endif
-        lease.check(key.tab, ids: plan.shownIDs, messages: plan.shownMessages)
+        lease.check(key.tab, ids: plan.shownIDs, left: plan.left)
         #if DEBUG
         changedForTest()
         #endif
@@ -1609,7 +1610,11 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         switch item.content {
         case .media(let media):
             switch media.state {
-            case .ready where media.file != nil: openViewer(at: item)
+            case .ready where media.file != nil:
+                // The viewer pages through the list as it stands: while it is behind the model
+                // (a change not taken in, a read again under way), it opens once the read lands,
+                // so no photo gone meanwhile is among its pages (review code-15, independent 12).
+                if reading { openWhenHere = item.id } else { openViewer(at: item) }
             case .remote, .ready:
                 Signposts.signposter.emitEvent(Signposts.messagesLoadMedia, "gallery")
                 openWhenHere = item.id
@@ -1736,8 +1741,9 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     private func closeIfGone(_ tab: ChatGalleryTab) {
         guard lease.isOpen, lease.tab == tab else { return }
         let shown = shown(tab)
-        let all = shown.pinned + shown.items
-        lease.check(tab, ids: Set(all.map(\.id)), messages: Set(all.map(\.message)))
+        let ids = Set((shown.pinned + shown.items).map(\.id))
+        // What was listed and no longer shows (this path runs for the tab on show).
+        lease.check(tab, ids: ids, left: byID.values.filter { !ids.contains($0.id) })
     }
 
     private func showAll() {

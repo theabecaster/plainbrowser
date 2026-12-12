@@ -116,7 +116,7 @@ public final class MessagesFixtureModel: MessagesUIModel {
     /// Each of Trail Crew's own items' place in `galleryOnly`, by id.
     @ObservationIgnored var galleryOnlyPlaces: [UUID: [String: Int]] = [:]
     /// Each history message's place, by id, per chat (`historyMessage`).
-    @ObservationIgnored var historyPlaces: [UUID: [UUID: Int]] = [:]
+    @ObservationIgnored var historyPlaces: [UUID: (revision: Int, places: [UUID: Int])] = [:]
     @ObservationIgnored var galleryPhotoFiles: [URL] = []
     @ObservationIgnored var galleryFilesTask: Task<Void, Never>?
     /// Uploads and downloads in progress, by message.

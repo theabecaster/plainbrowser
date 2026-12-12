@@ -555,6 +555,10 @@ import UIKit
                 !controller.readingForTest && controller.heldForTest == 0 && !controller.leaseForTest.presenting
                     && saves.entries.allSatisfy { $0.answer != nil }
             }
+            // Nothing open over Info that the lease does not own (an orphan skips no check).
+            if let presented = controller.presentedViewController, !presented.isBeingDismissed, presented.view.alpha > 0 {
+                #expect(controller.leaseForTest.isOpen && controller.leaseForTest.holds != nil, "seed \(seed) step \(step): \(type(of: presented)) open with no lease")
+            }
             // Nothing open for an item gone or covered.
             if controller.leaseForTest.isOpen, let holds = controller.leaseForTest.holds {
                 switch holds {
@@ -564,6 +568,9 @@ import UIKit
                 case .viewer:
                     let held = controller.viewerForTest?.messages ?? []
                     #expect(held.allSatisfy { !gone($0) }, "seed \(seed) step \(step): the viewer holds a gone or covered photo")
+                    // Its pages are the list's, as it stands (no photo gone before it opened).
+                    let listedMedia = Set(controller.listedForTest.compactMap { $0.media?.id })
+                    #expect(controller.viewerForTest?.mediaIDs.isSubset(of: listedMedia) ?? true, "seed \(seed) step \(step): the viewer pages to an unlisted photo")
                 }
             }
             // No action issued on a gone item ran.
@@ -598,6 +605,14 @@ import UIKit
                 if let item = pick() {
                     host.covered.insert(item.message)
                     host.changed?()
+                    // A cover takes effect in its own turn: whatever holds it is hidden at once.
+                    if case .item(let id)? = controller.leaseForTest.holds, id == item.id {
+                        Issue.record("seed \(seed) step \(step): the lease still holds a covered item")
+                    }
+                    if let presented = controller.presentedViewController, presented.view.alpha > 0, let viewer = presented as? MediaViewerController,
+                       viewer.messages.contains(item.message) {
+                        Issue.record("seed \(seed) step \(step): the viewer still shows a covered photo")
+                    }
                 }
             case 7:
                 if let message = host.covered.randomElement(using: &random) {
@@ -1043,8 +1058,30 @@ import UIKit
             #expect(answer == true, "round \(round): the item is still there")
             #expect(controller.wholeListPassesForTest == passes, "round \(round): no pass over the whole list on the main thread")
         }
+        // Landings that change the sections (the last pin goes, then a first pin comes): the whole
+        // list goes to the collection view at once, its diff on the main thread. Timed apart and
+        // held to the same frame (review code-15, independent 12).
+        let roundApplies = controller.readAgainAppliesForTest.count
+        for (round, change) in [false, true].enumerated() {
+            if change {
+                let one = try #require(listed.first { !$0.isPinned })
+                model.setGalleryPinned(true, item: one, in: chat)
+            } else {
+                for id in model.galleryPins[chat] ?? [] {
+                    if let item = listed.first(where: { $0.id == id }) ?? pinnedHere.first(where: { $0.id == id }) {
+                        model.setGalleryPinned(false, item: item, in: chat)
+                    }
+                }
+            }
+            try await until(controller, "sections round \(round): the read lands", each: { controller.view.layoutIfNeeded() }) {
+                !controller.readingForTest && controller.readAgainAppliesForTest.count > roundApplies + round
+            }
+        }
+        let structural = Array(controller.readAgainAppliesForTest.dropFirst(roundApplies))
+        print("gallery 3000 sections (seed \(seed)): \(structural.count) landings that change the sections, worst on main \(structural.max() ?? .zero)")
+        #expect(structural.allSatisfy { $0 < .milliseconds(50) }, "landings that change the sections: \(structural)")
         let holds = controller.holdsForTest
-        let applies = controller.readAgainAppliesForTest
+        let applies = Array(controller.readAgainAppliesForTest.prefix(roundApplies))
         // A read again that moved a pin keeps the sections: it lands section by section.
         let bySection = controller.listAppliesForTest.filter(\.bySection).map(\.cost)
         #expect(!bySection.isEmpty, "a read again lands section by section")

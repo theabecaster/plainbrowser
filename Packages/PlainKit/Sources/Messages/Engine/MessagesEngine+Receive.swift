@@ -81,12 +81,13 @@ extension MessagesEngine {
             var request = api.request("GET", "/v1/events?after=\(cursor)", token: token)
             request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
             request.setValue(String(cursor), forHTTPHeaderField: "Last-Event-ID")
-            let started = nowMs
+            var openedAt: UInt64?
             var end = StreamEnd.dropped
             var statusChecked = false
             do {
                 let (response, chunks) = try await config.transport.stream(for: request)
                 if response.statusCode == 200 {
+                    openedAt = nowMs
                     // Subscribed, then read again: a history upload announced after the read above
                     // and before this stream opened reached no stream of this device. A pass that
                     // still runs asks for one more (readHistory), so a pass always starts after the
@@ -167,8 +168,11 @@ extension MessagesEngine {
                 if end == .revoked, !statusChecked { await streamRevoked(token: token) }
                 return
             case .dropped:
-                let stayedUp = Double(nowMs - min(nowMs, started)) / 1000
-                failures = stayedUp >= FixedChoices.messagesStreamStableAfter ? 1 : failures + 1
+                if let openedAt, Double(nowMs - min(nowMs, openedAt)) / 1000 >= FixedChoices.messagesStreamStableAfter {
+                    failures = 1
+                } else {
+                    failures += 1
+                }
                 setConnection(.connecting)
                 await config.sleep(Self.reconnectDelay(failures: failures, random: config.random()))
             }

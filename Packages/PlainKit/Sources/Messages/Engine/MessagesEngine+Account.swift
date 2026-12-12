@@ -2762,7 +2762,8 @@ extension MessagesEngine {
                 }
                 return .ended
             }
-            return .active
+            guard status.state == "active" else { return .unreachable }
+            return session?.banned == true ? .ended : .active
         } catch {
             let current = self.token == token
             handleSessionError(error, token: token)

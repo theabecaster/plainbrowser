@@ -1,3 +1,4 @@
+import BrowserCore
 import Foundation
 @testable import Messages
 import MessagesCore
@@ -1287,7 +1288,7 @@ import Testing
         let sleeps = Sleeps()
         let fastSleep: @Sendable (TimeInterval) async -> Void = { seconds in
             sleeps.record(seconds)
-            try? await Task.sleep(for: .milliseconds(5))
+            await Task.yield()
         }
         let (owner, joined, account) = try await joinedPhoneByScan(sleep: fastSleep)
         let joinedDevice = try #require(await joined.engine.own?.device)
@@ -1311,7 +1312,11 @@ import Testing
         }
 
         #expect(await server.exact("GET /v1/account/status") - statusBefore == 1)
-        #expect(sleeps.all.count > sleepsBefore)
+        let recorded = Array(sleeps.all.dropFirst(sleepsBefore))
+        try #require(recorded.count == 1)
+        let lo = MessagesEngine.reconnectDelay(failures: 1, random: 0)
+        let hi = MessagesEngine.reconnectDelay(failures: 1, random: 1)
+        #expect(recorded[0] >= lo && recorded[0] <= hi)
         #expect(await joined.engine.accountState.isReady)
         #expect(await joined.engine.session?.invalid == false)
         #expect(await joined.engine.token != nil)
@@ -1408,6 +1413,214 @@ import Testing
         #expect(await phone.engine.streamTask != nil)
         #expect(await phone.probe.connection == .connected)
 
+        try await phone.engine.closeForTest()
+        await phone.probe.stop()
+    }
+
+    /// When the device is already removed before the first stream connect's bare 401 is released
+    /// and `GET /v1/account/status` fails in transport, `runStream` backs off within
+    /// `reconnectDelay` bounds and the retry's `drainQueue` receives the reason-bearing 401,
+    /// ending the session with `.removed` and cleaning up the joined key and checkpoint without a
+    /// second status call or stream connect.
+    @Test func streamConnectBare401AlreadyRemovedWhenStatusUnreachableEndsOnQueue401() async throws {
+        let server = self.server
+        let sleeps = Sleeps()
+        let recordSleep: @Sendable (TimeInterval) async -> Void = { seconds in
+            sleeps.record(seconds)
+            await Task.yield()
+        }
+        let (owner, joined, account) = try await joinedPhoneByScan(sleep: recordSleep)
+        let joinedDevice = try #require(await joined.engine.own?.device)
+        #expect(try joined.secrets.localAccountKey(account)?.provenance == .joined)
+        #expect(await joined.engine.session?.joinCheckpointVersion != nil)
+        #expect(await joined.engine.session?.joinCheckpointHash != nil)
+        #expect(await joined.engine.session?.joinCheckpointKey != nil)
+
+        let stream = try await holdNextStreamConnect(joined, on: server)
+        await server.endSessions(of: [joinedDevice], except: nil, reason: "device_removed")
+        await server.fail("/v1/account/status", times: 1)
+        await server.hold("GET /v1/queue")
+        let statusBefore = await server.exact("GET /v1/account/status")
+        let queueBefore = await server.exact("GET /v1/queue")
+        let connectsBefore = await server.count("STREAM /v1/events")
+        let sleepsBefore = sleeps.all.count
+
+        await server.release("GET /v1/events")
+        try await eventually("retry reaches queue after unreachable status") {
+            let retried = await server.waitingCount("GET /v1/queue") > 0
+            let stopped = await joined.engine.streamTask == nil
+            return retried || stopped
+        }
+
+        #expect(await server.exact("GET /v1/account/status") - statusBefore == 1)
+        let recorded = Array(sleeps.all.dropFirst(sleepsBefore))
+        try #require(recorded.count == 1)
+        let lo = MessagesEngine.reconnectDelay(failures: 1, random: 0)
+        let hi = MessagesEngine.reconnectDelay(failures: 1, random: 1)
+        #expect(recorded[0] >= lo && recorded[0] <= hi)
+        #expect(await joined.engine.accountState.isReady)
+        #expect(await joined.engine.session?.invalid == false)
+        #expect(await joined.engine.token != nil)
+        #expect(await joined.engine.streamTask != nil)
+        #expect(await joined.engine.endNotice == nil)
+        #expect(try joined.secrets.localAccountKey(account)?.provenance == .joined)
+        #expect(await joined.engine.session?.joinCheckpointVersion != nil)
+        try #require(await server.waitingCount("GET /v1/queue") > 0)
+
+        await server.release("GET /v1/queue")
+        try await awaitTask("stream to end after queue reason-bearing 401", stream)
+        #expect(await joined.engine.accountState == .signInAgain)
+        try await eventually("joined heard removal from queue") { await joined.probe.account.isReady == false }
+
+        #expect(await server.exact("GET /v1/account/status") - statusBefore == 1)
+        #expect(await server.exact("GET /v1/queue") - queueBefore == 1)
+        #expect(await server.count("STREAM /v1/events") == connectsBefore)
+        #expect(await joined.probe.account == .signInAgain)
+        #expect(await joined.engine.endNotice == .removed)
+        #expect(await joined.probe.sessionEnd == .removed)
+        #expect(await joined.engine.token == nil)
+        #expect(await joined.engine.streamTask == nil)
+        #expect(await joined.probe.connection == .offline)
+        #expect(try joined.secrets.read(.localAccountKey(account)) == nil)
+        #expect(await joined.engine.session?.joinCheckpointVersion == nil)
+        #expect(await joined.engine.session?.joinCheckpointHash == nil)
+        #expect(await joined.engine.session?.joinCheckpointKey == nil)
+
+        await joined.probe.stop()
+        await owner.probe.stop()
+    }
+
+    /// When `GET /v1/account/status` answers HTTP 200 without an explicit `"active"` state (empty
+    /// object, null state, or unknown state) after a bare 401 on stream connect, `runStream`
+    /// treats it as unreachable, keeps the session alive, and retries with backoff instead of
+    /// ending the session from the bare error.
+    @Test func streamConnectBare401WhenStatusHasNoStateRetries() async throws {
+        let phaseServer = FakeServer()
+        let sleeps = Sleeps()
+        let recordSleep: @Sendable (TimeInterval) async -> Void = { seconds in
+            sleeps.record(seconds)
+            await Task.yield()
+        }
+        let phone = await TestDevice.make(
+            transport: phaseServer, baseURL: Self.base, secret: "x", sleep: recordSleep, cloud: InMemorySecretStore()
+        )
+        try await phone.signUp(name: "ana", handle: "ana")
+
+        _ = try await holdNextStreamConnect(phone, on: phaseServer)
+        let bodies = ["{}", "{\"state\":null}", "{\"state\":\"unknown\"}"]
+        let statusBefore = await phaseServer.exact("GET /v1/account/status")
+        let sleepsBefore = sleeps.all.count
+
+        for (index, body) in bodies.enumerated() {
+            let attempt = index + 1
+            await phaseServer.refuse("GET /v1/events", times: 1, status: 401, code: "session_invalid")
+            await phaseServer.answerStatus(body)
+            await phaseServer.hold("GET /v1/queue")
+
+            await phaseServer.release("GET /v1/events")
+            try await eventually("retry \(attempt) reaches queue after status \(body)") {
+                let waiting = await phaseServer.waitingCount("GET /v1/queue") > 0
+                let stopped = await phone.engine.streamTask == nil
+                return waiting || stopped
+            }
+
+            #expect(await phaseServer.exact("GET /v1/account/status") - statusBefore == attempt)
+            #expect(await phone.engine.accountState.isReady)
+            #expect(await phone.engine.session?.invalid == false)
+            #expect(await phone.engine.token != nil)
+            #expect(await phone.engine.streamTask != nil)
+            #expect(await phone.engine.endNotice == nil)
+            try #require(await phaseServer.waitingCount("GET /v1/queue") > 0)
+
+            let recorded = Array(sleeps.all.dropFirst(sleepsBefore))
+            try #require(recorded.count == attempt)
+            let lo = MessagesEngine.reconnectDelay(failures: attempt, random: 0)
+            let hi = MessagesEngine.reconnectDelay(failures: attempt, random: 1)
+            #expect(recorded[index] >= lo && recorded[index] <= hi)
+
+            if index + 1 < bodies.count {
+                await phaseServer.hold("GET /v1/events")
+                await phaseServer.release("GET /v1/queue")
+                try await eventually("retry \(attempt + 1) stream connect held") {
+                    await phaseServer.waitingCount("GET /v1/events") > 0
+                }
+            }
+        }
+
+        let connectsBefore = await phaseServer.streamConnects
+        await phaseServer.release("GET /v1/queue")
+        try await eventually("stream reconnects after non-active 200 statuses") {
+            let connected = await phone.probe.connection == .connected
+            let opened = await phaseServer.streamConnects > connectsBefore
+            return connected && opened
+        }
+        #expect(await phone.engine.accountState.isReady)
+        #expect(await phone.engine.endNotice == nil)
+
+        try await phone.engine.closeForTest()
+        await phone.probe.stop()
+    }
+
+    /// When `/v1/account/status` takes at least `FixedChoices.messagesStreamStableAfter` and
+    /// fails after a bare 401 on stream connect, `runStream` must not reset `failures` to 1: no
+    /// 200 stream opened, so consecutive retries still climb the reconnect backoff ladder.
+    @Test func streamConnectBare401SlowUnreachableStatusGrowsBackoff() async throws {
+        let phaseServer = FakeServer()
+        let clock = TestClock()
+        let sleeps = Sleeps()
+        let recordSleep: @Sendable (TimeInterval) async -> Void = { seconds in
+            sleeps.record(seconds)
+            await Task.yield()
+        }
+        let phone = await TestDevice.make(
+            transport: phaseServer, baseURL: Self.base, secret: "x",
+            sleep: recordSleep, now: { clock.now }, cloud: InMemorySecretStore()
+        )
+        try await phone.signUp(name: "ana", handle: "ana")
+
+        let stream = try await holdNextStreamConnect(phone, on: phaseServer)
+        let statusBefore = await phaseServer.exact("GET /v1/account/status")
+        let sleepsBefore = sleeps.all.count
+
+        for attempt in 1...2 {
+            await phaseServer.refuse("GET /v1/events", times: 1, status: 401, code: "session_invalid")
+            await phaseServer.hold("GET /v1/account/status")
+            await phaseServer.fail("/v1/account/status", times: 1)
+            await phaseServer.hold("GET /v1/queue")
+
+            await phaseServer.release("GET /v1/events")
+            try await eventually("attempt \(attempt) status held") {
+                await phaseServer.waitingCount("GET /v1/account/status") > 0
+            }
+            clock.advance(FixedChoices.messagesStreamStableAfter + 1)
+            await phaseServer.release("GET /v1/account/status")
+
+            try await eventually("attempt \(attempt) backed off to queue") {
+                let waiting = await phaseServer.waitingCount("GET /v1/queue") > 0
+                let stopped = await phone.engine.streamTask == nil
+                return waiting || stopped
+            }
+            try #require(await phaseServer.waitingCount("GET /v1/queue") > 0)
+            #expect(await phaseServer.exact("GET /v1/account/status") - statusBefore == attempt)
+
+            let recorded = Array(sleeps.all.dropFirst(sleepsBefore))
+            try #require(recorded.count == attempt)
+            let lo = MessagesEngine.reconnectDelay(failures: attempt, random: 0)
+            let hi = MessagesEngine.reconnectDelay(failures: attempt, random: 1)
+            #expect(recorded[attempt - 1] >= lo && recorded[attempt - 1] <= hi)
+
+            if attempt < 2 {
+                await phaseServer.hold("GET /v1/events")
+                await phaseServer.release("GET /v1/queue")
+                try await eventually("attempt \(attempt + 1) stream connect held") {
+                    await phaseServer.waitingCount("GET /v1/events") > 0
+                }
+            }
+        }
+
+        await phone.engine.setActive(false)
+        await phaseServer.release("GET /v1/queue")
+        try await awaitTask("stream to end", stream)
         try await phone.engine.closeForTest()
         await phone.probe.stop()
     }

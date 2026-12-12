@@ -132,10 +132,12 @@ extension MessagesEngine {
         }
         profileSyncing = true
         defer { profileSyncing = false }
-        repeat {
-            profileAgain = false
-            await syncProfileOnce()
-        } while profileAgain
+        await MessagesEngine.$batchEpoch.withValue(nil) {
+            repeat {
+                profileAgain = false
+                await syncProfileOnce()
+            } while profileAgain
+        }
     }
 
     private func syncProfileOnce() async {

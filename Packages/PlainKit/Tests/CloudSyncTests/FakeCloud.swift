@@ -11,19 +11,23 @@ import Synchronization
 final class FakeServer: Sendable {
     private struct State {
         var records: [CKRecord.ID: CKRecord] = [:]
+        var saveCounts: [CKRecord.ID: Int] = [:]
         var zones: Set<CKRecordZone.ID> = []
         /// Per device: modifications and deletions not fetched yet.
         var unseen: [String: (modified: [CKRecord.ID], deleted: [(CKRecord.ID, String)])] = [:]
     }
     private let state = Mutex(State())
 
-    func register(_ device: String) {
-        state.withLock { $0.unseen[device] = ([], []) }
+    /// `fetchesAll`: the device's first fetch brings every record there is, as a new install's
+    /// does; otherwise only changes made after this.
+    func register(_ device: String, fetchesAll: Bool = false) {
+        state.withLock { $0.unseen[device] = (fetchesAll ? Array($0.records.keys) : [], []) }
     }
 
     func save(_ record: CKRecord, from device: String) {
         state.withLock { state in
             state.records[record.recordID] = record
+            state.saveCounts[record.recordID, default: 0] += 1
             for key in state.unseen.keys where key != device {
                 state.unseen[key]!.modified.append(record.recordID)
             }
@@ -63,6 +67,7 @@ final class FakeServer: Sendable {
     var zones: Set<CKRecordZone.ID> { state.withLock { $0.zones } }
 
     func records(ofType type: String) -> [CKRecord] { records.filter { $0.recordType == type } }
+    func saveCount(for id: CKRecord.ID) -> Int { state.withLock { $0.saveCounts[id, default: 0] } }
 }
 
 /// Collects what the coordinator hands the engine, and plays the engine against `FakeServer`.
@@ -206,6 +211,60 @@ final class FakeHost: SyncHost, Sendable {
     }
 }
 
+/// The Keychain item that outlives the app, in memory.
+final class FakeInstallID: SyncInstallIDStore {
+    struct Failure: Error {}
+
+    private struct State {
+        var value: String?
+        var failsRead = false
+        var failsWrite = false
+        var reads = 0
+        var writes: [String] = []
+    }
+    private let state = Mutex(State())
+
+    var failsRead: Bool {
+        get { state.withLock { $0.failsRead } }
+        set { state.withLock { $0.failsRead = newValue } }
+    }
+
+    var failsWrite: Bool {
+        get { state.withLock { $0.failsWrite } }
+        set { state.withLock { $0.failsWrite = newValue } }
+    }
+
+    var reads: Int { state.withLock { $0.reads } }
+    var writes: [String] { state.withLock { $0.writes } }
+
+    func read() throws -> String? {
+        let (value, failed) = state.withLock { state -> (String?, Bool) in
+            state.reads += 1
+            return (state.value, state.failsRead)
+        }
+        if failed { throw Failure() }
+        return value
+    }
+
+    func write(_ id: String) throws {
+        let failed = state.withLock { state -> Bool in
+            if state.failsWrite { return true }
+            state.value = id
+            state.writes.append(id)
+            return false
+        }
+        if failed { throw Failure() }
+    }
+}
+
+/// A clock the test moves.
+final class FakeClock: Sendable {
+    private let date = Mutex(Date())
+    var now: Date { date.withLock { $0 } }
+    func advance(_ seconds: TimeInterval) { date.withLock { $0 = $0.addingTimeInterval(seconds) } }
+    func set(_ newDate: Date) { date.withLock { $0 = newDate } }
+}
+
 /// One simulated device: its database, coordinator and engine stand-in.
 struct FakeDevice {
     let name: String
@@ -214,12 +273,16 @@ struct FakeDevice {
     let coordinator: SyncCoordinator
     let transport = FakeTransport()
 
-    init(_ name: String, server: FakeServer, now: @escaping @Sendable () -> Date = { Date() }) throws {
+    init(
+        _ name: String, server: FakeServer, installID: (any SyncInstallIDStore)? = nil, database: AppDatabase? = nil,
+        fetchesAll: Bool = false, now: @escaping @Sendable () -> Date = { Date() }
+    ) throws {
         self.name = name
-        database = try AppDatabase.inMemory()
-        host = FakeHost(main: database)
-        coordinator = SyncCoordinator(main: database, host: host, device: SyncDeviceInfo(name: name, kind: .phone), now: now)
-        server.register(name)
+        self.database = try database ?? AppDatabase.inMemory()
+        host = FakeHost(main: self.database)
+        coordinator = SyncCoordinator(
+            main: self.database, host: host, device: SyncDeviceInfo(name: name, kind: .phone), installID: installID, now: now)
+        server.register(name, fetchesAll: fetchesAll)
     }
 
     func start(account: String = "account-1") async {
@@ -236,6 +299,12 @@ struct FakeDevice {
     func fetch(from server: FakeServer) async {
         let unseen = server.takeUnseen(name)
         await coordinator.fetched(modifications: unseen.modified, deletions: unseen.deleted)
+    }
+
+    /// A fetch's end, the Plain zone fetched (`failed`: with an error).
+    func endFetch(plainZoneFailed failed: Bool = false) async {
+        await coordinator.fetchedZone(SyncZone.plain, failed: failed)
+        await coordinator.didFetch()
     }
 
     /// A full round: send, then fetch.

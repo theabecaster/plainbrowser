@@ -13,4 +13,6 @@ Messages are end-to-end encrypted: only the phones in the conversation can read 
 
 That's what you Send to Abe, and your questions with the answers shown, which Abe can read for 30 days. If you said yes to Answers with AI, your questions also go on to Plain's AI. The server sees your username, who is in which chat, and when messages move and how big they are.
 <!-- es -->
-Los mensajes están cifrados de extremo a extremo: solo los teléfonos de la conversación pueden leerlos. La excepción es este chat: Plain Team es un programa de Plain, que lee lo que le envías (Send to Abe, y tus preguntas con las respuestas que ves, que Abe puede leer 30 días; si aceptaste Answers with AI, tus preguntas van también a la IA de Plain).
+Los mensajes están cifrados de extremo a extremo: solo los teléfonos de la conversación pueden leerlos. La excepción es este chat: Plain Team es un programa de Plain, que lee lo que le envías.
+
+Eso es lo que envías con Send to Abe, y tus preguntas con las respuestas que ves, que Abe puede leer 30 días. Si aceptaste Answers with AI, tus preguntas van también a la IA de Plain.

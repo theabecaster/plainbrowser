@@ -72,11 +72,14 @@ extension MessagesSafety {
     public static func namesEntry(
         messages: some CommentNamesSource, openComment: @escaping @MainActor (CommentMentionTarget) -> Void
     ) -> MessagesSafetyEntry {
-        // One list per Messages service, following the account for the app's life; each
-        // opening reads it anew.
+        // One list per Messages service, following the account for the app's life; the first
+        // opening starts its read in `startFollowing()`, so only later openings refresh
+        // (independent round 45, item 3).
         let names = PassportNamesModel.shared(for: messages)
         names.onOpen = openComment
-        Task { await names.refresh() }
+        if names.phase == .loaded || names.phase == .failed {
+            Task { await names.refresh() }
+        }
         return MessagesSafetyEntry(
             id: "messages.names", title: String(localized: "Your Name in Comments"), systemImage: "at",
             value: { names.value }, isShown: { names.isAvailable },

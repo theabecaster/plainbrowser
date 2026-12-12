@@ -23,7 +23,8 @@ final class ComposerMentionList: UIView {
     /// The row a hardware keyboard's arrows have reached (Return picks it): the first until an
     /// arrow moves it. Drawn only once an arrow was used, so a touch screen shows no highlight.
     private(set) var highlighted = 0
-    private var arrowsUsed = false
+    private(set) var arrowsUsed = false
+    var scrollOffset: CGPoint { scroll.contentOffset }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -71,8 +72,18 @@ final class ComposerMentionList: UIView {
     /// Shows `people`, the first highlighted. Rows already there for the same people are kept,
     /// so typing more letters never rebuilds what stays. False when nothing changed.
     @discardableResult
-    func show(_ people: [ChatPerson]) -> Bool {
-        guard people != self.people else { return false }
+    func show(_ people: [ChatPerson], reset: Bool = false) -> Bool {
+        if people == self.people {
+            // Reopening from hidden resets highlight and scroll even when the candidate rows did
+            // not change (independent round 45, item 4).
+            if isHidden || reset {
+                highlighted = 0
+                arrowsUsed = false
+                markHighlight()
+                scroll.contentOffset = .zero
+            }
+            return false
+        }
         self.people = people
         let existing = rows.arrangedSubviews.compactMap { $0 as? MentionRow }
         var byID = [UUID: MentionRow]()

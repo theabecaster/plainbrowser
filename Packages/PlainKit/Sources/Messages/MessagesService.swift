@@ -69,6 +69,14 @@ public final class MessagesService {
     @ObservationIgnored var commentDeleteRefusals: [(count: Int, comment: UUID)] = []
     /// Each open thread's reader, and the count it has read up to.
     @ObservationIgnored var commentDeleteRefusalReaders: [UUID: Int] = [:]
+    /// How many Remove My Name calls succeeded so far: an open comment sheet follows it and reads
+    /// the new removals (`readCommentNameRemovals`; independent round 45, item 2).
+    public internal(set) var commentNameRemovalCount = 0
+    /// The removals some open comment sheet has not read yet, oldest first, each with its place
+    /// in the count.
+    @ObservationIgnored var commentNameRemovals: [(count: Int, removal: CommentNameRemoval)] = []
+    /// Each open comment sheet's removal reader, and the count it has read up to.
+    @ObservationIgnored var commentNameRemovalReaders: [UUID: Int] = [:]
     /// Use Another Device (key-recovery-design §4): whether a scan can work for this phone, the
     /// code screen's state, and the codes the account's other devices show now.
     public private(set) var joinAvailability: JoinAvailability = .none
@@ -162,6 +170,8 @@ public final class MessagesService {
             if commentsDeleting != ids { commentsDeleting = ids }
         case .commentDeleteRefused(let id):
             commentDeleteRefused(id)
+        case .commentNameRemoved(let commentID, let accountID):
+            commentNameRemoved(commentID, accountID: accountID)
         case .joinAvailability(let value):
             if joinAvailability != value { joinAvailability = value }
         case .joinCode(let value):

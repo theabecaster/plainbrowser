@@ -1867,6 +1867,99 @@ import UIKit
         #expect(field.text == "hi @robin ka")
         #expect(!field.mentions.reconcileOwed)
     }
+
+    /// Codex round 48, item 3 / independent round 45, item 1: a block that lands while a Post is
+    /// in flight strips that account's mention from the pending row and from the delayed success
+    /// answer when it replaces the pending row.
+    @Test func row_c48_3_aDelayedPostAnswerKeepsABlockedNameOff() async throws {
+        let client = Client()
+        let robinComment = SiteComment(authorID: Self.robinID, handle: "robin", isOwn: false, body: "from robin", created: Date())
+        client.page = SiteCommentsPage(comments: [robinComment], mentionsOn: true)
+        let hold = Hold()
+        client.postHold = hold
+        let (model, field, window) = await sheet(client)
+        defer { window.isHidden = true; model.close() }
+
+        // Start a post mentioning Robin and hold its answer on the network.
+        type("hi @ro", in: field)
+        field.mentions.pick(robin, how: "test")
+        model.post()
+        await until { client.postsAsked == 1 }
+        let pendingID = try #require(model.threads.first?.id)
+        #expect(model.threads.first?.root.mentions.map(\.accountID) == [Self.robinID])
+
+        // Block Robin while the Post is still in flight.
+        model.onBlock = { _ in true }
+        model.block(robinComment)
+        await until { !model.threads.contains { $0.id == robinComment.id } }
+        #expect(model.threads.first { $0.id == pendingID }?.root.mentions.isEmpty == true, "pending row loses the blocked mention")
+
+        // The delayed server answer still carries Robin's mention: the model strips it.
+        await hold.open()
+        await until { client.posts.count == 1 && !model.isPosting }
+        let posted = try #require(model.threads.first { $0.id == pendingID }?.root)
+        #expect(!posted.isPending)
+        #expect(posted.body == "hi @robin")
+        #expect(posted.mentions.isEmpty, "delayed Post answer never restores a blocked account's mention")
+    }
+
+    /// Codex round 48, item 3 / independent round 45, item 1: a Post started after an unblock
+    /// gets a higher counter than the earlier block, so its success answer keeps the mention even
+    /// without a read in between.
+    @Test func row_c48_3_aPostAfterUnblockKeepsItsName() async throws {
+        let client = Client()
+        let robinComment = SiteComment(authorID: Self.robinID, handle: "robin", isOwn: false, body: "from robin", created: Date())
+        client.page = SiteCommentsPage(comments: [robinComment], mentionsOn: true)
+        let (model, field, window) = await sheet(client)
+        defer { window.isHidden = true; model.close() }
+
+        model.onBlock = { _ in true }
+        model.block(robinComment)
+        await until { !model.threads.contains { $0.id == robinComment.id } }
+
+        // After an unblock, start a new post mentioning Robin (held and answered later).
+        let hold = Hold()
+        client.postHold = hold
+        type("back @ro", in: field)
+        field.mentions.pick(robin, how: "test")
+        model.post()
+        await until { client.postsAsked == 1 }
+        await hold.open()
+        await until { client.posts.count == 1 && !model.isPosting }
+
+        let posted = try #require(model.threads.first?.root)
+        #expect(!posted.isPending)
+        #expect(posted.body == "back @robin")
+        #expect(posted.mentions.map(\.accountID) == [Self.robinID], "a Post started after unblock keeps its mention")
+    }
+
+    /// Independent round 45, item 2: delivering a completed Remove My Name `(commentID, accountID)`
+    /// pair from Passport drops the mention from an open sheet's row so it renders as plain
+    /// `@handle` words and no longer offers Remove My Name, and keeps stale reads from restoring it.
+    @Test func row_i45_2_aPassportRemovalReachesAnOpenSheetRow() async throws {
+        let client = Client()
+        let row = comment(mentioning: [mine, robinMention])
+        client.page = SiteCommentsPage(comments: [row], mentionsOn: true)
+        let model = SiteCommentsModel(host: "nytimes.com", account: .signedIn(handle: "me", hasConversations: true), client: client)
+        model.ownAccountID = { Self.me }
+        defer { model.close() }
+        await model.load()
+        #expect(model.canRemoveMyName(try #require(model.threads.first?.root)))
+
+        model.nameRemoved(from: row.id, account: Self.me.uppercased())
+        let updated = try #require(model.threads.first?.root)
+        #expect(updated.body == "@me and @robin, look")
+        #expect(updated.mentions == [robinMention], "only the removed account's mention left the row")
+        #expect(!model.canRemoveMyName(updated), "Remove My Name is no longer offered")
+        let rendered = SiteCommentText.attributed(
+            updated.body, accent: .blue, quiet: .gray, mentions: updated.mentions, tappable: true
+        )
+        #expect(String(rendered.characters) == "@me and Robin G, look", "removed name shows as plain @handle words")
+
+        // A stale read carrying the old mention never brings it back.
+        await model.load()
+        #expect(model.threads.first?.root.mentions == [robinMention])
+    }
 }
 
 private final class QuietHost: ConversationHost {

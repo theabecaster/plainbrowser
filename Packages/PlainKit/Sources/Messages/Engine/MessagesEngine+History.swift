@@ -410,6 +410,10 @@ extension MessagesEngine {
             return true
         }
         guard deleted else { return false }
+        // Publish the invalidation immediately after the deletion commits, before post-commit
+        // cleanup or `publishHistory` runs (Codex round 48, item 1).
+        emit(.messagesCommitted(conversationIDs: [d.conversation.uuidString]))
+        if let hook = applyAfterCommit { await hook() }
         Task { await self.flushHistory() }
         await cancelOrphanedUploads()
         await sweepAttachmentFiles()
@@ -860,6 +864,12 @@ extension MessagesEngine {
                 arguments: [conversationID, author, u.client.bytes]
             ).map { ParkedEffect(id: $0["id"], bytes: $0["effect"], seq: UInt64($0["seq"] as Int64)) }
             return (true, [], parked)
+        }
+        if outcome.changed {
+            // Publish the invalidation immediately after the unsend commits, before parked
+            // effects or `publishHistory` run (Codex round 48, item 1).
+            emit(.messagesCommitted(conversationIDs: [u.conversation.uuidString]))
+            if let hook = applyAfterCommit { await hook() }
         }
         if !outcome.parked.isEmpty { await applyParked(outcome.parked, conversation: u.conversation) }
         if !outcome.forget.isEmpty { Task { await self.flushHistory() } }

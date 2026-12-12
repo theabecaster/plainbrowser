@@ -31,10 +31,13 @@ import Observation
     private var isActive = true
     /// What the field's people were last worked out from.
     private var people: People?
-    /// Comments Messages was last seen deleting, so changes hide rows already loaded in this sheet.
-    private var deleting: Set<UUID>?
+    /// Whether the initial `commentsDeleting` set has been seeded into the model (Codex round 48,
+    /// item 2).
+    private var didSeedDeleting = false
     /// This sheet's place in Messages' refusals; nil once it stopped.
     private var refusalReader: UUID?
+    /// This sheet's place in Messages' completed Remove My Name events; nil once it stopped.
+    private var nameRemovalReader: UUID?
 
     /// The friends, the blocks and each DM's last activity: when one changes, the field's people
     /// and the daily counts follow.
@@ -64,18 +67,24 @@ import Observation
         model.ownAccountID = { [weak messages] in messages?.account.account?.id }
         model.isDeleting = { [weak messages] id in messages?.commentsDeleting.contains(id) ?? false }
         refusalReader = messages.beginReadingCommentDeleteRefusals()
+        nameRemovalReader = messages.beginReadingCommentNameRemovals()
         followPage()
         followPeople()
         followDeleting()
         followRefusals()
+        followNameRemovals()
     }
 
-    isolated deinit { endRefusals() }
+    isolated deinit {
+        endRefusals()
+        endNameRemovals()
+    }
 
     /// The sheet closed: nothing more reaches its model.
     func stop() {
         isActive = false
         endRefusals()
+        endNameRemovals()
     }
 
     /// Messages keeps nothing more for this sheet to read.
@@ -83,6 +92,12 @@ import Observation
         guard let refusalReader else { return }
         self.refusalReader = nil
         messages?.endReadingCommentDeleteRefusals(refusalReader)
+    }
+
+    private func endNameRemovals() {
+        guard let nameRemovalReader else { return }
+        self.nameRemovalReader = nil
+        messages?.endReadingCommentNameRemovals(nameRemovalReader)
     }
 
     private func followPage() {
@@ -109,10 +124,12 @@ import Observation
         let now = withObservationTracking { messages.commentsDeleting } onChange: { [weak self] in
             Task { @MainActor in self?.followDeleting() }
         }
-        // Reads filter `commentsDeleting` themselves; observing changes hides already-loaded rows
-        // in other open sheets on the same thread (independent round 43, item 2).
-        if let deleting, deleting != now { model.deletingChanged(now) }
-        deleting = now
+        // Seed the model with the initial pending set so tombstones fire if it empties during the
+        // first read, then pass every later observation so the model diffs against its own
+        // `previousDeleting` across coalesced changes (Codex round 48, item 2).
+        let initial = !didSeedDeleting
+        didSeedDeleting = true
+        model.deletingChanged(now, initial: initial)
     }
 
     private func followRefusals() {
@@ -124,6 +141,19 @@ import Observation
         // Each sheet that hid the comment puts it back; one that never hid it has nothing to do.
         // Reading takes nothing from another sheet.
         for id in messages.readCommentDeleteRefusals(reader) { model.deleteRefused(id) }
+    }
+
+    private func followNameRemovals() {
+        guard isActive, let messages, let reader = nameRemovalReader else { return }
+        guard let model else { return endNameRemovals() }
+        _ = withObservationTracking { messages.commentNameRemovalCount } onChange: { [weak self] in
+            Task { @MainActor in self?.followNameRemovals() }
+        }
+        // A Remove My Name from Passport or Messages updates open comment sheets right away
+        // (independent round 45, item 2).
+        for removed in messages.readCommentNameRemovals(reader) {
+            model.nameRemoved(from: removed.commentID, account: removed.accountID)
+        }
     }
 }
 #endif

@@ -1703,15 +1703,14 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         guard !message.isOwn, let mention = message.commentMention, !mention.nameRemoved else { return nil }
         let action = UIAction(title: SiteCommentsWording.removeMyName, image: UIImage(systemName: SiteCommentsWording.removeMyNameGlyph)) { [weak self] _ in
             guard let self else { return }
-            let signposter = Signposts.signposter
-            let interval = signposter.beginInterval(Signposts.commentsMentionRemove, id: signposter.makeSignpostID())
+            // `MessagesEngine.removeMyName` owns the single `comments.mention.remove` signpost
+            // across all three entry points (Codex round 48, item 5).
             // The account whose card was tapped, read in the tap's own turn (a banned one too):
             // the request goes only while it is still the one signed in.
             let account = self.model.removalAccount
             Task { [weak self] in
                 guard let self else { return }
                 let removed = await self.model.removeMyName(fromComment: mention.comment, as: account)
-                signposter.endInterval(Signposts.commentsMentionRemove, interval, "\(removed ? "removed" : "failed", privacy: .public)")
                 guard !removed, self.view.window != nil else { return }
                 let alert = UIAlertController(title: SiteCommentsWording.couldNotRemoveName, message: nil, preferredStyle: .alert)
                 alert.addAction(UIAlertAction(title: SiteCommentsWording.ok, style: .cancel))

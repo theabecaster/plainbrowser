@@ -49,6 +49,18 @@ public enum CommentDeleteOutcome: Hashable, Sendable {
     case pending
 }
 
+/// A completed Remove My Name (comment mentions, design §1.4): delivered to every open comment
+/// sheet so a removal from Passport or Messages updates its rows (independent round 45, item 2).
+public struct CommentNameRemoval: Hashable, Sendable {
+    public var commentID: UUID
+    public var accountID: String
+
+    public init(commentID: UUID, accountID: String) {
+        self.commentID = commentID
+        self.accountID = accountID
+    }
+}
+
 /// A tap on a mention row, as its `userInfo` carries it (design §3): ids only, never the page.
 public struct CommentMentionTap: Hashable, Sendable {
     /// The account the row was made for.
@@ -183,5 +195,52 @@ extension MessagesService {
             return
         }
         commentDeleteRefusals.removeAll { $0.count <= oldest }
+    }
+
+    // A completed Remove My Name (independent round 45, item 2). Every open comment sheet reads
+    // removals through its own reader so a removal from Passport or Messages updates open rows
+    // without one sheet taking events from another.
+
+    /// An open thread starts following completed Remove My Name calls from now on.
+    /// `endReadingCommentNameRemovals` when it closes.
+    public func beginReadingCommentNameRemovals() -> UUID {
+        let reader = UUID()
+        commentNameRemovalReaders[reader] = commentNameRemovalCount
+        return reader
+    }
+
+    /// The removals completed since this reader last read, oldest first. A removal every open
+    /// reader has read is forgotten.
+    public func readCommentNameRemovals(_ reader: UUID) -> [CommentNameRemoval] {
+        guard let read = commentNameRemovalReaders[reader] else { return [] }
+        let new = commentNameRemovals.filter { $0.count > read }.map { $0.removal }
+        commentNameRemovalReaders[reader] = commentNameRemovalCount
+        forgetReadCommentNameRemovals()
+        return new
+    }
+
+    /// The thread closed: what only it had left to read is forgotten.
+    public func endReadingCommentNameRemovals(_ reader: UUID) {
+        guard commentNameRemovalReaders.removeValue(forKey: reader) != nil else { return }
+        forgetReadCommentNameRemovals()
+    }
+
+    /// The engine's removal (`MessagesBackendEvent.commentNameRemoved`): with no thread open
+    /// nothing is kept.
+    func commentNameRemoved(_ commentID: UUID, accountID: String) {
+        commentNameRemovalCount += 1
+        guard !commentNameRemovalReaders.isEmpty else { return }
+        commentNameRemovals.append((
+            count: commentNameRemovalCount,
+            removal: CommentNameRemoval(commentID: commentID, accountID: accountID.lowercased())
+        ))
+    }
+
+    private func forgetReadCommentNameRemovals() {
+        guard let oldest = commentNameRemovalReaders.values.min() else {
+            commentNameRemovals.removeAll()
+            return
+        }
+        commentNameRemovals.removeAll { $0.count <= oldest }
     }
 }

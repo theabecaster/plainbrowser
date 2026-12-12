@@ -772,5 +772,69 @@ import Testing
         await until { model.threads[0].didLoadReplies }
         #expect(model.threads[0].replies.map(\.id) == [reply.id], "its replies remain intact")
     }
+
+    /// Codex round 48, item 2: reopening a thread while a Delete is pending seeds the model with
+    /// the pending id; when the first read started before the server finished deleting and the
+    /// pending set empties without a refusal before the read returns, the deleted comment does
+    /// not come back.
+    @Test func row_c48_2_aSheetOpenedDuringADeleteNeverBringsItBack() async {
+        let client = Client()
+        let own = SiteComment(authorID: "me", handle: "me", isOwn: true, body: "mine", created: Date())
+        client.pages = [nil: SiteCommentsPage(comments: [own, ana])]
+
+        var deleting: Set<UUID> = [own.id]
+        let model = model(client)
+        model.isDeleting = { deleting.contains($0) }
+        defer { model.close() }
+
+        // The wiring seeds the model with the pending set when the sheet opens.
+        model.deletingChanged(deleting, initial: true)
+
+        // Hold the first read (begun before the server finishes deleting).
+        let started = ReadGate(), hold = ReadGate()
+        client.readStarted = started
+        client.readHold = hold
+        let firstLoad = Task { await model.load() }
+        await started.wait()
+
+        // The server finishes the Delete and the pending set empties without a refusal.
+        deleting = []
+        model.deletingChanged([])
+
+        // The stale first read returns containing the deleted comment: it does not show.
+        client.readStarted = nil
+        client.readHold = nil
+        await hold.open()
+        await firstLoad.value
+        #expect(model.threads.map(\.id) == [ana.id], "seeded initial delete keeps the stale first read from showing the deleted comment")
+    }
+
+    /// Codex round 48, item 4: opening at a first-page comment with replies whose Delete is still
+    /// pending shows the deleted placeholder and the gone notice; when Messages refuses the Delete,
+    /// the gone notice clears and the comment comes back.
+    @Test func row_c48_4_aRefusedDeleteClearsTheGoneNotice() async {
+        let client = Client()
+        let pending = SiteComment(authorID: "me", handle: "me", isOwn: true, body: "parent", created: Date(), replyCount: 1)
+        client.pages = [nil: SiteCommentsPage(comments: [pending, ana])]
+
+        var deleting: Set<UUID> = [pending.id]
+        let model = model(client, openAt: pending.id)
+        model.isDeleting = { deleting.contains($0) }
+        defer { model.close() }
+        await model.load()
+
+        #expect(model.showsGoneNotice, "pending delete on the first page shows the gone notice")
+        #expect(model.threads.map(\.id) == [pending.id, ana.id])
+        #expect(model.threads[0].root.state == .deleted)
+
+        deleting = []
+        #expect(model.deleteRefused(pending.id))
+        #expect(!model.showsGoneNotice, "a refused Delete clears the gone notice")
+        #expect(model.threads[0].root.state == .visible, "the comment comes back")
+        #expect(model.threads[0].root.body == "parent")
+        #expect(model.threads[0].root.replyCount == 1)
+        #expect(model.toast == String(localized: "Couldn't delete."))
+        #expect(!model.deleteRefused(pending.id), "reported once")
+    }
 }
 #endif

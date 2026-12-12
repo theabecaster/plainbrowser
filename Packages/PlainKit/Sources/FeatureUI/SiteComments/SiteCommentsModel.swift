@@ -402,9 +402,9 @@ public struct SiteCommentPerson: Identifiable {
     /// Refusals this sheet put back from Messages' word: its own Delete's answer then adds
     /// nothing (no second line).
     @ObservationIgnored private var refusalsShown: Set<UUID> = []
-    /// Incremented whenever a read starts (first page, more, replies, refresh, one): scopes
-    /// delete tombstones and blocked-mention filters to reads begun at or before the event
-    /// (Codex round 47, items 2 and 4).
+    /// Incremented whenever a read or post starts (first page, more, replies, refresh, one,
+    /// post): scopes delete tombstones and blocked-mention filters to work begun at or before the
+    /// event (Codex round 47, items 2 and 4; Codex round 48, item 3; independent round 45, item 1).
     @ObservationIgnored private var readCounter = 0
     /// Comments that left the deleting set without a refusal in this sheet, mapped to the read
     /// counter at that moment so earlier in-flight reads never bring them back (Codex round 47,
@@ -822,7 +822,12 @@ public struct SiteCommentPerson: Identifiable {
             if found.state == .deleted {
                 // A deleted placeholder on the first page is gone: show the notice without
                 // highlighting or marking `openedAt`, and keep its replies (independent round 44,
-                // item 2).
+                // item 2). When Messages is still deleting it, remember `deletingTarget` so a
+                // refusal clears the gone notice and restores the comment (Codex round 48, item 4).
+                if isDeleting(id) || deletingCopies[id] != nil {
+                    if isDeleting(id) { previousDeleting.insert(id) }
+                    deletingTarget = id
+                }
                 showsGoneNotice = marks
                 return
             }
@@ -1052,6 +1057,11 @@ public struct SiteCommentPerson: Identifiable {
     /// returns the text never overwrites a newer draft.
     public func post() {
         guard canPost, case .signedIn(let handle, _) = account else { return }
+        // Record this post's place in the model's event order so a block that lands while it is in
+        // flight strips its mentions from the stored answer, while a post started after an unblock
+        // keeps its mentions (Codex round 48, item 3; independent round 45, item 1).
+        readCounter += 1
+        let postAt = readCounter
         let snapshot = fieldStore?.snapshot() ?? (text: draft, tokens: [])
         // The account that tapped Post: the post is sent only as it, however late it leaves.
         let poster = ownAccountID()?.lowercased()
@@ -1060,7 +1070,7 @@ public struct SiteCommentPerson: Identifiable {
         let destination = postDestination()
         let shownPage = showsPage ? page : nil
         guard mentionsOn, !snapshot.tokens.isEmpty else {
-            return send(as: handle, account: poster, text: snapshot.text, tokens: [], to: destination, page: shownPage)
+            return send(as: handle, account: poster, text: snapshot.text, tokens: [], to: destination, page: shownPage, postAt: postAt)
         }
         // The daily counts, read once more before the recipients freeze (design §2.3): a friend
         // at the limit becomes `@handle` first. The field is held meanwhile.
@@ -1091,7 +1101,10 @@ public struct SiteCommentPerson: Identifiable {
             // Serialize the tapped snapshot on both paths so an over-limit name next to typed
             // words keeps its separating space instead of running into `@handleword`
             // (independent round 42, item 2).
-            self.send(as: handle, account: poster, text: snapshot.text, tokens: snapshot.tokens, unnamed: over, to: destination, page: shownPage)
+            self.send(
+                as: handle, account: poster, text: snapshot.text, tokens: snapshot.tokens, unnamed: over,
+                to: destination, page: shownPage, postAt: postAt
+            )
             guard !self.isClosed else { return }
             self.fieldStore?.unname(over)
             self.refreshFriends()
@@ -1123,7 +1136,7 @@ public struct SiteCommentPerson: Identifiable {
     /// measured on screen), and never once the writer removed it (`pageRemoved`).
     private func send(
         as handle: String, account poster: String?, text raw: String, tokens: [CommentToken], unnamed: Set<String> = [],
-        to destination: PostDestination, page shownPage: String?
+        to destination: PostDestination, page shownPage: String?, postAt: Int
     ) {
         // Turn over-limit friends into spaced plain `@handle` text once so the posted body and
         // any restored draft agree, letting an unchanged retry match `failedPost` (Codex round
@@ -1165,9 +1178,12 @@ public struct SiteCommentPerson: Identifiable {
                 start: out.start, length: out.length, name: out.name
             )
         }
-        let pending = SiteComment(
-            id: retried ?? client.makeID(), handle: handle, isOwn: true, replyTo: replyTo, body: text, created: now(), isPending: true,
-            mentions: shownMentions
+        let pending = withoutRemovedName(
+            SiteComment(
+                id: retried ?? client.makeID(), handle: handle, isOwn: true, replyTo: replyTo, body: text, created: now(), isPending: true,
+                mentions: shownMentions
+            ),
+            readAt: postAt
         )
         guard !isClosed else {
             // The sheet closed while Post waited on the daily counts: the post still goes, owned
@@ -1219,9 +1235,10 @@ public struct SiteCommentPerson: Identifiable {
             self.pendingText = nil
             switch result {
             case .success(let stored):
-                // A post's success answer is never filtered by `blockedMentions`, so mentions after
-                // an unblock keep showing (Codex round 47, item 4).
-                let shown = self.accountKey == asker ? self.withoutRemovedName(stored) : stored
+                // Strip mentions of accounts blocked at or after the post started so a delayed
+                // answer never restores a blocked name, while a post started after an unblock
+                // keeps its mentions (Codex round 48, item 3; independent round 45, item 1).
+                let shown = self.accountKey == asker ? self.withoutRemovedName(stored, readAt: postAt) : stored
                 withAnimation(SiteCommentsMotion.quick) {
                     self.update(pending.id) { $0 = shown }
                     // Posted as the account that tapped; another account (or none) since then
@@ -1500,16 +1517,16 @@ public struct SiteCommentPerson: Identifiable {
                     // blocker's own comments; strip them from loaded rows too (independent round
                     // 43, item 4).
                     if isOwnComment(threads[index].root) {
-                        threads[index].root.mentions.removeAll { $0.accountID == blocked }
+                        threads[index].root.mentions.removeAll { $0.accountID.lowercased() == blocked }
                     }
                     for reply in threads[index].replies.indices where isOwnComment(threads[index].replies[reply]) {
-                        threads[index].replies[reply].mentions.removeAll { $0.accountID == blocked }
+                        threads[index].replies[reply].mentions.removeAll { $0.accountID.lowercased() == blocked }
                     }
                 }
             }
             if stripMentions, let blocked {
                 for (id, var copy) in deletingCopies where isOwnComment(copy.comment) {
-                    copy.comment.mentions.removeAll { $0.accountID == blocked }
+                    copy.comment.mentions.removeAll { $0.accountID.lowercased() == blocked }
                     deletingCopies[id] = copy
                 }
             }
@@ -1763,8 +1780,8 @@ public struct SiteCommentPerson: Identifiable {
         let asker = accountKey
         // The account that tapped: the request goes only while it is signed in.
         let account = ownAccountID()?.lowercased()
-        let signposter = Signposts.signposter
-        let interval = signposter.beginInterval(Signposts.commentsMentionRemove, id: signposter.makeSignpostID())
+        // `MessagesEngine.removeMyName` owns the single `comments.mention.remove` signpost across
+        // all three entry points (Codex round 48, item 5).
         run { [weak self] in
             guard let self else { return }
             var failed = false
@@ -1773,7 +1790,6 @@ public struct SiteCommentPerson: Identifiable {
             } catch {
                 failed = true
             }
-            signposter.endInterval(Signposts.commentsMentionRemove, interval, "\(failed ? "failed" : "removed", privacy: .public)")
             guard !self.isClosed, self.accountKey == asker else { return }
             if failed {
                 self.removeNameFailed = true
@@ -1791,13 +1807,28 @@ public struct SiteCommentPerson: Identifiable {
         }
     }
 
-    /// The names removed in this sheet (Remove My Name answered): the comment and the account
-    /// whose name it was, lowercased.
+    /// A Remove My Name completed elsewhere (such as Passport or Messages) and reached this sheet
+    /// (`MessagesService.readCommentNameRemovals`): drops that account's mention from the row so
+    /// it shows as plain `@handle` words and no longer offers Remove My Name, and remembers it so
+    /// an earlier in-flight read never brings it back (independent round 45, item 2).
+    public func nameRemoved(from id: UUID, account: String) {
+        guard !isClosed else { return }
+        let account = account.lowercased()
+        namesRemoved.insert(Self.removedKey(id, account))
+        guard let existing = comment(id), existing.mentions.contains(where: { $0.accountID.lowercased() == account }) else { return }
+        withAnimation(.easeInOut(duration: Motion.crossfadeDuration)) {
+            update(id) { $0.mentions.removeAll { $0.accountID.lowercased() == account } }
+        }
+    }
+
+    /// The names removed (Remove My Name answered here or delivered from Passport/Messages): the
+    /// comment and the account whose name it was, lowercased.
     @ObservationIgnored private var namesRemoved: Set<String> = []
     /// Accounts blocked since this sheet opened, keyed by the blocking account's `accountKey` and
-    /// the `readCounter` when the block landed: reads started at or before that count strip those
-    /// mentions from that account's own comments, while later reads and post answers keep new
-    /// mentions after an unblock (independent round 43, item 4; Codex round 47, item 4).
+    /// the `readCounter` when the block landed: reads and posts started at or before that count
+    /// strip those mentions from that account's own comments, while later reads and posts keep new
+    /// mentions after an unblock (independent round 43, item 4; Codex round 47, item 4; Codex
+    /// round 48, item 3; independent round 45, item 1).
     @ObservationIgnored private var blockedMentions: [String: [String: Int]] = [:]
 
     /// Whether `comment` belongs to the signed-in account now.
@@ -1814,10 +1845,10 @@ public struct SiteCommentPerson: Identifiable {
         comment.uuidString.lowercased() + "|" + account.lowercased()
     }
 
-    /// A comment as a read gives it, without any name removed from it in this sheet or any
+    /// A comment as a read or post gives it, without any name removed from it in this sheet or any
     /// mention of an account blocked at or after `readAt` on the signed-in account's own comments
-    /// (independent round 43, item 4; Codex round 47, item 4). Nil `readAt` (such as a post's
-    /// success answer) never applies `blockedMentions`.
+    /// (independent round 43, item 4; Codex round 47, item 4; Codex round 48, item 3; independent
+    /// round 45, item 1). Nil `readAt` (such as restoring a copy) skips `blockedMentions`.
     private func withoutRemovedName(_ comment: SiteComment, readAt: Int? = nil) -> SiteComment {
         let blocked: [String: Int] = readAt == nil ? [:] : (accountKey.flatMap { blockedMentions[$0] } ?? [:])
         let filterBlocked = !blocked.isEmpty && isOwnComment(comment)
@@ -1826,7 +1857,7 @@ public struct SiteCommentPerson: Identifiable {
         let id = comment.id, removed = namesRemoved
         comment.mentions.removeAll { mention in
             if removed.contains(Self.removedKey(id, mention.accountID)) { return true }
-            guard filterBlocked, let readAt, let blockedAt = blocked[mention.accountID] else { return false }
+            guard filterBlocked, let readAt, let blockedAt = blocked[mention.accountID.lowercased()] else { return false }
             return readAt <= blockedAt
         }
         return comment
@@ -1884,10 +1915,16 @@ public struct SiteCommentPerson: Identifiable {
     /// already-loaded row in `ids` so another open sheet on the same thread does not keep showing
     /// a comment deleted elsewhere, keeping its copy for a later refusal (independent round 43,
     /// item 2). Records `deletedAt` for ids that leave without a refusal so earlier in-flight
-    /// reads never bring them back (Codex round 47, item 2). A sheet that did the delete itself
-    /// has already removed or marked the row, so its own state is untouched.
-    public func deletingChanged(_ ids: Set<UUID>) {
+    /// reads never bring them back (Codex round 47, item 2). When `initial` is true, seeds
+    /// `previousDeleting` without touching loaded rows so tombstones still fire if the set empties
+    /// during the first read (Codex round 48, item 2). A sheet that did the delete itself has
+    /// already removed or marked the row, so its own state is untouched.
+    public func deletingChanged(_ ids: Set<UUID>, initial: Bool = false) {
         guard !isClosed else { return }
+        if initial {
+            previousDeleting.formUnion(ids)
+            return
+        }
         let previous = previousDeleting
         previousDeleting = ids
         for id in previous.subtracting(ids) where !refusalsShown.contains(id) {

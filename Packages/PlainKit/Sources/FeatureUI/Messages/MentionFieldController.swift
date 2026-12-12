@@ -419,7 +419,7 @@ import os
         if arriving, suggestInterval == nil {
             suggestInterval = Signposts.signposter.beginInterval(suggestSignpost, "\(found.count)")
         }
-        let changed = list.show(found)
+        let changed = list.show(found, reset: arriving)
         if arriving {
             setList(shown: true)
             announce(MessagesWording.mentionPeople(found.count))

@@ -2492,6 +2492,135 @@ import Testing
         #expect(await mentionCards(ben.device, in: ben.dm).count == 1, "no second card delivered")
         await stop([ana, ben.device])
     }
+
+    /// Codex round 48, item 1: history passes that unsend or delete a message emit
+    /// `.messagesCommitted` right after their store write commits, so `messageChangeCount` moves
+    /// before post-commit async work or `publishHistory` finishes.
+    @Test func aHistoryUnsendMovesTheChangeCountAtCommit() async throws {
+        let (ana, friends, remote) = try await scene()
+        let ben = friends[0]
+        let service = await MainActor.run { MessagesService(backend: ben.device.engine) }
+        let thread = await MainActor.run { service.thread(for: ben.dm) }
+        try await eventually("ben's thread loaded") {
+            await MainActor.run { thread.isLoaded && service.conversations.contains { $0.id == ben.dm } }
+        }
+        let id = newComment()
+        let stored = comment(id, by: await ana.accountID, mentioning: [ben.id])
+        remote.keep(stored)
+        await post(ana, draft(id, friends)) { .success(stored) }
+        try await eventually("ana has the card") { await cards(ana, in: ben.dm).first?.id != nil }
+        let cardID = try #require(await cards(ana, in: ben.dm).first?.id)
+        try await eventually("ben's thread has the card") {
+            await MainActor.run { thread.messages.contains { $0.id == cardID } }
+        }
+        try await eventually("queues acked before history unsend") {
+            let benQueued = await server.queuedEnvelopes("ben")
+            let anaQueued = await server.queuedEnvelopes("ana")
+            return benQueued == 0 && anaQueued == 0
+        }
+        let benEngine = ben.device.engine
+        await benEngine.flushHistory()
+        await benEngine.readHistory()
+
+        let conversation = try #require(ID16(uuidString: ben.dm))
+        let author = try #require(ID16(uuidString: await ana.accountID))
+        let client = try #require(ID16(uuidString: cardID))
+        let keys = try #require(await benEngine.accountDataKeys())
+        let unsentRecord = try keys.sealRecord(.unsent(.init(
+            conversation: conversation, seq: 1, at: clock.now, author: author, client: client
+        )))
+        await server.restoreHistory("ben", [(unsentRecord.id, unsentRecord.blob)])
+
+        let beforeUnsend = await MainActor.run { service.messageChangeCount(for: ben.dm) }
+        let unsendCommitted = Gate(), unsendRelease = Gate()
+        let deleteCommitted = Gate(), deleteRelease = Gate()
+        await benEngine.setApplyAfterCommit {
+            await benEngine.setApplyAfterCommit(nil)
+            await unsendCommitted.open()
+            await unsendRelease.wait()
+        }
+        do {
+            let unsendPass = Task { await benEngine.readHistory() }
+            await unsendCommitted.wait()
+            #expect(await unsentCount(ben.device, in: ben.dm) == 1, "the history unsend committed")
+            try await eventually("change count moved while history unsend is held at commit", seconds: 5) {
+                await MainActor.run { service.messageChangeCount(for: ben.dm) > beforeUnsend }
+            }
+            await unsendRelease.open()
+            _ = await unsendPass.value
+            try await eventually("ben's thread reloads the unsent card") {
+                await MainActor.run {
+                    thread.messages.contains { item in
+                        guard item.id == cardID else { return false }
+                        if case .unsent = item.content { return true }
+                        return false
+                    }
+                }
+            }
+            await benEngine.flushHistory()
+
+            let deletedRecord = try keys.sealRecord(.deleted(.init(
+                conversation: conversation, seq: 1, at: clock.now, author: author, client: client
+            )))
+            await server.restoreHistory("ben", [(deletedRecord.id, deletedRecord.blob)])
+            let beforeDelete = await MainActor.run { service.messageChangeCount(for: ben.dm) }
+            await benEngine.setApplyAfterCommit {
+                await benEngine.setApplyAfterCommit(nil)
+                await deleteCommitted.open()
+                await deleteRelease.wait()
+            }
+            let deletePass = Task { await benEngine.readHistory() }
+            await deleteCommitted.wait()
+            try await eventually("change count moved while history delete is held at commit", seconds: 5) {
+                await MainActor.run { service.messageChangeCount(for: ben.dm) > beforeDelete }
+            }
+            await deleteRelease.open()
+            _ = await deletePass.value
+            try await eventually("ben's thread drops the deleted card") {
+                await MainActor.run { !thread.messages.contains { $0.id == cardID } }
+            }
+            await stop([ana, ben.device])
+        } catch {
+            await benEngine.setApplyAfterCommit(nil)
+            await unsendRelease.open()
+            await deleteRelease.open()
+            await stop([ana, ben.device])
+            throw error
+        }
+    }
+
+    /// Independent round 45, item 2: a successful Remove My Name (such as from Passport) publishes
+    /// the `(commentID, accountID)` pair through `MessagesService` so every open comment sheet can
+    /// drop the mention without waiting for a reload.
+    @Test func row_i45_2_removeMyNamePublishesThePairToOpenReaders() async throws {
+        let (ana, friends, remote) = try await scene()
+        let ben = friends[0]
+        await ben.device.engine.setCommentsRemote(remote)
+        let service = await MainActor.run { MessagesService(backend: ben.device.engine) }
+        try await eventually("ben's service is ready") {
+            await MainActor.run { service.account.isReady }
+        }
+        let id = newComment()
+        let reader1 = await MainActor.run { service.beginReadingCommentNameRemovals() }
+        let reader2 = await MainActor.run { service.beginReadingCommentNameRemovals() }
+        let before = await MainActor.run { service.commentNameRemovalCount }
+        try await service.removeMyName(fromComment: id, as: ben.id)
+        try await eventually("removal published to service") {
+            await MainActor.run { service.commentNameRemovalCount > before }
+        }
+        let expected = [CommentNameRemoval(commentID: id, accountID: ben.id.lowercased())]
+        let seen1 = await MainActor.run { service.readCommentNameRemovals(reader1) }
+        let seen2 = await MainActor.run { service.readCommentNameRemovals(reader2) }
+        let empty1 = await MainActor.run { service.readCommentNameRemovals(reader1) }
+        #expect(seen1 == expected)
+        #expect(seen2 == expected, "each open sheet reads its own copy")
+        #expect(empty1.isEmpty, "reading advances only that reader's cursor")
+        await MainActor.run {
+            service.endReadingCommentNameRemovals(reader1)
+            service.endReadingCommentNameRemovals(reader2)
+        }
+        await stop([ana, ben.device])
+    }
 }
 
 extension MessagesEngine {

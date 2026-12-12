@@ -729,4 +729,42 @@ import Testing
         #expect(service.bannedRule == nil)
         #expect(service.canListNames)
     }
+
+    #if os(iOS)
+    /// Independent round 45, item 3: opening Passport for the first time runs one first-page read
+    /// (started by `startFollowing()`), and opening it again after it has loaded or failed refreshes.
+    @Test func firstPassportOpenReadsOnceAndSecondOpenRefreshes() async {
+        let source = Source()
+        source.pages = [
+            .success(CommentNamesPage(rows: [Self.row(1)], count: 1)),
+            .success(CommentNamesPage(rows: [Self.row(1), Self.row(2)], count: 2)),
+        ]
+        let first = MessagesSafety.namesEntry(messages: source, openComment: { _ in })
+        await until { source.reads.count == 1 && first.value?() == "1" }
+        for _ in 0 ..< 20 { await Task.yield() }
+        #expect(source.reads.count == 1, "first open performs exactly one first-page read")
+        #expect(source.reads.map(\.cursor) == [nil])
+
+        let second = MessagesSafety.namesEntry(messages: source, openComment: { _ in })
+        await until { source.reads.count == 2 && second.value?() == "2" }
+        #expect(source.reads.count == 2, "a second open refreshes after loaded")
+        #expect(source.reads.map(\.cursor) == [nil, nil])
+
+        // A failed first open also does one read, and the next open retries.
+        let failing = Source()
+        failing.pages = [
+            .failure(.offline),
+            .success(CommentNamesPage(rows: [Self.row(1)], count: 1)),
+        ]
+        _ = MessagesSafety.namesEntry(messages: failing, openComment: { _ in })
+        let failingModel = PassportNamesModel.shared(for: failing)
+        await until { failing.reads.count == 1 && failingModel.phase == .failed }
+        for _ in 0 ..< 20 { await Task.yield() }
+        #expect(failing.reads.count == 1, "failed first open performs one read")
+
+        let retry = MessagesSafety.namesEntry(messages: failing, openComment: { _ in })
+        await until { failing.reads.count == 2 && retry.value?() == "1" }
+        #expect(failing.reads.count == 2, "reopening after a failure refreshes")
+    }
+    #endif
 }

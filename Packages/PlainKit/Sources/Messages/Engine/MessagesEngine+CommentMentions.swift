@@ -1258,6 +1258,8 @@ extension MessagesEngine {
     /// in: checked in the turn the request starts, so it is never sent as another account.
     func removeMyName(fromComment id: UUID, account: String? = nil) async -> Result<Void, CommentsError> {
         await boot()
+        // Single owner of `comments.mention.remove` across the sheet, Messages and Passport
+        // (Codex round 48, item 5).
         let signposter = Signposts.signposter
         let interval = signposter.beginInterval(Signposts.commentsMentionRemove, id: signposter.makeSignpostID())
         defer { signposter.endInterval(Signposts.commentsMentionRemove, interval) }
@@ -1266,12 +1268,17 @@ extension MessagesEngine {
             // A banned account on a fresh install has no store: bind to the session token
             // captured before the request and skip the local card mark (Codex round 45, item 2).
             guard let session, !session.invalid, let capturedToken = token else { return .failure(.notSignedIn) }
+            let removedAccount = (account ?? session.accountID).lowercased()
             let result = await sendRemoveMention(id, token: capturedToken)
             guard self.token == capturedToken else { return .failure(.notSignedIn) }
+            if case .success = result {
+                emit(.commentNameRemoved(commentID: id, accountID: removedAccount))
+            }
             return result
         }
         // A Clear History and Data from here on removes every mark: one begun before the
         // answer is written leaves none (the card offers it again; a repeat is a harmless 204).
+        let removedAccount = (account ?? own?.account.uuidString ?? session?.accountID)?.lowercased()
         let clears = commentClearGeneration
         let result = await sendRemoveMention(id)
         guard isCurrent(workSession) else { return .failure(.notSignedIn) }
@@ -1297,6 +1304,9 @@ extension MessagesEngine {
         // can try again (the server's removal answers the same every time), never a success the
         // card would not show.
         guard let written else { return .failure(.server) }
+        // Tell open comment sheets so a removal from Passport or Messages drops the mention right
+        // away (independent round 45, item 2).
+        if let removedAccount { emit(.commentNameRemoved(commentID: id, accountID: removedAccount)) }
         // A Clear came first: no mark (the card offers it again; a repeat is a harmless 204).
         guard let conversations = written else { return result }
         for conversation in conversations { emit(.messagesChanged(conversationID: conversation)) }

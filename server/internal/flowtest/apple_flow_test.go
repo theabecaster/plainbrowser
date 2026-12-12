@@ -170,7 +170,7 @@ func TestAppleSignUpWithInvite(t *testing.T) {
 	code := e.invite()
 	body := e.appleBody("sign_in", subA, "", nil)
 	r := e.want(e.call("POST", "/v1/auth/apple", "", body), 403, "invite_required")
-	ticket := r.str("signup_ticket")
+	ticket := e.secret(r.str("signup_ticket"))
 	if len(ticket) != 43 {
 		t.Fatalf("ticket %q", ticket)
 	}
@@ -178,7 +178,7 @@ func TestAppleSignUpWithInvite(t *testing.T) {
 	if len(e.apple.ExchangedCodes()) != 0 {
 		t.Fatal("the code was exchanged before the invite")
 	}
-	spaced := strings.ToLower(code[:4] + "-" + code[4:8] + " " + code[8:])
+	spaced := e.secret(strings.ToLower(code[:4] + "-" + code[4:8] + " " + code[8:]))
 	r = e.want(e.call("POST", "/v1/auth/signup", "", map[string]any{"signup_ticket": ticket, "invite_code": spaced}), 201, "")
 	if r.Body["created"] != true || len(e.apple.ExchangedCodes()) != 1 {
 		t.Fatalf("%v", r.Body)
@@ -204,7 +204,7 @@ func TestAppleSignUpWithInvite(t *testing.T) {
 	// A ticket dies with the code's life: 4 minutes.
 	r = e.want(e.call("POST", "/v1/auth/apple", "", e.appleBody("sign_in", subB, "", nil)), 403, "invite_required")
 	e.clock.Advance(4 * time.Minute)
-	e.want(e.call("POST", "/v1/auth/signup", "", map[string]any{"signup_ticket": r.str("signup_ticket"), "invite_code": e.invite()}), 401, "apple_expired")
+	e.want(e.call("POST", "/v1/auth/signup", "", map[string]any{"signup_ticket": e.secret(r.str("signup_ticket")), "invite_code": e.invite()}), 401, "apple_expired")
 }
 
 // A7: the code exchange.

@@ -177,8 +177,8 @@ func newEnvWith(t *testing.T, realDevices bool) *env {
 				continue
 			}
 			seen[s] = struct{}{}
-			if line, n := findSecretInLogs(logs, s, secrets...); n > 0 {
-				t.Errorf("X1: log holds a secret (len=%d, %d matching line(s)): %s", len(s), n, line)
+			if hit, ok := findSecretInLogs(logs, s, secrets...); ok {
+				t.Error(hit.Report())
 			}
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -319,6 +319,11 @@ func (e *env) callHeaders(headers map[string]string, addr, method, path, token s
 	if len(raw) > 0 {
 		if err := json.Unmarshal(raw, &out.Body); err != nil {
 			e.t.Fatalf("%s %s: body is not JSON: %s", method, path, raw)
+		}
+	}
+	if out.Status >= 200 && out.Status < 300 {
+		if tok := out.str("session_token"); tok != "" {
+			e.secret(tok)
 		}
 	}
 	return out

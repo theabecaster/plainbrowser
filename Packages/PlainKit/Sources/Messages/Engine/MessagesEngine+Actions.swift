@@ -403,7 +403,10 @@ extension MessagesEngine {
         emit(.messagesChanged(conversationID: conversationID))
 
         if hasPicture, var withPicture = card, let jpeg = message.cardImage {
-            // Encrypted and uploaded; then the stored body gains the picture's ref and goes.
+            // Encrypted and uploaded; then the stored body gains the picture's ref and goes. The
+            // row stays out of the outbox until then (`cardPicturesUploading`).
+            cardPicturesUploading.insert(client)
+            defer { cardPicturesUploading.remove(client) }
             let ref = await uploadCardImage(jpeg, conversation: conversation, messageID: messageID)
             withPicture.imageRef = ref
             let final = content(withPicture, reply: reply)

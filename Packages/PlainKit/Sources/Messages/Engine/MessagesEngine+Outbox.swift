@@ -108,6 +108,9 @@ extension MessagesEngine {
     private func drainDue() async {
         while !Task.isCancelled, let store, token != nil, session?.enrolled == true {
             let now = nowMs
+            // A card whose picture is still going up waits for its ref (`cardPicturesUploading`).
+            let uploading = cardPicturesUploading.map(\.bytes)
+            let skip = uploading.isEmpty ? "" : " AND o.client_id NOT IN (\(Array(repeating: "?", count: uploading.count).joined(separator: ", ")))"
             let due = try? await store.read { db -> (item: OutboxItem?, next: Int64?) in
                 let row = try Row.fetchOne(
                     db,
@@ -115,11 +118,11 @@ extension MessagesEngine {
                         SELECT o.id, o.client_id, o.conversation_id, o.message_id, o.kind, o.content, o.state, o.attempts, o.created_at, o.bundle,
                           c.server_id, m.client_id AS message_client
                         FROM outbox o JOIN conversation c ON c.id = o.conversation_id LEFT JOIN message m ON m.id = o.message_id
-                        WHERE o.state IN (1, 2) AND o.next_attempt_at <= ?
+                        WHERE o.state IN (1, 2) AND o.next_attempt_at <= ?\(skip)
                           AND NOT EXISTS (SELECT 1 FROM outbox e WHERE e.conversation_id = o.conversation_id AND e.id < o.id AND (e.state IN (0, 1, 2) OR (e.state = 6 AND o.kind = 0)) AND e.kind IN (0, 1, 2, 3) AND o.kind IN (0, 1, 2, 3))
                         ORDER BY o.id LIMIT 1
                         """,
-                    arguments: [Int64(now)]
+                    arguments: StatementArguments([Int64(now) as (any DatabaseValueConvertible)?] + uploading.map { $0 as (any DatabaseValueConvertible)? })
                 )
                 // A message whose photos are still going up (state 6) holds the messages after it,
                 // so the conversation keeps its order; a reaction, edit or unsend goes past it.

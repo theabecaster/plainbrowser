@@ -357,6 +357,10 @@ actor MessagesEngine: MessagesBackend {
     /// once instead of waiting for an accept that already came (owner 2026-12-07: messages to
     /// Gabriela stopped going).
     var acceptsWhileSending: Set<ID16> = []
+    /// Cards whose picture this run is uploading now (`store`): the outbox leaves their rows
+    /// alone until the picture's ref is written, however long the upload takes. The row's own
+    /// wait (`messagesCardUploadWait`) is only for a run that ended during the upload.
+    var cardPicturesUploading: Set<ID16> = []
     /// How many `request_accepted` rows each DM got this run. A photo's or file's reserve that is
     /// refused `request_pending` compares the count from before it asked: an accept that came
     /// meanwhile makes the refusal older than it, and the upload asks again instead of waiting.

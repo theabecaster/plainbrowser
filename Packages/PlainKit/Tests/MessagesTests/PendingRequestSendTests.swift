@@ -1,3 +1,4 @@
+import BrowserCore
 import Foundation
 @testable import Messages
 import MessagesCore
@@ -153,6 +154,31 @@ import Testing
             contextMessageIDs: [], seenThroughSeq: nil
         ))
         #expect(await pair.server.count("POST /v1/reports") == 1)
+        await pair.stop()
+    }
+
+    /// A card's picture that takes longer to go up than the card's own wait (60 s, for a run that
+    /// ends mid-upload): the card stays out of the outbox until the picture's ref is in, whatever
+    /// the outbox's clock does meanwhile, and goes with it. A drain during the upload once jumped
+    /// the test clock past that wait and sent the card without its picture (flaky.log, 12-10/11).
+    @Test func aSlowCardPictureKeepsTheCardWaitingForIt() async throws {
+        let pair = try await Pair.make(requests: true)
+        await pair.server.hold("/v1/attachments", of: "ana")
+        let picks = MediaTests.Picks()
+        let jpeg = try Data(contentsOf: picks.photo(600, 400))
+        let card = MessageCard(url: URL(string: "https://example.com/trail")!, title: "The trail", caption: "A long walk", imageAspect: 1.5)
+        let id = Identifiers.makeClientID(nowMs: await pair.ana.engine.nowMs).uuidString
+        let sending = Task {
+            await pair.ana.engine.send(OutgoingMessage(text: "this one", card: card, cardImage: jpeg), id: id, sentAt: Date(), conversationID: pair.conversation)
+        }
+        try await eventually("the picture is on its way") { await pair.server.waitingCount("/v1/attachments") == 1 }
+        // Past the card's own wait, and the outbox asked to send what is due.
+        pair.clock.advance(FixedChoices.messagesCardUploadWait + 1)
+        #expect(await !pair.ana.engine.sendDueNow(within: 2), "the card waits for its picture")
+        #expect(await pair.ben.texts(in: pair.conversation).isEmpty, "nothing reached Ben without the picture")
+        await pair.server.release("/v1/attachments")
+        #expect(await sending.value)
+        try await eventually("Ben's card has its picture") { await shown(id, on: pair.ben, pair)?.imageFile != nil }
         await pair.stop()
     }
 

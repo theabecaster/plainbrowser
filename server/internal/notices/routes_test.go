@@ -21,12 +21,31 @@ import (
 func TestNoticesRoutesAndPushNeedNoSetting(t *testing.T) {
 	e := newEnv(t)
 	ana := e.user("ana")
+	e.withEmail(ana)
+	c := e.post(ana, "x")
+	e.mustOps("comments", "remove", c.String(), "--account", "@ana", "--rule", "6")
+	ev := e.commentEvent(c)
 	e.want(e.call("GET", "/v1/account/notices", ana.token, nil), 200, "")
+	e.want(e.call("GET", "/v1/account/notices/"+ev.ID, ana.token, nil), 200, "")
+	e.want(e.call("POST", "/v1/account/notices/seen", ana.token, map[string]any{"seen": []any{map[string]any{"id": ev.ID, "rev": 1}}}), 200, "")
+	e.want(e.appeal(ana, ev.ID, "removed", 1, "Please look again at this."), 200, "")
+	if ev.State != "active" {
+		t.Fatalf("event state %q, want active", ev.State)
+	}
+	if out := e.mustOps("appeals", "list", "--json"); !strings.Contains(out, `"routes":"on"`) {
+		t.Fatalf("appeals list: %s", out)
+	}
 	e.mustOps("ban", "@ana", "--rule", "6", "--reason", "account")
 	e.clock.Advance(10 * time.Minute)
 	e.runJob("mod_notices")
+	if n := e.count(`SELECT count(*) FROM mod_outbox WHERE state = 'pending'`); n != 0 {
+		t.Fatalf("%d pending outbox rows", n)
+	}
 	if len(e.push.Sent()) != 1 {
 		t.Fatalf("sent %d pushes, want 1", len(e.push.Sent()))
+	}
+	if len(e.mail.Sent()) != 1 {
+		t.Fatalf("sent %d emails, want 1", len(e.mail.Sent()))
 	}
 }
 

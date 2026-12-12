@@ -529,3 +529,23 @@ func TestReportAlertSettings(t *testing.T) {
 		}
 	}
 }
+
+func TestModNoticesVariableIsIgnored(t *testing.T) {
+	dev := map[string]string{"PLAIN_ENV": "dev", "DATABASE_URL": "postgres://x", "PLAIN_RATE_KEY": key, "PLAIN_TOMBSTONE_KEY": key}
+	prod := withProd(map[string]string{"DATABASE_URL": "postgres://x", "PLAIN_RATE_KEY": key, "PLAIN_TOMBSTONE_KEY": key})
+	for _, base := range []map[string]string{dev, prod} {
+		if _, err := Load(env(base)); err != nil {
+			t.Fatalf("%s unset: %v", base["PLAIN_ENV"], err)
+		}
+		for _, v := range []string{"off", "routes", "all", "bad-value"} {
+			m := map[string]string{}
+			for k, x := range base {
+				m[k] = x
+			}
+			m["PLAIN_MOD_NOTICES"] = v
+			if _, err := Load(env(m)); err != nil {
+				t.Errorf("%s PLAIN_MOD_NOTICES=%q: %v", base["PLAIN_ENV"], v, err)
+			}
+		}
+	}
+}

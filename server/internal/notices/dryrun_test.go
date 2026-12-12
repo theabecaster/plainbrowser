@@ -361,6 +361,33 @@ func TestDryRunGroupsReporters(t *testing.T) {
 	if got := summary(t, d["effects"]); got != "person entry alert push:none email:none; reporter x3 quiet - push:none email:none; closed 3; bucket none; if " {
 		t.Fatalf("effects: %s", got)
 	}
+	bo := e.user("bo")
+	dd := e.post(bo, "y")
+	e.report(e.user("rx"), dd)
+	for i, args := range [][]string{
+		{"comments", "remove", dd.String(), "--account", "@bo", "--rule", "6"},
+		{"ban", "@bo", "--rule", "3", "--reason", "account"},
+	} {
+		m := e.dry(args)
+		if m["ok"] != true {
+			t.Fatalf("%v: dry run: %v", args, m)
+		}
+		recs := m["effects"].(map[string]any)["recipients"].([]any)
+		if len(recs) == 0 {
+			t.Fatalf("%v: no recipients: %v", args, m)
+		}
+		for _, x := range recs {
+			if r := x.(map[string]any); r["shown"] != "now" {
+				t.Fatalf("%v: shown %v, want now", args, r["shown"])
+			}
+		}
+		if !reflect.DeepEqual(m["tells"], allTells) {
+			t.Fatalf("%v: tells %v, want %v", args, m["tells"], allTells)
+		}
+		if w := e.opsJSON(append(withOp(args, e.tok("alwayson"+itoa(i))), "--expect-effects", m["effects_digest"].(string))...); w["ok"] != true {
+			t.Fatalf("%v: the write: %v", args, w)
+		}
+	}
 }
 
 // (b) A dry run takes the write's row locks, in a short transaction, and
@@ -537,9 +564,68 @@ func TestResumeWithoutConfirmedEffects(t *testing.T) {
 	}
 }
 
+// byAccountID replaces the @handle in a bucket write's args with that
+// account's id, returning the new args, the account id and its handle.
+func (e *env) byAccountID(args []string) (out []string, id, handle string) {
+	e.t.Helper()
+	out = slices.Clone(args)
+	for i, a := range out {
+		if h, ok := strings.CutPrefix(a, "@"); ok {
+			handle = h
+			id = e.str(`SELECT id::text FROM accounts WHERE handle = $1`, h)
+			out[i] = id
+			return out, id, handle
+		}
+	}
+	e.t.Fatalf("no @handle in %v", args)
+	return nil, "", ""
+}
+
+// A marked claim's resume recomputes its own effects and compares them with
+// the confirmed digest, before its fence: what changed between the attempts
+// (here the affected account's handle) refuses it, the claim pending and
+// marked, no bucket call, no final row. Unchanged, it finishes.
+func TestResumeRecomputesEffects(t *testing.T) {
+	e := newEnv(t)
+	for i, w := range e.bucketWrites() {
+		args, _, eff := w.setup()
+		args, id, handle := e.byAccountID(args)
+		digest := e.dry(args)["effects_digest"].(string)
+		token := e.tok("recomp" + itoa(i) + "x")
+		lift := e.failFinal()
+		if m := e.opsJSON(append(withOp(args, token), "--expect-effects", digest)...); m["code"] != "internal" || m["changed"] != nil {
+			t.Fatalf("%s: failing after the bucket: %v", w.name, m)
+		}
+		lift()
+		state := func() string {
+			return e.str(`SELECT coalesce(changed::text, 'pending') || ' ' || coalesce(op_bucket::text, 'null') FROM ops_log WHERE op_id = $1`, token)
+		}
+		// What changed between the attempts: the affected account's handle.
+		e.exec(`UPDATE accounts SET handle = $2 WHERE id::text = $1`, id, handle+"renamed")
+		world := e.world() // reads the bucket: before the count
+		calls := len(e.bucket.CallLog())
+		m := e.opsJSON(append(withOp(args, token), "--expect-effects", digest)...)
+		if m["code"] != "wrong_effects" || m["changed"] != nil || m["log_id"] != e.opLogID(token) {
+			t.Fatalf("%s: a resume whose effects changed: %v", w.name, m)
+		}
+		if len(e.bucket.CallLog()) != calls || state() != "pending true" || e.world() != world ||
+			e.count(`SELECT count(*) FROM ops_log WHERE op_id = $1`, token) != 1 {
+			t.Fatalf("%s: the refused resume changed something (%s)", w.name, state())
+		}
+		// As it was confirmed: it finishes.
+		e.exec(`UPDATE accounts SET handle = $2 WHERE id::text = $1`, id, handle)
+		m = e.opsJSON(append(withOp(args, token), "--expect-effects", digest)...)
+		if m["ok"] != true || m["effects_digest"] != digest || !eff.all() || state() != "true true" {
+			t.Fatalf("%s: the resume as confirmed: %v (%s)", w.name, m, state())
+		}
+	}
+}
+
 // An unmarked claim (no attempt reached the bucket): a resume with a digest
 // that is not the claim's is the caller's mistake, refused at once with the
-// claim left as it is, so a retry with the right digest finishes.
+// claim left as it is, so a retry with the right digest finishes. A resume
+// whose own effects no longer match the confirmed digest is an ordinary
+// refusal: the claim is abandoned.
 func TestResumeUnmarkedWrongEffects(t *testing.T) {
 	e := newEnv(t)
 	for i, w := range e.bucketWrites() {
@@ -565,6 +651,25 @@ func TestResumeUnmarkedWrongEffects(t *testing.T) {
 		}
 		if m := e.opsJSON(append(withOp(args, token), "--expect-effects", digest)...); m["ok"] != true || m["effects_digest"] != digest || !eff.all() {
 			t.Fatalf("%s: the retry with the right digest: %v", w.name, m)
+		}
+		// A resume whose own effects no longer match the confirmed digest
+		// (here the affected account's handle changed) abandons the claim.
+		args, _, eff = w.setup()
+		args, id, handle := e.byAccountID(args)
+		digest = e.dry(args)["effects_digest"].(string)
+		token = e.tok("unmarked" + itoa(i) + "b")
+		if _, err := e.runEnv(func(env *ops.Env) {
+			env.AfterClaim = func() error { return errors.New("stopped") }
+			env.SkipAbandon = true
+		}, append(withOp(args, token), "--expect-effects", digest)...); !errors.Is(err, ops.ErrReported) {
+			t.Fatalf("%s recomputed: the first attempt: %v", w.name, err)
+		}
+		e.exec(`UPDATE accounts SET handle = $2 WHERE id::text = $1`, id, handle+"renamed")
+		calls = len(e.bucket.CallLog())
+		m = e.opsJSON(append(withOp(args, token), "--expect-effects", digest)...)
+		if m["code"] != "wrong_effects" || m["changed"] != false || len(e.bucket.CallLog()) != calls || eff.any() ||
+			e.str(`SELECT command || ' ' || note FROM ops_log WHERE op_id = $1`, token) != "ops cancel abandoned: "+w.name {
+			t.Fatalf("%s recomputed: %v", w.name, m)
 		}
 	}
 }

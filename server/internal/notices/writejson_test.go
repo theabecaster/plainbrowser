@@ -374,6 +374,12 @@ func TestWriteJSONOpsCancelAndLog(t *testing.T) {
 		"--expect-tells", "email,app,push"); m["changed"] != true {
 		t.Fatalf("matching expectations: %v", m)
 	}
+	// Notices are always on: --expect-tells none is refused and changes nothing.
+	f := e.post(ana, "still visible")
+	if m = e.opFails("wrong_tells", "comments", "hold", f.String(), "--account", "@ana", "--json", "--op", e.tok("none"), "--expect-tells", "none"); m["changed"] != false ||
+		e.state(f) != "visible" || e.count(`SELECT count(*) FROM mod_events WHERE comment_id = $1`, f) != 0 {
+		t.Fatalf("expect-tells none: %v", m)
+	}
 	// capabilities.
 	caps := decode(t, e.mustOps("capabilities", "--json"))
 	found := false

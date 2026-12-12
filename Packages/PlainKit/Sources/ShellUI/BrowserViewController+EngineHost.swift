@@ -23,8 +23,12 @@ extension BrowserViewController: EngineHost {
         let cause: PaneCause = .late(ticket ?? sidePaneUI.ticket(), door: "popup.child")
         // A page in the post viewer opened a window: the viewer's page becomes a tab first, so
         // the new one has an opener in the list to sit beside and go back to.
-        // While the viewer is still opening or closing it cannot: the window is refused.
-        if isPostViewerTab(opener), !(opener === messagesUI.viewer.tab && promotePostViewer(cause: cause)) {
+        // While the viewer is still opening or explicitly closing it cannot: the window is refused.
+        // An automatic close triggered when Messages left the side pane finishes synchronously so
+        // an already-authorized pop-up replay is never dropped.
+        if isPostViewerTab(opener),
+           !(opener === messagesUI.viewer.tab && promotePostViewer(cause: cause)),
+           !adoptAutomaticallyClosedPostViewerTab(opener, cause: cause) {
             pool.close(child)
             return
         }

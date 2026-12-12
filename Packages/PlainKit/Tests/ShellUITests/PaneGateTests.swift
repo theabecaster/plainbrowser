@@ -1518,6 +1518,236 @@ import WebEngine
         #expect(!openedUnknown)
         #expect(countingModel.messagesReadCounts[unknownID, default: 0] == 0)
     }
+
+    // MARK: R1 — Queued Search keeps a newer post viewer while user address submit dismisses it
+
+    @Test func queuedSearchWithStaleTicketKeepsOpenPostViewerOnFallbackTab() async throws {
+        let model = MessagesFixtureModel(.standard)
+        let previousModel = MessagesEntry.debugModelOverride
+        let previousService = MessagesEntry.service
+        MessagesEntry.debugModelOverride = model
+        MessagesEntry.service = nil
+        defer {
+            MessagesEntry.debugModelOverride = previousModel
+            MessagesEntry.service = previousService
+        }
+
+        let browser = try Self.makeBrowser()
+        defer {
+            browser.dismissPostViewer()
+            browser.dropWarmPostViewerPage("test")
+        }
+        browser.view.bounds = CGRect(x: 0, y: 0, width: 951, height: 669)
+        browser.duo.layout = DuoLayout(DuoLayoutInput(
+            pageArea: CGRect(x: 0, y: 24, width: 951, height: 645),
+            isRegularWidth: true, isRegularHeight: true, tabLayout: .above, requestedSidebar: .rail,
+            paneCount: 1, tabCount: 1, division: nil, isDivisionActive: false,
+            sidePaneOpen: true, sidePaneWidth: .narrow, sidePaneTakesOver: false
+        ))
+        _ = await browser.session.tabs.restoreSession()
+        let fallback = browser.showFallbackTab(private: false, profile: browser.session.tabs.activeProfile)
+        #expect(browser.currentTab === fallback)
+        #expect(browser.session.tabs.isFallback(fallback.id))
+
+        let staleTicket = browser.sidePaneUI.ticket()
+        browser.sidePaneUI.set(requested: true, section: .messages, cause: .user)
+        let controller = MessagesViewController(model: model, style: .pane)
+        let postURL = URL(string: "https://example.com/viewer-stays")!
+        #expect(browser.openPostViewer(Self.makePost(url: postURL), from: controller, cause: .user))
+        #expect(browser.isShowingPostViewer)
+
+        let expectedSearchURL = try #require(browser.data.searchEngine.resultsURL(for: "plain"))
+        browser.perform(.search("plain"), cause: .late(staleTicket, door: "system.search"))
+
+        #expect(browser.isShowingPostViewer)
+        #expect(browser.messagesUI.viewer.content?.url == postURL)
+        #expect(browser.currentTab === fallback)
+        #expect(fallback.url == expectedSearchURL)
+        #expect(browser.sidePaneUI.isRequested)
+        #expect(browser.sidePaneUI.section == .messages)
+
+        // Synchronous user address submit still dismisses the viewer beside the pane.
+        browser.pill.textField.text = "https://example.com/user-typed"
+        _ = browser.textFieldShouldReturn(browser.pill.textField)
+        #expect(!browser.isShowingPostViewer)
+        #expect(browser.currentTab?.url == URL(string: "https://example.com/user-typed")!)
+    }
+
+    // MARK: R3 — Late card answer opens during previous viewer's automatic close fade
+
+    @Test func lateCardAnswerDuringAutomaticViewerCloseOpensNewViewerAndKeepsHistory() async throws {
+        let model = MessagesFixtureModel(.standard)
+        let previousModel = MessagesEntry.debugModelOverride
+        let previousService = MessagesEntry.service
+        MessagesEntry.debugModelOverride = model
+        MessagesEntry.service = nil
+        let opener = ControlledAppLinkOpener()
+        let previousOpener = AppLinkCenter.shared.opener
+        AppLinkCenter.shared.opener = opener
+        defer {
+            opener.answerAll(false)
+            AppLinkCenter.shared.opener = previousOpener
+            MessagesEntry.debugModelOverride = previousModel
+            MessagesEntry.service = previousService
+        }
+
+        let browser = try Self.makeBrowser()
+        let window = Self.makeWindow(frame: CGRect(x: 0, y: 0, width: 951, height: 669))
+        browser.traitOverrides.horizontalSizeClass = .regular
+        browser.traitOverrides.verticalSizeClass = .regular
+        window.rootViewController = browser
+        window.isHidden = false
+        defer {
+            browser.dismissPostViewer()
+            browser.dropWarmPostViewerPage("test")
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+        browser.sidePaneUI.set(requested: true, section: .messages, cause: .user)
+        browser.updateDuoLayout()
+        browser.view.layoutIfNeeded()
+        #expect(browser.isMessagesInPane)
+
+        let controller = MessagesViewController(model: model, style: .pane)
+        let urlA = URL(string: "https://example.com/post-a")!
+        let urlB = URL(string: "https://example.com/post-b")!
+        let urlC = URL(string: "https://example.com/post-c")!
+
+        // 1. Viewer A opens beside Messages and settles to `.shown`.
+        #expect(browser.openPostViewer(Self.makePost(url: urlA), from: controller, cause: .user))
+        await Self.waitForPostViewerPhase(browser, .shown)
+        #expect(browser.messagesUI.viewer.rules.phase == .shown)
+        #expect(browser.messagesUI.viewer.leavesWithMessages)
+
+        // 2. Card B is tapped while Messages is open, then the user switches the pane to History.
+        browser.messagesOpenPost(Self.makePost(url: urlB), from: controller)
+        await opener.waitForRequestCount(1)
+
+        browser.sidePaneUI.set(requested: true, section: .history, cause: .user)
+        #expect(browser.sidePaneUI.isRequested)
+        #expect(browser.sidePaneUI.section == .history)
+        #expect(browser.messagesUI.viewer.rules.phase == .closing)
+        #expect(browser.messagesUI.viewer.isClosingAutomatically)
+
+        // 3. B answers negatively during A's automatic fade: A finishes closing synchronously,
+        //    its fade completion is invalidated, B opens, and History stays selected.
+        opener.answerNext(false)
+        await Self.waitUntil { !browser.messagesUI.isOfferingCardToApp }
+
+        #expect(browser.isShowingPostViewer)
+        #expect(browser.messagesUI.viewer.content?.url == urlB)
+        #expect(!browser.messagesUI.viewer.isClosingAutomatically)
+        #expect(browser.sidePaneUI.isRequested)
+        #expect(browser.sidePaneUI.section == .history)
+
+        await Self.waitForPostViewerPhase(browser, .shown)
+        #expect(browser.isShowingPostViewer)
+        #expect(browser.messagesUI.viewer.rules.phase == .shown)
+        #expect(browser.messagesUI.viewer.content?.url == urlB)
+        #expect(browser.sidePaneUI.isRequested)
+        #expect(browser.sidePaneUI.section == .history)
+
+        // 4. An explicit user close stays refused and `openPostViewer` returns false (never drops).
+        browser.closePostViewer()
+        #expect(browser.messagesUI.viewer.rules.phase == .closing)
+        #expect(!browser.messagesUI.viewer.isClosingAutomatically)
+        #expect(!browser.openPostViewer(Self.makePost(url: urlC), from: controller, cause: .user))
+        await Self.waitForPostViewerPhase(browser, .closed)
+    }
+
+    // MARK: R4 — Queued popup child from viewer tab survives automatic close during and after fade
+
+    @Test func popupChildFromAutomaticallyClosedViewerOpensDuringAndAfterFadeWithoutChangingPane() async throws {
+        let model = MessagesFixtureModel(.standard)
+        let previousModel = MessagesEntry.debugModelOverride
+        let previousService = MessagesEntry.service
+        MessagesEntry.debugModelOverride = model
+        MessagesEntry.service = nil
+        defer {
+            MessagesEntry.debugModelOverride = previousModel
+            MessagesEntry.service = previousService
+        }
+
+        let browser = try Self.makeBrowser()
+        let window = Self.makeWindow(frame: CGRect(x: 0, y: 0, width: 951, height: 669))
+        browser.traitOverrides.horizontalSizeClass = .regular
+        browser.traitOverrides.verticalSizeClass = .regular
+        window.rootViewController = browser
+        window.isHidden = false
+        defer {
+            browser.dismissPostViewer()
+            browser.dropWarmPostViewerPage("test")
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+
+        let initialTab = browser.session.tabs.newTab(url: URL(string: "https://example.com/initial")!)
+        browser.show(initialTab)
+        browser.sidePaneUI.set(requested: true, section: .messages, cause: .user)
+        browser.updateDuoLayout()
+        browser.view.layoutIfNeeded()
+        #expect(browser.isMessagesInPane)
+
+        let controller = MessagesViewController(model: model, style: .pane)
+
+        // 1. Popup replay child arrives DURING the automatic close fade.
+        #expect(browser.openPostViewer(Self.makePost(url: URL(string: "https://example.com/viewer-fade")!), from: controller, cause: .user))
+        await Self.waitForPostViewerPhase(browser, .shown)
+        let opener1 = try #require(browser.messagesUI.viewer.tab)
+        let replayTicket1 = browser.sidePaneUI.ticket()
+
+        browser.sidePaneUI.set(requested: true, section: .history, cause: .user)
+        #expect(browser.messagesUI.viewer.rules.phase == .closing)
+        #expect(browser.messagesUI.viewer.isClosingAutomatically)
+
+        let child1 = browser.session.pool.makeTab()
+        browser.pool(browser.session.pool, didOpen: child1, from: opener1, ticket: replayTicket1)
+        #expect(!browser.isShowingPostViewer)
+        #expect(browser.session.tabs.entry(opener1.id) != nil)
+        #expect(browser.session.tabs.entry(child1.id) != nil)
+        #expect(browser.session.tabs.entry(child1.id)?.openerID == opener1.id)
+        #expect(browser.currentTab === child1)
+        #expect(browser.sidePaneUI.isRequested)
+        #expect(browser.sidePaneUI.section == .history)
+
+        // 2. Popup replay child arrives AFTER the automatic close fade completes (opener is warm).
+        browser.sidePaneUI.set(requested: true, section: .messages, cause: .user)
+        #expect(browser.isMessagesInPane)
+        #expect(browser.openPostViewer(Self.makePost(url: URL(string: "https://example.com/viewer-warm")!), from: controller, cause: .user))
+        await Self.waitForPostViewerPhase(browser, .shown)
+        let opener2 = try #require(browser.messagesUI.viewer.tab)
+        let replayTicket2 = browser.sidePaneUI.ticket()
+
+        browser.sidePaneUI.set(requested: true, section: .history, cause: .user)
+        await Self.waitForPostViewerPhase(browser, .closed)
+        #expect(browser.messagesUI.viewer.rules.phase == .closed)
+        #expect(browser.messagesUI.viewer.warmTab === opener2)
+        #expect(browser.messagesUI.viewer.warmClosedAutomatically)
+
+        let child2 = browser.session.pool.makeTab()
+        browser.pool(browser.session.pool, didOpen: child2, from: opener2, ticket: replayTicket2)
+        #expect(browser.session.tabs.entry(opener2.id) != nil)
+        #expect(browser.session.tabs.entry(child2.id) != nil)
+        #expect(browser.session.tabs.entry(child2.id)?.openerID == opener2.id)
+        #expect(browser.currentTab === child2)
+        #expect(browser.messagesUI.viewer.warmTab == nil)
+        #expect(browser.sidePaneUI.isRequested)
+        #expect(browser.sidePaneUI.section == .history)
+
+        // 3. Explicit user close still refuses a child tab (dev parity).
+        browser.sidePaneUI.set(requested: true, section: .messages, cause: .user)
+        #expect(browser.openPostViewer(Self.makePost(url: URL(string: "https://example.com/viewer-explicit")!), from: controller, cause: .user))
+        await Self.waitForPostViewerPhase(browser, .shown)
+        let opener3 = try #require(browser.messagesUI.viewer.tab)
+        browser.closePostViewer()
+        #expect(browser.messagesUI.viewer.rules.phase == .closing)
+        #expect(!browser.messagesUI.viewer.isClosingAutomatically)
+
+        let child3 = browser.session.pool.makeTab()
+        browser.pool(browser.session.pool, didOpen: child3, from: opener3, ticket: browser.sidePaneUI.ticket())
+        #expect(browser.session.tabs.entry(child3.id) == nil)
+        #expect(browser.currentTab === child2)
+    }
     #endif
 
     // MARK: Back zoom — newer pane request still runs dev's opener and tab cleanup
@@ -1624,6 +1854,21 @@ import WebEngine
             await Task.yield()
         }
     }
+
+    #if DEBUG
+    private static func waitForPostViewerPhase(_ browser: BrowserViewController, _ target: PostViewerPhase) async {
+        guard browser.messagesUI.viewer.rules.phase != target else { return }
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            let previous = browser.messagesUI.viewer.debugOnPhaseChange
+            browser.messagesUI.viewer.debugOnPhaseChange = { phase in
+                previous?(phase)
+                guard phase == target else { return }
+                browser.messagesUI.viewer.debugOnPhaseChange = previous
+                continuation.resume()
+            }
+        }
+    }
+    #endif
 
     private static func waitForHandleAvailable(_ flow: PassportFlow) async {
         while flow.handleStatus != .available {

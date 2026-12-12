@@ -74,7 +74,11 @@ extension PopupPresenter {
     public func tab(_ tab: Tab, heldBackPopups count: Int) -> Bool { false }
     public func popupPaneTicket(for tab: Tab) -> IntentGate.Ticket? { nil }
     public func tab(_ tab: Tab, openPopupFallback url: URL, ticket: IntentGate.Ticket?) {
-        tab.load(url)
+        if let linkHost = self as? any LinkMenuPresenter {
+            linkHost.tab(tab, open: url, placement: .newTab)
+        } else {
+            tab.load(url)
+        }
     }
 }
 

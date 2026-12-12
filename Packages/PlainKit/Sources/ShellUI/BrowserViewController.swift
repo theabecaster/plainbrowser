@@ -1047,6 +1047,10 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         // A pasted or typed address loads without its click identifiers (`LinkTracking`); a
         // search is the engine's own address and stays as it is.
         let destination = typed == nil ? url : LinkTracking.cleanedNoting(url, for: .navigation, at: "open")
+        // A post beside the chat sits in the page area under the bar: a new address for the
+        // page replaces it, as another tab does (`show`; Codex round 38). Full Width stays: the
+        // bar acts on the page the pane serves (state rules).
+        dismissPostViewer()
         load(destination, kind: .typed, typed: typed)
         signposter.endInterval(Signposts.addressSubmit, state, "loaded")
         return false
@@ -1226,6 +1230,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         if currentTab?.isPrivate != true {
             data.suggestionPicked(input: completion.typed, url: completion.url)
         }
+        dismissPostViewer()
         load(completion.url, kind: .typed)
     }
 
@@ -1245,6 +1250,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         }
         guard let url else { return }
         let state = Signposts.signposter.beginInterval(Signposts.addressSubmit)
+        dismissPostViewer()
         load(url, kind: .typed)
         Signposts.signposter.endInterval(Signposts.addressSubmit, state, "picked")
     }
@@ -1380,10 +1386,6 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     /// address: if its site can't be found, Plain corrects it, offers sites or searches
     /// (`+DidYouMean`).
     func load(_ url: URL, kind: VisitKind = .link, typed: String? = nil) {
-        // A post beside the chat sits in the page area under the bar: a new address for the
-        // page replaces it, as another tab does (`show`; Codex round 38). Full Width stays: the
-        // bar acts on the page the pane serves (state rules).
-        dismissPostViewer()
         // A new address replaces the page the launch picture shows.
         dropLaunchCover(animated: true)
         let tab = tabForSubmittedAddress()

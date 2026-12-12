@@ -189,6 +189,7 @@ extension BrowserViewController {
             // A pasted address, as a typed one: corrected if its site can't be found, and without
             // its click identifiers (`LinkTracking`).
             let clean = LinkTracking.cleanedNoting(url, for: .navigation, at: "open")
+            dismissPostViewer()
             load(clean, kind: .typed, typed: clean.absoluteString)
         case .reopen(let batch):
             signposter.emitEvent(Signposts.focusAction, "closed")

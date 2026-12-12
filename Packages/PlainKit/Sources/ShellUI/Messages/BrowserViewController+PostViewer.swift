@@ -30,8 +30,14 @@ final class PostViewerShellState {
     var readyInterval: OSSignpostIntervalState?
     /// The closing zoom while a swipe down drives it.
     var closing: TabGalleryTransition?
+    /// True while `.closing` was started automatically by `postViewerLeavesWithMessages()`
+    /// (not by the user's explicit Close or swipe down).
+    var isClosingAutomatically = false
     /// The page closed last, alive and paused in `warmHolder` until its time is up.
     var warmTab: Tab?
+    /// True when `warmTab` came from an automatic `postViewerLeavesWithMessages()` close rather
+    /// than a person's explicit dismissal.
+    var warmClosedAutomatically = false
     var warmHolder: UIView?
     var warmExpiry: Task<Void, Never>?
     /// Bumped at every open and close, so a late end of an older one is ignored.
@@ -43,6 +49,8 @@ final class PostViewerShellState {
     /// When the card was tapped: the UI test reads the tap-to-ready time (`postViewer.ready`).
     var tappedAt: ContinuousClock.Instant?
     var markers: [String: UIView] = [:]
+    /// Test hook fired when an opening or closing fade commits its phase transition.
+    var debugOnPhaseChange: ((PostViewerPhase) -> Void)?
     #endif
 }
 
@@ -68,9 +76,10 @@ extension BrowserViewController {
         guard let content = PostViewerContent(post.card) else { return false }
         let state = messagesUI
         let viewer = viewerUI
+        _ = finishAutomaticPostViewerCloseIfNeeded()
         let key = PostViewerKey(message: post.message, url: content.url)
         let how = viewer.rules.open(key, now: Date())
-        if how == .refused { return true }
+        if how == .refused { return false }
         let overMessages = controller === state.surface && isMessagesSurfaceOpen
         let placement = PostViewerPlacement(messagesInSidePane: !overMessages)
         let signposter = Signposts.signposter
@@ -97,6 +106,7 @@ extension BrowserViewController {
                 tab = session.tabs.makeDetachedTab()
             }
             viewer.warmTab = nil
+            viewer.warmClosedAutomatically = false
         case .replace:
             releasePostViewerPage(viewer.tab)
             tab = session.tabs.makeDetachedTab()
@@ -104,7 +114,7 @@ extension BrowserViewController {
             if dropsWarm { dropWarmPostViewerPage("replaced") }
             tab = session.tabs.makeDetachedTab()
         case .refused:
-            return true
+            return false
         }
         PostFrames.detached.insert(tab.id)
         viewer.tab = tab
@@ -180,6 +190,9 @@ extension BrowserViewController {
                 // Ended already by a tap on the viewer (`postViewerEndOpeningNow`): nothing to do.
                 guard let self, self.viewerUI.generation == generation, self.viewerUI.rules.phase == .opening else { return }
                 self.viewerUI.rules.openEnded(landed: true)
+                #if DEBUG
+                self.viewerUI.debugOnPhaseChange?(.shown)
+                #endif
                 UIAccessibility.post(notification: .screenChanged, argument: viewerView)
             }
         case .overMessages:
@@ -371,13 +384,13 @@ extension BrowserViewController {
         guard viewer.placement == .pageArea, viewer.leavesWithMessages else { return }
         switch viewer.rules.phase {
         case .closed, .closing: return
-        case .shown: closePostViewer()
+        case .shown: closePostViewer(automatic: true)
         case .opening where messagesUI.zoom == nil:
             // Still fading in beside the pane: the opening ends where it is (no new focus to
             // speak of), and the Close fade leaves from the opacity drawn (ui-motion §4.3).
             // Its generation moves on, so the fade-in's end does nothing.
             viewer.rules.openEnded(landed: true)
-            closePostViewer()
+            closePostViewer(automatic: true)
         case .opening:
             dismissPostViewer()
         }
@@ -486,6 +499,7 @@ extension BrowserViewController {
         viewer.post = nil
         viewer.content = nil
         viewer.leavesWithMessages = false
+        viewer.isClosingAutomatically = false
         viewer.closing = nil
         viewer.view?.setCover(nil)
         viewer.view?.removeFromSuperview()
@@ -508,10 +522,13 @@ extension BrowserViewController {
     /// Close, or a swipe down's start: the viewer shrinks back into its card (a fade when the
     /// card is gone, or beside the side pane), and its page is kept warm for a moment.
     /// - Parameter driven: a swipe drives the zoom; it does not run by itself.
-    func closePostViewer(driven: Bool = false) {
+    /// - Parameter automatic: true when Messages leaving the side pane triggered this close
+    ///   (`postViewerLeavesWithMessages`), false for an explicit user close.
+    func closePostViewer(driven: Bool = false, automatic: Bool = false) {
         let state = messagesUI
         let viewer = viewerUI
         guard let viewerView = viewer.view, let post = viewer.post, state.zoom == nil, viewer.rules.beginClose() else { return }
+        viewer.isClosingAutomatically = automatic
         viewer.generation += 1
         let generation = viewer.generation
         let signposter = Signposts.signposter
@@ -565,6 +582,7 @@ extension BrowserViewController {
             postViewerDidClose()
         case .page:
             // The swipe let go short: the viewer is the screen again.
+            viewer.isClosingAutomatically = false
             viewer.rules.closeEnded(closed: false, now: Date())
             viewer.view?.isHidden = false
         }
@@ -572,16 +590,36 @@ extension BrowserViewController {
         messagesFollowLayout()
     }
 
+    /// Finishes an automatic, pane-triggered close (`postViewerLeavesWithMessages`) synchronously
+    /// and invalidates its fade completion, so a late card open or queued pop-up replay never
+    /// drops content while the fade runs. Explicit user closes are left alone.
+    @discardableResult
+    func finishAutomaticPostViewerCloseIfNeeded() -> Bool {
+        let viewer = viewerUI
+        guard viewer.rules.phase == .closing, viewer.isClosingAutomatically else { return false }
+        viewer.generation += 1
+        viewer.view?.layer.removeAllAnimations()
+        postViewerDidClose()
+        return true
+    }
+
     /// The viewer rests in its card: its page pauses and waits, warm, in case the same card is
     /// opened again (`FixedChoices.postViewerWarmSeconds`).
     private func postViewerDidClose() {
         let viewer = viewerUI
         let tab = viewer.tab
+        let wasAutomatic = viewer.isClosingAutomatically
         endPostViewerReady("left")
         viewer.rules.closeEnded(closed: true, now: Date())
         clearPostViewer()
         UIAccessibility.post(notification: .screenChanged, argument: nil)
-        guard let tab, viewer.rules.warm != nil else { return releasePostViewerPage(tab) }
+        guard let tab, viewer.rules.warm != nil else {
+            viewer.warmClosedAutomatically = false
+            #if DEBUG
+            viewer.debugOnPhaseChange?(.closed)
+            #endif
+            return releasePostViewerPage(tab)
+        }
         // Nothing plays off screen.
         session.pool.pausePostViewerPage(tab)
         let holder = viewer.warmHolder ?? {
@@ -596,12 +634,16 @@ extension BrowserViewController {
         if holder.superview !== view { view.insertSubview(holder, at: 0) }
         session.pool.attach(tab, to: holder)
         viewer.warmTab = tab
+        viewer.warmClosedAutomatically = wasAutomatic
         viewer.warmExpiry?.cancel()
         viewer.warmExpiry = Task { [weak self] in
             try? await Task.sleep(for: .seconds(FixedChoices.postViewerWarmSeconds))
             guard !Task.isCancelled, let self else { return }
             if self.viewerUI.rules.expire(now: Date()) { self.releaseWarmPostViewerPage("expired") }
         }
+        #if DEBUG
+        viewer.debugOnPhaseChange?(.closed)
+        #endif
     }
 
     /// Memory is short, the window goes, or another card opened: the warm page goes now.
@@ -614,6 +656,7 @@ extension BrowserViewController {
         let viewer = viewerUI
         viewer.warmExpiry?.cancel()
         viewer.warmExpiry = nil
+        viewer.warmClosedAutomatically = false
         guard let tab = viewer.warmTab else { return }
         viewer.warmTab = nil
         Signposts.signposter.emitEvent(Signposts.postViewerWarmDrop, "\(why, privacy: .public)")
@@ -770,6 +813,39 @@ extension BrowserViewController {
         postViewerMarker("debug.showWebsite.picture").accessibilityValue = onScreen != nil ? "screen" : "viewer"
         #endif
         UIAccessibility.post(notification: .screenChanged, argument: nil)
+        return true
+    }
+
+    /// Promotes a viewer tab whose viewer closed automatically when Messages left the side pane
+    /// (during the fade or already resting warm), so an already-authorized pop-up replay can
+    /// insert and show its child tab after its opener without reopening Messages or changing the
+    /// newer pane choice. Explicit user closes return false.
+    func adoptAutomaticallyClosedPostViewerTab(_ tab: Tab, cause: PaneCause) -> Bool {
+        let viewer = viewerUI
+        if viewer.rules.phase == .closing, viewer.isClosingAutomatically, tab === viewer.tab {
+            _ = finishAutomaticPostViewerCloseIfNeeded()
+        }
+        guard viewer.warmClosedAutomatically, tab === viewer.warmTab else { return false }
+        viewer.warmExpiry?.cancel()
+        viewer.warmExpiry = nil
+        viewer.warmTab = nil
+        viewer.warmClosedAutomatically = false
+        viewer.rules.dropWarm()
+        viewer.warmHolder?.removeFromSuperview()
+        tab.onProgress = nil
+        PostFrames.detached.remove(tab.id)
+        session.tabs.adoptDetached(tab)
+        if !session.tabs.isOfOtherProfile(tab) { show(tab) }
+        PostFrames.note(tab)
+        if !tab.showsPostFrame, !tab.isLoading, tab.loadError == nil, let url = tab.url { tab.onVisit?(url, tab.title) }
+        if let surface = messagesUI.surface, isMessagesSurfaceOpen {
+            if setMessagesOpen(false, motion: .placed, cause: cause) {
+                surface.view.isHidden = true
+                setChromeHiddenForGallery(false, animated: true)
+            }
+        } else if isMessagesInPane {
+            givePageItsRoom(for: .post, cause: cause)
+        }
         return true
     }
 

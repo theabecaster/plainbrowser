@@ -285,5 +285,36 @@ struct PopupTests {
         #expect(harness.pool.heldPopups(in: tab) == 0)
         #expect(harness.host.popupNotices.isEmpty)
     }
+
+    @Test func replayFailureDefaultForwardsToNewTabCallback() async throws {
+        let harness = try await harness()
+        defer { harness.cleanUp() }
+        let tab = harness.pool.makeTab()
+        harness.pool.attach(tab, to: harness.container)
+        try await harness.load("/popper", in: tab)
+
+        try await waitUntil("held back") { harness.pool.heldPopups(in: tab) == 1 }
+        let webView = try #require(harness.pool.webView(for: tab))
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            webView.callAsyncJavaScript(
+                "window.open = () => { throw new Error('replay failed'); }; return true;",
+                arguments: [:], in: nil, in: PopupWatch.world
+            ) { result in
+                switch result {
+                case .success: continuation.resume()
+                case .failure(let error): continuation.resume(throwing: error)
+                }
+            }
+        }
+
+        // FakeHost implements only `tab(_:open:placement:)` and inherits PopupPresenter's default
+        // `tab(_:openPopupFallback:ticket:)`: replay failure must open a new tab, not overwrite the opener.
+        #expect(harness.pool.openHeldPopup(in: tab))
+        try await waitUntil("fallback opened in new tab") { harness.host.openedLinks.count == 1 }
+        #expect(harness.host.openedLinks.first?.url == harness.server.url("/child"))
+        #expect(harness.host.openedLinks.first?.placement == .newTab)
+        #expect(harness.host.opened.isEmpty)
+        #expect(tab.url == harness.server.url("/popper"), "the opener stays")
+    }
 }
 #endif

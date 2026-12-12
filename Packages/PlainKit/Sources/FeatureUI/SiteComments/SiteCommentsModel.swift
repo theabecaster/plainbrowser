@@ -1011,6 +1011,17 @@ public struct SiteCommentPerson: Identifiable {
                     let row = ownComment(post.comment)
                     threads[index].replies.append(row)
                     threads[index].posted.insert(row.id)
+                    // Pending replies are absent from the server count, so add them back before a
+                    // refusal can subtract from it; confirmed ones only ensure the count covers
+                    // shown rows, matching `insertOwnPosts` (Codex round 58, item 1).
+                    if row.isPending {
+                        threads[index].root.replyCount += 1
+                    } else {
+                        if snapshotParentIDs.contains(id), let parent = post.parent {
+                            threads[index].root.replyCount = max(threads[index].root.replyCount, parent.replyCount)
+                        }
+                        threads[index].root.replyCount = max(threads[index].root.replyCount, threads[index].replies.count)
+                    }
                 }
             }
         }

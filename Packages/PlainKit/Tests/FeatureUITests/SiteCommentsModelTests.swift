@@ -3320,5 +3320,131 @@ import Testing
         #expect(model.phase == .off(.optedOut))
         #expect(model.threads.isEmpty)
     }
+
+    /// Codex round 58, item 1: collapsing a loaded thread with a pending reply, finishing a window
+    /// re-read, and re-expanding restores the pending reply's contribution to `root.replyCount` so
+    /// a refusal returns to the server count without hiding the replies button, while reattaching
+    /// a confirmed own reply does not increment the server count.
+    @Test func row_c58_1_reexpandingAfterRereadWithPendingReplyRestoresReplyCount() async {
+        // Pending reply: re-expanding restores +1 so a refusal leaves the server count and replies button intact.
+        do {
+            let client = Client()
+            let parent = SiteComment(authorID: "a", handle: "ana", body: "root", created: Date(), replyCount: 1)
+            client.pages = [nil: SiteCommentsPage(comments: [parent, sam])]
+            client.repliesByParent = [parent.id: [nil: SiteCommentsPage(comments: [leo])]]
+
+            let model = model(client)
+            defer { model.close() }
+            await model.load()
+            model.toggleReplies(of: parent.id)
+            await until { model.threads[0].didLoadReplies && model.isIdleForTesting }
+            #expect(model.threads[0].isExpanded)
+            #expect(model.threads[0].root.replyCount == 1)
+            #expect(model.threads[0].replies.map(\.id) == [leo.id])
+
+            let postStarted = ReadGate(), postHold = ReadGate()
+            client.postStarted = postStarted
+            client.postHold = postHold
+            let pendingID = UUID()
+            client.enqueueID(pendingID)
+            model.reply(to: model.threads[0].root)
+            model.draft = "pending reply"
+            model.post()
+            await postStarted.wait()
+            #expect(model.isPosting)
+            #expect(model.threads[0].root.replyCount == 2)
+            #expect(model.threads[0].replies.map(\.id) == [leo.id, pendingID])
+            #expect(model.threads[0].replies.last?.isPending == true)
+
+            // Collapse while pending, then finish a window re-read returning the server's count.
+            model.toggleReplies(of: parent.id)
+            #expect(!model.threads[0].isExpanded)
+            model.friendsChanged(blocksChanged: ["other"])
+            await until { model.windowReadsForTesting >= 1 }
+            #expect(!model.threads[0].isExpanded)
+            #expect(model.threads[0].didLoadReplies)
+            #expect(model.threads[0].root.replyCount == 1)
+            #expect(model.threads[0].replies.map(\.id) == [leo.id])
+
+            // Re-expanding reattaches the pending reply and restores its contribution to `replyCount`.
+            model.toggleReplies(of: parent.id)
+            #expect(model.threads[0].isExpanded)
+            #expect(model.threads[0].replies.map(\.id) == [leo.id, pendingID])
+            #expect(model.threads[0].replies.last?.isPending == true)
+            #expect(model.threads[0].root.replyCount == 2, "pending reply count is restored on re-expand")
+
+            // Collapsing and re-expanding without another re-read does not double-count.
+            model.toggleReplies(of: parent.id)
+            model.toggleReplies(of: parent.id)
+            #expect(model.threads[0].isExpanded)
+            #expect(model.threads[0].root.replyCount == 2)
+
+            // Refuse the pending post while holding its follow-up window re-read so `remove(_:)` is checked directly.
+            client.postFailure = .offline
+            client.postStarted = nil
+            client.postHold = nil
+            let refusalReadStarted = ReadGate(), refusalReadHold = ReadGate()
+            client.holdNextRead(cursor: nil, started: refusalReadStarted, hold: refusalReadHold, snapshotBeforeHold: false)
+            await postHold.open()
+            await refusalReadStarted.wait()
+            await until { !model.isPosting }
+            #expect(model.postFailure == .offline)
+            #expect(model.threads[0].replies.map(\.id) == [leo.id])
+            #expect(model.threads[0].root.replyCount == 1, "replyCount equals server count so replies button stays")
+            #expect(model.threads[0].isExpanded, "thread stays expanded for its existing reply")
+
+            await refusalReadHold.open()
+            await until { model.windowReadsForTesting >= 2 && model.isIdleForTesting }
+            #expect(model.threads[0].root.replyCount == 1)
+            #expect(model.threads[0].isExpanded)
+            #expect(model.threads[0].replies.map(\.id) == [leo.id])
+        }
+
+        // Confirmed reply: re-expanding after a window re-read does not overcount the server total.
+        do {
+            let client = Client()
+            let base = Date(timeIntervalSince1970: 1_700_000_000)
+            let parent = SiteComment(authorID: "a", handle: "ana", body: "long root", created: base, replyCount: 25)
+            let replies = (1...25).map { i in
+                SiteComment(authorID: "u\(i)", handle: "u\(i)", body: "reply \(i)", created: base.addingTimeInterval(TimeInterval(i)))
+            }
+            client.pages = [nil: SiteCommentsPage(comments: [parent])]
+            client.repliesByParent = [
+                parent.id: [
+                    nil: SiteCommentsPage(comments: Array(replies[0..<20]), next: "20"),
+                    "20": SiteCommentsPage(comments: Array(replies[20..<25]), next: nil),
+                ],
+            ]
+
+            let model = model(client)
+            defer { model.close() }
+            await model.load()
+            model.toggleReplies(of: parent.id)
+            await until { model.threads[0].didLoadReplies && model.isIdleForTesting }
+            #expect(model.threads[0].root.replyCount == 25)
+
+            let confirmedID = UUID()
+            client.enqueueID(confirmedID)
+            model.reply(to: model.threads[0].root)
+            model.draft = "confirmed reply"
+            model.post()
+            await until { !model.isPosting && model.windowReadsForTesting >= 1 && model.isIdleForTesting }
+            #expect(model.threads[0].root.replyCount == 26)
+            #expect(model.threads[0].replies.last?.id == confirmedID)
+            #expect(model.threads[0].replies.last?.isPending == false)
+
+            model.toggleReplies(of: parent.id)
+            model.friendsChanged(blocksChanged: ["other"])
+            await until { model.windowReadsForTesting >= 2 && model.isIdleForTesting }
+            #expect(model.threads[0].root.replyCount == 26)
+            #expect(model.threads[0].replies.count == 20)
+
+            model.toggleReplies(of: parent.id)
+            #expect(model.threads[0].isExpanded)
+            #expect(model.threads[0].replies.last?.id == confirmedID)
+            #expect(model.threads[0].replies.last?.isPending == false)
+            #expect(model.threads[0].root.replyCount == 26, "confirmed own reply does not add to the server count")
+        }
+    }
 }
 #endif

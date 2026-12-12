@@ -42,11 +42,11 @@ extension BrowserViewController {
     /// load's redirect hops are offered to apps until the page commits (a tracker link that ends
     /// in an app), and the tab closes when one takes it.
     @discardableResult
-    func showArrival(_ link: URL, offersRedirects: Bool, askedAt generation: Int? = nil) -> Tab {
+    func showArrival(_ link: URL, offersRedirects: Bool) -> Tab {
         // Without its click identifiers (`LinkTracking`), as Safari loads a link from Mail or
         // Messages. An app that claims the link got it as it was sent, before this.
         let url = LinkTracking.cleanedNoting(link, for: .navigation, at: "open")
-        let tab = arrivalTab(askedAt: generation)
+        let tab = arrivalTab()
         if offersRedirects {
             tab.loadFromOutside(url, closesTabOnHandoff: true)
         } else {
@@ -59,7 +59,7 @@ extension BrowserViewController {
 
     /// The tab arriving content lands in, on screen. Before the saved tabs are in, the tab joins
     /// them and stays on screen (`EngineTabs.restoreSession`).
-    func arrivalTab(askedAt generation: Int? = nil) -> Tab {
+    func arrivalTab() -> Tab {
         // Sheets (Settings, History...) and the previous page's questions close so the new page
         // is what shows. A question closed unanswered gets its safe answer (cancel, deny): its
         // alert is released, and `PromptAnswer` answers with the fallback.
@@ -72,9 +72,9 @@ extension BrowserViewController {
         // (principle 1).
         let isPrivate = showsPrivateMode
         endAddressEditing()
-        // The page is what was asked for: Messages over it gives it back, unless Messages was
-        // opened after the request and is still open.
-        givePageItsRoom(for: .outside, askedAt: generation)
+        // The arrival's intent ticket is still current (stale ones drop in `AppLinkCenter`):
+        // Messages over the page gives it back.
+        givePageItsRoom(for: .outside)
         let previous = currentTab?.id
         let tab = tabForArrivingContent(private: isPrivate)
         AppLinkCenter.shared.notePrevious(previous, for: tab)
@@ -127,6 +127,7 @@ extension BrowserViewController {
     /// frame or a card it is refused.
     @discardableResult
     public func openLink(_ url: URL, from source: LinkSource) async -> OpenedLink {
+        if source != .otherApp && source != .system { sidePaneUI.noteRequest() }
         switch AppLinkRules.tappedLink(url) {
         case .web:
             return await openWebLink(url, from: source)
@@ -161,16 +162,25 @@ extension BrowserViewController {
             open(externalURL: url, source: source)
             return .nothing
         }
-        let messagesGeneration = sidePaneUI.messagesGeneration
+        let ticket = sidePaneUI.intents.ticket()
         // A post frame's tab may move on while iOS is asked (an address typed, Back): the link
         // then loads nothing over what the user chose.
         let frameTab: Tab? = if case .frameExit(let id) = source { session.tabs.existingTab(id) } else { nil }
         let navigations = frameTab?.navigationCount
-        // Asked again just before iOS is: a frame that navigated meanwhile opens no app either.
-        let isWanted = { [weak frameTab] in frameTab?.navigationCount == navigations }
+        // Asked again just before iOS is: a frame that navigated meanwhile, or a link superseded
+        // by a newer user request, opens no app either.
+        let isWanted = { [weak self, weak frameTab] in
+            guard let self, self.sidePaneUI.intents.isCurrent(ticket) else { return false }
+            return frameTab?.navigationCount == navigations
+        }
         if AppLinkRules.shouldCheck(source: source, url: url, searchEngine: data.searchEngine),
            await AppLinkCenter.shared.check(url, source: source.signpostName, in: view.window?.windowScene, isWanted: isWanted) {
             return .app
+        }
+        // A newer user request arrived while iOS answered: drop this late completion quietly.
+        guard sidePaneUI.intents.isCurrent(ticket) else {
+            Signposts.signposter.emitEvent(Signposts.staleIntentDropped, "openWebLink.\(source.signpostName, privacy: .public)")
+            return .nothing
         }
         switch source {
         case .card:
@@ -183,10 +193,8 @@ extension BrowserViewController {
         case .chat, .comments, .otherApp, .system:
             if isShowingGallery { dismissGalleryFading() }
             endAddressEditing()
-            // The link's page takes the screen: Messages over it gives it back.
-            // If Messages was opened after the request and is still open, that newer choice stands
-            // (second round 31); otherwise the page gets its room, including when Messages was left.
-            givePageItsRoom(for: .outside, askedAt: messagesGeneration)
+            // The link's page is still the latest request: Messages over it gives it back.
+            givePageItsRoom(for: .outside)
             let previous = currentTab
             // After the tab on screen, in its mode and profile; with none (the start screen), a
             // tab of the window's mode.

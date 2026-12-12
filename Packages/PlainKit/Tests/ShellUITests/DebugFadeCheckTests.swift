@@ -106,53 +106,128 @@ struct DebugFadeCheckTests {
     /// apart (Codex r75); a flash within a frame does not.
     @Test func theBackstopJudgesByTime() {
         var late = DebugOpacityBackstop()
-        #expect(zip([0.48, 0.63, 0.64, 0.86], [0.0, 0.017, 0.034, 0.051]).filter { late.add($0, at: $1) }.isEmpty)
+        let lateSamples: [(CGFloat, CFTimeInterval)] = [(0.48, 0.0), (0.63, 0.017), (0.64, 0.034), (0.86, 0.051)]
+        var latePops = 0
+        for (opacity, time) in lateSamples {
+            if late.add(opacity, at: time) { latePops += 1 }
+        }
+        #expect(latePops == 0)
         let curve = fade(from: 0, to: 1)
         var begun = curve
         begun.start = 0
         var slow = DebugOpacityBackstop()
         let times: [CFTimeInterval] = [0, 0.05, 0.1, 0.15, 0.2]
-        #expect(times.filter { slow.add(DebugFadeCheck.value(of: begun, at: $0), at: $0) }.isEmpty)
+        var slowPops = 0
+        for time in times {
+            if slow.add(DebugFadeCheck.value(of: begun, at: time), at: time) { slowPops += 1 }
+        }
+        #expect(slowPops == 0)
         var flash = DebugOpacityBackstop()
-        #expect(zip([0.0, 0.0, 1.0], [0.0, 0.017, 0.034]).filter { flash.add($0, at: $1) }.count == 1)
+        let flashSamples: [(CGFloat, CFTimeInterval)] = [(0.0, 0.0), (0.0, 0.017), (1.0, 0.034)]
+        var flashPops = 0
+        for (opacity, time) in flashSamples {
+            if flash.add(opacity, at: time) { flashPops += 1 }
+        }
+        #expect(flashPops == 1)
     }
 
     /// A brief drop during an ordinary spring (no opacity animation: Codex SR31): 1 -> 0.5 -> 1
     /// stays under the backstop's 0.75 threshold, so `DebugSteadyOpacity` catches it.
     @Test func aFlashDuringASpringIsCaught() {
         var steady = DebugSteadyOpacity()
-        #expect(!steady.add(1, animated: false, at: 10))
-        #expect(steady.add(0.5, animated: false, at: 10 + 1.0 / 60))
-        #expect(steady.add(1, animated: false, at: 10 + 2.0 / 60))
+        let first = steady.add(1, animated: false, at: 10)
+        let dip = steady.add(0.5, animated: false, at: 10 + 1.0 / 60)
+        let back = steady.add(1, animated: false, at: 10 + 2.0 / 60)
+        #expect(!first)
+        #expect(dip)
+        #expect(back)
     }
 
     /// An instantaneous snap with no opacity animation is caught regardless of read delay
     /// (Codex r78: a 100 ms read stall would expire the timed backstop).
     @Test func aSnapReadLateIsCaught() {
         var steady = DebugSteadyOpacity()
-        #expect(!steady.add(0, animated: false, at: 10))
-        #expect(steady.add(1, animated: false, at: 10 + 1.0 / 60))
+        let first = steady.add(0, animated: false, at: 10)
+        let snap = steady.add(1, animated: false, at: 10 + 1.0 / 60)
+        #expect(!first)
+        #expect(snap)
     }
 
     /// Opacity moving under an opacity animation (and settling once it finishes) is not a snap.
     @Test func anAnimatedFadeIsNotASnap() {
         var steady = DebugSteadyOpacity()
         let samples: [(CGFloat, Bool)] = [(0, true), (0.3, true), (0.6, true), (1, true), (1, false)]
-        #expect(samples.enumerated().filter { steady.add($0.element.0, animated: $0.element.1, at: 10 + Double($0.offset) / 60) }.isEmpty)
+        var snaps = 0
+        for (offset, sample) in samples.enumerated() {
+            if steady.add(sample.0, animated: sample.1, at: 10 + Double(offset) / 60) { snaps += 1 }
+        }
+        #expect(snaps == 0)
     }
 
     /// A fade whose opacity animation disappears early and snaps to its end value is caught (Codex r79).
     @Test func aFadeEndingEarlyIsASnap() {
         var steady = DebugSteadyOpacity()
-        #expect(!steady.add(0.6, animated: true, at: 10))
-        #expect(steady.add(1.0, animated: false, at: 10.017))
+        let first = steady.add(0.6, animated: true, at: 10)
+        let snap = steady.add(1.0, animated: false, at: 10.017)
+        #expect(!first)
+        #expect(snap)
     }
 
     /// A fade that finishes on time (within a frame's travel of its end value) is not a snap.
     @Test func aFadeEndingOnTimeIsNoSnap() {
         var steady = DebugSteadyOpacity()
-        #expect(!steady.add(0.97, animated: true, at: 10))
-        #expect(!steady.add(1.0, animated: false, at: 10.017))
+        let first = steady.add(0.97, animated: true, at: 10)
+        let end = steady.add(1.0, animated: false, at: 10.017)
+        #expect(!first)
+        #expect(!end)
+    }
+
+    /// Any opacity reversal larger than 0.03 during a fade (same animation id) is caught.
+    @Test func aReversalInsideAFadeIsCaught() {
+        var reversal = DebugOpacityReversal()
+        let first = reversal.add(0.2, animation: "opacity|1")
+        let second = reversal.add(0.4, animation: "opacity|1")
+        let third = reversal.add(0.6, animation: "opacity|1")
+        let fourth = reversal.add(0.5, animation: "opacity|1")
+        #expect(!first)
+        #expect(!second)
+        #expect(!third)
+        #expect(fourth)
+    }
+
+    /// An opacity reversal with no opacity animation (`nil` id) is caught too.
+    @Test func aReversalWithNoAnimationIsCaught() {
+        var reversal = DebugOpacityReversal()
+        let first = reversal.add(1, animation: nil)
+        let dip = reversal.add(0.96, animation: nil)
+        let back = reversal.add(1, animation: nil)
+        #expect(!first)
+        #expect(!dip)
+        #expect(back)
+    }
+
+    /// A new fade (different animation id) resets the check and may head the other way.
+    @Test func aNewFadeMayTurn() {
+        var reversal = DebugOpacityReversal()
+        let a1 = reversal.add(0.2, animation: "opacity|1")
+        let a2 = reversal.add(0.5, animation: "opacity|1")
+        let b1 = reversal.add(0.45, animation: "opacity|2")
+        let b2 = reversal.add(0.3, animation: "opacity|2")
+        #expect(!a1)
+        #expect(!a2)
+        #expect(!b1)
+        #expect(!b2)
+    }
+
+    /// Small jitter (<= 0.03 against the direction) is not a reversal.
+    @Test func smallJitterIsNoReversal() {
+        var reversal = DebugOpacityReversal()
+        let first = reversal.add(0.50, animation: "opacity|1")
+        let up = reversal.add(0.52, animation: "opacity|1")
+        let jitter = reversal.add(0.51, animation: "opacity|1")
+        #expect(!first)
+        #expect(!up)
+        #expect(!jitter)
     }
 
     /// A fade cut short prematurely (snapping to its end opacity while the curve is still mid-way)

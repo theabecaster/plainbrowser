@@ -424,7 +424,7 @@ final class MessagesButtonTapsTests: XCTestCase {
 
     /// Two taps in one turn open and close Messages, a Site Comments link is sent at once, and the
     /// button opens Messages 150 ms later while iOS takes 1.5 s to answer no app (second round 31):
-    /// the newer Messages choice stands (Messages stays open), while the link's tab still opens.
+    /// the newer Messages choice stands (Messages stays open), and the stale link is dropped.
     func testALinkAnsweredLateLeavesMessagesAsLastAsked() throws {
         let script = "2@0c0t150"
         let app = launch([
@@ -441,15 +441,15 @@ final class MessagesButtonTapsTests: XCTestCase {
         XCTAssertEqual(value("want"), "1", "the last intent was Messages open (\(line))")
         XCTAssertEqual(value("owner"), "1", "Messages stays open after the late link answer (\(line))")
         XCTAssertEqual(value("shown"), "1", "Messages stays on screen (\(line))")
-        // One tab at the start; the link still opens its tab (start + 1).
-        XCTAssertEqual(value("tabs"), "2", "the link's tab still opened (\(line))")
+        // One tab at the start; the stale link was dropped.
+        XCTAssertEqual(value("tabs"), "1", "the stale link was dropped (\(line))")
         app.terminate()
     }
 
     /// Two taps in one turn open and close Messages, a Site Comments link is sent at once, then
     /// Messages opens, takes Full Width once it rests, and switches to History before iOS takes
-    /// 3 s to answer no app (Codex r79): Messages was left, so the late link still gives the page
-    /// its room (ending Full Width on the non-Messages pane). Pane rows only.
+    /// 3 s to answer no app (Codex r79): the later requests (Messages, Full Width, History) make
+    /// the link stale, so the late link is dropped and History stays as asked. Pane rows only.
     func testALateLinkStillGetsItsRoomWhenMessagesLeft() throws {
         let script = "2@0c0t100F100h100"
         let app = launch([
@@ -470,8 +470,7 @@ final class MessagesButtonTapsTests: XCTestCase {
         XCTAssertEqual(value("button"), "0", "the button shows Messages closed (\(line))")
         XCTAssertEqual(value("shown"), "0", "Messages is not shown (\(line))")
         XCTAssertEqual(value("mid"), "ok", "the button never differed from the state (\(line))")
-        XCTAssertEqual(value("tabs"), "2", "the link's tab opened (\(line))")
-        XCTAssertEqual(value("page"), "1", "the link's page is on screen and takes touches (\(line))")
+        XCTAssertEqual(value("tabs"), "1", "the stale link was dropped (\(line))")
         XCTAssertEqual(value("chrome"), "1", "the page's bar is on screen (\(line))")
         XCTAssertEqual(value("gone"), "1", "nothing of Messages is left or still moving (\(line))")
     }

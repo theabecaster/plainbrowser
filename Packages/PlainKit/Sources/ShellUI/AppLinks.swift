@@ -68,9 +68,9 @@ public final class AppLinkCenter {
     private struct Arrival {
         let url: URL
         weak var browser: BrowserViewController?
-        /// The receiving window's `SidePaneUIState.messagesGeneration` when the link arrived, so
-        /// Messages opened after the link stays when iOS answers or the wait times out.
-        var messagesGeneration: Int?
+        /// The receiving window's intent ticket when the link arrived, so a newer user request in
+        /// that window drops the arrival quietly when iOS answers or the wait times out.
+        var ticket: IntentGate.Ticket?
         /// The unloaded tab shown when the answer was late, and the window that made it.
         weak var tab: Tab?
         weak var tabBrowser: BrowserViewController?
@@ -168,7 +168,7 @@ public final class AppLinkCenter {
     /// the scene is active, as a late answer.
     func arrive(_ url: URL, in browser: BrowserViewController) {
         let id = UUID()
-        arrivals[id] = Arrival(url: url, browser: browser, messagesGeneration: browser.sidePaneUI.messagesGeneration)
+        arrivals[id] = Arrival(url: url, browser: browser, ticket: browser.sidePaneUI.intents.ticket())
         queue.add(id)
         let scene = browser.viewIfLoaded?.window?.windowScene
         Task {
@@ -178,8 +178,17 @@ public final class AppLinkCenter {
         Task {
             let opened = await self.check(
                 url, source: LinkSource.otherApp.signpostName, in: scene, isLate: { self.arrivals[id]?.isLate == true },
-                // Shown unloaded and then stopped, replaced or closed by the user: no app opens.
-                isWanted: { self.arrivals[id].map { !$0.isLate || $0.tab?.isHeldForApp == true } ?? false }
+                // Shown unloaded and then stopped, replaced or closed by the user, or superseded
+                // by a newer request in the receiving window: no app opens.
+                isWanted: {
+                    guard let arrival = self.arrivals[id] else { return false }
+                    if arrival.isLate { return arrival.tab?.isHeldForApp == true }
+                    if let browser = self.browser(for: arrival), browser === arrival.browser,
+                       let ticket = arrival.ticket, !browser.sidePaneUI.intents.isCurrent(ticket) {
+                        return false
+                    }
+                    return true
+                }
             )
             self.run(self.queue.answer(id, opened: opened))
             // An app took it: nothing more to do for it. A link no app took stays until its
@@ -193,19 +202,40 @@ public final class AppLinkCenter {
             switch action {
             case .show(let id):
                 guard let arrival = arrivals.removeValue(forKey: id), let browser = browser(for: arrival) else { continue }
-                let generation = browser === arrival.browser ? arrival.messagesGeneration : nil
-                browser.showArrival(arrival.url, offersRedirects: true, askedAt: generation)
+                if browser === arrival.browser, let ticket = arrival.ticket {
+                    guard browser.sidePaneUI.intents.isCurrent(ticket) else {
+                        Signposts.signposter.emitEvent(Signposts.staleIntentDropped, "arrival")
+                        continue
+                    }
+                    browser.showArrival(arrival.url, offersRedirects: true)
+                    advanceQueuedArrivalTickets(in: browser, from: ticket)
+                } else {
+                    browser.showArrival(arrival.url, offersRedirects: true)
+                }
             case .showUnloaded(let id):
                 guard let arrival = arrivals[id], let browser = browser(for: arrival) else {
                     arrivals[id] = nil
                     continue
                 }
-                let generation = browser === arrival.browser ? arrival.messagesGeneration : nil
-                let tab = browser.arrivalTab(askedAt: generation)
-                tab.holdForApp(arrival.url)
-                arrivals[id]?.tab = tab
-                arrivals[id]?.tabBrowser = browser
-                arrivals[id]?.isLate = true
+                if browser === arrival.browser, let ticket = arrival.ticket {
+                    guard browser.sidePaneUI.intents.isCurrent(ticket) else {
+                        arrivals[id] = nil
+                        Signposts.signposter.emitEvent(Signposts.staleIntentDropped, "arrival")
+                        continue
+                    }
+                    let tab = browser.arrivalTab()
+                    advanceQueuedArrivalTickets(in: browser, from: ticket)
+                    tab.holdForApp(arrival.url)
+                    arrivals[id]?.tab = tab
+                    arrivals[id]?.tabBrowser = browser
+                    arrivals[id]?.isLate = true
+                } else {
+                    let tab = browser.arrivalTab()
+                    tab.holdForApp(arrival.url)
+                    arrivals[id]?.tab = tab
+                    arrivals[id]?.tabBrowser = browser
+                    arrivals[id]?.isLate = true
+                }
             case .load(let id):
                 guard let arrival = arrivals.removeValue(forKey: id), let tab = arrival.tab else { continue }
                 if let made = arrival.tabBrowser, isConnected(made) {
@@ -222,6 +252,17 @@ public final class AppLinkCenter {
                 // The window that made the tab closes it.
                 arrival.tabBrowser?.closeTabTakenByApp(tab)
             }
+        }
+    }
+
+    /// An arrival that just opened in `browser` bumped the window's intent gate through
+    /// `givePageItsRoom`/`show`: other arrivals already queued for the same window at the same
+    /// ticket (with no intervening user request) keep up so back-to-back external links still open
+    /// in arrival order, while any earlier in-window deferred work stays stale.
+    private func advanceQueuedArrivalTickets(in browser: BrowserViewController, from previous: IntentGate.Ticket) {
+        let current = browser.sidePaneUI.intents.ticket()
+        for id in Array(arrivals.keys) where arrivals[id]?.browser === browser && arrivals[id]?.ticket == previous {
+            arrivals[id]?.ticket = current
         }
     }
 

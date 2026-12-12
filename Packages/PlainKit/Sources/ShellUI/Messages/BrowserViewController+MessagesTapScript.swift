@@ -405,6 +405,7 @@ extension BrowserViewController {
         guard let candidate, candidate.window != nil, let root else { return nil }
         var opacity: CGFloat = 1
         var opacityAnimated = false
+        var opacityAnimation: String?
         var moved: [String] = []
         var walk: UIView? = candidate
         var depth = 0
@@ -416,6 +417,9 @@ extension BrowserViewController {
                 moved.append("\(depth):\(key.suffix(14))")
                 if !opacityAnimated, let animation = current.layer.animation(forKey: key), Self.debugAnimatesOpacity(animation) {
                     opacityAnimated = true
+                    opacityAnimation = animation.beginTime > 0
+                        ? "\(key)|\(animation.beginTime)"
+                        : "\(key)|\(ObjectIdentifier(animation))"
                 }
             }
             if let mask = current.layer.mask, let keys = mask.animationKeys(), !keys.isEmpty { moved.append("\(depth):mask") }
@@ -428,7 +432,8 @@ extension BrowserViewController {
         guard !rect.isNull else { return nil }
         return .init(
             rect: rect, opacity: opacity, root: root.bounds,
-            moved: moved.joined(separator: "+"), opacityAnimated: opacityAnimated
+            moved: moved.joined(separator: "+"), opacityAnimated: opacityAnimated,
+            opacityAnimation: opacityAnimation
         )
     }
 
@@ -626,6 +631,8 @@ private final class DebugDrawnMotion {
         var moved = ""
         /// Some layer on its chain carries an animation that can change opacity.
         var opacityAnimated = false
+        /// Id of the first opacity-changing animation on the chain (key plus beginTime), or nil.
+        var opacityAnimation: String?
         /// How far into sight it is: the smaller side of what shows inside the window, 0 when
         /// nothing wider and taller than 2 pt does.
         var depth: CGFloat {
@@ -661,6 +668,7 @@ private final class DebugDrawnMotion {
     private var speedFromRest: (bound: CGFloat, long: CGFloat)?
     private var opacityBackstop = DebugOpacityBackstop()
     private var steadyOpacity = DebugSteadyOpacity()
+    private var opacityReversal = DebugOpacityReversal()
     private static let omega = 2 * CGFloat.pi / 0.32
     private static let slack: CGFloat = 1.1
 
@@ -691,6 +699,7 @@ private final class DebugDrawnMotion {
             speedFromRest = nil
             opacityBackstop.reset()
             steadyOpacity.reset()
+            opacityReversal.reset()
             return
         }
         // How far apart the two frames were made: at most `long`, at least `short`.
@@ -702,11 +711,13 @@ private final class DebugDrawnMotion {
             speedFromRest = nil
             opacityBackstop.reset()
             steadyOpacity.reset()
+            opacityReversal.reset()
         case (nil, let now?):
             speed = nil
             speedFromRest = (pull * slack * long, long)
             opacityBackstop.reset()
             steadyOpacity.reset()
+            opacityReversal.reset()
             let reach = 0.5 * pull * long * long * slack + 2
             if now.depth > reach, now.opacity > 0.05 + 12 * long {
                 pop("in,f\(frame),d\(Int(now.depth)),max\(Int(reach)),o\(Self.text(now.opacity))")
@@ -716,6 +727,7 @@ private final class DebugDrawnMotion {
             speedFromRest = nil
             opacityBackstop.reset()
             steadyOpacity.reset()
+            opacityReversal.reset()
             if before.depth > 0, before.opacity > 0.05 + 12 * long {
                 pop("out,f\(frame),d\(Int(before.depth)),o\(Self.text(before.opacity))")
             }
@@ -725,6 +737,7 @@ private final class DebugDrawnMotion {
                 speedFromRest = nil
                 opacityBackstop.reset()
                 steadyOpacity.reset()
+                opacityReversal.reset()
                 return
             }
             if steadyOpacity.isEmpty { _ = steadyOpacity.add(before.opacity, animated: before.opacityAnimated, at: previous.time.read) }
@@ -738,6 +751,10 @@ private final class DebugDrawnMotion {
                 }
             } else {
                 opacityBackstop.reset()
+            }
+            if opacityReversal.isEmpty { _ = opacityReversal.add(before.opacity, animation: before.opacityAnimation) }
+            if opacityReversal.add(now.opacity, animation: now.opacityAnimation) {
+                pop("reverse,f\(frame),\(Self.text(before.opacity))>\(Self.text(now.opacity))")
             }
             let moved = zip(now.edges, before.edges).map { $0 - $1 }
             if short < long / 2, moved.contains(where: { abs($0) > 2 }) { wide += 1 }
@@ -832,6 +849,64 @@ struct DebugSteadyOpacity {
         if !last.animated { return abs(opacity - last.opacity) > Self.most }
         let interval = max(time - last.time, 1.0 / 60)
         return abs(opacity - last.opacity) > DebugFadeCheck.limit * CGFloat(interval) + Self.most
+    }
+}
+
+/// Opacity must not reverse direction mid-fade (or while un-animated): while the opacity animation
+/// id stays the same (including `nil`), once opacity moves by more than 0.01 it sets a direction,
+/// and any later move against that direction by more than 0.03 from the extreme reached since is a
+/// pop. A new animation id resets the check.
+struct DebugOpacityReversal {
+    static let step: CGFloat = 0.01
+    static let reversal: CGFloat = 0.03
+    private var state: (animation: String?, anchor: CGFloat, direction: Int, extreme: CGFloat)?
+
+    var isEmpty: Bool { state == nil }
+
+    mutating func reset() { state = nil }
+
+    /// Adds a frame's drawn opacity and opacity-animation id; true when it reverses.
+    mutating func add(_ opacity: CGFloat, animation: String?) -> Bool {
+        guard var current = state, current.animation == animation else {
+            state = (animation, opacity, 0, opacity)
+            return false
+        }
+        if current.direction == 0 {
+            let delta = opacity - current.anchor
+            if abs(delta) > Self.step {
+                current.direction = delta > 0 ? 1 : -1
+                current.extreme = opacity
+                state = current
+            }
+            return false
+        }
+        if current.direction > 0 {
+            if opacity > current.extreme {
+                current.extreme = opacity
+                state = current
+                return false
+            }
+            if current.extreme - opacity > Self.reversal {
+                current.direction = -1
+                current.extreme = opacity
+                state = current
+                return true
+            }
+            return false
+        } else {
+            if opacity < current.extreme {
+                current.extreme = opacity
+                state = current
+                return false
+            }
+            if opacity - current.extreme > Self.reversal {
+                current.direction = 1
+                current.extreme = opacity
+                state = current
+                return true
+            }
+            return false
+        }
     }
 }
 

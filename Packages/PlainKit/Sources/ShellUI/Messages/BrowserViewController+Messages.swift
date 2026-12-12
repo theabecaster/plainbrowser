@@ -149,9 +149,6 @@ final class MessagesShellState {
     /// A card's link is with iOS, which may hand it to its app (`messagesOpenPost`): a second
     /// tap meanwhile does nothing.
     var isOfferingCardToApp = false
-    /// Moves on when a page is asked for (`messagesNewerPageAsked`): a card's post still
-    /// waiting on iOS's answer then does not open over that page (second round 16).
-    var cardOfferGeneration = 0
     var openInterval: OSSignpostIntervalState?
     /// Messages was connected to this window (`startMessagesIfNeeded`), once.
     var didStart = false
@@ -874,6 +871,7 @@ extension BrowserViewController {
         let state = messagesUI
         guard state.zoom == nil, !isShowingGallery, !state.isOfferingCardToApp else { return }
         if presentedViewController != nil { return }
+        sidePaneUI.noteRequest()
         let url = Self.postAddress(for: post.card)
         if messagesOpenSiteComment(url) { return }
         // iOS first: the app that claims the link opens it, as a link tapped anywhere would
@@ -889,8 +887,7 @@ extension BrowserViewController {
         state.debugOfferStarts += 1
         updateDebugCardOffers()
         #endif
-        let offer = state.cardOfferGeneration
-        let messagesGeneration = sidePaneUI.messagesGeneration
+        let ticket = sidePaneUI.intents.ticket()
         // The page beside (or under) Messages now, and how many pages had been asked of it.
         let page = currentTab
         let pageRequests = page?.pageRequests
@@ -901,22 +898,26 @@ extension BrowserViewController {
         let viewerRequests = viewerPage?.pageRequests
         let scene = view.window?.windowScene
         Task { [weak self, weak controller] in
-            let opened = await AppLinkCenter.shared.check(original, source: "card", in: scene)
+            let opened = await AppLinkCenter.shared.check(
+                original, source: "card", in: scene,
+                isWanted: { [weak self] in self?.sidePaneUI.intents.isCurrent(ticket) ?? false }
+            )
             guard let self else { return }
             self.messagesUI.isOfferingCardToApp = false
             #if DEBUG
             self.messagesUI.debugOfferAnswers += 1
             self.updateDebugCardOffers()
             #endif
-            // A page asked for meanwhile (a tab picked, an address, a page from outside) is the
-            // newer intent: the post does not open over it.
-            // So does Messages closed or left for another section meanwhile, even if opened again
-            // (Codex r54, second round 31), and any page asked of that tab, by whatever door
-            // (Codex r55).
-            guard !opened, let controller, self.messagesUI.cardOfferGeneration == offer, self.isMessagesOpen,
-                  self.sidePaneUI.messagesGeneration == messagesGeneration,
+            guard !opened else { return }
+            // Any newer user request meanwhile (a page, Messages closed or another section even if
+            // opened again, divider change, link tap: `SidePaneUIState.intents`), or any page asked
+            // of that tab (Codex r55), drops the stale card offer quietly.
+            guard let controller, self.sidePaneUI.intents.isCurrent(ticket), self.isMessagesOpen,
                   self.currentTab === page, self.currentTab?.pageRequests == pageRequests,
-                  viewerPage?.pageRequests == viewerRequests else { return }
+                  viewerPage?.pageRequests == viewerRequests else {
+                Signposts.signposter.emitEvent(Signposts.staleIntentDropped, "cardOffer")
+                return
+            }
             self.messagesOpenPostInPlain(post, from: controller)
         }
     }
@@ -947,10 +948,10 @@ extension BrowserViewController {
     }
     #endif
 
-    /// A page was asked for: a card's post still waiting on iOS's answer does not open (its
-    /// tap was the older intent).
+    /// A newer user request arrived (a page, or input outside Messages while a card waits): bumps
+    /// the window's intent gate so deferred work started earlier drops quietly when it finishes.
     func messagesNewerPageAsked() {
-        messagesUI.cardOfferGeneration += 1
+        sidePaneUI.noteRequest()
     }
 
     /// The window's input while a card's post waits on iOS (`BrowserWindow.sendEvent`): a

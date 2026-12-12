@@ -192,6 +192,8 @@ final class AppLinkTests: XCTestCase {
         expectTabCount(app, 2)
     }
 
+    /// A link from another app whose app check answers late after Messages opened is dropped:
+    /// Messages stays on screen and no tab is opened.
     func testALinkFromAnotherAppAnsweredLateLeavesMessagesOpenedAfterIt() {
         let app = launch(["-PlainMessagesDesign", "standard", "-PlainAppLinkAnswer", "late:2500"])
         app.go(to: server.address("/a"), heading: "Page A", timeout: 15)
@@ -209,9 +211,11 @@ final class AppLinkTests: XCTestCase {
             done.tap()
             XCTAssertTrue(done.waitForNonExistence(timeout: 3))
         }
-        expectTabCount(app, 2)
+        expectTabCount(app, 1)
     }
 
+    /// A link from another app whose 3 s arrival wait times out after Messages opened is dropped:
+    /// Messages stays on screen and no tab is opened.
     func testALinkFromAnotherAppTimedOutLeavesMessagesOpenedAfterIt() {
         let app = launch(["-PlainMessagesDesign", "standard", "-PlainAppLinkAnswer", "late:6000"])
         app.go(to: server.address("/a"), heading: "Page A", timeout: 15)
@@ -229,7 +233,7 @@ final class AppLinkTests: XCTestCase {
             done.tap()
             XCTAssertTrue(done.waitForNonExistence(timeout: 3))
         }
-        expectTabCount(app, 2)
+        expectTabCount(app, 1)
     }
 
     // MARK: Custom schemes

@@ -52,47 +52,25 @@ final class MessagesButtonTapsTests: XCTestCase {
     /// on its side, the second the other way.
     func testFastTapsWhileTheWindowTurns() throws {
         // Two runs: an iPad takes its time to turn, and a test has two minutes.
-        let script = "14@220;10@300"
-        let app = launch(["-PlainMessagesTaps", script])
-        let report = app.descendants(matching: .any)["debug.messagesTaps"].firstMatch
-        XCTAssertTrue(report.waitFor(timeout: 30), "the script's report")
-        var sideways = false
-        for run in 1...2 {
-            XCTAssertTrue(waitUntil(timeout: 40) { report.label == "run \(run)" || (report.value as? String)?.hasSuffix("done") == true },
-                          "run \(run) starts")
-            sideways.toggle()
-            XCUIDevice.shared.orientation = sideways ? .landscapeLeft : .portrait
-        }
-        let text = finish(app, runs: script)
-        check(text)
-        for line in text.split(separator: "\n") where line != "done" {
-            let cut = line.split(separator: " ").first { $0.hasPrefix("cut=") }.map { String($0.dropFirst(4)) }
-            XCTAssertEqual(cut, "1", "the interruption landed while the run moved (\(line))")
-        }
-        app.terminate()
+        runInterrupted(
+            ["14@220", "10@300"],
+            prepareRetry: { index in
+                XCUIDevice.shared.orientation = index == 0 ? .portrait : .landscapeLeft
+            },
+            interrupt: { _, index in
+                XCUIDevice.shared.orientation = index == 0 ? .landscapeLeft : .portrait
+            }
+        )
     }
 
     /// The app leaves the screen while Messages is on its way, and comes back: nothing is left
     /// half way, and the button still shows the state.
     func testLeavingTheAppMidWay() throws {
-        let script = "14@220;14@220"
-        let app = launch(["-PlainMessagesTaps", script])
-        let report = app.descendants(matching: .any)["debug.messagesTaps"].firstMatch
-        XCTAssertTrue(report.waitFor(timeout: 30), "the script's report")
-        for run in 1...2 {
-            XCTAssertTrue(waitUntil(timeout: 40) { report.label == "run \(run)" || (report.value as? String)?.hasSuffix("done") == true },
-                          "run \(run) starts")
+        runInterrupted(["14@220", "14@220"]) { app, _ in
             XCUIDevice.shared.press(.home)
             pause(1.2)
             app.activate()
         }
-        let text = finish(app, runs: script)
-        check(text)
-        for line in text.split(separator: "\n") where line != "done" {
-            let cut = line.split(separator: " ").first { $0.hasPrefix("cut=") }.map { String($0.dropFirst(4)) }
-            XCTAssertEqual(cut, "1", "the interruption landed while the run moved (\(line))")
-        }
-        app.terminate()
     }
 
     /// A swipe that sends Messages away while it is still arriving, and at rest: beside the page
@@ -796,6 +774,54 @@ final class MessagesButtonTapsTests: XCTestCase {
         attachment.name = name
         attachment.lifetime = .keepAlways
         add(attachment)
+    }
+
+    /// Runs `runs` in one launch, interrupting each run as it starts, and redoes any run whose
+    /// interruption missed (`cut=0`) in its own launch, up to `maxAttempts` attempts per run.
+    private func runInterrupted(
+        _ runs: [String],
+        maxAttempts: Int = 3,
+        prepareRetry: (Int) -> Void = { _ in },
+        interrupt: (XCUIApplication, Int) -> Void
+    ) {
+        func cutValue(_ line: String) -> String? {
+            line.split(separator: " ").first { $0.hasPrefix("cut=") }.map { String($0.dropFirst(4)) }
+        }
+        let script = runs.joined(separator: ";")
+        let app = launch(["-PlainMessagesTaps", script])
+        let report = app.descendants(matching: .any)["debug.messagesTaps"].firstMatch
+        XCTAssertTrue(report.waitFor(timeout: 30), "the script's report")
+        for index in runs.indices {
+            XCTAssertTrue(waitUntil(timeout: 40) { report.label == "run \(index + 1)" || (report.value as? String)?.hasSuffix("done") == true },
+                          "run \(index + 1) starts")
+            interrupt(app, index)
+        }
+        let text = finish(app, runs: script)
+        check(text)
+        app.terminate()
+
+        let lines = text.split(separator: "\n").filter { $0 != "done" }.map(String.init)
+        for (index, runScript) in runs.enumerated() {
+            var lastLine = index < lines.count ? lines[index] : ""
+            var cut = cutValue(lastLine)
+            var attempt = 1
+            while cut == "0", attempt < maxAttempts {
+                attempt += 1
+                prepareRetry(index)
+                let retryApp = launch(["-PlainMessagesTaps", runScript])
+                let retryReport = retryApp.descendants(matching: .any)["debug.messagesTaps"].firstMatch
+                XCTAssertTrue(retryReport.waitFor(timeout: 30), "the script's report")
+                XCTAssertTrue(waitUntil(timeout: 40) { retryReport.label == "run 1" || (retryReport.value as? String)?.hasSuffix("done") == true },
+                              "run 1 starts")
+                interrupt(retryApp, index)
+                let retryText = finish(retryApp, runs: runScript)
+                check(retryText)
+                retryApp.terminate()
+                lastLine = retryText.split(separator: "\n").first { $0 != "done" }.map(String.init) ?? ""
+                cut = cutValue(lastLine)
+            }
+            XCTAssertEqual(cut, "1", "the interruption never landed while the run moved after \(maxAttempts) attempts (\(lastLine))")
+        }
     }
 
     /// Waits for the script's end and returns its report.

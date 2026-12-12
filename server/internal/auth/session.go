@@ -352,11 +352,12 @@ func endedAnswer(ctx context.Context, q db.Querier, hash []byte) (*httpx.Error, 
 	var reason string
 	var proof bool
 	var account *ids.ID
-	err := q.QueryRow(ctx, `SELECT e.reason, e.account_id, e.reason = $2 AND e.bound AND EXISTS (
+	var ended time.Time
+	err := q.QueryRow(ctx, `SELECT e.reason, e.account_id, e.ended_at, e.reason = $2 AND e.bound AND EXISTS (
 			SELECT 1 FROM retired_account_keys r WHERE r.account_id = e.account_id AND r.retired_at = e.ended_at
 				AND NOT EXISTS (SELECT 1 FROM retired_account_keys p WHERE p.account_id = r.account_id
 					AND p.retired_at < r.retired_at AND p.retired_at > r.retired_at - $3 * interval '1 second'))
-		FROM ended_sessions e WHERE e.token_hash = $1`, hash, EndReplaced, int64(ResetRunGap/time.Second)).Scan(&reason, &account, &proof)
+		FROM ended_sessions e WHERE e.token_hash = $1`, hash, EndReplaced, int64(ResetRunGap/time.Second)).Scan(&reason, &account, &ended, &proof)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			err = nil
@@ -364,9 +365,12 @@ func endedAnswer(ctx context.Context, q db.Querier, hash []byte) (*httpx.Error, 
 		return errSessionInvalid, err
 	}
 	// The account rides along: a phone that kept the token only as a pending sign-out (or a
-	// reinstall's old session) may no longer know whose it was.
+	// reinstall's old session) may no longer know whose it was. So does when the session ended:
+	// the phone keeps its newest proofs by this time, a fact of the token that no step on the
+	// phone can renew (auth §7.8).
 	if proof && account != nil {
-		return errSessionInvalid.With("reason", reason).With("proof", true).With("account", account.String()), nil
+		return errSessionInvalid.With("reason", reason).With("proof", true).With("account", account.String()).
+			With("ended_ms", ended.UnixMilli()), nil
 	}
 	return errSessionInvalid.With("reason", reason), nil
 }

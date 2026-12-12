@@ -168,7 +168,17 @@ actor FakeServer: MessagesTransport {
         endedAccount[token] = name
     }
     /// Tokens whose session_invalid answer says "proof": true.
-    private(set) var proofTokens: Set<String> = []
+    private(set) var proofTokens: Set<String> = [] {
+        didSet { for t in proofTokens.subtracting(oldValue) { provedAt[t] = nextProofMs() } }
+    }
+    /// When each proof's session ended (`ended_ms`): the server's clock, each later than the last,
+    /// as the real server's Start Freshes are.
+    private(set) var provedAt: [String: UInt64] = [:]
+    private var lastProofMs: UInt64 = 0
+    private func nextProofMs() -> UInt64 {
+        lastProofMs = max(nowMs(), lastProofMs + 1)
+        return lastProofMs
+    }
     /// Each Start Fresh's `ended` list as sent (nil: absent).
     private(set) var replaceEnded: [[String]?] = []
     /// Devices whose session signed out: listed as dormant and signed out.
@@ -825,8 +835,9 @@ actor FakeServer: MessagesTransport {
         if let auth = request.value(forHTTPHeaderField: "Authorization").map({ String($0.dropFirst(7)) }), let reason = ended[auth] {
             if proofTokens.contains(auth), let name = endedAccount[auth], let id = accounts[name]?.id {
                 // A server that leaves the reason out of a proof (review rx-adv10).
-                if dropsReasonOnProof { return (401, ["error": "session_invalid", "message": "", "proof": true, "account": id.uuidString]) }
-                return (401, ["error": "session_invalid", "message": "", "reason": reason, "proof": true, "account": id.uuidString])
+                let at = provedAt[auth] ?? 0
+                if dropsReasonOnProof { return (401, ["error": "session_invalid", "message": "", "proof": true, "account": id.uuidString, "ended_ms": at]) }
+                return (401, ["error": "session_invalid", "message": "", "reason": reason, "proof": true, "account": id.uuidString, "ended_ms": at])
             }
             return (401, ["error": "session_invalid", "message": "", "reason": reason])
         }

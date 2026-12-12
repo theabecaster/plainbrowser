@@ -30,7 +30,7 @@ import Testing
         holders.flatMap { name, holder in
             [("found, \(name)", Vault.Event.found(holder)),
              ("cannot say, \(name)", .answered(.cannotSay, holder)),
-             ("proof A, \(name)", .answered(.proof(a), holder))]
+             ("proof A, \(name)", .answered(.proof(a, endedMs: 1), holder))]
         }
     }
 
@@ -41,7 +41,7 @@ import Testing
     /// B signed in here, the server naming A a proof: dropped on purpose (proofs are the signed-in
     /// account's only; another account's sign-in forgets them too).
     static func drops(_ event: Vault.Event) -> Bool {
-        if case .answered(.proof(a), let holder) = event, holder.fileAccount == b, holder.fileNamesSignedIn { return true }
+        if case .answered(.proof(a, _), let holder) = event, holder.fileAccount == b, holder.fileNamesSignedIn { return true }
         return false
     }
 
@@ -68,11 +68,11 @@ import Testing
             let end = Self.run(sequence)
             let dropped = sequence.contains(where: Self.drops)
             let namedHere = sequence.contains {
-                if case .answered(.proof(Self.a), let holder) = $0 { return holder.fileAccount == nil || holder.fileAccount == Self.a }
+                if case .answered(.proof(Self.a, _), let holder) = $0 { return holder.fileAccount == nil || holder.fileAccount == Self.a }
                 return false
             }
             let namedStale = sequence.contains {
-                if case .answered(.proof(Self.a), let holder) = $0 { return holder.fileAccount == Self.b && !holder.fileNamesSignedIn }
+                if case .answered(.proof(Self.a, _), let holder) = $0 { return holder.fileAccount == Self.b && !holder.fileNamesSignedIn }
                 return false
             }
             // Nothing kept only when B was signed in at the server's last word, with no proof
@@ -110,7 +110,7 @@ import Testing
     @Test func anotherAccountNamedLaterChangesNoProof() {
         for (name, holder) in Self.holders {
             let proof = Vault.Entry(.proof, Self.a)
-            #expect(Vault.entry(proof, after: .answered(.proof(Self.b), holder)) == proof, "moved: \(name)")
+            #expect(Vault.entry(proof, after: .answered(.proof(Self.b, endedMs: 1), holder)) == proof, "moved: \(name)")
             #expect(Vault.entry(proof, after: .answered(.cannotSay, holder)) == proof, "changed on cannot say: \(name)")
             #expect(Vault.entry(proof, after: .found(holder)) == proof, "changed when found: \(name)")
         }
@@ -122,17 +122,17 @@ import Testing
         let bSignedIn = Self.holders[3].1, stale = Self.holders[4].1
         let rows: [(String, [Vault.Event], Vault.Entry?)] = [
             // T1, T3, T8: this build's file names the token.
-            ("T1", [.found(mine), .answered(.proof(a), mine)], Vault.Entry(.proof, a)),
+            ("T1", [.found(mine), .answered(.proof(a, endedMs: 1), mine)], Vault.Entry(.proof, a)),
             // T2, T4, T5: no file; kept under no account, then the server names A.
-            ("T4", [.found(.none), .answered(.proof(a), .none)], Vault.Entry(.proof, a)),
+            ("T4", [.found(.none), .answered(.proof(a, endedMs: 1), .none)], Vault.Entry(.proof, a)),
             ("T5 bare", [.found(.none), .answered(.cannotSay, .none)], Vault.Entry(.toAsk, Self.unknown)),
             // T9: the file names B but not the item's token: to ask about, then under A.
-            ("T9", [.found(stale), .answered(.proof(a), stale)], Vault.Entry(.toAsk, a)),
-            ("T9, then signed out", [.found(stale), .answered(.proof(a), stale), .answered(.proof(a), .none)], Vault.Entry(.proof, a)),
+            ("T9", [.found(stale), .answered(.proof(a, endedMs: 1), stale)], Vault.Entry(.toAsk, a)),
+            ("T9, then signed out", [.found(stale), .answered(.proof(a, endedMs: 1), stale), .answered(.proof(a, endedMs: 1), .none)], Vault.Entry(.proof, a)),
             // B signed in here: A's token is no proof here.
-            ("B signed in", [.found(bSignedIn), .answered(.proof(a), bSignedIn)], nil),
+            ("B signed in", [.found(bSignedIn), .answered(.proof(a, endedMs: 1), bSignedIn)], nil),
             // A's file names a later token: the older token is still A's.
-            ("A, older token", [.found(older), .answered(.proof(a), older)], Vault.Entry(.proof, a)),
+            ("A, older token", [.found(older), .answered(.proof(a, endedMs: 1), older)], Vault.Entry(.proof, a)),
         ]
         for (name, events, expected) in rows {
             #expect(Self.run(events) == expected, "\(name)")

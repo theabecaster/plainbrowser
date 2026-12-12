@@ -930,14 +930,15 @@ account's before the first of them, and someone who has only the email inbox mus
   value as the Start Fresh's `retired_account_keys.retired_at`, and now `bound` (migration
   0037). The phone that made the first Start Fresh keeps its session and never has one; nor
   does any session that came later, or one that never had Messages set up.
-- **The phone.** A `session_invalid` answer with `reason` `device_replaced` adds `"proof": true`
-  and the session's `"account"` for exactly such a token. One type, `ResetProofVault`, owns every
+- **The phone.** A `session_invalid` answer with `reason` `device_replaced` adds `"proof": true`,
+  the session's `"account"` and `"ended_ms"` (when the Start Fresh ended it, Unix ms) for exactly
+  such a token. One type, `ResetProofVault`, owns every
   ended token on the phone: the "Sign in again" check credential (§7.7), the proofs, and the
   tokens still to ask about. Nothing else reads, writes or deletes those Keychain items
-  (`reset-proof.<account>.<kept at>.<id>` and `reset-ask.…`: app group only, this device only
+  (`reset-proof.<account>.<place>.<id>` and `reset-ask.…`: app group only, this device only
   after first unlock, like the session they were, never synced, never logged).
   - **Its rule.** A token that may be a proof leaves the phone only on the server's word that it
-    is not one, as the oldest past 8, on Delete Account, or when another account signs in; never
+    is not one, as a proof older than the eight newest by the server's time, on Delete Account, or when another account signs in; never
     on the phone's clock, which can be set wrong and then right (past the server's 90 days the
     server answers that it is no proof). A failed lookup on the server answers 503, never a bare
     `session_invalid`, so the phone keeps the token and asks again.
@@ -950,10 +951,15 @@ account's before the first of them, and someone who has only the email inbox mus
     knows is kept under a placeholder until the server names it. A live answer keeps a token to
     ask again. A new install whose old session cannot be handed on yet reads and writes no secret
     until it can: a sign-in then fails with "Couldn't sign in. Try again." under the same
-    buttons, and the same tap tries again (`SignedOutPassportTests`). The vault orders its
-    tokens by the order it kept them (after every kept one, whatever the clock), so the newest is
-    always among the eight it sends. A Start Fresh sends the newest eight of the account's proofs
-    and of its tokens not asked about yet, read before anything of the Start Fresh is written.
+    buttons, and the same tap tries again (`SignedOutPassportTests`). A proof's place in
+    the order is the server's `ended_ms`, a fact of the token: the eight kept are the eight newest
+    whatever order the phone heard them in, and a proof let go and found again lands in the same
+    place, never ahead of a newer one (reviews rx-adv17 to rx-adv22 found a token renewed each
+    time the place was the phone's own bookkeeping). The current run's proof is the newest. A
+    token not asked about yet takes the place after every one kept (whatever the clock) and has
+    no room: only this phone's own sessions make them, and each start's answers drain them. A
+    Start Fresh sends the account's proofs (at most eight), then its newest tokens not asked
+    about yet, sixteen in all, read before anything of the Start Fresh is written.
     Each start asks about the proofs too, so one the server no longer takes goes on its word. An
     answer that says "proof" without whose, or cannot be read, keeps the token. A token in the
     session's item with no session file to go with it is kept before a sign-in writes over it. An
@@ -980,7 +986,7 @@ account's before the first of them, and someone who has only the email inbox mus
     `ResetProofTests`.
 - **The server.** At the limit only, under the account lock: one more is allowed when no
   Start Fresh in the last 24 hours was itself the one more (`retired_account_keys.extra`) and
-  one of the first 8 `ended` tokens hashes to a proof of this account's current run. Every
+  one of the first 16 `ended` tokens hashes to a proof of this account's current run. Every
   candidate is compared in constant time, all of them every time, and the proof is checked at the
   limit whatever else decides: every refusal runs the same lookup, and every valid candidate is
   compared (a missing or malformed list compares nothing; `TestEveryRefusalAtTheLimitTakesTheSameWork`

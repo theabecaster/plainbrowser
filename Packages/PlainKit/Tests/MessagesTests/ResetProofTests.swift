@@ -33,12 +33,6 @@ struct ResetProofTests {
 
     func proofs(_ device: TestDevice, _ account: ID16) throws -> [Data] { try Self.proofs(device.secrets, account) }
 
-    /// The names that take the room: proofs and tokens to ask about. A token let go past the room
-    /// keeps a `reset-gone.` mark until a sweep finds no place holding it; the mark takes no room.
-    static func room(_ store: InMemorySecretStore) throws -> [ResetProofName] {
-        try store.resetProofNames().filter { $0.kind != .gone }
-    }
-
     /// The kinds of every name that holds `token`.
     static func kinds(_ store: InMemorySecretStore, of token: Data) throws -> [ResetProofName.Kind] {
         try store.resetProofNames().filter { try store.read(.resetProof($0)) == token }.map(\.kind)
@@ -448,13 +442,17 @@ struct ResetProofTests {
         #expect(try old.secrets.resetProofNames().isEmpty, "a late answer brought a deleted token back")
     }
 
-    /// An answer that says "proof" without saying whose, or cannot be read at all (review
+    /// An answer that says "proof" without saying whose or when, or cannot be read at all (review
     /// rx-adv6): no "no", so the token is kept to ask again.
     @Test func anIncompleteAnswerIsNoNo() {
         func word(_ body: String) -> ResetProofVault.Word {
             MessagesEngine.word(APIError.http(status: 401, code: "session_invalid", body: Data(body.utf8), retryAfter: nil), bare: .no)
         }
         #expect(word(#"{"error":"session_invalid","reason":"device_replaced","proof":true}"#) == .cannotSay)
+        let account = ID16.random()
+        let whose = #""account":"\#(account.uuidString)""#
+        #expect(word(#"{"error":"session_invalid","reason":"device_replaced","proof":true,"# + whose + "}") == .cannotSay, "a proof without when")
+        #expect(word(#"{"error":"session_invalid","reason":"device_replaced","proof":true,"# + whose + #","ended_ms":1234}"#) == .proof(account, endedMs: 1234))
         #expect(word(#"{"error":"session_invalid","reason":"device_replaced","proof":"yes"}"#) == .cannotSay)
         #expect(word(#"{"error":"session_invalid","reason":"device_removed"}"#) == .no)
         #expect(word(#"{"error":"session_invalid"}"#) == .no)
@@ -599,18 +597,20 @@ struct ResetProofTests {
         #expect(try new.secrets.pendingAccountKey(account) == nil)
     }
 
-    /// Eight proofs of older runs and the current run's token not asked about yet (review rx-adv7):
-    /// the newest eight across both go, so the current one is sent.
+    /// Eight proofs of older runs and the current run's tokens not asked about yet (review
+    /// rx-adv7): the proofs fill at most half of what is sent, so the newest tokens to ask about
+    /// go with them, the current one first of those.
     @Test func olderProofsNeverPushOutTheCurrentToken() throws {
         let store = InMemorySecretStore()
         let vault = ResetProofVault(store)
         let account = ID16.random()
-        for i in 0..<8 { try vault.record(Crypto.random32(), .proof(account), nowMs: 1_000 + UInt64(i)) }
-        let current = Crypto.random32()
-        try vault.record(current, .unknown(account), nowMs: 2_000)
-        let sent = try vault.startFreshTokens(account, nowMs: 2_000)
-        #expect(sent.count == 8)
-        #expect(sent.first == current, "the current run's token was left out")
+        let proofs = (0..<8).map { _ in Crypto.random32() }
+        for (i, t) in proofs.enumerated() { try vault.record(t, .proof(account), nowMs: 1_000 + UInt64(i)) }
+        let asked = (0..<9).map { _ in Crypto.random32() }
+        for (i, t) in asked.enumerated() { try vault.record(t, .unknown(account), nowMs: 2_000 + UInt64(i)) }
+        let sent = try vault.startFreshTokens(account, nowMs: 3_000)
+        #expect(sent.count == ResetProofName.sendLimit)
+        #expect(sent == proofs.reversed() + asked.dropFirst().reversed(), "the current run's token was left out")
     }
 
     /// A token in the session's item with no session file to go with it (review rx-adv7): signing
@@ -741,7 +741,8 @@ struct ResetProofTests {
     }
 
     /// A token asked about, then named a proof after newer proofs were kept (review rx-code10):
-    /// it keeps its place, the oldest, so it is the one the next proof pushes out.
+    /// its place is when the server ended its session, not when it was answered, so it is the one
+    /// the next proof pushes out.
     @Test func aPromotedTokenKeepsItsPlace() throws {
         let store = InMemorySecretStore()
         let vault = ResetProofVault(store)
@@ -750,7 +751,7 @@ struct ResetProofTests {
         try vault.record(asked, .unknown(account), nowMs: 1_000)
         let later = (0..<7).map { _ in Crypto.random32() }
         for (i, t) in later.enumerated() { try vault.record(t, .proof(account), nowMs: 2_000 + UInt64(i)) }
-        try vault.record(asked, .proof(account), nowMs: 3_000)
+        try vault.record(asked, .answered(.proof(account, endedMs: 1_500), .none), nowMs: 3_000)
         #expect(try vault.proofs(account, nowMs: 3_000) == Array(later.reversed()) + [asked], "promoting made it the newest")
         let newest = Crypto.random32()
         try vault.record(newest, .proof(account), nowMs: 4_000)
@@ -783,34 +784,32 @@ struct ResetProofTests {
         try vault.record(asked, .unknown(account), nowMs: 1_000)
         let later = (0..<ResetProofName.limit).map { _ in Crypto.random32() }
         for (i, t) in later.enumerated() { try vault.record(t, .proof(account), nowMs: 2_000 + UInt64(i)) }
-        try vault.record(asked, .proof(account), nowMs: 3_000)
+        try vault.record(asked, .answered(.proof(account, endedMs: 1_500), .none), nowMs: 3_000)
         #expect(try vault.proofs(account, nowMs: 3_000) == Array(later.reversed()), "a newer proof went for an older one")
-        #expect(try Self.room(store).count == ResetProofName.limit, "the room holds more than its eight")
-        #expect(try Self.kinds(store, of: asked) == [.gone], "the promoted token was not let go")
+        #expect(try store.resetProofNames().count == ResetProofName.limit, "the room holds more than its eight")
+        #expect(try Self.kinds(store, of: asked).isEmpty, "the promoted token stayed past the room")
     }
 
     /// An eviction a failed delete left unfinished (review rx-adv10): the next read of the vault
-    /// finishes it, the oldest of each kind past the room going.
+    /// finishes it, the oldest proof past the room going. Tokens to ask about have no room.
     @Test func theNextReadFinishesAnInterruptedEviction() throws {
-        for verdict in ["proof", "unknown"] {
-            let store = InMemorySecretStore()
-            let vault = ResetProofVault(store)
-            let account = ID16.random()
-            func kept(_ t: Data, at ms: UInt64) throws {
-                try vault.record(t, verdict == "proof" ? .proof(account) : .unknown(account), nowMs: ms)
-            }
-            let tokens = (0..<9).map { _ in Crypto.random32() }
-            for (i, t) in tokens.prefix(8).enumerated() { try kept(t, at: 1_000 + UInt64(i)) }
-            store.refusesDelete = { if case .resetProof = $0 { true } else { false } }
-            try kept(tokens[8], at: 2_000)
-            store.refusesDelete = nil
-            #expect(try Self.room(store).count == 9, "\(verdict): the delete was meant to fail")
-            _ = try vault.toCheck(nowMs: 3_000)
-            #expect(try Self.room(store).count == ResetProofName.limit, "\(verdict): the read left the room over full")
-            #expect(try Self.kinds(store, of: tokens[0]) == [.gone], "\(verdict): the oldest stayed")
-            #expect(try !vault.toCheck(nowMs: 3_001).contains(tokens[0]), "\(verdict): the oldest is still asked about or sent")
-            #expect(try tokens.dropFirst().allSatisfy { try vault.holds($0) }, "\(verdict): a newer one went")
-        }
+        let store = InMemorySecretStore()
+        let vault = ResetProofVault(store)
+        let account = ID16.random()
+        let tokens = (0..<9).map { _ in Crypto.random32() }
+        for (i, t) in tokens.prefix(8).enumerated() { try vault.record(t, .proof(account), nowMs: 1_000 + UInt64(i)) }
+        store.refusesDelete = { if case .resetProof = $0 { true } else { false } }
+        try vault.record(tokens[8], .proof(account), nowMs: 2_000)
+        store.refusesDelete = nil
+        #expect(try store.resetProofNames().count == 9, "the delete was meant to fail")
+        _ = try vault.toCheck(nowMs: 3_000)
+        #expect(try store.resetProofNames().count == ResetProofName.limit, "the read left the room over full")
+        #expect(try !vault.holds(tokens[0]), "the oldest stayed")
+        #expect(try tokens.dropFirst().allSatisfy { try vault.holds($0) }, "a newer one went")
+
+        let asked = (0..<20).map { _ in Crypto.random32() }
+        for (i, t) in asked.enumerated() { try vault.record(t, .unknown(account), nowMs: 4_000 + UInt64(i)) }
+        #expect(try Set(vault.toAsk(nowMs: 5_000)) == Set(asked), "a token not asked about yet was let go")
     }
 
     /// An older build's check is a token's only copy; the server says "proof" without a reason
@@ -1181,13 +1180,15 @@ struct ResetProofTests {
         try vault.record(tokens[0], .proof(account), nowMs: 9_000)
         let kept = try vault.proofs(account, nowMs: 9_500)
         #expect(Set(kept) == Set(tokens.dropFirst()), "the oldest was renewed over a newer proof")
-        #expect(try Self.room(store).count == ResetProofName.limit)
-        #expect(try Self.kinds(store, of: tokens[0]) == [.gone], "the oldest was not let go")
+        #expect(try store.resetProofNames().count == ResetProofName.limit)
+        #expect(try Self.kinds(store, of: tokens[0]).isEmpty, "the oldest was not let go")
     }
 
     /// A proof let go past the room while the check credential and a pending sign-out's item
-    /// still hold it: answered or found again, it is never kept again, so it never pushes out a
-    /// newer proof; once no place holds it, its mark goes (reviews rx-code21, rx-adv21).
+    /// still hold it (reviews rx-code21, rx-adv21, rx-code22, rx-adv22): found again it is asked
+    /// about, and the server's answer puts it back in its own place, the oldest, so it goes again
+    /// and never pushes out a newer proof; the same for an answer that comes in after every place
+    /// let it go, and for an eviction whose delete failed, leaving its old name.
     @Test func aTokenPastTheRoomIsNeverKeptAgain() throws {
         let store = InMemorySecretStore()
         let vault = ResetProofVault(store)
@@ -1202,19 +1203,38 @@ struct ResetProofTests {
         let newer = Crypto.random32()
         try vault.record(newer, .unknown(ResetProofVault.unknownAccount), nowMs: 2_000)
         try vault.record(newer, .proof(account), nowMs: 2_001)
-        #expect(Set(try vault.proofs(account, nowMs: 2_002)) == Set(proofs.dropFirst() + [newer]))
-        // The oldest answered again (the check's question), and found again by sweeps.
-        try vault.record(oldest, .proof(account), nowMs: 3_000)
+        let room = Set(proofs.dropFirst() + [newer])
+        #expect(Set(try vault.proofs(account, nowMs: 2_002)) == room)
+        func answered() throws { try vault.record(oldest, .answered(.proof(account, endedMs: 1_000), .none), nowMs: 3_000) }
+        // Found again by a sweep: one to ask about, so the places that hold it may go.
         try vault.sweep(holder: { _ in .none }, liveSession: true, nowMs: 3_001)
-        try vault.record(oldest, .proof(account), nowMs: 3_002)
-        #expect(Set(try vault.proofs(account, nowMs: 3_003)) == Set(proofs.dropFirst() + [newer]), "a token past the room was kept again")
-        #expect(try vault.holds(oldest), "the mark went while a place holds the token")
-        // No place holds it: the next sweep lets the mark go.
+        #expect(try vault.holds(oldest), "a sweep did not keep what it found")
+        #expect(Set(try vault.proofs(account, nowMs: 3_002)) == room)
+        // The server's answer: its own place, past the room, so it goes whole.
+        try answered()
+        #expect(Set(try vault.proofs(account, nowMs: 3_003)) == room, "a token past the room was kept again")
+        #expect(try !vault.holds(oldest))
+        // Every place let it go; an answer that was on its way comes in after.
         try store.delete(.endedSession)
         try store.delete(.signOutToken(pending))
         try vault.sweep(holder: { _ in .none }, liveSession: true, nowMs: 4_000)
+        try answered()
+        #expect(Set(try vault.proofs(account, nowMs: 4_001)) == room, "a late answer pushed out a newer proof")
         #expect(try !vault.holds(oldest))
-        #expect(Set(try vault.proofs(account, nowMs: 4_001)) == Set(proofs.dropFirst() + [newer]))
+        // An eviction whose delete failed leaves the old proof's name: the next answer or read
+        // finds it in its own place, past the room, and it goes.
+        let newest = Crypto.random32()
+        store.refusesDelete = { if case .resetProof = $0 { true } else { false } }
+        try vault.record(newest, .proof(account), nowMs: 5_000)
+        store.refusesDelete = nil
+        let evicted = try #require(proofs.dropFirst().first)
+        #expect(try vault.holds(evicted), "the delete was meant to fail")
+        try vault.record(evicted, .answered(.proof(account, endedMs: 1_001), .none), nowMs: 5_001)
+        try vault.record(evicted, .found(.none), nowMs: 5_002)
+        #expect(Set(try vault.proofs(account, nowMs: 5_003)) == Set(proofs.dropFirst(2) + [newer, newest]), "an evicted proof came back")
+        // Found again (it is one to ask about now) and answered: past the room again.
+        try vault.record(evicted, .answered(.proof(account, endedMs: 1_001), .none), nowMs: 5_004)
+        #expect(Set(try vault.proofs(account, nowMs: 5_005)) == Set(proofs.dropFirst(2) + [newer, newest]), "an evicted proof came back")
     }
 
     @Test func deleteAccountForgetsTheProofs() async throws {
@@ -1245,11 +1265,11 @@ struct ResetProofTests {
         // The same token again is kept once; asking about a proof adds nothing.
         try vault.record(tokens[7], .proof(account), nowMs: 20 * day)
         try vault.record(tokens[7], .unknown(account), nowMs: 20 * day)
-        #expect(try Self.room(store).count == 8)
+        #expect(try store.resetProofNames().count == 8)
         // A clock far ahead (set wrong, or 90 days on) drops nothing: the phone's clock never
         // decides, only the server's word or the room (review rx-adv4).
         #expect(try vault.proofs(account, nowMs: 400 * day) == tokens.reversed())
-        #expect(try Self.room(store).count == 8)
+        #expect(try store.resetProofNames().count == 8)
         // A new one takes the oldest's place, whatever the clock.
         let late = Crypto.random32()
         try vault.record(late, .proof(account), nowMs: 400 * day)
@@ -1291,7 +1311,7 @@ struct ResetProofTests {
             all.append(t)
             try vault.record(t, .proof(account), nowMs: 3_000 + UInt64(i))
         }
-        #expect(try Self.room(store).count == 9, "a delete that fails keeps one more, never one less")
+        #expect(try store.resetProofNames().count == 9, "a delete that fails keeps one more, never one less")
         store.refusesDelete = nil
         #expect(try vault.proofs(account, nowMs: 4_000).count == 8)
     }

@@ -856,8 +856,9 @@ actor MessagesEngine: MessagesBackend {
     var vault: ResetProofVault { ResetProofVault(config.secrets) }
 
     /// What a `session_invalid` answer says of the token it refused (auth §7.8): a proof when
-    /// the server says "proof" for the account it names (`device_replaced`); "cannot say" when the
-    /// answer cannot be read, or says "proof" without whose (review rx-adv6); no proof when it
+    /// the server says "proof" for the account it names (`device_replaced`), with when it ended
+    /// the session; "cannot say" when the answer cannot be read, or says "proof" without whose or
+    /// when (review rx-adv6); no proof when it
     /// gives another reason. A bare answer (no reason) is `bare`: from a request that met the end
     /// (it could not say), or the server's no when the token itself was asked about.
     static func word(_ error: APIError, bare: ResetProofVault.Word) -> ResetProofVault.Word {
@@ -866,11 +867,14 @@ actor MessagesEngine: MessagesBackend {
             let reason: String?
             let proof: Bool?
             let account: String?
+            let endedMs: UInt64?
+            enum CodingKeys: String, CodingKey { case reason, proof, account, endedMs = "ended_ms" }
         }
         guard let answer = try? JSONDecoder().decode(Body.self, from: body) else { return .cannotSay }
         if answer.proof == true {
-            if answer.reason == MessagesSessionEnd.replaced.rawValue, let named = answer.account.flatMap(ID16.init(uuidString:)) {
-                return .proof(named)
+            if answer.reason == MessagesSessionEnd.replaced.rawValue, let named = answer.account.flatMap(ID16.init(uuidString:)),
+               let endedMs = answer.endedMs {
+                return .proof(named, endedMs: endedMs)
             }
             return .cannotSay
         }

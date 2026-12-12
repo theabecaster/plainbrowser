@@ -86,9 +86,10 @@ func replaceAllowed(ctx context.Context, tx pgx.Tx, account ids.ID, ended []stri
 	return true, nil
 }
 
-// maxProofs is how many tokens a Start Fresh may send (the phone keeps at
-// most as many); the rest are ignored.
-const maxProofs = 8
+// maxProofs is how many tokens a Start Fresh may send (the phone's eight
+// newest proofs, then its newest tokens not asked about yet); the rest are
+// ignored.
+const maxProofs = 16
 
 // provesRunStart says whether one of the tokens belongs to a session that
 // had Messages set up and that the first replacement of the account's

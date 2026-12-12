@@ -41,6 +41,10 @@ func (e *env) endedWithProof(token string, account ids.ID) bool {
 	if proof && r.str("account") != account.String() {
 		e.t.Fatalf("proof for account %q, want %s", r.str("account"), account)
 	}
+	// The proof says when its session ended: the phone orders its proofs by it.
+	if ended, _ := r.Body["ended_ms"].(float64); proof && ended <= 0 {
+		e.t.Fatalf("proof without ended_ms: %v", r.Body)
+	}
 	return proof
 }
 
@@ -228,7 +232,8 @@ func TestARequestRacingTheFirstStartFreshStillGetsTheProof(t *testing.T) {
 	if !errors.As(err, &answer) || answer.Code != "session_invalid" {
 		t.Fatalf("recheck: %v, want session_invalid", err)
 	}
-	if answer.Details["reason"] != "device_replaced" || answer.Details["proof"] != true || answer.Details["account"] != ana.account.String() {
-		t.Fatalf("recheck details %v, want the reason, the proof and the account", answer.Details)
+	if answer.Details["reason"] != "device_replaced" || answer.Details["proof"] != true || answer.Details["account"] != ana.account.String() ||
+		answer.Details["ended_ms"] != e.clock.Now().UnixMilli() {
+		t.Fatalf("recheck details %v, want the reason, the proof, the account and when it ended", answer.Details)
 	}
 }

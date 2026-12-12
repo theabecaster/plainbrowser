@@ -2,9 +2,14 @@ import Foundation
 
 // Use Another Device (docs/research/key-recovery-design.md §4.2, §4.4). Each value with its reason.
 extension FixedChoices {
-    /// Reset proofs a phone keeps (docs/messages-auth.md §7.8), all accounts together: the server
-    /// reads no more from a Start Fresh, and only the newest run's first matters.
+    /// Reset proofs a phone keeps (docs/messages-auth.md §7.8), all accounts together, the newest
+    /// by the server's time: only the newest run's first matters, and eight covers a phone signed
+    /// out by several runs in a row.
     public static let messagesResetProofLimit = 8
+    /// Tokens a Start Fresh sends: the proofs (at most `messagesResetProofLimit`), then the
+    /// newest not asked about yet, so the current run's token, asked about or not, is always
+    /// among them. The server reads no more.
+    public static let messagesResetProofSendLimit = 16
     /// How often the new device asks for its answer while the code shows, and the old device
     /// looks for the new device in the account's list. Matches the iCloud Keychain search's 2 s,
     /// so both ways in feel equally quick; the server allows 40 reads a minute.

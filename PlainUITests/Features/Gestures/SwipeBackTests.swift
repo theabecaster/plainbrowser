@@ -54,7 +54,7 @@ final class SwipeBackTests: XCTestCase {
         let start = window.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: y))
         start.press(forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.38, dy: y)),
                     withVelocity: .slow, thenHoldForDuration: 0.4)
-        pause(0.8)
+        XCTAssertTrue(waitForConversationSettled(app), "the short swipe springs back")
         XCTAssertFalse(app.descendants(matching: .any)["messages.list"].firstMatch.isHittable, "a short swipe stays")
         start.press(forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: y)),
                     withVelocity: .default, thenHoldForDuration: 0.05)
@@ -401,6 +401,39 @@ final class SwipeBackTests: XCTestCase {
                     $0.exists && $0.frame.intersects(window) && $0.frame.minX < window.maxX - 1
                 }
             }
+    }
+
+    /// Waits until a cancelled pop has fully sprung back: the conversation sits on screen at the
+    /// window's leading edge with its frame unchanged across two consecutive reads, and the list
+    /// underneath is not hittable.
+    private func waitForConversationSettled(_ app: XCUIApplication, timeout: TimeInterval = 10) -> Bool {
+        let conversations = app.descendants(matching: .any).matching(identifier: "chat.conversation")
+        let list = app.descendants(matching: .any).matching(identifier: "messages.list")
+        var previousFrame: CGRect?
+        return waitUntil(timeout: timeout) {
+            let window = app.windows.firstMatch.frame
+            guard !window.isEmpty else {
+                previousFrame = nil
+                return false
+            }
+            var visibleFrame: CGRect?
+            for element in conversations.allElementsBoundByIndex {
+                guard element.exists else { continue }
+                let frame = element.frame
+                if !frame.isEmpty && frame.intersects(window) {
+                    visibleFrame = frame
+                    break
+                }
+            }
+            guard let frame = visibleFrame, abs(frame.minX - window.minX) <= 1 else {
+                previousFrame = nil
+                return false
+            }
+            let stable = previousFrame == frame
+            previousFrame = frame
+            guard stable else { return false }
+            return !list.allElementsBoundByIndex.contains { $0.isHittable }
+        }
     }
 
     /// From the leading edge of the screen that goes back across most of its width. `surface` is

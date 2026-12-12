@@ -296,7 +296,7 @@ type opRun struct {
 	rec     *effects.Recorder
 	effects map[string]any
 	digest  string
-	// expect is --expect-effects; skipExpect: not checked, as the op
+	// expect is --expect-effects; skipExpect: the recomputed effects are not checked, as the op
 	// resumes a claim an attempt marked (its bucket may have changed).
 	expect     string
 	skipExpect bool
@@ -842,6 +842,9 @@ func (e *Env) jsonWrite(ctx context.Context, args []string, r *opRun) (map[strin
 	r.args = argsDigest(pos, flags)
 	ctx = e.track(ctx, r)
 	if err := e.withOp(ctx, token, func(used bool) error {
+		// refused: a resume whose --expect-effects is not its claim's; it
+		// ends as any refusal after a claim does (abandonClaim).
+		var refused error
 		if used {
 			row, err := e.opRow(ctx, e.Pool, token)
 			if err != nil {
@@ -856,28 +859,38 @@ func (e *Env) jsonWrite(ctx context.Context, args []string, r *opRun) (map[strin
 				return coded("invalid", "refused: the op is pending with other arguments; run it again as it was sent. Nothing changed")
 			}
 			r.claim, r.claimID = true, row.ID
-			if r.expect != "" {
-				// A claim an attempt marked may have changed the bucket: the
-				// resume finishes what the op was claimed to do, and its
-				// --expect-effects is not checked (its object still gives
-				// effects and effects_digest). An unmarked one is checked as
-				// a new write is.
-				var marked bool
-				if err := e.Pool.QueryRow(ctx, `SELECT coalesce(op_bucket, false) FROM ops_log WHERE id = $1`, row.ID).Scan(&marked); err != nil {
-					return err
-				}
-				r.skipExpect = marked
+			// The effects the claim was confirmed with, compared under the
+			// op's lock before any mark, fence or bucket change: a resume
+			// sends the same --expect-effects, or none when the claim has
+			// none (an older client). A refusal leaves a marked claim pending
+			// and abandons an unmarked one, as any refusal does.
+			var marked bool
+			var confirmed *string
+			if err := e.Pool.QueryRow(ctx, `SELECT coalesce(op_bucket, false), op_effects FROM ops_log WHERE id = $1`, row.ID).Scan(&marked, &confirmed); err != nil {
+				return err
 			}
+			if confirmed != nil && *confirmed != r.expect {
+				refused = coded("wrong_effects", wrongEffectsMsg)
+			}
+			// A claim an attempt marked may have changed the bucket: its
+			// own effects may differ from the first attempt's (the bucket
+			// step done), so the resume is bound by the confirmed digest
+			// alone. An unmarked one is checked as a new write is.
+			r.skipExpect = marked
 		} else if claims[r.command] {
-			if err := e.Pool.QueryRow(ctx, ownLog+`INSERT INTO ops_log (at, command, op_id, changed, op_args)
-				SELECT $1::timestamptz, $2::text, $3::text, NULL, $4::text FROM own RETURNING id`,
-				e.Clock.Now(), r.command, token, r.args).Scan(&r.claimID); err != nil {
+			var confirmed *string
+			if r.expect != "" {
+				confirmed = &r.expect
+			}
+			if err := e.Pool.QueryRow(ctx, ownLog+`INSERT INTO ops_log (at, command, op_id, changed, op_args, op_effects)
+				SELECT $1::timestamptz, $2::text, $3::text, NULL, $4::text, $5::text FROM own RETURNING id`,
+				e.Clock.Now(), r.command, token, r.args, confirmed).Scan(&r.claimID); err != nil {
 				return err
 			}
 			r.claim, r.created = true, true
 		}
-		err := error(nil)
-		if e.AfterClaim != nil {
+		err := refused
+		if err == nil && e.AfterClaim != nil {
 			err = e.AfterClaim()
 		}
 		if err == nil {

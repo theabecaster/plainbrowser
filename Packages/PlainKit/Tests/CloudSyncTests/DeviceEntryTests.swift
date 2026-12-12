@@ -881,6 +881,61 @@ import Testing
         #expect(rows == 0)
     }
 
+    @Test(.timeLimit(.minutes(1))) func aRetriedFetchOfThisPhonesOwnRecordIsNeverListed() async throws {
+        let clock = FakeClock()
+        let keychain = FakeInstallID()
+        let b = try FakeDevice("B", server: server, installID: keychain, now: { clock.now })
+        await b.start()
+        let id = try #require(try keychain.read())
+        await b.coordinator.stop()
+
+        let again = try FakeDevice("B again", server: server, installID: keychain, fetchesAll: true, now: { clock.now })
+        let record = CKRecord(
+            recordType: SyncRecordType.device,
+            recordID: CKRecord.ID(recordName: id, zoneID: SyncZone.plain))
+        record["modifiedAt"] = clock.now as NSDate
+        record["kind"] = "phone"
+        record.encryptedValues["name"] = "B"
+        record.encryptedValues["tabs"] = try JSONEncoder().encode([
+            DeviceTab(url: url("b"), title: "B", profileID: Profile.defaultID, lastActiveAt: clock.now),
+        ])
+
+        try await again.database.writer.write { db in
+            try db.execute(sql: """
+                CREATE TRIGGER fail_syncDevice_insert BEFORE INSERT ON syncDevice
+                BEGIN SELECT RAISE(ABORT, 'disk error'); END
+                """)
+        }
+
+        let enteredRetry = Signal()
+        let allowRetry = Signal()
+        defer { allowRetry.fire() }
+        await again.coordinator.setRetryWait {
+            enteredRetry.fire()
+            await allowRetry.wait()
+        }
+
+        let coordinator = again.coordinator
+        let task = Task {
+            await coordinator.fetched(modifications: [record], deletions: [])
+        }
+        await enteredRetry.wait()
+        await again.start()
+        try await again.database.writer.write { db in
+            try db.execute(sql: "DROP TRIGGER fail_syncDevice_insert")
+        }
+        allowRetry.fire()
+        await task.value
+
+        #expect(await again.coordinator.isRunning)
+        let rows = try await again.database.writer.read { db in
+            try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM syncDevice WHERE id = ?", arguments: [id])
+        }
+        #expect(rows == 0)
+        #expect(try await again.database.otherDevices(now: clock.now).isEmpty)
+        #expect(await again.coordinator.mustRefetch == false)
+    }
+
     @Test func ownRecordDeletedBeforeStartIsSentAgain() async throws {
         let clock = FakeClock()
         let keychain = FakeInstallID()
@@ -899,6 +954,60 @@ import Testing
 
         #expect(deviceRecords.map(\.recordID) == [id])
         #expect(deviceRecords.first?.encryptedValues["tabs"] != nil)
+    }
+
+    @Test func anOwnRecordDeletionFetchedBeforeStartSurvivesARelaunch() async throws {
+        let clock = FakeClock()
+        let keychain = FakeInstallID()
+        let b = try FakeDevice("B", server: server, installID: keychain, now: { clock.now })
+        await b.start()
+        try await b.database.insertTestTab(url: url("page"), title: "Page")
+        await b.sync(server)
+        let id = try #require(deviceRecords.first?.recordID)
+        server.delete(id, from: "elsewhere")
+        #expect(deviceRecords.isEmpty)
+
+        do {
+            let unstarted = try FakeDevice("B", server: server, installID: keychain, database: b.database, now: { clock.now })
+            await unstarted.coordinator.fetched(modifications: [], deletions: [(id, SyncRecordType.device)])
+        }
+
+        #expect(try await b.database.syncEntity(forRecordName: id.recordName) == nil)
+        #expect(try await b.database.pendingSyncChange(SyncEntity(.device, "")) != nil)
+
+        let relaunched = try FakeDevice("B", server: server, installID: keychain, database: b.database, now: { clock.now })
+        await relaunched.start()
+        await relaunched.transport.send(relaunched.coordinator, to: server, as: relaunched.name)
+
+        #expect(deviceRecords.map(\.recordID) == [id])
+        #expect(deviceRecords.first?.encryptedValues["tabs"] != nil)
+    }
+
+    @Test func saveOtherDeviceNeverStoresOwnOrRetiredIDs() async throws {
+        let database = try AppDatabase.inMemory()
+        let retiredID = "A1B2C3D4-E5F6-4789-ABCD-EF0123456789"
+        let otherID = UUID().uuidString.lowercased()
+        try await database.setSyncState(SyncSchema.deviceIDKey, Data(retiredID.utf8))
+        _ = try await database.syncRecordName(for: SyncEntity(.device, ""), creating: true, proposed: retiredID)
+        let (ownID, replaced) = try await database.syncDeviceID(kept: nil)
+        #expect(replaced == retiredID)
+        #expect(try await database.retiredDeviceIDs() == [retiredID])
+
+        let now = Date()
+        let tab = DeviceTab(url: url("page"), title: "Page", profileID: Profile.defaultID, lastActiveAt: now)
+        func device(_ id: String, name: String) -> OtherDevice {
+            OtherDevice(id: id, name: name, kind: .phone, updatedAt: now, tabs: [tab])
+        }
+
+        try await database.saveOtherDevice(device(ownID, name: "Own"))
+        try await database.saveOtherDevice(device(retiredID, name: "Retired"))
+        try await database.saveOtherDevice(device(otherID, name: "Other"))
+
+        let storedIDs = try await database.writer.read { db in
+            try String.fetchAll(db, sql: "SELECT id FROM syncDevice")
+        }
+        #expect(storedIDs == [otherID])
+        #expect(try await database.otherDevices(now: now).map(\.id) == [otherID])
     }
 
     @Test func aFutureDatedCachedRowIsPrunedOnceServerTimeIsKnown() async throws {

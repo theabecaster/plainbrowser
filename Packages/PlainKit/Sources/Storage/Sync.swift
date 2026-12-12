@@ -712,12 +712,16 @@ extension AppDatabase {
     /// so a failure never leaves the old system fields and fingerprint behind to suppress the resend.
     public func resendOwnDevice(recordName: String, at date: Date = Date()) async throws {
         try await writer.write { db in
-            try db.execute(sql: "DELETE FROM \(Schema.syncRecord) WHERE recordName = ?", arguments: [recordName])
-            try db.execute(
-                sql: "INSERT OR IGNORE INTO \(Schema.syncOutbox) (kind, key, changedAt) VALUES (?, ?, ?)",
-                arguments: [SyncKind.device.rawValue, "", date]
-            )
+            try Self.resendOwnDevice(recordName: recordName, at: date, in: db)
         }
+    }
+
+    private static func resendOwnDevice(recordName: String, at date: Date, in db: Database) throws {
+        try db.execute(sql: "DELETE FROM \(Schema.syncRecord) WHERE recordName = ?", arguments: [recordName])
+        try db.execute(
+            sql: "INSERT OR IGNORE INTO \(Schema.syncOutbox) (kind, key, changedAt) VALUES (?, ?, ?)",
+            arguments: [SyncKind.device.rawValue, "", date]
+        )
     }
 
     /// Record names of history deletes older than `FixedChoices.historyMaxAge`: no visit they
@@ -1186,10 +1190,23 @@ extension AppDatabase {
 
     // MARK: Other devices
 
+    private static func storedDeviceID(in db: Database) throws -> String? {
+        try Data.fetchOne(
+            db, sql: "SELECT value FROM \(Schema.syncState) WHERE key = ?", arguments: [SyncSchema.deviceIDKey]
+        ).flatMap { String(data: $0, encoding: .utf8) }
+    }
+
+    private static func isOwnDeviceName(_ id: String, in db: Database) throws -> Bool {
+        if try storedDeviceID(in: db) == id { return true }
+        return try syncStateNames(SyncSchema.retiredDeviceIDsKey, in: db).contains(id)
+    }
+
     /// Stores another device's tabs as it sent them.
     public func saveOtherDevice(_ device: OtherDevice) async throws {
         let tabs = try JSONEncoder().encode(device.tabs)
         try await writer.write { db in
+            // A fetch retried after this phone learned its own id must never list it.
+            if try Self.isOwnDeviceName(device.id, in: db) { return }
             try db.execute(
                 sql: "INSERT OR REPLACE INTO \(Schema.syncDevice) (id, name, kind, updatedAt, tabs) VALUES (?, ?, ?, ?, ?)",
                 arguments: [device.id, device.name, device.kind.rawValue, device.updatedAt, tabs]
@@ -1200,6 +1217,20 @@ extension AppDatabase {
     public func removeOtherDevice(id: String) async throws {
         try await writer.write { db in
             try db.execute(sql: "DELETE FROM \(Schema.syncDevice) WHERE id = ?", arguments: [id])
+        }
+    }
+
+    /// Applies a fetched Device record deletion. When `id` is this device's stored id, forgets its
+    /// deleted record and marks its tabs to be sent again in one transaction, returning `true`;
+    /// otherwise deletes any cached `syncDevice` row and returns `false`.
+    public func removeFetchedDevice(id: String, at date: Date = Date()) async throws -> Bool {
+        try await writer.write { db in
+            if try Self.storedDeviceID(in: db) == id {
+                try Self.resendOwnDevice(recordName: id, at: date, in: db)
+                return true
+            }
+            try db.execute(sql: "DELETE FROM \(Schema.syncDevice) WHERE id = ?", arguments: [id])
+            return false
         }
     }
 

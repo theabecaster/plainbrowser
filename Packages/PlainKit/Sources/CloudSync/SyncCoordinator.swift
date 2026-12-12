@@ -699,8 +699,15 @@ public actor SyncCoordinator {
                 }
             case SyncRecordType.device:
                 if deviceID == nil { earlyDeviceDeletions.insert(id.recordName) }
-                if await applyRetrying(generation: fetchGeneration, { try await self.main.removeOtherDevice(id: id.recordName) }) {
-                    devicesChanged = true
+                let recordName = id.recordName
+                if let own = await applyRetryingResult(generation: fetchGeneration, {
+                    try await self.main.removeFetchedDevice(id: recordName, at: self.now())
+                }) {
+                    if own {
+                        ownDeviceDeleted = true
+                    } else {
+                        devicesChanged = true
+                    }
                 }
             case SyncRecordType.profile:
                 // Only a profile this account knows (its record was sent or fetched here since the
@@ -747,25 +754,35 @@ public actor SyncCoordinator {
     private func applyRetrying(
         generation: UInt64? = nil, _ write: @Sendable () async throws -> Void
     ) async -> Bool {
+        await applyRetryingResult(generation: generation) {
+            try await write()
+            return true
+        } ?? false
+    }
+
+    /// Writes a fetched change returning a result, trying twice more; returns `nil` when it still
+    /// fails (setting `mustRefetch`) or without writing or setting `mustRefetch` once `stop()` ran.
+    private func applyRetryingResult<T: Sendable>(
+        generation: UInt64? = nil, _ write: @Sendable () async throws -> T
+    ) async -> T? {
         let startGeneration = generation ?? stopGeneration
         for attempt in 0..<3 {
-            guard isSameRun(generation: startGeneration) else { return false }
+            guard isSameRun(generation: startGeneration) else { return nil }
             do {
-                try await write()
-                return true
+                return try await write()
             } catch {
-                guard isSameRun(generation: startGeneration) else { return false }
+                guard isSameRun(generation: startGeneration) else { return nil }
                 if attempt < 2 {
                     await retryWait()
-                    guard isSameRun(generation: startGeneration) else { return false }
+                    guard isSameRun(generation: startGeneration) else { return nil }
                 } else {
                     WriteFailures.note("sync.applyFetched", error)
                 }
             }
         }
-        guard isSameRun(generation: startGeneration) else { return false }
+        guard isSameRun(generation: startGeneration) else { return nil }
         mustRefetch = true
-        return false
+        return nil
     }
 
     /// A change for `zone` whose database didn't open: lost unless fetched again, so the engine's

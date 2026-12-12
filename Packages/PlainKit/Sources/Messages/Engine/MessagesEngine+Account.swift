@@ -792,7 +792,9 @@ extension MessagesEngine {
         self.session = latest
         saveSession()
         // A Start Fresh that never became the account's key (refused, or the key came another way
-        // meanwhile) leaves no copy of its key here; nor does a copy of a key the list left.
+        // meanwhile) leaves no copy of its key in a slot that could pass for the account's: it is
+        // kept apart (below) until promoted or the account is deleted; a copy of a key the list
+        // left goes.
         let signer = signed.list.accountKey
         // A key made here that iCloud Keychain lacks (sent by Start Fresh or not) is kept apart
         // first, whatever this enrollment's list: that list and the yes to it are the server's word (a replayed list, a made-up

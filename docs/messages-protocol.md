@@ -441,7 +441,9 @@ device of the account that has it, by a scan. The server relays bytes it cannot 
    replaced); a late copy of the replaced key in iCloud Keychain sits beside the new key's own
    item and never displaces it, and if that item is missing the device writes it back. A joined key that still signs the list is written over only after the server takes the
    replacement: a refused Start Fresh leaves it, and once setup finishes with the account's key,
-   nothing of the refused one stays. A new key goes to iCloud Keychain only once a list read at
+   the refused key leaves the pending and local slots but is kept apart (`keptAccountKey`) until
+   it is promoted or the account is deleted, since the server may still hold it
+   (`aRefusedStartFreshKeyIsKeptApart`). A new key goes to iCloud Keychain only once a list read at
    that moment is signed by it (another phone may have started fresh since the server's yes);
    a newer key another phone wrote meanwhile keeps its own item, and the list says which serves.
    A pending key that does not sign the list is sent again until the server says which it is:

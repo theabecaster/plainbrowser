@@ -83,6 +83,7 @@ extension MessagesEngine {
             request.setValue(String(cursor), forHTTPHeaderField: "Last-Event-ID")
             let started = nowMs
             var end = StreamEnd.dropped
+            var statusChecked = false
             do {
                 let (response, chunks) = try await config.transport.stream(for: request)
                 if response.statusCode == 200 {
@@ -101,11 +102,24 @@ extension MessagesEngine {
                     var body = Data()
                     for try await chunk in chunks { body.append(chunk) }
                     let error = MessagesAPI.error(status: response.statusCode, data: body, response: response)
-                    handleSessionError(error, token: token)
-                    if response.statusCode == 401 { end = .revoked }
-                    // A cursor above the server's head: the device's queue started again (a
-                    // restore). The store's cursor goes back so nothing is skipped.
-                    if error.code == "ack_ahead" { await resetQueueCursor() }
+                    if response.statusCode == 401, error.code == "session_invalid", Self.endReason(error) == nil {
+                        // A bare 401 has no reason; ask status first because clean-up and the
+                        // notice depend on it.
+                        statusChecked = true
+                        if !Task.isCancelled, self.token == token {
+                            await streamRevoked(token: token)
+                            if !Task.isCancelled, self.token == token, session != nil, session?.invalid != true, session?.banned != true, !updateRequired {
+                                handleSessionError(error, token: token)
+                            }
+                        }
+                        end = .revoked
+                    } else {
+                        handleSessionError(error, token: token)
+                        if response.statusCode == 401 { end = .revoked }
+                        // A cursor above the server's head: the device's queue started again (a
+                        // restore). The store's cursor goes back so nothing is skipped.
+                        if error.code == "ack_ahead" { await resetQueueCursor() }
+                    }
                 }
             } catch {
                 end = .dropped
@@ -124,7 +138,7 @@ extension MessagesEngine {
                 ended()
                 // A revocation is a ban, an ended session or a device that left the list: the
                 // status call says which, instead of assuming "Sign in again" (account minors).
-                if end == .revoked { await streamRevoked(token: token) }
+                if end == .revoked, !statusChecked { await streamRevoked(token: token) }
                 return
             case .dropped:
                 let stayedUp = Double(nowMs - min(nowMs, started)) / 1000

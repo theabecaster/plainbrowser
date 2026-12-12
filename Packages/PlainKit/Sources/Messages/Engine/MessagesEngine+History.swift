@@ -113,26 +113,32 @@ extension MessagesEngine {
     /// there let Sign Out read what is left while that pass was still sending it. A call from a
     /// pass's own work only asks: waiting would wait for itself.
     func flushHistory() async {
-        if historyFlushing {
-            historyFlushAgain = true
+        guard let s = scope else { return }
+        let key = s.key
+        if s.historyFlushing {
+            s.historyFlushAgain = true
             if HistoryPass.flushing { return }
-            let pass = historyFlushPasses &+ 1
-            await withCheckedContinuation { historyFlushWaiters.append((pass: pass, done: $0)) }
+            let pass = s.historyFlushPasses &+ 1
+            await withCheckedContinuation { s.historyFlushWaiters.append((pass: pass, done: $0)) }
             return
         }
-        historyFlushing = true
-        repeat {
-            historyFlushAgain = false
-            historyFlushPasses &+= 1
-            await MessagesEngine.$batchEpoch.withValue(nil) {
-                await HistoryPass.$flushing.withValue(true) { await flushHistoryOnce() }
-            }
-            let pass = historyFlushPasses
-            let ended = historyFlushWaiters.filter { $0.pass <= pass }
-            historyFlushWaiters.removeAll { $0.pass <= pass }
-            for waiter in ended { waiter.done.resume() }
-        } while historyFlushAgain
-        historyFlushing = false
+        s.historyFlushing = true
+        await Self.$bound.withValue(key) {
+            repeat {
+                guard let s = scope else { return }
+                s.historyFlushAgain = false
+                s.historyFlushPasses &+= 1
+                await MessagesEngine.$batchEpoch.withValue(nil) {
+                    await HistoryPass.$flushing.withValue(true) { await flushHistoryOnce() }
+                }
+                guard let s = scope else { return }
+                let pass = s.historyFlushPasses
+                let ended = s.historyFlushWaiters.filter { $0.pass <= pass }
+                s.historyFlushWaiters.removeAll { $0.pass <= pass }
+                for waiter in ended { waiter.done.resume() }
+            } while scope?.historyFlushAgain == true
+            scope?.historyFlushing = false
+        }
     }
 
     /// One pass, bound to the session it began under: its store, its keys, and the token of that
@@ -185,7 +191,7 @@ extension MessagesEngine {
         }
     }
 
-    private func flushForgets(_ store: MessagesStore, epoch: Int) async {
+    private func flushForgets(_ store: SessionStore, epoch: Int) async {
         for _ in 0..<100 {
             guard sessionEpoch == epoch, let token else { return }
             let ids = (try? await store.read { db in try Data.fetchAll(db, sql: "SELECT record_id FROM history_forget LIMIT 200") }) ?? []
@@ -424,7 +430,7 @@ extension MessagesEngine {
 
     /// Messages stored before the log existed go up once as snapshot records, a batch per run, so
     /// the first new phone after this release still gets the old chats (§9C "Snapshots").
-    private func seedHistory(_ keys: AccountData.Keys, store: MessagesStore) async {
+    private func seedHistory(_ keys: AccountData.Keys, store: SessionStore) async {
         let now = Int64(nowMs)
         for _ in 0..<1000 {
             // Lost, the seeding stops here and goes on at the next run.
@@ -508,26 +514,32 @@ extension MessagesEngine {
     /// every queue catch-up and on the stream's `history` event. Like `flushHistory`, it returns
     /// once a pass that began after the call has ended.
     func readHistory() async {
-        if historyReading {
-            historyReadAgain = true
+        guard let s = scope else { return }
+        let key = s.key
+        if s.historyReading {
+            s.historyReadAgain = true
             if HistoryPass.reading { return }
-            let pass = historyReadPasses &+ 1
-            await withCheckedContinuation { historyReadWaiters.append((pass: pass, done: $0)) }
+            let pass = s.historyReadPasses &+ 1
+            await withCheckedContinuation { s.historyReadWaiters.append((pass: pass, done: $0)) }
             return
         }
-        historyReading = true
-        repeat {
-            historyReadAgain = false
-            historyReadPasses &+= 1
-            await MessagesEngine.$batchEpoch.withValue(nil) {
-                await HistoryPass.$reading.withValue(true) { await readHistoryOnce() }
-            }
-            let pass = historyReadPasses
-            let ended = historyReadWaiters.filter { $0.pass <= pass }
-            historyReadWaiters.removeAll { $0.pass <= pass }
-            for waiter in ended { waiter.done.resume() }
-        } while historyReadAgain
-        historyReading = false
+        s.historyReading = true
+        await Self.$bound.withValue(key) {
+            repeat {
+                guard let s = scope else { return }
+                s.historyReadAgain = false
+                s.historyReadPasses &+= 1
+                await MessagesEngine.$batchEpoch.withValue(nil) {
+                    await HistoryPass.$reading.withValue(true) { await readHistoryOnce() }
+                }
+                guard let s = scope else { return }
+                let pass = s.historyReadPasses
+                let ended = s.historyReadWaiters.filter { $0.pass <= pass }
+                s.historyReadWaiters.removeAll { $0.pass <= pass }
+                for waiter in ended { waiter.done.resume() }
+            } while scope?.historyReadAgain == true
+            scope?.historyReading = false
+        }
     }
 
     private func readHistoryOnce() async {
@@ -543,7 +555,7 @@ extension MessagesEngine {
 
     /// The parked records first, then the log from the cursor to its head. False when it stopped
     /// at a record that must wait.
-    private func readHistoryPages(_ keys: AccountData.Keys, store: MessagesStore, touched: inout Set<ID16>) async -> Bool {
+    private func readHistoryPages(_ keys: AccountData.Keys, store: SessionStore, touched: inout Set<ID16>) async -> Bool {
         guard await drainHistoryInbox(keys, touched: &touched), await drainHistoryWait(keys, touched: &touched) else { return false }
         // After a re-enrollment (a restored server), this phone's deletions go up again.
         if ((try? await store.read { db in try db.engineValue("history.resend-deletions") }) ?? nil) != nil {

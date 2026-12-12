@@ -286,6 +286,12 @@ extension MessagesEngine {
     /// refuses it (`groupChangeRefused`).
     @discardableResult
     func setGroupPhoto(conversationID: String, jpeg: Data?) async throws -> Bool {
+        try await withSession {
+            try await applyGroupPhotoChange(conversationID: conversationID, jpeg: jpeg)
+        }
+    }
+
+    private func applyGroupPhotoChange(conversationID: String, jpeg: Data?) async throws -> Bool {
         guard let own, let store, let conversation = ID16(uuidString: conversationID) else { throw MessagesError.notSignedIn }
         guard let chain = await chain(of: conversation), chain.kind == .group else { throw MessagesError.notFound }
         guard chain.sendRefusal(for: own.account) == nil else { throw MessagesError.notAllowed }
@@ -376,7 +382,7 @@ extension MessagesEngine {
     /// control, and says so in `groupChangesRefused`); an item that got no answer is not that
     /// (the outbox tries it again). Throws `notFound` when the chat went meanwhile.
     /// `settles`: a photo's own picture is also waited for, a moment.
-    func groupChangeLanded(_ client: ID16, in conversation: ID16, store: MessagesStore, settles: Bool) async throws -> Bool {
+    func groupChangeLanded(_ client: ID16, in conversation: ID16, store: SessionStore, settles: Bool) async throws -> Bool {
         struct Seen: Sendable { var there = false, landed = false, settled = false }
         let epoch = sessionEpoch
         let clock = ContinuousClock()
@@ -384,7 +390,7 @@ extension MessagesEngine {
         var landedAt: ContinuousClock.Instant?
         while true {
             guard sessionEpoch == epoch else { throw MessagesError.notSignedIn }
-            guard !Task.isCancelled, self.store === store else { return false }
+            guard !Task.isCancelled, store.sameBase(self.store) else { return false }
             let seen: Seen
             do {
                 seen = try await store.read { db -> Seen in

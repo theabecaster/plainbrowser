@@ -10,17 +10,29 @@ extension MessagesEngine {
     // MARK: Sign-in
 
     func appleNonce(purpose: AuthPurpose) async throws -> String {
-        let used = purpose == .signIn ? nil : token
-        do {
-            let answer: AuthWire.Nonce = try await api.call(
-                "POST", "/v1/auth/apple/nonce", token: used, body: AuthWire.Purpose(purpose: purpose.rawValue)
-            )
-            return answer.nonce
-        } catch { throw surfaced(error, token: used) }
+        try await withSession {
+            let used = purpose == .signIn ? nil : token
+            do {
+                let answer: AuthWire.Nonce = try await api.call(
+                    "POST", "/v1/auth/apple/nonce", token: used, body: AuthWire.Purpose(purpose: purpose.rawValue)
+                )
+                return answer.nonce
+            } catch { throw surfaced(error, token: used) }
+        }
     }
 
     func signInWithApple(identityToken: String, authorizationCode: String, nonce: String, inviteCode: String?, name: String?) async throws {
         await boot()
+        try await withReplacingSession {
+            try await performSignInWithApple(
+                identityToken: identityToken, authorizationCode: authorizationCode, nonce: nonce, inviteCode: inviteCode, name: name
+            )
+        }
+    }
+
+    private func performSignInWithApple(
+        identityToken: String, authorizationCode: String, nonce: String, inviteCode: String?, name: String?
+    ) async throws -> SessionKey {
         do {
             // A sign-up that already has its ticket only needs the code (auth §6.3).
             if let ticket = signupTicket, let inviteCode {
@@ -28,8 +40,7 @@ extension MessagesEngine {
                     "POST", "/v1/auth/signup", token: nil, body: AuthWire.Signup(signup_ticket: ticket, invite_code: inviteCode)
                 )
                 signupTicket = nil
-                try await adopt(signedIn, method: .apple, suggestedName: name)
-                return
+                return try await adopt(signedIn, method: .apple, suggestedName: name)
             }
             let signedIn: AuthWire.SignedIn = try await api.call(
                 "POST", "/v1/auth/apple", token: nil,
@@ -40,7 +51,7 @@ extension MessagesEngine {
                     allow_create: session == nil
                 )
             )
-            try await adopt(signedIn, method: .apple, suggestedName: name)
+            return try await adopt(signedIn, method: .apple, suggestedName: name)
         } catch let error as APIError {
             if error.code == "invite_required", case .http(_, _, let body, _) = error,
                let ticket = (try? JSONDecoder().decode(AuthWire.Ticket.self, from: body))?.signup_ticket
@@ -48,8 +59,9 @@ extension MessagesEngine {
                 signupTicket = ticket
                 if let inviteCode {
                     // The code came with the first call: redeem at once.
-                    try await signInWithApple(identityToken: identityToken, authorizationCode: authorizationCode, nonce: nonce, inviteCode: inviteCode, name: name)
-                    return
+                    return try await performSignInWithApple(
+                        identityToken: identityToken, authorizationCode: authorizationCode, nonce: nonce, inviteCode: inviteCode, name: name
+                    )
                 }
             }
             throw surfaced(error)
@@ -57,139 +69,163 @@ extension MessagesEngine {
     }
 
     func reauthenticateWithApple(identityToken: String, authorizationCode: String, nonce: String) async throws {
-        do {
-            try await authed { token throws(APIError) in
-                try await self.api.run(
-                    "POST", "/v1/auth/apple", token: token,
-                    body: AuthWire.Apple(
-                        purpose: "reauth", nonce: nonce, identity_token: identityToken, authorization_code: authorizationCode,
-                        allow_create: false
+        try await withSession {
+            do {
+                try await authed { token throws(APIError) in
+                    try await self.api.run(
+                        "POST", "/v1/auth/apple", token: token,
+                        body: AuthWire.Apple(
+                            purpose: "reauth", nonce: nonce, identity_token: identityToken, authorization_code: authorizationCode,
+                            allow_create: false
+                        )
                     )
-                )
-            }
-        } catch { throw surfaced(error) }
+                }
+            } catch { throw surfaced(error) }
+        }
     }
 
     // MARK: Email (docs/messages-auth.md §4A)
 
     func emailSignInStart(email: String) async throws {
         await boot()
-        do {
-            try await api.run("POST", "/v1/auth/email/start", token: nil, body: AuthWire.EmailStart(email: email, purpose: nil))
-        } catch { throw surfaced(error) }
+        try await withSession {
+            do {
+                try await api.run("POST", "/v1/auth/email/start", token: nil, body: AuthWire.EmailStart(email: email, purpose: nil))
+            } catch { throw surfaced(error) }
+        }
     }
 
     func emailSignInFinish(email: String, code: String) async throws {
         await boot()
-        do {
-            let signedIn: AuthWire.SignedIn = try await api.call(
-                "POST", "/v1/auth/email/finish", token: nil,
-                body: AuthWire.EmailFinish(email: email, code: code, purpose: nil, allow_create: session == nil ? nil : false)
-            )
-            try await adopt(signedIn, method: .email)
-        } catch { throw surfaced(error) }
+        try await withReplacingSession {
+            do {
+                let signedIn: AuthWire.SignedIn = try await api.call(
+                    "POST", "/v1/auth/email/finish", token: nil,
+                    body: AuthWire.EmailFinish(email: email, code: code, purpose: nil, allow_create: session == nil ? nil : false)
+                )
+                return try await adopt(signedIn, method: .email)
+            } catch { throw surfaced(error) }
+        }
     }
 
     func emailReauthStart() async throws {
-        do {
-            try await authed { token throws(APIError) in
-                try await self.api.run("POST", "/v1/auth/email/start", token: token, body: AuthWire.EmailStart(email: nil, purpose: "reauth"))
-            }
-        } catch { throw surfaced(error) }
+        try await withSession {
+            do {
+                try await authed { token throws(APIError) in
+                    try await self.api.run("POST", "/v1/auth/email/start", token: token, body: AuthWire.EmailStart(email: nil, purpose: "reauth"))
+                }
+            } catch { throw surfaced(error) }
+        }
     }
 
     func emailReauthFinish(code: String) async throws {
-        do {
-            try await authed { token throws(APIError) in
-                try await self.api.run(
-                    "POST", "/v1/auth/email/finish", token: token, body: AuthWire.EmailFinish(email: nil, code: code, purpose: "reauth")
-                )
-            }
-        } catch { throw surfaced(error) }
+        try await withSession {
+            do {
+                try await authed { token throws(APIError) in
+                    try await self.api.run(
+                        "POST", "/v1/auth/email/finish", token: token, body: AuthWire.EmailFinish(email: nil, code: code, purpose: "reauth")
+                    )
+                }
+            } catch { throw surfaced(error) }
+        }
     }
 
     /// The dev server's last code for an address (Plain Dev only, like `signInForDevelopment`).
     func developmentEmailCode(email: String) async throws -> String {
-        guard config.server == .dev, let secret = config.devAuthSecret, !secret.isEmpty else { throw MessagesError.notAllowed }
-        do {
-            let answer: AuthWire.Code = try await api.call(
-                "POST", "/v1/dev/email-code", token: nil, body: AuthWire.DevEmailCode(secret: secret, email: email)
-            )
-            return answer.code
-        } catch { throw surfaced(error) }
+        try await withSession {
+            guard config.server == .dev, let secret = config.devAuthSecret, !secret.isEmpty else { throw MessagesError.notAllowed }
+            do {
+                let answer: AuthWire.Code = try await api.call(
+                    "POST", "/v1/dev/email-code", token: nil, body: AuthWire.DevEmailCode(secret: secret, email: email)
+                )
+                return answer.code
+            } catch { throw surfaced(error) }
+        }
     }
 
     func signInForDevelopment(name: String) async throws {
         await boot()
-        guard config.server == .dev, let secret = config.devAuthSecret, !secret.isEmpty else { throw MessagesError.notAllowed }
-        do {
-            let signedIn: AuthWire.SignedIn = try await api.call(
-                "POST", "/v1/auth/dev", token: nil, body: AuthWire.Dev(secret: secret, name: name)
-            )
-            try await adopt(signedIn, method: .development)
-        } catch { throw surfaced(error) }
+        try await withReplacingSession {
+            guard config.server == .dev, let secret = config.devAuthSecret, !secret.isEmpty else { throw MessagesError.notAllowed }
+            do {
+                let signedIn: AuthWire.SignedIn = try await api.call(
+                    "POST", "/v1/auth/dev", token: nil, body: AuthWire.Dev(secret: secret, name: name)
+                )
+                return try await adopt(signedIn, method: .development)
+            } catch { throw surfaced(error) }
+        }
     }
 
     func passkeySignInBegin(purpose: AuthPurpose) async throws -> PasskeyChallenge {
-        do {
-            let answer: AuthWire.PasskeyBegin = try await api.call(
-                "POST", "/v1/auth/passkey/sign-in/begin", token: purpose == .signIn ? nil : token,
-                body: AuthWire.Purpose(purpose: purpose.rawValue)
-            )
-            passkeyPurposes[answer.challenge_id] = purpose
-            return PasskeyChallenge(
-                challengeID: answer.challenge_id, challenge: answer.challenge.data, rpID: answer.rp_id,
-                allowCredentials: (answer.allow_credentials ?? []).map(\.data)
-            )
-        } catch { throw surfaced(error) }
+        try await withSession {
+            do {
+                let answer: AuthWire.PasskeyBegin = try await api.call(
+                    "POST", "/v1/auth/passkey/sign-in/begin", token: purpose == .signIn ? nil : token,
+                    body: AuthWire.Purpose(purpose: purpose.rawValue)
+                )
+                passkeyPurposes[answer.challenge_id] = purpose
+                return PasskeyChallenge(
+                    challengeID: answer.challenge_id, challenge: answer.challenge.data, rpID: answer.rp_id,
+                    allowCredentials: (answer.allow_credentials ?? []).map(\.data)
+                )
+            } catch { throw surfaced(error) }
+        }
     }
 
     func passkeySignInFinish(
         challengeID: String, credentialID: Data, clientDataJSON: Data, authenticatorData: Data, signature: Data,
         userHandle: Data?
     ) async throws {
-        let purpose = passkeyPurposes.removeValue(forKey: challengeID) ?? .signIn
-        let body = AuthWire.PasskeySignInFinish(
-            challenge_id: challengeID, credential_id: Wire.B64(credentialID), client_data_json: Wire.B64(clientDataJSON),
-            authenticator_data: Wire.B64(authenticatorData), signature: Wire.B64(signature),
-            user_handle: userHandle.map { Wire.B64($0) }
-        )
-        let used = purpose == .reauth ? token : nil
-        do {
-            if purpose == .reauth {
-                try await api.run("POST", "/v1/auth/passkey/sign-in/finish", token: used, body: body)
-            } else {
-                let signedIn: AuthWire.SignedIn = try await api.call("POST", "/v1/auth/passkey/sign-in/finish", token: nil, body: body)
-                try await adopt(signedIn, method: .passkey)
-            }
-        } catch { throw surfaced(error, token: used) }
+        try await withReplacingSession {
+            let startKey = Self.bound ?? current.key
+            let purpose = passkeyPurposes.removeValue(forKey: challengeID) ?? .signIn
+            let body = AuthWire.PasskeySignInFinish(
+                challenge_id: challengeID, credential_id: Wire.B64(credentialID), client_data_json: Wire.B64(clientDataJSON),
+                authenticator_data: Wire.B64(authenticatorData), signature: Wire.B64(signature),
+                user_handle: userHandle.map { Wire.B64($0) }
+            )
+            let used = purpose == .reauth ? token : nil
+            do {
+                if purpose == .reauth {
+                    try await api.run("POST", "/v1/auth/passkey/sign-in/finish", token: used, body: body)
+                    return startKey
+                } else {
+                    let signedIn: AuthWire.SignedIn = try await api.call("POST", "/v1/auth/passkey/sign-in/finish", token: nil, body: body)
+                    return try await adopt(signedIn, method: .passkey)
+                }
+            } catch { throw surfaced(error, token: used) }
+        }
     }
 
     func passkeyRegisterBegin(inviteCode: String?) async throws -> PasskeyRegistrationChallenge {
-        do {
-            let answer: AuthWire.PasskeyBegin = try await api.call(
-                "POST", "/v1/auth/passkey/register/begin", token: nil,
-                body: AuthWire.PasskeyRegisterBeginRequest(purpose: "sign_up", invite_code: inviteCode)
-            )
-            return PasskeyRegistrationChallenge(
-                challengeID: answer.challenge_id, challenge: answer.challenge.data, rpID: answer.rp_id,
-                userID: answer.user_id?.data ?? Data(), userName: answer.user_name ?? "Plain",
-                excludeCredentials: (answer.exclude_credentials ?? []).map(\.data)
-            )
-        } catch { throw surfaced(error) }
+        try await withSession {
+            do {
+                let answer: AuthWire.PasskeyBegin = try await api.call(
+                    "POST", "/v1/auth/passkey/register/begin", token: nil,
+                    body: AuthWire.PasskeyRegisterBeginRequest(purpose: "sign_up", invite_code: inviteCode)
+                )
+                return PasskeyRegistrationChallenge(
+                    challengeID: answer.challenge_id, challenge: answer.challenge.data, rpID: answer.rp_id,
+                    userID: answer.user_id?.data ?? Data(), userName: answer.user_name ?? "Plain",
+                    excludeCredentials: (answer.exclude_credentials ?? []).map(\.data)
+                )
+            } catch { throw surfaced(error) }
+        }
     }
 
     func passkeyRegisterFinish(challengeID: String, credentialID: Data, clientDataJSON: Data, attestationObject: Data) async throws {
-        do {
-            let signedIn: AuthWire.SignedIn = try await api.call(
-                "POST", "/v1/auth/passkey/register/finish", token: nil,
-                body: AuthWire.PasskeyRegisterFinish(
-                    challenge_id: challengeID, credential_id: Wire.B64(credentialID), client_data_json: Wire.B64(clientDataJSON),
-                    attestation_object: Wire.B64(attestationObject)
+        try await withReplacingSession {
+            do {
+                let signedIn: AuthWire.SignedIn = try await api.call(
+                    "POST", "/v1/auth/passkey/register/finish", token: nil,
+                    body: AuthWire.PasskeyRegisterFinish(
+                        challenge_id: challengeID, credential_id: Wire.B64(credentialID), client_data_json: Wire.B64(clientDataJSON),
+                        attestation_object: Wire.B64(attestationObject)
+                    )
                 )
-            )
-            try await adopt(signedIn, method: .passkey)
-        } catch { throw surfaced(error) }
+                return try await adopt(signedIn, method: .passkey)
+            } catch { throw surfaced(error) }
+        }
     }
 
     /// A sign-in's answer becomes this device's session (auth §9.1). A different account than
@@ -197,9 +233,10 @@ extension MessagesEngine {
     /// data is erased (`confirmAccountSwitch`, review M10). `suggestedName` (Apple's) becomes a
     /// new account's profile name, kept with the session so nothing can lose it; it never
     /// replaces a profile the account has (protocol §9A, `kept`).
+    @discardableResult
     private func adopt(
         _ signedIn: AuthWire.SignedIn, method: SignInMethod, suggestedName: String? = nil, switchConfirmed: Bool = false
-    ) async throws {
+    ) async throws -> SessionKey {
         guard let raw = Base64URL.decode(signedIn.session_token), let tokenID = AccountLifecycle.tokenID(of: raw) else {
             throw MessagesError.server(code: "bad_token")
         }
@@ -208,55 +245,60 @@ extension MessagesEngine {
         let acquired = await enterLifecycleGate()
         var held = LifecycleGateContext.heldEngines
         held.insert(lifecycleGateID)
-        try await MessagesEngine.$batchEpoch.withValue(nil) {
-            try await LifecycleGateContext.$heldEngines.withValue(held) {
-                defer { if acquired { self.leaveLifecycleGate() } }
-                let switching = self.session.map { $0.accountID != accountID } ?? false
-                if switching, !switchConfirmed {
-                    self.pendingSwitch = (signedIn, method)
-                    throw MessagesError.differentAccount
-                }
-                // A joined key an earlier sign-out or removal here could not delete goes before a new
-                // session starts; while it cannot (a locked phone), no session of its account starts,
-                // which could use it again (review final26), nor while the notes cannot be read (final29).
-                // The sign-in can be tried again.
-                if self.forgetNotedJoinedKeys()?.contains(account) != false {
-                    throw MessagesError.server(code: "keychain")
-                }
-                let event: AccountLifecycle.Event = switching || switchConfirmed
-                    ? .confirmSwitch(to: account, tokenID: tokenID)
-                    : .signIn(account: account, tokenID: tokenID)
-                let adoption = LifecycleAdoption(signedIn: signedIn, raw: raw, method: method, suggestedName: suggestedName)
-                let driver = LifecycleDriver(engine: self, adoption: adoption)
-                do {
-                    try await AccountLifecycle.run(event, on: driver)
-                } catch let error as MessagesError {
-                    throw error
-                } catch {
-                    throw MessagesError.server(code: "keychain")
+        let adoptedKey: SessionKey = try await MessagesEngine.$bound.withValue(nil) {
+            try await MessagesEngine.$batchEpoch.withValue(nil) {
+                try await LifecycleGateContext.$heldEngines.withValue(held) {
+                    defer { if acquired { self.leaveLifecycleGate() } }
+                    let switching = self.current.stored.map { $0.accountID != accountID } ?? false
+                    if switching, !switchConfirmed {
+                        self.pendingSwitch = (signedIn, method)
+                        throw MessagesError.differentAccount
+                    }
+                    // A joined key an earlier sign-out or removal here could not delete goes before a new
+                    // session starts; while it cannot (a locked phone), no session of its account starts,
+                    // which could use it again (review final26), nor while the notes cannot be read (final29).
+                    // The sign-in can be tried again.
+                    if self.forgetNotedJoinedKeys()?.contains(account) != false {
+                        throw MessagesError.server(code: "keychain")
+                    }
+                    let event: AccountLifecycle.Event = switching || switchConfirmed
+                        ? .confirmSwitch(to: account, tokenID: tokenID)
+                        : .signIn(account: account, tokenID: tokenID)
+                    let adoption = LifecycleAdoption(signedIn: signedIn, raw: raw, method: method, suggestedName: suggestedName)
+                    let driver = LifecycleDriver(engine: self, adoption: adoption)
+                    do {
+                        try await AccountLifecycle.run(event, on: driver)
+                    } catch let error as MessagesError {
+                        throw error
+                    } catch {
+                        throw MessagesError.server(code: "keychain")
+                    }
+                    return driver.replacedKey() ?? self.current.key
                 }
             }
         }
-        // The profile first: a screen that follows the account finds the name already there.
-        emitProfile()
-        emitAccount()
-        if session?.handle != nil {
-            active = true
-            await resume()
+        await Self.$bound.withValue(adoptedKey) {
+            // Same-account hand-over: wait for any write the retired session submitted to finish
+            // or throw before the new session reads or resets the store (design §4).
+            if let store = self.store { await store.barrier() }
+            // The profile first: a screen that follows the account finds the name already there.
+            emitProfile()
             emitAccount()
+            if session?.handle != nil {
+                active = true
+                await resume()
+                emitAccount()
+            }
         }
+        return adoptedKey
     }
 
-    private func applyAdoptedSession(_ adoption: LifecycleAdoption, accountID: String, tokenID: ID16) {
+    private func applyAdoptedSession(_ adoption: LifecycleAdoption, accountID: String, tokenID: ID16) -> SessionKey {
         pendingSwitch = nil
-        // Whatever ran under the session before (an enrollment, a late answer) stops here.
-        sessionEpoch += 1
-        forgetOwedBlocksSync()
-        endSetupWatches()
         endNotice = nil
-        setSetupStep(.publishing)
-        token = adoption.signedIn.session_token
-        var next = session ?? StoredSession(
+        let oldStep = current.setupStep
+        let sameAccount = current.stored?.accountID == accountID
+        var next = (sameAccount ? current.stored : nil) ?? StoredSession(
             accountID: accountID, handle: nil, memberNumber: adoption.signedIn.account.member_number,
             createdAtMs: adoption.signedIn.account.created_at, method: adoption.method.rawValue
         )
@@ -274,64 +316,85 @@ extension MessagesEngine {
         next.enrollmentPrekeys = nil
         next.keyAsked = nil
         next.ended = nil
+        next.blocksSyncOwed = nil
         next.tokenID = tokenID.hex
         let suggested = Self.cleanName(adoption.suggestedName ?? "")
         if (adoption.signedIn.created || adoption.signedIn.account.handle == nil), next.profileName.isEmpty, next.profilePending == nil, !suggested.isEmpty {
             next.profileName = suggested
             next.profilePending = .kept
         }
-        session = next
-        saveSession()
+        // Whatever ran under the session before (an enrollment, a late answer) stops here.
+        let newSession = replaceSession(sameAccount ? .adoptSameAccount : .adoptOtherAccount) { old, new in
+            new.stored = next
+            new.token = adoption.signedIn.session_token
+            if sameAccount, let oldStore = old.store {
+                new.store = SessionStore(base: oldStore.base)
+            }
+        }
+        Self.$bound.withValue(newSession.key) {
+            if oldStep != .publishing { emit(.setupStep(.publishing)) }
+            saveSession()
+        }
+        return newSession.key
     }
 
     /// "Sign in again" reached another account: the person chose to use it. This device's
     /// Messages data for the old account is erased first.
     func confirmAccountSwitch() async throws {
-        guard let pending = pendingSwitch else { throw MessagesError.notSignedIn }
-        try await adopt(pending.signedIn, method: pending.method, switchConfirmed: true)
+        try await withReplacingSession {
+            guard let pending = pendingSwitch else { throw MessagesError.notSignedIn }
+            return try await adopt(pending.signedIn, method: pending.method, switchConfirmed: true)
+        }
     }
 
     /// The person kept the device as it was: the other account's new session is ended.
     func cancelAccountSwitch() async {
-        guard let pending = pendingSwitch else { return }
-        pendingSwitch = nil
-        try? await api.run("POST", "/v1/auth/sign-out", token: pending.signedIn.session_token, body: MessagesAPI.Empty())
+        await withSession(orElse: ()) {
+            guard let pending = pendingSwitch else { return }
+            pendingSwitch = nil
+            try? await api.run("POST", "/v1/auth/sign-out", token: pending.signedIn.session_token, body: MessagesAPI.Empty())
+        }
     }
 
     // MARK: Handle
 
     func checkHandle(_ handle: String) async throws -> HandleAvailability {
-        do {
-            let answer: AuthWire.HandleCheck = try await authed { token throws(APIError) in
-                try await self.api.call("POST", "/v1/account/handle/check", token: token, body: AuthWire.Handle(handle: handle))
-            }
-            if answer.status == "available" { return .available }
-            return .unavailable(HandleAvailability.Reason(rawValue: answer.reason ?? "") ?? .taken)
-        } catch { throw surfaced(error) }
+        try await withSession {
+            do {
+                let answer: AuthWire.HandleCheck = try await authed { token throws(APIError) in
+                    try await self.api.call("POST", "/v1/account/handle/check", token: token, body: AuthWire.Handle(handle: handle))
+                }
+                if answer.status == "available" { return .available }
+                return .unavailable(HandleAvailability.Reason(rawValue: answer.reason ?? "") ?? .taken)
+            } catch { throw surfaced(error) }
+        }
     }
 
     func setHandle(_ handle: String) async throws {
-        do {
-            let answer: AuthWire.AccountResponse = try await authed { token throws(APIError) in
-                try await self.api.call("PUT", "/v1/account/handle", token: token, body: AuthWire.Handle(handle: handle))
+        try await withSession {
+            do {
+                let answer: AuthWire.AccountResponse = try await authed { token throws(APIError) in
+                    try await self.api.call("PUT", "/v1/account/handle", token: token, body: AuthWire.Handle(handle: handle))
+                }
+                guard scope != nil else { throw MessagesError.notSignedIn }
+                // The sign-up's profile step was this one (name and username): whatever name it
+                // has, empty included, is the new account's profile (protocol §9A).
+                if session?.handle == nil, session?.profilePending == nil { session?.profilePending = .kept }
+                session?.handle = answer.account.handle
+                saveSession()
+                if let own { self.own = OwnIdentity(account: own.account, device: own.device, handle: answer.account.handle) }
+                if let store, let h = answer.account.handle {
+                    // Lost, the session keeps the handle and the next account read writes it again.
+                    await store.attempt("messages.ownHandle") { db -> Void in try db.execute(sql: "UPDATE account SET handle = ? WHERE id = 1", arguments: [h]) }
+                }
+                emitAccount()
+                active = true
+                await resume()
+                emitAccount()
+            } catch let error as APIError {
+                if let reason = error.code.flatMap({ Self.handleReasons[$0] }) { throw MessagesError.handleUnavailable(reason) }
+                throw surfaced(error)
             }
-            // The sign-up's profile step was this one (name and username): whatever name it
-            // has, empty included, is the new account's profile (protocol §9A).
-            if session?.handle == nil, session?.profilePending == nil { session?.profilePending = .kept }
-            session?.handle = answer.account.handle
-            saveSession()
-            if let own { self.own = OwnIdentity(account: own.account, device: own.device, handle: answer.account.handle) }
-            if let store, let h = answer.account.handle {
-                // Lost, the session keeps the handle and the next account read writes it again.
-                await store.attempt("messages.ownHandle") { db -> Void in try db.execute(sql: "UPDATE account SET handle = ? WHERE id = 1", arguments: [h]) }
-            }
-            emitAccount()
-            active = true
-            await resume()
-            emitAccount()
-        } catch let error as APIError {
-            if let reason = error.code.flatMap({ Self.handleReasons[$0] }) { throw MessagesError.handleUnavailable(reason) }
-            throw surfaced(error)
         }
     }
 
@@ -409,8 +472,10 @@ extension MessagesEngine {
         let endedTokens: [Data]?
         if replaceKey {
             let driver = LifecycleDriver(engine: self, startFreshCheck: (epoch: epoch, token: token))
-            try await MessagesEngine.$batchEpoch.withValue(nil) {
-                try await AccountLifecycle.run(.startFresh, on: driver)
+            try await MessagesEngine.$bound.withValue(nil) {
+                try await MessagesEngine.$batchEpoch.withValue(nil) {
+                    try await AccountLifecycle.run(.startFresh, on: driver)
+                }
             }
             guard let read = driver.startFreshTokens() else { throw MessagesError.notSignedIn }
             endedTokens = read
@@ -724,8 +789,17 @@ extension MessagesEngine {
 
         // The store: a new one, or the one this phone kept (a returning device keeps its
         // history; its queue numbers start again under the new device id).
-        let opened = self.store == nil
-        let store = try self.store ?? openStore()
+        let rawOpened: MessagesStore?
+        let store: SessionStore
+        if let existing = self.store {
+            rawOpened = nil
+            store = existing
+        } else {
+            let raw = try openStore()
+            rawOpened = raw
+            provisionalStores.append(raw)
+            store = SessionStore(base: raw)
+        }
         let handle = session.handle ?? ""
         let keyHash = Crypto.sha256(key.publicKey.raw).raw
         let device = deviceID
@@ -736,66 +810,78 @@ extension MessagesEngine {
         // History stays with its key (§4.4 rule 5): under a key a scan brought, this phone's
         // earlier messages stay its own and none go up to the account's log.
         let joinedKey = local.map { $0.provenance == .joined && $0.key == accountKey } ?? false
-        try await store.write { db in
-            let contact = try db.contactID(account, nowMs: now)
-            try db.execute(
-                sql: """
-                    INSERT INTO account (id, account_id, device_id, device_key_hash, self_contact_id, handle, member_number,
-                      device_list_version, queue_committed, queue_acked, created_at)
-                    VALUES (1, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?)
-                    ON CONFLICT(id) DO UPDATE SET account_id = excluded.account_id, device_id = excluded.device_id,
-                      device_key_hash = excluded.device_key_hash, self_contact_id = excluded.self_contact_id,
-                      handle = excluded.handle, member_number = excluded.member_number,
-                      device_list_version = excluded.device_list_version, queue_committed = 0, queue_acked = 0
-                    """,
-                arguments: [account.uuidString, device.uuidString, keyHash, contact, handle, memberNumber, Int64(head.list.version), Int64(now)]
-            )
-            try db.execute(sql: "UPDATE contact SET handle = ?, state = 1 WHERE id = ?", arguments: [handle, contact])
-            // A returning device's earlier prekeys belong to a device id that is gone; so do
-            // bundles sealed by it (sealed again by this one) and envelopes held at its queue.
-            try db.execute(sql: "DELETE FROM own_prekey")
-            try db.execute(sql: "UPDATE outbox SET bundle = NULL, state = 1 WHERE state = 2")
-            try db.execute(sql: "UPDATE outbox SET bundle = NULL WHERE bundle IS NOT NULL")
-            try db.execute(sql: "DELETE FROM held_envelope")
-            try db.execute(sql: "DELETE FROM held_commit")
-            // A returning device (a server restore signs every phone out, operations 7.4): its
-            // history cursor may sit past a restored log's head, and the records of its recent
-            // messages may be gone from the log. It reads the log again from the start (records
-            // it has are skipped by id) and sends its recent messages up again as snapshots, and
-            // the places of the unsent ones.
-            try db.execute(sql: "DELETE FROM engine_value WHERE key = 'history.cursor'")
-            // The restore may also have lost deletion records (MS-212): this phone's go up again.
-            try db.setEngineValue("history.resend-deletions", Data([1]))
-            // The restored log has its own trim point: it is learned again from 0.
-            try db.setEngineValue("history.floor", nil)
-            if joinedKey {
-                try db.execute(sql: "DELETE FROM history_seed")
-            } else {
+        do {
+            try await store.write { db in
+                let contact = try db.contactID(account, nowMs: now)
                 try db.execute(
                     sql: """
-                        INSERT OR IGNORE INTO history_seed (message_id)
-                        SELECT id FROM message WHERE seq IS NOT NULL AND kind IN (0, 2, 5) AND server_at >= ?
+                        INSERT INTO account (id, account_id, device_id, device_key_hash, self_contact_id, handle, member_number,
+                          device_list_version, queue_committed, queue_acked, created_at)
+                        VALUES (1, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?)
+                        ON CONFLICT(id) DO UPDATE SET account_id = excluded.account_id, device_id = excluded.device_id,
+                          device_key_hash = excluded.device_key_hash, self_contact_id = excluded.self_contact_id,
+                          handle = excluded.handle, member_number = excluded.member_number,
+                          device_list_version = excluded.device_list_version, queue_committed = 0, queue_acked = 0
                         """,
-                    arguments: [reseedFrom]
+                    arguments: [account.uuidString, device.uuidString, keyHash, contact, handle, memberNumber, Int64(head.list.version), Int64(now)]
                 )
+                try db.execute(sql: "UPDATE contact SET handle = ?, state = 1 WHERE id = ?", arguments: [handle, contact])
+                // A returning device's earlier prekeys belong to a device id that is gone; so do
+                // bundles sealed by it (sealed again by this one) and envelopes held at its queue.
+                try db.execute(sql: "DELETE FROM own_prekey")
+                try db.execute(sql: "UPDATE outbox SET bundle = NULL, state = 1 WHERE state = 2")
+                try db.execute(sql: "UPDATE outbox SET bundle = NULL WHERE bundle IS NOT NULL")
+                try db.execute(sql: "DELETE FROM held_envelope")
+                try db.execute(sql: "DELETE FROM held_commit")
+                // A returning device (a server restore signs every phone out, operations 7.4): its
+                // history cursor may sit past a restored log's head, and the records of its recent
+                // messages may be gone from the log. It reads the log again from the start (records
+                // it has are skipped by id) and sends its recent messages up again as snapshots, and
+                // the places of the unsent ones.
+                try db.execute(sql: "DELETE FROM engine_value WHERE key = 'history.cursor'")
+                // The restore may also have lost deletion records (MS-212): this phone's go up again.
+                try db.setEngineValue("history.resend-deletions", Data([1]))
+                // The restored log has its own trim point: it is learned again from 0.
+                try db.setEngineValue("history.floor", nil)
+                if joinedKey {
+                    try db.execute(sql: "DELETE FROM history_seed")
+                } else {
+                    try db.execute(
+                        sql: """
+                            INSERT OR IGNORE INTO history_seed (message_id)
+                            SELECT id FROM message WHERE seq IS NOT NULL AND kind IN (0, 2, 5) AND server_at >= ?
+                            """,
+                        arguments: [reseedFrom]
+                    )
+                }
+                for p in ownPrekeys {
+                    try db.execute(
+                        sql: "INSERT OR REPLACE INTO own_prekey (prekey_id, public_key, not_before, not_after, state, delete_by) VALUES (?, ?, ?, ?, 0, ?)",
+                        arguments: [
+                            p.prekey.prekeyID.bytes, p.prekey.prekeyPub.raw, Int64(p.prekey.notBefore), Int64(p.prekey.notAfter),
+                            Int64(p.prekey.notAfter + MessagesRules.prekeyHardDeleteMs),
+                        ]
+                    )
+                }
             }
-            for p in ownPrekeys {
-                try db.execute(
-                    sql: "INSERT OR REPLACE INTO own_prekey (prekey_id, public_key, not_before, not_after, state, delete_by) VALUES (?, ?, ?, ?, 0, ?)",
-                    arguments: [
-                        p.prekey.prekeyID.bytes, p.prekey.prekeyPub.raw, Int64(p.prekey.notBefore), Int64(p.prekey.notAfter),
-                        Int64(p.prekey.notAfter + MessagesRules.prekeyHardDeleteMs),
-                    ]
-                )
+        } catch {
+            if let rawOpened {
+                provisionalStores.removeAll { $0 === rawOpened }
+                rawOpened.close()
             }
+            throw error
         }
         do { try stillCurrent(epoch, token) } catch {
             // Signed out while the store was written: a store this enrollment made goes again.
-            if opened {
-                store.close()
-                if self.session == nil { removeStoreFiles() }
+            if let rawOpened {
+                provisionalStores.removeAll { $0 === rawOpened }
+                rawOpened.close()
+                if current.stored == nil { removeStoreFiles() }
             }
             throw error
+        }
+        if let rawOpened {
+            provisionalStores.removeAll { $0 === rawOpened }
         }
         self.store = store
         deviceKey = key
@@ -928,10 +1014,12 @@ extension MessagesEngine {
         guard keyWatch == nil, let wanted = keyWanted else { return }
         let epoch = sessionEpoch, poll = config.accountKeyPoll, sleep = config.sleep
         keyWatch = MessagesEngine.$batchEpoch.withValue(nil) {
-            Task { [weak self] in
-                while true {
-                    await sleep(poll)
-                    guard !Task.isCancelled, let self, await self.accountKeyWatchGoesOn(account: wanted.account, key: wanted.key, epoch: epoch) else { return }
+            LifecycleGateContext.$heldEngines.withValue([]) {
+                Task { [weak self] in
+                    while true {
+                        await sleep(poll)
+                        guard !Task.isCancelled, let self, await self.accountKeyWatchGoesOn(account: wanted.account, key: wanted.key, epoch: epoch) else { return }
+                    }
                 }
             }
         }
@@ -1056,9 +1144,11 @@ extension MessagesEngine {
         guard blocksRetry == nil else { return }
         let epoch = sessionEpoch, sleep = config.sleep
         blocksRetry = MessagesEngine.$batchEpoch.withValue(nil) {
-            Task { [weak self] in
-                await sleep(FixedChoices.messagesWriteRetryDelay)
-                await self?.retryBlocksSync(epoch: epoch)
+            LifecycleGateContext.$heldEngines.withValue([]) {
+                Task { [weak self] in
+                    await sleep(FixedChoices.messagesWriteRetryDelay)
+                    await self?.retryBlocksSync(epoch: epoch)
+                }
             }
         }
     }
@@ -1195,7 +1285,7 @@ extension MessagesEngine {
             // else can be making prekeys (an enrollment keeps its own beside the session until
             // they are recorded); no suspension between this check and the deletes.
             let known = Set(rows.compactMap { ID16($0.id) })
-            if enrollTask == nil, sessionEpoch == epoch, session?.enrolled == true, self.store === store {
+            if enrollTask == nil, sessionEpoch == epoch, session?.enrolled == true, store.sameBase(self.store) {
                 for id in (try? config.secrets.prekeyIDs()) ?? [] where !known.contains(id) {
                     try? config.secrets.delete(.prekey(id))
                 }
@@ -1297,24 +1387,26 @@ extension MessagesEngine {
     static let prekeyPending: Int64 = 3
 
     func registerPushToken(_ pushToken: Data, sandbox: Bool) async {
-        self.pushToken = (pushToken, sandbox)
-        guard session?.enrolled == true, let token else { return }
-        // The push secret keys the conversation references in push payloads (protocol §4).
-        guard let secret = try? PushSecret.ensure(in: config.secrets) else { return }
-        let key = pushKey(pushToken, sandbox: sandbox)
-        do {
-            try await api.run(
-                "PUT", "/v1/devices/me/push", token: token,
-                body: Wire.PushRegistration(
-                    token: Hex.encode(pushToken), environment: sandbox ? .sandbox : .production, pushSecret: secret, filtering: false
+        await withSession(orElse: ()) {
+            self.pushToken = (pushToken, sandbox)
+            guard session?.enrolled == true, let token else { return }
+            // The push secret keys the conversation references in push payloads (protocol §4).
+            guard let secret = try? PushSecret.ensure(in: config.secrets) else { return }
+            let key = pushKey(pushToken, sandbox: sandbox)
+            do {
+                try await api.run(
+                    "PUT", "/v1/devices/me/push", token: token,
+                    body: Wire.PushRegistration(
+                        token: Hex.encode(pushToken), environment: sandbox ? .sandbox : .production, pushSecret: secret, filtering: false
+                    )
                 )
-            )
-            pushSentKey = key
-        } catch {
-            // Not taken: the next connect tries again (`didConnect`), so notifications never
-            // wait for a cold launch.
-            pushSentKey = nil
-            handleSessionError(error, token: token)
+                pushSentKey = key
+            } catch {
+                // Not taken: the next connect tries again (`didConnect`), so notifications never
+                // wait for a cold launch.
+                pushSentKey = nil
+                handleSessionError(error, token: token)
+            }
         }
     }
 
@@ -1324,41 +1416,49 @@ extension MessagesEngine {
     /// that is not fresh throws `.reauthRequired`; the Passport reauthenticates and calls again.
     func replaceAccountKey() async throws {
         await boot()
-        guard let session, token != nil, !session.invalid, !session.banned, session.handle != nil else { throw MessagesError.notSignedIn }
-        // Only while setting up: a ready device never replaces (it would enroll a second device).
-        guard !session.enrolled || store == nil else { return }
-        let used = token, epoch = sessionEpoch
-        do { try await runEnrollment(replaceKey: true) } catch {
-            // The choice stays on screen after a failure (offline, a fresh sign-in needed), for
-            // the session that chose it only.
-            let surfacedError = surfaced(error, token: used)
-            if sessionEpoch == epoch, token == used, self.session?.invalid == false, self.session?.banned == false {
-                if setupStep == .publishing || setupStep == .waitingForKey { setSetupStep(.keyMissing) }
-                restoreAsk(epoch: epoch)
+        try await withReplacingSession {
+            let startKey = Self.bound ?? current.key
+            guard let session, token != nil, !session.invalid, !session.banned, session.handle != nil else { throw MessagesError.notSignedIn }
+            // Only while setting up: a ready device never replaces (it would enroll a second device).
+            guard !session.enrolled || store == nil else { return startKey }
+            let used = token, epoch = sessionEpoch
+            do { try await runEnrollment(replaceKey: true) } catch {
+                // The choice stays on screen after a failure (offline, a fresh sign-in needed), for
+                // the session that chose it only.
+                let surfacedError = surfaced(error, token: used)
+                if sessionEpoch == epoch, token == used, self.session?.invalid == false, self.session?.banned == false {
+                    if setupStep == .publishing || setupStep == .waitingForKey { setSetupStep(.keyMissing) }
+                    restoreAsk(epoch: epoch)
+                }
+                throw surfacedError
             }
-            throw surfacedError
+            startLoops()
+            // Ready by Start Fresh: this phone scans codes at once, as after any enrollment (a
+            // second phone signing in meanwhile is not told to update this one).
+            await reportJoinCapable()
+            return startKey
         }
-        startLoops()
-        // Ready by Start Fresh: this phone scans codes at once, as after any enrollment (a
-        // second phone signing in meanwhile is not told to update this one).
-        await reportJoinCapable()
     }
 
     /// Try Again (too many devices): setup runs once more.
     func retrySetup() async {
         await boot()
-        setSetupStep(.publishing)
-        emitAccount()
-        await resume()
+        await withSession(orElse: ()) {
+            setSetupStep(.publishing)
+            emitAccount()
+            await resume()
+        }
     }
 
     func clearSessionEnd() async {
-        endNotice = nil
-        if session?.ended != nil {
-            session?.ended = nil
-            saveSession()
+        await withSession(orElse: ()) {
+            endNotice = nil
+            if session?.ended != nil {
+                session?.ended = nil
+                saveSession()
+            }
+            emit(.sessionEnd(nil))
         }
-        emit(.sessionEnd(nil))
     }
 
     // MARK: Background (account minors: prekeys refreshed only while Plain is open)
@@ -1367,11 +1467,13 @@ extension MessagesEngine {
     func backgroundRefresh() async {
         await boot()
         await retryPendingSignOut()
-        guard let session, session.enrolled, !session.invalid, !session.banned, store != nil else { return }
-        await maintainPrekeys()
-        // The Share sheet's list, fresh for when Plain was not opened in a while (cheap: one
-        // read and one small file).
-        await writeTrustSnapshotIfNeeded(force: true)
+        await withSession(orElse: ()) {
+            guard let session, session.enrolled, !session.invalid, !session.banned, store != nil else { return }
+            await maintainPrekeys()
+            // The Share sheet's list, fresh for when Plain was not opened in a while (cheap: one
+            // read and one small file).
+            await writeTrustSnapshotIfNeeded(force: true)
+        }
     }
 
     // MARK: Leaving
@@ -1392,51 +1494,60 @@ extension MessagesEngine {
     /// while it waits, the device stays in the list (its removal would end that session).
     func signOut() async throws {
         await boot()
-        let held = token
-        let epoch = sessionEpoch
-        // A key a scan brought leaves the Keychain with Sign Out, not after it (§7.3: the phone
-        // may be borrowed, and put away the moment it says signed out). What still needs it (the
-        // settings, sealed under it as they go; the removal from the list, signed with it) gets a
-        // copy in memory, for this launch only: quit before it went, and it is dropped with the
-        // key. What is sealed already waits on disk with the sign-out, as any phone's.
-        let joinedKey = holdsJoinedKey() ? session.flatMap { ID16(uuidString: $0.accountID) }.flatMap(ownAccountKey) : nil
-        var leftovers: SignOutLeftovers?
-        if held != nil {
-            await flushBeforeSignOut()
-            leftovers = await accountDataLeftovers()
-        }
-        // The epoch check, removal capture, planning, and erase all run atomically inside the
-        // lifecycle gate so a sign-in overtaking Sign Out never has its new session erased
-        // (review rx-adv9, round 25 blocking 1).
-        let heldID = held.flatMap(Base64URL.decode).flatMap(AccountLifecycle.tokenID(of:))
-        let signOutLeftovers = heldID.flatMap { id in
-            leftovers.map { LifecycleSignOutLeftovers(id: id, leftovers: $0, joinedKey: joinedKey) }
-        }
-        let driver = LifecycleDriver(
-            engine: self,
-            signOutLeftovers: signOutLeftovers,
-            expectedEpoch: epoch,
-            signOutJoinedKey: leftovers == nil ? joinedKey : nil,
-            captureDeviceRemoval: leftovers == nil
-        )
-        do {
-            try await MessagesEngine.$batchEpoch.withValue(nil) {
-                try await AccountLifecycle.run(.signOut, on: driver)
+        try await withReplacingSession {
+            let held = token
+            let epoch = sessionEpoch
+            // A key a scan brought leaves the Keychain with Sign Out, not after it (§7.3: the phone
+            // may be borrowed, and put away the moment it says signed out). What still needs it (the
+            // settings, sealed under it as they go; the removal from the list, signed with it) gets a
+            // copy in memory, for this launch only: quit before it went, and it is dropped with the
+            // key. What is sealed already waits on disk with the sign-out, as any phone's.
+            let joinedKey = holdsJoinedKey() ? session.flatMap { ID16(uuidString: $0.accountID) }.flatMap(ownAccountKey) : nil
+            var leftovers: SignOutLeftovers?
+            if held != nil {
+                await flushBeforeSignOut()
+                leftovers = await accountDataLeftovers()
             }
-        } catch let error as MessagesError {
-            throw error
-        } catch is AccountLifecycle.StaleError {
-            throw MessagesError.server(code: "superseded")
-        } catch {
-            throw MessagesError.server(code: "keychain")
-        }
-        let removal = driver.capturedDeviceRemoval()
-        var joined: JoinedLeftovers?
-        if let joinedKey, let unsaved = driver.signOutUnsaved(), let held {
-            joined = JoinedLeftovers(left: unsaved, token: held, key: joinedKey)
-        }
-        leavingTask = MessagesEngine.$batchEpoch.withValue(nil) {
-            Task { await self.retryPendingSignOut(removing: removal, sending: joined) }
+            // The epoch check, removal capture, planning, and erase all run atomically inside the
+            // lifecycle gate so a sign-in overtaking Sign Out never has its new session erased
+            // (review rx-adv9, round 25 blocking 1).
+            let heldID = held.flatMap(Base64URL.decode).flatMap(AccountLifecycle.tokenID(of:))
+            let signOutLeftovers = heldID.flatMap { id in
+                leftovers.map { LifecycleSignOutLeftovers(id: id, leftovers: $0, joinedKey: joinedKey) }
+            }
+            let driver = LifecycleDriver(
+                engine: self,
+                signOutLeftovers: signOutLeftovers,
+                expectedEpoch: epoch,
+                signOutJoinedKey: leftovers == nil ? joinedKey : nil,
+                captureDeviceRemoval: leftovers == nil
+            )
+            do {
+                try await MessagesEngine.$bound.withValue(nil) {
+                    try await MessagesEngine.$batchEpoch.withValue(nil) {
+                        try await AccountLifecycle.run(.signOut, on: driver)
+                    }
+                }
+            } catch let error as MessagesError {
+                throw error
+            } catch is AccountLifecycle.StaleError {
+                throw MessagesError.server(code: "superseded")
+            } catch {
+                throw MessagesError.server(code: "keychain")
+            }
+            let removal = driver.capturedDeviceRemoval()
+            var joined: JoinedLeftovers?
+            if let joinedKey, let unsaved = driver.signOutUnsaved(), let held {
+                joined = JoinedLeftovers(left: unsaved, token: held, key: joinedKey)
+            }
+            leavingTask = MessagesEngine.$bound.withValue(nil) {
+                MessagesEngine.$batchEpoch.withValue(nil) {
+                    LifecycleGateContext.$heldEngines.withValue([]) {
+                        Task { await self.retryPendingSignOut(removing: removal, sending: joined) }
+                    }
+                }
+            }
+            return driver.replacedKey() ?? current.key
         }
     }
 
@@ -1778,14 +1889,18 @@ extension MessagesEngine {
             await running.value
             if signOutTask == running { signOutTask = nil }
         }
-        let task = MessagesEngine.$batchEpoch.withValue(nil) {
-            Task {
-                if let removal { await self.removeOwnDevice(removal) }
-                if let joined {
-                    var left = joined.left
-                    _ = await self.flushLeftovers(&left, token: joined.token, key: joined.key)
+        let task = MessagesEngine.$bound.withValue(nil) {
+            MessagesEngine.$batchEpoch.withValue(nil) {
+                LifecycleGateContext.$heldEngines.withValue([]) {
+                    Task {
+                        if let removal { await self.removeOwnDevice(removal) }
+                        if let joined {
+                            var left = joined.left
+                            _ = await self.flushLeftovers(&left, token: joined.token, key: joined.key)
+                        }
+                        await self.signOutPendingTokens()
+                    }
                 }
-                await self.signOutPendingTokens()
             }
         }
         signOutTask = task
@@ -1797,9 +1912,9 @@ extension MessagesEngine {
         // A Start Fresh of a signed-out session still on its way finishes first: its answer
         // decides what is unresolved.
         let unresolved = accountsWaitingForSignOut().contains { (try? config.secrets.read(.pendingAccountKey($0))).flatMap { $0 } != nil }
-        while unresolved, let running = enrollTask {
+        while unresolved, let running = current.enrollTask {
             _ = try? await running.value
-            if enrollTask == running { break }
+            if current.enrollTask == running { break }
         }
         try? await runLifecycle(.retryPending)
         forgetLocalKeyAfterSignOut()
@@ -1845,32 +1960,43 @@ extension MessagesEngine {
     /// At each start: owed clean-up from durable state, pending sign-outs, and status checks for
     /// the ended tokens in the vault and the "Sign in again" check credential (review N15, auth §7.8).
     func checkEndedAccount() async {
-        try? await runLifecycle(.start, eraseNotice: .accountDeleted)
+        await MessagesEngine.$bound.withValue(nil) {
+            try? await runLifecycle(.start, eraseNotice: .accountDeleted)
+        }
     }
 
     func deleteAccount() async throws {
-        // This phone's own deletion: the stream's revocation that races the answer must not say
-        // "deleted from another device".
-        deletingAccount = true
-        defer { deletingAccount = false }
-        do {
-            try await authed { token throws(APIError) in
-                try await self.api.run("POST", "/v1/account/delete", token: token, body: MessagesAPI.Empty())
+        try await withReplacingSession {
+            // This phone's own deletion: the stream's revocation that races the answer must not say
+            // "deleted from another device".
+            deletingAccount = true
+            defer { deletingAccount = false }
+            do {
+                try await authed { token throws(APIError) in
+                    try await self.api.run("POST", "/v1/account/delete", token: token, body: MessagesAPI.Empty())
+                }
+            } catch {
+                // The deletion went through while its answer was lost, and the server told this
+                // device another way (the stream's revocation, a retry's 401): it is done.
+                if endNotice == .accountDeleted { return current.key }
+                // Only the server's yes deletes the account key: an ended session proves nothing.
+                throw surfaced(error)
             }
-        } catch {
-            // The deletion went through while its answer was lost, and the server told this
-            // device another way (the stream's revocation, a retry's 401): it is done.
-            if endNotice == .accountDeleted { return }
-            // Only the server's yes deletes the account key: an ended session proves nothing.
-            throw surfaced(error)
+            let driver = LifecycleDriver(engine: self)
+            do {
+                try await MessagesEngine.$bound.withValue(nil) {
+                    try await MessagesEngine.$batchEpoch.withValue(nil) {
+                        try await AccountLifecycle.run(.deleteAccount, on: driver)
+                    }
+                }
+            } catch {
+                throw surfaced(error)
+            }
+            let erasedKey = driver.replacedKey() ?? current.key
+            endNotice = nil
+            Self.$bound.withValue(erasedKey) { emit(.sessionEnd(nil)) }
+            return erasedKey
         }
-        do {
-            try await runLifecycle(.deleteAccount)
-        } catch {
-            throw surfaced(error)
-        }
-        endNotice = nil
-        emit(.sessionEnd(nil))
     }
 
     /// Removes Messages from this device: the loops, the store and its files, the session and
@@ -1983,10 +2109,12 @@ extension MessagesEngine {
         let acquired = await enterLifecycleGate()
         var held = LifecycleGateContext.heldEngines
         held.insert(lifecycleGateID)
-        return try MessagesEngine.$batchEpoch.withValue(nil) {
-            try LifecycleGateContext.$heldEngines.withValue(held) {
-                defer { if acquired { self.leaveLifecycleGate() } }
-                return try body()
+        return try MessagesEngine.$bound.withValue(nil) {
+            try MessagesEngine.$batchEpoch.withValue(nil) {
+                try LifecycleGateContext.$heldEngines.withValue(held) {
+                    defer { if acquired { self.leaveLifecycleGate() } }
+                    return try body()
+                }
             }
         }
     }
@@ -1995,10 +2123,12 @@ extension MessagesEngine {
         let acquired = await enterLifecycleGate()
         var held = LifecycleGateContext.heldEngines
         held.insert(lifecycleGateID)
-        return MessagesEngine.$batchEpoch.withValue(nil) {
-            LifecycleGateContext.$heldEngines.withValue(held) {
-                defer { if acquired { self.leaveLifecycleGate() } }
-                return body()
+        return MessagesEngine.$bound.withValue(nil) {
+            MessagesEngine.$batchEpoch.withValue(nil) {
+                LifecycleGateContext.$heldEngines.withValue(held) {
+                    defer { if acquired { self.leaveLifecycleGate() } }
+                    return body()
+                }
             }
         }
     }
@@ -2016,7 +2146,7 @@ extension MessagesEngine {
             unreadable.insert(.sessionItem)
         }
 
-        let storedSession: AccountLifecycle.State.Session? = session.flatMap { s in
+        let storedSession: AccountLifecycle.State.Session? = current.stored.flatMap { s in
             guard let account = ID16(uuidString: s.accountID) else { return nil }
             let fileTokenID = s.tokenID.flatMap(Hex.decode).flatMap(ID16.init)
             let namesItem = !unreadable.contains(.sessionItem) && fileTokenID != nil && sessionItemID == fileTokenID
@@ -2098,8 +2228,10 @@ extension MessagesEngine {
             eraseNotice: eraseNotice,
             startFreshCheck: startFreshCheck
         )
-        try await MessagesEngine.$batchEpoch.withValue(nil) {
-            try await AccountLifecycle.run(event, on: driver)
+        try await MessagesEngine.$bound.withValue(nil) {
+            try await MessagesEngine.$batchEpoch.withValue(nil) {
+                try await AccountLifecycle.run(event, on: driver)
+            }
         }
     }
 
@@ -2111,18 +2243,20 @@ extension MessagesEngine {
         notice: MessagesSessionEnd? = nil,
         endedTokenRaw: Data? = nil
     ) -> Bool {
-        MessagesEngine.$batchEpoch.withValue(nil) {
-            let endedToken: (id: ID16, raw: Data)? = endedTokenRaw.flatMap { raw in
-                AccountLifecycle.tokenID(of: raw).map { ($0, raw) }
-            }
-            let driver = LifecycleDriver(engine: self, eraseNotice: notice, endedToken: endedToken)
-            do {
-                _ = try executeLifecycleLocalPrefixSync(event, driver: driver)
-                return true
-            } catch {
-                let site: StaticString = event == .deleteAccount ? "messages.deleteAccount" : "messages.resetProof"
-                Self.logFailure(site, error)
-                return false
+        MessagesEngine.$bound.withValue(nil) {
+            MessagesEngine.$batchEpoch.withValue(nil) {
+                let endedToken: (id: ID16, raw: Data)? = endedTokenRaw.flatMap { raw in
+                    AccountLifecycle.tokenID(of: raw).map { ($0, raw) }
+                }
+                let driver = LifecycleDriver(engine: self, eraseNotice: notice, endedToken: endedToken)
+                do {
+                    _ = try executeLifecycleLocalPrefixSync(event, driver: driver)
+                    return true
+                } catch {
+                    let site: StaticString = event == .deleteAccount ? "messages.deleteAccount" : "messages.resetProof"
+                    Self.logFailure(site, error)
+                    return false
+                }
             }
         }
     }
@@ -2135,7 +2269,7 @@ extension MessagesEngine {
             guard sessionEpoch == expectedEpoch else { throw MessagesError.server(code: "superseded") }
         }
         if driver.captureDeviceRemoval {
-            driver.setCapturedDeviceRemoval(deviceRemoval(key: driver.signOutJoinedKey))
+            driver.setCapturedDeviceRemoval(Self.$bound.withValue(current.key) { deviceRemoval(key: driver.signOutJoinedKey) })
         }
         let state = lifecycleState()
         return try AccountLifecycle.executeLocalPrefix(
@@ -2175,7 +2309,7 @@ extension MessagesEngine {
             throw MessagesError.server(code: "keychain")
 
         case .sweep(let ending):
-            try sweepTokens(ending: ending)
+            try Self.$bound.withValue(current.key) { try sweepTokens(ending: ending) }
 
         case .ensureHeld(let id):
             guard try vault.holds(id: id) else {
@@ -2183,7 +2317,7 @@ extension MessagesEngine {
             }
 
         case .deleteInvalidSession(let id, let expectedEpoch, let requireHeld):
-            guard sessionEpoch == expectedEpoch, session == nil || session?.invalid == true else {
+            guard sessionEpoch == expectedEpoch, current.stored == nil || current.stored?.invalid == true else {
                 throw AccountLifecycle.StaleError.sessionChanged
             }
             guard let raw = try config.secrets.read(.session), AccountLifecycle.tokenID(of: raw) == id else { return }
@@ -2200,7 +2334,7 @@ extension MessagesEngine {
             if changed { try savePendingDeletes(current) }
 
         case .recordPendingDelete(let account, let expectedEpoch):
-            guard sessionEpoch == expectedEpoch, session?.accountID == account.uuidString else {
+            guard sessionEpoch == expectedEpoch, current.stored?.accountID == account.uuidString else {
                 throw AccountLifecycle.StaleError.sessionChanged
             }
             var current = try readPendingDeletes()
@@ -2218,7 +2352,8 @@ extension MessagesEngine {
             }
             guard let adoption = driver.adoption else { return }
             try config.secrets.write(.session, adoption.raw)
-            applyAdoptedSession(adoption, accountID: account.uuidString, tokenID: tokenID)
+            let adoptedKey = applyAdoptedSession(adoption, accountID: account.uuidString, tokenID: tokenID)
+            driver.setReplacedKey(adoptedKey)
 
         case .keepCheck(let id, let expectedEpoch):
             guard sessionEpoch == expectedEpoch else {
@@ -2242,7 +2377,7 @@ extension MessagesEngine {
             try vault.dropCheck()
 
         case .forget(let account, let expectedEpoch):
-            guard sessionEpoch == expectedEpoch, let s = session, !s.invalid, s.accountID == account.uuidString else {
+            guard sessionEpoch == expectedEpoch, let s = current.stored, !s.invalid, s.accountID == account.uuidString else {
                 throw AccountLifecycle.StaleError.sessionChanged
             }
             // Defer forgetting if an unkept live sign-out's only copy is in another account's
@@ -2284,7 +2419,8 @@ extension MessagesEngine {
                 throw AccountLifecycle.StaleError.vaultGenerationChanged
             }
             guard let raw = driver.rawToken(for: id) ?? tokenBytes(for: id) else { return }
-            try vault.record(raw, .answered(word, holder(for: raw)), nowMs: nowMs)
+            let resolvedHolder = Self.$bound.withValue(current.key) { holder(for: raw) }
+            try vault.record(raw, .answered(word, resolvedHolder), nowMs: nowMs)
 
         case .dropPending(let id):
             defer { signingOutIDs.remove(id) }
@@ -2308,11 +2444,12 @@ extension MessagesEngine {
             try revalidateErase(expected, deleteAccountKey: deleteAccountKey, checkSessionItem: checkSessionItem)
             // Only an account-deletion erase carries a session-end notice (e.g. `.accountDeleted`);
             // non-deletion erases (interrupted Sign Out, account switch, local erase) never inherit it.
-            performEraseLocal(deleteAccountKey: deleteAccountKey, notice: deleteAccountKey ? driver.eraseNotice : nil)
+            let erasedKey = performEraseLocal(deleteAccountKey: deleteAccountKey, notice: deleteAccountKey ? driver.eraseNotice : nil)
+            driver.setReplacedKey(erasedKey)
 
         case .deleteEverything(let account, let scope):
             let effectiveScope: AccountLifecycle.DeletionScope =
-                (scope == .wholeVault && (session == nil || session?.accountID == account.uuidString))
+                (scope == .wholeVault && (current.stored == nil || current.stored?.accountID == account.uuidString))
                 ? .wholeVault
                 : .accountOnly
             try deleteAccountSecrets(account: account, scope: effectiveScope)
@@ -2323,7 +2460,7 @@ extension MessagesEngine {
 
         case .readStartFreshTokens(let account):
             if let check = driver.startFreshCheck {
-                try stillCurrent(check.epoch, check.token)
+                try Self.$bound.withValue(current.key) { try stillCurrent(check.epoch, check.token) }
             }
             let candidates: (proofs: [Data], toAsk: [Data])
             do {
@@ -2355,8 +2492,8 @@ extension MessagesEngine {
         guard sessionEpoch == expected.sessionEpoch else {
             throw AccountLifecycle.StaleError.sessionChanged
         }
-        let currentAccount = session.flatMap { ID16(uuidString: $0.accountID) }
-        let currentFileTokenID = session?.tokenID.flatMap(Hex.decode).flatMap(ID16.init)
+        let currentAccount = current.stored.flatMap { ID16(uuidString: $0.accountID) }
+        let currentFileTokenID = current.stored?.tokenID.flatMap(Hex.decode).flatMap(ID16.init)
         guard currentAccount == expected.account, currentFileTokenID == expected.sessionFileTokenID else {
             throw AccountLifecycle.StaleError.sessionChanged
         }
@@ -2383,7 +2520,7 @@ extension MessagesEngine {
             for raw in (try? self.vault.toCheck(nowMs: self.nowMs)) ?? [] {
                 if let id = AccountLifecycle.tokenID(of: raw) { tokens[id] = raw }
             }
-            let check = self.session?.invalid == true ? (try? self.vault.check()).flatMap { $0 } : nil
+            let check = self.current.stored?.invalid == true ? (try? self.vault.check()).flatMap { $0 } : nil
             if let check, let id = AccountLifecycle.tokenID(of: check) {
                 tokens[id] = check
             }
@@ -2394,7 +2531,7 @@ extension MessagesEngine {
                 tokens: tokens,
                 generation: self.vaultGeneration,
                 epoch: self.sessionEpoch,
-                account: self.session?.accountID,
+                account: self.current.stored?.accountID,
                 check: check
             )
             driver.setStatusSnapshot(snapshot)
@@ -2436,8 +2573,8 @@ extension MessagesEngine {
             guard let raw = snapshot.tokens[id] else { return false }
             let isActiveCheck = raw == snapshot.check
                 && self.sessionEpoch == context.epoch
-                && self.session?.accountID == snapshot.account
-                && self.session?.invalid == true
+                && self.current.stored?.accountID == snapshot.account
+                && self.current.stored?.invalid == true
                 && (try? self.vault.check()).flatMap({ $0 }) == snapshot.check
             let word = AccountLifecycle.resolveStatusWord(from: reply, isActiveCheck: isActiveCheck)
             let state = self.lifecycleState()
@@ -2517,7 +2654,7 @@ extension MessagesEngine {
     }
 
     private func tokenBytes(for id: ID16) -> Data? {
-        if let token, let raw = Base64URL.decode(token), AccountLifecycle.tokenID(of: raw) == id { return raw }
+        if let token = current.token, let raw = Base64URL.decode(token), AccountLifecycle.tokenID(of: raw) == id { return raw }
         if let raw = (try? config.secrets.read(.session)).flatMap({ $0 }), AccountLifecycle.tokenID(of: raw) == id { return raw }
         if let raw = (try? vault.token(withID: id)).flatMap({ $0 }) { return raw }
         if let raw = (try? config.secrets.read(.signOutToken(id))).flatMap({ $0 }), AccountLifecycle.tokenID(of: raw) == id { return raw }
@@ -2623,17 +2760,14 @@ extension MessagesEngine {
     /// Executes the `.erase(deleteAccountKey:expected:)` step: clears local Messages state, store,
     /// and device items. Vault checks, pending-delete recording, check-credential release and
     /// `deleteEverything` are separate planned steps in `AccountLifecycle`.
-    private func performEraseLocal(deleteAccountKey: Bool, notice: MessagesSessionEnd? = nil) {
-        stopLoops()
+    @discardableResult
+    private func performEraseLocal(deleteAccountKey: Bool, notice: MessagesSessionEnd? = nil) -> SessionKey {
+        let account = current.stored.flatMap { ID16(uuidString: $0.accountID) }
+        let oldStore = current.store
+        let oldStep = current.setupStep
         // Work begun under the session (an enrollment waiting for a key) stops before it writes.
-        sessionEpoch += 1
-        forgetOwedBlocksSync()
-        endSetupWatches()
-        groupChangesRefused = []
-        groupChangesWaiting = []
-        groupPhotoUploads = [:]
-        let account = session.flatMap { ID16(uuidString: $0.accountID) }
-        closeStore()
+        let fresh = replaceSession(.erase)
+        oldStore?.close()
         removeStoreFiles()
         if deleteAccountKey, account != nil {
             vaultGeneration += 1
@@ -2666,70 +2800,51 @@ extension MessagesEngine {
                 if waiting { keepLocalKeyUntilSignedOut(account) } else { dropSettledCopies(account) }
             }
         }
-        joins.task?.cancel()
-        joins.pendingExpiry?.cancel()
-        joins = JoinEngineState()
-        emit(.joinedKey(false))
-        emit(.joinAvailability(.none))
-        emit(.joinCode(.idle))
-        emit(.pendingJoins([]))
-        emit(.setupProblem(nil))
-        session = nil
-        storePhoto(nil)
-        token = nil
-        deviceKey = nil
-        own = nil
-        trust = [:]
-        resetTyping()
-        // Per-account batch state never outlives a session: another account must never send or
-        // apply receipts or typing ends gathered for this one.
-        pendingDelivered = [:]
-        pendingRead = [:]
-        typingEndedInBatch = []
-        chains = [:]
-        offered = [:]
-        dataKeys = nil
-        lastSettings = nil
-        liveCodes = []
-        nearbyCodes = []
         signupTicket = nil
         pendingSwitch = nil
         endNotice = notice
-        keyWanted = nil
-        setSetupStep(.publishing)
-        saveSession()
-        writeSessionFile(signedIn: false)
-        emitAccount()
-        emit(.codeFingerprint(nil))
-        emit(.profile(MessagesProfile()))
-        emit(.unsentCount(0))
-        emit(.conversations([]))
-        emit(.requests([]))
-        emit(.friends([]))
-        emit(.blocked([]))
-        photoUploadQueue = []
-        photoUploadsWithMessage = []
-        photoCheckAt = nil
-        photosPublished = [:]
-        emit(.photos([:]))
+        Self.$bound.withValue(fresh.key) {
+            emit(.joinedKey(false))
+            emit(.joinAvailability(.none))
+            emit(.joinCode(.idle))
+            emit(.pendingJoins([]))
+            emit(.setupProblem(nil))
+            storePhoto(nil)
+            if oldStep != .publishing { emit(.setupStep(.publishing)) }
+            saveSession()
+            writeSessionFile(signedIn: false)
+            emitAccount()
+            emit(.codeFingerprint(nil))
+            emit(.profile(MessagesProfile()))
+            emit(.unsentCount(0))
+            emit(.conversations([]))
+            emit(.requests([]))
+            emit(.friends([]))
+            emit(.blocked([]))
+            photosPublished = [:]
+            emit(.photos([:]))
+        }
+        return fresh.key
     }
 
     func banRule() async throws -> Int? {
-        guard let token else { throw MessagesError.notSignedIn }
-        statusAsks &+= 1
-        let ask = statusAsks
-        do {
-            let status: AuthWire.Status = try await api.call("GET", "/v1/account/status", token: token)
-            // Signed out, or another account, while the answer was on its way: it is not this
-            // account's standing (as `streamRevoked`).
-            guard self.token == token else { throw MessagesError.notSignedIn }
-            // A newer answer already applied: it is the standing, not this older one.
-            guard await applyStatus(status, ask: ask) else { return session?.banned == true ? session?.bannedRule : nil }
-            return status.state == "banned" ? status.rule : nil
-        } catch {
-            // Its own refusal never asks for the rule again: at most one ask per refusal
-            // elsewhere.
-            throw surfaced(error, token: token, asksRule: false)
+        try await withSession {
+            guard let token else { throw MessagesError.notSignedIn }
+            statusAsks &+= 1
+            let ask = statusAsks
+            do {
+                let status: AuthWire.Status = try await api.call("GET", "/v1/account/status", token: token)
+                // Signed out, or another account, while the answer was on its way: it is not this
+                // account's standing (as `streamRevoked`).
+                guard self.token == token else { throw MessagesError.notSignedIn }
+                // A newer answer already applied: it is the standing, not this older one.
+                guard await applyStatus(status, ask: ask) else { return session?.banned == true ? session?.bannedRule : nil }
+                return status.state == "banned" ? status.rule : nil
+            } catch {
+                // Its own refusal never asks for the rule again: at most one ask per refusal
+                // elsewhere.
+                throw surfaced(error, token: token, asksRule: false)
+            }
         }
     }
 
@@ -2841,6 +2956,7 @@ final class LifecycleDriver: AccountLifecycleExecutor, Sendable {
         var startFreshTokens: [Data]?
         var signOutUnsaved: MessagesEngine.SignOutLeftovers?
         var capturedDeviceRemoval: MessagesEngine.DeviceRemoval?
+        var replacedKey: SessionKey?
     }
 
     let engine: MessagesEngine
@@ -2958,6 +3074,14 @@ final class LifecycleDriver: AccountLifecycleExecutor, Sendable {
 
     func capturedDeviceRemoval() -> MessagesEngine.DeviceRemoval? {
         runState.withLock { $0.capturedDeviceRemoval }
+    }
+
+    func setReplacedKey(_ key: SessionKey) {
+        runState.withLock { $0.replacedKey = key }
+    }
+
+    func replacedKey() -> SessionKey? {
+        runState.withLock { $0.replacedKey }
     }
 
     func saveSignOutLeftoversIfNeeded(id: ID16, engine: isolated MessagesEngine) {

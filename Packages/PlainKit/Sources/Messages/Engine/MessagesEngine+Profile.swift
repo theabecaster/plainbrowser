@@ -35,6 +35,7 @@ extension MessagesEngine {
     }
 
     func storePhoto(_ data: Data?) {
+        guard scope != nil else { return }
         // One kept from before friends got photos may be larger than they take: made to fit.
         let data = data.map { Self.fitPhoto($0) ?? $0 }
         profilePhoto = data
@@ -68,32 +69,36 @@ extension MessagesEngine {
     /// enrolled, else once it is (the handle step saves before the keys exist).
     func setProfile(_ profile: MessagesProfile) async throws {
         await boot()
-        guard session != nil else { throw MessagesError.notSignedIn }
-        if let photo = profile.photoJPEG, photo.count > ProfileSeal.maxPhotoBytes { throw MessagesError.tooLong }
-        let name = Self.cleanName(profile.name)
-        let renamed = name != session?.profileName
-        let rephotographed = profile.photoJPEG != ownPhoto()
-        session?.profileName = name
-        session?.profilePending = .saved
-        session?.profileAsk = nil
-        profileEdits += 1
-        saveSession()
-        if rephotographed { storePhoto(profile.photoJPEG) }
-        emitProfile()
-        // The device where the person saved tells every conversation; the account's other
-        // devices only show it (one upload per conversation, not one per device).
-        if renamed || rephotographed { await announceProfile(removed: rephotographed && profile.photoJPEG == nil) }
-        if rephotographed { await publishAll() }
-        if session?.enrolled == true, store != nil { await syncProfile() }
+        try await withSession {
+            guard session != nil else { throw MessagesError.notSignedIn }
+            if let photo = profile.photoJPEG, photo.count > ProfileSeal.maxPhotoBytes { throw MessagesError.tooLong }
+            let name = Self.cleanName(profile.name)
+            let renamed = name != session?.profileName
+            let rephotographed = profile.photoJPEG != ownPhoto()
+            session?.profileName = name
+            session?.profilePending = .saved
+            session?.profileAsk = nil
+            profileEdits += 1
+            saveSession()
+            if rephotographed { storePhoto(profile.photoJPEG) }
+            emitProfile()
+            // The device where the person saved tells every conversation; the account's other
+            // devices only show it (one upload per conversation, not one per device).
+            if renamed || rephotographed { await announceProfile(removed: rephotographed && profile.photoJPEG == nil) }
+            if rephotographed { await publishAll() }
+            if session?.enrolled == true, store != nil { await syncProfile() }
+        }
     }
 
     /// Not Now on the name step: nothing is asked again on this device.
     func declineProfileName() async {
         await boot()
-        guard session?.profileAsk == true else { return }
-        session?.profileAsk = nil
-        saveSession()
-        emitProfile()
+        await withSession(orElse: ()) {
+            guard session?.profileAsk == true else { return }
+            session?.profileAsk = nil
+            saveSession()
+            emitProfile()
+        }
     }
 
     /// Every accepted conversation hears the new name and photo (they never reach the server in

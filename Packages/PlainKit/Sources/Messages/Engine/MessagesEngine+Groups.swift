@@ -7,6 +7,12 @@ import PlainSQLite
 // `MessagesEngine+GroupPhoto.swift`).
 extension MessagesEngine {
     func createGroup(name: String, memberAccountIDs: [String]) async throws -> String {
+        try await withSession {
+            try await performCreateGroup(name: name, memberAccountIDs: memberAccountIDs)
+        }
+    }
+
+    private func performCreateGroup(name: String, memberAccountIDs: [String]) async throws -> String {
         guard let own, let deviceKey, let store else { throw MessagesError.notSignedIn }
         let cleaned = BodyEncoder.clean(name)
         let others = Set(memberAccountIDs.compactMap(ID16.init(uuidString:))).subtracting([own.account])
@@ -56,32 +62,40 @@ extension MessagesEngine {
     }
 
     func members(conversationID: String) async -> [GroupMember] {
-        guard let store, let own else { return [] }
-        let me = own.account.uuidString
-        let rows = (try? await store.read { db -> [GroupMember] in
-            let blocked = try String.fetchSet(db, sql: "SELECT account_id FROM block")
-            return try Row.fetchAll(
-                db,
-                sql: """
-                    SELECT c.account_id, c.handle, c.display_name, m.role FROM member m
-                    JOIN contact c ON c.id = m.contact_id JOIN conversation v ON v.id = m.conversation_id
-                    WHERE v.server_id = ? AND m.left_version IS NULL
-                    """,
-                arguments: [conversationID]
-            ).map { r in
-                let account: String = r["account_id"]
-                return GroupMember(
-                    friend: Friend(id: account, handle: r["handle"] ?? "", name: r["display_name"], isBlocked: blocked.contains(account)),
-                    isAdmin: (r["role"] as Int64) == 1, isMe: account == me
-                )
+        await withSession(orElse: []) {
+            guard let store, let own else { return [] }
+            let me = own.account.uuidString
+            let rows = (try? await store.read { db -> [GroupMember] in
+                let blocked = try String.fetchSet(db, sql: "SELECT account_id FROM block")
+                return try Row.fetchAll(
+                    db,
+                    sql: """
+                        SELECT c.account_id, c.handle, c.display_name, m.role FROM member m
+                        JOIN contact c ON c.id = m.contact_id JOIN conversation v ON v.id = m.conversation_id
+                        WHERE v.server_id = ? AND m.left_version IS NULL
+                        """,
+                    arguments: [conversationID]
+                ).map { r in
+                    let account: String = r["account_id"]
+                    return GroupMember(
+                        friend: Friend(id: account, handle: r["handle"] ?? "", name: r["display_name"], isBlocked: blocked.contains(account)),
+                        isAdmin: (r["role"] as Int64) == 1, isMe: account == me
+                    )
+                }
+            }) ?? []
+            return rows.sorted { a, b in
+                a.isAdmin != b.isAdmin ? a.isAdmin : a.friend.handle < b.friend.handle
             }
-        }) ?? []
-        return rows.sorted { a, b in
-            a.isAdmin != b.isAdmin ? a.isAdmin : a.friend.handle < b.friend.handle
         }
     }
 
     func changeGroup(conversationID: String, change: GroupChange) async throws {
+        try await withSession {
+            try await performChangeGroup(conversationID: conversationID, change: change)
+        }
+    }
+
+    private func performChangeGroup(conversationID: String, change: GroupChange) async throws {
         guard let own, let deviceKey, let store, let conversation = ID16(uuidString: conversationID) else { throw MessagesError.notSignedIn }
         func ids(_ list: [String]) throws -> [ID16] {
             let parsed = list.compactMap(ID16.init(uuidString:))
@@ -220,6 +234,12 @@ extension MessagesEngine {
     /// once it is applied here; false while it is still on its way (it stays in the outbox).
     @discardableResult
     func renameGroup(conversationID: String, name: String) async throws -> Bool {
+        try await withSession {
+            try await performRenameGroup(conversationID: conversationID, name: name)
+        }
+    }
+
+    private func performRenameGroup(conversationID: String, name: String) async throws -> Bool {
         guard let own, let store, let conversation = ID16(uuidString: conversationID) else { throw MessagesError.notSignedIn }
         let cleaned = BodyEncoder.clean(name)
         guard cleaned.unicodeScalars.count <= 64 else { throw MessagesError.tooLong }

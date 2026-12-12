@@ -621,10 +621,12 @@ extension MessagesEngine {
     /// and so is one whose kind moved since the row was shown (a device change that became a
     /// new key): its row is reworded and asks again.
     func acceptKeyChange(accountID: String, devicesOnly: Bool) async {
-        guard let account = ID16(uuidString: accountID), account != own?.account, let t = await pin(of: account),
-              let candidate = t.candidate, (candidate.prompt == .devicesChanged) == devicesOnly
-        else { return }
-        await acceptCandidate(account, verified: false)
+        await withSession(orElse: ()) {
+            guard let account = ID16(uuidString: accountID), account != own?.account, let t = await pin(of: account),
+                  let candidate = t.candidate, (candidate.prompt == .devicesChanged) == devicesOnly
+            else { return }
+            await acceptCandidate(account, verified: false)
+        }
     }
 
     // MARK: Membership
@@ -728,13 +730,20 @@ extension MessagesEngine {
     /// only, and after a relaunch every send there failed without reaching the server (owner
     /// 2026-12-07). A fetch that did not answer is tried again at the next need.
     func learnEarlierDevices(_ actors: [(account: ID16, device: ID16)]) async {
-        let missing = Set(actors.filter { historicalKey($0.account, $0.device) == nil }.map(\.account))
-        for account in missing where trust[account] != nil && !listHistoryDone.contains(account) {
-            let fetch = listHistoryFetches[account] ?? Task { await self.keepEarlierLists(of: account) }
-            listHistoryFetches[account] = fetch
-            let done = await fetch.value
-            listHistoryFetches[account] = nil
-            if done { listHistoryDone.insert(account) }
+        await withSession(orElse: ()) {
+            let missing = Set(actors.filter { historicalKey($0.account, $0.device) == nil }.map(\.account))
+            for account in missing where trust[account] != nil && !listHistoryDone.contains(account) {
+                guard let s = scope else { return }
+                let key = s.key
+                let fetch = s.listHistoryFetches[account] ?? Self.$bound.withValue(key) {
+                    Task { await self.keepEarlierLists(of: account) }
+                }
+                s.listHistoryFetches[account] = fetch
+                let done = await fetch.value
+                guard let s = scope else { return }
+                if s.listHistoryFetches[account] == fetch { s.listHistoryFetches[account] = nil }
+                if done { s.listHistoryDone.insert(account) }
+            }
         }
     }
 

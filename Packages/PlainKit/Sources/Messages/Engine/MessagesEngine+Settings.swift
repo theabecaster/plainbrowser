@@ -188,14 +188,22 @@ extension MessagesEngine {
 
     /// Hide Media for a chat: every photo, video, file and link in it is covered until shown.
     func setHidesMedia(_ on: Bool, conversationID: String) async -> Bool {
-        // The ids' one spelling (`ID16.uuidString`), as the store and the record keep them.
-        guard let conversation = ID16(uuidString: conversationID) else { return false }
-        return await noteSettings([.hideMedia(conversation.uuidString, on)])
+        await withSession(orElse: false) {
+            // The ids' one spelling (`ID16.uuidString`), as the store and the record keep them.
+            guard let conversation = ID16(uuidString: conversationID) else { return false }
+            return await noteSettings([.hideMedia(conversation.uuidString, on)])
+        }
     }
 
     /// Marks a message hidden, or takes the mark away. Past the account record's limit a new mark
     /// is kept on this phone only (`local_only`), never dropped.
     func setHidden(_ hidden: Bool, messageID rawMessage: String, conversationID rawConversation: String) async -> Bool {
+        await withSession(orElse: false) {
+            await performSetHidden(hidden, messageID: rawMessage, conversationID: rawConversation)
+        }
+    }
+
+    private func performSetHidden(_ hidden: Bool, messageID rawMessage: String, conversationID rawConversation: String) async -> Bool {
         guard let conversation = ID16(uuidString: rawConversation), let message = ID16(uuidString: rawMessage), let store else { return false }
         let conversationID = conversation.uuidString, messageID = message.uuidString
         if hidden {
@@ -229,17 +237,21 @@ extension MessagesEngine {
     }
 
     func setPinned(_ pinned: Bool, conversationID: String) async {
-        guard ID16(uuidString: conversationID) != nil else { return }
-        await noteSettings([.pin(conversationID, pinned)])
+        await withSession(orElse: ()) {
+            guard ID16(uuidString: conversationID) != nil else { return }
+            await noteSettings([.pin(conversationID, pinned)])
+        }
     }
 
     func setMarkedUnread(_ unread: Bool, conversationID: String) async {
-        guard ID16(uuidString: conversationID) != nil else { return }
-        let current = (try? await store?.read { db in
-            try db.int("SELECT marked_unread FROM conversation WHERE server_id = ?", [conversationID])
-        }) ?? nil
-        guard current.map({ ($0 == 1) != unread }) ?? false else { return }
-        await noteSettings([.mark(conversationID, unread)])
+        await withSession(orElse: ()) {
+            guard ID16(uuidString: conversationID) != nil else { return }
+            let current = (try? await store?.read { db in
+                try db.int("SELECT marked_unread FROM conversation WHERE server_id = ?", [conversationID])
+            }) ?? nil
+            guard current.map({ ($0 == 1) != unread }) ?? false else { return }
+            await noteSettings([.mark(conversationID, unread)])
+        }
     }
 
     /// The account's choice about a contact's key, after the person verified it or accepted a

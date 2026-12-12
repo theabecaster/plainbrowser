@@ -989,26 +989,28 @@ extension MessagesEngine {
     }
 
     func loadAttachment(messageID: String, index: Int, conversationID: String) async {
-        guard let store, let conversation = ID16(uuidString: conversationID), let client = ID16(uuidString: messageID) else { return }
-        // Lost, the tap did nothing and the item still shows "Tap to load".
-        let row = await store.attempt("messages.loadAttachment") { db -> Int64? in
-            guard let conversationRow = try db.conversationRowID(conversation),
-                  let id = try db.int(
-                      """
-                      SELECT a.id FROM attachment a JOIN message m ON m.id = a.message_id
-                      WHERE m.conversation_id = ? AND m.client_id = ? AND m.state != 4 AND a.position = ? AND a.kind IN (0, 1, 4) AND a.state IN (0, 3)
-                        AND a.key IS NOT NULL
-                      ORDER BY m.id LIMIT 1
-                      """,
-                      [conversationRow, client.bytes, index]
-                  )
-            else { return nil }
-            // A tap asks again: what failed for the network, or never loaded.
-            try db.execute(sql: "UPDATE attachment SET state = 0, attempts = 0, next_attempt_at = 0, auto = 1 WHERE id = ?", arguments: [id])
-            return id
+        await withSession(orElse: ()) {
+            guard let store, let conversation = ID16(uuidString: conversationID), let client = ID16(uuidString: messageID) else { return }
+            // Lost, the tap did nothing and the item still shows "Tap to load".
+            let row = await store.attempt("messages.loadAttachment") { db -> Int64? in
+                guard let conversationRow = try db.conversationRowID(conversation),
+                      let id = try db.int(
+                          """
+                          SELECT a.id FROM attachment a JOIN message m ON m.id = a.message_id
+                          WHERE m.conversation_id = ? AND m.client_id = ? AND m.state != 4 AND a.position = ? AND a.kind IN (0, 1, 4) AND a.state IN (0, 3)
+                            AND a.key IS NOT NULL
+                          ORDER BY m.id LIMIT 1
+                          """,
+                          [conversationRow, client.bytes, index]
+                      )
+                else { return nil }
+                // A tap asks again: what failed for the network, or never loaded.
+                try db.execute(sql: "UPDATE attachment SET state = 0, attempts = 0, next_attempt_at = 0, auto = 1 WHERE id = ?", arguments: [id])
+                return id
+            }
+            guard let row = row ?? nil else { return }
+            startLoads([row], conversation: conversation)
         }
-        guard let row = row ?? nil else { return }
-        startLoads([row], conversation: conversation)
     }
 
     private func startQueuedLoads() {

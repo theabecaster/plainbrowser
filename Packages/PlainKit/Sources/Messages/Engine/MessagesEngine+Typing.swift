@@ -69,11 +69,13 @@ extension MessagesEngine {
     /// when the field is cleared or the conversation leaves the screen. Cheap to call often:
     /// `TypingRules` decides when a signal really goes.
     func setTyping(_ typing: Bool, conversationID: String) async {
-        guard let conversation = ID16(uuidString: conversationID) else { return }
-        if !typing, typingOut[conversation] == nil { return }
-        if typing, let refused = typingOut[conversation]?.refusedUntil, nowMs < refused { return }
-        typingOut[conversation, default: TypingOut()].wantsOn = typing
-        await driveTyping(conversation)
+        await withSession(orElse: ()) {
+            guard let conversation = ID16(uuidString: conversationID) else { return }
+            if !typing, typingOut[conversation] == nil { return }
+            if typing, let refused = typingOut[conversation]?.refusedUntil, nowMs < refused { return }
+            typingOut[conversation, default: TypingOut()].wantsOn = typing
+            await driveTyping(conversation)
+        }
     }
 
     /// A message of this account went into the conversation: the other side drops the bubble when

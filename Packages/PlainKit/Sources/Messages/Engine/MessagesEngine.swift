@@ -163,25 +163,108 @@ actor MessagesEngine: MessagesBackend {
     nonisolated let apiBaseURL: URL
     nonisolated let clientHeader: String
 
-    var session: StoredSession?
-    private var tokenStorage: String?
-    /// Moves on whenever `token` changes (set, replaced, or cleared); paired with `sessionEpoch`
-    /// and `storeEpoch` in `currentBatchEpoch` so invalidating a session makes any running queue
-    /// batch stale without disturbing `enroll`'s checks on `sessionEpoch`.
-    var tokenEpoch = 0
-    var token: String? {
-        get { tokenStorage }
-        set {
-            if tokenStorage != newValue { tokenEpoch += 1 }
-            tokenStorage = newValue
+    enum Replacement {
+        case adoptSameAccount, adoptOtherAccount, erase, ended, startFresh
+    }
+
+    var current: AccountSession
+    private var generations: UInt64 = 0
+    @TaskLocal static var bound: SessionKey?
+
+    var scope: AccountSession? {
+        guard let bound = Self.bound else { return current }
+        return bound == current.key && current.live ? current : nil
+    }
+
+    /// Runs `body` bound to the current session and throws `.notSignedIn` if the session retired
+    /// before `body` returned (design §13 [r24]).
+    func withSession<T>(_ body: () async throws -> T) async throws -> T {
+        let key = Self.bound ?? current.key
+        let value = try await Self.$bound.withValue(key) { try await body() }
+        guard current.key == key, current.live else { throw MessagesError.notSignedIn }
+        return value
+    }
+
+    /// Non-throwing variant of `withSession`: returns `orElse` if the bound session retired.
+    func withSession<T>(orElse fallback: T, _ body: () async -> T) async -> T {
+        let key = Self.bound ?? current.key
+        let value = await Self.$bound.withValue(key) { await body() }
+        guard current.key == key, current.live else { return fallback }
+        return value
+    }
+
+    /// Typed-throws variant of `withSession`: throws `orThrow` if the bound session retired.
+    func withSession<T, E: Error>(orThrow retired: E, _ body: () async throws(E) -> T) async throws(E) -> T {
+        let key = Self.bound ?? current.key
+        let result: Result<T, E> = await Self.$bound.withValue(key) {
+            do throws(E) { return .success(try await body()) } catch { return .failure(error) }
+        }
+        switch result {
+        case .success(let value):
+            guard current.key == key, current.live else { throw retired }
+            return value
+        case .failure(let error):
+            throw error
         }
     }
-    /// The account status asks, numbered, and the newest whose answer applied: an older answer
-    /// arriving after it says nothing (two asks at once, an activation's, a push's or the
-    /// stream's, can land in either order), while an answer is never lost to a newer ask that
-    /// failed.
-    var statusAsks = 0
-    var statusApplied = 0
+
+    /// Runs a session-replacing operation bound to the current key; accepts the successor key
+    /// returned by `body` (design §14 [r36]).
+    func withReplacingSession(_ body: () async throws -> SessionKey) async throws {
+        let key = Self.bound ?? current.key
+        let successor = try await Self.$bound.withValue(key) { try await body() }
+        guard current.key == successor, current.live else { throw MessagesError.notSignedIn }
+    }
+
+    /// Replaces `current` atomically with no suspension: builds the successor, runs `carry`,
+    /// retires the old session, installs the successor, and sets `connection = .offline` under
+    /// the new session key.
+    @discardableResult
+    func replaceSession(_ reason: Replacement, carry: (AccountSession, AccountSession) -> Void = { _, _ in }) -> AccountSession {
+        let old = current
+        let shownTyping = Array(old.typingIn.keys)
+        generations &+= 1
+        let new = AccountSession(key: SessionKey(engine: ObjectIdentifier(self), generation: generations))
+        carry(old, new)
+        old.retire()
+        current = new
+        Self.$bound.withValue(new.key) {
+            for conversation in shownTyping { emit(.typing(conversationID: conversation.uuidString, people: [])) }
+            setConnection(.offline)
+        }
+        return new
+    }
+
+    var session: StoredSession? {
+        get { scope?.stored }
+        set { scope?.stored = newValue }
+        _modify {
+            if let s = scope { yield &s.stored } else { var scratch: StoredSession? = nil; yield &scratch }
+        }
+    }
+    /// Kept compiling until the old epoch guards are removed in a later slice; generation replaces it.
+    var tokenEpoch = 0
+    var token: String? {
+        get { scope?.token }
+        set { scope?.token = newValue }
+        _modify {
+            if let s = scope { yield &s.token } else { var scratch: String? = nil; yield &scratch }
+        }
+    }
+    var statusAsks: Int {
+        get { scope?.statusAsks ?? 0 }
+        set { scope?.statusAsks = newValue }
+        _modify {
+            if let s = scope { yield &s.statusAsks } else { var scratch = 0; yield &scratch }
+        }
+    }
+    var statusApplied: Int {
+        get { scope?.statusApplied ?? 0 }
+        set { scope?.statusApplied = newValue }
+        _modify {
+            if let s = scope { yield &s.statusApplied } else { var scratch = 0; yield &scratch }
+        }
+    }
     /// Tests: the session file's writes fail (a full disk), so what must survive one is checked.
     var sessionFileWriteFails = false
     func setSessionFileWriteFails(_ value: Bool) { sessionFileWriteFails = value }
@@ -189,8 +272,6 @@ actor MessagesEngine: MessagesBackend {
     /// sign-outs are exercised even when `.listOrphan` cannot write the list.
     var pendingSignOutsWriteFails = false
     func setPendingSignOutsWriteFails(_ value: Bool) { pendingSignOutsWriteFails = value }
-    private var storeStorage: MessagesStore?
-    private var ownStorage: OwnIdentity?
     /// Moves on with every assignment to `store` (nil included); paired with `sessionEpoch` and
     /// `tokenEpoch` in `currentBatchEpoch` so any sign-in, erase, token change, or store
     /// replacement makes an older queue batch see nil `store` and `own` without disturbing
@@ -207,146 +288,423 @@ actor MessagesEngine: MessagesBackend {
         return false
     }
 
-    var store: MessagesStore? {
-        get { batchIsStale ? nil : storeStorage }
+    var store: SessionStore? {
+        get { batchIsStale ? nil : scope?.store }
         set {
-            storeStorage = newValue
+            guard let s = scope else { return }
+            s.store = newValue
             storeEpoch += 1
         }
     }
-    var deviceKey: DeviceKey?
+    var provisionalStores: [MessagesStore] {
+        get { scope?.provisionalStores ?? [] }
+        set { scope?.provisionalStores = newValue }
+        _modify {
+            if let s = scope { yield &s.provisionalStores } else { var scratch: [MessagesStore] = []; yield &scratch }
+        }
+    }
+    var deviceKey: DeviceKey? {
+        get { scope?.deviceKey }
+        set { scope?.deviceKey = newValue }
+        _modify {
+            if let s = scope { yield &s.deviceKey } else { var scratch: DeviceKey? = nil; yield &scratch }
+        }
+    }
     var own: OwnIdentity? {
-        get { batchIsStale ? nil : ownStorage }
-        set { ownStorage = newValue }
+        get { batchIsStale ? nil : scope?.own }
+        set { scope?.own = newValue }
+        _modify {
+            if !batchIsStale, let s = scope { yield &s.own } else { var scratch: OwnIdentity? = nil; yield &scratch }
+        }
     }
 
     /// Closes and clears the underlying store directly (teardown can start from inside a batch
     /// whose epoch has already advanced).
     func closeStore() {
-        storeStorage?.close()
+        scope?.store?.close()
         store = nil
     }
 
     // Protocol state, cached from the store.
-    var trust: [ID16: ContactTrust] = [:]
-    var chains: [ID16: MembershipChain] = [:]
-    /// The prekeys last fetched for an account's devices, and when.
-    var offered: [ID16: (at: UInt64, devices: [ID16: AudiencePlanner.Offered])] = [:]
+    var trust: [ID16: ContactTrust] {
+        get { scope?.trust ?? [:] }
+        set { scope?.trust = newValue }
+        _modify {
+            if let s = scope { yield &s.trust } else { var scratch: [ID16: ContactTrust] = [:]; yield &scratch }
+        }
+    }
+    var chains: [ID16: MembershipChain] {
+        get { scope?.chains ?? [:] }
+        set { scope?.chains = newValue }
+        _modify {
+            if let s = scope { yield &s.chains } else { var scratch: [ID16: MembershipChain] = [:]; yield &scratch }
+        }
+    }
+    var offered: [ID16: (at: UInt64, devices: [ID16: AudiencePlanner.Offered])] {
+        get { scope?.offered ?? [:] }
+        set { scope?.offered = newValue }
+        _modify {
+            if let s = scope { yield &s.offered } else { var scratch: [ID16: (at: UInt64, devices: [ID16: AudiencePlanner.Offered])] = [:]; yield &scratch }
+        }
+    }
 
     // Loops.
     var booted = false
     private var bootTask: Task<Void, Never>?
     var active = false
-    var streamTask: Task<Void, Never>?
-    /// Which `runStream` owns `streamTask`: a cancelled run that ends after a new one started
-    /// never clears the new one's handle or its connection state (review round 2, minor).
-    var streamRun = 0
-    var outboxTask: Task<Void, Never>?
-    var outboxWake: AsyncStream<Void>.Continuation?
-    /// A run of `flushReports` is under way: a reconnect does not start a second.
-    var flushingReports = false
-    /// Reports being posted now, by id: the sheet's send and a flush never post the same one.
-    var reportsInFlight: Set<ID16> = []
-    var visibleTask: Task<Void, Never>?
-    var visibleConversation: ID16?
+    var streamTask: Task<Void, Never>? {
+        get { scope?.streamTask }
+        set { scope?.streamTask = newValue }
+        _modify {
+            if let s = scope { yield &s.streamTask } else { var scratch: Task<Void, Never>? = nil; yield &scratch }
+        }
+    }
+    var streamRun: Int {
+        get { scope?.streamRun ?? 0 }
+        set { scope?.streamRun = newValue }
+        _modify {
+            if let s = scope { yield &s.streamRun } else { var scratch = 0; yield &scratch }
+        }
+    }
+    var outboxTask: Task<Void, Never>? {
+        get { scope?.outboxTask }
+        set { scope?.outboxTask = newValue }
+        _modify {
+            if let s = scope { yield &s.outboxTask } else { var scratch: Task<Void, Never>? = nil; yield &scratch }
+        }
+    }
+    var outboxWake: AsyncStream<Void>.Continuation? {
+        get { scope?.outboxWake }
+        set { scope?.outboxWake = newValue }
+        _modify {
+            if let s = scope { yield &s.outboxWake } else { var scratch: AsyncStream<Void>.Continuation? = nil; yield &scratch }
+        }
+    }
+    var flushingReports: Bool {
+        get { scope?.flushingReports ?? false }
+        set { scope?.flushingReports = newValue }
+        _modify {
+            if let s = scope { yield &s.flushingReports } else { var scratch = false; yield &scratch }
+        }
+    }
+    var reportsInFlight: Set<ID16> {
+        get { scope?.reportsInFlight ?? [] }
+        set { scope?.reportsInFlight = newValue }
+        _modify {
+            if let s = scope { yield &s.reportsInFlight } else { var scratch: Set<ID16> = []; yield &scratch }
+        }
+    }
+    var visibleTask: Task<Void, Never>? {
+        get { scope?.visibleTask }
+        set { scope?.visibleTask = newValue }
+        _modify {
+            if let s = scope { yield &s.visibleTask } else { var scratch: Task<Void, Never>? = nil; yield &scratch }
+        }
+    }
+    var visibleConversation: ID16? {
+        get { scope?.visibleConversation }
+        set { scope?.visibleConversation = newValue }
+        _modify {
+            if let s = scope { yield &s.visibleConversation } else { var scratch: ID16? = nil; yield &scratch }
+        }
+    }
     var connection: MessagesConnection = .offline
     var pushToken: (token: Data, sandbox: Bool)?
-    /// What the last snapshot written for the extensions was made from (its trust generation,
-    /// the conversations' order, the blocks); nil writes the next one whatever it holds.
-    var snapshotInputs: SnapshotInputs?
+    var snapshotInputs: SnapshotInputs? {
+        get { scope?.snapshotInputs }
+        set { scope?.snapshotInputs = newValue }
+        _modify {
+            if let s = scope { yield &s.snapshotInputs } else { var scratch: SnapshotInputs? = nil; yield &scratch }
+        }
+    }
     /// A snapshot write is under way; another asked meanwhile runs once it ends, so an older
     /// read never lands after a newer one.
     var snapshotWriting = false
     var snapshotAgain = false
     /// A forced write is owed: the write after the one under way writes whatever it holds.
     var snapshotForced = false
-    /// The queue batch being processed; the next waits for it.
-    var processGate: Task<Void, Never>?
-    /// Delivered receipts waiting for the end of a queue batch: (conversation, sender) to client ids.
-    var pendingDelivered: [ID16: [ID16: [ID16]]] = [:]
-    /// Read receipts for messages that landed in the conversation on screen, flushed with the
-    /// delivered ones: (conversation, sender) to client ids (review N2).
-    var pendingRead: [ID16: [ID16: [ReadTarget]]] = [:]
-    /// One outbox drain at a time: the active loop's and a background send's never interleave.
-    var draining = false
-    var drainAgain = false
-    /// A send's answer could not be stored: the outbox rests for `messagesWriteRetryDelay`
-    /// before it looks again, for every caller (the active loop and a background send alike), so
-    /// the same item is never posted again and again while writes fail.
-    var outboxResting = false
-    /// The push token and environment the server last confirmed; nil until it does, so a failed
-    /// upload is tried again on the next connect.
-    var pushSentKey: String?
+    var processGate: Task<Void, Never>? {
+        get { scope?.processGate }
+        set { scope?.processGate = newValue }
+        _modify {
+            if let s = scope { yield &s.processGate } else { var scratch: Task<Void, Never>? = nil; yield &scratch }
+        }
+    }
+    var pendingDelivered: [ID16: [ID16: [ID16]]] {
+        get { scope?.pendingDelivered ?? [:] }
+        set { scope?.pendingDelivered = newValue }
+        _modify {
+            if let s = scope { yield &s.pendingDelivered } else { var scratch: [ID16: [ID16: [ID16]]] = [:]; yield &scratch }
+        }
+    }
+    var pendingRead: [ID16: [ID16: [ReadTarget]]] {
+        get { scope?.pendingRead ?? [:] }
+        set { scope?.pendingRead = newValue }
+        _modify {
+            if let s = scope { yield &s.pendingRead } else { var scratch: [ID16: [ID16: [ReadTarget]]] = [:]; yield &scratch }
+        }
+    }
+    var draining: Bool {
+        get { scope?.draining ?? false }
+        set { scope?.draining = newValue }
+        _modify {
+            if let s = scope { yield &s.draining } else { var scratch = false; yield &scratch }
+        }
+    }
+    var drainAgain: Bool {
+        get { scope?.drainAgain ?? false }
+        set { scope?.drainAgain = newValue }
+        _modify {
+            if let s = scope { yield &s.drainAgain } else { var scratch = false; yield &scratch }
+        }
+    }
+    var outboxResting: Bool {
+        get { scope?.outboxResting ?? false }
+        set { scope?.outboxResting = newValue }
+        _modify {
+            if let s = scope { yield &s.outboxResting } else { var scratch = false; yield &scratch }
+        }
+    }
+    var pushSentKey: String? {
+        get { scope?.pushSentKey }
+        set { scope?.pushSentKey = newValue }
+        _modify {
+            if let s = scope { yield &s.pushSentKey } else { var scratch: String? = nil; yield &scratch }
+        }
+    }
 
     // Photos, videos and files (`MessagesEngine+Media`).
-    /// Uploads running, by message row; downloads running, by attachment row.
-    var uploadTasks: [Int64: Task<Void, Never>] = [:]
-    var loadTasks: [Int64: (id: UUID, task: Task<Void, Never>)] = [:]
-    /// Messages whose card picture is being fetched now (`downloadCardImage`), so a resume never
-    /// fetches one twice.
-    var cardImageLoads: Set<Int64> = []
-    /// Attachment rows waiting for a download slot, in order (S12.3: at most 3 at once).
-    var loadQueue: [Int64] = []
-    /// The next retry's wake, when one is set.
-    var transferWake: Task<Void, Never>?
-    var transferWakeAt: UInt64 = .max
-    /// The last fraction sent for each message, so progress is sent only when it moves.
-    var transferShown: [String: Double] = [:]
-    /// Messages whose picked files are being copied in: their uploads wait for the copy.
-    var copyingMessages: Set<Int64> = []
-    /// Sends between their first write and their copy's registration (the write suspends): the
-    /// removal sweep keeps its records while any is in flight (security round 3).
-    var copiesStarting = 0
-    /// Rows a previous run left mid-transfer were reset (once a launch).
-    var transfersRecovered = false
+    var uploadTasks: [Int64: Task<Void, Never>] {
+        get { scope?.uploadTasks ?? [:] }
+        set { scope?.uploadTasks = newValue }
+        _modify {
+            if let s = scope { yield &s.uploadTasks } else { var scratch: [Int64: Task<Void, Never>] = [:]; yield &scratch }
+        }
+    }
+    var loadTasks: [Int64: (id: UUID, task: Task<Void, Never>)] {
+        get { scope?.loadTasks ?? [:] }
+        set { scope?.loadTasks = newValue }
+        _modify {
+            if let s = scope { yield &s.loadTasks } else { var scratch: [Int64: (id: UUID, task: Task<Void, Never>)] = [:]; yield &scratch }
+        }
+    }
+    var cardImageLoads: Set<Int64> {
+        get { scope?.cardImageLoads ?? [] }
+        set { scope?.cardImageLoads = newValue }
+        _modify {
+            if let s = scope { yield &s.cardImageLoads } else { var scratch: Set<Int64> = []; yield &scratch }
+        }
+    }
+    var loadQueue: [Int64] {
+        get { scope?.loadQueue ?? [] }
+        set { scope?.loadQueue = newValue }
+        _modify {
+            if let s = scope { yield &s.loadQueue } else { var scratch: [Int64] = []; yield &scratch }
+        }
+    }
+    var transferWake: Task<Void, Never>? {
+        get { scope?.transferWake }
+        set { scope?.transferWake = newValue }
+        _modify {
+            if let s = scope { yield &s.transferWake } else { var scratch: Task<Void, Never>? = nil; yield &scratch }
+        }
+    }
+    var transferWakeAt: UInt64 {
+        get { scope?.transferWakeAt ?? .max }
+        set { scope?.transferWakeAt = newValue }
+        _modify {
+            if let s = scope { yield &s.transferWakeAt } else { var scratch: UInt64 = .max; yield &scratch }
+        }
+    }
+    var transferShown: [String: Double] {
+        get { scope?.transferShown ?? [:] }
+        set { scope?.transferShown = newValue }
+        _modify {
+            if let s = scope { yield &s.transferShown } else { var scratch: [String: Double] = [:]; yield &scratch }
+        }
+    }
+    var copyingMessages: Set<Int64> {
+        get { scope?.copyingMessages ?? [] }
+        set { scope?.copyingMessages = newValue }
+        _modify {
+            if let s = scope { yield &s.copyingMessages } else { var scratch: Set<Int64> = []; yield &scratch }
+        }
+    }
+    var copiesStarting: Int {
+        get { scope?.copiesStarting ?? 0 }
+        set { scope?.copiesStarting = newValue }
+        _modify {
+            if let s = scope { yield &s.copiesStarting } else { var scratch = 0; yield &scratch }
+        }
+    }
+    var transfersRecovered: Bool {
+        get { scope?.transfersRecovered ?? false }
+        set { scope?.transfersRecovered = newValue }
+        _modify {
+            if let s = scope { yield &s.transfersRecovered } else { var scratch = false; yield &scratch }
+        }
+    }
     /// An in-memory store's files (tests, previews): a folder of this engine's own, removed with it.
     nonisolated let scratchFolder = FileManager.default.temporaryDirectory.appending(path: "plain-messages-\(UUID().uuidString)")
 
     // Share profile.
-    var liveCodes: [(n: String, issued: ContinuousClock.Instant)] = []
-    /// People Nearby's meet codes for this phone's published ids: recognized, never consumed
-    /// (several people nearby may add the same phone).
-    var nearbyCodes: [(n: String, issued: ContinuousClock.Instant)] = []
+    var liveCodes: [(n: String, issued: ContinuousClock.Instant)] {
+        get { scope?.liveCodes ?? [] }
+        set { scope?.liveCodes = newValue }
+        _modify {
+            if let s = scope { yield &s.liveCodes } else { var scratch: [(n: String, issued: ContinuousClock.Instant)] = []; yield &scratch }
+        }
+    }
+    var nearbyCodes: [(n: String, issued: ContinuousClock.Instant)] {
+        get { scope?.nearbyCodes ?? [] }
+        set { scope?.nearbyCodes = newValue }
+        _modify {
+            if let s = scope { yield &s.nearbyCodes } else { var scratch: [(n: String, issued: ContinuousClock.Instant)] = []; yield &scratch }
+        }
+    }
 
     // The profile's photo, read once from its file (`MessagesEngine+Profile`).
-    var profilePhoto: Data?
-    var profilePhotoLoaded = false
-    var profileSyncing = false
-    /// `syncAccountData` passes under way (tests wait for them to end: `closeForTest`).
-    var accountDataSyncs = 0
-    /// `didConnect` passes under way (as `accountDataSyncs`).
-    var connectWorks = 0
-    /// A read asked for while one was running: it runs again after (a `profile` event).
-    var profileAgain = false
-    /// When the profile was last read from the server.
-    var profileReadAt: UInt64?
-    /// Counts the person's saves, so a write or read that was out during one never settles it.
-    var profileEdits = 0
+    var profilePhoto: Data? {
+        get { scope?.profilePhoto }
+        set { scope?.profilePhoto = newValue }
+        _modify {
+            if let s = scope { yield &s.profilePhoto } else { var scratch: Data? = nil; yield &scratch }
+        }
+    }
+    var profilePhotoLoaded: Bool {
+        get { scope?.profilePhotoLoaded ?? false }
+        set { scope?.profilePhotoLoaded = newValue }
+        _modify {
+            if let s = scope { yield &s.profilePhotoLoaded } else { var scratch = false; yield &scratch }
+        }
+    }
+    var profileSyncing: Bool {
+        get { scope?.profileSyncing ?? false }
+        set { scope?.profileSyncing = newValue }
+        _modify {
+            if let s = scope { yield &s.profileSyncing } else { var scratch = false; yield &scratch }
+        }
+    }
+    var accountDataSyncs: Int {
+        get { scope?.accountDataSyncs ?? 0 }
+        set { scope?.accountDataSyncs = newValue }
+        _modify {
+            if let s = scope { yield &s.accountDataSyncs } else { var scratch = 0; yield &scratch }
+        }
+    }
+    var connectWorks: Int {
+        get { scope?.connectWorks ?? 0 }
+        set { scope?.connectWorks = newValue }
+        _modify {
+            if let s = scope { yield &s.connectWorks } else { var scratch = 0; yield &scratch }
+        }
+    }
+    var profileAgain: Bool {
+        get { scope?.profileAgain ?? false }
+        set { scope?.profileAgain = newValue }
+        _modify {
+            if let s = scope { yield &s.profileAgain } else { var scratch = false; yield &scratch }
+        }
+    }
+    var profileReadAt: UInt64? {
+        get { scope?.profileReadAt }
+        set { scope?.profileReadAt = newValue }
+        _modify {
+            if let s = scope { yield &s.profileReadAt } else { var scratch: UInt64? = nil; yield &scratch }
+        }
+    }
+    var profileEdits: Int {
+        get { scope?.profileEdits ?? 0 }
+        set { scope?.profileEdits = newValue }
+        _modify {
+            if let s = scope { yield &s.profileEdits } else { var scratch = 0; yield &scratch }
+        }
+    }
     // Profile photos to and from friends (`MessagesEngine+Photos`).
-    /// Conversations whose profile waits for its photo's upload, in order; one worker at a time.
-    var photoUploadQueue: [ID16] = []
-    /// Of those, the ones a message of this account's goes with (`sendProfileIfNeeded`).
-    var photoUploadsWithMessage: Set<ID16> = []
-    var photoUploading = false
-    /// Friends' photos being fetched now, by attachment id.
-    var photoFetches: Set<ID16> = []
-    /// Groups whose photo this device is sending again right now (`repeatGroupPhoto`).
-    var groupPhotoRepeats: Set<String> = []
-    /// This device's changes to a group's photo or name that are waited on right now
-    /// (`groupChangeLanded`), and the ones of them the server refused.
-    var groupChangesWaiting: Set<ID16> = []
-    var groupChangesRefused: Set<ID16> = []
-    /// Attachments this device uploaded for a group's photo, with the picture each was uploaded
-    /// as: only these are taken from this device's own file when their change comes back
-    /// (another member's ref is downloaded and opened, so a ref that does not hold the picture
-    /// is never kept). An entry leaves when its change lands, is refused, or was never queued.
-    var groupPhotoUploads: [ID16: Bytes32] = [:]
-    /// `publishAll` (its pump): the number of the newest call, the newest call a finished round
-    /// covered, the task running rounds, and the calls waiting with the number each waits for.
-    var publishRequested: UInt64 = 0
-    var publishCovered: UInt64 = 0
-    var publishPump: Task<Void, Never>?
-    var publishWaiters: [(target: UInt64, done: CheckedContinuation<Void, Never>)] = []
+    var photoUploadQueue: [ID16] {
+        get { scope?.photoUploadQueue ?? [] }
+        set { scope?.photoUploadQueue = newValue }
+        _modify {
+            if let s = scope { yield &s.photoUploadQueue } else { var scratch: [ID16] = []; yield &scratch }
+        }
+    }
+    var photoUploadsWithMessage: Set<ID16> {
+        get { scope?.photoUploadsWithMessage ?? [] }
+        set { scope?.photoUploadsWithMessage = newValue }
+        _modify {
+            if let s = scope { yield &s.photoUploadsWithMessage } else { var scratch: Set<ID16> = []; yield &scratch }
+        }
+    }
+    var photoUploading: Bool {
+        get { scope?.photoUploading ?? false }
+        set { scope?.photoUploading = newValue }
+        _modify {
+            if let s = scope { yield &s.photoUploading } else { var scratch = false; yield &scratch }
+        }
+    }
+    var photoFetches: Set<ID16> {
+        get { scope?.photoFetches ?? [] }
+        set { scope?.photoFetches = newValue }
+        _modify {
+            if let s = scope { yield &s.photoFetches } else { var scratch: Set<ID16> = []; yield &scratch }
+        }
+    }
+    var groupPhotoRepeats: Set<String> {
+        get { scope?.groupPhotoRepeats ?? [] }
+        set { scope?.groupPhotoRepeats = newValue }
+        _modify {
+            if let s = scope { yield &s.groupPhotoRepeats } else { var scratch: Set<String> = []; yield &scratch }
+        }
+    }
+    var groupChangesWaiting: Set<ID16> {
+        get { scope?.groupChangesWaiting ?? [] }
+        set { scope?.groupChangesWaiting = newValue }
+        _modify {
+            if let s = scope { yield &s.groupChangesWaiting } else { var scratch: Set<ID16> = []; yield &scratch }
+        }
+    }
+    var groupChangesRefused: Set<ID16> {
+        get { scope?.groupChangesRefused ?? [] }
+        set { scope?.groupChangesRefused = newValue }
+        _modify {
+            if let s = scope { yield &s.groupChangesRefused } else { var scratch: Set<ID16> = []; yield &scratch }
+        }
+    }
+    var groupPhotoUploads: [ID16: Bytes32] {
+        get { scope?.groupPhotoUploads ?? [:] }
+        set { scope?.groupPhotoUploads = newValue }
+        _modify {
+            if let s = scope { yield &s.groupPhotoUploads } else { var scratch: [ID16: Bytes32] = [:]; yield &scratch }
+        }
+    }
+    var publishRequested: UInt64 {
+        get { scope?.publishRequested ?? 0 }
+        set { scope?.publishRequested = newValue }
+        _modify {
+            if let s = scope { yield &s.publishRequested } else { var scratch: UInt64 = 0; yield &scratch }
+        }
+    }
+    var publishCovered: UInt64 {
+        get { scope?.publishCovered ?? 0 }
+        set { scope?.publishCovered = newValue }
+        _modify {
+            if let s = scope { yield &s.publishCovered } else { var scratch: UInt64 = 0; yield &scratch }
+        }
+    }
+    var publishPump: Task<Void, Never>? {
+        get { scope?.publishPump }
+        set { scope?.publishPump = newValue }
+        _modify {
+            if let s = scope { yield &s.publishPump } else { var scratch: Task<Void, Never>? = nil; yield &scratch }
+        }
+    }
+    var publishWaiters: [(target: UInt64, done: CheckedContinuation<Void, Never>)] {
+        get { scope?.publishWaiters ?? [] }
+        set { scope?.publishWaiters = newValue }
+        _modify {
+            if let s = scope { yield &s.publishWaiters } else { var scratch: [(target: UInt64, done: CheckedContinuation<Void, Never>)] = []; yield &scratch }
+        }
+    }
     /// Tests only: called in each round of `publishAll` before its read (false: the read fails)
     /// and between its read and its lists going out.
     var publishHook: (@Sendable (PublishStage) async -> Bool)?
@@ -360,62 +718,189 @@ actor MessagesEngine: MessagesBackend {
     /// Tests only: called in `applyBody` right after its committing write returns.
     var applyAfterWrite: (@Sendable () async -> Void)?
     func setApplyAfterWrite(_ hook: (@Sendable () async -> Void)?) { applyAfterWrite = hook }
-    /// The photos last published to the interface, by account id.
-    var photosPublished: [String: ProfilePhotoFile]?
-    /// When the last pass over expiring and owed photos ran.
-    var photoCheckAt: UInt64?
+    var photosPublished: [String: ProfilePhotoFile]? {
+        get { scope?.photosPublished }
+        set { scope?.photosPublished = newValue }
+        _modify {
+            if let s = scope { yield &s.photosPublished } else { var scratch: [String: ProfilePhotoFile]? = nil; yield &scratch }
+        }
+    }
+    var photoCheckAt: UInt64? {
+        get { scope?.photoCheckAt }
+        set { scope?.photoCheckAt = newValue }
+        _modify {
+            if let s = scope { yield &s.photoCheckAt } else { var scratch: UInt64? = nil; yield &scratch }
+        }
+    }
 
     // Account data (docs/messages-account-data.md): the keys, the settings record as last
     // applied, and the loops that keep the settings and the history log in step.
-    var dataKeys: AccountData.Keys?
-    var lastSettings: [String: Any]?
-    /// Settings trust entries already compared with this device's pin (`reconcileTrust`), by
-    /// account, key and pinned key.
-    var trustReconciled: Set<String> = []
-    var settingsSyncing = false
-    var settingsAgain = false
-    var historyFlushing = false
-    var historyFlushAgain = false
-    /// Flush passes started, and the calls waiting for a pass to end (`flushHistory`).
-    var historyFlushPasses: UInt64 = 0
-    var historyFlushWaiters: [(pass: UInt64, done: CheckedContinuation<Void, Never>)] = []
-    var historyReading = false
-    var historyReadAgain = false
-    /// Read passes started, and the calls waiting for a pass to end (`readHistory`).
-    var historyReadPasses: UInt64 = 0
-    var historyReadWaiters: [(pass: UInt64, done: CheckedContinuation<Void, Never>)] = []
-    /// An upload waits out `historyUploadDelay`; batches meanwhile join it.
-    var historyFlushScheduled = false
-    /// Senders whose device lists one history pass already fetched again (review N7).
-    var historyRefreshed: Set<ID16> = []
+    var dataKeys: AccountData.Keys? {
+        get { scope?.dataKeys }
+        set { scope?.dataKeys = newValue }
+        _modify {
+            if let s = scope { yield &s.dataKeys } else { var scratch: AccountData.Keys? = nil; yield &scratch }
+        }
+    }
+    var lastSettings: [String: Any]? {
+        get { scope?.lastSettings }
+        set { scope?.lastSettings = newValue }
+        _modify {
+            if let s = scope { yield &s.lastSettings } else { var scratch: [String: Any]? = nil; yield &scratch }
+        }
+    }
+    var trustReconciled: Set<String> {
+        get { scope?.trustReconciled ?? [] }
+        set { scope?.trustReconciled = newValue }
+        _modify {
+            if let s = scope { yield &s.trustReconciled } else { var scratch: Set<String> = []; yield &scratch }
+        }
+    }
+    var settingsSyncing: Bool {
+        get { scope?.settingsSyncing ?? false }
+        set { scope?.settingsSyncing = newValue }
+        _modify {
+            if let s = scope { yield &s.settingsSyncing } else { var scratch = false; yield &scratch }
+        }
+    }
+    var settingsAgain: Bool {
+        get { scope?.settingsAgain ?? false }
+        set { scope?.settingsAgain = newValue }
+        _modify {
+            if let s = scope { yield &s.settingsAgain } else { var scratch = false; yield &scratch }
+        }
+    }
+    var historyFlushing: Bool {
+        get { scope?.historyFlushing ?? false }
+        set { scope?.historyFlushing = newValue }
+        _modify {
+            if let s = scope { yield &s.historyFlushing } else { var scratch = false; yield &scratch }
+        }
+    }
+    var historyFlushAgain: Bool {
+        get { scope?.historyFlushAgain ?? false }
+        set { scope?.historyFlushAgain = newValue }
+        _modify {
+            if let s = scope { yield &s.historyFlushAgain } else { var scratch = false; yield &scratch }
+        }
+    }
+    var historyFlushPasses: UInt64 {
+        get { scope?.historyFlushPasses ?? 0 }
+        set { scope?.historyFlushPasses = newValue }
+        _modify {
+            if let s = scope { yield &s.historyFlushPasses } else { var scratch: UInt64 = 0; yield &scratch }
+        }
+    }
+    var historyFlushWaiters: [(pass: UInt64, done: CheckedContinuation<Void, Never>)] {
+        get { scope?.historyFlushWaiters ?? [] }
+        set { scope?.historyFlushWaiters = newValue }
+        _modify {
+            if let s = scope { yield &s.historyFlushWaiters } else { var scratch: [(pass: UInt64, done: CheckedContinuation<Void, Never>)] = []; yield &scratch }
+        }
+    }
+    var historyReading: Bool {
+        get { scope?.historyReading ?? false }
+        set { scope?.historyReading = newValue }
+        _modify {
+            if let s = scope { yield &s.historyReading } else { var scratch = false; yield &scratch }
+        }
+    }
+    var historyReadAgain: Bool {
+        get { scope?.historyReadAgain ?? false }
+        set { scope?.historyReadAgain = newValue }
+        _modify {
+            if let s = scope { yield &s.historyReadAgain } else { var scratch = false; yield &scratch }
+        }
+    }
+    var historyReadPasses: UInt64 {
+        get { scope?.historyReadPasses ?? 0 }
+        set { scope?.historyReadPasses = newValue }
+        _modify {
+            if let s = scope { yield &s.historyReadPasses } else { var scratch: UInt64 = 0; yield &scratch }
+        }
+    }
+    var historyReadWaiters: [(pass: UInt64, done: CheckedContinuation<Void, Never>)] {
+        get { scope?.historyReadWaiters ?? [] }
+        set { scope?.historyReadWaiters = newValue }
+        _modify {
+            if let s = scope { yield &s.historyReadWaiters } else { var scratch: [(pass: UInt64, done: CheckedContinuation<Void, Never>)] = []; yield &scratch }
+        }
+    }
+    var historyFlushScheduled: Bool {
+        get { scope?.historyFlushScheduled ?? false }
+        set { scope?.historyFlushScheduled = newValue }
+        _modify {
+            if let s = scope { yield &s.historyFlushScheduled } else { var scratch = false; yield &scratch }
+        }
+    }
+    var historyRefreshed: Set<ID16> {
+        get { scope?.historyRefreshed ?? [] }
+        set { scope?.historyRefreshed = newValue }
+        _modify {
+            if let s = scope { yield &s.historyRefreshed } else { var scratch: Set<ID16> = []; yield &scratch }
+        }
+    }
 
     // Sign-in and enrollment in progress.
-    /// Moves on with every sign-in and every erase: work begun under an older value stops
-    /// before it writes (a Sign Out during setup stays signed out).
-    var sessionEpoch = 0
+    /// Moves on with every sign-in, session end and erase: backed by the current session's generation.
+    var sessionEpoch: Int { Int(truncatingIfNeeded: current.key.generation) }
     /// Bumped whenever the vault is emptied (Delete Account, another account signed in): an answer
     /// that left before never writes into it after (`checkEndedAccount`).
     var vaultGeneration = 0
-    /// The one enrollment running; a second resume waits for it instead of starting another.
-    var enrollTask: Task<Void, any Error>?
-    var setupStep: MessagesSetupStep = .publishing
-    /// The account key the server's list is signed by and this phone lacks, while it asks: what
-    /// the watch below looks for in the Keychain.
-    var keyWanted: (account: ID16, key: Bytes32)?
-    /// Looks for `keyWanted` for as long as the ask is on screen, so a key that iCloud Keychain
-    /// brings late finishes setup by itself (docs/research/new-device-keys.md §3.1).
-    var keyWatch: Task<Void, Never>?
-    /// The next try of a setup the network stopped (`scheduleEnrollRetry`).
-    var enrollRetry: Task<Void, Never>?
-    /// Use Another Device's state (MessagesEngine+Join.swift).
-    var joins = JoinEngineState()
+    var enrollTask: Task<Void, any Error>? {
+        get { scope?.enrollTask }
+        set { scope?.enrollTask = newValue }
+        _modify {
+            if let s = scope { yield &s.enrollTask } else { var scratch: Task<Void, any Error>? = nil; yield &scratch }
+        }
+    }
+    var setupStep: MessagesSetupStep {
+        get { scope?.setupStep ?? .publishing }
+        set { scope?.setupStep = newValue }
+        _modify {
+            if let s = scope { yield &s.setupStep } else { var scratch: MessagesSetupStep = .publishing; yield &scratch }
+        }
+    }
+    var keyWanted: (account: ID16, key: Bytes32)? {
+        get { scope?.keyWanted }
+        set { scope?.keyWanted = newValue }
+        _modify {
+            if let s = scope { yield &s.keyWanted } else { var scratch: (account: ID16, key: Bytes32)? = nil; yield &scratch }
+        }
+    }
+    var keyWatch: Task<Void, Never>? {
+        get { scope?.keyWatch }
+        set { scope?.keyWatch = newValue }
+        _modify {
+            if let s = scope { yield &s.keyWatch } else { var scratch: Task<Void, Never>? = nil; yield &scratch }
+        }
+    }
+    var enrollRetry: Task<Void, Never>? {
+        get { scope?.enrollRetry }
+        set { scope?.enrollRetry = newValue }
+        _modify {
+            if let s = scope { yield &s.enrollRetry } else { var scratch: Task<Void, Never>? = nil; yield &scratch }
+        }
+    }
+    var joins: JoinEngineState {
+        get { scope?.joins ?? JoinEngineState() }
+        set { scope?.joins = newValue }
+        _modify {
+            if let s = scope { yield &s.joins } else { var scratch = JoinEngineState(); yield &scratch }
+        }
+    }
     /// Why the session ended (`MessagesSessionEnd`), until read or signed in again. Kept here
     /// too because an account deleted elsewhere leaves no session to keep it in.
     var endNotice: MessagesSessionEnd?
     /// The server refused this build (426): it stays so until Plain is updated (a new process).
     var updateRequired = false
-    /// Delete Account is running on this phone.
-    var deletingAccount = false
+    var deletingAccount: Bool {
+        get { scope?.deletingAccount ?? false }
+        set { scope?.deletingAccount = newValue }
+        _modify {
+            if let s = scope { yield &s.deletingAccount } else { var scratch = false; yield &scratch }
+        }
+    }
     /// The ids of sign-outs the server has not confirmed (their tokens are Keychain items), when
     /// there is no folder to keep them in (tests).
     var memorySignOuts: [String] = []
@@ -436,16 +921,34 @@ actor MessagesEngine: MessagesBackend {
     var joinedToForgetInMemory: Set<String> = []
     /// A sign-out's leftovers (`SignOutLeftovers`) by id, when there is no folder (tests).
     var memoryLeftovers: [String: Data] = [:]
-    /// Counts block changes (Block, Unblock, a `block` row): a block list read meanwhile is read
-    /// again (`syncBlocks`).
-    var blockChanges = 0
-    /// Block or Unblock calls under way: a list read during one may be older than its change.
-    var blocksInFlight = 0
-    /// A block list sync is running (`syncBlocks`): one at a time, because an older list applied
-    /// after a newer sync saved the restore mark would delete a block that went back up. A sync
-    /// asked for meanwhile (`blocksSyncAgain`) runs when it ends.
-    var blocksSync: Task<Void, Never>?
-    var blocksSyncAgain = false
+    var blockChanges: Int {
+        get { scope?.blockChanges ?? 0 }
+        set { scope?.blockChanges = newValue }
+        _modify {
+            if let s = scope { yield &s.blockChanges } else { var scratch = 0; yield &scratch }
+        }
+    }
+    var blocksInFlight: Int {
+        get { scope?.blocksInFlight ?? 0 }
+        set { scope?.blocksInFlight = newValue }
+        _modify {
+            if let s = scope { yield &s.blocksInFlight } else { var scratch = 0; yield &scratch }
+        }
+    }
+    var blocksSync: Task<Void, Never>? {
+        get { scope?.blocksSync }
+        set { scope?.blocksSync = newValue }
+        _modify {
+            if let s = scope { yield &s.blocksSync } else { var scratch: Task<Void, Never>? = nil; yield &scratch }
+        }
+    }
+    var blocksSyncAgain: Bool {
+        get { scope?.blocksSyncAgain ?? false }
+        set { scope?.blocksSyncAgain = newValue }
+        _modify {
+            if let s = scope { yield &s.blocksSyncAgain } else { var scratch = false; yield &scratch }
+        }
+    }
     /// A block list sync that could not finish (the network, a failed read or write): it goes
     /// again at the next connect, and after a rest when this phone's storage failed
     /// (`blocksRetry`, one at a time), until one finishes. Kept in the session file, not the
@@ -462,43 +965,85 @@ actor MessagesEngine: MessagesBackend {
             if newValue, !blocksOwedSaved { scheduleBlocksRetry() }
         }
     }
-    /// The session file holds `blocksSyncOwed` as it is now: the last write of it held.
-    var blocksOwedSaved = true
-    var blocksRetry: Task<Void, Never>?
+    var blocksOwedSaved: Bool {
+        get { scope?.blocksOwedSaved ?? true }
+        set { scope?.blocksOwedSaved = newValue }
+        _modify {
+            if let s = scope { yield &s.blocksOwedSaved } else { var scratch = true; yield &scratch }
+        }
+    }
+    var blocksRetry: Task<Void, Never>? {
+        get { scope?.blocksRetry }
+        set { scope?.blocksRetry = newValue }
+        _modify {
+            if let s = scope { yield &s.blocksRetry } else { var scratch: Task<Void, Never>? = nil; yield &scratch }
+        }
+    }
     /// The pass over pending sign-outs in progress: passes run one after another, and an
     /// enrollment waits for it (a reinstall's old entry must read as signed out first).
     var signOutTask: Task<Void, Never>?
     /// The server side of the last Sign Out, which runs after the erase.
     var leavingTask: Task<Void, Never>?
-    /// The prekey upkeep is running: one at a time (a second would take the first's new keys
-    /// for orphans).
-    var prekeyUpkeep = false
+    var prekeyUpkeep: Bool {
+        get { scope?.prekeyUpkeep ?? false }
+        set { scope?.prekeyUpkeep = newValue }
+        _modify {
+            if let s = scope { yield &s.prekeyUpkeep } else { var scratch = false; yield &scratch }
+        }
+    }
     /// "Sign in again" that reached another account: held until the person confirms (M10).
     var pendingSwitch: (signedIn: AuthWire.SignedIn, method: SignInMethod)?
     var signupTicket: String?
     var passkeyPurposes: [String: AuthPurpose] = [:]
-    /// The last share-profile check, held until its `add` (share-profile §3 "Staging").
-    var staged: [String: StagedCheck] = [:]
-    /// Conversations whose `request_accepted` row landed while `createDM` asked the server about
-    /// them: the accept wins over the "Requested" mark that the answer would set.
-    var acceptsWhileCreating: Set<ID16> = []
-    /// DMs whose `request_accepted` came while one of their items was being sent: a
-    /// `request_pending` that answer gets was given before the accept, so the item goes again at
-    /// once instead of waiting for an accept that already came (owner 2026-12-07: messages to
-    /// Gabriela stopped going).
-    var acceptsWhileSending: Set<ID16> = []
-    /// How many `request_accepted` rows each DM got this run. A photo's or file's reserve that is
-    /// refused `request_pending` compares the count from before it asked: an accept that came
-    /// meanwhile makes the refusal older than it, and the upload asks again instead of waiting.
-    var acceptCounts: [ID16: Int] = [:]
-    /// The connect's request recheck is running (`recheckRequests`): one pass at a time, so a
-    /// connection that drops and comes back quickly does not ask twice at once. A connect
-    /// meanwhile sets `requestRecheckAgain`, and one more pass follows.
-    var requestRecheckRunning = false
-    var requestRecheckAgain = false
-    /// Where the next recheck's window of waiting DMs starts (newest first): each connect looks
-    /// at the next ones, so a request older than the window is reached in turn.
-    var requestRecheckOffset = 0
+    var staged: [String: StagedCheck] {
+        get { scope?.staged ?? [:] }
+        set { scope?.staged = newValue }
+        _modify {
+            if let s = scope { yield &s.staged } else { var scratch: [String: StagedCheck] = [:]; yield &scratch }
+        }
+    }
+    var acceptsWhileCreating: Set<ID16> {
+        get { scope?.acceptsWhileCreating ?? [] }
+        set { scope?.acceptsWhileCreating = newValue }
+        _modify {
+            if let s = scope { yield &s.acceptsWhileCreating } else { var scratch: Set<ID16> = []; yield &scratch }
+        }
+    }
+    var acceptsWhileSending: Set<ID16> {
+        get { scope?.acceptsWhileSending ?? [] }
+        set { scope?.acceptsWhileSending = newValue }
+        _modify {
+            if let s = scope { yield &s.acceptsWhileSending } else { var scratch: Set<ID16> = []; yield &scratch }
+        }
+    }
+    var acceptCounts: [ID16: Int] {
+        get { scope?.acceptCounts ?? [:] }
+        set { scope?.acceptCounts = newValue }
+        _modify {
+            if let s = scope { yield &s.acceptCounts } else { var scratch: [ID16: Int] = [:]; yield &scratch }
+        }
+    }
+    var requestRecheckRunning: Bool {
+        get { scope?.requestRecheckRunning ?? false }
+        set { scope?.requestRecheckRunning = newValue }
+        _modify {
+            if let s = scope { yield &s.requestRecheckRunning } else { var scratch = false; yield &scratch }
+        }
+    }
+    var requestRecheckAgain: Bool {
+        get { scope?.requestRecheckAgain ?? false }
+        set { scope?.requestRecheckAgain = newValue }
+        _modify {
+            if let s = scope { yield &s.requestRecheckAgain } else { var scratch = false; yield &scratch }
+        }
+    }
+    var requestRecheckOffset: Int {
+        get { scope?.requestRecheckOffset ?? 0 }
+        set { scope?.requestRecheckOffset = newValue }
+        _modify {
+            if let s = scope { yield &s.requestRecheckOffset } else { var scratch = 0; yield &scratch }
+        }
+    }
     /// This phone passed the day from which an accept needs proof (`acceptNeedsProof`): never
     /// false again after, for any account on it. `Read`: its file was looked for; `Kept`: it is written.
     var acceptLatched = false
@@ -506,29 +1051,78 @@ actor MessagesEngine: MessagesBackend {
     var acceptLatchKept = false
     /// `FixedChoices.messagesAcceptProofRequiredFromMs`; tests move it.
     var acceptProofFrom = FixedChoices.messagesAcceptProofRequiredFromMs
-    /// One pass of `sendOwedAccepts` at a time.
-    var owedAcceptsRunning = false
-    /// Accounts whose earlier device lists this run fetched to check an old commit (`chain(of:)`),
-    /// and the fetches on their way, which a second caller waits for.
-    var listHistoryDone: Set<ID16> = []
-    var listHistoryFetches: [ID16: Task<Bool, Never>] = [:]
+    var owedAcceptsRunning: Bool {
+        get { scope?.owedAcceptsRunning ?? false }
+        set { scope?.owedAcceptsRunning = newValue }
+        _modify {
+            if let s = scope { yield &s.owedAcceptsRunning } else { var scratch = false; yield &scratch }
+        }
+    }
+    var listHistoryDone: Set<ID16> {
+        get { scope?.listHistoryDone ?? [] }
+        set { scope?.listHistoryDone = newValue }
+        _modify {
+            if let s = scope { yield &s.listHistoryDone } else { var scratch: Set<ID16> = []; yield &scratch }
+        }
+    }
+    var listHistoryFetches: [ID16: Task<Bool, Never>] {
+        get { scope?.listHistoryFetches ?? [:] }
+        set { scope?.listHistoryFetches = newValue }
+        _modify {
+            if let s = scope { yield &s.listHistoryFetches } else { var scratch: [ID16: Task<Bool, Never>] = [:]; yield &scratch }
+        }
+    }
 
     // Typing indicators (`MessagesEngine+Typing`). Memory only: nothing about typing is stored.
-    /// What this device last told each conversation about its own typing.
-    var typingOut: [ID16: TypingOut] = [:]
-    /// Who is typing in each conversation, by account.
-    var typingIn: [ID16: [ID16: TypingIn]] = [:]
-    /// The newest signal's time from each device in each conversation: an older or repeated one
-    /// is dropped (typing has no replay record).
-    var typingSeen: [TypingSource: UInt64] = [:]
-    var typingExpiry: Task<Void, Never>?
-    /// Which expiry task is the current one: one that was cancelled never clears its successor.
-    var typingExpiryRun = 0
-    /// When a sender's device list was last read for a typing signal from a device not known.
-    var typingListReads: [ID16: UInt64] = [:]
-    /// Senders whose message landed in the batch being processed: their bubbles leave when the
-    /// batch is published, with the message.
-    var typingEndedInBatch: [(conversation: ID16, account: ID16)] = []
+    var typingOut: [ID16: TypingOut] {
+        get { scope?.typingOut ?? [:] }
+        set { scope?.typingOut = newValue }
+        _modify {
+            if let s = scope { yield &s.typingOut } else { var scratch: [ID16: TypingOut] = [:]; yield &scratch }
+        }
+    }
+    var typingIn: [ID16: [ID16: TypingIn]] {
+        get { scope?.typingIn ?? [:] }
+        set { scope?.typingIn = newValue }
+        _modify {
+            if let s = scope { yield &s.typingIn } else { var scratch: [ID16: [ID16: TypingIn]] = [:]; yield &scratch }
+        }
+    }
+    var typingSeen: [TypingSource: UInt64] {
+        get { scope?.typingSeen ?? [:] }
+        set { scope?.typingSeen = newValue }
+        _modify {
+            if let s = scope { yield &s.typingSeen } else { var scratch: [TypingSource: UInt64] = [:]; yield &scratch }
+        }
+    }
+    var typingExpiry: Task<Void, Never>? {
+        get { scope?.typingExpiry }
+        set { scope?.typingExpiry = newValue }
+        _modify {
+            if let s = scope { yield &s.typingExpiry } else { var scratch: Task<Void, Never>? = nil; yield &scratch }
+        }
+    }
+    var typingExpiryRun: Int {
+        get { scope?.typingExpiryRun ?? 0 }
+        set { scope?.typingExpiryRun = newValue }
+        _modify {
+            if let s = scope { yield &s.typingExpiryRun } else { var scratch = 0; yield &scratch }
+        }
+    }
+    var typingListReads: [ID16: UInt64] {
+        get { scope?.typingListReads ?? [:] }
+        set { scope?.typingListReads = newValue }
+        _modify {
+            if let s = scope { yield &s.typingListReads } else { var scratch: [ID16: UInt64] = [:]; yield &scratch }
+        }
+    }
+    var typingEndedInBatch: [(conversation: ID16, account: ID16)] {
+        get { scope?.typingEndedInBatch ?? [] }
+        set { scope?.typingEndedInBatch = newValue }
+        _modify {
+            if let s = scope { yield &s.typingEndedInBatch } else { var scratch: [(conversation: ID16, account: ID16)] = []; yield &scratch }
+        }
+    }
 
     struct Listeners: Sendable {
         var events: [UUID: AsyncStream<MessagesBackendEvent>.Continuation] = [:]
@@ -556,6 +1150,8 @@ actor MessagesEngine: MessagesBackend {
         apiBaseURL = config.baseURL ?? config.server.apiBaseURL
         clientHeader = config.clientHeader
         api = MessagesAPI(baseURL: config.baseURL ?? config.server.apiBaseURL, clientHeader: config.clientHeader, transport: config.transport)
+        current = AccountSession(key: SessionKey(engine: ObjectIdentifier(MessagesEngine.self), generation: 0))
+        current = AccountSession(key: SessionKey(engine: ObjectIdentifier(self), generation: 0))
     }
 
     var nowMs: UInt64 { config.now() }
@@ -569,25 +1165,32 @@ actor MessagesEngine: MessagesBackend {
             continuation.onTermination = { [weak self] _ in
                 self?.listeners.withLock { $0.events[key] = nil }
             }
-            Task { [weak self] in
-                await self?.publishInitialState(to: continuation)
+            MessagesEngine.$bound.withValue(nil) {
+                LifecycleGateContext.$heldEngines.withValue([]) {
+                    _ = Task { [weak self] in
+                        await self?.publishInitialState(to: continuation)
+                    }
+                }
             }
         }
     }
 
     private func publishInitialState(to continuation: AsyncStream<MessagesBackendEvent>.Continuation) async {
         await boot()
-        continuation.yield(.account(accountState))
-        continuation.yield(.connection(connection))
-        continuation.yield(.signInMethod(session.flatMap { SignInMethod(rawValue: $0.method) }))
-        continuation.yield(.profile(currentProfile))
-        continuation.yield(.bannedRule(session?.bannedRule))
-        continuation.yield(.setupStep(setupStep))
-        continuation.yield(.sessionEnd(endNotice))
-        await publishAll()
+        await withSession(orElse: ()) {
+            continuation.yield(.account(accountState))
+            continuation.yield(.connection(connection))
+            continuation.yield(.signInMethod(session.flatMap { SignInMethod(rawValue: $0.method) }))
+            continuation.yield(.profile(currentProfile))
+            continuation.yield(.bannedRule(session?.bannedRule))
+            continuation.yield(.setupStep(setupStep))
+            continuation.yield(.sessionEnd(endNotice))
+            await publishAll()
+        }
     }
 
     func emit(_ event: MessagesBackendEvent) {
+        guard scope != nil else { return }
         let targets = listeners.withLock { $0.events }
         for c in targets.values { c.yield(event) }
         if case .account(let state) = event { noteSettingUpForExtensions(state) }
@@ -622,6 +1225,7 @@ actor MessagesEngine: MessagesBackend {
     }
 
     func setConnection(_ value: MessagesConnection) {
+        guard scope != nil else { return }
         guard connection != value else { return }
         connection = value
         emit(.connection(value))
@@ -639,7 +1243,8 @@ actor MessagesEngine: MessagesBackend {
     /// the session is on disk (a session's end, before its token goes) checks it.
     @discardableResult
     func saveSession() -> Bool {
-        guard let session else {
+        guard let s = scope else { return false }
+        guard let session = s.stored else {
             memorySession = nil
             guard let sessionURL, FileManager.default.fileExists(atPath: sessionURL.path) else { return true }
             return (try? FileManager.default.removeItem(at: sessionURL)) != nil
@@ -667,7 +1272,15 @@ actor MessagesEngine: MessagesBackend {
     func boot() async {
         // A second caller waits for the boot in progress (its store opening), never returns
         // before it: a background launch's first call may be a notification's reply.
-        if bootTask == nil { bootTask = MessagesEngine.$batchEpoch.withValue(nil) { Task { await self.bootOnce() } } }
+        if bootTask == nil {
+            bootTask = MessagesEngine.$bound.withValue(nil) {
+                MessagesEngine.$batchEpoch.withValue(nil) {
+                    LifecycleGateContext.$heldEngines.withValue([]) {
+                        Task { await self.bootOnce() }
+                    }
+                }
+            }
+        }
         await bootTask?.value
     }
 
@@ -675,8 +1288,8 @@ actor MessagesEngine: MessagesBackend {
         guard !booted else { return }
         booted = true
         let data = sessionURL.flatMap { try? Data(contentsOf: $0) } ?? memorySession
-        session = data.flatMap { try? JSONDecoder().decode(StoredSession.self, from: $0) }
-        endNotice = session?.ended
+        current.stored = data.flatMap { try? JSONDecoder().decode(StoredSession.self, from: $0) }
+        endNotice = current.stored?.ended
         // Read apart from a failure: only a token that is surely gone says the session is over.
         let read = Result { try config.secrets.read(.session) }
         let raw = (try? read.get()).flatMap { $0 }
@@ -689,8 +1302,8 @@ actor MessagesEngine: MessagesBackend {
         // The launch's sweep (reset-extra-inventory.md): whatever an older build left where the
         // steps below and later may destroy it is in the vault first. A failure is tried again
         // by each of those steps, which destroy nothing without it.
-        do { try sweepTokens() } catch { Self.logFailure("messages.resetProof", error) }
-        guard session != nil else { return }
+        do { try Self.$bound.withValue(current.key) { try sweepTokens() } } catch { Self.logFailure("messages.resetProof", error) }
+        guard current.stored != nil else { return }
         // A Sign Out keeps its token as pending before it erases anything: a session whose token
         // is pending was being signed out when the app stopped, so the erase finishes now.
         if signingOut {
@@ -698,58 +1311,72 @@ actor MessagesEngine: MessagesBackend {
             // counts as ended, so its token is never used again, and the next start, sign-in or
             // Sign Out sweeps it and finishes.
             if !runLifecycleSync(.signOut) {
-                session?.invalid = true
-                saveSession()
+                current.stored?.invalid = true
+                Self.$bound.withValue(current.key) { saveSession() }
             }
             return
         }
         // An ended session's token is never used again (a reset proof may still sit there).
-        token = session?.invalid == true ? nil : raw.map { Base64URL.encode($0) }
-        if token == nil {
+        current.token = current.stored?.invalid == true ? nil : raw.map { Base64URL.encode($0) }
+        if current.token == nil {
             // A session whose token is gone though nothing marked its end (an erase that could
             // not delete the session's file): its scan's checkpoint goes with it, so a key a scan
             // brought never serves a later sign-in on its word (review adv24).
-            if case .success(nil) = read, session?.invalid != true {
-                session?.dropJoinCheckpoint()
-                session?.invalid = true
-                saveSession()
+            if case .success(nil) = read, current.stored?.invalid != true {
+                current.stored?.dropJoinCheckpoint()
+                current.stored?.invalid = true
+                Self.$bound.withValue(current.key) { saveSession() }
             }
-            session?.invalid = true
+            current.stored?.invalid = true
         }
         // The ask was on screen when Plain last ran: it is there again at once.
-        if session?.enrolled != true, session?.keyAsked == true { setupStep = .keyMissing }
-        if session?.enrolled == true { await openEnrolledStore() }
+        if current.stored?.enrolled != true, current.stored?.keyAsked == true { current.setupStep = .keyMissing }
+        if current.stored?.enrolled == true { await openEnrolledStore() }
     }
 
     /// Opens the store of an enrolled device and checks that it belongs to the keys in the
     /// Keychain (storage S11 "At every open"). A store without its keys cannot be used: the
     /// device enrolls again as a new device.
     private func openEnrolledStore() async {
-        guard let session, let account = ID16(uuidString: session.accountID),
-              let device = session.deviceID.flatMap(ID16.init(uuidString:)),
+        let bootKey = current.key
+        guard let stored = current.stored, let account = ID16(uuidString: stored.accountID),
+              let device = stored.deviceID.flatMap(ID16.init(uuidString:)),
               let key = try? config.secrets.deviceKey()
         else {
-            self.session?.enrolled = false
+            current.stored?.enrolled = false
             return
         }
+        var opened: MessagesStore?
         do {
-            let store = try openStore()
-            let hash = try await store.read { db in try Data.fetchOne(db, sql: "SELECT device_key_hash FROM account WHERE id = 1") }
+            let raw = try openStore()
+            opened = raw
+            current.provisionalStores.append(raw)
+            let hash = try await raw.read { db in try Data.fetchOne(db, sql: "SELECT device_key_hash FROM account WHERE id = 1") }
+            guard current.key == bootKey, current.live else { return }
+            current.provisionalStores.removeAll { $0 === raw }
             guard hash == Crypto.sha256(key.publicKey.raw).raw else {
                 Self.log.error("store does not match the device key; enrolling again")
-                store.close()
+                raw.close()
                 removeStoreFiles()
-                self.session?.enrolled = false
-                saveSession()
+                current.stored?.enrolled = false
+                Self.$bound.withValue(bootKey) { saveSession() }
                 return
             }
-            self.store = store
-            deviceKey = key
-            own = OwnIdentity(account: account, device: device, handle: session.handle)
-            writeSessionFile(signedIn: true)
+            Self.$bound.withValue(bootKey) {
+                self.store = SessionStore(base: raw)
+                deviceKey = key
+                own = OwnIdentity(account: account, device: device, handle: stored.handle)
+                writeSessionFile(signedIn: true)
+            }
         } catch {
+            if let raw = opened, current.key == bootKey, current.live {
+                current.provisionalStores.removeAll { $0 === raw }
+                raw.close()
+            }
             Self.logFailure("messages.storeOpen", error)
-            self.session?.enrolled = false
+            if current.key == bootKey, current.live {
+                current.stored?.enrolled = false
+            }
         }
     }
 
@@ -774,33 +1401,41 @@ actor MessagesEngine: MessagesBackend {
             // A sign-out the server never heard of, then the start's owed clean-up and ended-token
             // status checks (review M15, N15, auth §7.8), run in order so the pending retry and
             // status checks never race on the same token.
-            MessagesEngine.$batchEpoch.withValue(nil) {
-                _ = Task {
-                    await self.retryPendingSignOut()
-                    await self.checkEndedAccount()
+            MessagesEngine.$bound.withValue(nil) {
+                MessagesEngine.$batchEpoch.withValue(nil) {
+                    LifecycleGateContext.$heldEngines.withValue([]) {
+                        _ = Task {
+                            await self.retryPendingSignOut()
+                            await self.checkEndedAccount()
+                        }
+                    }
                 }
             }
-            if session?.banned == true, token != nil { Task { _ = try? await self.banRule() } }
-            // The Share extension heard the server refuse the session: Plain asks it too.
-            Task { await self.checkSessionEndMark() }
-            // The extensions' copy, written again at each return to Plain: the Share sheet lists
-            // from it while Plain is in the background, so it is never older than this run.
-            Task { await self.writeTrustSnapshotIfNeeded(force: true) }
-            await resume()
-            // Back from the background with a conversation still on screen: what came meanwhile
-            // is read, and its signal runs again.
-            if let visible = visibleConversation {
-                await markRead(conversationID: visible.uuidString)
-                startVisibleSignal()
+            await withSession(orElse: ()) {
+                if session?.banned == true, token != nil { Task { _ = try? await self.banRule() } }
+                // The Share extension heard the server refuse the session: Plain asks it too.
+                Task { await self.checkSessionEndMark() }
+                // The extensions' copy, written again at each return to Plain: the Share sheet lists
+                // from it while Plain is in the background, so it is never older than this run.
+                Task { await self.writeTrustSnapshotIfNeeded(force: true) }
+                await resume()
+                // Back from the background with a conversation still on screen: what came meanwhile
+                // is read, and its signal runs again.
+                if let visible = visibleConversation {
+                    await markRead(conversationID: visible.uuidString)
+                    startVisibleSignal()
+                }
             }
         } else {
-            // Before the stream goes: "stopped" to whoever sees this account typing.
-            await stopAllTyping()
-            streamTask?.cancel()
-            streamTask = nil
-            visibleTask?.cancel()
-            visibleTask = nil
-            setConnection(.offline)
+            await withSession(orElse: ()) {
+                // Before the stream goes: "stopped" to whoever sees this account typing.
+                await stopAllTyping()
+                streamTask?.cancel()
+                streamTask = nil
+                visibleTask?.cancel()
+                visibleTask = nil
+                setConnection(.offline)
+            }
         }
     }
 
@@ -851,10 +1486,12 @@ actor MessagesEngine: MessagesBackend {
         else { return }
         let epoch = sessionEpoch, sleep = config.sleep
         enrollRetry = MessagesEngine.$batchEpoch.withValue(nil) {
-            Task { [weak self] in
-                await sleep(delay)
-                guard !Task.isCancelled else { return }
-                await self?.retryEnrollment(epoch: epoch)
+            LifecycleGateContext.$heldEngines.withValue([]) {
+                Task { [weak self] in
+                    await sleep(delay)
+                    guard !Task.isCancelled else { return }
+                    await self?.retryEnrollment(epoch: epoch)
+                }
             }
         }
     }
@@ -875,18 +1512,32 @@ actor MessagesEngine: MessagesBackend {
     /// from here (review 127-1: a server refusing every status call would be asked without end).
     func handleSessionError(_ error: any Error, token used: String? = nil, asksRule: Bool = true) {
         guard let error = error as? APIError, let code = error.code else { return }
+        if code == "upgrade_required" {
+            // Kept: later events must not flip the screen back (account minors).
+            guard !updateRequired else { return }
+            updateRequired = true
+            Self.$bound.withValue(current.key) {
+                stopLoops()
+                emitAccount()
+            }
+            return
+        }
         // Only "this build is too old" holds whatever session the call carried.
-        if let used, used != token, code != "upgrade_required" { return }
+        guard let s = scope else { return }
+        if let used, used != s.token { return }
         switch code {
         case "session_invalid":
-            guard session != nil, session?.invalid != true else { return }
+            guard s.stored != nil, s.stored?.invalid != true else { return }
             let reason = Self.endReason(error)
             if reason == .accountDeleted {
                 // Deleted from another device (or this one's answer was lost): everything this
                 // device holds for the account goes, the account key too (review M14).
                 // At once, with no suspension: exactly the account this answer was about.
-                MessagesEngine.$batchEpoch.withValue(nil) {
-                    _ = runLifecycleSync(.deleteAccount, notice: deletingAccount ? nil : .accountDeleted)
+                let deleting = s.deletingAccount
+                MessagesEngine.$bound.withValue(nil) {
+                    MessagesEngine.$batchEpoch.withValue(nil) {
+                        _ = runLifecycleSync(.deleteAccount, notice: deleting ? nil : .accountDeleted)
+                    }
                 }
                 return
             }
@@ -925,16 +1576,24 @@ actor MessagesEngine: MessagesBackend {
             // and delete `.session` only once the vault has recorded it and the session file saved.
             if let token, let raw = Base64URL.decode(token), let tokenID = AccountLifecycle.tokenID(of: raw) {
                 let word = Self.word(error, bare: .cannotSay)
-                MessagesEngine.$batchEpoch.withValue(nil) {
-                    _ = runLifecycleSync(
-                        .sessionEnded(tokenID: tokenID, word: word, sessionSaved: sessionSaved),
-                        endedTokenRaw: raw
-                    )
+                MessagesEngine.$bound.withValue(nil) {
+                    MessagesEngine.$batchEpoch.withValue(nil) {
+                        _ = runLifecycleSync(
+                            .sessionEnded(tokenID: tokenID, word: word, sessionSaved: sessionSaved),
+                            endedTokenRaw: raw
+                        )
+                    }
                 }
             }
-            token = nil
-            stopLoops()
-            emitAccount()
+            let ended = replaceSession(.ended) { old, new in
+                new.stored = old.stored
+                new.own = old.own
+                new.store = old.store.map { SessionStore(base: $0.base) }
+            }
+            Self.$bound.withValue(ended.key) {
+                stopLoops()
+                emitAccount()
+            }
         case "account_banned":
             // A fact newer than any status ask under way, each time the server says it: their
             // answers say nothing now.
@@ -942,20 +1601,22 @@ actor MessagesEngine: MessagesBackend {
             statusApplied = statusAsks
             guard session?.banned != true else {
                 // A rule ask this refusal overtook is asked again: the ban shows its rule.
-                if asksRule, session?.bannedRule == nil { Task { _ = try? await self.banRule() } }
+                if asksRule, session?.bannedRule == nil {
+                    LifecycleGateContext.$heldEngines.withValue([]) {
+                        _ = Task { _ = try? await self.banRule() }
+                    }
+                }
                 return
             }
             session?.banned = true
             saveSession()
             stopLoops()
             emitAccount()
-            if asksRule { Task { _ = try? await self.banRule() } }
-        case "upgrade_required":
-            // Kept: later events must not flip the screen back (account minors).
-            guard !updateRequired else { return }
-            updateRequired = true
-            stopLoops()
-            emitAccount()
+            if asksRule {
+                LifecycleGateContext.$heldEngines.withValue([]) {
+                    _ = Task { _ = try? await self.banRule() }
+                }
+            }
         default: break
         }
     }
@@ -1060,16 +1721,19 @@ actor MessagesEngine: MessagesBackend {
     }
 
     nonisolated func authorizedData(for request: URLRequest) async throws -> (Data, HTTPURLResponse) {
-        guard let token = await boundToken() else { throw MessagesError.notSignedIn }
-        var request = request
-        request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
-        request.setValue(clientHeader, forHTTPHeaderField: "Plain-Client")
-        let data: Data, response: HTTPURLResponse
-        do { (data, response) = try await config.transport.data(for: request) } catch { throw MessagesError.offline }
-        if response.statusCode == 401 || response.statusCode == 403 || response.statusCode == 426 {
-            await handleSessionError(MessagesAPI.error(status: response.statusCode, data: data, response: response), token: token)
+        guard let (key, token) = await boundSessionToken() else { throw MessagesError.notSignedIn }
+        return try await Self.$bound.withValue(key) {
+            var request = request
+            request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
+            request.setValue(clientHeader, forHTTPHeaderField: "Plain-Client")
+            let data: Data, response: HTTPURLResponse
+            do { (data, response) = try await config.transport.data(for: request) } catch { throw MessagesError.offline }
+            if response.statusCode == 401 || response.statusCode == 403 || response.statusCode == 426 {
+                await handleSessionError(MessagesAPI.error(status: response.statusCode, data: data, response: response), token: token)
+            }
+            guard await isSessionLive(key) else { throw MessagesError.notSignedIn }
+            return (data, response)
         }
-        return (data, response)
     }
 
     /// Any session's token, bound to this device or not, banned too: the routes that take one
@@ -1077,35 +1741,48 @@ actor MessagesEngine: MessagesBackend {
     /// for every call; nothing else does. A transport error comes back as it is, so the caller
     /// tells no connection (offline) from a timeout on a working one (try again).
     nonisolated func accountData(for request: URLRequest) async throws -> (Data, HTTPURLResponse) {
-        guard let token = await sessionToken() else { throw MessagesError.notSignedIn }
-        var request = request
-        request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
-        request.setValue(clientHeader, forHTTPHeaderField: "Plain-Client")
-        let data: Data, response: HTTPURLResponse
-        do {
-            // Bounded (review 121-1): a body past it throws as it arrives, as a timeout does.
-            (data, response) = try await config.transport.data(for: request, limit: FixedChoices.noticesAnswerBytes)
-        } catch let error as URLError {
-            throw error
-        } catch {
-            throw MessagesError.offline
+        guard let (key, token) = await anySessionToken() else { throw MessagesError.notSignedIn }
+        return try await Self.$bound.withValue(key) {
+            var request = request
+            request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
+            request.setValue(clientHeader, forHTTPHeaderField: "Plain-Client")
+            let data: Data, response: HTTPURLResponse
+            do {
+                // Bounded (review 121-1): a body past it throws as it arrives, as a timeout does.
+                (data, response) = try await config.transport.data(for: request, limit: FixedChoices.noticesAnswerBytes)
+            } catch let error as URLError {
+                throw error
+            } catch {
+                throw MessagesError.offline
+            }
+            if response.statusCode == 401 || response.statusCode == 426 {
+                await handleSessionError(MessagesAPI.error(status: response.statusCode, data: data, response: response), token: token)
+            }
+            guard await isSessionLive(key) else { throw MessagesError.notSignedIn }
+            return (data, response)
         }
-        if response.statusCode == 401 || response.statusCode == 426 {
-            await handleSessionError(MessagesAPI.error(status: response.statusCode, data: data, response: response), token: token)
-        }
-        return (data, response)
     }
 
-    private func sessionToken() async -> String? {
+    private func anySessionToken() async -> (SessionKey, String)? {
         await boot()
-        guard let session, !session.invalid else { return nil }
-        return token
+        let key = Self.bound ?? current.key
+        return Self.$bound.withValue(key) {
+            guard let s = scope, let stored = s.stored, !stored.invalid, let token = s.token else { return nil }
+            return (key, token)
+        }
     }
 
-    private func boundToken() async -> String? {
+    private func boundSessionToken() async -> (SessionKey, String)? {
         await boot()
-        guard let session, session.enrolled, !session.invalid else { return nil }
-        return token
+        let key = Self.bound ?? current.key
+        return Self.$bound.withValue(key) {
+            guard let s = scope, let stored = s.stored, stored.enrolled, !stored.invalid, let token = s.token else { return nil }
+            return (key, token)
+        }
+    }
+
+    private func isSessionLive(_ key: SessionKey) -> Bool {
+        current.key == key && current.live
     }
 }
 

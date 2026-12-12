@@ -60,25 +60,27 @@ extension MessagesEngine {
     /// still on its way.
     func sendDueNow(within seconds: TimeInterval) async -> Bool {
         await boot()
-        guard store != nil, token != nil, session?.enrolled == true else { return false }
-        let deadline = ContinuousClock.now + .seconds(seconds)
-        // The drain runs beside the wait, so the deadline bounds the wait even when a send is
-        // slow; at the deadline it is cancelled (an item cut off mid-send stays in the outbox).
-        let drain = MessagesEngine.$batchEpoch.withValue(nil) {
-            Task { [weak self] in
-                while !Task.isCancelled {
-                    // A drain already running (the active loop's) is asked to look again instead.
-                    await self?.drainOutbox()
-                    guard let self, await self.dueMessages() > 0 else { return }
-                    try? await Task.sleep(for: .milliseconds(200))
+        return await withSession(orElse: false) {
+            guard store != nil, token != nil, session?.enrolled == true else { return false }
+            let deadline = ContinuousClock.now + .seconds(seconds)
+            // The drain runs beside the wait, so the deadline bounds the wait even when a send is
+            // slow; at the deadline it is cancelled (an item cut off mid-send stays in the outbox).
+            let drain = MessagesEngine.$batchEpoch.withValue(nil) {
+                Task { [weak self] in
+                    while !Task.isCancelled {
+                        // A drain already running (the active loop's) is asked to look again instead.
+                        await self?.drainOutbox()
+                        guard let self, await self.dueMessages() > 0 else { return }
+                        try? await Task.sleep(for: .milliseconds(200))
+                    }
                 }
             }
+            while ContinuousClock.now < deadline, !Task.isCancelled, await dueMessages() > 0 {
+                try? await Task.sleep(for: .milliseconds(100))
+            }
+            drain.cancel()
+            return await dueMessages() == 0
         }
-        while ContinuousClock.now < deadline, !Task.isCancelled, await dueMessages() > 0 {
-            try? await Task.sleep(for: .milliseconds(100))
-        }
-        drain.cancel()
-        return await dueMessages() == 0
     }
 
     /// Own messages that are due or on their way (not held for an accept, not failed).

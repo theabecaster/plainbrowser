@@ -114,11 +114,18 @@ extension MessagesEngine {
             }
             return false
         }) ?? false
-        if needsUpload {
-            if !photoUploadQueue.contains(conversation) { photoUploadQueue.append(conversation) }
-            if withMessage { photoUploadsWithMessage.insert(conversation) }
-            if !photoUploading {
-                MessagesEngine.$batchEpoch.withValue(nil) { _ = Task { await self.runPhotoUploads() } }
+        if needsUpload, let s = scope {
+            if !s.photoUploadQueue.contains(conversation) { s.photoUploadQueue.append(conversation) }
+            if withMessage { s.photoUploadsWithMessage.insert(conversation) }
+            if !s.photoUploading {
+                let key = s.key
+                Self.$bound.withValue(key) {
+                    MessagesEngine.$batchEpoch.withValue(nil) {
+                        LifecycleGateContext.$heldEngines.withValue([]) {
+                            _ = Task { await self.runPhotoUploads() }
+                        }
+                    }
+                }
             }
         }
         wakeOutbox()
@@ -158,7 +165,7 @@ extension MessagesEngine {
         let sent = try? await store.read { db in
             try db.int("SELECT profile_sent FROM conversation WHERE server_id = ?", [conversation.uuidString])
         }
-        guard currentBatchEpoch == epoch, self.store === store, self.token == startToken else { return }
+        guard currentBatchEpoch == epoch, store.sameBase(self.store), self.token == startToken else { return }
         if sent == 1 { return }
         var uploaded: Uploaded?
         do {
@@ -168,7 +175,7 @@ extension MessagesEngine {
             // name goes now and the photo at the next try (`checkProfilePhotos`).
             Self.logFailure("messages.profilePhotoUpload", error)
         }
-        guard currentBatchEpoch == epoch, self.store === store, self.token == startToken else { return }
+        guard currentBatchEpoch == epoch, store.sameBase(self.store), self.token == startToken else { return }
         // Changed while it went up: decide again with the new one.
         guard photoForFriends()?.hash == photo.hash, let session else {
             await sendProfileIfNeeded(conversation)
@@ -214,7 +221,7 @@ extension MessagesEngine {
                 try db.execute(sql: "UPDATE conversation SET profile_sent = 2 WHERE id = ?", arguments: [rowID])
             }
         }
-        if currentBatchEpoch == epoch, self.store === store, self.token == startToken { wakeOutbox() }
+        if currentBatchEpoch == epoch, store.sameBase(self.store), self.token == startToken { wakeOutbox() }
     }
 
     /// At a connect, at most every `messagesProfilePhotoCheck`: photos owed to conversations (a

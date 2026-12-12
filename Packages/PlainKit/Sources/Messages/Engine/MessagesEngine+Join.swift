@@ -60,25 +60,27 @@ extension MessagesEngine {
 
     /// Asks the server whether a scan can work for this phone (the card's Use Another Device).
     func refreshJoinAvailability() async {
-        guard let token, let session, !session.enrolled, session.handle != nil else {
-            setJoinAvailability(.none)
-            return
-        }
-        let epoch = sessionEpoch
-        joins.availabilityAsk += 1
-        let ask = joins.availabilityAsk
-        do {
-            let status: Wire.JoinStatus = try await api.call("GET", "/v1/account/joins/status", token: token)
-            guard sessionEpoch == epoch, self.token == token, joins.availabilityAsk == ask else { return }
-            switch status.canJoin {
-            case "ready": setJoinAvailability(.ready)
-            case "update": setJoinAvailability(.update)
-            default: setJoinAvailability(.none)
+        await withSession(orElse: ()) {
+            guard let token, let session, !session.enrolled, session.handle != nil else {
+                setJoinAvailability(.none)
+                return
             }
-        } catch {
-            // An older server (404) or no answer: nothing is offered that may not work.
-            guard sessionEpoch == epoch, self.token == token, joins.availabilityAsk == ask else { return }
-            if error.status == 404 || error.status == 403 { setJoinAvailability(.none) }
+            let epoch = sessionEpoch
+            joins.availabilityAsk += 1
+            let ask = joins.availabilityAsk
+            do {
+                let status: Wire.JoinStatus = try await api.call("GET", "/v1/account/joins/status", token: token)
+                guard sessionEpoch == epoch, self.token == token, joins.availabilityAsk == ask else { return }
+                switch status.canJoin {
+                case "ready": setJoinAvailability(.ready)
+                case "update": setJoinAvailability(.update)
+                default: setJoinAvailability(.none)
+                }
+            } catch {
+                // An older server (404) or no answer: nothing is offered that may not work.
+                guard sessionEpoch == epoch, self.token == token, joins.availabilityAsk == ask else { return }
+                if error.status == 404 || error.status == 403 { setJoinAvailability(.none) }
+            }
         }
     }
 
@@ -102,16 +104,22 @@ extension MessagesEngine {
 
     /// The code screen opened: register a code, keep it live, and read the answer.
     func startJoinCode(isPad: Bool) {
-        joins.task?.cancel()
-        joins.run += 1
-        joins.isPad = isPad
-        setJoinCode(.starting)
-        let interval = Signposts.signposter.beginInterval(Signposts.joinCodeShown)
-        let run = joins.run, epoch = sessionEpoch
-        joins.task = MessagesEngine.$batchEpoch.withValue(nil) {
-            Task { [weak self] in
-                await self?.runJoin(run: run, epoch: epoch)
-                Signposts.signposter.endInterval(Signposts.joinCodeShown, interval)
+        guard let s = scope else { return }
+        let key = s.key
+        Self.$bound.withValue(key) {
+            joins.task?.cancel()
+            joins.run += 1
+            joins.isPad = isPad
+            setJoinCode(.starting)
+            let interval = Signposts.signposter.beginInterval(Signposts.joinCodeShown)
+            let run = joins.run, epoch = sessionEpoch
+            joins.task = MessagesEngine.$batchEpoch.withValue(nil) {
+                LifecycleGateContext.$heldEngines.withValue([]) {
+                    Task { [weak self] in
+                        await self?.runJoin(run: run, epoch: epoch)
+                        Signposts.signposter.endInterval(Signposts.joinCodeShown, interval)
+                    }
+                }
             }
         }
     }
@@ -124,16 +132,18 @@ extension MessagesEngine {
     /// The code screen closed (Cancel, Plain left the front): its joins end on the server too, so
     /// the other devices' rows go. A key already being set up is left to finish.
     func stopJoinCode() async {
-        if case .bringing = joins.code { return }
-        joins.task?.cancel()
-        joins.task = nil
-        joins.run += 1
-        let ended = joins.active
-        joins.active = []
-        setJoinCode(.idle)
-        guard let token else { return }
-        for join in ended {
-            try? await api.run("DELETE", "/v1/account/joins/\(Base64URL.encode(join.code.join.bytes))?reason=cancelled", token: token)
+        await withSession(orElse: ()) {
+            if case .bringing = joins.code { return }
+            joins.task?.cancel()
+            joins.task = nil
+            joins.run += 1
+            let ended = joins.active
+            joins.active = []
+            setJoinCode(.idle)
+            guard let token else { return }
+            for join in ended {
+                try? await api.run("DELETE", "/v1/account/joins/\(Base64URL.encode(join.code.join.bytes))?reason=cancelled", token: token)
+            }
         }
     }
 
@@ -438,6 +448,12 @@ extension MessagesEngine {
     /// The account's codes on screen elsewhere, for a device that opens Plain after the event or
     /// whose stream was down when it came (`join` events are never stored, api §6).
     func refreshLiveJoins() async {
+        await withSession(orElse: ()) {
+            await performRefreshLiveJoins()
+        }
+    }
+
+    private func performRefreshLiveJoins() async {
         guard let token, session?.enrolled == true else { return }
         let epoch = sessionEpoch
         // A `join` or `join_ended` event that arrives while the list is on its way is newer than
@@ -522,6 +538,12 @@ extension MessagesEngine {
 
     /// A scanned code: what the person is asked to allow, or why not.
     func inspectJoin(text: String) async throws(JoinRefusal) -> JoinRequest {
+        try await withSession(orThrow: JoinRefusal.signedOut) { () async throws(JoinRefusal) -> JoinRequest in
+            try await performInspectJoin(text: text)
+        }
+    }
+
+    private func performInspectJoin(text: String) async throws(JoinRefusal) -> JoinRequest {
         guard let code = DeviceJoin.Code(text: text) else { throw .failed }
         guard let token, let session, let account = ID16(uuidString: session.accountID) else { throw .signedOut }
         guard code.account == account else { throw .otherAccount }
@@ -545,6 +567,12 @@ extension MessagesEngine {
 
     /// Allow (after Face ID): seals the key to the code and waits for the new device to join.
     func allowJoin(_ request: JoinRequest) async throws(JoinRefusal) -> JoinOutcome {
+        try await withSession(orThrow: JoinRefusal.signedOut) { () async throws(JoinRefusal) -> JoinOutcome in
+            try await performAllowJoin(request)
+        }
+    }
+
+    private func performAllowJoin(_ request: JoinRequest) async throws(JoinRefusal) -> JoinOutcome {
         guard let code = DeviceJoin.Code(text: request.text), Base64URL.encode(code.join.bytes) == request.joinID else { throw .failed }
         guard let token, let session, let account = ID16(uuidString: session.accountID), session.enrolled else { throw .signedOut }
         guard code.account == account else { throw .otherAccount }

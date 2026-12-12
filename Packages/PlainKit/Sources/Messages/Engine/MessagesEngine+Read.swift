@@ -75,29 +75,36 @@ extension MessagesEngine {
     /// detached task that calls this: that task does not carry the round's mark, so it would
     /// wait for a round that cannot start until the one awaiting it ends.
     func publishAll() async {
-        publishRequested &+= 1
-        let mine = publishRequested
+        guard let s = scope else { return }
+        let key = s.key
+        s.publishRequested &+= 1
+        let mine = s.publishRequested
         // The pump runs if it does not: a task started during a round carries the round's mark
         // with it (`Task {}` inherits it) and may call this long after that round and the pump
         // ended. The mark only means "do not wait".
-        if publishPump == nil {
-            publishPump = Task { await MessagesEngine.$batchEpoch.withValue(nil) { await self.pumpPublishes() } }
+        if s.publishPump == nil {
+            s.publishPump = Self.$bound.withValue(key) {
+                LifecycleGateContext.$heldEngines.withValue([]) {
+                    Task { await MessagesEngine.$batchEpoch.withValue(nil) { await self.pumpPublishes() } }
+                }
+            }
         }
         if PublishRound.inside { return }
-        await withCheckedContinuation { publishWaiters.append((target: mine, done: $0)) }
+        await withCheckedContinuation { s.publishWaiters.append((target: mine, done: $0)) }
     }
 
     /// The pump of `publishAll`: rounds, one after another, until every call is covered.
     private func pumpPublishes() async {
-        while publishCovered < publishRequested {
-            let target = publishRequested
+        while let s = scope, s.publishCovered < s.publishRequested {
+            let target = s.publishRequested
             await PublishRound.$inside.withValue(true) { await publishOnce() }
-            publishCovered = target
-            let ended = publishWaiters.filter { $0.target <= target }
-            publishWaiters.removeAll { $0.target <= target }
+            guard let s = scope else { return }
+            s.publishCovered = target
+            let ended = s.publishWaiters.filter { $0.target <= target }
+            s.publishWaiters.removeAll { $0.target <= target }
             for waiter in ended { waiter.done.resume() }
         }
-        publishPump = nil
+        scope?.publishPump = nil
     }
 
     /// One round of `publishAll`: one read transaction, then its lists.
@@ -336,7 +343,7 @@ extension MessagesEngine {
         // rows go, a push the extension starts reads that already (Codex code round 6).
         await writeTrustSnapshotIfNeeded()
         // Signed out meanwhile: nothing of that account goes out.
-        guard self.store === store, self.own?.account == own.account else { return }
+        guard store.sameBase(self.store), self.own?.account == own.account else { return }
         emit(.conversations(lists.conversations))
         emit(.requests(lists.requests))
         emit(.friends(lists.friends))
@@ -347,6 +354,12 @@ extension MessagesEngine {
     }
 
     func messages(conversationID: String, limit: Int) async -> (items: [MessageItem], hasEarlier: Bool, latestSeq: Int64) {
+        await withSession(orElse: ([], false, 0)) {
+            await loadMessages(conversationID: conversationID, limit: limit)
+        }
+    }
+
+    private func loadMessages(conversationID: String, limit: Int) async -> (items: [MessageItem], hasEarlier: Bool, latestSeq: Int64) {
         guard let store, let own else { return ([], false, 0) }
         let me = own.account.uuidString
         let now = nowMs
@@ -768,18 +781,20 @@ extension MessagesEngine {
     /// the queue is read once, then the store again.
     func conversationID(forPushThread thread: String) async -> String? {
         await boot()
-        guard !thread.isEmpty, let secret = (try? config.secrets.read(.pushSecret)) ?? nil else { return nil }
-        func find() async -> String? {
-            guard let store else { return nil }
-            let ids = (try? await store.read { db in
-                try String.fetchAll(db, sql: "SELECT server_id FROM conversation WHERE state != ?", arguments: [StoredConversationState.deleted.rawValue])
-            }) ?? []
-            return ids.first { ID16(uuidString: $0).map { PushRef.ref(pushSecret: secret, conversation: $0) } == thread }
+        return await withSession(orElse: nil) {
+            guard !thread.isEmpty, let secret = (try? config.secrets.read(.pushSecret)) ?? nil else { return nil }
+            func find() async -> String? {
+                guard let store else { return nil }
+                let ids = (try? await store.read { db in
+                    try String.fetchAll(db, sql: "SELECT server_id FROM conversation WHERE state != ?", arguments: [StoredConversationState.deleted.rawValue])
+                }) ?? []
+                return ids.first { ID16(uuidString: $0).map { PushRef.ref(pushSecret: secret, conversation: $0) } == thread }
+            }
+            if let found = await find() { return found }
+            guard token != nil, session?.enrolled == true else { return nil }
+            _ = await drainQueue()
+            return await find()
         }
-        if let found = await find() { return found }
-        guard token != nil, session?.enrolled == true else { return nil }
-        _ = await drainQueue()
-        return await find()
     }
 
     /// A notification reply waiting for its conversation (kept in the store, like everything
@@ -798,22 +813,24 @@ extension MessagesEngine {
     /// a connection finds it (`adoptWaitingReplies`). False when there is no store to keep it in.
     func keepNotificationReply(_ text: String, conversationID: String?, pushThread: String) async -> Bool {
         await boot()
-        guard let store else { return false }
-        let now = nowMs
-        // Not stored: false, and the caller says the reply was not sent.
-        let kept = await store.attempt("messages.keepReply") { db -> Bool in
-            if let conversation = conversationID.flatMap(ID16.init(uuidString:)), let id = try db.conversationRowID(conversation) {
-                try Self.appendDraft(text, conversationRow: id, nowMs: now, in: db)
+        return await withSession(orElse: false) {
+            guard let store else { return false }
+            let now = nowMs
+            // Not stored: false, and the caller says the reply was not sent.
+            let kept = await store.attempt("messages.keepReply") { db -> Bool in
+                if let conversation = conversationID.flatMap(ID16.init(uuidString:)), let id = try db.conversationRowID(conversation) {
+                    try Self.appendDraft(text, conversationRow: id, nowMs: now, in: db)
+                    return true
+                }
+                guard !pushThread.isEmpty else { return false }
+                var waiting = try db.engineValue(Self.waitingRepliesKey).flatMap { try? JSONDecoder().decode([WaitingReply].self, from: $0) } ?? []
+                waiting.append(WaitingReply(thread: pushThread, text: text, at: now))
+                try db.setEngineValue(Self.waitingRepliesKey, try JSONEncoder().encode(waiting))
                 return true
             }
-            guard !pushThread.isEmpty else { return false }
-            var waiting = try db.engineValue(Self.waitingRepliesKey).flatMap { try? JSONDecoder().decode([WaitingReply].self, from: $0) } ?? []
-            waiting.append(WaitingReply(thread: pushThread, text: text, at: now))
-            try db.setEngineValue(Self.waitingRepliesKey, try JSONEncoder().encode(waiting))
-            return true
+            if kept == true { await publishAll() }
+            return kept == true
         }
-        if kept == true { await publishAll() }
-        return kept == true
     }
 
     /// Replies kept for a conversation not known yet become its draft once it is here (after a

@@ -13,7 +13,7 @@ extension MessagesEngine: HandoffOutbox {
     /// offering to send. Only `ended` changing keeps the generation: what the extension saved
     /// waits for the account (a ban can be lifted) rather than being dropped.
     func writeSessionFile(signedIn: Bool) {
-        guard let files = config.shared else { return }
+        guard scope != nil, let files = config.shared else { return }
         let previous = MessagesSessionFile.read(files.session)
         let account = signedIn ? own?.account : nil, device = signedIn ? own?.device : nil
         let ended = signedIn ? sharedEnded : nil
@@ -286,6 +286,17 @@ extension MessagesEngine: HandoffOutbox {
     }
 
     private func importHandoff(
+        clientID: String, message: OutgoingMessage, conversationID: String, sealed: Data?, sent: HandoffRecord.Sent?, picture: HandoffRecord.Picture?
+    ) async -> Bool {
+        await boot()
+        return await withSession(orElse: false) {
+            await performImportHandoff(
+                clientID: clientID, message: message, conversationID: conversationID, sealed: sealed, sent: sent, picture: picture
+            )
+        }
+    }
+
+    private func performImportHandoff(
         clientID: String, message: OutgoingMessage, conversationID: String, sealed: Data?, sent: HandoffRecord.Sent?, picture: HandoffRecord.Picture?
     ) async -> Bool {
         guard let client = ID16(uuidString: clientID), let conversation = ID16(uuidString: conversationID) else { return false }

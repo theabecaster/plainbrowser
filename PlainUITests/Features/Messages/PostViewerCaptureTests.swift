@@ -102,24 +102,40 @@ final class PostViewerCaptureTests: XCTestCase {
         app.terminate()
     }
 
-    /// Every platform of the audit: what its post looks like in the viewer, signed out.
-    func testCapture5Platforms() throws {
-        // Twelve real posts, about 25 s each.
-        executionTimeAllowance = 600
-        let posts: [(String, String, CGFloat)] = [
+    /// Every platform of the audit: what its post looks like in the viewer, signed out. Three
+    /// tests of four posts each: a post takes 40 to 65 s on a loaded test Mac (two window sizes
+    /// on the Duo's inner screen), so twelve in one test ran past its 10-minute allowance at the
+    /// eleventh (2026-12-11). Each part fits with room to spare; the allowance stays.
+    func testCapture5PlatformsVideo() throws {
+        capturePlatforms([
             ("instagram-post", "https://www.instagram.com/p/BJBGjUSDf2T/", 0.5),
             ("instagram-reel", "https://www.instagram.com/reel/DDmBy_zRria/", 0.5),
             ("youtube-video", "https://www.youtube.com/watch?v=dQw4w9WgXcQ", 0.4),
             ("tiktok", "https://www.tiktok.com/@nba/video/7255379108241198378", 0.5),
+        ])
+    }
+
+    func testCapture5PlatformsSocial() throws {
+        capturePlatforms([
             ("youtube-short", "https://www.youtube.com/shorts/tPEE9ZwTmy0", 0.5),
             ("x", "https://x.com/NASA/status/1383221042504638464", 0),
             ("reddit", "https://www.reddit.com/r/space/comments/1bq1s8a/", 0),
             ("facebook", "https://www.facebook.com/NASA/", 0),
+        ])
+    }
+
+    func testCapture5PlatformsPagesAndMusic() throws {
+        capturePlatforms([
             ("threads", "https://www.threads.com/@zuck", 0),
             ("spotify", "https://open.spotify.com/track/4PTG3Z6ehGkBFwjybzWkR8", 0),
             ("apple-music", "https://music.apple.com/us/album/never-gonna-give-you-up/1559885420?i=1559885421", 0),
             ("article", "https://arstechnica.com/", 0),
-        ]
+        ])
+    }
+
+    /// Each post's viewer, shot once it is ready, and again after a tap where `tapY` is set.
+    private func capturePlatforms(_ posts: [(name: String, address: String, tapY: CGFloat)]) {
+        executionTimeAllowance = 600
         for (name, address, tapY) in posts {
             let app = launch(address)
             // A post whose app is installed opens in that app (a universal link, on a device):

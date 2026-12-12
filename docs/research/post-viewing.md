@@ -98,7 +98,7 @@ Website always on screen is the calm version of the same thing.
 ### Live pass, 2026-12-08
 
 Test iPhone 14 Pro, Plain Dev, real posts, card tap in a chat (`PostViewerCaptureTests
-.testCapture5Platforms`). "Ready" is tap to playable (frame) or tap to the page drawn.
+.testCapture5Platforms`, now three tests `testCapture5Platforms*` of four posts each). "Ready" is tap to playable (frame) or tap to the page drawn.
 
 | Card | Shows | Ready (ms) | Notes |
 |---|---|---|---|

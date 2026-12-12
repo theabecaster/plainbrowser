@@ -896,13 +896,6 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         } else if let id = openWhenHere, byID[id] == nil {
             openWhenHere = nil
         }
-        let applied: @MainActor @Sendable () -> Void = { [weak self] in
-            guard let self else { return }
-            self.updatePinRoom()
-            self.placeTabs()
-            self.reportFold()
-            self.endOpenInterval()
-        }
         #if DEBUG
         let listStarted = ContinuousClock.now
         #endif
@@ -911,12 +904,16 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             for (index, step) in steps.enumerated() {
                 var items = NSDiffableDataSourceSectionSnapshot<Item>()
                 items.append(step.items)
-                dataSource.apply(items, to: step.section, animatingDifferences: animated, completion: index == steps.count - 1 ? applied : nil)
+                if index == steps.count - 1 {
+                    dataSource.apply(items, to: step.section, animatingDifferences: animated) { [weak self] in self?.listApplied() }
+                } else {
+                    dataSource.apply(items, to: step.section, animatingDifferences: animated)
+                }
             }
             redraw(plan.redrawn)
-            if steps.isEmpty { applied() }
+            if steps.isEmpty { listApplied() }
         } else {
-            dataSource.apply(plan.snapshot, animatingDifferences: animated, completion: applied)
+            dataSource.apply(plan.snapshot, animatingDifferences: animated) { [weak self] in self?.listApplied() }
         }
         #if DEBUG
         listAppliesForTest.append((ContinuousClock.now - listStarted, steps != nil))
@@ -925,6 +922,14 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         #if DEBUG
         changedForTest()
         #endif
+    }
+
+    /// The list is applied: what follows its layout.
+    private func listApplied() {
+        updatePinRoom()
+        placeTabs()
+        reportFold()
+        endOpenInterval()
     }
 
     /// Items listed now whose content changed, drawn again in place in their cells (the list's

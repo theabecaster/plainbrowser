@@ -37,6 +37,12 @@ final class SyncFlags: Sendable {
 enum SyncSchema {
     static let trackingKey = "tracking"
     static let deviceIDKey = "deviceID"
+    /// Set once `deviceIDKey` is written to this phone's Keychain, so a database restored onto
+    /// another phone (empty Keychain) takes a new id without deleting the original phone's record.
+    static let deviceIDBoundKey = "deviceIDBound"
+    /// The server time of this device's last saved Device record, kept across launches so a phone
+    /// whose local clock runs fast never expires other devices early.
+    static let serverTimeKey = "serverTime"
     /// With an account other than the last: history visits and tabs from before this date stay.
     static let eligibleSinceKey = "eligibleSince"
     /// The favorites' order last fetched or sent, kept to place favorites that arrive after it.
@@ -44,10 +50,8 @@ enum SyncSchema {
     /// Every iCloud account this device synced with (main database), so a database that starts
     /// syncing late knows whether its data predates the current account.
     static let accountsSeenKey = "accountsSeen"
-    /// Other devices whose record says its install keeps it; the rest are `OtherDevice.isLegacy`.
-    static let keptDevicesKey = "keptDevices"
     /// What `stopSyncTracking` keeps: about this device and its data, not the account's state.
-    static let keptKeys = [deviceIDKey, accountKey, eligibleSinceKey, accountsSeenKey]
+    static let keptKeys = [deviceIDKey, deviceIDBoundKey, accountKey, eligibleSinceKey, accountsSeenKey]
     /// A fingerprint of the iCloud account last synced (kept across sign-outs), so a different
     /// account never receives this device's existing data.
     static let accountKey = "account"

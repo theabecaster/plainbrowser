@@ -5,8 +5,8 @@ import Security
 /// Where this phone keeps its sync device id outside the app, so deleting Plain and installing it
 /// again takes over the same Device record in iCloud instead of adding another device.
 public protocol SyncInstallIDStore: Sendable {
-    func read() -> String?
-    func write(_ id: String)
+    func read() throws -> String?
+    func write(_ id: String) throws
 }
 
 /// The Keychain, whose items outlive the app on iOS (Messages relies on the same,
@@ -35,22 +35,35 @@ public struct KeychainSyncInstallID: SyncInstallIDStore {
         ]
     }
 
-    public func read() -> String? {
+    /// A Keychain operation failed with a Security framework status code or unreadable data.
+    public enum KeychainError: Error, Sendable, Equatable {
+        case status(OSStatus)
+        case invalidData
+    }
+
+    public func read() throws -> String? {
         var query = query
         query[kSecReturnData as String] = true
         query[kSecMatchLimit as String] = kSecMatchLimitOne
         var result: CFTypeRef?
-        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess, let data = result as? Data else { return nil }
-        return String(data: data, encoding: .utf8)
+        let status = SecItemCopyMatching(query as CFDictionary, &result)
+        if status == errSecItemNotFound { return nil }
+        guard status == errSecSuccess else { throw KeychainError.status(status) }
+        guard let data = result as? Data, let id = String(data: data, encoding: .utf8) else {
+            throw KeychainError.invalidData
+        }
+        return id
     }
 
-    public func write(_ id: String) {
+    public func write(_ id: String) throws {
         let data = Data(id.utf8)
         let status = SecItemUpdate(query as CFDictionary, [kSecValueData as String: data] as CFDictionary)
-        guard status == errSecItemNotFound else { return }
+        if status == errSecSuccess { return }
+        guard status == errSecItemNotFound else { throw KeychainError.status(status) }
         var add = query
         add[kSecValueData as String] = data
         add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-        SecItemAdd(add as CFDictionary, nil)
+        let added = SecItemAdd(add as CFDictionary, nil)
+        guard added == errSecSuccess else { throw KeychainError.status(added) }
     }
 }

@@ -65,10 +65,6 @@ enum FetchedRecord {
 /// Protection). Only dates, positions and kinds are plain fields (CloudKit's own metadata is plain
 /// either way).
 enum SyncRecordCodec {
-    /// On a Device record: its install keeps the record across reinstalls and refreshes it
-    /// while in use (`FixedChoices.otherDeviceRefreshInterval`). A record without it is from an
-    /// earlier build (`OtherDevice.isLegacy`).
-    static let keptField = "kept"
     private static let encoder = JSONEncoder()
     private static let decoder = JSONDecoder()
 
@@ -122,7 +118,6 @@ enum SyncRecordCodec {
             secret["tabs"] = (try? encoder.encode(tabs)) ?? Data()
             secret["name"] = device?.name ?? ""
             record["kind"] = (device?.kind ?? .phone).rawValue
-            record[keptField] = 1 as NSNumber
         }
         return record
     }
@@ -168,9 +163,13 @@ enum SyncRecordCodec {
             case .mac: String(localized: "Mac")
             }
             let name = (secret["name"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? unnamed
-            let kept = (record[keptField] as? NSNumber)?.intValue == 1
+            let id = record.recordID.recordName
+            // The server's clock first, so a sender whose local clock is off neither ages out
+            // early nor outlives its lifetime.
+            let updatedAt = record.modificationDate ?? record["modifiedAt"] as? Date ?? .distantPast
             return .device(OtherDevice(
-                id: record.recordID.recordName, name: name, kind: kind, updatedAt: modifiedAt, tabs: tabs, isLegacy: !kept))
+                id: id, name: name, kind: kind, updatedAt: updatedAt, tabs: tabs,
+                isLegacy: OtherDevice.isPreFixDeviceRecordName(id)))
         default:
             return nil
         }

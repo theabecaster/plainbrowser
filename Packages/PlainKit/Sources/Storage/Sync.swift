@@ -150,6 +150,15 @@ public struct OtherDevice: Hashable, Sendable, Identifiable {
         self.isLegacy = isLegacy
     }
 
+    /// Whether a Device record name came from a build before each install kept its record across
+    /// reinstalls. Shipped builds made device ids with `UUID().uuidString` (uppercase); new
+    /// installs make lowercase UUIDs. The case of the record name is the marker because adding a
+    /// field would need a CloudKit Production schema deployment, and a TestFlight build must never
+    /// depend on a console step.
+    public static func isPreFixDeviceRecordName(_ name: String) -> Bool {
+        !(UUID(uuidString: name) != nil && name == name.lowercased())
+    }
+
     /// How long after its last send the device still counts: never past this, it is a device
     /// no longer used or an install deleted from its phone.
     public var lifetime: TimeInterval {
@@ -368,34 +377,104 @@ extension AppDatabase {
 
     /// This install's device id. `kept`: the id this phone keeps outside the app (the Keychain,
     /// which outlives a deletion of Plain), so a reinstall takes over its earlier record instead
-    /// of adding a device. It wins over the one stored here; then the record this install sent
-    /// under another name (`replaced`) is forgotten here and goes from iCloud, and this
-    /// device's tabs go again under the kept name. Without one: the stored id, else a new one.
-    public func syncDeviceID(kept: String?) async throws -> (id: String, replaced: String?) {
+    /// of adding a device. Only lowercase UUIDs (`!OtherDevice.isPreFixDeviceRecordName`) are
+    /// kept; an uppercase id from a pre-fix build is replaced once with a lowercase one, and its
+    /// old record (`replaced`) is forgotten here and deleted from iCloud.
+    ///
+    /// When `keychainAvailable` is true, `kept` is nil, and a lowercase stored id carries the
+    /// bound marker (`SyncSchema.deviceIDBoundKey`), this database was restored onto another phone
+    /// (or its Keychain was wiped): a new lowercase id is made and the local device record row is
+    /// forgotten without returning the old name as `replaced`, because the original phone still
+    /// owns that record in iCloud.
+    public func syncDeviceID(kept: String?, keychainAvailable: Bool = false) async throws -> (id: String, replaced: String?) {
         try await writer.write { db in
             let stored = try Data.fetchOne(
                 db, sql: "SELECT value FROM \(Schema.syncState) WHERE key = ?", arguments: [SyncSchema.deviceIDKey]
             ).flatMap { String(data: $0, encoding: .utf8) }
-            let kept = kept.flatMap { UUID(uuidString: $0) != nil ? $0 : nil }
-            let id = kept ?? stored ?? UUID().uuidString
+            let isBound = try Data.fetchOne(
+                db, sql: "SELECT value FROM \(Schema.syncState) WHERE key = ?", arguments: [SyncSchema.deviceIDBoundKey]
+            ) != nil
+            let validKept = kept.flatMap { OtherDevice.isPreFixDeviceRecordName($0) ? nil : $0 }
+            let validStored = stored.flatMap { OtherDevice.isPreFixDeviceRecordName($0) ? nil : $0 }
+            let restored = keychainAvailable && kept == nil && validStored != nil && isBound
+            let id: String
+            if let validKept {
+                id = validKept
+            } else if let validStored, !restored {
+                id = validStored
+            } else {
+                id = UUID().uuidString.lowercased()
+            }
             if id != stored {
                 try db.execute(
                     sql: "INSERT OR REPLACE INTO \(Schema.syncState) (key, value) VALUES (?, ?)",
                     arguments: [SyncSchema.deviceIDKey, Data(id.utf8)])
             }
+            if validKept != nil {
+                try db.execute(
+                    sql: "INSERT OR REPLACE INTO \(Schema.syncState) (key, value) VALUES (?, ?)",
+                    arguments: [SyncSchema.deviceIDBoundKey, Data([1])])
+            } else if restored || validStored == nil {
+                // This id is not confirmed in the Keychain yet: `markSyncDeviceIDBound` sets the
+                // marker once the Keychain write lands.
+                try db.execute(
+                    sql: "DELETE FROM \(Schema.syncState) WHERE key = ?", arguments: [SyncSchema.deviceIDBoundKey])
+            }
             let device = SyncEntity(.device, "")
-            let replaced = try String.fetchOne(
-                db, sql: "SELECT recordName FROM \(Schema.syncRecord) WHERE kind = ? AND key = ? AND recordName != ?",
-                arguments: [device.kind.rawValue, device.key, id])
-            if let replaced {
-                try db.execute(sql: "DELETE FROM \(Schema.syncRecord) WHERE recordName = ?", arguments: [replaced])
+            let replaced: String?
+            if restored {
+                // Another phone still owns the restored database's device record: forget it here
+                // and send a fresh record under `id`, never deleting the old one from iCloud.
+                try db.execute(
+                    sql: "DELETE FROM \(Schema.syncRecord) WHERE kind = ? AND key = ?",
+                    arguments: [device.kind.rawValue, device.key])
                 try db.execute(
                     sql: "INSERT OR IGNORE INTO \(Schema.syncOutbox) (kind, key, changedAt) VALUES (?, ?, ?)",
                     arguments: [device.kind.rawValue, device.key, Date()])
+                replaced = nil
+            } else {
+                replaced = try String.fetchOne(
+                    db, sql: "SELECT recordName FROM \(Schema.syncRecord) WHERE kind = ? AND key = ? AND recordName != ?",
+                    arguments: [device.kind.rawValue, device.key, id])
+                if let replaced {
+                    try db.execute(sql: "DELETE FROM \(Schema.syncRecord) WHERE recordName = ?", arguments: [replaced])
+                    try db.execute(
+                        sql: "INSERT OR IGNORE INTO \(Schema.syncOutbox) (kind, key, changedAt) VALUES (?, ?, ?)",
+                        arguments: [device.kind.rawValue, device.key, Date()])
+                }
             }
             // Its own record is never another device here.
             try db.execute(sql: "DELETE FROM \(Schema.syncDevice) WHERE id = ?", arguments: [id])
             return (id, replaced)
+        }
+    }
+
+    /// Marks the stored device id as written to this phone's Keychain, so a later launch with an
+    /// empty Keychain knows this database was restored onto another phone.
+    public func markSyncDeviceIDBound() async throws {
+        try await setSyncState(SyncSchema.deviceIDBoundKey, Data([1]))
+    }
+
+    /// The server time of this device's last saved Device record, kept across launches so a fast
+    /// local clock never expires other devices early; nil when none has been recorded.
+    public func syncServerTime() async throws -> Date? {
+        try await syncState(SyncSchema.serverTimeKey)
+            .flatMap { String(data: $0, encoding: .utf8) }
+            .flatMap(Double.init)
+            .map(Date.init(timeIntervalSince1970:))
+    }
+
+    /// Records the server time of this device's last saved Device record, keeping the newest time
+    /// observed.
+    public func recordSyncServerTime(_ date: Date) async throws {
+        try await writer.write { db in
+            let stored = try Data.fetchOne(
+                db, sql: "SELECT value FROM \(Schema.syncState) WHERE key = ?", arguments: [SyncSchema.serverTimeKey]
+            ).flatMap { String(data: $0, encoding: .utf8) }.flatMap(Double.init).map(Date.init(timeIntervalSince1970:))
+            if let stored, stored >= date { return }
+            try db.execute(
+                sql: "INSERT OR REPLACE INTO \(Schema.syncState) (key, value) VALUES (?, ?)",
+                arguments: [SyncSchema.serverTimeKey, Data(String(date.timeIntervalSince1970).utf8)])
         }
     }
 
@@ -1054,17 +1133,12 @@ extension AppDatabase {
                 sql: "INSERT OR REPLACE INTO \(Schema.syncDevice) (id, name, kind, updatedAt, tabs) VALUES (?, ?, ?, ?, ?)",
                 arguments: [device.id, device.name, device.kind.rawValue, device.updatedAt, tabs]
             )
-            var kept = try Self.keptDevices(in: db)
-            if device.isLegacy { kept.remove(device.id) } else { kept.insert(device.id) }
-            try Self.storeKeptDevices(kept, in: db)
         }
     }
 
     public func removeOtherDevice(id: String) async throws {
         try await writer.write { db in
             try db.execute(sql: "DELETE FROM \(Schema.syncDevice) WHERE id = ?", arguments: [id])
-            var kept = try Self.keptDevices(in: db)
-            if kept.remove(id) != nil { try Self.storeKeptDevices(kept, in: db) }
         }
     }
 
@@ -1075,15 +1149,12 @@ extension AppDatabase {
     /// old build, which sends only when a tab changes.
     public func expireOtherDevices(now: Date = Date()) async throws -> [String] {
         try await writer.write { db in
-            var kept = try Self.keptDevices(in: db)
             let expired = try String.fetchAll(
                 db, sql: "SELECT id FROM \(Schema.syncDevice) WHERE updatedAt < ?",
                 arguments: [now.addingTimeInterval(-FixedChoices.otherDeviceLifetime)])
             for id in expired {
                 try db.execute(sql: "DELETE FROM \(Schema.syncDevice) WHERE id = ?", arguments: [id])
-                kept.remove(id)
             }
-            if !expired.isEmpty { try Self.storeKeptDevices(kept, in: db) }
             return expired
         }
     }
@@ -1092,7 +1163,6 @@ extension AppDatabase {
     /// first, each with its tabs of `profile` (all profiles when nil) that has any.
     public func otherDevices(profile: ProfileID? = nil, now: Date = Date()) async throws -> [OtherDevice] {
         try await writer.read { db in
-            let kept = try Self.keptDevices(in: db)
             let rows = try Row.fetchAll(
                 db, sql: "SELECT * FROM \(Schema.syncDevice) WHERE updatedAt >= ? ORDER BY updatedAt DESC",
                 arguments: [now.addingTimeInterval(-FixedChoices.otherDeviceLifetime)]
@@ -1102,31 +1172,13 @@ extension AppDatabase {
                 var tabs = (try? decoder.decode([DeviceTab].self, from: row["tabs"] as Data)) ?? []
                 if let profile { tabs.removeAll { $0.profileID != profile } }
                 guard !tabs.isEmpty else { return nil }
+                let id: String = row["id"]
                 let device = OtherDevice(
-                    id: row["id"], name: row["name"], kind: OtherDevice.Kind(rawValue: row["kind"]) ?? .phone,
+                    id: id, name: row["name"], kind: OtherDevice.Kind(rawValue: row["kind"]) ?? .phone,
                     updatedAt: row["updatedAt"], tabs: tabs.sorted { $0.lastActiveAt > $1.lastActiveAt },
-                    isLegacy: !kept.contains(row["id"]))
+                    isLegacy: OtherDevice.isPreFixDeviceRecordName(id))
                 return device.updatedAt >= now.addingTimeInterval(-device.lifetime) ? device : nil
             }
-        }
-    }
-
-    /// The ids of other devices whose record says its install keeps it (not
-    /// `OtherDevice.isLegacy`). Every other row is legacy, those an earlier build stored
-    /// included. In `syncState`, so it goes with the rest of the account's state.
-    private static func keptDevices(in db: Database) throws -> Set<String> {
-        let data = try Data.fetchOne(
-            db, sql: "SELECT value FROM \(Schema.syncState) WHERE key = ?", arguments: [SyncSchema.keptDevicesKey])
-        return Set(data.flatMap { try? JSONDecoder().decode([String].self, from: $0) } ?? [])
-    }
-
-    private static func storeKeptDevices(_ ids: Set<String>, in db: Database) throws {
-        if ids.isEmpty {
-            try db.execute(sql: "DELETE FROM \(Schema.syncState) WHERE key = ?", arguments: [SyncSchema.keptDevicesKey])
-        } else {
-            try db.execute(
-                sql: "INSERT OR REPLACE INTO \(Schema.syncState) (key, value) VALUES (?, ?)",
-                arguments: [SyncSchema.keptDevicesKey, try JSONEncoder().encode(ids.sorted())])
         }
     }
 

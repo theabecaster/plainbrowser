@@ -214,9 +214,39 @@ final class FakeHost: SyncHost, Sendable {
 
 /// The Keychain item that outlives the app, in memory.
 final class FakeInstallID: SyncInstallIDStore {
-    private let value = Mutex<String?>(nil)
-    func read() -> String? { value.withLock { $0 } }
-    func write(_ id: String) { value.withLock { $0 = id } }
+    struct Failure: Error {}
+
+    private struct State {
+        var value: String?
+        var failsRead = false
+        var failsWrite = false
+    }
+    private let state = Mutex(State())
+
+    var failsRead: Bool {
+        get { state.withLock { $0.failsRead } }
+        set { state.withLock { $0.failsRead = newValue } }
+    }
+
+    var failsWrite: Bool {
+        get { state.withLock { $0.failsWrite } }
+        set { state.withLock { $0.failsWrite = newValue } }
+    }
+
+    func read() throws -> String? {
+        let (value, failed) = state.withLock { ($0.value, $0.failsRead) }
+        if failed { throw Failure() }
+        return value
+    }
+
+    func write(_ id: String) throws {
+        let failed = state.withLock { state -> Bool in
+            if state.failsWrite { return true }
+            state.value = id
+            return false
+        }
+        if failed { throw Failure() }
+    }
 }
 
 /// A clock the test moves.

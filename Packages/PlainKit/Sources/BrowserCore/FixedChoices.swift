@@ -1990,6 +1990,12 @@ public enum FixedChoices {
     /// next sends its tabs. Deleted from iCloud only after `otherDeviceLifetime`, like any other,
     /// so a live old-build device never loses its record. Two days: an old entry is gone from the
     /// menu soon after the update, and a device used every day or two never blinks out.
+    ///
+    /// A pre-fix entry is recognised by `OtherDevice.isPreFixDeviceRecordName` (an uppercase
+    /// record name, as shipped builds made with `UUID().uuidString`; new installs use lowercase).
+    /// Record-name case is used instead of a new field because adding a field would require a
+    /// CloudKit Production schema change, and a TestFlight build must never depend on a console
+    /// step.
     public static let legacyOtherDeviceLifetime: TimeInterval = 2 * 24 * 3600
     /// Records per batch sent to iCloud: CloudKit takes at most 400 per request.
     public static let syncBatchSize = 300

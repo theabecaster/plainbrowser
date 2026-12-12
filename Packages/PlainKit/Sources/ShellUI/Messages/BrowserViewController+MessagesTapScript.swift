@@ -78,9 +78,16 @@ extension BrowserViewController {
         report.alpha = 0.02
         view.addSubview(report)
         Task { [weak self] in
-            // Once the test's page is on screen and at rest, with Messages ready.
-            for _ in 0..<400 where self?.debugReadyForTaps != true {
+            // Once the test's page is on screen and at rest, with Messages ready. The runs never
+            // start without it: a simulator idle stall can hold the test's typing for minutes
+            // (iPad keyboard, 2026-12-12), and runs with no page read as a page that takes no
+            // touches. Not ready by the tests' own allowance: the report says so and nothing runs.
+            for _ in 0..<6000 where self?.debugReadyForTaps == false {
                 try? await Task.sleep(for: .milliseconds(100))
+            }
+            guard self?.debugReadyForTaps == true else {
+                report.accessibilityValue = "not ready: the test's page never came to rest\ndone"
+                return
             }
             try? await Task.sleep(for: .seconds(2))
             // `-PlainMessagesTapsSpeed <share>`: the motion slowed for the frame strips from here on,

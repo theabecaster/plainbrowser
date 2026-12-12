@@ -499,10 +499,18 @@ private final class NoticesModel {
     private func drain() async {
         note("every answer arrives")
         for route in ["list", "seen", "one", "appeal"] { await server.hold(route, at: []) }
-        for _ in 0..<40 {
-            await server.releaseSeen()
+        // One at a time, the first held first: answers let go together reach the app in any
+        // order, and a seed would not replay (requests #29 and #30 of seed 7 swapped in 7 of 20
+        // runs, u29).
+        for _ in 0..<400 {
+            guard let first = await server.heldRequests.first else {
+                if running == 0 { break }
+                await settle()
+                if await server.heldRequests.isEmpty, running > 0 { break }
+                continue
+            }
+            await server.release(first.id)
             await settle()
-            if running == 0 { break }
         }
         if running > 0 { fail("app calls still waiting after every answer arrived") }
         await check()

@@ -75,18 +75,30 @@ def listed_tests(path):
     # configuration) or an entry with no id cannot be checked test by test: it is unreadable.
     with open(path) as f:
         listed = json.load(f)
+    # Every enabledTests array, wherever it sits (the same walk test.sh counts the list with), so
+    # the ids read here are never fewer than the tests the list holds.
     ids = []
-    for value in listed.get("values", []):
-        for test in value.get("enabledTests", []):
-            ident = test.get("identifier") or ""
-            if not ident:
-                sys.exit("a listed test has no id")
-            ids.append(ident)
+
+    def walk(node):
+        if isinstance(node, dict):
+            for test in node.get("enabledTests", []) or []:
+                ident = test.get("identifier") if isinstance(test, dict) else None
+                if not ident:
+                    sys.exit("a listed test has no id")
+                ids.append(ident)
+            for key, child in node.items():
+                if key != "enabledTests":
+                    walk(child)
+        elif isinstance(node, list):
+            for child in node:
+                walk(child)
+
+    walk(listed)
     if len({test_key(i) for i in ids}) != len(ids):
         sys.exit("a test is listed more than once (several configurations)")
     # A list in a shape this does not read names nothing it can check: unreadable, never empty.
     if not ids:
-        sys.exit("the list names no test in the shape xcodebuild writes (values[].enabledTests[])")
+        sys.exit("the list names no test")
     return ids
 
 

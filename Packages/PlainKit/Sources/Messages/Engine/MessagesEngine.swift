@@ -86,6 +86,8 @@ struct StoredSession: Codable, Sendable, Equatable {
     /// stays across returns to Plain and launches: the short wait before it never runs twice for
     /// one sign-in (docs/research/new-device-keys.md §3.1).
     var keyAsked: Bool?
+    /// A block list sync that could not finish goes again (`MessagesEngine.blocksSyncOwed`).
+    var blocksSyncOwed: Bool?
 }
 
 /// Why a profile waits for the server (protocol §9A "Writing").
@@ -347,6 +349,30 @@ actor MessagesEngine: MessagesBackend {
     var blockChanges = 0
     /// Block or Unblock calls under way: a list read during one may be older than its change.
     var blocksInFlight = 0
+    /// A block list sync is running (`syncBlocks`): one at a time, because an older list applied
+    /// after a newer sync saved the restore mark would delete a block that went back up. A sync
+    /// asked for meanwhile (`blocksSyncAgain`) runs when it ends.
+    var blocksSync: Task<Void, Never>?
+    var blocksSyncAgain = false
+    /// A block list sync that could not finish (the network, a failed read or write): it goes
+    /// again at the next connect, and after a rest when this phone's storage failed
+    /// (`blocksRetry`, one at a time), until one finishes. Kept in the session file, not the
+    /// store, so a relaunch keeps it even when the store's reads were failing.
+    var blocksSyncOwed: Bool {
+        get { session?.blocksSyncOwed == true }
+        set {
+            // Written again while the file does not hold it yet: storage that failed the store
+            // may fail the session file too.
+            guard session != nil, blocksSyncOwed != newValue || !blocksOwedSaved else { return }
+            session?.blocksSyncOwed = newValue ? true : nil
+            blocksOwedSaved = saveSession()
+            // Whatever the network does next, the write goes again until it holds.
+            if newValue, !blocksOwedSaved { scheduleBlocksRetry() }
+        }
+    }
+    /// The session file holds `blocksSyncOwed` as it is now: the last write of it held.
+    var blocksOwedSaved = true
+    var blocksRetry: Task<Void, Never>?
     /// The pass over pending sign-outs in progress: passes run one after another, and an
     /// enrollment waits for it (a reinstall's old entry must read as signed out first).
     var signOutTask: Task<Void, Never>?
@@ -491,22 +517,29 @@ actor MessagesEngine: MessagesBackend {
     /// Tests without a folder keep the session here.
     private var memorySession: Data?
 
-    func saveSession() {
+    /// False when the session could not be written to its file.
+    @discardableResult
+    func saveSession() -> Bool {
         guard let session else {
             memorySession = nil
             if let sessionURL { try? FileManager.default.removeItem(at: sessionURL) }
-            return
+            return true
         }
-        guard let data = try? JSONEncoder().encode(session) else { return }
+        guard let data = try? JSONEncoder().encode(session) else { return false }
         memorySession = data
-        guard let sessionURL, let directory = config.directory else { return }
+        guard let sessionURL, let directory = config.directory else { return true }
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        try? data.write(to: sessionURL, options: [.atomic])
+        do { try data.write(to: sessionURL, options: [.atomic]) } catch {
+            blocksOwedSaved = false
+            return false
+        }
+        blocksOwedSaved = true
         #if os(iOS)
         try? FileManager.default.setAttributes(
             [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication], ofItemAtPath: sessionURL.path
         )
         #endif
+        return true
     }
 
     /// Reads the session, the token and the keys. No network, no database unless signed in and

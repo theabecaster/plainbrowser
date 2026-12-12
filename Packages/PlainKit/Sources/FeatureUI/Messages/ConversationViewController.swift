@@ -1700,6 +1700,38 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         collectionView.accessibilityValue = "drift=\(holdDrift) changes=\(changesUnderHold) seen=\(stillDrift) rows=\(stillRowsDrift)"
             + " moving=\(stillMovingFrames) skipped=\(stillSkipped) caught=\(motionsCaught) frames=\(stillFrames)"
             + " cellLag=\(stillWorst.cell) offsetLag=\(stillWorst.offset) modelMove=\(stillWorst.model) eyeIndexFromEnd=\(stillWorst.fromEnd)"
+            + " foreignMoves=\(foreignMoves) foreignMoved=\(foreignMoved) mover=\(foreignMover)"
+    }
+
+    /// Under a still finger, the offset moves that no code of this screen made (no frame of
+    /// this class under `scrollViewDidScroll` in the stack): how many, how far in all, and the
+    /// stack of the largest (the busy group at 02839fc1c: the offset itself moved 7 to 14 pt over
+    /// 6 or 7 frames with no change of rows and the scroll indicator hidden).
+    private var foreignMoves = 0
+    private var foreignMoved: CGFloat = 0
+    private var foreignLargest: CGFloat = 0
+    private var foreignMover = "none"
+    private var lastSeenOffset: CGFloat?
+
+    private func noteForeignMove() {
+        guard Self.reportsHoldDrift else { return }
+        let y = collectionView.contentOffset.y
+        defer { lastSeenOffset = y }
+        guard let last = lastSeenOffset, hold != nil, hold?.dragging != true, fingerOn, abs(y - last) > 0.01 else { return }
+        let frames = Thread.callStackSymbols.dropFirst(2).map { line -> String in
+            // "3   UIKitCore   0x… -[UIScrollView _smoothScrollWithUpdateTime:] + 123"
+            guard let address = line.range(of: " 0x") else { return line }
+            let rest = line[address.upperBound...].drop { $0 != " " }.dropFirst()
+            return String(rest.split(separator: " + ").first ?? "")
+        }
+        guard !frames.prefix(40).contains(where: { $0.contains("ConversationViewController") }) else { return }
+        foreignMoves += 1
+        foreignMoved += abs(y - last)
+        if abs(y - last) > foreignLargest {
+            foreignLargest = abs(y - last)
+            foreignMover = frames.prefix(10).map { $0.replacingOccurrences(of: " ", with: "_") }.joined(separator: "|")
+        }
+        reportHold()
     }
 
     /// Under a still finger, where the rows on screen at the touch show, frame by frame, as the
@@ -2140,6 +2172,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     }
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        #if DEBUG
+        noteForeignMove()
+        #endif
         // The sent message comes into sight by any scroll (a glide, the finger): its signpost ends.
         if sendInterval != nil { endSendIntervalIfShown() }
         // A resize moves the offset too (UIKit pulls it in as the room grows): not a place seen.

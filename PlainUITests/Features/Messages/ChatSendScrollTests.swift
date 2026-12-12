@@ -105,11 +105,16 @@ final class ChatSendScrollTests: XCTestCase {
         let report = try stillPresses(["-PlainMessagesDesign", "standard", "-PlainMessagesOpen", "conversation:0", "-PlainAnimationSpeed", "0.1"], count: 6) { app, press in
             let field = app.textViews["chat.composer.field"].firstMatch
             if !app.keyboards.firstMatch.exists { self.tap(field, in: app) }
-            field.typeText("Still \(Int.random(in: 100...999))")
+            let text = "Still \(Int.random(in: 100...999))"
+            field.typeText(text)
             let send = app.buttons["chat.composer.send"].firstMatch
             XCTAssertTrue(send.waitFor(timeout: 5), "the send button shows")
+            let bubble = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
             try self.withoutIdleWaits {
                 send.tap()
+                // The press comes once the bubble is in the history, while it rises (02839fc1c:
+                // pressed right after the tap, the send's rows came under the finger, unmoving).
+                _ = bubble.waitForExistence(timeout: 3)
                 press()
             }
         }

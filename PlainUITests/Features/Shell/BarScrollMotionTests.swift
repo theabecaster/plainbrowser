@@ -137,26 +137,26 @@ final class BarScrollMotionTests: XCTestCase {
                 continue
             }
             // From here the reveal's frame is evidence, and it is judged before any try again: a
-            // wrong reveal seen once fails, whatever later tries show. Drawn as set, on screen: it
-            // draws its own glass or the last frame's (the hidden bar's), and it sets the glass at
-            // rest.
+            // wrong reveal seen once fails, whatever later tries show. Drawn as set, on screen, by
+            // the gesture's own rule (`BarMotionCheck.failingFrames`: a place the bar set lately,
+            // the probe's set-events included, in the order set), and it sets the glass at rest.
             func drawn(_ s: Sample) -> String {
                 String(format: "drawn %.1f,%.1f %.1fx%.1f, set %.1f,%.1f %.1fx%.1f", s.drawn.minX, s.drawn.minY, s.drawn.width, s.drawn.height,
                        s.model.minX, s.model.minY, s.model.width, s.model.height)
             }
-            let revealAsSet = distance(revealFrame.drawn, revealFrame.model) <= 1.5
-                || before.map { distance(revealFrame.drawn, $0.model) <= 1.5 } == true
-            XCTAssertTrue(revealAsSet, "one-step reveal, the reveal's frame: \(drawn(revealFrame))")
+            // The frame before the reveal's (the hidden bar's), the reveal's, and the one after.
+            let window = (before.map { [$0] } ?? []) + reveal[first...].prefix(2)
+            let failing = motion.failingFrames(window)
+            let revealIndex = before == nil ? 0 : 1
+            XCTAssertFalse(failing.contains(revealIndex), "one-step reveal, the reveal's frame: \(drawn(revealFrame))")
             let m = revealFrame.model
             XCTAssertLessThanOrEqual(distance(m, resting), 1,
                                      String(format: "one-step reveal: the glass at rest (set %.1f,%.1f %.1fx%.1f, rests %.1f,%.1f %.1fx%.1f)",
                                             m.minX, m.minY, m.width, m.height, resting.minX, resting.minY, resting.width, resting.height))
-            // The frame after draws the reveal's glass or its own. Opening the field holds the main
-            // thread (80 to 293 ms in 8 runs of 8), so the frame after is late, and the search
-            // sheet's morph has moved the glass by then. A late frame drawn as no sampled model while
-            // the morph runs may show a morph model set in the stall: the reveal is tried again. A
-            // glass still drawn hidden (below its resting place) fails, late or not; so does any
-            // other glass drawn off its set while no morph runs.
+            // The frame after draws as set too. Opening the field holds the main thread (80 to 293
+            // ms in 8 runs of 8), so the frame after is late, and the search sheet's morph has moved
+            // the glass by then: a morph place set in the hold is among the probe's set-events, so
+            // it is read, not guessed. A glass still drawn hidden (below its resting place) fails.
             // What the screen shows inside that hold is not seen: the probe runs on the main thread.
             // So a glass kept hidden through the hold and shown just before the next sample passes,
             // and that is intended (the lead's ruling of 2026-12-11). The test proves three things:
@@ -169,17 +169,11 @@ final class BarScrollMotionTests: XCTestCase {
                 continue
             }
             let next = reveal[first + 1]
-            let nextAsSet = distance(next.drawn, next.model) <= 1.5 || distance(next.drawn, revealFrame.model) <= 1.5
+            let nextAsSet = !failing.contains(revealIndex + 1)
             // Hidden is below the resting glass: the hidden bar sinks under the screen's edge, and
             // the morph only lifts the glass toward the field. A glass drawn lower than its rest
             // (by more than the drawing's 1.5 pt) is still hidden, wherever exactly it sits.
             let stillHidden = next.drawn.minY > resting.minY + 1.5
-            if !nextAsSet && !stillHidden && next.morphing && next.time - revealFrame.time > 1.5 * tick {
-                summaries.append(String(format: "one-step reveal, try %d: the frame after the reveal's late (%.0f ms) and drawn as no sampled model, tried again",
-                                        attempt, (next.time - revealFrame.time) * 1000))
-                if attempt == 4 { XCTFail("one-step reveal: the frame after the reveal's late and unread in 4 tries") }
-                continue
-            }
             judged = true
             XCTAssertTrue(nextAsSet && !stillHidden, "one-step reveal, the frame after: \(drawn(next))\(stillHidden ? " (still hidden)" : "")")
             // The glass as set in that frame (the probe's drawn rect is a frame behind, and the

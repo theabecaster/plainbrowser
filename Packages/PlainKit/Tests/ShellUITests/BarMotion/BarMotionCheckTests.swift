@@ -129,6 +129,18 @@ struct BarMotionCheckTests {
         #expect(!result.steps.contains { $0.hasPrefix("frame 2: drawn") }, "\(result.steps)")
     }
 
+    /// Codex round 6's sequence: frame 2 draws the second of two places set in its tick (15, 20),
+    /// and frame 3 draws the first of them again, a place already replaced on screen, though it is
+    /// still within the window of sets. It fails: places are drawn in the order they were set.
+    @Test func aReplacedPlaceDrawnAgainFails() {
+        var frames = [Self.frame(0, 0, drawn: 0, model: 0), Self.frame(1, 0.1, drawn: 0, model: 10),
+                      Self.frame(2, 0.2, drawn: 20, model: 20, sets: [15, 20]), Self.frame(3, 0.3, drawn: 15, model: 30),
+                      Self.frame(4, 0.4, drawn: 30, model: 40), Self.frame(5, 0.5, drawn: 40, model: 50)]
+        for k in 6...25 { frames.append(Self.frame(Double(k), 0.5, drawn: 50, model: 50, sets: [])) }
+        let result = Self.judged(frames)
+        #expect(result.steps.contains { $0.hasPrefix("frame 3: drawn") && $0.contains("before the one") }, "\(result.steps)")
+    }
+
     /// A late frame on a place the bar set between two samples (the probe saw it set, no sample
     /// showed it as a model): it passes. What a stall's commit draws.
     @Test func anUnsampledSetPasses() {

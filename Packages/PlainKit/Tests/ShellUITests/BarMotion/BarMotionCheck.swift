@@ -146,28 +146,55 @@ struct BarMotionCheck {
                          largest: largest, largestTracking: largestTracking, largestFinger: largestFinger)
     }
 
+    /// The frames not drawn as set (`drawnAsSet`): what the live test's reveal checks read for
+    /// the reveal's frame and the one after, with the frame before them first.
+    func failingFrames(_ frames: [Sample]) -> Set<Int> {
+        drawnAsSet(frames).failing
+    }
+
     /// Drawn as set: each frame's drawn glass is within 1.5 pt of a place the bar set for it
     /// lately: this frame's model or the last frame's (the model may move after the frame's sample,
     /// before its commit), or any place the probe saw the bar set since the sample before last
     /// (`Sample.sets`). Around a missed tick a commit can carry a place set between two samples
     /// (touches held up by the stall arrive together): the probe noted it as set, so it is read,
     /// not guessed. A place set longer ago (a stale model replayed, a frame of lag) is in none of
-    /// these and fails. Returns the frames that fail (described, and their indices), and the
-    /// frames drawn on a set place no sample showed as a model.
+    /// these and fails. And in the order set: a frame never draws a place the bar set before the
+    /// one the frame before drew (the screen shows the newest commit; a place already replaced
+    /// on screen, drawn again, is a stutter). A sample's model is the last place set before it.
+    /// Returns the frames that fail (described, and their indices), and the frames drawn on a
+    /// set place no sample showed as a model.
     private func drawnAsSet(_ frames: [Sample]) -> (steps: [String], unsampled: Set<Int>, failing: Set<Int>) {
         var steps: [String] = [], unsampled: Set<Int> = [], failing: Set<Int> = []
+        // Every place set, in order; `ends[i]`: how many were set up to sample `i`.
+        var places: [CGRect] = [], ends: [Int] = []
+        for s in frames {
+            places += s.sets
+            ends.append(places.count)
+        }
+        var lastDrawn = -1
         for (index, s) in frames.enumerated() {
             let previous = index > 0 ? frames[index - 1] : s
-            guard Self.distance(s.drawn, s.model) > 1.5, Self.distance(s.drawn, previous.model) > 1.5 else { continue }
-            let recent = s.sets + (index > 0 ? previous.sets : [])
-            if recent.contains(where: { Self.distance(s.drawn, $0) <= 1.5 }) {
-                unsampled.insert(index)
+            let from = index > 1 ? ends[index - 2] : 0
+            var candidates = (from..<ends[index]).filter { Self.distance(s.drawn, places[$0]) <= 1.5 }
+            let onModel = Self.distance(s.drawn, s.model) <= 1.5
+            let onPreviousModel = Self.distance(s.drawn, previous.model) <= 1.5
+            if onModel { candidates.append(ends[index] - 1) }
+            if onPreviousModel { candidates.append(index > 0 ? ends[index - 1] - 1 : ends[index] - 1) }
+            let describe = String(format: "drawn %.1f,%.1f %.1fx%.1f, set %.1f,%.1f %.1fx%.1f",
+                                  s.drawn.minX, s.drawn.minY, s.drawn.width, s.drawn.height,
+                                  s.model.minX, s.model.minY, s.model.width, s.model.height)
+            guard let place = candidates.max() else {
+                failing.insert(index)
+                steps.append("frame \(index): \(describe)")
                 continue
             }
-            failing.insert(index)
-            steps.append(String(format: "frame %d: drawn %.1f,%.1f %.1fx%.1f, set %.1f,%.1f %.1fx%.1f", index,
-                                s.drawn.minX, s.drawn.minY, s.drawn.width, s.drawn.height,
-                                s.model.minX, s.model.minY, s.model.width, s.model.height))
+            if place < lastDrawn {
+                failing.insert(index)
+                steps.append("frame \(index): \(describe), a place set before the one the frame before drew")
+                continue
+            }
+            lastDrawn = place
+            if !onModel && !onPreviousModel { unsampled.insert(index) }
         }
         return (steps, unsampled, failing)
     }

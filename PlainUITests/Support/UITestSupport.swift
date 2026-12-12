@@ -161,10 +161,20 @@ func pause(_ seconds: TimeInterval) {
 
 // MARK: - Device and app lifecycle
 
-/// True on the iPhone Duo (both its outer and inner screens): the only iPhone with two displays.
+/// True on the iPhone Duo simulator (both its outer and inner screens): matches its model
+/// identifier (`iPhone19,4`, matching the `iOS-27-2-iPhone19-4` runtime), falling back to a phone
+/// with two displays when `SIMULATOR_MODEL_IDENTIFIER` is unavailable. Always false on real
+/// hardware, where Home presses and `XCUIDevice` rotation reach the app normally.
 @MainActor
 var isDuoDevice: Bool {
-    UIDevice.current.userInterfaceIdiom == .phone && XCUIScreen.screens.count > 1
+    #if targetEnvironment(simulator)
+    if let model = ProcessInfo.processInfo.environment["SIMULATOR_MODEL_IDENTIFIER"], !model.isEmpty {
+        return model == "iPhone19,4"
+    }
+    return UIDevice.current.userInterfaceIdiom == .phone && XCUIScreen.screens.count > 1
+    #else
+    return false
+    #endif
 }
 
 /// Skips a rotation-dependent test on the iPhone Duo simulator, where `XCUIDevice.shared.orientation`
@@ -174,10 +184,35 @@ func skipIfDuoRotation() throws {
     try XCTSkipIf(isDuoDevice, "Duo rotates only through Device Hub")
 }
 
+/// Leaves `app` for another app via `XCUIApplication.leaveForAnotherApp()` (Settings on every
+/// simulator, since the Duo simulator drops Home presses; Home on hardware so no other app opens
+/// on the owner's phone) and waits deterministically for it to enter the background, failing with
+/// the last observed state if it does not.
+@MainActor
+@discardableResult
+func leaveApp(
+    _ app: XCUIApplication,
+    timeout: TimeInterval = 15,
+    file: StaticString = #filePath,
+    line: UInt = #line
+) -> Bool {
+    XCUIApplication.leaveForAnotherApp()
+    var lastState = app.state
+    let backgrounded = waitUntil(timeout: timeout) {
+        lastState = app.state
+        return lastState == .runningBackgroundSuspended || lastState == .runningBackground
+    }
+    if !backgrounded {
+        XCTFail("app did not enter background within \(timeout) s (last state: \(appStateName(lastState)))", file: file, line: line)
+    }
+    return backgrounded
+}
+
 /// Leaves `app` for another app, waits deterministically for it to enter the background, stays away
-/// for `away` seconds, then returns and waits for it to be foreground again. Uses Settings on every
-/// simulator via `XCUIApplication.leaveForAnotherApp()` (the Duo simulator drops Home presses) and
-/// presses Home on hardware so no other app opens on the owner's phone.
+/// for `away` seconds, checks it is still backgrounded, then returns and waits for it to be
+/// foreground again. Uses Settings on every simulator via `XCUIApplication.leaveForAnotherApp()`
+/// (the Duo simulator drops Home presses) and presses Home on hardware so no other app opens on the
+/// owner's phone.
 @MainActor
 func leaveAppAndReturn(
     _ app: XCUIApplication,
@@ -186,21 +221,17 @@ func leaveAppAndReturn(
     file: StaticString = #filePath,
     line: UInt = #line
 ) {
-    XCUIApplication.leaveForAnotherApp()
-    var lastState = app.state
-    let backgrounded = waitUntil(timeout: timeout) {
-        lastState = app.state
-        return lastState == .runningBackgroundSuspended || lastState == .runningBackground
-    }
-    guard backgrounded else {
-        XCTFail("app did not enter background within \(timeout) s (last state: \(appStateName(lastState)))", file: file, line: line)
-        return
-    }
+    guard leaveApp(app, timeout: timeout, file: file, line: line) else { return }
     if away > 0 {
         RunLoop.current.run(until: Date().addingTimeInterval(away))
     }
+    let stateBeforeReturn = app.state
+    guard stateBeforeReturn == .runningBackground || stateBeforeReturn == .runningBackgroundSuspended else {
+        XCTFail("app did not stay in background while away (state: \(appStateName(stateBeforeReturn)))", file: file, line: line)
+        return
+    }
     app.activate()
-    lastState = app.state
+    var lastState = app.state
     let foregrounded = waitUntil(timeout: timeout) {
         lastState = app.state
         return lastState == .runningForeground
@@ -261,7 +292,7 @@ extension XCTestCase {
         let override = ProcessInfo.processInfo.environment["PLAIN_WIDE"]
         if override == "1" { return }
         guard UIDevice.current.userInterfaceIdiom == .phone else { return }
-        try XCTSkipIf(override == "0" || !isDuoDevice,
+        try XCTSkipIf(override == "0" || XCUIScreen.screens.count < 2,
                       "needs a wide window: an iPad or the Duo open (Wide test plan)")
     }
 

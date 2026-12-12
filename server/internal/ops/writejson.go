@@ -20,6 +20,7 @@ import (
 	"plainbrowser.com/server/internal/auth"
 	"plainbrowser.com/server/internal/comments"
 	"plainbrowser.com/server/internal/db"
+	"plainbrowser.com/server/internal/effects"
 	"plainbrowser.com/server/internal/ids"
 	"plainbrowser.com/server/internal/modevents"
 )
@@ -199,6 +200,12 @@ func JSONWrite(args []string) bool {
 // the database could not be opened) looks its row up, as after any error:
 // with none to look in, what stands is not known ("changed": null).
 func PrintJSONError(ctx context.Context, w io.Writer, args []string, err error, q db.Querier) {
+	if slices.Contains(args, "--dry-run") {
+		// A dry run takes no token and changes nothing, whatever failed.
+		b, _ := json.Marshal(dryError(err))
+		fmt.Fprintf(w, "%s\n", b)
+		return
+	}
 	token := scannedToken(args)
 	m := errorObject(token, err)
 	if token != "" {
@@ -274,6 +281,18 @@ type opRun struct {
 	// otherAccount: the claim is bound to another account (bindAccount
 	// refused); it is not this attempt's to end.
 	otherAccount bool
+	// dry: a dry run (--dry-run): no token, every transaction rolled back,
+	// the bucket left alone (dryrun.go).
+	dry bool
+	// rec collects the write's effects; effects and digest are its own
+	// transaction's, read before its commit (settle).
+	rec     *effects.Recorder
+	effects map[string]any
+	digest  string
+	// expect is --expect-effects; skipExpect: not checked, as the op
+	// resumes a claim an attempt marked (its bucket may have changed).
+	expect     string
+	skipExpect bool
 }
 
 // claimIs names an attempt's claim whole, still pending: $1 to $5 are
@@ -310,6 +329,13 @@ func (e *Env) opWritten(id int64, changed bool) {
 // it for a hold or a removal.
 func (e *Env) recordOp(ctx context.Context, q db.Querier, command string, account, report *ids.ID, changed bool) error {
 	if e.op == nil {
+		return nil
+	}
+	// The write's own transaction: its effects are the write's.
+	e.op.rec.Main(q)
+	if e.op.dry {
+		// A dry run writes no row: what the write would say.
+		e.opWritten(0, changed)
 		return nil
 	}
 	if e.kindTag != "" && strings.HasPrefix(command, "reports ") {
@@ -447,7 +473,7 @@ func argsDigest(pos []string, flags map[string]string) string {
 	var keys []string
 	for k := range flags {
 		switch k {
-		case "json", "op", "expect-env", "expect-tells":
+		case "json", "op", "expect-env", "expect-tells", "expect-effects", "dry-run":
 			continue
 		}
 		keys = append(keys, k)
@@ -681,11 +707,17 @@ func (e *Env) runJSON(ctx context.Context, args []string) error {
 	if err == nil {
 		return e.printJSON(res)
 	}
-	token := r.token
-	if token == "" {
-		token = scannedToken(args)
+	var obj map[string]any
+	if r.dry {
+		obj = dryError(err)
+	} else {
+		token := r.token
+		if token == "" {
+			token = scannedToken(args)
+		}
+		obj = e.reconcile(ctx, token, err, r)
 	}
-	if perr := e.printJSON(e.reconcile(ctx, token, err, r)); perr != nil {
+	if perr := e.printJSON(obj); perr != nil {
 		return perr
 	}
 	return ErrReported
@@ -749,6 +781,22 @@ func (e *Env) jsonWrite(ctx context.Context, args []string, r *opRun) (map[strin
 		return nil, coded("invalid", "--json is a switch: it takes no value and is no flag's value")
 	}
 	r.command = writeCommand(pos)
+	_, r.dry = flags["dry-run"]
+	expect, expecting := flags["expect-effects"]
+	if r.dry {
+		switch {
+		case r.command == "ops cancel":
+			return nil, coded("invalid", "--dry-run is for the writes, not ops cancel")
+		case flags["dry-run"] != "1":
+			return nil, coded("invalid", "--dry-run is a switch: it takes no value and is no flag's value")
+		case expecting:
+			return nil, coded("invalid", "--expect-effects is for the write, not its dry run")
+		}
+		if _, ok := flags["op"]; ok {
+			return nil, coded("invalid", "--dry-run takes no --op: a dry run uses no token and records nothing")
+		}
+		return e.dryRun(ctx, pos, flags, r)
+	}
 	token, given := flags["op"]
 	if !given {
 		return nil, coded("invalid", "--op <token> is needed with --json")
@@ -758,7 +806,7 @@ func (e *Env) jsonWrite(ctx context.Context, args []string, r *opRun) (map[strin
 	}
 	r.token = token
 	if r.command == "ops cancel" {
-		for _, f := range []string{"expect-env", "expect-tells"} {
+		for _, f := range []string{"expect-env", "expect-tells", "expect-effects"} {
 			if _, ok := flags[f]; ok {
 				return nil, coded("invalid", "--"+f+" is for the writes, not ops cancel")
 			}
@@ -771,28 +819,18 @@ func (e *Env) jsonWrite(ctx context.Context, args []string, r *opRun) (map[strin
 	if err := e.checkToken(token); err != nil {
 		return nil, err
 	}
-	// Before anything is read or changed.
-	if want, ok := flags["expect-env"]; ok && want != e.ServerEnv {
-		return nil, coded("wrong_env", fmt.Sprintf("refused: this server's env is %q, not %q. Nothing changed", e.ServerEnv, want))
-	}
-	tells := tellsOf(e.Notices)
-	if want, ok := flags["expect-tells"]; ok {
-		list, err := parseTells(want)
-		if err != nil {
-			return nil, err
+	if expecting {
+		if !digestRE.MatchString(expect) {
+			return nil, coded("invalid", "--expect-effects is the effects_digest of a dry run: 64 of 0-9 and a-f")
 		}
-		if !sameSet(list, tells) {
-			now := "none"
-			if len(tells) > 0 {
-				now = strings.Join(tells, ",")
-			}
-			return nil, coded("wrong_tells", fmt.Sprintf("refused: this change would tell by %s, not %s. Nothing changed", now, want))
-		}
+		r.expect = expect
 	}
-	if e.ReadOnly {
-		return nil, coded("invalid", "--database is for the commands that only read")
+	tells, err := e.checkExpect(flags)
+	if err != nil {
+		return nil, err
 	}
 	r.args = argsDigest(pos, flags)
+	ctx = e.track(ctx, r)
 	if err := e.withOp(ctx, token, func(used bool) error {
 		if used {
 			row, err := e.opRow(ctx, e.Pool, token)
@@ -808,6 +846,18 @@ func (e *Env) jsonWrite(ctx context.Context, args []string, r *opRun) (map[strin
 				return coded("invalid", "refused: the op is pending with other arguments; run it again as it was sent. Nothing changed")
 			}
 			r.claim, r.claimID = true, row.ID
+			if r.expect != "" {
+				// A claim an attempt marked may have changed the bucket: the
+				// resume finishes what the op was claimed to do, and its
+				// --expect-effects is not checked (its object still gives
+				// effects and effects_digest). An unmarked one is checked as
+				// a new write is.
+				var marked bool
+				if err := e.Pool.QueryRow(ctx, `SELECT coalesce(op_bucket, false) FROM ops_log WHERE id = $1`, row.ID).Scan(&marked); err != nil {
+					return err
+				}
+				r.skipExpect = marked
+			}
 		} else if claims[r.command] {
 			if err := e.Pool.QueryRow(ctx, ownLog+`INSERT INTO ops_log (at, command, op_id, changed, op_args)
 				SELECT $1::timestamptz, $2::text, $3::text, NULL, $4::text FROM own RETURNING id`,
@@ -844,11 +894,44 @@ func (e *Env) jsonWrite(ctx context.Context, args []string, r *opRun) (map[strin
 	if e.AfterWrite != nil {
 		e.AfterWrite()
 	}
-	m := map[string]any{"ok": true, "op": token, "command": r.command, "env": e.ServerEnv, "changed": r.changed, "log_id": r.logID, "tells": tells}
+	if r.effects == nil {
+		// Never: every write's own transaction settles its effects. The
+		// write committed: the error object's look-up says so.
+		return nil, coded("internal", "the write's effects were not read")
+	}
+	m := map[string]any{"ok": true, "op": token, "command": r.command, "env": e.ServerEnv, "changed": r.changed, "log_id": r.logID, "tells": tells,
+		"effects": r.effects, "effects_digest": r.digest}
 	for k, v := range r.fields {
 		m[k] = v
 	}
 	return m, nil
+}
+
+// checkExpect checks --expect-env and --expect-tells, and that the database
+// is the service's own, before anything is read or changed; it returns the
+// channels a change would tell by now.
+func (e *Env) checkExpect(flags map[string]string) ([]string, error) {
+	if want, ok := flags["expect-env"]; ok && want != e.ServerEnv {
+		return nil, coded("wrong_env", fmt.Sprintf("refused: this server's env is %q, not %q. Nothing changed", e.ServerEnv, want))
+	}
+	tells := tellsOf(e.Notices)
+	if want, ok := flags["expect-tells"]; ok {
+		list, err := parseTells(want)
+		if err != nil {
+			return nil, err
+		}
+		if !sameSet(list, tells) {
+			now := "none"
+			if len(tells) > 0 {
+				now = strings.Join(tells, ",")
+			}
+			return nil, coded("wrong_tells", fmt.Sprintf("refused: this change would tell by %s, not %s. Nothing changed", now, want))
+		}
+	}
+	if e.ReadOnly {
+		return nil, coded("invalid", "--database is for the commands that only read")
+	}
+	return tells, nil
 }
 
 // parseTells reads --expect-tells: a comma list of channels, or "none".

@@ -128,14 +128,19 @@ if [[ $swift != none ]]; then
     read run bad <<<"$(python3 $results swift-count build/test/swift.log build/test/swift*.xml(N))"
     # A clean exit is a pass only when every test the filter selects was reached: a filter that
     # matches nothing, or a run cut short, ends cleanly too.
+    skipped=(${(f)"$(python3 $results swift-skipped build/test/swift.log build/test/swift*.xml(N))"})
     if (( ${run:-0} == 0 )); then
       failed=1
       note "FAIL $label: no test ran (build/test/swift.log)"
     elif ! counts=$(swift_complete); then
       failed=1
       note "FAIL $label: $run tests passed, but not every test the filter selects was reached (${counts:-no list}; build/test/swift.log)"
+    elif (( ${#skipped} >= run )); then
+      # Every test asked skipped itself: not a failure, never a pass; named.
+      note "SKIPPED $label: all $run tests skipped themselves (build/test/swift.log)"
+      print -l -- ${skipped/#/  } | tee -a $summary
     else
-      note "PASS $label: $run tests"
+      note "PASS $label: $(( run - ${#skipped} )) tests${skipped:+, ${#skipped} skipped}"
     fi
   else
     fails=(${(f)"$(python3 $results swift-failed build/test/swift.log build/test/swift*.xml(N))"})
@@ -210,11 +215,16 @@ run_tests() {
   # xcodebuild will not write over an earlier run's list: it fails, and every run then looked
   # stopped early and lost its retry.
   rm -f ${bundle:r}-list.json
-  local listed=0
-  if "${listargs[@]}" -enumerate-tests -test-enumeration-style flat -test-enumeration-format json \
-      -test-enumeration-output-path ${bundle:r}-list.json > ${log:r}-list.log 2>&1; then
-    listed=$(jq '[.. | objects | select(has("enabledTests")) | .enabledTests[]] | length' ${bundle:r}-list.json 2>/dev/null || print 0)
-  fi
+  local listed=0 try
+  # Twice before giving up: on a loaded host the list can fail once.
+  for try in 1 2; do
+    rm -f ${bundle:r}-list.json
+    if "${listargs[@]}" -enumerate-tests -test-enumeration-style flat -test-enumeration-format json \
+        -test-enumeration-output-path ${bundle:r}-list.json >> ${log:r}-list.log 2>&1; then
+      listed=$(jq '[.. | objects | select(has("enabledTests")) | .enabledTests[]] | length' ${bundle:r}-list.json 2>/dev/null || print 0)
+    fi
+    (( listed > 0 )) && break
+  done
   local out=
   if (( listed == 0 )) || ! out=$(python3 $results xcresult-missing $bundle ${bundle:r}-list.json); then
     failed=1
@@ -228,7 +238,14 @@ run_tests() {
   fi
   missing=(${(f)out})
   if (( rc == 0 && ! ${#missing} )); then
-    note "PASS $label: $p passed, $s skipped, ${secs}s ($bundle)"
+    if (( p == 0 )); then
+      # Every test asked skipped itself (a test for another kind of screen): not a failure,
+      # never a pass; named.
+      note "SKIPPED $label: all $s tests skipped themselves, ${secs}s ($bundle)"
+      python3 $results xcresult-skipped $bundle | sed 's/^/  /' | tee -a $summary
+    else
+      note "PASS $label: $p passed, $s skipped, ${secs}s ($bundle)"
+    fi
     return
   fi
   if (( ! retry )); then

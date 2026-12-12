@@ -121,6 +121,9 @@ does not exist.
   whole (Swift Testing bundles, whose tests xcodebuild does not list one by one) counts as reached
   when every test of it the run reports ended without failing; otherwise the whole bundle goes to
   the second try.
+- A run that ended cleanly but where every test asked skipped itself (a test for another kind of
+  screen) reads **SKIPPED**, never PASS, and names them; it does not fail the run. A run that
+  asked for tests and ran none, or fewer than its list holds, is never a pass.
 - A test that flakes twice in a week goes into `PlainUITests/quarantine.txt` with a date, a reason
   and the lane that fixes it. Tiers 1 and 2 skip it; tier 3 still runs it.
 - A test that fails twice is a failure.

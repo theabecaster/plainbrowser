@@ -3,6 +3,8 @@
 
     test_results.py xcresult-failed <bundle.xcresult>      -only-testing ids that failed, one per line
     test_results.py xcresult-count <bundle.xcresult>       "<passed> <failed> <skipped> <seconds>"
+    test_results.py xcresult-skipped <bundle.xcresult>     -only-testing ids the run skipped
+    test_results.py swift-skipped <swift.log> <xunit.xml>... swift test ids the run skipped
     test_results.py xcresult-unpassed <bundle.xcresult> <id>...
                                                             the ids (as given) the run did not pass:
                                                             "<id> failed|skipped|not run", one per line
@@ -163,6 +165,18 @@ def main():
         for ident, result, url in xcresult_tests(args[0]):
             if result == "Failed":
                 print(only_testing_id(ident, url))
+    elif cmd == "xcresult-skipped":
+        # The tests the run skipped, as -only-testing ids: a run where every one skipped is named.
+        for ident, result, url in xcresult_tests(args[0]):
+            if result == "Skipped":
+                print(only_testing_id(ident, url))
+    elif cmd == "swift-skipped":
+        # The tests swift test skipped (disabled, or skipped by a trait or XCTSkip), by filter id.
+        log, xmls = args[0], args[1:]
+        skipped = {swift_id(c, n) for c, n, bad, skip in swift_cases(xmls, True) if skip}
+        skipped |= {f"{c}/{n}" for c, n, bad, skip in xctest_cases(log, True) if skip}
+        for ident in sorted(skipped):
+            print(ident)
     elif cmd == "xcresult-unpassed":
         # A retry by id that selects nothing runs nothing and still ends cleanly: every asked id
         # is named, failed or not run, so a missing one can never read as passed. A test reported

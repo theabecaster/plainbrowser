@@ -377,26 +377,33 @@ struct ExplorerTests {
         var all = cfg
         all.families = Set(Family.allCases)
         let (_, seed, _) = Explorer.seeds(cfg)[2]
-        #expect(seed.phones[0].request != nil && !seed.cardsOfR(0).isEmpty && seed.runs(0), "the seed has no reminder, no card, or Plain is not running")
+        let seedReady = seed.phones[0].request != nil && !seed.cardsOfR(0).isEmpty && seed.runs(0)
+        #expect(seedReady, "the seed has no reminder, no card, or Plain is not running")
         var cov = Coverage()
         var w = seed
         w.apply(.tap(0, .cant), all, &cov)
-        #expect(w.expectedStop(0, cfg), "the Can't was not taken")
+        let stopped = w.expectedStop(0, cfg)
+        #expect(stopped, "the Can't was not taken")
         func stopFailures(_ x: World) -> [Failure] { x.alwaysFailures(cfg).filter { $0.property == "stopActsAtOnce" } }
         var ok = w
         ok.apply(.suspend(0), all, &cov)
-        #expect(stopFailures(ok).isEmpty, "\(stopFailures(ok))")
+        let okFailures = stopFailures(ok)
+        #expect(okFailures.isEmpty, "\(okFailures)")
         while ok.enabled(all).contains(.nApply(0)) { ok.apply(.nApply(0), all, &cov) }
         while ok.enabled(all).contains(.aApply(0)) { ok.apply(.aApply(0), all, &cov) }
-        #expect(ok.phones[0].request == nil && ok.cardsOfR(0).isEmpty, "the stop left a reminder or a card")
-        #expect(stopFailures(ok).isEmpty, "\(stopFailures(ok))")
+        let cleared = ok.phones[0].request == nil && ok.cardsOfR(0).isEmpty
+        #expect(cleared, "the stop left a reminder or a card")
+        let okAfter = stopFailures(ok)
+        #expect(okAfter.isEmpty, "\(okAfter)")
         // The reducer skips the stop's removal: nothing ever removes the request.
         var noRemoval = w
         noRemoval.phones[0].nCalls.removeAll { !$0.isAdd }
         noRemoval.phones[0].trace.removalsOut = 0
         noRemoval.apply(.suspend(0), all, &cov)
-        #expect(noRemoval.phones[0].request != nil && noRemoval.phones[0].stopRemoveOpen, "the broken reducer's stop intent is closed")
-        #expect(stopFailures(noRemoval).contains { $0.detail.contains("request") })
+        let intentOpen = noRemoval.phones[0].request != nil && noRemoval.phones[0].stopRemoveOpen
+        #expect(intentOpen, "the broken reducer's stop intent is closed")
+        let requestFails = stopFailures(noRemoval).contains { $0.detail.contains("request") }
+        #expect(requestFails)
         // The reducer skips the card's end: no end decided, none issued.
         var noEnd = w
         let keep = noEnd.phones[0].aCalls.indices.filter { if case .end = noEnd.phones[0].aCalls[$0] { false } else { true } }
@@ -407,7 +414,8 @@ struct ExplorerTests {
             noEnd.phones[0].cards[i].endCallIssued = false
         }
         noEnd.apply(.suspend(0), all, &cov)
-        #expect(stopFailures(noEnd).contains { $0.detail.contains("card") })
+        let cardFails = stopFailures(noEnd).contains { $0.detail.contains("card") }
+        #expect(cardFails)
     }
 
     @Test("the plan's tables list exactly the model's rows")

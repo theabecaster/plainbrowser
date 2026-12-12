@@ -238,6 +238,9 @@ struct ResetProofTests {
         old.secrets.refusesRead = readHook
 
         try await old.engine.signOut()
+        #expect(await old.engine.session == nil, "Sign Out returned without erasing the session locally")
+        #expect(!FileManager.default.fileExists(atPath: directory.appending(path: "session.json").path))
+        #expect(!FileManager.default.fileExists(atPath: directory.appending(path: "messages.sqlite").path))
         await old.engine.leavingTask?.value
 
         old.secrets.refusesWrite = nil
@@ -1560,5 +1563,105 @@ struct ResetProofTests {
         old.secrets.refusesDelete = nil
         await old.engine.checkEndedAccount()
         #expect(try vault.check() == nil, "the leftover check credential was not released at the next start")
+    }
+
+    /// A stale check credential from account A (releasing it failed during the switch to account B,
+    /// then B's session ended and the process stopped after saving B's invalid session before
+    /// replacing the check): deleting A on the server must not touch B's local data, keys, or
+    /// proofs, and must drop A's stale check credential (review round 27).
+    @Test func aStaleCheckCredentialFromAnotherAccountNeverErasesCurrentAccount() async throws {
+        let server = FakeServer()
+        let directory = FileManager.default.temporaryDirectory.appending(path: "reset-stale-check-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let secrets = InMemorySecretStore()
+        let cloud = InMemorySecretStore()
+        let phone = await TestDevice.make(transport: server, baseURL: Self.base, secret: "s", secrets: secrets, directory: directory, cloud: cloud)
+        try await phone.signUp(name: "ana", handle: "ana")
+        let anaToken = try #require(try secrets.read(.session))
+
+        // Another phone replaces Ana's key so `phone` ends up at "Sign in again" with Ana's check credential.
+        await phone.engine.setActive(false)
+        let anaOther = await TestDevice.make(transport: server, baseURL: Self.base, secret: "s", cloud: InMemorySecretStore(), keyWait: 0.1)
+        try await anaOther.engine.signInForDevelopment(name: "ana")
+        try await eventually("anaOther ask") { await anaOther.probe.setupStep == .keyMissing }
+        try await anaOther.engine.replaceAccountKey()
+        try await signedOut(phone)
+        #expect(try ResetProofVault(secrets).check() == anaToken)
+
+        // Switch `phone` to Ben while releasing Ana's check credential fails.
+        await #expect(throws: MessagesError.differentAccount) {
+            try await phone.engine.signInForDevelopment(name: "ben")
+        }
+        let refuseCheckDelete: @Sendable (SecretItem) -> Bool = { item in
+            if case .endedSession = item { return true }
+            return false
+        }
+        secrets.refusesDelete = refuseCheckDelete
+        try await phone.engine.confirmAccountSwitch()
+        secrets.refusesDelete = nil
+        #expect(try ResetProofVault(secrets).check() == anaToken, "Ana's check release was meant to fail")
+
+        try await phone.engine.setHandle("ben")
+        try await eventually("ben ready") { await phone.probe.account.isReady }
+        let benAccount = try #require(ID16(uuidString: await phone.accountID))
+        let benToken = try #require(try secrets.read(.session))
+        let benDeviceKey = try #require(try secrets.deviceKey()?.publicKey)
+        let benAccountKey = try #require(try cloud.accountKey(benAccount)?.publicKey)
+
+        // Keep an existing reset proof for Ben in the vault and register it with the fake server.
+        let benProof = Crypto.random32()
+        try ResetProofVault(secrets).record(benProof, .proof(benAccount), nowMs: 100_000)
+        await server.endAsProof(Base64URL.encode(benProof), of: "ben")
+        #expect(try Self.proofs(secrets, benAccount) == [benProof])
+
+        // End Ben's session elsewhere, then stop after saving Ben's invalid session and before
+        // replacing Ana's stale check credential.
+        await phone.engine.setActive(false)
+        let benOther = await TestDevice.make(transport: server, baseURL: Self.base, secret: "s", cloud: InMemorySecretStore(), keyWait: 0.1)
+        try await benOther.engine.signInForDevelopment(name: "ben")
+        try await eventually("benOther ask") { await benOther.probe.setupStep == .keyMissing }
+        await server.setProofOnReplace(true)
+        try await benOther.engine.replaceAccountKey()
+        await server.setProofOnReplace(false)
+
+        secrets.refusesWrite = Self.refusing(["vault", "check"])
+        try await signedOut(phone)
+        try await phone.engine.closeForTest()
+        secrets.refusesWrite = nil
+
+        #expect(try ResetProofVault(secrets).check() == anaToken, "Ana's stale check should remain before restart")
+        #expect(try secrets.read(.session) == benToken, "Ben's ended session token should remain before restart")
+        let sessionFile = directory.appending(path: "session.json")
+        let storeFile = directory.appending(path: "messages.sqlite")
+        #expect(FileManager.default.fileExists(atPath: sessionFile.path))
+        #expect(FileManager.default.fileExists(atPath: storeFile.path))
+
+        // Delete Ana on the server, then restart `phone` on the same durable storage.
+        try await anaOther.engine.deleteAccount()
+        try await anaOther.engine.closeForTest()
+        try await benOther.engine.closeForTest()
+
+        let restarted = await TestDevice.make(transport: server, baseURL: Self.base, secret: "s", secrets: secrets, directory: directory, cloud: cloud)
+        await restarted.engine.boot()
+        await restarted.engine.checkEndedAccount()
+        await restarted.engine.retryPendingSignOut()
+
+        #expect(try ResetProofVault(secrets).check() == nil, "Ana's stale check credential was not dropped")
+        #expect(try !ResetProofVault(secrets).holds(anaToken), "Ana's deleted token remained in the vault")
+
+        let session = await restarted.engine.session
+        #expect(session?.accountID == benAccount.uuidString, "Ben's session was erased by Ana's stale check")
+        #expect(session?.invalid == true)
+        #expect(await restarted.engine.store != nil, "Ben's store was erased")
+        #expect(FileManager.default.fileExists(atPath: sessionFile.path), "Ben's session.json was deleted")
+        #expect(FileManager.default.fileExists(atPath: storeFile.path), "Ben's messages.sqlite was deleted")
+        #expect(try secrets.deviceKey()?.publicKey == benDeviceKey, "Ben's device key was deleted")
+        #expect(try cloud.accountKey(benAccount)?.publicKey == benAccountKey, "Ben's account key was deleted")
+        let benProofs = Set(try Self.proofs(secrets, benAccount))
+        #expect(benProofs.contains(benProof), "Ben's existing proof was deleted")
+        #expect(benProofs.contains(benToken), "Ben's ended session proof was deleted")
+        try await restarted.engine.closeForTest()
     }
 }

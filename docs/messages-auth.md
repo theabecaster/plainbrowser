@@ -1012,6 +1012,13 @@ account's before the first of them, and someone who has only the email inbox mus
     account's session is written, releasing a check credential beside a valid session, listing
     orphan pending sign-out items, queueing live vault tokens through the single pending-sign-out
     retry path, and finishing an incomplete erase or `deleteEverything` under its persisted scope.
+    An `account_deleted` status answer for the check credential erases the current account only
+    when the check's token id matches the invalid session file's recorded token id (or the file is
+    a legacy file with no token id); a stale check for another token is dropped and answered in
+    the vault without touching the current account. An interrupted Sign Out (a present session
+    file whose `.session` token is listed or held as pending) keeps its pending sign-out until
+    local erasure completes: `owed` plans that erase before deleting `.session` or signing the
+    token out, and pending-retry cleanup aborts `.dropPending` if the local erase fails.
   - Each Start Fresh sends the account's proofs as `ended` (base64url tokens, newest first),
     read before anything changes: an unresolved candidate overflow fails with `.offline`, and a
     Keychain that cannot read them fails with the keychain error; in both cases nothing is sent.

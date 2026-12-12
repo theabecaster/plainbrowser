@@ -409,6 +409,58 @@ import Testing
         await after.engine.setActive(false)
     }
 
+    /// A crash after Sign Out's `.keepPending`, followed by a transient vault failure that stops
+    /// boot's recovery (review round 27): once the fault clears and the pending retry confirms on
+    /// the server, the interrupted Sign Out's local erase runs before dropping the pending item so
+    /// a subsequent restart finds both `session.json` and the Messages store gone.
+    @Test func aSignOutCutShortSurvivesFailedBootRecoveryAndErasesBeforeDroppingPending() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "plain-lifecycle-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let secrets = InMemorySecretStore()
+        let cloud = InMemorySecretStore()
+        let before = await TestDevice.make(transport: server, baseURL: Self.base, secret: "x", secrets: secrets, directory: directory, cloud: cloud)
+        try await before.signUp(name: "ana", handle: "ana")
+        let sessionFile = directory.appending(path: "session.json")
+        let storeFile = directory.appending(path: "messages.sqlite")
+        #expect(FileManager.default.fileExists(atPath: sessionFile.path))
+        #expect(FileManager.default.fileExists(atPath: storeFile.path))
+
+        // Crash right after `.keepPending`: pending sign-out is persisted, local session and store remain.
+        let raw = try #require(try secrets.read(.session))
+        let id = try #require(PendingSignOuts.id(of: raw))
+        try secrets.write(.signOutToken(id), raw)
+        try PendingSignOuts.write([id], in: directory)
+        try await before.engine.closeForTest()
+
+        // First restart: a transient vault listing failure stops boot's interrupted Sign Out recovery.
+        let refuseVaultListing: @Sendable () -> Bool = { true }
+        secrets.refusesListing = refuseVaultListing
+        let recovered = await TestDevice.make(transport: server, baseURL: Self.base, secret: "x", secrets: secrets, directory: directory, cloud: cloud)
+        await recovered.engine.boot()
+        #expect(FileManager.default.fileExists(atPath: sessionFile.path))
+        #expect(FileManager.default.fileExists(atPath: storeFile.path))
+
+        // Fault clears; pending retry confirms on the server and erases locally before dropping pending.
+        secrets.refusesListing = nil
+        await recovered.engine.retryPendingSignOut()
+        #expect(await recovered.engine.pendingSignOutIDs().isEmpty)
+        #expect(await server.exact("POST /v1/auth/sign-out") == 1)
+        try await recovered.engine.closeForTest()
+
+        // Second restart on the same durable storage: session file and Messages store are both gone.
+        let after = await TestDevice.make(transport: server, baseURL: Self.base, secret: "x", secrets: secrets, directory: directory, cloud: cloud)
+        await after.engine.boot()
+        await after.engine.checkEndedAccount()
+        await after.engine.retryPendingSignOut()
+        #expect(await after.engine.session == nil, "session remained after interrupted Sign Out")
+        #expect(await after.engine.store == nil, "store remained after interrupted Sign Out")
+        #expect(!FileManager.default.fileExists(atPath: sessionFile.path), "session.json remained after interrupted Sign Out")
+        #expect(!FileManager.default.fileExists(atPath: storeFile.path), "messages.sqlite remained after interrupted Sign Out")
+        #expect(try secrets.read(.session) == nil, "session token remained after interrupted Sign Out")
+        #expect(await after.engine.pendingSignOutIDs().isEmpty)
+        try await after.engine.closeForTest()
+    }
+
     /// A 426 is no confirmation: the token stays pending, and a build the server takes signs
     /// out (the phone stops getting notifications).
     @Test func anUpdateRequiredAnswerKeepsThePendingSignOut() async throws {

@@ -380,6 +380,19 @@ public enum AccountLifecycle {
         }.sorted()
     }
 
+    /// The token id of an interrupted Sign Out whose local erase has not finished yet:
+    /// `session.json` is still present, and the token currently in Keychain `.session` is listed
+    /// in `pendingList` or held as a `.signOutToken` item in `pendingItems`.
+    private static func interruptedSignOutTokenID(in state: State) -> ID16? {
+        guard state.session != nil,
+              !state.unreadable.contains(.sessionItem),
+              let id = state.sessionItemTokenID
+        else { return nil }
+        let listed = !state.unreadable.contains(.pendingList) && state.pendingList.contains(id)
+        let held = !state.unreadable.contains(.pendingItems) && state.pendingItems.contains(id)
+        return (listed || held) ? id : nil
+    }
+
     private static func eraseExpectation(for state: State) -> EraseExpectation {
         EraseExpectation(
             account: state.session?.account,
@@ -392,6 +405,9 @@ public enum AccountLifecycle {
     // MARK: Planning (pure)
 
     /// The clean-up a `.start` adds from durable `state` alone:
+    /// - finish an interrupted Sign Out's local erase (when a session file is present and its
+    ///   `.session` token is listed or held as a pending sign-out) before deleting `.session` or
+    ///   signing out that token on the server;
     /// - sweep any unswept non-live token place into the vault;
     /// - delete a leftover `.session` item once no valid session exists;
     /// - finish an interrupted erase and `deleteEverything` after a Delete Account (respecting
@@ -403,23 +419,46 @@ public enum AccountLifecycle {
     /// - sign out every listed pending token through the single owner (the pending list's retry).
     ///
     /// Steps whose required facts are unreadable in `state.unreadable` are skipped (never treating
-    /// an unreadable item as absent) while independent steps still run. Every step in `owed` has
-    /// `.continueAndOwe`: none is a prerequisite of another.
+    /// an unreadable item as absent) while independent steps still run. Independent cleanups use
+    /// `.continueAndOwe`; an interrupted Sign Out's erase sequence uses `.abort` so neither the
+    /// erase nor pending sign-out cleanup runs unless the token is held in the vault and local
+    /// erasure succeeds.
     public static func owed(_ state: State) -> [PlannedStep] {
         var steps: [PlannedStep] = []
         let u = state.unreadable
         let wipingVault = isWipingVault(state)
         var epoch = state.sessionEpoch
 
-        if !wipingVault, !u.contains(.vault), needsSweep(state) {
-            steps.append(PlannedStep(.sweep(ending: false), onFailure: .continueAndOwe))
-        }
+        let interruptedSignOut = wipingVault ? nil : interruptedSignOutTokenID(in: state)
+        let eraseInterruptedSignOut = interruptedSignOut != nil && !u.contains(.vault) && !u.contains(.check)
+        let unknownIfSigningOut = !wipingVault && interruptedSignOut == nil
+            && state.session != nil && !u.contains(.sessionItem) && state.sessionItemTokenID != nil
+            && (u.contains(.pendingList) || u.contains(.pendingItems))
 
-        if !wipingVault, !u.contains(.sessionItem), state.session?.invalid != false, let id = state.sessionItemTokenID {
+        if let signOutID = interruptedSignOut, eraseInterruptedSignOut {
+            steps.append(PlannedStep(.sweep(ending: true), onFailure: .abort))
+            steps.append(PlannedStep(.ensureHeld(signOutID), onFailure: .abort))
+            if let check = state.checkTokenID, check != signOutID {
+                steps.append(PlannedStep(.ensureHeld(check), onFailure: .abort))
+            }
             steps.append(PlannedStep(
-                .deleteInvalidSession(id, expectedEpoch: epoch, requireHeld: true),
-                onFailure: .continueAndOwe
+                .erase(deleteAccountKey: false, expected: eraseExpectation(for: state)),
+                onFailure: .abort
             ))
+            epoch += 1
+        } else {
+            if !wipingVault, !u.contains(.vault), needsSweep(state) {
+                steps.append(PlannedStep(.sweep(ending: false), onFailure: .continueAndOwe))
+            }
+
+            if !wipingVault, interruptedSignOut == nil, !unknownIfSigningOut,
+               !u.contains(.sessionItem), state.session?.invalid != false, let id = state.sessionItemTokenID
+            {
+                steps.append(PlannedStep(
+                    .deleteInvalidSession(id, expectedEpoch: epoch, requireHeld: true),
+                    onFailure: .continueAndOwe
+                ))
+            }
         }
 
         if !u.contains(.pendingDeletes) {
@@ -437,7 +476,9 @@ public enum AccountLifecycle {
             }
         }
 
-        if !wipingVault, !u.contains(.check), let check = state.checkTokenID, state.session?.invalid != true {
+        if !wipingVault, !u.contains(.check), let check = state.checkTokenID,
+           state.session?.invalid != true || eraseInterruptedSignOut
+        {
             steps.append(PlannedStep(
                 .releaseCheck(expectedTokenID: check, expectedEpoch: epoch),
                 onFailure: .continueAndOwe
@@ -462,7 +503,7 @@ public enum AccountLifecycle {
             steps.append(PlannedStep(.keepPending(id), onFailure: .continueAndOwe))
         }
 
-        if !wipingVault, !u.contains(.sessionItem), !u.contains(.vault), !u.contains(.pendingList), !u.contains(.pendingItems),
+        if !wipingVault, interruptedSignOut == nil, !u.contains(.sessionItem), !u.contains(.vault), !u.contains(.pendingList), !u.contains(.pendingItems),
            let s = state.session, !s.invalid, s.fileNamesSessionItem,
            state.vault.values.contains(where: { $0.account != s.account && $0.account != ResetProofVault.unknownAccount })
         {
@@ -473,6 +514,7 @@ public enum AccountLifecycle {
             var toSignOut: [ID16] = []
             var seen: Set<ID16> = []
             for id in state.pendingList + orphans + liveUnlisted where seen.insert(id).inserted {
+                if id == interruptedSignOut, !eraseInterruptedSignOut { continue }
                 toSignOut.append(id)
             }
             for id in toSignOut {
@@ -603,6 +645,8 @@ public enum AccountLifecycle {
             let wipingVault = isWipingVault(state)
             guard !wipingVault else { return steps }
 
+            let interruptedSignOut = interruptedSignOutTokenID(in: state)
+            let eraseInterruptedSignOut = interruptedSignOut != nil && !u.contains(.vault) && !u.contains(.check)
             let listed: Set<ID16> = u.contains(.pendingList) ? [] : Set(state.pendingList)
             let orphans: Set<ID16> = (u.contains(.pendingList) || u.contains(.pendingItems))
                 ? []
@@ -613,14 +657,17 @@ public enum AccountLifecycle {
             // Tokens that `owed`'s `.signOutOnServer` will contact on the server (those with or
             // receiving a `.signOutToken` item); a listed id with no item (T8) drops locally and
             // still needs its status asked in the vault.
-            let signingOutOnServer: Set<ID16> = if u.contains(.pendingList) {
+            var signingOutOnServer: Set<ID16> = if u.contains(.pendingList) {
                 []
             } else if u.contains(.pendingItems) {
                 listed
             } else {
                 listed.intersection(state.pendingItems).union(orphans).union(liveUnlisted)
             }
-            let keptAccount: ID16? = if !u.contains(.sessionItem), !u.contains(.vault), !u.contains(.pendingList), !u.contains(.pendingItems),
+            if let signOutID = interruptedSignOut, !eraseInterruptedSignOut {
+                signingOutOnServer.remove(signOutID)
+            }
+            let keptAccount: ID16? = if interruptedSignOut == nil, !u.contains(.sessionItem), !u.contains(.vault), !u.contains(.pendingList), !u.contains(.pendingItems),
                                         let s = state.session, !s.invalid, s.fileNamesSessionItem
             {
                 s.account
@@ -639,7 +686,7 @@ public enum AccountLifecycle {
                 }
             }
             let known = Set(toAskIDs).union(proofIDs)
-            if !u.contains(.sessionItem), state.session?.invalid != false, let id = state.sessionItemTokenID,
+            if !u.contains(.sessionItem), (state.session?.invalid != false || eraseInterruptedSignOut), let id = state.sessionItemTokenID,
                !known.contains(id), !signingOutOnServer.contains(id)
             {
                 extraIDs.append(id)
@@ -680,14 +727,20 @@ public enum AccountLifecycle {
             case .accountDeleted:
                 if state.session?.invalid == true {
                     guard !state.unreadable.contains(.check) else { return [] }
-                    if state.checkTokenID == id, let account = state.session?.account {
-                        guard !state.unreadable.contains(.pendingDeletes) else {
-                            return [PlannedStep(.fail(.unreadableState), onFailure: .abort)]
+                    if state.checkTokenID == id, let session = state.session {
+                        if session.tokenID == nil || session.tokenID == id {
+                            guard !state.unreadable.contains(.pendingDeletes) else {
+                                return [PlannedStep(.fail(.unreadableState), onFailure: .abort)]
+                            }
+                            return [
+                                PlannedStep(.recordPendingDelete(account: session.account, expectedEpoch: state.sessionEpoch), onFailure: .abort),
+                                PlannedStep(.erase(deleteAccountKey: true, expected: eraseExpectation(for: state)), onFailure: .abort),
+                                PlannedStep(.deleteEverything(account: session.account, scope: .wholeVault), onFailure: .continueAndOwe),
+                            ]
                         }
                         return [
-                            PlannedStep(.recordPendingDelete(account: account, expectedEpoch: state.sessionEpoch), onFailure: .abort),
-                            PlannedStep(.erase(deleteAccountKey: true, expected: eraseExpectation(for: state)), onFailure: .abort),
-                            PlannedStep(.deleteEverything(account: account, scope: .wholeVault), onFailure: .continueAndOwe),
+                            PlannedStep(.recordAnswer(id, .no, expectedGeneration: state.vaultGeneration), onFailure: .abort),
+                            PlannedStep(.dropCheck(expectedTokenID: id, expectedEpoch: state.sessionEpoch), onFailure: .continueAndOwe),
                         ]
                     }
                 }
@@ -717,6 +770,31 @@ public enum AccountLifecycle {
 
         case .signOutConfirmed(let id, let word):
             var steps: [PlannedStep] = []
+            if state.session != nil {
+                guard !state.unreadable.contains(.sessionItem) else {
+                    return [PlannedStep(.fail(.unreadableState), onFailure: .abort)]
+                }
+                if state.sessionItemTokenID == id {
+                    guard !state.unreadable.contains(.vault), !state.unreadable.contains(.check) else {
+                        return [PlannedStep(.fail(.unreadableState), onFailure: .abort)]
+                    }
+                    steps.append(PlannedStep(.sweep(ending: true), onFailure: .abort))
+                    steps.append(PlannedStep(.ensureHeld(id), onFailure: .abort))
+                    if let check = state.checkTokenID, check != id {
+                        steps.append(PlannedStep(.ensureHeld(check), onFailure: .abort))
+                    }
+                    steps.append(PlannedStep(
+                        .erase(deleteAccountKey: false, expected: eraseExpectation(for: state)),
+                        onFailure: .abort
+                    ))
+                    if let check = state.checkTokenID {
+                        steps.append(PlannedStep(
+                            .releaseCheck(expectedTokenID: check, expectedEpoch: state.sessionEpoch + 1),
+                            onFailure: .continueAndOwe
+                        ))
+                    }
+                }
+            }
             if let word {
                 guard !state.unreadable.contains(.vault) else {
                     return [PlannedStep(.fail(.unreadableState), onFailure: .abort)]

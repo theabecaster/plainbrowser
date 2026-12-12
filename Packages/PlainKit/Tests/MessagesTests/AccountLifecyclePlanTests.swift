@@ -521,6 +521,179 @@ import Testing
         #expect(AccountLifecycle.plan(state, .answered(tokenID: Self.t4, word: .ended(.proof(Self.a, endedMs: 99)))).isEmpty)
     }
 
+    @Test func answeredAccountDeletedRequiresMatchingSessionTokenIDOrLegacyFile() {
+        // Stale check credential from another account's old session (`session.tokenID != checkTokenID`):
+        // never triggers destructive cleanup; records `.no` and drops the stale check.
+        let staleState = AccountLifecycle.State(
+            session: .init(account: Self.b, tokenID: Self.t2, invalid: true, fileNamesSessionItem: false),
+            checkTokenID: Self.t1,
+            vault: [
+                Self.t1: .init(.toAsk, ResetProofVault.unknownAccount),
+                Self.t2: .init(.proof, Self.b),
+            ],
+            sessionEpoch: 4,
+            vaultGeneration: 8
+        )
+        #expect(AccountLifecycle.plan(staleState, .answered(tokenID: Self.t1, word: .accountDeleted)) == [
+            .init(.recordAnswer(Self.t1, .no, expectedGeneration: 8), onFailure: .abort),
+            .init(.dropCheck(expectedTokenID: Self.t1, expectedEpoch: 4), onFailure: .continueAndOwe),
+        ])
+
+        // Matching token id triggers whole-vault deletion for the current invalid session's account.
+        let matchingState = AccountLifecycle.State(
+            session: .init(account: Self.b, tokenID: Self.t2, invalid: true, fileNamesSessionItem: false),
+            checkTokenID: Self.t2,
+            sessionEpoch: 4,
+            vaultGeneration: 8
+        )
+        let matchingErase = AccountLifecycle.EraseExpectation(
+            account: Self.b,
+            sessionItemTokenID: nil,
+            sessionFileTokenID: Self.t2,
+            sessionEpoch: 4
+        )
+        #expect(AccountLifecycle.plan(matchingState, .answered(tokenID: Self.t2, word: .accountDeleted)) == [
+            .init(.recordPendingDelete(account: Self.b, expectedEpoch: 4), onFailure: .abort),
+            .init(.erase(deleteAccountKey: true, expected: matchingErase), onFailure: .abort),
+            .init(.deleteEverything(account: Self.b, scope: .wholeVault), onFailure: .continueAndOwe),
+        ])
+
+        // Legacy session file without a recorded token id keeps today's destructive behaviour.
+        let legacyState = AccountLifecycle.State(
+            session: .init(account: Self.b, tokenID: nil, invalid: true, fileNamesSessionItem: false),
+            checkTokenID: Self.t1,
+            sessionEpoch: 4,
+            vaultGeneration: 8
+        )
+        let legacyErase = AccountLifecycle.EraseExpectation(
+            account: Self.b,
+            sessionItemTokenID: nil,
+            sessionFileTokenID: nil,
+            sessionEpoch: 4
+        )
+        #expect(AccountLifecycle.plan(legacyState, .answered(tokenID: Self.t1, word: .accountDeleted)) == [
+            .init(.recordPendingDelete(account: Self.b, expectedEpoch: 4), onFailure: .abort),
+            .init(.erase(deleteAccountKey: true, expected: legacyErase), onFailure: .abort),
+            .init(.deleteEverything(account: Self.b, scope: .wholeVault), onFailure: .continueAndOwe),
+        ])
+    }
+
+    @Test func owedPlansInterruptedSignOutEraseBeforeDeletingSessionOrSigningOut() {
+        // Boot marked `invalid = true` after a failed recovery; the interrupted Sign Out obligation
+        // remains visible to `owed`, which erases locally before releasing the check or signing out.
+        let invalidInterrupted = AccountLifecycle.State(
+            session: .init(account: Self.a, tokenID: Self.t1, invalid: true, fileNamesSessionItem: true),
+            sessionItemTokenID: Self.t1,
+            checkTokenID: Self.t2,
+            pendingList: [Self.t1],
+            pendingItems: [Self.t1],
+            sessionEpoch: 3
+        )
+        let expectedErase = AccountLifecycle.EraseExpectation(
+            account: Self.a,
+            sessionItemTokenID: Self.t1,
+            sessionFileTokenID: Self.t1,
+            sessionEpoch: 3
+        )
+        #expect(AccountLifecycle.owed(invalidInterrupted) == [
+            .init(.sweep(ending: true), onFailure: .abort),
+            .init(.ensureHeld(Self.t1), onFailure: .abort),
+            .init(.ensureHeld(Self.t2), onFailure: .abort),
+            .init(.erase(deleteAccountKey: false, expected: expectedErase), onFailure: .abort),
+            .init(.releaseCheck(expectedTokenID: Self.t2, expectedEpoch: 4), onFailure: .continueAndOwe),
+            .init(.signOutOnServer(Self.t1), onFailure: .continueAndOwe),
+        ])
+
+        // Held only as an orphan `.signOutToken` item beside a live session file (list write failed):
+        // `owed` still plans the local erase before listing/signing out and does not plan `.forget`.
+        let orphanInterrupted = AccountLifecycle.State(
+            session: .init(account: Self.a, tokenID: Self.t1, invalid: false, fileNamesSessionItem: true),
+            sessionItemTokenID: Self.t1,
+            vault: [Self.t3: .init(.proof, Self.b)],
+            pendingList: [],
+            pendingItems: [Self.t1],
+            sessionEpoch: 2
+        )
+        let orphanErase = AccountLifecycle.EraseExpectation(
+            account: Self.a,
+            sessionItemTokenID: Self.t1,
+            sessionFileTokenID: Self.t1,
+            sessionEpoch: 2
+        )
+        #expect(AccountLifecycle.owed(orphanInterrupted) == [
+            .init(.sweep(ending: true), onFailure: .abort),
+            .init(.ensureHeld(Self.t1), onFailure: .abort),
+            .init(.erase(deleteAccountKey: false, expected: orphanErase), onFailure: .abort),
+            .init(.listOrphan(Self.t1), onFailure: .continueAndOwe),
+            .init(.signOutOnServer(Self.t1), onFailure: .continueAndOwe),
+        ])
+
+        // When `.vault` or `.check` is unreadable, `owed` neither deletes `.session` nor schedules
+        // `.signOutOnServer` for the interrupted Sign Out token.
+        for blockedFact in [AccountLifecycle.Fact.vault, .check] {
+            var blocked = invalidInterrupted
+            blocked.unreadable = [blockedFact]
+            let steps = AccountLifecycle.owed(blocked)
+            #expect(!steps.contains { if case .deleteInvalidSession = $0.step { true } else { false } })
+            #expect(!steps.contains { if case .erase = $0.step { true } else { false } })
+            #expect(!steps.contains { $0.step == .signOutOnServer(Self.t1) })
+        }
+
+        // When `pendingList` is unreadable, `owed` cannot tell whether `.session` is an interrupted
+        // Sign Out, so it does not delete `.session`.
+        let unknownPending = AccountLifecycle.State(
+            session: .init(account: Self.a, tokenID: Self.t1, invalid: true, fileNamesSessionItem: true),
+            sessionItemTokenID: Self.t1,
+            unreadable: [.pendingList]
+        )
+        #expect(!AccountLifecycle.owed(unknownPending).contains {
+            if case .deleteInvalidSession = $0.step { true } else { false }
+        })
+    }
+
+    @Test func signOutConfirmedErasesInterruptedSignOutWithAbortBeforeDropPending() {
+        let state = AccountLifecycle.State(
+            session: .init(account: Self.a, tokenID: Self.t1, invalid: true, fileNamesSessionItem: true),
+            sessionItemTokenID: Self.t1,
+            checkTokenID: Self.t2,
+            pendingList: [Self.t1],
+            pendingItems: [Self.t1],
+            sessionEpoch: 5,
+            vaultGeneration: 9
+        )
+        let expectedErase = AccountLifecycle.EraseExpectation(
+            account: Self.a,
+            sessionItemTokenID: Self.t1,
+            sessionFileTokenID: Self.t1,
+            sessionEpoch: 5
+        )
+        #expect(AccountLifecycle.plan(state, .signOutConfirmed(tokenID: Self.t1, word: .cannotSay)) == [
+            .init(.sweep(ending: true), onFailure: .abort),
+            .init(.ensureHeld(Self.t1), onFailure: .abort),
+            .init(.ensureHeld(Self.t2), onFailure: .abort),
+            .init(.erase(deleteAccountKey: false, expected: expectedErase), onFailure: .abort),
+            .init(.releaseCheck(expectedTokenID: Self.t2, expectedEpoch: 6), onFailure: .continueAndOwe),
+            .init(.recordAnswer(Self.t1, .cannotSay, expectedGeneration: 9), onFailure: .abort),
+            .init(.dropPending(Self.t1), onFailure: .continueAndOwe),
+        ])
+
+        // If any required fact is unreadable while a session file is present, abort before `.dropPending`.
+        for fact in [AccountLifecycle.Fact.sessionItem, .check, .vault] {
+            var unreadable = state
+            unreadable.unreadable = [fact]
+            #expect(
+                AccountLifecycle.plan(unreadable, .signOutConfirmed(tokenID: Self.t1, word: .cannotSay))
+                    == [.init(.fail(.unreadableState), onFailure: .abort)]
+            )
+        }
+
+        // Confirming an unrelated pending token while another session is active does not erase it.
+        #expect(AccountLifecycle.plan(state, .signOutConfirmed(tokenID: Self.t3, word: .cannotSay)) == [
+            .init(.recordAnswer(Self.t3, .cannotSay, expectedGeneration: 9), onFailure: .abort),
+            .init(.dropPending(Self.t3), onFailure: .continueAndOwe),
+        ])
+    }
+
     @Test func signOutConfirmedRecordsWordWithAbortBeforeDropPending() {
         let state = AccountLifecycle.State(pendingList: [Self.t1], pendingItems: [Self.t1], vaultGeneration: 3)
         #expect(AccountLifecycle.plan(state, .signOutConfirmed(tokenID: Self.t1, word: .cannotSay)) == [

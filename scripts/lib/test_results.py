@@ -182,14 +182,21 @@ def main():
         # The listed tests the run has no ended result for: what a crash or a stopped runner took
         # with it. Matched by the whole id, target included. The list names both kinds with
         # parentheses, the form that selects either.
-        # A bundle the list names whole is reached when the run has an ended result for any test
-        # in it: its tests cannot be told apart from the list, and those it ran are all known.
-        ended = {}
+        # A bundle the list names whole cannot be checked test by test: it counts as reached only
+        # when every test of it the run reports ended without failing. One failure (a crash, a
+        # test past its time) may have cut off tests the result never names, so the whole bundle
+        # goes to the second try.
+        ended, every = {}, {}
         for ident, result, _ in xcresult_tests(args[0]):
+            every.setdefault(test_key(ident), []).append(result)
             if result in ENDED:
                 ended.setdefault(test_key(ident), []).append(result)
         for ident in listed_tests(args[1]):
-            if not reports_for(ident, ended):
+            if is_bundle(ident):
+                reports = reports_for(ident, every)
+                if not reports or any(r not in ("Passed", "Expected Failure", "Skipped") for r in reports):
+                    print(ident)
+            elif not reports_for(ident, ended):
                 print(ident)
     elif cmd == "xcresult-count":
         cases = xcresult_tests(args[0])

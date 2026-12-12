@@ -119,7 +119,8 @@ does not exist.
   did not run is never counted as passed. The retry checks test by test, so a plan has one
   configuration: a test listed twice fails the run instead of a retry. A bundle the list names
   whole (Swift Testing bundles, whose tests xcodebuild does not list one by one) counts as reached
-  when the run has a result for any test in it.
+  when every test of it the run reports ended without failing; otherwise the whole bundle goes to
+  the second try.
 - A test that flakes twice in a week goes into `PlainUITests/quarantine.txt` with a date, a reason
   and the lane that fixes it. Tiers 1 and 2 skip it; tier 3 still runs it.
 - A test that fails twice is a failure.

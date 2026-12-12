@@ -345,27 +345,30 @@ public final class MessagesService {
         case keptAsDraft(conversationID: String?)
         /// Nothing could keep it: the text exists only in this answer.
         case notKept
+        /// The notification came from another account or carried no origin: nothing was sent or kept.
+        case stale
     }
 
     /// An inline reply from a notification (notifications §5), with Plain in the background or
     /// not running at all. The row's conversation id, or the conversation its push ref names,
     /// found once the engine is up (a generic "New message" row carries no id; review N3). The
     /// message is stored, then the outbox runs until it has left or `seconds` pass. A reply that
-    /// cannot be stored is kept as a draft, so nothing typed is lost without notice.
+    /// cannot be stored is kept as a draft, so nothing typed is lost without notice. A reply
+    /// whose notification came from another account (or carries no origin) returns `.stale`.
     public func replyFromNotification(
-        _ text: String, conversationID direct: String?, pushThread: String, within seconds: TimeInterval
+        _ text: String, conversationID direct: String?, pushThread: String, originAccount: String?, within seconds: TimeInterval
     ) async -> NotificationReply {
-        let found: String? = if let direct { direct } else { await backend.conversationID(forPushThread: pushThread) }
-        if let found {
-            // The store's own change reloads an open thread: no optimistic bubble that could be
-            // left on "Sending" with nothing behind it.
-            let now = Date()
-            let id = Identifiers.makeClientID(nowMs: UInt64(max(0, now.timeIntervalSince1970 * 1000))).uuidString
-            if await backend.send(OutgoingMessage(text: text), id: id, sentAt: now, conversationID: found) {
-                return await backend.sendDueNow(within: seconds) ? .sent : .queued
-            }
+        // The store's own change reloads an open thread: no optimistic bubble that could be
+        // left on "Sending" with nothing behind it.
+        switch await backend.replyFromNotification(
+            text, conversationID: direct, pushThread: pushThread, originAccount: originAccount, within: seconds
+        ) {
+        case .sent: .sent
+        case .queued: .queued
+        case .keptAsDraft(let conversationID): .keptAsDraft(conversationID: conversationID)
+        case .notKept: .notKept
+        case .stale: .stale
         }
-        return await backend.keepNotificationReply(text, conversationID: found, pushThread: pushThread) ? .keptAsDraft(conversationID: found) : .notKept
     }
 
     private func showOptimistic(_ message: OutgoingMessage, in conversationID: String) -> (id: String, at: Date) {

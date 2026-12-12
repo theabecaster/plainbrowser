@@ -1685,4 +1685,112 @@ struct ResetProofTests {
         #expect(benProofs.contains(benToken), "Ben's ended session proof was deleted")
         try await restarted.engine.closeForTest()
     }
+
+    /// Design §3 & §13 [r27, r28]: holding Start Fresh's status ask while `setActive(true)` runs
+    /// produces exactly one enrollment POST (the activation waits on the reservation and retires
+    /// with the old session), and when the server refuses Start Fresh, the failure tail restores
+    /// the `.keyMissing` setup step under the new session.
+    @Test func aStartFreshDuringItsStatusAskAndAnActivationRunsOneEnrollment() async throws {
+        let overflowCount = max(1, ResetProofName.sendLimit - ResetProofName.limit + 1)
+
+        // Phase 1: server refuses Start Fresh while an activation races the held status ask.
+        do {
+            let server = FakeServer()
+            let (old, new) = try await phones(server)
+            let account = try #require(ID16(uuidString: await new.accountID))
+            let vault = ResetProofVault(new.secrets)
+            for i in 0..<ResetProofName.limit {
+                let proof = Crypto.random32()
+                try vault.record(proof, .proof(account), nowMs: 1_000 + UInt64(i))
+                await server.endAsProof(Base64URL.encode(proof), of: "ana")
+            }
+            for i in 0..<overflowCount {
+                try vault.record(Crypto.random32(), .unknown(account), nowMs: 2_000 + UInt64(i))
+            }
+
+            await new.engine.setActive(false)
+            await server.refuse("POST /v1/account/identity/replace", times: 1, status: 403, code: "reauth_required")
+            await server.hold("GET /v1/account/status")
+            let replaceBefore = await server.count("POST /v1/account/identity/replace")
+            let devicesBefore = await server.count("POST /v1/devices")
+            let identityBefore = await server.exact("POST /v1/account/identity")
+
+            let failingStartFresh = Task { try await new.engine.replaceAccountKey() }
+            try await eventually("Start Fresh status ask held (failure path)") {
+                let waiting = await server.waitingCount("GET /v1/account/status") >= 1
+                let reserved = await new.engine.enrollTask != nil
+                return waiting && reserved
+            }
+            let activation = Task { await new.engine.setActive(true) }
+            try await eventually("activated while Start Fresh status ask held (failure path)") {
+                await new.engine.active
+            }
+
+            await server.release("GET /v1/account/status")
+            await #expect(throws: MessagesError.reauthRequired) {
+                try await within("refused Start Fresh finishes") { try await failingStartFresh.value }
+            }
+            try await within("first activation finishes") { await activation.value }
+
+            #expect(await server.count("POST /v1/account/identity/replace") == replaceBefore + 1)
+            #expect(await server.count("POST /v1/devices") == devicesBefore)
+            #expect(await server.exact("POST /v1/account/identity") == identityBefore)
+            try await eventually("setup step restored to keyMissing") { await new.probe.setupStep == .keyMissing }
+            #expect(await new.engine.setupStep == .keyMissing)
+            #expect(!(await new.probe.account.isReady))
+
+            for device in [old, new] {
+                await device.engine.setActive(false)
+                await device.probe.stop()
+            }
+        }
+
+        // Phase 2: server accepts Start Fresh while an activation races the held status ask.
+        do {
+            let server = FakeServer()
+            let (old, new) = try await phones(server)
+            let account = try #require(ID16(uuidString: await new.accountID))
+            let vault = ResetProofVault(new.secrets)
+            for i in 0..<ResetProofName.limit {
+                let proof = Crypto.random32()
+                try vault.record(proof, .proof(account), nowMs: 1_000 + UInt64(i))
+                await server.endAsProof(Base64URL.encode(proof), of: "ana")
+            }
+            for i in 0..<overflowCount {
+                try vault.record(Crypto.random32(), .unknown(account), nowMs: 2_000 + UInt64(i))
+            }
+
+            await new.engine.setActive(false)
+            await server.hold("GET /v1/account/status")
+            let replaceBefore = await server.count("POST /v1/account/identity/replace")
+            let devicesBefore = await server.count("POST /v1/devices")
+            let identityBefore = await server.exact("POST /v1/account/identity")
+
+            let succeedingStartFresh = Task { try await new.engine.replaceAccountKey() }
+            try await eventually("Start Fresh status ask held (success path)") {
+                let waiting = await server.waitingCount("GET /v1/account/status") >= 1
+                let reserved = await new.engine.enrollTask != nil
+                return waiting && reserved
+            }
+            let activation = Task { await new.engine.setActive(true) }
+            try await eventually("activated while Start Fresh status ask held (success path)") {
+                await new.engine.active
+            }
+
+            await server.release("GET /v1/account/status")
+            try await within("succeeding Start Fresh finishes") { try await succeedingStartFresh.value }
+            try await within("second activation finishes") { await activation.value }
+
+            #expect(await server.count("POST /v1/account/identity/replace") == replaceBefore + 1)
+            #expect(await server.count("POST /v1/devices") == devicesBefore)
+            #expect(await server.exact("POST /v1/account/identity") == identityBefore)
+            try await eventually("new phone ready") { await new.probe.account.isReady }
+            try await eventually("new phone connected") { await new.probe.connection == .connected }
+
+            for device in [old, new] {
+                await device.engine.setActive(false)
+                await device.probe.stop()
+            }
+        }
+    }
 }

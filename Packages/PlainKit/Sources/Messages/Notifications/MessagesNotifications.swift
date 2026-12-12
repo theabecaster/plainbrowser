@@ -452,6 +452,7 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
     struct ReceivedResponse: Sendable {
         let category: String
         let conversation: String?
+        let originAccount: String?
         let thread: String
         let action: String
         let text: String?
@@ -464,6 +465,7 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
         ) {
             self.category = category
             conversation = userInfo[NotificationChoices.conversationKey] as? String
+            originAccount = userInfo[NotificationChoices.originAccountKey] as? String
             self.thread = thread
             self.action = action
             self.text = text
@@ -475,6 +477,7 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
             isAccountUpdate = NotificationChoices.isAccountUpdate(category: content.categoryIdentifier, userInfo: content.userInfo)
             category = content.categoryIdentifier
             conversation = content.userInfo[NotificationChoices.conversationKey] as? String
+            originAccount = content.userInfo[NotificationChoices.originAccountKey] as? String
             thread = content.threadIdentifier
             action = response.actionIdentifier
             text = (response as? UNTextInputNotificationResponse)?.userText
@@ -498,10 +501,13 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
             return
         }
         guard response.category == NotificationChoices.category else { return }
-        await handle(action: response.action, text: response.text, conversation: response.conversation, thread: response.thread)
+        await handle(
+            action: response.action, text: response.text, conversation: response.conversation,
+            originAccount: response.originAccount, thread: response.thread
+        )
     }
 
-    private func handle(action: String, text: String?, conversation direct: String?, thread: String) async {
+    private func handle(action: String, text: String?, conversation direct: String?, originAccount: String?, thread: String) async {
         switch action {
         case NotificationChoices.replyAction:
             let text = (text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -516,9 +522,10 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
             let end = keepAlive()
             defer { end() }
             let outcome = await service.replyFromNotification(
-                text, conversationID: direct, pushThread: thread, within: TimeInterval(NotificationChoices.replyWait)
+                text, conversationID: direct, pushThread: thread, originAccount: originAccount,
+                within: TimeInterval(NotificationChoices.replyWait)
             )
-            await tellNotSent(outcome, text: text)
+            await tellNotSent(outcome, text: text, originAccount: originAccount)
         case UNNotificationDefaultActionIdentifier:
             Signposts.signposter.emitEvent(Signposts.messagesNotificationOpen)
             // A generic row carries no conversation id: its ref names it, found once the engine
@@ -532,19 +539,24 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
 
     /// A reply that did not reach the outbox says so, in one row (never silent): kept as the
     /// chat's draft (a tap opens the chat, when it is known), or, with nowhere to keep it, the
-    /// words themselves.
-    private func tellNotSent(_ outcome: MessagesService.NotificationReply, text: String) async {
+    /// words themselves. A stale reply (another account or missing origin) posts nothing.
+    private func tellNotSent(_ outcome: MessagesService.NotificationReply, text: String, originAccount: String?) async {
         let content = UNMutableNotificationContent()
         content.title = NotificationChoices.replyNotSentTitle
         switch outcome {
-        case .sent, .queued:
+        case .sent, .queued, .stale:
             return
         case .keptAsDraft(let conversation):
             content.body = NotificationChoices.replyKeptAsDraft
             if let conversation {
                 content.categoryIdentifier = NotificationChoices.category
                 // Shows no message: no sweep ever takes it for one that is hidden now.
-                content.userInfo = [NotificationChoices.conversationKey: conversation, NotificationRows.Made.key: NotificationRows.Made().userInfo]
+                var info: [AnyHashable: Any] = [
+                    NotificationChoices.conversationKey: conversation,
+                    NotificationRows.Made.key: NotificationRows.Made().userInfo,
+                ]
+                if let originAccount { info[NotificationChoices.originAccountKey] = originAccount }
+                content.userInfo = info
             }
         case .notKept:
             content.body = text

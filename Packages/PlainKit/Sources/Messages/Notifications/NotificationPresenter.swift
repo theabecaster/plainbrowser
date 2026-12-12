@@ -40,9 +40,12 @@ public enum NotificationPresenter {
             userInfo: original.userInfo,
             presentation: PushPresentation(sound: original.sound != nil, passive: original.interruptionLevel == .passive)
         )
+        let originAccount = session?.signedIn == true ? session?.accountID?.uuidString : nil
         let shown = await content(
             for: decision, original: original, files: environment.files,
-            picture: NotificationPictureLoad.live(api: environment.api, secrets: secrets), recheck: { processor.stillShows($0, session: session) }
+            picture: NotificationPictureLoad.live(api: environment.api, secrets: secrets),
+            originAccount: originAccount,
+            recheck: { processor.stillShows($0, session: session) }
         )
         // Signed out while the push was opened (its fetch, its picture): badge 0 and nothing of
         // the account, as if it had come after.
@@ -83,7 +86,8 @@ public enum NotificationPresenter {
     /// generic row with the server's thread, badge and collapse id, all of which are kept.
     public static func content(
         for decision: NotificationDecision, original: UNNotificationContent, files: MessagesSharedFiles,
-        picture: NotificationPictureLoad.Load? = nil, recheck: (@Sendable (NotificationPlan) -> Bool)? = nil
+        picture: NotificationPictureLoad.Load? = nil, originAccount: String? = nil,
+        recheck: (@Sendable (NotificationPlan) -> Bool)? = nil
     ) async -> UNNotificationContent {
         switch decision {
         case .untouched:
@@ -92,9 +96,9 @@ public enum NotificationPresenter {
             guard let photo = plan.picture, let picture, await previewsShow() else {
                 // Judged again before anything of it is donated, and just before it shows
                 // (hidden messages, review rounds 1 and 2).
-                guard recheck?(plan) ?? true else { return await content(for: .generic, original: original, files: files) }
-                let shown = await content(for: plan, original: original, files: files)
-                guard recheck?(plan) ?? true else { return await content(for: .generic, original: original, files: files) }
+                guard recheck?(plan) ?? true else { return await content(for: .generic, original: original, files: files, originAccount: originAccount) }
+                let shown = await content(for: plan, original: original, files: files, originAccount: originAccount)
+                guard recheck?(plan) ?? true else { return await content(for: .generic, original: original, files: files, originAccount: originAccount) }
                 return shown
             }
             // The photo as the row's picture; on any failure the row is the same, as text.
@@ -103,12 +107,12 @@ public enum NotificationPresenter {
             // again before anything of the message shows (security round 3, 2026-12-07).
             guard recheck?(plan) ?? true else {
                 if let file { try? FileManager.default.removeItem(at: file) }
-                return await content(for: .generic, original: original, files: files)
+                return await content(for: .generic, original: original, files: files, originAccount: originAccount)
             }
-            let shown = await content(for: plan, original: original, files: files)
+            let shown = await content(for: plan, original: original, files: files, originAccount: originAccount)
             guard recheck?(plan) ?? true else {
                 if let file { try? FileManager.default.removeItem(at: file) }
-                return await content(for: .generic, original: original, files: files)
+                return await content(for: .generic, original: original, files: files, originAccount: originAccount)
             }
             guard let file else { return shown }
             guard let attachment = try? UNNotificationAttachment(
@@ -130,7 +134,7 @@ public enum NotificationPresenter {
             if let rebuild, let id = ids.first, recheck?(rebuild) ?? true {
                 // The same identifier replaces the row in place, passive and silent, unless the
                 // message it would show may be hidden by now (judged before and just before).
-                let rebuilt = await content(for: rebuild, original: original, files: files)
+                let rebuilt = await content(for: rebuild, original: original, files: files, originAccount: originAccount)
                 if recheck?(rebuild) ?? true {
                     center.removeDeliveredNotifications(withIdentifiers: ids.filter { $0 != id })
                     try? await center.add(UNNotificationRequest(identifier: id, content: rebuilt, trigger: nil))
@@ -144,7 +148,7 @@ public enum NotificationPresenter {
         case .nothing:
             return empty(badge: original.badge)
         case .request(let row):
-            return request(row, original: original)
+            return request(row, original: original, originAccount: originAccount)
         case .signedOut:
             return signedOut(original)
         }
@@ -168,7 +172,7 @@ public enum NotificationPresenter {
 
     /// A friend request's row: quiet (passive, no sound) whatever the push asked, in the
     /// requests thread, with the ids the app needs to open it and to remove it once answered.
-    static func request(_ row: RequestRow, original: UNNotificationContent) -> UNNotificationContent {
+    static func request(_ row: RequestRow, original: UNNotificationContent, originAccount: String? = nil) -> UNNotificationContent {
         guard let c = original.mutableCopy() as? UNMutableNotificationContent else { return original }
         c.title = ""
         c.subtitle = ""
@@ -179,6 +183,7 @@ public enum NotificationPresenter {
         c.threadIdentifier = NotificationChoices.requestThread
         c.userInfo[NotificationChoices.conversationKey] = row.conversation.uuidString
         c.userInfo[NotificationChoices.requesterKey] = row.requester.uuidString
+        if let originAccount { c.userInfo[NotificationChoices.originAccountKey] = originAccount }
         return c
     }
 
@@ -233,7 +238,9 @@ public enum NotificationPresenter {
         )
     }
 
-    static func content(for plan: NotificationPlan, original: UNNotificationContent, files: MessagesSharedFiles) async -> UNNotificationContent {
+    static func content(
+        for plan: NotificationPlan, original: UNNotificationContent, files: MessagesSharedFiles, originAccount: String? = nil
+    ) async -> UNNotificationContent {
         guard let c = original.mutableCopy() as? UNMutableNotificationContent else { return original }
         c.title = plan.title
         c.body = plan.body
@@ -246,6 +253,9 @@ public enum NotificationPresenter {
             c.userInfo[NotificationChoices.conversationKey] = conversation.uuidString
             // What the row was made with: every later sweep judges it against the chat's hiding.
             c.userInfo[NotificationRows.Made.key] = NotificationRows.Made(plan).userInfo
+        }
+        if let originAccount {
+            c.userInfo[NotificationChoices.originAccountKey] = originAccount
         }
         // A rebuilt row says which message it now shows, so a later read or unsend finds it.
         if let seq = plan.shownSeq, var p = c.userInfo["p"] as? [String: Any] {

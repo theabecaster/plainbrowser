@@ -908,7 +908,8 @@ public protocol HandoffOutbox: Sendable {
     /// bytes, never a fresh seal, until the server's answer is known. `sent`: that answer, when
     /// the extension had it.
     func enqueueHandoff(
-        clientID: String, message: OutgoingMessage, conversationID: String, createdAt: Date, sealed: Data?, sent: HandoffRecord.Sent?
+        clientID: String, message: OutgoingMessage, conversationID: String, createdAt: Date, generation: UInt64,
+        sealed: Data?, sent: HandoffRecord.Sent?
     ) async -> Bool
 
     /// The same, for a record whose bundle may carry the card's picture. With `sealed`, the
@@ -917,23 +918,31 @@ public protocol HandoffOutbox: Sendable {
     /// nil means the sealed card has no picture, and the bubble shows none either. Without
     /// `sealed` nothing was sealed and the outbox uploads `message.cardImage` itself.
     func enqueueHandoff(
-        clientID: String, message: OutgoingMessage, conversationID: String, createdAt: Date, sealed: Data?, sent: HandoffRecord.Sent?,
-        picture: HandoffRecord.Picture?
+        clientID: String, message: OutgoingMessage, conversationID: String, createdAt: Date, generation: UInt64,
+        sealed: Data?, sent: HandoffRecord.Sent?, picture: HandoffRecord.Picture?
     ) async -> Bool
 }
 
 extension HandoffOutbox {
     /// An outbox that keeps no pictures of its own (the fixtures' stand-in, tests).
     func enqueueHandoff(
-        clientID: String, message: OutgoingMessage, conversationID: String, createdAt: Date, sealed: Data?, sent: HandoffRecord.Sent?,
-        picture: HandoffRecord.Picture?
+        clientID: String, message: OutgoingMessage, conversationID: String, createdAt: Date, generation: UInt64,
+        sealed: Data?, sent: HandoffRecord.Sent?, picture: HandoffRecord.Picture?
     ) async -> Bool {
-        await enqueueHandoff(clientID: clientID, message: message, conversationID: conversationID, createdAt: createdAt, sealed: sealed, sent: sent)
+        await enqueueHandoff(
+            clientID: clientID, message: message, conversationID: conversationID, createdAt: createdAt,
+            generation: generation, sealed: sealed, sent: sent
+        )
     }
 
     /// A record the extension never sealed.
-    func enqueueHandoff(clientID: String, message: OutgoingMessage, conversationID: String, createdAt: Date) async -> Bool {
-        await enqueueHandoff(clientID: clientID, message: message, conversationID: conversationID, createdAt: createdAt, sealed: nil, sent: nil)
+    func enqueueHandoff(
+        clientID: String, message: OutgoingMessage, conversationID: String, createdAt: Date, generation: UInt64
+    ) async -> Bool {
+        await enqueueHandoff(
+            clientID: clientID, message: message, conversationID: conversationID, createdAt: createdAt,
+            generation: generation, sealed: nil, sent: nil
+        )
     }
 }
 
@@ -943,7 +952,8 @@ struct ServiceHandoffOutbox: HandoffOutbox {
     let service: MessagesService
 
     func enqueueHandoff(
-        clientID: String, message: OutgoingMessage, conversationID: String, createdAt: Date, sealed: Data?, sent: HandoffRecord.Sent?
+        clientID: String, message: OutgoingMessage, conversationID: String, createdAt: Date, generation: UInt64,
+        sealed: Data?, sent: HandoffRecord.Sent?
     ) async -> Bool {
         await MainActor.run {
             // A conversation this device does not list (yet): keep the record.
@@ -990,7 +1000,7 @@ extension MessagesService {
         return await outbox.enqueueHandoff(
             clientID: record.clientID.uuidString, message: content.message,
             conversationID: record.conversationID.uuidString, createdAt: Date(timeIntervalSince1970: Double(record.createdAt) / 1000),
-            sealed: record.bundle, sent: record.sent, picture: record.bundle == nil ? nil : record.pictureRef
+            generation: record.generation, sealed: record.bundle, sent: record.sent, picture: record.bundle == nil ? nil : record.pictureRef
         )
     }
 

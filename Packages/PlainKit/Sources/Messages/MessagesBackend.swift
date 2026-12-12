@@ -42,6 +42,15 @@ enum MessagesBackendEvent: Sendable {
     case joinedKey(Bool)
 }
 
+/// What became of an inline reply typed on a notification, judged inside one live session.
+enum NotificationReplyOutcome: Equatable, Sendable {
+    case sent
+    case queued
+    case keptAsDraft(conversationID: String?)
+    case notKept
+    case stale
+}
+
 /// The engine behind `MessagesService`: the real one (store, network, sync) or the fixtures.
 /// Every method runs off the main thread.
 protocol MessagesBackend: Sendable {
@@ -178,6 +187,11 @@ protocol MessagesBackend: Sendable {
     /// Keeps an inline reply that could not be stored as a message: the conversation's draft, or,
     /// for a conversation not found yet, kept until a connection finds it. False: nothing kept it.
     func keepNotificationReply(_ text: String, conversationID: String?, pushThread: String) async -> Bool
+    /// Handles an inline notification reply inside one live session, refusing replies whose
+    /// `originAccount` is missing or belongs to another account with `.stale`.
+    func replyFromNotification(
+        _ text: String, conversationID: String?, pushThread: String, originAccount: String?, within seconds: TimeInterval
+    ) async -> NotificationReplyOutcome
     func retry(messageID: String, conversationID: String) async
     /// `mentions`: the new text's picked names (group mentions), in `text`'s UTF-16 units.
     func edit(messageID: String, conversationID: String, text: String, mentions: [OutgoingMention]) async throws

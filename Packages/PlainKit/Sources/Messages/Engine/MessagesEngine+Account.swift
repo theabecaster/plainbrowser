@@ -421,10 +421,15 @@ extension MessagesEngine {
     /// Runs one enrollment at a time: a second resume (or Set Up Again) waits for the one under
     /// way instead of starting another beside it, which would make two device keys and leave the
     /// store matching neither (account minors).
-    func runEnrollment(replaceKey: Bool) async throws {
+    ///
+    /// For Start Fresh (`replaceKey == true`), coordinates the reservation, prechecks, atomic
+    /// `replaceSession(.startFresh)`, and `new.key`-bound enrollment task including its success
+    /// and failure tails (design §3, §13 [r27, r28]). Returns the session key the run ended under
+    /// and its outcome.
+    func runEnrollment(replaceKey: Bool) async -> (SessionKey, Result<Void, any Error>) {
         // The session this was asked under: a sign-out or another sign-in while it waits its
         // turn ends it, so a Start Fresh chosen for one session never runs under the next.
-        guard let s = scope else { throw MessagesError.notSignedIn }
+        guard let s = scope, let startToken = s.token else { return (current.key, .failure(MessagesError.notSignedIn)) }
         let key = s.key
         // A reinstall's old session signs out first, so its entry reads as signed out and this
         // enrollment removes it instead of counting it (review, account minors).
@@ -433,27 +438,157 @@ extension MessagesEngine {
             _ = try? await running.value
             if s.enrollTask == running { s.enrollTask = nil }
         }
-        try s.checkLive()
+        guard current.key == key, current.live, current.token == startToken else { return (key, .failure(MessagesError.notSignedIn)) }
         // Ready, by this call's own earlier run or by the enrollment it waited for (the key came
         // while the person was deciding): a ready device never enrolls again, and never replaces.
-        if s.stored?.enrolled == true, s.store != nil { return }
-        let task = Self.$bound.withValue(key) {
-            Task {
-                do {
-                    // Checked again where the work starts: nothing came between.
-                    guard let active = self.scope, active.key == key else { throw MessagesError.notSignedIn }
-                    try active.checkLive()
-                    try await self.enroll(replaceKey: replaceKey)
-                } catch {
-                    // Before the next enrollment in line starts: the ask is on screen again.
-                    self.restoreAsk(key: key)
-                    throw error
+        if s.stored?.enrolled == true, s.store != nil { return (key, .success(())) }
+        if !replaceKey {
+            let task = Self.$bound.withValue(key) {
+                LifecycleGateContext.$heldEngines.withValue([]) {
+                    Task<Void, any Error> {
+                        do {
+                            // Checked again where the work starts: nothing came between.
+                            guard let active = self.scope, active.key == key else { throw MessagesError.notSignedIn }
+                            try active.checkLive()
+                            try await self.enroll(replaceKey: false, endedTokens: nil)
+                        } catch {
+                            // Before the next enrollment in line starts: the ask is on screen again.
+                            self.restoreAsk(key: key)
+                            throw error
+                        }
+                    }
+                }
+            }
+            s.enrollTask = task
+            defer { if s.enrollTask == task { s.enrollTask = nil } }
+            do {
+                try await task.value
+                return (key, .success(()))
+            } catch {
+                return (key, .failure(error))
+            }
+        }
+
+        guard let startStored = s.stored, !startStored.invalid, !startStored.banned, startStored.handle != nil
+        else { return (key, .failure(MessagesError.notSignedIn)) }
+
+        // Same actor turn as the "no enrollment running" check: install a reservation task in
+        // `s.enrollTask` so any concurrent activation or enrollment waits on it while prechecks run.
+        let gate = StartFreshReservation()
+        let reservation = Self.$bound.withValue(key) {
+            LifecycleGateContext.$heldEngines.withValue([]) {
+                Task<Void, any Error> { await gate.wait() }
+            }
+        }
+        s.enrollTask = reservation
+        defer {
+            if s.enrollTask == reservation { s.enrollTask = nil }
+            gate.release()
+        }
+
+        // The tokens for one more Start Fresh a day (auth §7.8), which the server reads only at the
+        // limit: planned and read before anything changes (a device key, the enrollment's state, or
+        // the session), so a Keychain that cannot say or an overflow that cannot be asked fails the
+        // Start Fresh with nothing written (review rx-code7).
+        let endedTokens: [Data]
+        do {
+            let driver = LifecycleDriver(engine: self, startFreshCheck: key)
+            try await MessagesEngine.$bound.withValue(nil) {
+                try await AccountLifecycle.run(.startFresh, on: driver)
+            }
+            guard let read = driver.startFreshTokens() else {
+                return (key, .failure(MessagesError.notSignedIn))
+            }
+            endedTokens = read
+        } catch {
+            let surfacedError = Self.$bound.withValue(key) {
+                let err = surfaced(error, token: startToken)
+                if current.key == key, current.live, current.token == startToken,
+                   current.stored?.invalid == false, current.stored?.banned == false
+                {
+                    if s.setupStep == .publishing || s.setupStep == .waitingForKey { setSetupStep(.keyMissing) }
+                    restoreAsk(key: key)
+                }
+                return err
+            }
+            return (key, .failure(surfacedError))
+        }
+
+        // Revalidate after the suspending prechecks: key, liveness, token and not-ready must all
+        // still hold before replacing the session (design §13 [r27, r28]).
+        guard current.key == key, current.live, current.token == startToken,
+              let revalidated = current.stored, !revalidated.invalid, !revalidated.banned, revalidated.handle != nil
+        else {
+            return (key, .failure(MessagesError.notSignedIn))
+        }
+        if revalidated.enrolled, current.store != nil {
+            return (key, .success(()))
+        }
+
+        // One actor turn with no await: replace the session, install the enrollment task bound to
+        // `new.key` in `new.enrollTask`, and release the reservation so waiters see the retired
+        // old session instead of starting a second enrollment (design §3, §13 [r27, r28]).
+        let new = replaceSession(.startFresh) { old, new in
+            new.stored = old.stored
+            new.token = old.token
+            if let oldStore = old.store {
+                new.store = SessionStore(base: oldStore.base)
+            }
+            new.own = old.own
+            new.deviceKey = old.deviceKey
+            new.setupStep = old.setupStep
+            new.keyWanted = old.keyWanted
+        }
+        let newKey = new.key
+        let task = Self.$bound.withValue(newKey) {
+            LifecycleGateContext.$heldEngines.withValue([]) {
+                Task<Void, any Error> {
+                    do {
+                        guard let active = self.scope, active.key == newKey else { throw MessagesError.notSignedIn }
+                        if let store = active.store { await store.barrier() }
+                        try active.checkLive()
+                        try await self.enroll(replaceKey: true, endedTokens: endedTokens)
+                        try active.checkLive()
+                        self.setSetupProblem(nil)
+                        self.emit(.joinedKey(self.holdsJoinedKey()))
+                        self.startLoops()
+                        // Ready by Start Fresh: this phone scans codes at once, as after any
+                        // enrollment (a second phone signing in meanwhile is not told to update this one).
+                        await self.reportJoinCapable()
+                    } catch {
+                        Self.logFailure("messages.enroll", error)
+                        // The choice stays on screen after a failure (offline, a fresh sign-in
+                        // needed), for the session that chose it only.
+                        let surfacedError = self.surfaced(error, token: startToken)
+                        if let active = self.scope, active.key == newKey, active.live,
+                           active.token == startToken, active.stored?.invalid == false, active.stored?.banned == false
+                        {
+                            self.scheduleEnrollRetry(after: error)
+                            if let apiError = error as? APIError, apiError.isUnknownOutcome {
+                                self.setSetupProblem(apiError.status == nil ? .offline : .unreachable)
+                            } else {
+                                self.setSetupProblem(nil)
+                            }
+                            if active.setupStep == .publishing || active.setupStep == .waitingForKey {
+                                self.setSetupStep(.keyMissing)
+                            }
+                            self.restoreAsk(key: newKey)
+                        }
+                        throw surfacedError
+                    }
                 }
             }
         }
-        s.enrollTask = task
-        defer { if s.enrollTask == task { s.enrollTask = nil } }
-        try await task.value
+        new.enrollTask = task
+        if s.enrollTask == reservation { s.enrollTask = nil }
+        gate.release()
+        defer { if new.enrollTask == task { new.enrollTask = nil } }
+        do {
+            try await task.value
+            return (newKey, .success(()))
+        } catch {
+            return (newKey, .failure(error))
+        }
     }
 
     /// Publishes this device under the account: the first identity, a new device under the
@@ -464,25 +599,9 @@ extension MessagesEngine {
     /// then stops at `.keyMissing` and asks. Only `replaceKey` (the person chose Set Up Again)
     /// makes a new key, and that key reaches iCloud Keychain only after the server took it
     /// (protocol §6 "Asking first", review B3).
-    func enroll(replaceKey: Bool = false) async throws {
+    func enroll(replaceKey: Bool = false, endedTokens: [Data]? = nil) async throws {
         guard let s = scope, var session = s.stored, let token = s.token, let account = ID16(uuidString: session.accountID) else {
             throw MessagesError.notSignedIn
-        }
-        let sessionKey = s.key
-        // The tokens for one more Start Fresh a day (auth §7.8), which the server reads only at the
-        // limit: planned and read before anything changes (a device key, the enrollment's state),
-        // so a Keychain that cannot say or an overflow that cannot be asked fails the Start Fresh
-        // with nothing written (review rx-code7).
-        let endedTokens: [Data]?
-        if replaceKey {
-            let driver = LifecycleDriver(engine: self, startFreshCheck: sessionKey)
-            try await MessagesEngine.$bound.withValue(nil) {
-                try await AccountLifecycle.run(.startFresh, on: driver)
-            }
-            guard let read = driver.startFreshTokens() else { throw MessagesError.notSignedIn }
-            endedTokens = read
-        } else {
-            endedTokens = nil
         }
         // Once asked, the ask stays on screen while the phone looks again (a return to Plain, a
         // launch): no spinner takes the choice away.
@@ -725,7 +844,7 @@ extension MessagesEngine {
                         try config.secrets.storeMade(newKey, replacing: pending?.replaces ?? serverHead.list.accountKey, account: account)
                     }
                     try? config.secrets.deletePendingAccountKey(account)
-                    return try await enroll(replaceKey: true)
+                    return try await enroll(replaceKey: true, endedTokens: endedTokens)
                 }
                 // Signed out while the answer was on its way: this session writes nothing more.
                 // The new key stays pending, unresolved; the sign-out's pass settles it with its
@@ -1442,27 +1561,15 @@ extension MessagesEngine {
     func replaceAccountKey() async throws {
         await boot()
         try await withReplacingSession {
-            guard let s = scope, let session = s.stored, let used = s.token, !session.invalid, !session.banned, session.handle != nil else {
+            guard let s = scope, let session = s.stored, s.token != nil, !session.invalid, !session.banned, session.handle != nil else {
                 throw MessagesError.notSignedIn
             }
             let startKey = s.key
             // Only while setting up: a ready device never replaces (it would enroll a second device).
             guard !session.enrolled || s.store == nil else { return startKey }
-            do { try await runEnrollment(replaceKey: true) } catch {
-                // The choice stays on screen after a failure (offline, a fresh sign-in needed), for
-                // the session that chose it only.
-                let surfacedError = surfaced(error, token: used)
-                if s.live, s.token == used, s.stored?.invalid == false, s.stored?.banned == false {
-                    if s.setupStep == .publishing || s.setupStep == .waitingForKey { setSetupStep(.keyMissing) }
-                    restoreAsk(key: startKey)
-                }
-                throw surfacedError
-            }
-            startLoops()
-            // Ready by Start Fresh: this phone scans codes at once, as after any enrollment (a
-            // second phone signing in meanwhile is not told to update this one).
-            await reportJoinCapable()
-            return startKey
+            let (newKey, result) = await runEnrollment(replaceKey: true)
+            try result.get()
+            return newKey
         }
     }
 
@@ -2960,6 +3067,34 @@ struct LifecycleSignOutLeftovers: Sendable {
     let id: ID16
     let leftovers: MessagesEngine.SignOutLeftovers
     let joinedKey: AccountKey?
+}
+
+/// Continuation-backed gate held by `runEnrollment(replaceKey: true)` while Start Fresh prechecks
+/// run, so any concurrent `runEnrollment` waits for the reservation before acting.
+private final class StartFreshReservation: Sendable {
+    private let state = Mutex<(released: Bool, waiters: [CheckedContinuation<Void, Never>])>((false, []))
+
+    func wait() async {
+        await withCheckedContinuation { continuation in
+            let immediate = state.withLock { s -> Bool in
+                if s.released { return true }
+                s.waiters.append(continuation)
+                return false
+            }
+            if immediate { continuation.resume() }
+        }
+    }
+
+    func release() {
+        let waiters = state.withLock { s -> [CheckedContinuation<Void, Never>] in
+            guard !s.released else { return [] }
+            s.released = true
+            let all = s.waiters
+            s.waiters = []
+            return all
+        }
+        for waiter in waiters { waiter.resume() }
+    }
 }
 
 /// Snapshot captured once at the start of `.askStatus`.

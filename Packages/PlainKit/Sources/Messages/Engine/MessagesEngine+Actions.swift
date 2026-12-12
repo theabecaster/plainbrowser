@@ -623,7 +623,12 @@ extension MessagesEngine {
     }
 
     private func performUnsend(messageID: String, conversationID: String) async throws {
-        guard let store, let own, let conversation = ID16(uuidString: conversationID) else { throw MessagesError.notSignedIn }
+        guard let s = scope, let store = s.store, let own = s.own, let conversation = ID16(uuidString: conversationID) else { throw MessagesError.notSignedIn }
+        if let pendingClient = ID16(uuidString: messageID), s.pendingAdmissions[pendingClient]?.conversation == conversation {
+            s.pendingAdmissions[pendingClient]?.cancelled = true
+            emit(.messagesChanged(conversationID: conversationID))
+            return
+        }
         let now = nowMs
         let client = Identifiers.makeClientID(nowMs: now)
         let outcome = try await store.write { db -> MessagesError? in
@@ -721,7 +726,12 @@ extension MessagesEngine {
     /// record goes up with the next history upload, later if this phone is offline.
     func deleteLocally(messageID: String, conversationID: String) async {
         await withSession(orElse: ()) {
-            guard let store, let conversation = ID16(uuidString: conversationID) else { return }
+            guard let s = scope, let store = s.store, let conversation = ID16(uuidString: conversationID) else { return }
+            if let pendingClient = ID16(uuidString: messageID), s.pendingAdmissions[pendingClient]?.conversation == conversation {
+                s.pendingAdmissions[pendingClient]?.cancelled = true
+                emit(.messagesChanged(conversationID: conversationID))
+                return
+            }
             let keys = accountDataKeys()
             let now = nowMs
             // The deletion, its record and its words' removal from the log commit together. Lost, the
@@ -1052,7 +1062,7 @@ extension MessagesEngine {
                     try db.execute(
                         sql: """
                             INSERT INTO draft (conversation_id, body, updated_at, mentions) VALUES (?, ?, ?, ?)
-                            ON CONFLICT(conversation_id) DO UPDATE SET body = excluded.body, updated_at = excluded.updated_at, mentions = excluded.mentions
+                            ON CONFLICT(conversation_id) DO UPDATE SET body = excluded.body, updated_at = max(excluded.updated_at, draft.updated_at + 1), mentions = excluded.mentions
                             """,
                         arguments: [id, text, Int64(now), stored]
                     )

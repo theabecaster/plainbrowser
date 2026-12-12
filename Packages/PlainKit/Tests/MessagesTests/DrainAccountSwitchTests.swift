@@ -1373,6 +1373,153 @@ import UniformTypeIdentifiers
         await carla.probe.stop()
     }
 
+    /// Design §13 [r29]: a same-account sign-in while a video's staging copy is in flight revokes
+    /// the old session's lease and removes its staging folder; after release, no message row points
+    /// at a missing attachment file and the send reports not stored.
+    @Test func aSameAccountSignInDuringAVideoCopyLeavesNoRowWithoutItsFile() async throws {
+        let pair = try await Pair.make()
+        let ana = pair.ana
+        let conversation = pair.conversation
+        let videoURL = FileManager.default.temporaryDirectory.appending(path: "plain-media-stage-\(UUID().uuidString).mp4")
+        try Data(repeating: 0xAB, count: 64_000).write(to: videoURL)
+        defer { try? FileManager.default.removeItem(at: videoURL) }
+
+        let gate = RowGate(holdOnCall: 1)
+        await ana.engine.setStagingHook { await gate.pass() }
+        let clientID = Identifiers.makeClientID(nowMs: await ana.engine.nowMs).uuidString
+        let video = OutgoingAttachment(
+            kind: .video, file: videoURL, mimeType: "video/mp4", width: 1280, height: 720, durationMs: 5_000, isPrepared: true
+        )
+        let sending = Task {
+            await ana.engine.send(
+                OutgoingMessage(text: "clip", attachments: [video]), id: clientID, sentAt: Date(), conversationID: conversation
+            )
+        }
+        try await eventually("staging copy is held") { await gate.isHeld }
+
+        // Same-account sign-in retires the old session (revoking its store lease and deleting its
+        // staging folder) and establishes a new session over the same store.
+        try await within("same-account sign-in") { try await ana.engine.signInForDevelopment(name: "ana") }
+        try await eventually("ana ready after same-account sign-in") {
+            let ready = await ana.probe.account.isReady
+            let enrolled = await ana.engine.session?.enrolled == true
+            return ready && enrolled
+        }
+
+        await gate.release()
+        await ana.engine.setStagingHook(nil)
+        let stored = try await within("held video send finishes") { await sending.value }
+        #expect(stored == false)
+
+        let store = try #require(await ana.engine.store)
+        let client = try #require(ID16(uuidString: clientID))
+        let messageCount = try await store.read { db in
+            try db.int("SELECT count(*) FROM message WHERE client_id = ?", [client.bytes]) ?? 0
+        }
+        #expect(messageCount == 0)
+
+        let folder = try #require(await ana.engine.attachmentsFolder())
+        let attachmentFiles = try await store.read { db in
+            try String.fetchAll(db, sql: "SELECT file_name FROM attachment WHERE file_name IS NOT NULL")
+        }
+        for name in attachmentFiles {
+            #expect(FileManager.default.fileExists(atPath: folder.appending(path: name).path))
+        }
+        await pair.stop()
+    }
+
+    /// Design §14 [r37]: a draft saved while a video's staging copy is in flight is preserved when
+    /// the video's admission write commits.
+    @Test func aDraftTypedDuringAVideoCopyIsKept() async throws {
+        let pair = try await Pair.make()
+        let ana = pair.ana
+        let conversation = pair.conversation
+        let videoURL = FileManager.default.temporaryDirectory.appending(path: "plain-media-draft-\(UUID().uuidString).mp4")
+        try Data(repeating: 0xCD, count: 64_000).write(to: videoURL)
+        defer { try? FileManager.default.removeItem(at: videoURL) }
+
+        await ana.engine.setDraft("before send", conversationID: conversation)
+        #expect(await ana.engine.draft(conversationID: conversation) == "before send")
+
+        let gate = RowGate(holdOnCall: 1)
+        await ana.engine.setStagingHook { await gate.pass() }
+        let clientID = Identifiers.makeClientID(nowMs: await ana.engine.nowMs).uuidString
+        let video = OutgoingAttachment(
+            kind: .video, file: videoURL, mimeType: "video/mp4", width: 1280, height: 720, durationMs: 5_000, isPrepared: true
+        )
+        let sending = Task {
+            await ana.engine.send(
+                OutgoingMessage(text: "clip", attachments: [video]), id: clientID, sentAt: Date(), conversationID: conversation
+            )
+        }
+        try await eventually("staging copy is held") { await gate.isHeld }
+
+        try await within("save draft during copy") {
+            await ana.engine.setDraft("typed while copying", conversationID: conversation)
+        }
+        #expect(await ana.engine.draft(conversationID: conversation) == "typed while copying")
+
+        await gate.release()
+        await ana.engine.setStagingHook(nil)
+        let stored = try await within("video send commits") { await sending.value }
+        #expect(stored == true)
+        #expect(await ana.engine.draft(conversationID: conversation) == "typed while copying")
+        await pair.stop()
+    }
+
+    /// Design §14 [r38]: Undo Send while a video's staging copy is held cancels the pending
+    /// admission; after release, no message row, no outbox item, and no outgoing attachment remain.
+    @Test func anUndoDuringAVideoCopyCancelsTheSend() async throws {
+        let pair = try await Pair.make()
+        let ana = pair.ana
+        let conversation = pair.conversation
+        let videoURL = FileManager.default.temporaryDirectory.appending(path: "plain-media-undo-\(UUID().uuidString).mp4")
+        try Data(repeating: 0xEF, count: 64_000).write(to: videoURL)
+        defer { try? FileManager.default.removeItem(at: videoURL) }
+
+        let gate = RowGate(holdOnCall: 1)
+        await ana.engine.setStagingHook { await gate.pass() }
+        let clientID = Identifiers.makeClientID(nowMs: await ana.engine.nowMs).uuidString
+        let video = OutgoingAttachment(
+            kind: .video, file: videoURL, mimeType: "video/mp4", width: 1280, height: 720, durationMs: 5_000, isPrepared: true
+        )
+        let sending = Task {
+            await ana.engine.send(
+                OutgoingMessage(text: "undo me", attachments: [video]), id: clientID, sentAt: Date(), conversationID: conversation
+            )
+        }
+        try await eventually("staging copy is held") { await gate.isHeld }
+
+        try await within("unsend during copy") {
+            try await ana.engine.unsend(messageID: clientID, conversationID: conversation)
+        }
+
+        await gate.release()
+        await ana.engine.setStagingHook(nil)
+        let stored = try await within("cancelled video send finishes") { await sending.value }
+        #expect(stored == true)
+
+        let store = try #require(await ana.engine.store)
+        let client = try #require(ID16(uuidString: clientID))
+        let messageCount = try await store.read { db in
+            try db.int("SELECT count(*) FROM message WHERE client_id = ?", [client.bytes]) ?? 0
+        }
+        let outboxCount = try await store.read { db in
+            try db.int("SELECT count(*) FROM outbox WHERE client_id = ?", [client.bytes]) ?? 0
+        }
+        let attachmentCount = try await store.read { db in
+            try db.int("SELECT count(*) FROM attachment") ?? 0
+        }
+        #expect(messageCount == 0)
+        #expect(outboxCount == 0)
+        #expect(attachmentCount == 0)
+        let folder = try #require(await ana.engine.attachmentsFolder())
+        let outgoingFiles = (try? FileManager.default.contentsOfDirectory(atPath: folder.appending(path: "Outgoing").path)) ?? []
+        #expect(outgoingFiles.isEmpty)
+        #expect(await pair.server.count("/v1/attachments") == 0)
+        await pair.stop()
+    }
+
     private static func drainTestPhoto(red: CGFloat, green: CGFloat = 0.4, blue: CGFloat = 0.2) -> Data {
         let side = 320
         let context = CGContext(

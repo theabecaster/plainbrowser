@@ -873,16 +873,12 @@ extension MessagesEngine {
            let named = try? await readStore.read({ db in try Self.namedAttachmentFiles(in: db) }) {
             if let hook = sweepHook { await hook() }
             guard s.live, startStore.sameLease(s.store) else { return }
-            // A record goes only once its file is gone and no send's copy can still write it: a
-            // delete or Undo Send during a send's copy keeps it until the copy ends, so a crash
-            // between the copy and its own cleanup still finds the file at the next start; an
-            // unlink that failed is tried again (security round 3, 2026-12-07).
-            let copying = !s.copyingMessages.isEmpty || s.copiesStarting > 0
+            // A record goes only once its file is gone; an unlink that failed is tried again.
             var done: [String] = []
             // Named again (or still): the file stays, and its mark waits.
             for name in marked where !name.contains("..") && !named.contains(name) {
                 guard s.live else { return }
-                if await removeIfUnnamed(name, in: directory) == true, !copying { done.append(name) }
+                if await removeIfUnnamed(name, in: directory) == true { done.append(name) }
             }
             if !done.isEmpty, s.live, let writeStore = s.store, startStore.sameLease(writeStore) {
                 let removed = done

@@ -359,7 +359,8 @@ extension MessagesEngine {
                 saveSession()
             }
             do {
-                try await runEnrollment(replaceKey: false)
+                let (_, result) = await runEnrollment(replaceKey: false)
+                try result.get()
                 s.joins.active = []
                 setJoinCode(.idle)
                 Signposts.signposter.emitEvent(Signposts.joinDone)

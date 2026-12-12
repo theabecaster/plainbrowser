@@ -22,6 +22,19 @@ extension MessagesEngine {
         return directory
     }
 
+    /// Per-session staging folder (`scratch/staging-<generation>`), created lazily on first media
+    /// send and removed when the session retires.
+    func ensureStagingFolder(for session: AccountSession, base: URL) -> URL {
+        if let existing = session.stagingFolder {
+            try? FileManager.default.createDirectory(at: existing, withIntermediateDirectories: true)
+            return existing
+        }
+        let folder = base.appending(path: "scratch/staging-\(session.key.generation)")
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        session.stagingFolder = folder
+        return folder
+    }
+
     /// Sealed objects while they go up or come down; emptied of anything an hour old at launch.
     func transfersFolder() -> URL {
         let directory = (store?.directory ?? scratchFolder).appending(path: "Transfers")
@@ -62,9 +75,10 @@ extension MessagesEngine {
         guard isFile ? attachments.count == 1 : (1...FixedChoices.messagesMaxMediaItems).contains(attachments.count),
               isFile || attachments.allSatisfy({ $0.kind != .file })
         else { return false }
-        // The rows come first, so the message holds its place in the conversation and a delete
-        // or Undo Send at once finds it; the picked files are copied in right after, off the
-        // actor (the picker's copies go away), and the upload waits for the copy.
+        // Picked files are copied into this session's staging folder off the actor BEFORE any
+        // database row exists, then moved into `Attachments/Outgoing/` inside one lease-checked
+        // store write together with the message, attachment and outbox rows (design §13 [r29],
+        // §14 [r37]). Undo Send and Delete cancel via `pendingAdmissions` while staging runs.
         let outgoing = folder.appending(path: "Outgoing")
         let copies: [(name: String, size: Int)] = attachments.map { a in
             let ext = a.file.pathExtension.isEmpty ? "bin" : a.file.pathExtension.lowercased()
@@ -75,117 +89,170 @@ extension MessagesEngine {
         if zip(attachments, copies).contains(where: { a, c in a.kind != .photo && a.isPrepared || a.kind == .file ? AttachmentCipher.sealedLength(plaintextLength: c.size) > limit : false }) {
             return false
         }
-        let now = nowMs
-        let title = isFile ? MediaPreparer.fileName(attachments[0].name ?? attachments[0].file.lastPathComponent)
-            : Self.mediaTitle(videos: attachments.filter { $0.kind == .video }.count, total: attachments.count)
-        enum Stored { case unknownConversation, exists, new(Int64) }
-        // Counted before the rows exist, until the copy is registered below (security round 3).
-        s.copiesStarting += 1
-        // Not stored: false, and the composer keeps the picks.
-        let stored = await startStore.attempt("messages.storeMedia") { db -> Stored in
-            guard let conversationRow = try db.conversationRowID(conversation) else { return .unknownConversation }
-            let me = try db.contactID(own.account, nowMs: now)
-            try Self.replyAccepts(conversationRow: conversationRow, in: db)
-            if try db.int("SELECT 1 FROM message WHERE conversation_id = ? AND author_id = ? AND client_id = ?", [conversationRow, me, client.bytes]) != nil
-                || db.int("SELECT 1 FROM replay WHERE sender_account = ? AND client_id = ?", [own.account.uuidString, client.bytes]) != nil
-            { return .exists }
-            var reply: (client: ID16, author: ID16, row: Int64, authorContact: Int64)?
-            if let target = message.replyTo, let ref = try Self.replyRef(target, conversationRow: conversationRow, in: db) { reply = ref }
-            try db.execute(
-                sql: """
-                    INSERT INTO message (conversation_id, author_id, client_id, sort_key, membership_version, sent_at, kind, state, body,
-                      card_title, reply_to_id, reply_to_author_id, reply_to_client_id, author_device, mentions)
-                    VALUES (?, ?, ?, 0, 0, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?)
-                    """,
-                arguments: [
-                    conversationRow, me, client.bytes, Int64(senderTs), (isFile ? StoredMessageKind.file : .media).rawValue,
-                    text.isEmpty ? nil : text, title, reply?.row, reply?.authorContact, reply?.client.bytes, own.device.uuidString,
-                    StoredMentions.bind(ranges, to: text.isEmpty ? nil : text),
-                ]
-            )
-            let messageID = db.lastInsertedRowID
-            try db.execute(sql: "UPDATE message SET sort_key = ? WHERE id = ?", arguments: [(Int64(1) << 62) + messageID, messageID])
-            try db.execute(sql: "UPDATE conversation SET last_activity_at = max(last_activity_at, ?) WHERE id = ?", arguments: [Int64(now), conversationRow])
-            try db.execute(sql: "DELETE FROM draft WHERE conversation_id = ?", arguments: [conversationRow])
-            for (position, (a, copy)) in zip(attachments, copies).enumerated() {
-                let kind: StoredAttachmentKind = a.kind == .photo ? .photo : a.kind == .video ? .video : .file
-                let mime = a.kind == .file ? MediaPreparer.mimeType(forName: title, given: a.mimeType) : a.mimeType
-                try db.execute(
-                    sql: """
-                        INSERT INTO attachment (message_id, position, kind, direction, byte_size, mime, width, height, duration_ms, state, file_name,
-                          title, thumb, prepared, updated_at)
-                        VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?, 10, ?, ?, ?, ?, ?)
-                        """,
-                    arguments: [
-                        messageID, position, kind.rawValue, copy.size, mime, a.width, a.height, a.durationMs.map(Int64.init), "Outgoing/" + copy.name,
-                        a.kind == .file ? title : nil, a.thumb, a.kind == .file || a.isPrepared, Int64(now),
-                    ]
+        // Read the draft's save time at send start so a draft typed while the copy runs is kept.
+        let draftRevision: Int64?
+        do {
+            draftRevision = try await startStore.read { db in
+                try db.int(
+                    "SELECT d.updated_at FROM draft d JOIN conversation c ON c.id = d.conversation_id WHERE c.server_id = ?",
+                    [conversation.uuidString]
                 )
             }
-            // The body is written once every item is up; until then the item is `uploading` (6).
-            let content = OutboxContent(
-                body: BodyEncoder.text(text.isEmpty ? title : text), envelopeClass: EnvelopeClass.message.rawValue, audience: .everyone,
-                replyClientID: reply?.client.uuidString, replyAuthor: reply?.author.uuidString,
-                pingAccounts: BodyEncoder.ids(ranges).map(\.uuidString)
-            )
-            try Self.enqueue(content, kind: .message, clientID: client, conversationRow: conversationRow, messageID: messageID, nowMs: now, in: db)
-            try db.execute(sql: "UPDATE outbox SET state = 6 WHERE client_id = ?", arguments: [client.bytes])
-            return .new(messageID)
+        } catch {
+            return false
         }
-        s.copiesStarting -= 1
-        guard s.live, let stored else { return false }
-        let messageRow: Int64
-        switch stored {
-        case .unknownConversation: return false
-        case .exists: return true
-        case .new(let row): messageRow = row
-        }
-        s.copyingMessages.insert(messageRow)
-        await publishAll()
-        emit(.messagesChanged(conversationID: conversation.uuidString))
+        guard s.live, startStore.sameLease(s.store) else { return false }
+        s.pendingAdmissions[client] = PendingAdmission(conversation: conversation, cancelled: false, draftRevision: draftRevision)
+        defer { s.pendingAdmissions.removeValue(forKey: client) }
+        let staging = ensureStagingFolder(for: s, base: startStore.directory ?? scratchFolder)
         let sources = attachments.map(\.file)
+        let hook = stagingHook
         let copied = await Task.detached(priority: .userInitiated) { () -> Bool in
             for (source, copy) in zip(sources, copies) {
                 do {
-                    try FileManager.default.copyItem(at: source, to: outgoing.appending(path: copy.name))
+                    try FileManager.default.copyItem(at: source, to: staging.appending(path: copy.name))
                 } catch {
-                    for c in copies { try? FileManager.default.removeItem(at: outgoing.appending(path: c.name)) }
+                    for c in copies { try? FileManager.default.removeItem(at: staging.appending(path: c.name)) }
                     return false
                 }
             }
+            if let hook { await hook() }
             return true
         }.value
-        s.copyingMessages.remove(messageRow)
-        guard s.live, let readStore = s.store, startStore.sameLease(readStore) else {
-            for c in copies { try? FileManager.default.removeItem(at: outgoing.appending(path: c.name)) }
+        func removeStaged() {
+            for c in copies { try? FileManager.default.removeItem(at: staging.appending(path: c.name)) }
+        }
+        guard copied else {
+            removeStaged()
             return false
         }
-        let still = (try? await readStore.read { db in try db.int("SELECT 1 FROM message WHERE id = ? AND client_id = ?", [messageRow, client.bytes]) != nil }) ?? false
         guard s.live, let writeStore = s.store, startStore.sameLease(writeStore) else {
-            for c in copies { try? FileManager.default.removeItem(at: outgoing.appending(path: c.name)) }
+            removeStaged()
             return false
         }
-        guard copied, still else {
-            // Deleted meanwhile, or the picked files were gone: nothing goes, and no copy stays.
-            for c in copies { try? FileManager.default.removeItem(at: outgoing.appending(path: c.name)) }
-            // Lost, the message stays with its items missing; its upload fails it ("Not Delivered").
-            await writeStore.attempt("messages.dropUncopiedMedia") { db -> Void in
-                let conversation = try db.int("SELECT conversation_id FROM message WHERE id = ?", [messageRow])
-                try db.execute(sql: "DELETE FROM message WHERE id = ? AND client_id = ?", arguments: [messageRow, client.bytes])
-                if let conversation { try Self.relist(conversation, in: db) }
+        let cancelledBeforeWrite = s.pendingAdmissions[client]?.cancelled == true
+        if cancelledBeforeWrite {
+            removeStaged()
+            emit(.messagesChanged(conversationID: conversation.uuidString))
+            return true
+        }
+        let now = nowMs
+        let title = isFile ? MediaPreparer.fileName(attachments[0].name ?? attachments[0].file.lastPathComponent)
+            : Self.mediaTitle(videos: attachments.filter { $0.kind == .video }.count, total: attachments.count)
+        let expectedDraft = s.pendingAdmissions[client]?.draftRevision
+        enum Stored: Sendable { case unknownConversation, exists, cancelled, new(Int64) }
+        // Not stored: false, and the composer keeps the picks.
+        let stored: Stored
+        do {
+            stored = try await writeStore.write { db -> Stored in
+                if cancelledBeforeWrite { return .cancelled }
+                guard let conversationRow = try db.conversationRowID(conversation) else { return .unknownConversation }
+                let me = try db.contactID(own.account, nowMs: now)
+                try Self.replyAccepts(conversationRow: conversationRow, in: db)
+                if try db.int("SELECT 1 FROM message WHERE conversation_id = ? AND author_id = ? AND client_id = ?", [conversationRow, me, client.bytes]) != nil
+                    || db.int("SELECT 1 FROM replay WHERE sender_account = ? AND client_id = ?", [own.account.uuidString, client.bytes]) != nil
+                { return .exists }
+                var reply: (client: ID16, author: ID16, row: Int64, authorContact: Int64)?
+                if let target = message.replyTo, let ref = try Self.replyRef(target, conversationRow: conversationRow, in: db) { reply = ref }
+                var moved: [URL] = []
+                do {
+                    for copy in copies {
+                        let src = staging.appending(path: copy.name)
+                        let dst = outgoing.appending(path: copy.name)
+                        try FileManager.default.moveItem(at: src, to: dst)
+                        moved.append(dst)
+                    }
+                    try db.execute(
+                        sql: """
+                            INSERT INTO message (conversation_id, author_id, client_id, sort_key, membership_version, sent_at, kind, state, body,
+                              card_title, reply_to_id, reply_to_author_id, reply_to_client_id, author_device, mentions)
+                            VALUES (?, ?, ?, 0, 0, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?)
+                            """,
+                        arguments: [
+                            conversationRow, me, client.bytes, Int64(senderTs), (isFile ? StoredMessageKind.file : .media).rawValue,
+                            text.isEmpty ? nil : text, title, reply?.row, reply?.authorContact, reply?.client.bytes, own.device.uuidString,
+                            StoredMentions.bind(ranges, to: text.isEmpty ? nil : text),
+                        ]
+                    )
+                    let messageID = db.lastInsertedRowID
+                    try db.execute(sql: "UPDATE message SET sort_key = ? WHERE id = ?", arguments: [(Int64(1) << 62) + messageID, messageID])
+                    try db.execute(sql: "UPDATE conversation SET last_activity_at = max(last_activity_at, ?) WHERE id = ?", arguments: [Int64(now), conversationRow])
+                    if let expectedDraft {
+                        try db.execute(
+                            sql: "DELETE FROM draft WHERE conversation_id = ? AND updated_at = ?",
+                            arguments: [conversationRow, expectedDraft]
+                        )
+                    }
+                    for (position, (a, copy)) in zip(attachments, copies).enumerated() {
+                        let kind: StoredAttachmentKind = a.kind == .photo ? .photo : a.kind == .video ? .video : .file
+                        let mime = a.kind == .file ? MediaPreparer.mimeType(forName: title, given: a.mimeType) : a.mimeType
+                        try db.execute(
+                            sql: """
+                                INSERT INTO attachment (message_id, position, kind, direction, byte_size, mime, width, height, duration_ms, state, file_name,
+                                  title, thumb, prepared, updated_at)
+                                VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?, 10, ?, ?, ?, ?, ?)
+                                """,
+                            arguments: [
+                                messageID, position, kind.rawValue, copy.size, mime, a.width, a.height, a.durationMs.map(Int64.init), "Outgoing/" + copy.name,
+                                a.kind == .file ? title : nil, a.thumb, a.kind == .file || a.isPrepared, Int64(now),
+                            ]
+                        )
+                    }
+                    // The body is written once every item is up; until then the item is `uploading` (6).
+                    let content = OutboxContent(
+                        body: BodyEncoder.text(text.isEmpty ? title : text), envelopeClass: EnvelopeClass.message.rawValue, audience: .everyone,
+                        replyClientID: reply?.client.uuidString, replyAuthor: reply?.author.uuidString,
+                        pingAccounts: BodyEncoder.ids(ranges).map(\.uuidString)
+                    )
+                    try Self.enqueue(content, kind: .message, clientID: client, conversationRow: conversationRow, messageID: messageID, nowMs: now, in: db)
+                    try db.execute(sql: "UPDATE outbox SET state = 6 WHERE client_id = ?", arguments: [client.bytes])
+                    return .new(messageID)
+                } catch {
+                    for dst in moved { try? FileManager.default.removeItem(at: dst) }
+                    throw error
+                }
             }
-            await sweepAttachmentFiles()
+        } catch {
+            if !(error is StoreRetired) { Self.logFailure("messages.storeMedia", error) }
+            removeStaged()
+            return false
+        }
+        switch stored {
+        case .unknownConversation:
+            removeStaged()
+            return false
+        case .exists:
+            removeStaged()
+            return true
+        case .cancelled:
+            removeStaged()
+            emit(.messagesChanged(conversationID: conversation.uuidString))
+            return true
+        case .new(let messageRow):
+            if s.pendingAdmissions[client]?.cancelled == true {
+                // Undo Send or Delete arrived while the admission write ran: remove what it inserted.
+                if s.live, let cancelStore = s.store, startStore.sameLease(cancelStore) {
+                    await cancelStore.attempt("messages.cancelAdmittedMedia") { db -> Void in
+                        let conv = try db.int("SELECT conversation_id FROM message WHERE id = ? AND client_id = ?", [messageRow, client.bytes])
+                        try db.execute(sql: "DELETE FROM outbox WHERE message_id = ?", arguments: [messageRow])
+                        try db.execute(sql: "DELETE FROM message WHERE id = ? AND client_id = ?", arguments: [messageRow, client.bytes])
+                        if let conv { try Self.relist(conv, in: db) }
+                    }
+                    await sweepAttachmentFiles()
+                    await publishAll()
+                    emit(.messagesChanged(conversationID: conversation.uuidString))
+                }
+                return true
+            }
+            guard s.live else { return false }
             await publishAll()
             emit(.messagesChanged(conversationID: conversation.uuidString))
-            return !still
+            emitTransfer(conversation: conversation.uuidString, message: client.uuidString, 0)
+            await sendProfileIfNeeded(conversation, withMessage: true)
+            await publishUnsent()
+            kickTransfers()
+            return true
         }
-        await publishAll()
-        emit(.messagesChanged(conversationID: conversation.uuidString))
-        emitTransfer(conversation: conversation.uuidString, message: client.uuidString, 0)
-        await sendProfileIfNeeded(conversation, withMessage: true)
-        await publishUnsent()
-        kickTransfers()
-        return true
     }
 
     private nonisolated static func replyRef(
@@ -296,7 +363,7 @@ extension MessagesEngine {
         }
         guard s.live, let due else { return }
         let key = s.key
-        for message in due.uploads where s.uploadTasks[message] == nil && !s.copyingMessages.contains(message) {
+        for message in due.uploads where s.uploadTasks[message] == nil {
             s.uploadTasks[message] = Self.$bound.withValue(key) { Task { await self.upload(message: message) } }
         }
         for row in due.loads where s.loadTasks[row] == nil && !s.loadQueue.contains(row) { s.loadQueue.append(row) }

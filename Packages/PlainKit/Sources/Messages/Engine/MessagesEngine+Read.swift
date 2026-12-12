@@ -834,6 +834,34 @@ extension MessagesEngine {
         }
     }
 
+    /// An inline reply from a notification (notifications §5, review N3, design §14): bound to
+    /// one live session from start to finish. A notification carrying no origin account, or made
+    /// for another account, returns `.stale` at once without sending or keeping a draft.
+    func replyFromNotification(
+        _ text: String, conversationID direct: String?, pushThread: String, originAccount: String?, within seconds: TimeInterval
+    ) async -> NotificationReplyOutcome {
+        await boot()
+        return await withSession(orElse: .stale) {
+            guard let s = scope, s.live,
+                  let origin = originAccount, !origin.isEmpty,
+                  let account = s.own?.account.uuidString ?? s.stored?.accountID,
+                  origin.caseInsensitiveCompare(account) == .orderedSame
+            else { return .stale }
+            let found: String? = if let direct { direct } else { await conversationID(forPushThread: pushThread) }
+            guard s.live else { return .stale }
+            if let found {
+                let now = Date()
+                let id = Identifiers.makeClientID(nowMs: UInt64(max(0, now.timeIntervalSince1970 * 1000))).uuidString
+                if await send(OutgoingMessage(text: text), id: id, sentAt: now, conversationID: found) {
+                    guard s.live else { return .stale }
+                    return await sendDueNow(within: seconds) ? .sent : .queued
+                }
+            }
+            guard s.live else { return .stale }
+            return await keepNotificationReply(text, conversationID: found, pushThread: pushThread) ? .keptAsDraft(conversationID: found) : .notKept
+        }
+    }
+
     /// Replies kept for a conversation not known yet become its draft once it is here (after a
     /// connection has read the queue). One whose conversation never comes goes after
     /// `FixedChoices.messagesWaitingReplyKeep`, as the queue row that named it does.

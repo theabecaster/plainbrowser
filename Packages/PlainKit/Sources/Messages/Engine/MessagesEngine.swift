@@ -517,20 +517,6 @@ actor MessagesEngine: MessagesBackend {
             if let s = scope { yield &s.transferShown } else { var scratch: [String: Double] = [:]; yield &scratch }
         }
     }
-    var copyingMessages: Set<Int64> {
-        get { scope?.copyingMessages ?? [] }
-        set { scope?.copyingMessages = newValue }
-        _modify {
-            if let s = scope { yield &s.copyingMessages } else { var scratch: Set<Int64> = []; yield &scratch }
-        }
-    }
-    var copiesStarting: Int {
-        get { scope?.copiesStarting ?? 0 }
-        set { scope?.copiesStarting = newValue }
-        _modify {
-            if let s = scope { yield &s.copiesStarting } else { var scratch = 0; yield &scratch }
-        }
-    }
     var transfersRecovered: Bool {
         get { scope?.transfersRecovered ?? false }
         set { scope?.transfersRecovered = newValue }
@@ -715,6 +701,9 @@ actor MessagesEngine: MessagesBackend {
     /// Tests only: called in `enroll` right after its first store write commits, before the live check.
     var enrollAfterStoreWrite: (@Sendable () async -> Void)?
     func setEnrollAfterStoreWrite(_ hook: (@Sendable () async -> Void)?) { enrollAfterStoreWrite = hook }
+    /// Tests only: called in `storeMedia` during the detached staging copy, before the admission write.
+    var stagingHook: (@Sendable () async -> Void)?
+    func setStagingHook(_ hook: (@Sendable () async -> Void)?) { stagingHook = hook }
     var photosPublished: [String: ProfilePhotoFile]? {
         get { scope?.photosPublished }
         set { scope?.photosPublished = newValue }
@@ -1295,6 +1284,12 @@ actor MessagesEngine: MessagesBackend {
     private func bootOnce() async {
         guard !booted else { return }
         booted = true
+        if let directory = config.directory {
+            let scratch = directory.appending(path: "scratch")
+            for name in (try? FileManager.default.contentsOfDirectory(atPath: scratch.path)) ?? [] where name.hasPrefix("staging-") {
+                try? FileManager.default.removeItem(at: scratch.appending(path: name))
+            }
+        }
         let data = sessionURL.flatMap { try? Data(contentsOf: $0) } ?? memorySession
         current.stored = data.flatMap { try? JSONDecoder().decode(StoredSession.self, from: $0) }
         endNotice = current.stored?.ended
@@ -1465,9 +1460,11 @@ actor MessagesEngine: MessagesBackend {
 
     /// Continues whatever the account's state needs: enrollment, then the loops.
     func resume() async {
-        guard active, !updateRequired, let session, !session.invalid, !session.banned, let token, session.handle != nil else { return }
-        if !session.enrolled || store == nil {
-            do { try await runEnrollment(replaceKey: false) } catch {
+        guard let s = scope, active, !updateRequired, let session = s.stored, !session.invalid, !session.banned, let token = s.token, session.handle != nil else { return }
+        if !session.enrolled || s.store == nil {
+            let (_, result) = await runEnrollment(replaceKey: false)
+            do { try result.get() } catch {
+                guard s.live else { return }
                 Self.logFailure("messages.enroll", error)
                 handleSessionError(error, token: token)
                 scheduleEnrollRetry(after: error)
@@ -1482,6 +1479,7 @@ actor MessagesEngine: MessagesBackend {
                 return
             }
         }
+        guard s.live else { return }
         setSetupProblem(nil)
         emit(.joinedKey(holdsJoinedKey()))
         // A device that can scan says so; the codes other devices show now; a late copy of a key
@@ -1504,7 +1502,7 @@ actor MessagesEngine: MessagesBackend {
     /// after a rest, for as long as Plain is in front: "Setting up Messages" never sits on a
     /// request that failed once (docs/research/new-device-keys.md §4.3). A conflict (another
     /// device published meanwhile) is tried again too; any other refusal is not.
-    private func scheduleEnrollRetry(after error: any Error) {
+    func scheduleEnrollRetry(after error: any Error) {
         guard let s = scope, s.enrollRetry == nil, let delay = config.enrollRetryDelay, let error = error as? APIError,
               error.isUnknownOutcome || error.status == 429 || error.status == 409
         else { return }

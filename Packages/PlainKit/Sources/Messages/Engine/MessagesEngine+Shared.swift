@@ -13,17 +13,21 @@ extension MessagesEngine: HandoffOutbox {
     /// offering to send. Only `ended` changing keeps the generation: what the extension saved
     /// waits for the account (a ban can be lifted) rather than being dropped.
     func writeSessionFile(signedIn: Bool) {
-        guard scope != nil, let files = config.shared else { return }
+        guard let s = scope, let files = config.shared else { return }
         let previous = MessagesSessionFile.read(files.session)
         let account = signedIn ? own?.account : nil, device = signedIn ? own?.device : nil
         let ended = signedIn ? sharedEnded : nil
         let same = previous.map { $0.signedIn == signedIn && $0.accountID == account && $0.deviceID == device } ?? false
-        if same, previous?.ended == ended { return }
+        if same, previous?.ended == ended {
+            s.sharedGeneration = signedIn ? previous?.generation : nil
+            return
+        }
         let generation = same ? previous?.generation ?? 0 : (previous?.generation ?? 0) + 1
         let file = MessagesSessionFile(signedIn: signedIn, generation: generation, accountID: account, deviceID: device, ended: ended)
         do {
             if sessionFileWriteFails { throw DurableFile.Failure.io(EIO) }
             try file.write(to: files.session)
+            s.sharedGeneration = signedIn ? generation : nil
             // A new sign-in, a sign-out, or this session's end now in the file: the extension's
             // mark has said what it had to. Kept when the file could not say it.
             if !same || ended != nil { MessagesSessionEndMark.remove(in: files, ifStill: nil) }
@@ -31,6 +35,7 @@ extension MessagesEngine: HandoffOutbox {
             Self.logFailure("messages.sessionFile", error)
         }
         if !signedIn {
+            s.sharedGeneration = nil
             // Sign Out and Delete Account delete the snapshot with the keys (plan §8).
             try? FileManager.default.removeItem(at: files.trustSnapshot)
             try? FileManager.default.removeItem(at: files.avatars)
@@ -287,32 +292,43 @@ extension MessagesEngine: HandoffOutbox {
     /// server answers once (protocol §14 "Handoff records" rules 3 and 4). A record the extension
     /// saw accepted also carries the server's answer, and the message is sent from the start.
     nonisolated func enqueueHandoff(
-        clientID: String, message: OutgoingMessage, conversationID: String, createdAt: Date, sealed: Data?, sent: HandoffRecord.Sent?
+        clientID: String, message: OutgoingMessage, conversationID: String, createdAt: Date, generation: UInt64,
+        sealed: Data?, sent: HandoffRecord.Sent?
     ) async -> Bool {
-        await importHandoff(clientID: clientID, message: message, conversationID: conversationID, sealed: sealed, sent: sent, picture: nil)
+        await importHandoff(
+            clientID: clientID, message: message, conversationID: conversationID, generation: generation,
+            sealed: sealed, sent: sent, picture: nil
+        )
     }
 
     nonisolated func enqueueHandoff(
-        clientID: String, message: OutgoingMessage, conversationID: String, createdAt: Date, sealed: Data?, sent: HandoffRecord.Sent?,
-        picture: HandoffRecord.Picture?
+        clientID: String, message: OutgoingMessage, conversationID: String, createdAt: Date, generation: UInt64,
+        sealed: Data?, sent: HandoffRecord.Sent?, picture: HandoffRecord.Picture?
     ) async -> Bool {
-        await importHandoff(clientID: clientID, message: message, conversationID: conversationID, sealed: sealed, sent: sent, picture: picture)
+        await importHandoff(
+            clientID: clientID, message: message, conversationID: conversationID, generation: generation,
+            sealed: sealed, sent: sent, picture: picture
+        )
     }
 
     private func importHandoff(
-        clientID: String, message: OutgoingMessage, conversationID: String, sealed: Data?, sent: HandoffRecord.Sent?, picture: HandoffRecord.Picture?
+        clientID: String, message: OutgoingMessage, conversationID: String, generation: UInt64,
+        sealed: Data?, sent: HandoffRecord.Sent?, picture: HandoffRecord.Picture?
     ) async -> Bool {
         await boot()
         return await withSession(orElse: false) {
             await performImportHandoff(
-                clientID: clientID, message: message, conversationID: conversationID, sealed: sealed, sent: sent, picture: picture
+                clientID: clientID, message: message, conversationID: conversationID, generation: generation,
+                sealed: sealed, sent: sent, picture: picture
             )
         }
     }
 
     private func performImportHandoff(
-        clientID: String, message: OutgoingMessage, conversationID: String, sealed: Data?, sent: HandoffRecord.Sent?, picture: HandoffRecord.Picture?
+        clientID: String, message: OutgoingMessage, conversationID: String, generation: UInt64,
+        sealed: Data?, sent: HandoffRecord.Sent?, picture: HandoffRecord.Picture?
     ) async -> Bool {
+        guard let s = scope, s.sharedGeneration == generation else { return false }
         guard let client = ID16(uuidString: clientID), let conversation = ID16(uuidString: conversationID) else { return false }
         // Only a bundle that is this record's own, from this device, whole: any other is left out
         // and the outbox seals afresh under the same id (`id_reused` then says it had gone).

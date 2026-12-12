@@ -86,6 +86,14 @@ struct SessionStore: Sendable {
     }
 }
 
+/// A media send staging its picked files before its database rows exist, so Undo Send and Delete
+/// can cancel it and the commit clears the draft only if it still matches what was there at send start.
+struct PendingAdmission: Sendable {
+    var conversation: ID16
+    var cancelled = false
+    var draftRevision: Int64?
+}
+
 /// All per-account state of `MessagesEngine`, replaced as a whole on sign-in, erase, session end
 /// and account switch. Not `Sendable`: created, held and retired only by the engine actor.
 final class AccountSession {
@@ -105,6 +113,8 @@ final class AccountSession {
     var provisionalStores: [MessagesStore] = []
     var deviceKey: DeviceKey?
     var own: OwnIdentity?
+    /// The session file generation last written for this signed-in session (`writeSessionFile`).
+    var sharedGeneration: UInt64?
 
     // Protocol state, cached from the store.
     var trust: [ID16: ContactTrust] = [:]
@@ -160,11 +170,10 @@ final class AccountSession {
     var transferWakeAt: UInt64 = .max
     /// The last fraction sent for each message, so progress is sent only when it moves.
     var transferShown: [String: Double] = [:]
-    /// Messages whose picked files are being copied in: their uploads wait for the copy.
-    var copyingMessages: Set<Int64> = []
-    /// Sends between their first write and their copy's registration (the write suspends): the
-    /// removal sweep keeps its records while any is in flight (security round 3).
-    var copiesStarting = 0
+    /// Media sends staging or committing their picked files, by message client id.
+    var pendingAdmissions: [ID16: PendingAdmission] = [:]
+    /// Per-session staging folder (`scratch/staging-<generation>`), created lazily and removed on retire.
+    var stagingFolder: URL?
     /// Rows a previous run left mid-transfer were reset (once a launch).
     var transfersRecovered = false
 
@@ -358,7 +367,7 @@ final class AccountSession {
         uploadTasks = [:]
         for entry in loadTasks.values { entry.task.cancel() }
         loadTasks = [:]
-        copyingMessages = []
+        pendingAdmissions = [:]
         transferShown = [:]
         for task in listHistoryFetches.values { task.cancel() }
         listHistoryFetches = [:]
@@ -383,6 +392,10 @@ final class AccountSession {
         for waiter in read { waiter.done.resume() }
 
         store?.lease.revoke()
+        if let staging = stagingFolder {
+            stagingFolder = nil
+            try? FileManager.default.removeItem(at: staging)
+        }
 
         let provisional = provisionalStores
         provisionalStores = []
@@ -390,6 +403,7 @@ final class AccountSession {
 
         token = nil
         own = nil
+        sharedGeneration = nil
         deviceKey = nil
         dataKeys = nil
         store = nil

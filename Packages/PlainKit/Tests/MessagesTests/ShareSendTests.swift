@@ -165,9 +165,13 @@ import Testing
             Self.link, .init(url: nil, text: "  just words\u{0007} "), .init(url: URL(string: "http://example.com/x"), text: "old"),
             .init(url: URL(string: "https://example.com/b"), title: "B", text: nil),
         ]
+        let generation = try #require(MessagesSessionFile.read(w.files.session)).generation
         for content in contents {
             let id = Identifiers.makeClientID(nowMs: w.pair.clock.now)
-            #expect(await w.pair.ana.engine.enqueueHandoff(clientID: id.uuidString, message: content.message, conversationID: w.pair.conversation, createdAt: Date()))
+            #expect(await w.pair.ana.engine.enqueueHandoff(
+                clientID: id.uuidString, message: content.message, conversationID: w.pair.conversation, createdAt: Date(),
+                generation: generation
+            ))
             let store = await w.pair.ana.engine.store
             let stored = try await store?.read { db in
                 try Row.fetchOne(db, sql: "SELECT content FROM outbox WHERE client_id = ?", arguments: [id.bytes]).map { $0["content"] as Data }
@@ -323,11 +327,12 @@ import Testing
             id: ID16.random().uuidString, key: Crypto.random32(), sha256: Crypto.sha256(jpeg).raw, sealedSize: 4096,
             expiresAt: w.pair.clock.now + 86_400_000, width: 360, height: 640, thumb: nil
         )
+        let generation = try #require(MessagesSessionFile.read(w.files.session)).generation
         for picture in [ref, nil] as [HandoffRecord.Picture?] {
             let id = Identifiers.makeClientID(nowMs: w.pair.clock.now)
             #expect(await w.pair.ana.engine.enqueueHandoff(
                 clientID: id.uuidString, message: content.message, conversationID: w.pair.conversation, createdAt: Date(),
-                sealed: Data("not a bundle".utf8), sent: nil, picture: picture
+                generation: generation, sealed: Data("not a bundle".utf8), sent: nil, picture: picture
             ))
             let store = await w.pair.ana.engine.store
             let stored = try await store?.read { db in
@@ -933,6 +938,102 @@ import Testing
         try Data(#"{"ended":"later","generation":4,"signed_in":true,"v":1}"#.utf8).write(to: files.session)
         #expect(MessagesSessionFile.read(files.session)?.ended == .signInAgain)
     }
+
+    /// Design §13 [r25]: a Share extension record written under session generation N is refused
+    /// once another account has signed in at a later generation — both by the service's importer
+    /// (returns 0) and by the engine's `enqueueHandoff` directly — leaving nothing in B's outbox.
+    @MainActor @Test func aRecordFromAnEarlierSessionIsNotImportedIntoTheNext() async throws {
+        let files = ShareSnapshotTests.folder()
+        defer { try? FileManager.default.removeItem(at: files.root.deletingLastPathComponent()) }
+        let server = FakeServer()
+        let clock = TestClock()
+
+        let carla = await TestDevice.make(transport: server, baseURL: Pair.base, secret: "x", now: { clock.now })
+        let benOther = await TestDevice.make(transport: server, baseURL: Pair.base, secret: "x", now: { clock.now })
+        let device = await TestDevice.make(transport: server, baseURL: Pair.base, secret: "x", now: { clock.now }, shared: files)
+        try await carla.signUp(name: "carla", handle: "carla")
+        try await benOther.signUp(name: "ben", handle: "ben")
+        try await device.signUp(name: "ana", handle: "ana")
+        await carla.engine.setActive(true)
+        await benOther.engine.setActive(true)
+        await device.engine.setActive(true)
+
+        let anaID = await device.accountID
+        let benID = await benOther.accountID
+        let benAccount = try #require(ID16(uuidString: benID))
+        let group = try await carla.engine.createGroup(name: "Shared", memberAccountIDs: [anaID, benID])
+        _ = await carla.send("hi", in: group)
+        try await eventually("Ana sees the group") {
+            let chats = await device.probe.conversations, asks = await device.probe.requests
+            return chats.contains { $0.id == group } || asks.contains { $0.id == group }
+        }
+        if await device.probe.requests.contains(where: { $0.id == group }) {
+            try await device.engine.accept(requestID: group)
+        }
+        try await eventually("Ben's other phone sees the group") {
+            let chats = await benOther.probe.conversations, asks = await benOther.probe.requests
+            return chats.contains { $0.id == group } || asks.contains { $0.id == group }
+        }
+        if await benOther.probe.requests.contains(where: { $0.id == group }) {
+            try await benOther.engine.accept(requestID: group)
+        }
+
+        // Record written under Ana's session generation N targeting the shared group.
+        let anaSession = try #require(MessagesSessionFile.read(files.session))
+        let record = HandoffRecord(
+            clientID: Identifiers.makeClientID(nowMs: clock.now),
+            generation: anaSession.generation,
+            conversationID: try #require(ID16(uuidString: group)),
+            content: .init(url: URL(string: "https://example.com/from-ana"), title: "Ana", text: "from ana"),
+            createdAt: clock.now
+        )
+        try HandoffStore(files: files).publish(record)
+
+        // Switch the device from Ana to Ben (advancing the session file generation).
+        try await within("ana sign out") { try await device.engine.signOut() }
+        try await within("ana leaving") { _ = await device.engine.leavingTask?.value }
+        try await eventually("signed out") { await device.probe.account == .signedOut }
+
+        let benKey = try #require(try benOther.secrets.accountKey(benAccount))
+        try device.secrets.store(benKey, account: benAccount)
+        try await within("ben sign in") { try await device.engine.signInForDevelopment(name: "ben") }
+        try await eventually("ben ready") { await device.probe.account.isReady }
+        await device.engine.setActive(true)
+        _ = await carla.send("for ben", in: group)
+        try await eventually("Ben has the shared group") { await device.texts(in: group).contains("for ben") }
+        try await device.engine.closeForTest()
+
+        let benSession = try #require(MessagesSessionFile.read(files.session))
+        #expect(benSession.signedIn && benSession.generation > anaSession.generation)
+
+        // Direct engine call with the earlier generation must refuse (even though Ben knows `group`).
+        let direct = await device.engine.enqueueHandoff(
+            clientID: record.clientID.uuidString,
+            message: record.content.message,
+            conversationID: group,
+            createdAt: Date(),
+            generation: record.generation
+        )
+        #expect(!direct)
+
+        // Full service import must also import 0 records.
+        let service = MessagesService(backend: device.engine)
+        try await eventually("service ready") { await MainActor.run { service.account.isReady } }
+        let imported = await service.importHandoff(environment: Self.environment(files), outbox: device.engine, cards: nil)
+        #expect(imported == 0)
+
+        let benStore = try #require(await device.engine.store)
+        let outboxCount = try await benStore.read { db in
+            try db.int("SELECT count(*) FROM outbox WHERE kind = 0") ?? 0
+        }
+        #expect(outboxCount == 0)
+        #expect(await device.texts(in: group).contains { $0.contains("from ana") } == false)
+
+        for d in [carla, benOther, device] {
+            await d.engine.setActive(false)
+            await d.probe.stop()
+        }
+    }
 }
 
 /// The same send against a real server: the Go server run locally, or the dev server
@@ -991,7 +1092,7 @@ import Testing
         let imported = await HandoffStore(files: files).importAll(generation: session.generation, nowMs: UInt64(Date().timeIntervalSince1970 * 1000)) { record in
             await ana.engine.enqueueHandoff(
                 clientID: record.clientID.uuidString, message: record.content.message, conversationID: record.conversationID.uuidString,
-                createdAt: Date(), sealed: record.bundle, sent: record.sent
+                createdAt: Date(), generation: record.generation, sealed: record.bundle, sent: record.sent
             )
         }
         #expect(imported == 1)

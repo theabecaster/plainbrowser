@@ -500,23 +500,95 @@ func TestExpectEffects(t *testing.T) {
 	}
 }
 
-// A resume of a claim an attempt marked finishes the op whatever
-// --expect-effects says (its bucket may have changed); its object still
-// gives the effects.
-func TestExpectEffectsOnResume(t *testing.T) {
+// A claim keeps the effects digest it was confirmed with: a resume of a
+// pending claim must send the same --expect-effects. Another one, or none,
+// is refused wrong_effects under the op's lock, before anything: a marked
+// claim stays pending and this attempt leaves the bucket alone. The
+// resume's own effects are not compared (its bucket step may be done).
+func TestResumeBoundToConfirmedEffects(t *testing.T) {
 	e := newEnv(t)
-	u := e.user("ana")
-	ban := []string{"ban", "@ana", "--rule", "3", "--reason", "account"}
-	d := e.dry(ban)
-	token := e.tok("resume")
-	lift := e.failFinal()
-	if m := e.opsJSON(append(withOp(ban, token), "--expect-effects", d["effects_digest"].(string))...); m["code"] != "internal" || m["changed"] != nil {
-		t.Fatalf("failing after the bucket: %v", m)
+	bogus := strings.Repeat("0", 64)
+	for i, w := range e.bucketWrites() {
+		args, _, eff := w.setup()
+		d := e.dry(args)
+		digest := d["effects_digest"].(string)
+		token := e.tok("confirm" + itoa(i) + "x")
+		lift := e.failFinal()
+		if m := e.opsJSON(append(withOp(args, token), "--expect-effects", digest)...); m["code"] != "internal" || m["changed"] != nil {
+			t.Fatalf("%s: failing after the bucket: %v", w.name, m)
+		}
+		lift()
+		state := func() string {
+			return e.str(`SELECT coalesce(changed::text, 'pending') || ' ' || coalesce(op_bucket::text, 'null') || ' ' || coalesce(op_effects, 'null')
+				FROM ops_log WHERE op_id = $1`, token)
+		}
+		if got := state(); got != "pending true "+digest {
+			t.Fatalf("%s: the claim: %s", w.name, got)
+		}
+		for _, extra := range [][]string{{"--expect-effects", bogus}, {}} {
+			world := e.world() // reads the bucket: before the count
+			calls := len(e.bucket.CallLog())
+			m := e.opsJSON(append(withOp(args, token), extra...)...)
+			if m["code"] != "wrong_effects" || m["changed"] != nil || m["log_id"] != e.opLogID(token) {
+				t.Fatalf("%s %v: a resume with other effects: %v", w.name, extra, m)
+			}
+			if len(e.bucket.CallLog()) != calls || state() != "pending true "+digest || e.world() != world ||
+				e.count(`SELECT count(*) FROM ops_log WHERE op_id = $1`, token) != 1 {
+				t.Fatalf("%s %v: the refused resume changed something (%s)", w.name, extra, state())
+			}
+		}
+		m := e.opsJSON(append(withOp(args, token), "--expect-effects", digest)...)
+		if m["ok"] != true || m["changed"] != true || m["effects_digest"] == nil || !eff.all() || state() != "true true "+digest {
+			t.Fatalf("%s: the resume with the confirmed digest: %v (%s)", w.name, m, state())
+		}
 	}
-	lift()
-	m := e.opsJSON(append(withOp(ban, token), "--expect-effects", strings.Repeat("0", 64))...)
-	if m["ok"] != true || m["effects_digest"] != d["effects_digest"] || e.count(`SELECT count(*) FROM accounts WHERE id = $1 AND banned_at IS NOT NULL`, u.id) != 1 {
-		t.Fatalf("the resume: %v", m)
+}
+
+// A claim made without a digest (an older client) resumes as before,
+// without one.
+func TestResumeWithoutConfirmedEffects(t *testing.T) {
+	e := newEnv(t)
+	for i, w := range e.bucketWrites() {
+		args, _, eff := w.setup()
+		token := e.tok("legacy" + itoa(i) + "x")
+		lift := e.failFinal()
+		if m := e.opsJSON(withOp(args, token)...); m["code"] != "internal" || m["changed"] != nil {
+			t.Fatalf("%s: failing after the bucket: %v", w.name, m)
+		}
+		lift()
+		if e.str(`SELECT coalesce(op_effects, 'null') FROM ops_log WHERE op_id = $1`, token) != "null" {
+			t.Fatalf("%s: a claim without a digest stored one", w.name)
+		}
+		if m := e.opsJSON(withOp(args, token)...); m["ok"] != true || m["changed"] != true || !eff.all() {
+			t.Fatalf("%s: the resume: %v", w.name, m)
+		}
+	}
+}
+
+// An unmarked claim (no attempt reached the bucket) refused for its
+// effects is abandoned, as any refusal of it is.
+func TestResumeUnmarkedWrongEffectsAbandons(t *testing.T) {
+	e := newEnv(t)
+	for i, w := range e.bucketWrites() {
+		args, _, eff := w.setup()
+		digest := e.dry(args)["effects_digest"].(string)
+		token := e.tok("unmarked" + itoa(i) + "x")
+		// The first attempt dies after its claim, before the write.
+		if _, err := e.runEnv(func(env *ops.Env) {
+			env.AfterClaim = func() error { return errors.New("stopped") }
+			env.SkipAbandon = true
+		}, append(withOp(args, token), "--expect-effects", digest)...); !errors.Is(err, ops.ErrReported) {
+			t.Fatalf("%s: the first attempt: %v", w.name, err)
+		}
+		if got := e.str(`SELECT coalesce(changed::text, 'pending') || ' ' || coalesce(op_bucket::text, 'null') FROM ops_log WHERE op_id = $1`, token); got != "pending null" {
+			t.Fatalf("%s: the claim: %s", w.name, got)
+		}
+		calls := len(e.bucket.CallLog())
+		m := e.opsJSON(append(withOp(args, token), "--expect-effects", strings.Repeat("0", 64))...)
+		if m["code"] != "wrong_effects" || m["changed"] != false || len(e.bucket.CallLog()) != calls || eff.any() ||
+			e.str(`SELECT command || ' ' || note FROM ops_log WHERE op_id = $1`, token) != "ops cancel abandoned: "+w.name {
+			t.Fatalf("%s: an unmarked claim with other effects: %v", w.name, m)
+		}
 	}
 }
 

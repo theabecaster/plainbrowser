@@ -241,6 +241,7 @@ final class TabWebViewHandler: NSObject, WKNavigationDelegate, WKUIDelegate {
         }
         // The site's icon, once per site (`FaviconService`): a dictionary lookup otherwise.
         if let tab, let pool { pool.favicons.pageDidFinish(webView, tab: tab) }
+        TestIsolation.note("pageLoaded")
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: any Error) {

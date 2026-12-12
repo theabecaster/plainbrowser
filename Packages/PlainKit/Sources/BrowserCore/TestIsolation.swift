@@ -70,6 +70,20 @@ public nonisolated enum TestIsolation {
     public static let disablesMenuDrag = isActive
         && ProcessInfo.processInfo.arguments.contains("-PlainUITestNoMenuDrag")
 
+    /// Isolated Debug runs: the app's test marker counts each moment a UI test waits on, so the
+    /// test waits for the moment itself, not for the screen to change within a guessed time
+    /// (`note`). Set by the app; nil otherwise.
+    @MainActor public static var noted: ((String) -> Void)?
+
+    /// A moment a UI test waits on happened ("pageLoaded", "postView", "postFrameLoaded"). Does
+    /// nothing outside isolated Debug runs.
+    @MainActor public static func note(_ event: String) {
+        #if DEBUG
+        guard isActive else { return }
+        noted?(event)
+        #endif
+    }
+
     /// `-PlainUITestSlowTabSwitch`, isolated runs only: Next Tab / Previous Tab slides take 3 s,
     /// so a UI test's second key press surely lands while the first slide runs (the queued
     /// press, `TabSwipe`). Users' slides never change.

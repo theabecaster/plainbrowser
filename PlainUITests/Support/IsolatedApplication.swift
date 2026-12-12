@@ -262,6 +262,25 @@ extension XCUIApplication {
         return fastWait(for: [XCTNSPredicateExpectation(predicate: ended, object: nil)], timeout: timeout) == .completed
     }
 
+    /// How often the app noted `event` so far (`TestIsolation.note`, the marker's `ev:`): 0 before
+    /// the first. Nil when the build notes none (Release).
+    func noted(_ event: String) -> Int? {
+        let marker = descendants(matching: .any).matching(identifier: IsolatedApplication.markerIdentifier).firstMatch
+        guard marker.exists, let value = marker.value as? String, let list = value.range(of: " ev:") else { return nil }
+        for pair in value[list.upperBound...].split(separator: ";") {
+            let parts = pair.split(separator: "=")
+            if parts.count == 2, parts[0] == event { return Int(parts[1]) }
+        }
+        return 0
+    }
+
+    /// Waits until the app has noted `event` more than `count` times: the moment itself, not a
+    /// screen that should have changed by now. `timeout` only bounds an event that never comes.
+    func waitForNote(_ event: String, after count: Int, timeout: TimeInterval = 60) -> Bool {
+        let came = NSPredicate { [unowned self] _, _ in (noted(event) ?? 0) > count }
+        return fastWait(for: [XCTNSPredicateExpectation(predicate: came, object: nil)], timeout: timeout) == .completed
+    }
+
     /// Next Tab / Previous Tab presses that waited behind a running switch so far: the isolation
     /// marker's `queued:N`. Nil when the build counts none.
     var tabSwitchPressesQueued: Int? {

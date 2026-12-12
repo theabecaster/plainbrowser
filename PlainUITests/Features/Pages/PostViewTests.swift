@@ -17,9 +17,20 @@ final class PostViewTests: XCTestCase {
         app.launchArguments += ["-PlainInMemoryStore", "-PlainPostViewTestSite", origin] + extra
         app.launch()
         XCTAssertTrue(app.waitForFirstScreen())
+        let loads = try XCTUnwrap(app.noted("pageLoaded"), "the test marker notes page loads")
         go(app, to: "/post-links")
-        XCTAssertTrue(app.webViews.staticTexts["Post Links"].waitFor(timeout: 10), "the links page did not load")
+        XCTAssertTrue(app.waitForNote("pageLoaded", after: loads), "the links page loaded")
+        XCTAssertTrue(app.webViews.staticTexts["Post Links"].waitFor(timeout: 5), "the links page shows")
         return app
+    }
+
+    /// Runs `action`, then waits for the app to note `event` once more: the moment itself (a page
+    /// loaded, Post View shown, the embed loaded), whatever the load on the Mac.
+    private func after(_ app: XCUIApplication, _ event: String, _ what: String, file: StaticString = #filePath,
+                       line: UInt = #line, _ action: () -> Void) {
+        let before = app.noted(event) ?? 0
+        action()
+        XCTAssertTrue(app.waitForNote(event, after: before), what, file: file, line: line)
     }
 
     private func go(_ app: XCUIApplication, to path: String) {
@@ -46,10 +57,12 @@ final class PostViewTests: XCTestCase {
     /// post's page; Back returns to the page the link was on.
     func testPostLinkShowsPostViewThenWebsite() throws {
         let app = try launch()
-        app.webViews.links["Shared post"].tap()
-        XCTAssertTrue(postView(app).waitFor(timeout: 10), "Post View took the page's place")
+        let embedsBefore = app.noted("postFrameLoaded") ?? 0
+        after(app, "postView", "Post View took the page's place") { app.webViews.links["Shared post"].tap() }
+        XCTAssertTrue(postView(app).waitFor(timeout: 5), "Post View shows")
+        XCTAssertTrue(app.waitForNote("postFrameLoaded", after: embedsBefore), "the embed loaded")
         let embed = app.webViews.links["Embedded post ABC123"]
-        XCTAssertTrue(embed.waitFor(timeout: 10), "the embed shows")
+        XCTAssertTrue(embed.waitFor(timeout: 5), "the embed shows")
         let website = app.buttons["postFrame.open"].firstMatch
         XCTAssertTrue(website.exists)
         XCTAssertEqual(website.label, "Show Website")
@@ -65,19 +78,21 @@ final class PostViewTests: XCTestCase {
         XCTAssertTrue(postView(app).exists, "a tap on the post itself keeps Post View")
         XCTAssertFalse(app.webViews.staticTexts["Post Website ABC123"].exists)
 
-        website.tap()
-        XCTAssertTrue(app.webViews.staticTexts["Post Website ABC123"].waitFor(timeout: 10), "Show Website loads the post's page")
+        after(app, "pageLoaded", "Show Website loaded the post's page") { website.tap() }
+        XCTAssertTrue(app.webViews.staticTexts["Post Website ABC123"].waitFor(timeout: 5), "Show Website shows the post's page")
         let gone = postView(app)
         expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: gone)
         waitForExpectations(timeout: 5)
         shot("website")
 
         // Back: the page the link was tapped on (the website has its own place in history).
-        app.buttons["back"].firstMatch.tap()
-        XCTAssertTrue(app.webViews.staticTexts["Post Links"].waitFor(timeout: 10), "Back returns to the links page")
+        after(app, "pageLoaded", "Back loaded the links page") { app.buttons["back"].firstMatch.tap() }
+        XCTAssertTrue(app.webViews.staticTexts["Post Links"].waitFor(timeout: 5), "Back returns to the links page")
         // The same link again: the website, never Post View for a post the user chose to see as one.
-        app.webViews.links["Shared post"].tap()
-        XCTAssertTrue(app.webViews.staticTexts["Post Website ABC123"].waitFor(timeout: 10), "Show Website is kept for this post in this tab")
+        let postViews = app.noted("postView") ?? 0
+        after(app, "pageLoaded", "the link loaded a page") { app.webViews.links["Shared post"].tap() }
+        XCTAssertEqual(app.noted("postView"), postViews, "Post View did not come back for this post in this tab")
+        XCTAssertTrue(app.webViews.staticTexts["Post Website ABC123"].waitFor(timeout: 5), "Show Website is kept for this post in this tab")
         XCTAssertFalse(postView(app).exists)
     }
 
@@ -104,10 +119,10 @@ final class PostViewTests: XCTestCase {
     /// Show Website on it is the same open, not a second visit.
     func testPostViewRecordsOneVisit() throws {
         let app = try launch()
-        app.webViews.links["Shared post"].tap()
-        XCTAssertTrue(app.webViews.links["Embedded post ABC123"].waitFor(timeout: 10), "the embed shows")
-        app.buttons["postFrame.open"].firstMatch.tap()
-        XCTAssertTrue(app.webViews.staticTexts["Post Website ABC123"].waitFor(timeout: 10), "Show Website loads the post's page")
+        after(app, "postFrameLoaded", "the embed loaded") { app.webViews.links["Shared post"].tap() }
+        XCTAssertTrue(app.webViews.links["Embedded post ABC123"].waitFor(timeout: 5), "the embed shows")
+        after(app, "pageLoaded", "Show Website loaded the post's page") { app.buttons["postFrame.open"].firstMatch.tap() }
+        XCTAssertTrue(app.webViews.staticTexts["Post Website ABC123"].waitFor(timeout: 5), "Show Website shows the post's page")
         let list = openHistory(app)
         shot("one-visit-history")
         XCTAssertEqual(rows(list, titled: "Instagram post"), 1, "one visit for one post")
@@ -119,9 +134,11 @@ final class PostViewTests: XCTestCase {
     /// for the post itself until 2026-12-08, so it loaded the website.
     func testTypedPostShowsPostView() throws {
         let app = try launch()
-        go(app, to: "/post/www.instagram.com/p/ABC123/")
-        XCTAssertTrue(postView(app).waitFor(timeout: 10), "Post View took the page's place")
-        XCTAssertTrue(app.webViews.links["Embedded post ABC123"].waitFor(timeout: 10), "the embed shows")
+        let embeds = app.noted("postFrameLoaded") ?? 0
+        after(app, "postView", "Post View took the page's place") { go(app, to: "/post/www.instagram.com/p/ABC123/") }
+        XCTAssertTrue(postView(app).waitFor(timeout: 5), "Post View shows")
+        XCTAssertTrue(app.waitForNote("postFrameLoaded", after: embeds), "the embed loaded")
+        XCTAssertTrue(app.webViews.links["Embedded post ABC123"].waitFor(timeout: 5), "the embed shows")
         shot("typed")
         let list = openHistory(app)
         XCTAssertEqual(rows(list, titled: "Instagram post"), 1, "one visit for one post typed")
@@ -145,17 +162,17 @@ final class PostViewTests: XCTestCase {
         shot("outside-link")
 
         // Inside Plain, the same post on a page: Post View, as before.
-        go(app, to: "/post-links")
-        XCTAssertTrue(app.webViews.staticTexts["Post Links"].waitFor(timeout: 10))
-        app.webViews.links["Shared post"].tap()
-        XCTAssertTrue(postView(app).waitFor(timeout: 10), "a link tapped inside Plain still opens Post View")
+        after(app, "pageLoaded", "the links page loaded") { go(app, to: "/post-links") }
+        XCTAssertTrue(app.webViews.staticTexts["Post Links"].waitFor(timeout: 5))
+        after(app, "postView", "a link tapped inside Plain still opens Post View") { app.webViews.links["Shared post"].tap() }
+        XCTAssertTrue(postView(app).waitFor(timeout: 5))
     }
 
     /// A post that falls back to its page is one visit too: the page's.
     func testFallbackRecordsOneVisit() throws {
         let app = try launch()
-        app.webViews.links["Removed post"].tap()
-        XCTAssertTrue(app.webViews.staticTexts["Post Website GONE99"].waitFor(timeout: 15))
+        after(app, "pageLoaded", "the post's page loaded") { app.webViews.links["Removed post"].tap() }
+        XCTAssertTrue(app.webViews.staticTexts["Post Website GONE99"].waitFor(timeout: 5))
         let list = openHistory(app)
         shot("fallback-history")
         XCTAssertEqual(rows(list, titled: "Post Website"), 1, "the post's page is one visit")
@@ -165,8 +182,8 @@ final class PostViewTests: XCTestCase {
     /// Back on Post View shows the page its link was tapped on, as it was.
     func testBackLeavesPostView() throws {
         let app = try launch()
-        app.webViews.links["Shared post"].tap()
-        XCTAssertTrue(postView(app).waitFor(timeout: 10))
+        after(app, "postView", "Post View took the page's place") { app.webViews.links["Shared post"].tap() }
+        XCTAssertTrue(postView(app).waitFor(timeout: 5))
         let back = app.buttons["back"].firstMatch
         XCTAssertTrue(back.waitFor(timeout: 3) && back.isEnabled, "Back is there over the links page")
         back.tap()
@@ -177,8 +194,8 @@ final class PostViewTests: XCTestCase {
     /// A post the platform will not show: its real page takes Post View's place by itself.
     func testUnavailablePostFallsBackToItsPage() throws {
         let app = try launch()
-        app.webViews.links["Removed post"].tap()
-        XCTAssertTrue(app.webViews.staticTexts["Post Website GONE99"].waitFor(timeout: 15), "the real page took its place")
+        after(app, "pageLoaded", "the real page loaded") { app.webViews.links["Removed post"].tap() }
+        XCTAssertTrue(app.webViews.staticTexts["Post Website GONE99"].waitFor(timeout: 5), "the real page took its place")
         XCTAssertFalse(postView(app).exists, "never a broken frame")
         XCTAssertFalse(app.descendants(matching: .any)["postFrame.fallback"].firstMatch.exists)
     }

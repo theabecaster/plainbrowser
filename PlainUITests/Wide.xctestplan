@@ -30,6 +30,7 @@
         "DuoTests/testSidebarAndStripListTheTabsAndSwitchThem()",
         "IPadSplitTests",
         "PrivateWideTests",
+        "SearchSheetIdleTests/testSubmittingAnAddressLetsTheAppIdle()",
         "SidebarBarTests",
         "SidebarSplitDragTests",
         "SidePaneDividerTests",

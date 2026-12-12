@@ -643,6 +643,7 @@
         "Plain/*.entitlements",
         "Plain/PerfReference.swift",
         "Plain/TestKeyboard.swift",
+        "Plain/TestAnimationIdle.swift",
         "project.yml",
         "Brand/**",
         "PlainUITests/Support/**",

@@ -609,29 +609,55 @@ func TestResumeWithoutConfirmedEffects(t *testing.T) {
 	}
 }
 
-// An unmarked claim (no attempt reached the bucket) refused for its
-// effects is abandoned, as any refusal of it is.
-func TestResumeUnmarkedWrongEffectsAbandons(t *testing.T) {
+// An unmarked claim (no attempt reached the bucket): a resume with a digest
+// that is not the claim's is the caller's mistake, refused at once with the
+// claim left as it is, so a retry with the right digest finishes. A resume
+// whose own effects no longer match the confirmed digest is an ordinary
+// refusal: the claim is abandoned.
+func TestResumeUnmarkedWrongEffects(t *testing.T) {
 	e := newEnv(t)
+	off := func(env *ops.Env) { env.Notices = "off" }
 	for i, w := range e.bucketWrites() {
-		args, _, eff := w.setup()
-		digest := e.dry(args)["effects_digest"].(string)
-		token := e.tok("unmarked" + itoa(i) + "x")
-		// The first attempt dies after its claim, before the write.
-		if _, err := e.runEnv(func(env *ops.Env) {
-			env.AfterClaim = func() error { return errors.New("stopped") }
-			env.SkipAbandon = true
-		}, append(withOp(args, token), "--expect-effects", digest)...); !errors.Is(err, ops.ErrReported) {
-			t.Fatalf("%s: the first attempt: %v", w.name, err)
-		}
-		if got := e.str(`SELECT coalesce(changed::text, 'pending') || ' ' || coalesce(op_bucket::text, 'null') FROM ops_log WHERE op_id = $1`, token); got != "pending null" {
-			t.Fatalf("%s: the claim: %s", w.name, got)
-		}
-		calls := len(e.bucket.CallLog())
-		m := e.opsJSON(append(withOp(args, token), "--expect-effects", strings.Repeat("0", 64))...)
-		if m["code"] != "wrong_effects" || m["changed"] != false || len(e.bucket.CallLog()) != calls || eff.any() ||
-			e.str(`SELECT command || ' ' || note FROM ops_log WHERE op_id = $1`, token) != "ops cancel abandoned: "+w.name {
-			t.Fatalf("%s: an unmarked claim with other effects: %v", w.name, m)
+		for _, recomputed := range []bool{false, true} {
+			args, _, eff := w.setup()
+			var set func(*ops.Env)
+			if recomputed {
+				set = off // the claim confirmed with notices off; resumed with them on
+			}
+			out, _ := e.runEnv(set, append(slices.Clone(args), "--json", "--dry-run")...)
+			digest := decode(t, out)["effects_digest"].(string)
+			token := e.tok("unmarked" + itoa(i) + map[bool]string{false: "a", true: "b"}[recomputed])
+			// The first attempt dies after its claim, before the write.
+			if _, err := e.runEnv(func(env *ops.Env) {
+				if set != nil {
+					set(env)
+				}
+				env.AfterClaim = func() error { return errors.New("stopped") }
+				env.SkipAbandon = true
+			}, append(withOp(args, token), "--expect-effects", digest)...); !errors.Is(err, ops.ErrReported) {
+				t.Fatalf("%s: the first attempt: %v", w.name, err)
+			}
+			row := func() string {
+				return e.str(`SELECT command || ' ' || coalesce(note, '') || ' ' || coalesce(changed::text, 'pending') || ' ' ||
+					coalesce(op_bucket::text, 'null') || ' ' || coalesce(op_effects, 'null') || ' ' || at::text FROM ops_log WHERE op_id = $1`, token)
+			}
+			claim := row()
+			calls := len(e.bucket.CallLog())
+			if !recomputed {
+				m := e.opsJSON(append(withOp(args, token), "--expect-effects", strings.Repeat("0", 64))...)
+				if m["code"] != "wrong_effects" || m["changed"] != nil || row() != claim || len(e.bucket.CallLog()) != calls || eff.any() {
+					t.Fatalf("%s: a wrong digest on an unmarked claim: %v (%s)", w.name, m, row())
+				}
+				if m := e.opsJSON(append(withOp(args, token), "--expect-effects", digest)...); m["ok"] != true || m["effects_digest"] != digest || !eff.all() {
+					t.Fatalf("%s: the retry with the right digest: %v", w.name, m)
+				}
+				continue
+			}
+			m := e.opsJSON(append(withOp(args, token), "--expect-effects", digest)...)
+			if m["code"] != "wrong_effects" || m["changed"] != false || len(e.bucket.CallLog()) != calls || eff.any() ||
+				e.str(`SELECT command || ' ' || note FROM ops_log WHERE op_id = $1`, token) != "ops cancel abandoned: "+w.name {
+				t.Fatalf("%s: effects changed since an unmarked claim: %v (%s)", w.name, m, row())
+			}
 		}
 	}
 }

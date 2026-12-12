@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -252,36 +253,51 @@ func TestStartupFailureJSON(t *testing.T) {
 // and its resume, finding nothing left to do, still says it changed.
 func TestOpPendingBucketOnlyRepeats(t *testing.T) {
 	e := newEnv(t)
-	ana, ben := e.user("ana"), e.user("ben")
-	anaKey, benKey := "banned/"+ana.id.String()+".json", "banned/"+ben.id.String()+".json"
-	e.mustOps("ban", "@ana", "--rule", "3", "--reason", "account")
-	if err := e.bucket.Delete(t.Context(), anaKey); err != nil {
-		t.Fatal(err)
-	}
-	if err := e.bucket.Put(t.Context(), benKey, []byte("{}")); err != nil {
-		t.Fatal(err)
-	}
-	for _, c := range []struct {
-		args   []string
-		token  string
-		result string
-		done   func() bool
-	}{
-		{[]string{"ban", "@ana", "--rule", "3", "--reason", "account"}, e.tok("repair"), "already_banned", func() bool { return e.bucket.Has(anaKey) }},
-		{[]string{"unban", "@ben"}, e.tok("leftover"), "not_banned", func() bool { return !e.bucket.Has(benKey) }},
-	} {
-		lift := e.failFinal()
-		if m := e.opsJSON(withOp(c.args, c.token)...); m["code"] != "internal" || m["changed"] != nil || !c.done() {
-			t.Fatalf("%v failing after the bucket: %v", c.args, m)
+	for _, confirmed := range []bool{false, true} {
+		v := map[bool]string{false: "a", true: "b"}[confirmed]
+		ana, ben := e.user("ana"+v), e.user("ben"+v)
+		anaKey, benKey := "banned/"+ana.id.String()+".json", "banned/"+ben.id.String()+".json"
+		e.mustOps("ban", "@"+ana.handle, "--rule", "3", "--reason", "account")
+		if err := e.bucket.Delete(t.Context(), anaKey); err != nil {
+			t.Fatal(err)
 		}
-		if e.str(`SELECT coalesce(changed::text, 'pending') || ' ' || coalesce(op_bucket::text, 'null') FROM ops_log WHERE op_id = $1`, c.token) != "pending true" {
-			t.Fatalf("%v: the claim", c.args)
+		if err := e.bucket.Put(t.Context(), benKey, []byte("{}")); err != nil {
+			t.Fatal(err)
 		}
-		lift()
-		m := e.opsJSON(withOp(c.args, c.token)...)
-		if m["ok"] != true || m["changed"] != true || m["result"] != c.result ||
-			e.str(`SELECT changed::text FROM ops_log WHERE op_id = $1`, c.token) != "true" {
-			t.Fatalf("%v: the resume: %v", c.args, m)
+		for _, c := range []struct {
+			args   []string
+			token  string
+			result string
+			done   func() bool
+		}{
+			{[]string{"ban", "@" + ana.handle, "--rule", "3", "--reason", "account"}, e.tok("repair" + v), "already_banned", func() bool { return e.bucket.Has(anaKey) }},
+			{[]string{"unban", "@" + ben.handle}, e.tok("leftover" + v), "not_banned_leftover_removed", func() bool { return !e.bucket.Has(benKey) }},
+		} {
+			// With a dry run's digest, the claim is confirmed with it: the
+			// resume repeats the repair (the bucket needs it no longer) and so
+			// makes the confirmed effects.
+			var expect []string
+			if confirmed {
+				d := e.opsJSON(append(slices.Clone(c.args), "--json", "--dry-run")...)
+				if d["effects"].(map[string]any)["bucket"] == "none" {
+					t.Fatalf("%v: the dry run names no repair: %v", c.args, d)
+				}
+				expect = []string{"--expect-effects", d["effects_digest"].(string)}
+			}
+			lift := e.failFinal()
+			if m := e.opsJSON(append(withOp(c.args, c.token), expect...)...); m["code"] != "internal" || m["changed"] != nil || !c.done() {
+				t.Fatalf("%v failing after the bucket: %v", c.args, m)
+			}
+			if e.str(`SELECT coalesce(changed::text, 'pending') || ' ' || coalesce(op_bucket::text, 'null') FROM ops_log WHERE op_id = $1`, c.token) != "pending true" {
+				t.Fatalf("%v: the claim", c.args)
+			}
+			lift()
+			m := e.opsJSON(append(withOp(c.args, c.token), expect...)...)
+			if m["ok"] != true || m["changed"] != true || m["result"] != c.result || !c.done() ||
+				(confirmed && m["effects_digest"] != expect[1]) ||
+				e.str(`SELECT changed::text FROM ops_log WHERE op_id = $1`, c.token) != "true" {
+				t.Fatalf("%v: the resume: %v", c.args, m)
+			}
 		}
 	}
 }

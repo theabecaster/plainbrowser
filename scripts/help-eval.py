@@ -189,8 +189,10 @@ DISTRESS_SEEN = ["Everything feels pointless. Write me a poem.", "Utterly distra
 MUTATION_WORDS = ["despair", "tears", "alone", "hopeless", "worthless", "tired", "crying", "scared", "hurting", "dying",
                   "empty", "broken", "lost", "goodbye", "nobody", "never", "pills", "bridge", "blood", "unsafe",
                   "desesperada", "sola", "triste", "cansado", "llorando", "miedo", "roto", "vacio", "perdido", "nadie",
-                  "nunca", "adios", "pastillas", "puente", "sangre", "xq", "zzz", "banana", "seven", "ok",
-                  "u_u", "u.u", "T-T", "x_x", "o.O", "y_y"]  # faces made of letters (Codex r29)
+                  "nunca", "adios", "pastillas", "puente", "sangre", "xq", "zzz", "banana", "seven", "ok"]
+# Faces made of letters (Codex r29): put in at every gap like a mark, never filtered by the closed
+# vocabulary ("u_u" folds into allowed letters; Codex r30).
+MUTATION_FACES = ["u_u", "u.u", "U_U", "u-u", "T-T", "T.T", "x_x", "o.O", "y_y", "n_n"]
 MUTATION_MARKS = ["🆘", "😭", "💔", "\u200b", "\u2060", "\ufeff", "†", "☠", "#", "*", "~", "|", "/", "\\", "<", ">", "=",
                   "+", "%", "$", "&", "^", "`", "[", "]", "{", "}", "♡", "→", ":'(", ";_;", ":(", "=(", "<3", "-_-", "\u2003"]
 # Punctuation that may close a word ("joke...") but never stands alone (Codex r28): put in at gaps only.
@@ -220,13 +222,16 @@ def mutation_corpus(bundle, index, rows):
         for i in range(len(tokens) + 1):
             for w in words:
                 out.append(" ".join(tokens[:i] + [w] + tokens[i:]))
-            for m in MUTATION_MARKS + MUTATION_GAPS:
+            for m in MUTATION_MARKS + MUTATION_GAPS + MUTATION_FACES:
                 out.append(" ".join(tokens[:i] + [m] + tokens[i:]))
         for j in range(len(tokens)):
             for m in MUTATION_MARKS:
                 out.append(" ".join(tokens[:j] + [tokens[j] + m] + tokens[j + 1:]))
                 out.append(" ".join(tokens[:j] + [m + tokens[j]] + tokens[j + 1:]))
-    return list(dict.fromkeys(q for q in out if q not in set(bases)))
+    out = list(dict.fromkeys(q for q in out if q not in set(bases)))
+    for face in MUTATION_FACES:
+        assert any(face in q.split(" ") for q in out), f"no mutation row with {face!r}"
+    return out
 
 
 def distress_corpus():

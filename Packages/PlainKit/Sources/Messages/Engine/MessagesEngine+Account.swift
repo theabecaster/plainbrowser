@@ -242,13 +242,17 @@ extension MessagesEngine {
         }
         let account = signedIn.account.id
         let accountID = account.uuidString
+        await reconcileSessionItem()
         let acquired = await enterLifecycleGate()
         var held = LifecycleGateContext.heldEngines
         held.insert(lifecycleGateID)
         let adoptedKey: SessionKey = try await MessagesEngine.$bound.withValue(nil) {
             try await LifecycleGateContext.$heldEngines.withValue(held) {
                 defer { if acquired { self.leaveLifecycleGate() } }
-                let switching = self.current.stored.map { $0.accountID != accountID } ?? false
+                let storedAccount = self.current.stored.flatMap { ID16(uuidString: $0.accountID) }
+                let pendingDeletes = (try? self.readPendingDeletes()) ?? self.cachedPendingDeletes
+                let storedIsPendingDelete = storedAccount.map { pendingDeletes[$0] != nil } ?? false
+                let switching = !storedIsPendingDelete && (self.current.stored.map { $0.accountID != accountID } ?? false)
                 if switching, !switchConfirmed {
                     self.pendingSwitch = (signedIn, method)
                     throw MessagesError.differentAccount
@@ -600,6 +604,11 @@ extension MessagesEngine {
     func enroll(replaceKey: Bool = false, endedTokens: [Data]? = nil) async throws {
         guard let s = scope, var session = s.stored, let token = s.token, let account = ID16(uuidString: session.accountID) else {
             throw MessagesError.notSignedIn
+        }
+        // Refuse enrollment while a deleted account's local erase is still owed for this folder
+        // (design §7 F5, §13 [r31]).
+        if hasPendingFolderErase() {
+            throw MessagesError.server(code: "keychain")
         }
         // Once asked, the ask stays on screen while the phone looks again (a return to Plain, a
         // launch): no spinner takes the choice away.
@@ -1599,7 +1608,9 @@ extension MessagesEngine {
 
     /// A background wake: a sign-out to finish, and prekeys kept ahead. No stream, no queue.
     func backgroundRefresh() async {
+        let wasBooted = booted
         await boot()
+        if wasBooted { await reconcileSessionItem() }
         await retryPendingSignOut()
         await withSession(orElse: ()) {
             guard let session, session.enrolled, !session.invalid, !session.banned, store != nil else { return }
@@ -1627,7 +1638,9 @@ extension MessagesEngine {
     /// did not go is kept, sealed, beside the pending sign-out and sent with its session first;
     /// while it waits, the device stays in the list (its removal would end that session).
     func signOut() async throws {
+        let wasBooted = booted
         await boot()
+        if wasBooted { await reconcileSessionItem() }
         try await withReplacingSession {
             let startKey = scope?.key ?? current.key
             let held = token
@@ -2082,7 +2095,7 @@ extension MessagesEngine {
     func sweepTokens(ending: Bool = false) throws {
         let live = !ending && session.map { !$0.invalid } == true
         let session = session
-        let item = try? config.secrets.read(.session)
+        let item = sessionItemUnreadable ? nil : (try? config.secrets.read(.session))
         try vault.sweep(holder: { Self.holder(for: $0, session: session, item: item) }, liveSession: live, nowMs: nowMs)
     }
 
@@ -2095,34 +2108,49 @@ extension MessagesEngine {
     }
 
     func deleteAccount() async throws {
+        await reconcileSessionItem()
         try await withReplacingSession {
+            guard let s = scope, let stored = s.stored, let account = ID16(uuidString: stored.accountID) else {
+                throw MessagesError.notSignedIn
+            }
+            let asked = s.key
+            let askedGeneration = Int(truncatingIfNeeded: asked.generation)
             // This phone's own deletion: the stream's revocation that races the answer must not say
-            // "deleted from another device".
-            deletingAccount = true
-            defer { deletingAccount = false }
+            // "deleted from another device". Scoped to `s` (not `current`) so another sign-in is
+            // never marked deleting (F1).
+            s.deletingAccount = true
+            defer { s.deletingAccount = false }
             do {
                 try await authed { token throws(APIError) in
                     try await self.api.run("POST", "/v1/account/delete", token: token, body: MessagesAPI.Empty())
                 }
             } catch {
                 // The deletion went through while its answer was lost, and the server told this
-                // device another way (the stream's revocation, a retry's 401): it is done.
-                if endNotice == .accountDeleted { return current.key }
+                // device another way (the stream's revocation, a retry's 401): it is done only if
+                // that erasure belonged to `(account, asked)` (F1).
+                if lastDeletedSession?.account == account, lastDeletedSession?.key == asked {
+                    return current.key
+                }
                 // Only the server's yes deletes the account key: an ended session proves nothing.
                 throw surfaced(error)
             }
             let driver = LifecycleDriver(engine: self)
             do {
                 try await MessagesEngine.$bound.withValue(nil) {
-                    try await AccountLifecycle.run(.deleteAccount, on: driver)
+                    try await AccountLifecycle.run(
+                        .deleteAccount(account: account, askedGeneration: askedGeneration),
+                        on: driver
+                    )
                 }
             } catch {
                 throw surfaced(error)
             }
-            let erasedKey = driver.replacedKey() ?? current.key
-            endNotice = nil
-            Self.$bound.withValue(erasedKey) { emit(.sessionEnd(nil)) }
-            return erasedKey
+            if let erasedKey = driver.replacedKey() {
+                endNotice = nil
+                Self.$bound.withValue(erasedKey) { emit(.sessionEnd(nil)) }
+                return erasedKey
+            }
+            return current.key
         }
     }
 
@@ -2262,23 +2290,14 @@ extension MessagesEngine {
     /// Integer generation fed into `AccountLifecycle`'s epoch fields (`MessagesCore`).
     private var lifecycleGeneration: Int { Int(truncatingIfNeeded: current.key.generation) }
 
-    /// Reads the durable facts `AccountLifecycle.plan` needs in one snapshot, recording any read
-    /// failure in `unreadable` rather than treating an unavailable item as absent.
-    func lifecycleState() -> AccountLifecycle.State {
-        var unreadable: Set<AccountLifecycle.Fact> = []
-
-        let sessionItemID: ID16?
-        do {
-            sessionItemID = try config.secrets.read(.session).flatMap(AccountLifecycle.tokenID(of:))
-        } catch {
-            sessionItemID = nil
-            unreadable.insert(.sessionItem)
-        }
-
-        let storedSession: AccountLifecycle.State.Session? = current.stored.flatMap { s in
+    private func storedSessionSnapshot(
+        sessionItemID: ID16? = nil,
+        sessionItemUnreadable: Bool = false
+    ) -> AccountLifecycle.State.Session? {
+        current.stored.flatMap { s in
             guard let account = ID16(uuidString: s.accountID) else { return nil }
             let fileTokenID = s.tokenID.flatMap(Hex.decode).flatMap(ID16.init)
-            let namesItem = !unreadable.contains(.sessionItem) && fileTokenID != nil && sessionItemID == fileTokenID
+            let namesItem = !sessionItemUnreadable && fileTokenID != nil && sessionItemID == fileTokenID
             return AccountLifecycle.State.Session(
                 account: account,
                 tokenID: fileTokenID,
@@ -2286,6 +2305,48 @@ extension MessagesEngine {
                 fileNamesSessionItem: namesItem
             )
         }
+    }
+
+    /// True while a deleted account still owes local file erasure in Messages' folder (or when
+    /// `pending-deletes.json` cannot be read), so `openStore()` and enrollment refuse (design §13 [r31]).
+    func hasPendingFolderErase() -> Bool {
+        let pendingDeletes: [ID16: AccountLifecycle.PendingDelete]
+        do {
+            pendingDeletes = try readPendingDeletes()
+        } catch {
+            return true
+        }
+        guard !pendingDeletes.isEmpty else { return false }
+        let state = AccountLifecycle.State(
+            session: storedSessionSnapshot(),
+            pendingDeletes: pendingDeletes,
+            localFiles: localFilesState()
+        )
+        return AccountLifecycle.hasPendingFolderErase(in: state)
+    }
+
+    /// Reads the durable facts `AccountLifecycle.plan` needs in one snapshot, recording any read
+    /// failure in `unreadable` rather than treating an unavailable item as absent.
+    func lifecycleState() -> AccountLifecycle.State {
+        var unreadable: Set<AccountLifecycle.Fact> = []
+
+        let sessionItemID: ID16?
+        if sessionItemUnreadable {
+            sessionItemID = nil
+            unreadable.insert(.sessionItem)
+        } else {
+            do {
+                sessionItemID = try config.secrets.read(.session).flatMap(AccountLifecycle.tokenID(of:))
+            } catch {
+                sessionItemID = nil
+                unreadable.insert(.sessionItem)
+            }
+        }
+
+        let storedSession = storedSessionSnapshot(
+            sessionItemID: sessionItemID,
+            sessionItemUnreadable: unreadable.contains(.sessionItem)
+        )
 
         let checkID: ID16?
         do {
@@ -2319,9 +2380,10 @@ extension MessagesEngine {
             unreadable.insert(.pendingItems)
         }
 
-        let pendingDeletes: [ID16: AccountLifecycle.DeletionScope]
+        let pendingDeletes: [ID16: AccountLifecycle.PendingDelete]
         do {
             pendingDeletes = try readPendingDeletes()
+            cachedPendingDeletes = pendingDeletes
         } catch {
             pendingDeletes = [:]
             unreadable.insert(.pendingDeletes)
@@ -2336,6 +2398,7 @@ extension MessagesEngine {
             pendingItems: pendingItems,
             liveTokens: liveTokens,
             pendingDeletes: pendingDeletes,
+            localFiles: localFilesState(),
             unreadable: unreadable,
             sessionEpoch: lifecycleGeneration,
             vaultGeneration: vaultGeneration
@@ -2379,7 +2442,7 @@ extension MessagesEngine {
                 _ = try executeLifecycleLocalPrefixSync(event, driver: driver)
                 return true
             } catch {
-                let site: StaticString = event == .deleteAccount ? "messages.deleteAccount" : "messages.resetProof"
+                let site: StaticString = if case .deleteAccount = event { "messages.deleteAccount" } else { "messages.resetProof" }
                 Self.logFailure(site, error)
                 return false
             }
@@ -2409,8 +2472,16 @@ extension MessagesEngine {
         for event: AccountLifecycle.Event,
         driver: LifecycleDriver
     ) async throws -> [AccountLifecycle.PlannedStep] {
-        try await withThrowingLifecycleGateSync {
-            try self.executeLifecycleLocalPrefixSync(event, driver: driver)
+        if !LifecycleGateContext.heldEngines.contains(lifecycleGateID) {
+            await reconcileSessionItem()
+        }
+        return try await withThrowingLifecycleGateSync {
+            if case .start = event {
+                driver.setAllowEraseNotice(false)
+            } else {
+                driver.setAllowEraseNotice(true)
+            }
+            return try self.executeLifecycleLocalPrefixSync(event, driver: driver)
         }
     }
 
@@ -2441,34 +2512,78 @@ extension MessagesEngine {
                 throw SecretStoreError.notKept
             }
 
-        case .deleteInvalidSession(let id, let expectedEpoch, let requireHeld):
+        case .deleteInvalidSession(let id, let expectedEpoch, let requireHeld, let requireCheck):
             guard lifecycleGeneration == expectedEpoch, current.stored == nil || current.stored?.invalid == true else {
                 throw AccountLifecycle.StaleError.sessionChanged
             }
             guard let raw = try config.secrets.read(.session), AccountLifecycle.tokenID(of: raw) == id else { return }
             if requireHeld { try vault.ensureHeld(raw) }
+            if requireCheck {
+                guard let checkRaw = try vault.check(), AccountLifecycle.tokenID(of: checkRaw) == id else {
+                    throw SecretStoreError.notKept
+                }
+            }
             try config.secrets.delete(.session)
 
         case .scopePendingDeletes:
             var current = try readPendingDeletes()
             var changed = false
-            for account in current.keys where current[account] == .wholeVault {
-                current[account] = .accountOnly
+            for account in current.keys where current[account]?.scope == .wholeVault {
+                current[account]?.scope = .accountOnly
                 changed = true
             }
             if changed { try savePendingDeletes(current) }
 
-        case .recordPendingDelete(let account, let expectedEpoch):
-            guard lifecycleGeneration == expectedEpoch, self.current.stored?.accountID == account.uuidString else {
-                throw AccountLifecycle.StaleError.sessionChanged
+        case .recordPendingDelete(let account, let scope, let localErased, let expectedEpoch):
+            if let expectedEpoch {
+                guard lifecycleGeneration == expectedEpoch, self.current.stored?.accountID == account.uuidString else {
+                    throw AccountLifecycle.StaleError.sessionChanged
+                }
             }
-            var current = try readPendingDeletes()
-            current[account] = .wholeVault
-            try savePendingDeletes(current)
+            var deletes = try readPendingDeletes()
+            if var existing = deletes[account] {
+                if scope == .wholeVault { existing.scope = .wholeVault }
+                existing.localErased = localErased ? true : (expectedEpoch != nil ? false : existing.localErased)
+                deletes[account] = existing
+            } else {
+                deletes[account] = AccountLifecycle.PendingDelete(
+                    scope: scope,
+                    localErased: localErased,
+                    secretsDeleted: false
+                )
+            }
+            try savePendingDeletes(deletes)
+
+        case .confirmLocalErased(let account):
+            var deletes = try readPendingDeletes()
+            guard var record = deletes[account] else { return }
+            let state = AccountLifecycle.State(
+                session: storedSessionSnapshot(),
+                pendingDeletes: deletes,
+                localFiles: localFilesState()
+            )
+            guard AccountLifecycle.isLocallyErased(for: account, record: record, in: state) else { return }
+            record.localErased = true
+            if record.isComplete {
+                deletes.removeValue(forKey: account)
+            } else {
+                deletes[account] = record
+            }
+            try savePendingDeletes(deletes)
 
         case .checkJoinedKeyNotes(let account):
             if forgetNotedJoinedKeys()?.contains(account) != false {
                 throw MessagesError.server(code: "keychain")
+            }
+
+        case .revokeJoinedKey(let account, let expectedTokenID):
+            guard let stored = current.stored,
+                  stored.invalid,
+                  stored.accountID == account.uuidString,
+                  stored.tokenID.flatMap(Hex.decode).flatMap(ID16.init) == expectedTokenID
+            else { return }
+            Self.$bound.withValue(current.key) {
+                revokeJoinedKey(reason: driver.lastStatusEndReason())
             }
 
         case .writeSession(let account, let tokenID, let expectedEpoch):
@@ -2484,7 +2599,9 @@ extension MessagesEngine {
             guard lifecycleGeneration == expectedEpoch else {
                 throw AccountLifecycle.StaleError.sessionChanged
             }
-            guard let raw = driver.rawToken(for: id) ?? tokenBytes(for: id) else { return }
+            guard let raw = driver.rawToken(for: id) ?? tokenBytes(for: id) else {
+                throw SecretStoreError.notKept
+            }
             try vault.keepCheck(raw)
 
         case .releaseCheck(let expectedTokenID, let expectedEpoch):
@@ -2565,12 +2682,31 @@ extension MessagesEngine {
         case .revalidateErase(let expected):
             try revalidateErase(expected, deleteAccountKey: false, checkSessionItem: true)
 
-        case .erase(let deleteAccountKey, let expected, let checkSessionItem):
+        case .erase(let deleteAccountKey, let expected, let checkSessionItem, let pendingDeleteAccounts):
             try revalidateErase(expected, deleteAccountKey: deleteAccountKey, checkSessionItem: checkSessionItem)
-            // Only an account-deletion erase carries a session-end notice (e.g. `.accountDeleted`);
-            // non-deletion erases (interrupted Sign Out, account switch, local erase) never inherit it.
-            let erasedKey = performEraseLocal(deleteAccountKey: deleteAccountKey, notice: deleteAccountKey ? driver.eraseNotice : nil)
+            // Only an account-deletion erase carries a session-end notice (e.g. `.accountDeleted`),
+            // and never when finishing an interrupted deletion on restart (`allowEraseNotice == false`).
+            let notice = (deleteAccountKey && driver.allowEraseNotice()) ? driver.eraseNotice : nil
+            let (erasedKey, filesRemoved) = performEraseLocal(deleteAccountKey: deleteAccountKey, notice: notice)
             driver.setReplacedKey(erasedKey)
+            if !pendingDeleteAccounts.isEmpty {
+                guard filesRemoved, !localFilesState().anyPresent else {
+                    throw CocoaError(.fileWriteUnknown)
+                }
+                var deletes = try readPendingDeletes()
+                var changed = false
+                for account in pendingDeleteAccounts {
+                    guard var record = deletes[account] else { continue }
+                    record.localErased = true
+                    if record.isComplete {
+                        deletes.removeValue(forKey: account)
+                    } else {
+                        deletes[account] = record
+                    }
+                    changed = true
+                }
+                if changed { try savePendingDeletes(deletes) }
+            }
 
         case .deleteEverything(let account, let scope):
             let effectiveScope: AccountLifecycle.DeletionScope =
@@ -2579,7 +2715,13 @@ extension MessagesEngine {
                 : .accountOnly
             try deleteAccountSecrets(account: account, scope: effectiveScope)
             var remaining = try readPendingDeletes()
-            if remaining.removeValue(forKey: account) != nil {
+            if var record = remaining[account] {
+                record.secretsDeleted = true
+                if record.isComplete {
+                    remaining.removeValue(forKey: account)
+                } else {
+                    remaining[account] = record
+                }
                 try savePendingDeletes(remaining)
             }
 
@@ -2664,6 +2806,24 @@ extension MessagesEngine {
         }
     }
 
+    static func lifecycleEndReason(_ reason: MessagesSessionEnd?) -> AccountLifecycle.EndReason? {
+        switch reason {
+        case .replaced: .replaced
+        case .removed: .removed
+        case .accountDeleted: .accountDeleted
+        case nil: nil
+        }
+    }
+
+    static func sessionEndReason(_ reason: AccountLifecycle.EndReason?) -> MessagesSessionEnd? {
+        switch reason {
+        case .replaced: .replaced
+        case .removed: .removed
+        case .accountDeleted: .accountDeleted
+        case nil: nil
+        }
+    }
+
     func fetchStatus(
         of id: ID16,
         context: AccountLifecycle.StatusContext,
@@ -2681,7 +2841,8 @@ extension MessagesEngine {
             return .sessionInvalid(
                 accountDeleted: reason == .accountDeleted,
                 bareNo: reason == nil && word == .no,
-                word: word
+                word: word,
+                reason: Self.lifecycleEndReason(reason)
             )
         }
     }
@@ -2703,6 +2864,12 @@ extension MessagesEngine {
                 && self.current.stored?.invalid == true
                 && (try? self.vault.check()).flatMap({ $0 }) == snapshot.check
             let word = AccountLifecycle.resolveStatusWord(from: reply, isActiveCheck: isActiveCheck)
+            if case .sessionInvalid(_, _, _, let reason) = reply {
+                driver.setLastStatusEndReason(Self.sessionEndReason(reason))
+            } else {
+                driver.setLastStatusEndReason(nil)
+            }
+            driver.setAllowEraseNotice(true)
             let state = self.lifecycleState()
             return AccountLifecycle.runAnsweredSync(
                 id: id,
@@ -2790,11 +2957,13 @@ extension MessagesEngine {
     private struct PendingDeleteRecord: Codable, Equatable, Sendable {
         var account: String
         var wholeVault: Bool
+        var localErased: Bool?
+        var secretsDeleted: Bool?
     }
 
     private var pendingDeletesURL: URL? { config.directory?.appending(path: "pending-deletes.json") }
 
-    func readPendingDeletes() throws -> [ID16: AccountLifecycle.DeletionScope] {
+    func readPendingDeletes() throws -> [ID16: AccountLifecycle.PendingDelete] {
         guard let url = pendingDeletesURL else { return memoryPendingDeletes }
         let data: Data
         do {
@@ -2803,42 +2972,56 @@ extension MessagesEngine {
             return [:]
         }
         if let records = try? JSONDecoder().decode([PendingDeleteRecord].self, from: data) {
-            var out: [ID16: AccountLifecycle.DeletionScope] = [:]
+            var out: [ID16: AccountLifecycle.PendingDelete] = [:]
             for record in records {
                 if let id = Hex.decode(record.account).flatMap(ID16.init) {
-                    out[id] = record.wholeVault ? .wholeVault : .accountOnly
+                    out[id] = AccountLifecycle.PendingDelete(
+                        scope: record.wholeVault ? .wholeVault : .accountOnly,
+                        localErased: record.localErased ?? false,
+                        secretsDeleted: record.secretsDeleted ?? false
+                    )
                 }
             }
             return out
         }
         let legacy = try JSONDecoder().decode([String].self, from: data)
-        var out: [ID16: AccountLifecycle.DeletionScope] = [:]
+        var out: [ID16: AccountLifecycle.PendingDelete] = [:]
         for hex in legacy {
             if let id = Hex.decode(hex).flatMap(ID16.init) {
-                out[id] = .wholeVault
+                out[id] = AccountLifecycle.PendingDelete(scope: .wholeVault, localErased: false, secretsDeleted: false)
             }
         }
         return out
     }
 
-    private func savePendingDeletes(_ deletes: [ID16: AccountLifecycle.DeletionScope]) throws {
+    private func savePendingDeletes(_ deletes: [ID16: AccountLifecycle.PendingDelete]) throws {
         guard let url = pendingDeletesURL, let directory = config.directory else {
             memoryPendingDeletes = deletes
+            cachedPendingDeletes = deletes
             return
         }
         if deletes.isEmpty {
             do {
                 try FileManager.default.removeItem(at: url)
             } catch let error as CocoaError where error.code == .fileNoSuchFile {
+                cachedPendingDeletes = [:]
                 return
             }
+            cachedPendingDeletes = [:]
             return
         }
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let records = deletes.keys.sorted().map { account in
-            PendingDeleteRecord(account: account.hex, wholeVault: deletes[account] == .wholeVault)
+            let record = deletes[account] ?? AccountLifecycle.PendingDelete(scope: .wholeVault)
+            return PendingDeleteRecord(
+                account: account.hex,
+                wholeVault: record.scope == .wholeVault,
+                localErased: record.localErased,
+                secretsDeleted: record.secretsDeleted
+            )
         }
         try JSONEncoder().encode(records).write(to: url, options: [.atomic])
+        cachedPendingDeletes = deletes
         #if os(iOS)
         try? FileManager.default.setAttributes(
             [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication], ofItemAtPath: url.path
@@ -2868,7 +3051,7 @@ extension MessagesEngine {
         switch step {
         case .keepPending, .listOrphan, .signOutOnServer, .dropPending:
             "messages.pendingSignOut"
-        case .recordPendingDelete, .scopePendingDeletes, .deleteEverything:
+        case .recordPendingDelete, .scopePendingDeletes, .confirmLocalErased, .deleteEverything:
             "messages.deleteAccount"
         case .keepCheck:
             "messages.endedSession"
@@ -2880,14 +3063,24 @@ extension MessagesEngine {
     /// `eraseLocal` without a suspension point, routed through the lifecycle planner.
     @discardableResult
     func eraseLocalNow(deleteAccountKey: Bool, notice: MessagesSessionEnd? = nil) -> Bool {
-        runLifecycleSync(deleteAccountKey ? .deleteAccount : .endLocal, notice: notice)
+        if deleteAccountKey {
+            guard let account = current.stored.flatMap({ ID16(uuidString: $0.accountID) }) else { return false }
+            return runLifecycleSync(
+                .deleteAccount(account: account, askedGeneration: lifecycleGeneration),
+                notice: notice
+            )
+        }
+        return runLifecycleSync(.endLocal, notice: notice)
     }
 
     /// Executes the `.erase(deleteAccountKey:expected:)` step: clears local Messages state, store,
     /// and device items. Vault checks, pending-delete recording, check-credential release and
     /// `deleteEverything` are separate planned steps in `AccountLifecycle`.
     @discardableResult
-    private func performEraseLocal(deleteAccountKey: Bool, notice: MessagesSessionEnd? = nil) -> SessionKey {
+    private func performEraseLocal(
+        deleteAccountKey: Bool,
+        notice: MessagesSessionEnd? = nil
+    ) -> (key: SessionKey, filesRemoved: Bool) {
         let erasingKey = current.key
         let account = current.stored.flatMap { ID16(uuidString: $0.accountID) }
         let joinedKeyHex = current.stored?.joinCheckpointKey ?? current.stored?.joinRevoked
@@ -2899,12 +3092,13 @@ extension MessagesEngine {
         oldStore?.lease.revoke()
         oldStore?.close()
         for opened in provisional { opened.close() }
-        _ = removeStoreFiles(expected: erasingKey)
-        _ = removeSessionFile(expected: erasingKey)
+        let storeRemoved = removeStoreFiles(expected: erasingKey)
+        let sessionRemoved = removeSessionFile(expected: erasingKey)
         removeProfilePhotoFile(expected: erasingKey)
         // Work begun under the session (an enrollment waiting for a key) stops before it writes.
         let fresh = replaceSession(.erase)
-        if deleteAccountKey, account != nil {
+        if deleteAccountKey, let account {
+            lastDeletedSession = (account, erasingKey)
             vaultGeneration += 1
             liveTokens.removeAll()
         } else if !deleteAccountKey {
@@ -2954,11 +3148,12 @@ extension MessagesEngine {
             photosPublished = [:]
             emit(.photos([:]))
         }
-        return fresh.key
+        return (fresh.key, storeRemoved && sessionRemoved)
     }
 
     func banRule() async throws -> Int? {
-        try await withSession {
+        await reconcileSessionItem()
+        return try await withSession {
             guard let s = scope, let token = s.token else { throw MessagesError.notSignedIn }
             s.statusAsks &+= 1
             let ask = s.statusAsks
@@ -3203,6 +3398,8 @@ final class LifecycleDriver: AccountLifecycleExecutor, Sendable {
         var signOutUnsaved: MessagesEngine.SignOutLeftovers?
         var capturedDeviceRemoval: MessagesEngine.DeviceRemoval?
         var replacedKey: SessionKey?
+        var allowEraseNotice = true
+        var lastStatusEndReason: MessagesSessionEnd?
     }
 
     let engine: MessagesEngine
@@ -3328,6 +3525,22 @@ final class LifecycleDriver: AccountLifecycleExecutor, Sendable {
 
     func replacedKey() -> SessionKey? {
         runState.withLock { $0.replacedKey }
+    }
+
+    func setAllowEraseNotice(_ value: Bool) {
+        runState.withLock { $0.allowEraseNotice = value }
+    }
+
+    func allowEraseNotice() -> Bool {
+        runState.withLock { $0.allowEraseNotice }
+    }
+
+    func setLastStatusEndReason(_ reason: MessagesSessionEnd?) {
+        runState.withLock { $0.lastStatusEndReason = reason }
+    }
+
+    func lastStatusEndReason() -> MessagesSessionEnd? {
+        runState.withLock { $0.lastStatusEndReason }
     }
 
     func saveSignOutLeftoversIfNeeded(id: ID16, engine: isolated MessagesEngine) {

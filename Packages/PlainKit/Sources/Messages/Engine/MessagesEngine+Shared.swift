@@ -50,7 +50,7 @@ extension MessagesEngine: HandoffOutbox {
     var sharedEnded: MessagesSessionFile.Ended? {
         guard let session else { return nil }
         if session.banned { return .banned }
-        if session.invalid || token == nil || !session.enrolled { return .signInAgain }
+        if session.invalid || (!sessionItemUnreadable && token == nil) || !session.enrolled { return .signInAgain }
         return nil
     }
 

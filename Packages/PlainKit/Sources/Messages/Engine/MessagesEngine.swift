@@ -249,6 +249,7 @@ actor MessagesEngine: MessagesBackend {
         carry(old, new)
         old.retire()
         current = new
+        sessionItemUnreadable = false
         Self.$bound.withValue(new.key) {
             for conversation in shownTyping { emit(.typing(conversationID: conversation.uuidString, people: [])) }
             if new.joins.code != oldJoinCode { emit(.joinCode(new.joins.code)) }
@@ -292,6 +293,13 @@ actor MessagesEngine: MessagesBackend {
     /// Tests: the session file's writes fail (a full disk), so what must survive one is checked.
     var sessionFileWriteFails = false
     func setSessionFileWriteFails(_ value: Bool) { sessionFileWriteFails = value }
+    /// Tests: removing `session.json` fails, so unfinished delete cleanup is exercised (F5).
+    var sessionFileRemoveFails = false
+    func setSessionFileRemoveFails(_ value: Bool) { sessionFileRemoveFails = value }
+    /// Tests: removing store files (`messages.sqlite`, sidecars, `Attachments`) fails, so
+    /// unfinished delete cleanup and store-open gating are exercised (F5, design §13 [r31]).
+    var storeFileRemoveFails = false
+    func setStoreFileRemoveFails(_ value: Bool) { storeFileRemoveFails = value }
     /// Tests: `signouts.json` writes fail while reads still succeed, so Keychain-only pending
     /// sign-outs are exercised even when `.listOrphan` cannot write the list.
     var pendingSignOutsWriteFails = false
@@ -908,9 +916,22 @@ actor MessagesEngine: MessagesBackend {
     /// Token ids the server last said are live (200 on `/v1/account/status`), or live signed-out
     /// tokens whose pending sign-out could not be persisted yet (`AccountLifecycle.State`).
     var liveTokens: Set<ID16> = []
-    /// Accounts whose Delete Account (`deleteEverything`) did not finish yet, with their scope,
+    /// Accounts whose Delete Account (`deleteEverything` / local file erase) did not finish yet,
     /// when there is no folder to keep them in (tests).
-    var memoryPendingDeletes: [ID16: AccountLifecycle.DeletionScope] = [:]
+    var memoryPendingDeletes: [ID16: AccountLifecycle.PendingDelete] = [:]
+    /// Last known pending-delete records, kept synced with disk so `accountState` and boot never
+    /// surface "Sign in again" for a deleted account whose stale `session.json` failed to unlink.
+    var cachedPendingDeletes: [ID16: AccountLifecycle.PendingDelete] = [:]
+    /// True when the Keychain `.session` read threw rather than returning absent (F2).
+    /// While true, the session's standing is unknown (not ended) and `.sessionItem` is reported
+    /// unreadable to `AccountLifecycle`.
+    var sessionItemUnreadable = false
+    /// In-flight `reconcileSessionItem` task so concurrent callers share one reconciliation pass.
+    var reconcileTask: Task<Void, Never>?
+    /// The `(account, sessionKey)` last erased by a `deleteAccountKey: true` erase, so
+    /// `deleteAccount()`'s `catch` only treats an out-of-band erasure as its own when it erased
+    /// the exact session that asked (F1).
+    var lastDeletedSession: (account: ID16, key: SessionKey)?
     /// Pending sign-out token ids currently being signed out on the server, so concurrent passes
     /// never sign out the same token twice.
     var signingOutIDs: Set<ID16> = []
@@ -1207,12 +1228,16 @@ actor MessagesEngine: MessagesBackend {
         guard booted else { return .loading }
         if updateRequired { return .updateRequired }
         guard let session else { return .signedOut }
+        if let account = ID16(uuidString: session.accountID), cachedPendingDeletes[account] != nil {
+            return .signedOut
+        }
         if session.banned { return .banned }
-        if session.invalid || token == nil { return .signInAgain }
+        if session.invalid { return .signInAgain }
         let account = MessagesAccount(
             id: session.accountID, handle: session.handle, memberNumber: session.memberNumber,
             createdAt: Date(timeIntervalSince1970: Double(session.createdAtMs) / 1000)
         )
+        if token == nil { return sessionItemUnreadable ? .settingUp(account) : .signInAgain }
         if session.handle == nil { return .needsHandle(account) }
         return session.enrolled && store != nil ? .ready(account) : .settingUp(account)
     }
@@ -1270,16 +1295,55 @@ actor MessagesEngine: MessagesBackend {
     }
 
     /// Removes `session.json` and clears `memorySession` only when `current.key == expected`.
-    /// Returns true when the file is absent afterwards (design §5 [r1]).
+    /// Returns true when the file is absent afterwards (design §5 [r1], §13 [r30]).
     @discardableResult
     func removeSessionFile(expected: SessionKey) -> Bool {
         guard current.key == expected else { return false }
-        memorySession = nil
-        guard let sessionURL else { return true }
-        if FileManager.default.fileExists(atPath: sessionURL.path) {
-            try? FileManager.default.removeItem(at: sessionURL)
+        if let sessionURL {
+            if FileManager.default.fileExists(atPath: sessionURL.path) {
+                if sessionFileRemoveFails { return false }
+                try? FileManager.default.removeItem(at: sessionURL)
+            }
+            if FileManager.default.fileExists(atPath: sessionURL.path) { return false }
+            memorySession = nil
+            return true
         }
-        return !FileManager.default.fileExists(atPath: sessionURL.path)
+        if memorySession != nil, sessionFileRemoveFails { return false }
+        memorySession = nil
+        return true
+    }
+
+    static let storeFileNames = ["messages.sqlite", "messages.sqlite-wal", "messages.sqlite-shm", "Attachments"]
+
+    /// Inspects Messages' folder for `session.json` and store files (`messages.sqlite`, sidecars,
+    /// `Attachments`) so `AccountLifecycle.owed` recomputes `localErased` from verified absence
+    /// (design §13 [r30, r31]).
+    func localFilesState() -> AccountLifecycle.LocalFiles {
+        let sessionFilePresent: Bool
+        let sessionData: Data?
+        if let sessionURL {
+            sessionFilePresent = FileManager.default.fileExists(atPath: sessionURL.path)
+            sessionData = sessionFilePresent ? (try? Data(contentsOf: sessionURL)) : nil
+        } else {
+            sessionFilePresent = memorySession != nil
+            sessionData = memorySession
+        }
+        let sessionFileAccount = sessionData
+            .flatMap { try? JSONDecoder().decode(StoredSession.self, from: $0) }
+            .flatMap { ID16(uuidString: $0.accountID) }
+        let storeFilesPresent: Bool
+        if let directory = config.directory {
+            storeFilesPresent = Self.storeFileNames.contains {
+                FileManager.default.fileExists(atPath: directory.appending(path: $0).path)
+            }
+        } else {
+            storeFilesPresent = false
+        }
+        return AccountLifecycle.LocalFiles(
+            sessionFilePresent: sessionFilePresent,
+            sessionFileAccount: sessionFileAccount,
+            storeFilesPresent: storeFilesPresent
+        )
     }
 
     /// Reads the session, the token and the keys. No network, no database unless signed in and
@@ -1307,54 +1371,106 @@ actor MessagesEngine: MessagesBackend {
                 try? FileManager.default.removeItem(at: scratch.appending(path: name))
             }
         }
+        cachedPendingDeletes = (try? readPendingDeletes()) ?? [:]
         let data = sessionURL.flatMap { try? Data(contentsOf: $0) } ?? memorySession
         current.stored = data.flatMap { try? JSONDecoder().decode(StoredSession.self, from: $0) }
-        endNotice = current.stored?.ended
-        // Read apart from a failure: only a token that is surely gone says the session is over.
-        let read = Result { try config.secrets.read(.session) }
-        let raw = (try? read.get()).flatMap { $0 }
-        let signingOut = raw.flatMap(PendingSignOuts.id(of:)).map { id in
-            pendingSignOutIDs().contains(id) || ((try? config.secrets.signOutTokenIDs()) ?? []).contains(id)
-        } ?? false
+        let pendingDelete = current.stored.flatMap { ID16(uuidString: $0.accountID) }.map { cachedPendingDeletes[$0] != nil } ?? false
+        endNotice = pendingDelete ? nil : current.stored?.ended
+        await reconcileSessionItem(duringBoot: true)
+    }
+
+    /// Reads Keychain `.session` and reconciles it with the loaded session (design §7 F2).
+    /// Used by `bootOnce`, `setActive(true)`, `backgroundRefresh`, and before lifecycle admission.
+    /// A read failure leaves `token` nil and marks `sessionItemUnreadable = true` without marking
+    /// `session.invalid` or dropping the join checkpoint; a later successful read clears it and
+    /// runs the same post-read checks as boot (pending sign-out, invalid-session recovery, store open).
+    func reconcileSessionItem(duringBoot: Bool = false) async {
+        if let running = reconcileTask {
+            await running.value
+        }
+        guard duringBoot || sessionItemUnreadable else { return }
+        let task = MessagesEngine.$bound.withValue(nil) {
+            LifecycleGateContext.$heldEngines.withValue([]) {
+                Task { await self.performReconcileSessionItem() }
+            }
+        }
+        reconcileTask = task
+        await task.value
+        if reconcileTask == task { reconcileTask = nil }
+    }
+
+    private func performReconcileSessionItem() async {
+        let wasUnreadable = sessionItemUnreadable
+        let startKey = current.key
         // A joined key noted to go (a sign-out the app stopped in, or one that met a locked
         // phone) goes now.
         forgetNotedJoinedKeys()
+        // A session whose account is already a pending deletion awaits folder erase: never treat
+        // it as live or "Sign in again" (design §13 [r30, r31]).
+        if let stored = current.stored, let account = ID16(uuidString: stored.accountID), cachedPendingDeletes[account] != nil {
+            sessionItemUnreadable = false
+            do { try Self.$bound.withValue(current.key) { try sweepTokens() } } catch { Self.logFailure("messages.resetProof", error) }
+            return
+        }
+        // Read apart from a failure: only a token that is surely gone says the session is over.
+        let read = Result { try config.secrets.read(.session) }
+        switch read {
+        case .failure:
+            if current.stored != nil { sessionItemUnreadable = true }
+        case .success:
+            sessionItemUnreadable = false
+        }
         // The launch's sweep (reset-extra-inventory.md): whatever an older build left where the
         // steps below and later may destroy it is in the vault first. A failure is tried again
         // by each of those steps, which destroy nothing without it.
         do { try Self.$bound.withValue(current.key) { try sweepTokens() } } catch { Self.logFailure("messages.resetProof", error) }
         guard current.stored != nil else { return }
-        // A Sign Out keeps its token as pending before it erases anything: a session whose token
-        // is pending was being signed out when the app stopped, so the erase finishes now.
-        if signingOut {
-            // An erase the vault cannot back yet erases nothing (review rx-code16): the session
-            // counts as ended, so its token is never used again, and the next start, sign-in or
-            // Sign Out sweeps it and finishes.
-            if !runLifecycleSync(.signOut) {
-                current.stored?.invalid = true
-                Self.$bound.withValue(current.key) { saveSession() }
-            }
+        switch read {
+        case .failure:
+            // Keychain could not be read: standing is unknown, not ended (F2). Keep `token` nil
+            // without marking `session.invalid` or dropping the join checkpoint.
+            sessionItemUnreadable = true
+            if current.stored?.enrolled != true, current.stored?.keyAsked == true { current.setupStep = .keyMissing }
             return
-        }
-        // An ended session's token is never used again (a reset proof may still sit there).
-        current.token = current.stored?.invalid == true ? nil : raw.map { Base64URL.encode($0) }
-        if current.token == nil {
-            // A session whose token is gone though nothing marked its end (an erase that could
-            // not delete the session's file): its scan's checkpoint goes with it, so a key a scan
-            // brought never serves a later sign-in on its word (review adv24).
-            if case .success(nil) = read, current.stored?.invalid != true {
-                if let checkpointKey = Self.$bound.withValue(current.key, operation: { currentJoinCheckpointKey() }) {
-                    current.stored?.joinRevoked = checkpointKey
+        case .success(let raw):
+            let signingOut = raw.flatMap(PendingSignOuts.id(of:)).map { id in
+                pendingSignOutIDs().contains(id) || ((try? config.secrets.signOutTokenIDs()) ?? []).contains(id)
+            } ?? false
+            // A Sign Out keeps its token as pending before it erases anything: a session whose token
+            // is pending was being signed out when the app stopped, so the erase finishes now.
+            if signingOut {
+                // An erase the vault cannot back yet erases nothing (review rx-code16): the session
+                // counts as ended, so its token is never used again, and the next start, sign-in or
+                // Sign Out sweeps it and finishes.
+                if !runLifecycleSync(.signOut) {
+                    current.stored?.invalid = true
+                    Self.$bound.withValue(current.key) { saveSession() }
                 }
-                current.stored?.dropJoinCheckpoint()
-                current.stored?.invalid = true
-                Self.$bound.withValue(current.key) { saveSession() }
+                return
             }
-            current.stored?.invalid = true
+            // An ended session's token is never used again (a reset proof may still sit there).
+            current.token = current.stored?.invalid == true ? nil : raw.map { Base64URL.encode($0) }
+            if current.token == nil {
+                // A session whose token is gone though nothing marked its end (an erase that could
+                // not delete the session's file): its scan's checkpoint goes with it, so a key a scan
+                // brought never serves a later sign-in on its word (review adv24).
+                if raw == nil, current.stored?.invalid != true {
+                    if let checkpointKey = Self.$bound.withValue(current.key, operation: { currentJoinCheckpointKey() }) {
+                        current.stored?.joinRevoked = checkpointKey
+                    }
+                    current.stored?.dropJoinCheckpoint()
+                    current.stored?.invalid = true
+                    Self.$bound.withValue(current.key) { saveSession() }
+                }
+                current.stored?.invalid = true
+            }
+            // The ask was on screen when Plain last ran: it is there again at once.
+            if current.stored?.enrolled != true, current.stored?.keyAsked == true { current.setupStep = .keyMissing }
+            if current.stored?.enrolled == true, current.store == nil { await openEnrolledStore() }
+            if wasUnreadable, current.key == startKey, current.live {
+                Self.$bound.withValue(current.key) { emitAccount() }
+            }
         }
-        // The ask was on screen when Plain last ran: it is there again at once.
-        if current.stored?.enrolled != true, current.stored?.keyAsked == true { current.setupStep = .keyMissing }
-        if current.stored?.enrolled == true { await openEnrolledStore() }
     }
 
     /// Opens the store of an enrolled device and checks that it belongs to the keys in the
@@ -1362,6 +1478,7 @@ actor MessagesEngine: MessagesBackend {
     /// device enrolls again as a new device.
     private func openEnrolledStore() async {
         let bootKey = current.key
+        guard current.store == nil else { return }
         guard let stored = current.stored, let account = ID16(uuidString: stored.accountID),
               let device = stored.deviceID.flatMap(ID16.init(uuidString:)),
               let key = try? config.secrets.deviceKey()
@@ -1376,6 +1493,11 @@ actor MessagesEngine: MessagesBackend {
             current.provisionalStores.append(raw)
             let hash = try await raw.read { db in try Data.fetchOne(db, sql: "SELECT device_key_hash FROM account WHERE id = 1") }
             guard current.key == bootKey, current.live else { return }
+            if current.store != nil {
+                current.provisionalStores.removeAll { $0 === raw }
+                raw.close()
+                return
+            }
             guard hash == Crypto.sha256(key.publicKey.raw).raw else {
                 Self.log.error("store does not match the device key; enrolling again")
                 await rejectMismatchedStore(expected: bootKey)
@@ -1415,6 +1537,11 @@ actor MessagesEngine: MessagesBackend {
     }
 
     func openStore() throws -> MessagesStore {
+        // Refuse to open any store in this folder while a deleted account's local erase is still
+        // owed (design §7 F5, §13 [r31]).
+        if hasPendingFolderErase() {
+            throw MessagesError.server(code: "keychain")
+        }
         if let directory = config.directory { return try MessagesStore.open(directory: directory) }
         return try MessagesStore.inMemory()
     }
@@ -1423,7 +1550,9 @@ actor MessagesEngine: MessagesBackend {
     func removeStoreFiles(expected: SessionKey) -> Bool {
         guard current.key == expected else { return false }
         guard let directory = config.directory else { return true }
-        let names = ["messages.sqlite", "messages.sqlite-wal", "messages.sqlite-shm", "Attachments"]
+        let names = Self.storeFileNames
+        let present = names.contains { FileManager.default.fileExists(atPath: directory.appending(path: $0).path) }
+        if present, storeFileRemoveFails { return false }
         for name in names {
             let url = directory.appending(path: name)
             if FileManager.default.fileExists(atPath: url.path) {
@@ -1436,9 +1565,11 @@ actor MessagesEngine: MessagesBackend {
     // MARK: Lifecycle
 
     func setActive(_ value: Bool) async {
+        let wasBooted = booted
         await boot()
         active = value
         if value {
+            if wasBooted { await reconcileSessionItem() }
             // A sign-out the server never heard of, then the start's owed clean-up and ended-token
             // status checks (review M15, N15, auth §7.8), run in order so the pending retry and
             // status checks never race on the same token.
@@ -1579,8 +1710,14 @@ actor MessagesEngine: MessagesBackend {
                 // device holds for the account goes, the account key too (review M14).
                 // At once, with no suspension: exactly the account this answer was about.
                 let deleting = s.deletingAccount
-                MessagesEngine.$bound.withValue(nil) {
-                    _ = runLifecycleSync(.deleteAccount, notice: deleting ? nil : .accountDeleted)
+                if let account = s.stored.flatMap({ ID16(uuidString: $0.accountID) }) {
+                    let askedGeneration = Int(truncatingIfNeeded: s.key.generation)
+                    MessagesEngine.$bound.withValue(nil) {
+                        _ = runLifecycleSync(
+                            .deleteAccount(account: account, askedGeneration: askedGeneration),
+                            notice: deleting ? nil : .accountDeleted
+                        )
+                    }
                 }
                 return
             }
@@ -1788,7 +1925,9 @@ actor MessagesEngine: MessagesBackend {
     }
 
     private func anySessionToken() async -> (SessionKey, String)? {
+        let wasBooted = booted
         await boot()
+        if wasBooted { await reconcileSessionItem() }
         let key = Self.bound ?? current.key
         return Self.$bound.withValue(key) {
             guard let s = scope, let stored = s.stored, !stored.invalid, let token = s.token else { return nil }
@@ -1797,7 +1936,9 @@ actor MessagesEngine: MessagesBackend {
     }
 
     private func boundSessionToken() async -> (SessionKey, String)? {
+        let wasBooted = booted
         await boot()
+        if wasBooted { await reconcileSessionItem() }
         let key = Self.bound ?? current.key
         return Self.$bound.withValue(key) {
             guard let s = scope, let stored = s.stored, stored.enrolled, !stored.invalid, let token = s.token else { return nil }

@@ -2320,4 +2320,538 @@ import Testing
 
         await phone.probe.stop()
     }
+
+    // MARK: Account lifecycle holes (hole 2, F1, F2, F4, F5)
+
+    /// Hole 2 (design §7, r35): a scan-joined phone whose session ended with a bare/unknown reason
+    /// while status checks failed later activates and hears `device_removed` for its active check
+    /// credential; the joined key is forgotten and its join checkpoint is dropped.
+    @Test(.timeLimit(.minutes(2)))
+    func aJoinedPhoneRemovedWhileOfflineForgetsItsKeyWhenTheCheckLaterAnswers() async throws {
+        let phaseServer = FakeServer()
+        let directory = FileManager.default.temporaryDirectory.appending(path: "plain-hole2-offline-removed-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let (owner, joined, account) = try await joinedPhoneByScan(directory: directory, on: phaseServer)
+        let joinedDevice = try #require(await joined.engine.own?.device)
+        let joinedPublicKey = try #require(try joined.secrets.localAccountKey(account)?.key.publicKey)
+        let tokenRaw = try #require(try joined.secrets.read(.session))
+        let secrets = joined.secrets
+        #expect(try secrets.localAccountKey(account)?.provenance == .joined)
+        #expect(await joined.engine.session?.joinCheckpointKey == joinedPublicKey.hex)
+        #expect(await joined.engine.session?.joinCheckpointVersion != nil)
+        #expect(await joined.engine.session?.joinCheckpointHash != nil)
+
+        try await joined.engine.closeForTest()
+        await joined.probe.stop()
+
+        // The device is removed on the server while offline; persist the ended session with a
+        // bare/unknown reason and check credential while the joined key and checkpoint are still
+        // intact (as left by an offline/older-build end before status answered).
+        await phaseServer.endSessions(of: [joinedDevice], except: nil, reason: "device_removed")
+        let sessionFile = directory.appending(path: "session.json")
+        var stored = try JSONDecoder().decode(StoredSession.self, from: Data(contentsOf: sessionFile))
+        stored.invalid = true
+        stored.ended = nil
+        stored.joinRevoked = nil
+        try JSONEncoder().encode(stored).write(to: sessionFile, options: [.atomic])
+        try ResetProofVault(secrets).keepCheck(tokenRaw)
+        try secrets.delete(.session)
+        #expect(try ResetProofVault(secrets).check() == tokenRaw)
+        #expect(try secrets.localAccountKey(account)?.provenance == .joined)
+
+        let restarted = await TestDevice.make(
+            transport: phaseServer, baseURL: Self.base, secret: "x", secrets: secrets,
+            directory: directory, cloud: InMemorySecretStore(), keyWait: 0.1
+        )
+        // First status check fails in transport: key and checkpoint still await the answer.
+        await phaseServer.fail("/v1/account/status", times: 1)
+        await restarted.engine.boot()
+        await restarted.engine.checkEndedAccount()
+        #expect(try secrets.localAccountKey(account)?.provenance == .joined)
+        #expect(await restarted.engine.session?.joinCheckpointKey == joinedPublicKey.hex)
+
+        // Later activation: the ended-token status check answers `device_removed` and revokes
+        // the joined key and checkpoint.
+        let statusBefore = await phaseServer.exact("GET /v1/account/status")
+        await restarted.engine.setActive(true)
+        try await eventually("ended-token check revokes joined key and drops checkpoint") {
+            let keyGone = (try? secrets.read(.localAccountKey(account))) == nil
+            let session = await restarted.engine.session
+            let checkpointGone = session?.joinCheckpointVersion == nil
+                && session?.joinCheckpointHash == nil
+                && session?.joinCheckpointKey == nil
+            return keyGone && checkpointGone && session?.joinRevoked == joinedPublicKey.hex
+        }
+
+        #expect(await phaseServer.exact("GET /v1/account/status") > statusBefore)
+        #expect(try secrets.read(.localAccountKey(account)) == nil)
+        #expect(await restarted.engine.holdsJoinedKey() == false)
+        #expect(await restarted.engine.ownAccountKey(account) == nil)
+        #expect(try await restarted.engine.accountKeyMatching(joinedPublicKey, account: account) == nil)
+        #expect(await restarted.engine.session?.joinRevoked == joinedPublicKey.hex)
+
+        try await restarted.engine.closeForTest()
+        await restarted.probe.stop()
+        try await owner.engine.closeForTest()
+        await owner.probe.stop()
+    }
+
+    /// F1 (design §7, feedback a): A asks Delete Account while the answer is held; A signs out and
+    /// B signs in; releasing A's Delete Account answer leaves B's session, store, keys, and proofs
+    /// intact, records A's deletion debt as `(scope: .accountOnly, localErased: true)`, and a
+    /// subsequent start finishes deleting A's secrets without touching B.
+    @Test(.timeLimit(.minutes(2)))
+    func aDeleteAccountAnswerAfterAnotherSignInLeavesTheNewAccountIntact() async throws {
+        let phaseServer = FakeServer()
+        let directory = FileManager.default.temporaryDirectory.appending(path: "plain-f1-delete-after-switch-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let secrets = InMemorySecretStore()
+        let cloud = InMemorySecretStore()
+        let phone = await TestDevice.make(
+            transport: phaseServer, baseURL: Self.base, secret: "x", secrets: secrets,
+            directory: directory, cloud: cloud, keyWait: 0.1
+        )
+        try await phone.signUp(name: "ana", handle: "ana")
+        let accountA = try #require(ID16(uuidString: await phone.accountID))
+        #expect(try cloud.accountKey(accountA) != nil)
+        try await phone.engine.closeForTest()
+
+        await phaseServer.holdAnswers("/v1/account/delete")
+        let deleteA = Task { try await phone.engine.deleteAccount() }
+
+        let accountB: ID16
+        let tokenB: String
+        let tokenBRaw: Data
+        let deviceKeyB: Bytes32
+        let accountKeyB: Bytes32
+        let proofA = Crypto.random32()
+        let proofB = Crypto.random32()
+
+        do {
+            try await eventually("A's deleteAccount answer held") {
+                await phaseServer.answersWaiting("/v1/account/delete") == 1
+            }
+            #expect(await phone.engine.deletingAccount == true)
+
+            // Sign out A and sign up B while A's Delete Account answer is still held.
+            try await within("sign out A while delete answer is held") {
+                try await phone.engine.signOut()
+                await phone.engine.leavingTask?.value
+            }
+            try await within("sign up B while A's delete answer is held") {
+                try await phone.signUp(name: "ben", handle: "ben")
+            }
+            accountB = try #require(ID16(uuidString: await phone.accountID))
+            #expect(accountB != accountA)
+            tokenB = try #require(await phone.engine.token)
+            tokenBRaw = try #require(try secrets.read(.session))
+            deviceKeyB = try #require(try secrets.deviceKey()?.publicKey)
+            accountKeyB = try #require(try cloud.accountKey(accountB)?.publicKey)
+            #expect(await phone.engine.deletingAccount == false)
+
+            // Plant vault entries for both A and B, and make deleting A's synced account key fail
+            // once so A's account-only debt stays visible before finishing on the next start.
+            try ResetProofVault(secrets).record(proofA, .proof(accountA), nowMs: 100_000)
+            try ResetProofVault(secrets).record(proofB, .proof(accountB), nowMs: 200_000)
+            let refuseDeleteA: @Sendable (SecretItem) -> Bool = { item in
+                switch item {
+                case .accountKey(let id) where id == accountA,
+                     .syncedAccountKey(let id, _) where id == accountA:
+                    return true
+                default:
+                    return false
+                }
+            }
+            cloud.refusesDelete = refuseDeleteA
+        } catch {
+            cloud.refusesDelete = nil
+            await phaseServer.releaseAnswers("/v1/account/delete")
+            deleteA.cancel()
+            await phone.probe.stop()
+            throw error
+        }
+
+        await phaseServer.releaseAnswers("/v1/account/delete")
+        try await within("A's deleteAccount finishes after B signed in") {
+            try await deleteA.value
+        }
+
+        // B's session, store, files, keys, and proof are completely untouched.
+        let sessionFile = directory.appending(path: "session.json")
+        let storeFile = directory.appending(path: "messages.sqlite")
+        #expect(await phone.engine.accountState.isReady)
+        #expect(await phone.engine.session?.accountID == accountB.uuidString)
+        #expect(await phone.engine.token == tokenB)
+        #expect(await phone.engine.store != nil)
+        #expect(await phone.engine.endNotice == nil)
+        #expect(FileManager.default.fileExists(atPath: sessionFile.path))
+        #expect(FileManager.default.fileExists(atPath: storeFile.path))
+        #expect(try secrets.read(.session) == tokenBRaw)
+        #expect(try secrets.deviceKey()?.publicKey == deviceKeyB)
+        #expect(try cloud.accountKey(accountB)?.publicKey == accountKeyB)
+        #expect(try ResetProofVault(secrets).holds(proofB))
+        // A's vault entry is gone, and A's deletion debt is recorded as account-only with localErased true.
+        #expect(try !ResetProofVault(secrets).holds(proofA))
+        let debt = try await phone.engine.readPendingDeletes()
+        #expect(debt[accountA] == AccountLifecycle.PendingDelete(scope: .accountOnly, localErased: true, secretsDeleted: false))
+
+        // Keychain recovers: the next start finishes A's debt without touching B.
+        cloud.refusesDelete = nil
+        await phone.engine.checkEndedAccount()
+        #expect(try await phone.engine.readPendingDeletes().isEmpty)
+        #expect(try cloud.accountKey(accountA) == nil)
+        #expect(try secrets.read(.localAccountKey(accountA)) == nil)
+        #expect(await phone.engine.accountState.isReady)
+        #expect(await phone.engine.session?.accountID == accountB.uuidString)
+        #expect(await phone.engine.token == tokenB)
+        #expect(await phone.engine.store != nil)
+        #expect(try secrets.read(.session) == tokenBRaw)
+        #expect(try secrets.deviceKey()?.publicKey == deviceKeyB)
+        #expect(try cloud.accountKey(accountB)?.publicKey == accountKeyB)
+        #expect(try ResetProofVault(secrets).holds(proofB))
+
+        try await phone.engine.closeForTest()
+        await phone.probe.stop()
+    }
+
+    /// F2 (design §7, feedback b): a `.session` Keychain read that throws at boot leaves the
+    /// session's standing unknown (`.settingUp`, never `.signInAgain`) without marking
+    /// `session.invalid`; once the read succeeds, the session recovers and Sign Out keeps a
+    /// pending sign-out and signs out on the server.
+    @Test(.timeLimit(.minutes(2)))
+    func anUnreadableSessionAtLaunchIsNotEnded() async throws {
+        let phaseServer = FakeServer()
+        let directory = FileManager.default.temporaryDirectory.appending(path: "plain-f2-unreadable-boot-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let secrets = InMemorySecretStore()
+        let cloud = InMemorySecretStore()
+        let phone = await TestDevice.make(
+            transport: phaseServer, baseURL: Self.base, secret: "x", secrets: secrets,
+            directory: directory, cloud: cloud, keyWait: 0.1
+        )
+        try await phone.signUp(name: "ana", handle: "ana")
+        let account = try #require(ID16(uuidString: await phone.accountID))
+        let tokenRaw = try #require(try secrets.read(.session))
+        let tokenID = try #require(AccountLifecycle.tokenID(of: tokenRaw))
+        try await phone.engine.closeForTest()
+        await phone.probe.stop()
+
+        // Make Keychain `.session` reads throw at boot.
+        let refuseSessionRead: @Sendable (SecretItem) -> Bool = { item in
+            if case .session = item { return true }
+            return false
+        }
+        secrets.refusesRead = refuseSessionRead
+
+        let relaunched = await TestDevice.make(
+            transport: phaseServer, baseURL: Self.base, secret: "x", secrets: secrets,
+            directory: directory, cloud: cloud, keyWait: 0.1
+        )
+        let sawSignInAgain = Flag()
+        let watcher = Task {
+            for await event in relaunched.engine.events() {
+                if case .account(.signInAgain) = event { sawSignInAgain.set() }
+            }
+        }
+        defer { watcher.cancel() }
+
+        await relaunched.engine.boot()
+        #expect(await relaunched.engine.sessionItemUnreadable == true)
+        #expect(await relaunched.engine.session?.invalid == false)
+        #expect(await relaunched.engine.token == nil)
+        let bootState = await relaunched.engine.accountState
+        if case .settingUp(let shown) = bootState {
+            #expect(shown.id == account.uuidString)
+        } else {
+            Issue.record("expected .settingUp while .session unreadable, got \(bootState)")
+        }
+        try await eventually("probe shows settingUp while .session unreadable") {
+            if case .settingUp = await relaunched.probe.account { true } else { false }
+        }
+        // Destructive lifecycle transitions refuse while `.session` is unreadable.
+        await #expect(throws: MessagesError.server(code: "keychain")) {
+            try await relaunched.engine.signOut()
+        }
+        await relaunched.engine.setActive(true)
+        await relaunched.engine.checkEndedAccount()
+        #expect(await relaunched.engine.session?.invalid == false)
+        #expect(await relaunched.engine.accountState != .signInAgain)
+        #expect(!sawSignInAgain.isSet)
+
+        // Keychain unlocks: activation reconciles `.session` and restores the live ready session.
+        secrets.refusesRead = nil
+        await relaunched.engine.setActive(true)
+        try await eventually("ready after .session read succeeds") {
+            await relaunched.probe.account.isReady
+        }
+        #expect(await relaunched.engine.sessionItemUnreadable == false)
+        #expect(await relaunched.engine.session?.invalid == false)
+        #expect(await relaunched.engine.token == Base64URL.encode(tokenRaw))
+        #expect(!sawSignInAgain.isSet, "Sign In Again must never be shown for an unreadable .session")
+
+        // Sign Out keeps a pending sign-out and signs out on the server.
+        let signOutsBefore = await phaseServer.exact("POST /v1/auth/sign-out")
+        await phaseServer.hold("POST /v1/auth/sign-out")
+        do {
+            try await within("sign out keeps pending sign-out") {
+                try await relaunched.engine.signOut()
+            }
+            try await eventually("server sign-out held") {
+                await phaseServer.waitingCount("POST /v1/auth/sign-out") == 1
+            }
+            #expect(try secrets.read(.signOutToken(tokenID)) == tokenRaw, "Sign Out must keep a pending sign-out token")
+        } catch {
+            await phaseServer.release("POST /v1/auth/sign-out")
+            await relaunched.probe.stop()
+            throw error
+        }
+
+        await phaseServer.release("POST /v1/auth/sign-out")
+        try await within("leavingTask finishes server sign-out") {
+            await relaunched.engine.leavingTask?.value
+        }
+        #expect(await phaseServer.exact("POST /v1/auth/sign-out") - signOutsBefore == 1)
+        #expect(try secrets.read(.signOutToken(tokenID)) == nil)
+        #expect(await relaunched.engine.accountState == .signedOut)
+        #expect(!sawSignInAgain.isSet)
+
+        try await relaunched.engine.closeForTest()
+        await relaunched.probe.stop()
+    }
+
+    /// F4 (design §7, r1-12, feedback c): with an older check credential present, a `.keepCheck`
+    /// write failure for the newly ended session keeps the `.session` item in Keychain; the next
+    /// start rebuilds the matching check credential before deleting `.session`, and a subsequent
+    /// `account_deleted` answer erases the device.
+    @Test(.timeLimit(.minutes(2)))
+    func aCheckThatCannotBeKeptKeepsTheSessionToken() async throws {
+        let phaseServer = FakeServer()
+        let directory = FileManager.default.temporaryDirectory.appending(path: "plain-f4-keep-check-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let secrets = InMemorySecretStore()
+        let cloud = InMemorySecretStore()
+        let phone = await TestDevice.make(
+            transport: phaseServer, baseURL: Self.base, secret: "x", secrets: secrets,
+            directory: directory, cloud: cloud, keyWait: 0.1
+        )
+        try await phone.signUp(name: "ana", handle: "ana")
+        let account = try #require(ID16(uuidString: await phone.accountID))
+        let accountKey = try #require(try cloud.accountKey(account))
+        let newToken = try #require(try secrets.read(.session))
+        let deviceID = try #require(await phone.engine.own?.device)
+        try await phone.engine.closeForTest()
+
+        // Plant an older check credential and refuse writing `.endedSession` when the new session ends.
+        let olderCheck = Crypto.random32()
+        try secrets.write(.endedSession, olderCheck)
+        let refuseCheckWrite: @Sendable (SecretItem) -> Bool = { item in
+            if case .endedSession = item { return true }
+            return false
+        }
+        secrets.refusesWrite = refuseCheckWrite
+
+        await phaseServer.endSessions(of: [deviceID], except: nil, reason: "device_removed")
+        _ = try? await phone.engine.banRule()
+
+        // `.keepCheck` failed: `.session` MUST stay, older check stays in `.endedSession` and vault.
+        #expect(await phone.engine.session?.invalid == true)
+        #expect(try secrets.read(.session) == newToken, ".session must stay when .keepCheck write fails")
+        #expect(try ResetProofVault(secrets).check() == olderCheck)
+        #expect(try ResetProofVault(secrets).holds(olderCheck))
+
+        try await phone.engine.closeForTest()
+        await phone.probe.stop()
+        secrets.refusesWrite = nil
+
+        // Next start rebuilds the check credential from `.session` before deleting `.session`.
+        let restarted = await TestDevice.make(
+            transport: phaseServer, baseURL: Self.base, secret: "x", secrets: secrets,
+            directory: directory, cloud: cloud, keyWait: 0.1
+        )
+        await restarted.engine.boot()
+        await restarted.engine.checkEndedAccount()
+        #expect(try ResetProofVault(secrets).check() == newToken, "next start must rebuild matching check from .session")
+        #expect(try secrets.read(.session) == nil, ".session must be deleted once matching check is verified")
+        #expect(await restarted.engine.session?.accountID == account.uuidString)
+        #expect(await restarted.engine.session?.invalid == true)
+
+        // Delete the account from another device (with its own cloud copy so only `restarted`
+        // deletes `cloud`'s account key), then check again: `account_deleted` erases `restarted`.
+        let otherCloud = InMemorySecretStore()
+        try otherCloud.store(accountKey, account: account)
+        let other = await TestDevice.make(
+            transport: phaseServer, baseURL: Self.base, secret: "x", cloud: otherCloud, keyWait: 0.1
+        )
+        try await other.engine.signInForDevelopment(name: "ana")
+        try await eventually("other device ready to delete account") { await other.probe.account.isReady }
+        try await other.engine.deleteAccount()
+        try await other.engine.closeForTest()
+        await other.probe.stop()
+
+        #expect(try cloud.accountKey(account) != nil)
+        await restarted.engine.checkEndedAccount()
+        #expect(await restarted.engine.accountState == .signedOut)
+        #expect(await restarted.engine.session == nil)
+        #expect(await restarted.engine.store == nil)
+        #expect(await restarted.engine.endNotice == .accountDeleted)
+        #expect(!FileManager.default.fileExists(atPath: directory.appending(path: "session.json").path))
+        #expect(!FileManager.default.fileExists(atPath: directory.appending(path: "messages.sqlite").path))
+        #expect(try cloud.accountKey(account) == nil)
+        #expect(try ResetProofVault(secrets).check() == nil)
+
+        try await restarted.engine.closeForTest()
+        await restarted.probe.stop()
+    }
+
+    /// F5 (design §7, r30, r31, feedback d): failing to remove `session.json` (including across
+    /// two failed launches in a row) or failing to unlink `messages.sqlite` keeps pending-delete
+    /// debt, never shows Sign In Again for the deleted account, refuses opening or adopting over
+    /// the folder while the erase is owed, and finishes once file removal succeeds.
+    @Test(.timeLimit(.minutes(2)))
+    func aDeletedAccountWhoseFilesCouldNotBeRemovedFinishesLater() async throws {
+        // 1. Session-file removal fails at Delete Account and across two failed launches in a row.
+        do {
+            let server1 = FakeServer()
+            let dir1 = FileManager.default.temporaryDirectory.appending(path: "plain-f5-session-remove-\(UUID().uuidString)")
+            defer { try? FileManager.default.removeItem(at: dir1) }
+            let secrets1 = InMemorySecretStore()
+            let cloud1 = InMemorySecretStore()
+            let phone1 = await TestDevice.make(
+                transport: server1, baseURL: Self.base, secret: "x", secrets: secrets1,
+                directory: dir1, cloud: cloud1, keyWait: 0.1
+            )
+            try await phone1.signUp(name: "ana", handle: "ana")
+            let account1 = try #require(ID16(uuidString: await phone1.accountID))
+            let sessionFile1 = dir1.appending(path: "session.json")
+            let pendingDeletesFile1 = dir1.appending(path: "pending-deletes.json")
+            try await phone1.engine.closeForTest()
+
+            await phone1.engine.setSessionFileRemoveFails(true)
+            try await phone1.engine.deleteAccount()
+
+            #expect(FileManager.default.fileExists(atPath: sessionFile1.path))
+            #expect(FileManager.default.fileExists(atPath: pendingDeletesFile1.path))
+            #expect(
+                try await phone1.engine.readPendingDeletes()[account1]
+                    == AccountLifecycle.PendingDelete(scope: .wholeVault, localErased: false, secretsDeleted: true)
+            )
+            #expect(await phone1.engine.accountState == .signedOut)
+            try await phone1.engine.closeForTest()
+            await phone1.probe.stop()
+
+            // Two failed launches in a row: debt stays, store open refuses, never Sign In Again.
+            for launch in 1...2 {
+                let failed = await TestDevice.make(
+                    transport: server1, baseURL: Self.base, secret: "x", secrets: secrets1,
+                    directory: dir1, cloud: cloud1, keyWait: 0.1
+                )
+                await failed.engine.setSessionFileRemoveFails(true)
+                await failed.engine.boot()
+                #expect(await failed.engine.accountState == .signedOut, "launch \(launch): deleted account must never show Sign In Again")
+                await failed.engine.checkEndedAccount()
+                try await eventually("launch \(launch): probe signedOut") { await failed.probe.account == .signedOut }
+                #expect(await failed.engine.accountState == .signedOut, "launch \(launch): still signedOut after failed retry")
+                #expect(await failed.probe.account != .signInAgain)
+                #expect(FileManager.default.fileExists(atPath: sessionFile1.path))
+                #expect(
+                    try await failed.engine.readPendingDeletes()[account1]
+                        == AccountLifecycle.PendingDelete(scope: .wholeVault, localErased: false, secretsDeleted: true)
+                )
+                await #expect(throws: MessagesError.server(code: "keychain")) {
+                    _ = try await failed.engine.openStore()
+                }
+                try await failed.engine.closeForTest()
+                await failed.probe.stop()
+            }
+
+            // Next launch succeeds: removes stale session file and clears pending-delete debt.
+            let recovered1 = await TestDevice.make(
+                transport: server1, baseURL: Self.base, secret: "x", secrets: secrets1,
+                directory: dir1, cloud: cloud1, keyWait: 0.1
+            )
+            await recovered1.engine.boot()
+            #expect(await recovered1.engine.accountState == .signedOut)
+            await recovered1.engine.checkEndedAccount()
+            #expect(!FileManager.default.fileExists(atPath: sessionFile1.path))
+            #expect(!FileManager.default.fileExists(atPath: pendingDeletesFile1.path))
+            #expect(try await recovered1.engine.readPendingDeletes().isEmpty)
+            #expect(await recovered1.engine.accountState == .signedOut)
+            #expect(await recovered1.probe.account != .signInAgain)
+            try await recovered1.engine.closeForTest()
+            await recovered1.probe.stop()
+        }
+
+        // 2. Database unlink failure independently of session-file removal: debt stays, store open
+        // and adoption of another account refuse while DB survives, and restart finishes cleanly.
+        do {
+            let server2 = FakeServer()
+            let dir2 = FileManager.default.temporaryDirectory.appending(path: "plain-f5-store-remove-\(UUID().uuidString)")
+            defer { try? FileManager.default.removeItem(at: dir2) }
+            let secrets2 = InMemorySecretStore()
+            let cloud2 = InMemorySecretStore()
+            let phone2 = await TestDevice.make(
+                transport: server2, baseURL: Self.base, secret: "x", secrets: secrets2,
+                directory: dir2, cloud: cloud2, keyWait: 0.1
+            )
+            try await phone2.signUp(name: "ana", handle: "ana")
+            let account2 = try #require(ID16(uuidString: await phone2.accountID))
+            let sessionFile2 = dir2.appending(path: "session.json")
+            let storeFile2 = dir2.appending(path: "messages.sqlite")
+            let pendingDeletesFile2 = dir2.appending(path: "pending-deletes.json")
+            try await phone2.engine.closeForTest()
+
+            await phone2.engine.setStoreFileRemoveFails(true)
+            try await phone2.engine.deleteAccount()
+
+            #expect(!FileManager.default.fileExists(atPath: sessionFile2.path))
+            #expect(FileManager.default.fileExists(atPath: storeFile2.path))
+            #expect(FileManager.default.fileExists(atPath: pendingDeletesFile2.path))
+            #expect(
+                try await phone2.engine.readPendingDeletes()[account2]
+                    == AccountLifecycle.PendingDelete(scope: .wholeVault, localErased: false, secretsDeleted: true)
+            )
+            #expect(await phone2.engine.accountState == .signedOut)
+            try await phone2.engine.closeForTest()
+            await phone2.probe.stop()
+
+            // While the database still cannot be removed, opening the store and adopting another
+            // account both refuse rather than opening the deleted account's database.
+            let blocked2 = await TestDevice.make(
+                transport: server2, baseURL: Self.base, secret: "x", secrets: secrets2,
+                directory: dir2, cloud: cloud2, keyWait: 0.1
+            )
+            await blocked2.engine.setStoreFileRemoveFails(true)
+            await blocked2.engine.boot()
+            #expect(await blocked2.engine.accountState == .signedOut)
+            await #expect(throws: MessagesError.server(code: "keychain")) {
+                _ = try await blocked2.engine.openStore()
+            }
+            await #expect(throws: MessagesError.server(code: "keychain")) {
+                try await blocked2.engine.signInForDevelopment(name: "ben")
+            }
+            #expect(await blocked2.engine.session == nil, "adoption must wait for pending folder erase")
+            #expect(FileManager.default.fileExists(atPath: storeFile2.path))
+            try await blocked2.engine.closeForTest()
+            await blocked2.probe.stop()
+
+            // Restart with unlink working: finishes erase, deletes DB, and clears debt.
+            let recovered2 = await TestDevice.make(
+                transport: server2, baseURL: Self.base, secret: "x", secrets: secrets2,
+                directory: dir2, cloud: cloud2, keyWait: 0.1
+            )
+            await recovered2.engine.boot()
+            await recovered2.engine.checkEndedAccount()
+            #expect(!FileManager.default.fileExists(atPath: storeFile2.path))
+            #expect(!FileManager.default.fileExists(atPath: pendingDeletesFile2.path))
+            #expect(try await recovered2.engine.readPendingDeletes().isEmpty)
+            #expect(await recovered2.engine.accountState == .signedOut)
+            #expect(await recovered2.probe.account != .signInAgain)
+            try await recovered2.engine.closeForTest()
+            await recovered2.probe.stop()
+        }
+    }
 }

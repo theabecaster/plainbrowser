@@ -284,10 +284,15 @@ public struct ResetProofVault: Sendable {
 
     /// The ended session's token that asks, at each start, whether the account was deleted since.
     /// Its caller sweeps first: another token kept there goes only once the vault holds it, and
-    /// throws otherwise, leaving it.
+    /// throws otherwise, leaving it. Reads back the written item to verify the check credential
+    /// matches `token`'s id before returning (design §7 F4, r1-12).
     public func keepCheck(_ token: Data) throws {
+        guard token.count == 32, let id = ResetProofName.id(of: token) else { throw SecretStoreError.badLength }
         if let older = try check(), older != token { try ensureHeld(older) }
         try secrets.write(.endedSession, token)
+        guard let verified = try check(), ResetProofName.id(of: verified) == id else {
+            throw SecretStoreError.notKept
+        }
     }
     public func check() throws -> Data? { try secrets.read(.endedSession) }
     /// The server answered about it (a session that just expired), or Delete Account: nothing

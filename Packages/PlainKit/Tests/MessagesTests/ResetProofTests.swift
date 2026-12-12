@@ -1669,7 +1669,11 @@ struct ResetProofTests {
         await restarted.engine.checkEndedAccount()
         await restarted.engine.retryPendingSignOut()
 
-        #expect(try ResetProofVault(secrets).check() == nil, "Ana's stale check credential was not dropped")
+        // F4 (design §7, r1-12): `owed` rebuilt Ben's matching check credential from Ben's leftover
+        // `.session` item (sweeping Ana's stale check to the vault where `account_deleted` dropped
+        // it) before deleting `.session`.
+        #expect(try ResetProofVault(secrets).check() == benToken, "Ben's check credential was not rebuilt from .session")
+        #expect(try secrets.read(.session) == nil, "Ben's ended .session item was not deleted after rebuilding check")
         #expect(try !ResetProofVault(secrets).holds(anaToken), "Ana's deleted token remained in the vault")
 
         let session = await restarted.engine.session

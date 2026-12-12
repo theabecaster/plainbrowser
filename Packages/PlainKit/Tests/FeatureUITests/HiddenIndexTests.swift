@@ -143,7 +143,8 @@ import Testing
                 // A mark from another device (or the model catching up with one made here).
                 let at = Int.random(in: 0..<all.count, using: &random)
                 all[at].isHidden.toggle()
-                for i in all.indices where all[i].quote?.messageID == all[at].id { all[i].quote?.isHidden = all[at].isHidden }
+                let target = all[at].id, marked = all[at].isHidden
+                for i in all.indices where all[i].quote?.messageID == target { all[i].quote?.isHidden = marked }
                 update()
             case 52..<55:
                 // A deletion inside the history.

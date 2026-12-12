@@ -153,6 +153,63 @@ import Testing
         #expect(deviceRecords.first?[SyncRecordCodec.keptField] as? NSNumber == 1)
     }
 
+    @Test func entriesAnEarlierBuildStoredCountAsLegacy() async throws {
+        let clock = FakeClock()
+        let b = try FakeDevice("B", server: server, now: { clock.now })
+        let tabs = try JSONEncoder().encode([DeviceTab(url: url("old"), title: "Old", profileID: Profile.defaultID, lastActiveAt: clock.now)])
+        // Rows as a build before this one stored them: no note of which install keeps its record.
+        try await b.database.writer.write { db in
+            for (id, days) in [("three-days", 3.0), ("one-day", 1.0)] {
+                try db.execute(
+                    sql: "INSERT INTO syncDevice (id, name, kind, updatedAt, tabs) VALUES (?, 'iPhone', 'phone', ?, ?)",
+                    arguments: [id, clock.now.addingTimeInterval(-days * 24 * 3600), tabs])
+            }
+        }
+        #expect(try await b.database.otherDevices(now: clock.now).map(\.id) == ["one-day"])
+        await b.start()
+        await b.coordinator.didFetch()
+        #expect(b.transport.pendingDeletes.map(\.recordName) == ["three-days"])
+    }
+
+    @Test func aLiveDeviceDeletedByAStaleViewSendsItsEntryAgain() async throws {
+        let a = try FakeDevice("A", server: server, installID: FakeInstallID())
+        await a.start()
+        try await a.database.insertTestTab(url: url("page"), title: "Page")
+        await a.sync(server)
+        let id = try #require(deviceRecords.first?.recordID)
+
+        // Another device, whose last fetch was long ago, deleted it.
+        server.delete(id, from: "elsewhere")
+        await a.fetch(from: server)
+        await a.send(to: server)
+        #expect(deviceRecords.map(\.recordID) == [id])
+        #expect(deviceRecords.first?.encryptedValues["tabs"] != nil)
+    }
+
+    @Test func aFreshSendCancelsADeleteQueuedOnAStaleView() async throws {
+        let clock = FakeClock()
+        let a = try FakeDevice("A", server: server, installID: FakeInstallID(), now: { clock.now })
+        let b = try FakeDevice("B", server: server, now: { clock.now })
+        await a.start()
+        await b.start()
+        try await a.database.insertTestTab(url: url("page"), title: "Page")
+        await a.sync(server)
+        await b.fetch(from: server)
+        await b.coordinator.didFetch()
+        let id = try #require(deviceRecords.first { $0.encryptedValues["name"] as? String == "A" }?.recordID)
+
+        // Fifteen days on, B's view says A is gone and queues the delete; before it goes, A sends.
+        clock.advance(15 * 24 * 3600)
+        await b.coordinator.didFetch()
+        #expect(b.transport.pendingDeletes.contains(id))
+        await a.coordinator.willEnterBackground()
+        await a.send(to: server)
+        await b.fetch(from: server)
+        await b.coordinator.didFetch()
+        #expect(!b.transport.pendingDeletes.contains(id))
+        #expect(try await b.database.otherDevices(now: clock.now).map(\.name) == ["A"])
+    }
+
     @Test func modelNames() {
         #expect(DeviceModelName.name(forIdentifier: "iPhone18,1") == "iPhone 17 Pro")
         #expect(DeviceModelName.name(forIdentifier: "iPad16,2") == "iPad mini")

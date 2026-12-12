@@ -46,6 +46,7 @@ public protocol SyncTransport: AnyObject, Sendable {
     func fetchSoon()
     func addPending(saves: [CKRecord.ID], deletes: [CKRecord.ID])
     func removePending(saves: [CKRecord.ID])
+    func removePending(deletes: [CKRecord.ID])
     func addPending(zoneSaves: [CKRecordZone.ID], zoneDeletes: [CKRecordZone.ID])
 }
 
@@ -159,7 +160,6 @@ public actor SyncCoordinator {
         }
         await host?.syncRunning(true)
         await refreshDeviceIfDue()
-        await expireOtherDevices()
         await pushOutbox()
     }
 
@@ -342,7 +342,9 @@ public actor SyncCoordinator {
     }
 
     /// Other devices past their lifetime go from iCloud, from here as from every device: an
-    /// install deleted from its phone never says goodbye, so its entry would stay for good.
+    /// install deleted from its phone never says goodbye, so its entry would stay for good. Only
+    /// right after a fetch, when what this device knows of the others is current: before it, a
+    /// device that sent since the last fetch would look gone.
     private func expireOtherDevices() async {
         guard isRunning, let expired = try? await main.expireOtherDevices(now: now()), !expired.isEmpty else { return }
         transport?.addPending(saves: [], deletes: expired.map { CKRecord.ID(recordName: $0, zoneID: SyncZone.plain) })
@@ -512,6 +514,7 @@ public actor SyncCoordinator {
         defer { signposter.endInterval(Signposts.syncApply, interval, "\(modifications.count + deletions.count)") }
         var profiles: [RemoteProfile] = []
         var devicesChanged = false
+        var ownDeviceDeleted = false
         let ordered = modifications.sorted { a, b in
             (a.recordType == SyncRecordType.profile ? 0 : 1) < (b.recordType == SyncRecordType.profile ? 0 : 1)
         }
@@ -520,6 +523,9 @@ public actor SyncCoordinator {
             switch decoded {
             case .device(let other):
                 guard other.id != deviceID else { continue }
+                // It sent again: a delete queued on what this device knew before is stale (the
+                // fetch's end decides again, `expireOtherDevices`).
+                transport?.removePending(deletes: [record.recordID])
                 try? await main.saveOtherDevice(other)
                 devicesChanged = true
             case .payload(let payload, let modifiedAt):
@@ -542,6 +548,12 @@ public actor SyncCoordinator {
         if !profiles.isEmpty, await host?.applyRemoteProfiles(profiles) == false { mustRefetch = true }
         for (id, type) in deletions {
             switch type {
+            case SyncRecordType.device where id.recordName == deviceID:
+                // This device's own record, deleted by a device that took it for gone (it had
+                // not seen the latest send): it goes again, as a new record.
+                do { try await main.forgetSyncRecord(id.recordName) } catch { WriteFailures.note("sync.forgetRecord", error) }
+                do { try await main.markForSync(SyncEntity(.device, ""), at: now()) } catch { WriteFailures.note("sync.markForSync", error) }
+                ownDeviceDeleted = true
             case SyncRecordType.device:
                 try? await main.removeOtherDevice(id: id.recordName)
                 devicesChanged = true
@@ -571,6 +583,7 @@ public actor SyncCoordinator {
             }
         }
         if devicesChanged { await host?.otherDevicesChanged() }
+        if ownDeviceDeleted { await pushOutbox(deviceNow: true) }
     }
 
     /// Writes a fetched change, trying twice more; when it still fails, the engine's state stops

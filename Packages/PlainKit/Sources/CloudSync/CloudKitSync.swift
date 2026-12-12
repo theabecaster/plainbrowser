@@ -181,6 +181,11 @@ final class Engine: CKSyncEngineDelegate, SyncTransport, Sendable {
         engine?.state.remove(pendingRecordZoneChanges: saves.map { .saveRecord($0) })
     }
 
+    func removePending(deletes: [CKRecord.ID]) {
+        guard !deletes.isEmpty else { return }
+        engine?.state.remove(pendingRecordZoneChanges: deletes.map { .deleteRecord($0) })
+    }
+
     func addPending(zoneSaves: [CKRecordZone.ID], zoneDeletes: [CKRecordZone.ID]) {
         guard !zoneSaves.isEmpty || !zoneDeletes.isEmpty else { return }
         engine?.state.add(

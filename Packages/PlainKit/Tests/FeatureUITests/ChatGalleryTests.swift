@@ -503,6 +503,29 @@ import UIKit
         }
     }
 
+    /// A second open while one is opening is dropped, and a cover that lands while Share is
+    /// still being presented hides it in the same turn, then closes it (review code-14,
+    /// independent 11).
+    @MainActor @Test func aCoverWhileShareOpensHidesItAtOnce() async throws {
+        let model = MessagesFixtureModel(.hidden)
+        let chat = MessagesFixtureModel.MediaConversation.ivy
+        let host = StubHost()
+        host.hidesMedia = false
+        let (controller, window) = try await openInfo(model, chat, host: host)
+        defer { window.isHidden = true }
+        let photos = controller.listedForTest.filter { $0.media?.state == .ready && $0.media?.file != nil }
+        let first = try #require(photos.first)
+        let second = try #require(photos.first { $0.message != first.message })
+        controller.shareForTest(first.id)
+        #expect(controller.shareOutcomeForTest == "presented")
+        controller.shareForTest(second.id)
+        #expect(controller.shareOutcomeForTest == "something else is open", "one open at a time")
+        host.covered = [first.message]
+        host.changed?()
+        #expect(controller.presentedViewController.map { $0.view.alpha == 0 } ?? true, "hidden in the turn the cover lands")
+        try await until(controller, "Share closes") { controller.presentedViewController == nil }
+    }
+
     enum GateAction: String, CaseIterable, Sendable { case tap, save, share, pin }
     enum ReadPhase: String, CaseIterable, Sendable { case settled, changeNotTakenIn, readUnderWay }
 
@@ -651,8 +674,10 @@ import UIKit
         let item = try #require(controller.listedForTest.first { $0.link?.url.absoluteString == address })
         controller.tapForTest(item.id)
         let opened = try #require(host.opened, "the tap hands the link to the chat")
-        // The check's first read is held; the edit lands while it waits.
+        // The check's first read finds the address, then its answer is held; the edit lands
+        // while it waits, so that answer is stale.
         model.holdsGalleryReads = true
+        let reads = model.galleryItemReads
         var checking: Task<Bool, Never>?
         try await bounded("the check's read is under way") { done in
             model.itemReadHeld = done
@@ -669,6 +694,7 @@ import UIKit
             }
         }
         #expect(await check.value == false, "edited out during the check: nothing opens")
+        #expect(model.galleryItemReads == reads + 2, "the stale answer was read again")
     }
 
     /// Share open for one address closes when an edit takes that address out, though its message

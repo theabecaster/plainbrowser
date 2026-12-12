@@ -115,6 +115,8 @@ public final class MessagesFixtureModel: MessagesUIModel {
     @ObservationIgnored var galleryOnly: [UUID: [ChatGalleryItem]] = [:]
     /// Each of Trail Crew's own items' place in `galleryOnly`, by id.
     @ObservationIgnored var galleryOnlyPlaces: [UUID: [String: Int]] = [:]
+    /// Each history message's place, by id, per chat (`historyMessage`).
+    @ObservationIgnored var historyPlaces: [UUID: [UUID: Int]] = [:]
     @ObservationIgnored var galleryPhotoFiles: [URL] = []
     @ObservationIgnored var galleryFilesTask: Task<Void, Never>?
     /// Uploads and downloads in progress, by message.
@@ -675,6 +677,12 @@ public final class MessagesFixtureModel: MessagesUIModel {
         history[conversation] = nil
         membership[conversation] = nil
         drafts[conversation] = nil
+        // A gallery's own items and pins go with their chat (review code-14).
+        galleryOnly[conversation] = nil
+        galleryOnlyPlaces[conversation] = nil
+        historyPlaces[conversation] = nil
+        galleryPins[conversation] = nil
+        galleryRevisions[conversation, default: 0] += 1
     }
 
     public func startConversation(with people: [UUID], name: String?) async -> UUID? {

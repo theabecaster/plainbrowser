@@ -40,33 +40,46 @@ extension MessagesFixtureModel {
 
     public func galleryItem(_ id: String, in conversation: UUID) async -> ChatGalleryItem? {
         galleryItemReads += 1
+        // Read as the store reads it, at one moment: the item, then (a test's hold) the answer
+        // comes later, so a change made while it waits is not in it (review code-14).
+        let item = itemNow(id, in: conversation)
         if holdsGalleryReads {
             await withCheckedContinuation {
                 heldGalleryReads.append($0)
                 itemReadHeld?()
             }
         }
+        return item
+    }
+
+    /// One item by its key, found by place as the store finds a message by its key: the cost
+    /// does not grow with the gallery or the chat (review code-13, code-14).
+    private func itemNow(_ id: String, in conversation: UUID) -> ChatGalleryItem? {
         let pinned = (galleryPins[conversation] ?? []).contains(id)
-        // Trail Crew's own (its 3,000): by its place, as the store finds one message by its key
-        // (review code-13): the read's cost does not grow with the gallery.
+        // Trail Crew's own (its 3,000).
         if let own = galleryOnly[conversation], let at = galleryOnlyPlaces[conversation]?[id], own.indices.contains(at) {
             var item = own[at]
             item.isPinned = pinned
             return item
         }
-        // A history's item: its message (a chat's few here), then that message's items alone, off
-        // the main thread (review code-12).
-        return await Self.find(id, in: history[conversation] ?? [], pins: pinned ? [id] : Set())
-    }
-
-    @concurrent
-    private nonisolated static func find(_ id: String, in history: [ChatMessage], pins: Set<String>) async -> ChatGalleryItem? {
-        let prefix = String(id.prefix { $0 != "/" })
-        guard let message = history.first(where: { $0.id.uuidString.lowercased() == prefix }) else { return nil }
+        // A history's item: its message, then that message's items alone.
+        guard let messageID = UUID(uuidString: String(id.prefix { $0 != "/" })), let message = historyMessage(messageID, in: conversation) else {
+            return nil
+        }
         for tab in ChatGalleryTab.allCases {
-            if let item = galleryItems(tab, of: [message], pins: pins).first(where: { $0.id == id }) { return item }
+            if let item = Self.galleryItems(tab, of: [message], pins: pinned ? [id] : Set()).first(where: { $0.id == id }) { return item }
         }
         return nil
+    }
+
+    /// A message of a chat's history by its place, kept while it holds (a send or a delete moves
+    /// the places: found again then).
+    private func historyMessage(_ id: UUID, in conversation: UUID) -> ChatMessage? {
+        guard let messages = history[conversation] else { return nil }
+        if let at = historyPlaces[conversation]?[id], messages.indices.contains(at), messages[at].id == id { return messages[at] }
+        let places = Dictionary(messages.enumerated().map { ($0.element.id, $0.offset) }, uniquingKeysWith: { _, last in last })
+        historyPlaces[conversation] = places
+        return places[id].map { messages[$0] }
     }
 
     public func setGalleryPinned(_ pinned: Bool, item: ChatGalleryItem, in conversation: UUID) {

@@ -393,6 +393,14 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             let readOn = self.tabs[tab]?.moreAsked == true
             fresh.moreAsked = readOn && changedMeanwhile
             self.tabs[tab] = fresh
+            // The page asked for meanwhile starts first, so the landing's plan is worked out from
+            // the tab as it then stays (loading) until that page lands with its own plan.
+            if readOn, !changedMeanwhile {
+                #if DEBUG
+                self.pagesReadOnLandingForTest += 1
+                #endif
+                self.loadMore(tab)
+            }
             if tab == self.selectedTab, self.pinMotion == nil {
                 let cost = ContinuousClock.now - landed
                 Signposts.signposter.endInterval(Signposts.messagesGalleryReadAgainApply, landing)
@@ -414,14 +422,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
                 self.readAgainAppliesForTest.append(ContinuousClock.now - landed)
                 #endif
             }
-            if changedMeanwhile, tab == self.selectedTab {
-                self.refresh(tab)
-            } else if readOn {
-                #if DEBUG
-                self.pagesReadOnLandingForTest += 1
-                #endif
-                self.loadMore(tab)
-            }
+            if changedMeanwhile, tab == self.selectedTab { self.refresh(tab) }
         }
     }
 
@@ -507,6 +508,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         // A new generation for every tab: a page that lands now is dropped.
         for (tab, data) in tabs { tabs[tab] = TabData(generation: data.generation + 1) }
         byID = [:]
+        byMedia = [:]
         refuseHeld()
         if !handingOff { host?.galleryNote([]) }
     }
@@ -674,6 +676,8 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         /// No chat under Info: an empty list.
         var empty = false
         var byID: [String: ChatGalleryItem] = [:]
+        /// Each listed photo's or video's item, by its media id (the viewer names media).
+        var byMedia: [String: String] = [:]
         /// What shows, whether or not it is listed (a Pin's move waiting for the menu to close).
         var shownIDs: Set<String> = []
         var shownMessages: Set<UUID> = []
@@ -795,6 +799,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         plan.anyLoading = byID.values.contains(where: isLoading)
         plan.snapshot = snapshot
         plan.byID = byID
+        for item in byID.values { if let media = item.media { plan.byMedia[media.id] = item.id } }
         plan.steps = inputs.applied.flatMap { Self.steps(from: $0, to: snapshot) }
         plan.redrawn = changed
         plan.basis = inputs.basis
@@ -875,7 +880,9 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
                     self.noteItems()
                 }
             }
-            if self.listKey() == key {
+            // Only what shows decides (a read starting meanwhile shows nothing new; a newer
+            // landing has its own plan and turn).
+            if self.listKey().showsTheSame(as: key) {
                 self.applyPlan(plan, key: key, animated: animated)
             } else {
                 self.apply(animated: animated)
@@ -894,6 +901,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         if moveWaiting, Set(byID.keys).isSubset(of: plan.shownIDs) { return }
         appliedKey = key
         byID = plan.byID
+        byMedia = plan.byMedia
         let steps = plan.basis == listApplies ? plan.steps : nil
         listApplies += 1
         appliedSnapshot = plan.snapshot
@@ -983,6 +991,8 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     private var redrawOnShow = Set<String>()
 
     private var shownItems: [String: ChatGalleryItem] = [:]
+    /// The listed item of each photo or video, by media id (`ListPlan.byMedia`).
+    private var byMedia: [String: String] = [:]
     /// Show All was tapped: the items it shows crossfade in when the visit lets them.
     private var showAllFade = false
     /// Show All (the cover or its row) is in the list now.
@@ -1588,7 +1598,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         case .file(let file):
             switch file.state {
             case .ready:
-                guard let url = file.file else { return }
+                guard let url = file.file, canPresentOver else { return }
                 Signposts.signposter.emitEvent(Signposts.messagesGalleryOpenItem, "file")
                 noteOpened(item)
                 quickLookFile = url
@@ -1614,6 +1624,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             openWhenHere = item.id
             return
         }
+        guard canPresentOver else { return }
         Signposts.signposter.emitEvent(Signposts.messagesGalleryOpenItem, "viewer")
         noteOpened(item)
         // The viewer names its own photo: any of the tab's may show there.
@@ -1622,7 +1633,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         let viewer = MediaViewerController(items: items, index: start, source: self, pictures: viewerPictures)
         // Save and Share go through the gallery's gate, as every action on an item does.
         viewer.gate = { [weak self] shown in
-            guard let self, let id = self.byID.values.first(where: { $0.media?.id == shown.media.id })?.id else { return false }
+            guard let self, let id = self.byMedia[shown.media.id] else { return false }
             return await self.gated(id) != nil
         }
         let delivered = ViewerDelivered(items.map(\.media.id))
@@ -1701,6 +1712,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     /// while it is still being presented (a Hide that lands as it opens) waits for the end of the
     /// presentation, as UIKit drops a dismissal asked for during one (tier1-n).
     private func presentOver(_ controller: UIViewController, animated: Bool) {
+        guard canPresentOver else { return }
         presentingOver = true
         present(controller, animated: animated) { [weak self] in
             guard let self else { return }
@@ -1713,16 +1725,30 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             self.changedForTest()
             #endif
         }
+        // Refused by UIKit (Info off screen, or leaving): no completion comes, nothing is opening.
+        if presentedViewController !== controller {
+            presentingOver = false
+            closeWhenPresented = false
+            openedItem = nil
+            openedTab = nil
+        }
     }
 
     private var presentingOver = false
     private var closeWhenPresented = false
+
+    /// Nothing is open or opening over Info: a second open (two held taps let go apart) is
+    /// dropped, as UIKit would refuse it without a word (review code-14).
+    private var canPresentOver: Bool { presentedViewController == nil && !presentingOver }
 
     private func closeOpened() {
         viewerPictures.cancelAll()
         openedItem = nil
         openedTab = nil
         if presentingOver {
+            // Hidden at once, in the frame the item leaves; dismissed once it has come
+            // (independent review 11).
+            presentedViewController?.view.alpha = 0
             closeWhenPresented = true
             return
         }
@@ -2006,8 +2032,14 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             #endif
             return
         }
+        guard canPresentOver else {
+            #if DEBUG
+            shareOutcomeForTest = "something else is open"
+            #endif
+            return
+        }
         #if DEBUG
-        shareOutcomeForTest = presentedViewController.map { "over \(type(of: $0))" } ?? "presented"
+        shareOutcomeForTest = "presented"
         #endif
         Signposts.signposter.emitEvent(Signposts.messagesGalleryAction, "share")
         noteOpened(item)
@@ -2030,14 +2062,14 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     // MARK: MediaViewerSource
 
     func viewerTile(for item: MediaViewerItem) -> ChatMediaTile? {
-        guard let id = byID.values.first(where: { $0.media?.id == item.media.id })?.id, let indexPath = dataSource.indexPath(for: .gallery(id)) else {
+        guard let id = byMedia[item.media.id], let indexPath = dataSource.indexPath(for: .gallery(id)) else {
             return nil
         }
         return (collectionView.cellForItem(at: indexPath) as? ChatGalleryTileCell)?.tile
     }
 
     func viewerHide(_ item: MediaViewerItem?) {
-        let id = item.flatMap { item in byID.values.first { $0.media?.id == item.media.id }?.id }
+        let id = item.flatMap { byMedia[$0.media.id] }
         let before = hiddenTile
         hiddenTile = id
         for changed in [before, id].compactMap({ $0 }) {

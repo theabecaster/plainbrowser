@@ -702,20 +702,24 @@ struct AddressPillCollapseTests {
             let e = try #require(first, "the crossover never started, at \(scale)x")
             let start = renderer.render(scale: scale), rest = renderer.render(.only(host), scale: scale)
             let check = try #require(HostCheck(pill: pill, renderer: renderer, frame: start, widening: e, scale: scale))
+            var beforeNote = ""
             // Before the shared host the resting drawing itself (its lead, drawn by its stand-in).
             // (Nothing lies before a host shared from its first letter.)
             if check.start > 0 {
                 let before = CGRect(x: 0, y: 0, width: check.start, height: all.height)
-                // The resting host starts at the glass's leading edge, so before it lies Page
-                // Appearance's empty room and both renders may be blank there.
-                let beforeDiff = Self.inkDifference(start, rest, in: before, most: true, blankAllowed: true)
-                var worstX: CGFloat = 0
-                if beforeDiff > Self.same {
-                    let pa = Self.gray(start), pb = Self.gray(rest)
-                    let w = start.cgImage!.width, h = start.cgImage!.height
-                    let x0 = max(1, Int((before.minX * scale).rounded(.down))), x1 = min(w - 1, Int((before.maxX * scale).rounded(.up)))
-                    let y0 = max(1, Int(before.minY * scale)), y1 = min(h - 1, Int(before.maxY * scale))
-                    var worst = -1.0
+                let pb = Self.gray(rest)
+                let w = rest.cgImage!.width, h = rest.cgImage!.height
+                let x0 = max(1, Int((before.minX * scale).rounded(.down))), x1 = min(w - 1, Int((before.maxX * scale).rounded(.up)))
+                let y0 = max(1, Int(before.minY * scale)), y1 = min(h - 1, Int(before.maxY * scale))
+                var restInk = 0.0
+                for py in y0..<max(y0, y1) {
+                    for px in x0..<max(x0, x1) {
+                        restInk = max(restInk, 1 - Double(pb[py * w + px]) / 255)
+                    }
+                }
+                func recordBeforeFailure() throws -> CGFloat {
+                    let pa = Self.gray(start)
+                    var worst = -1.0, worstX: CGFloat = 0
                     for px in x0..<max(x0, x1) {
                         let contentX = (CGFloat(px) + 0.5) / scale
                         for py in y0..<max(y0, y1) {
@@ -725,16 +729,36 @@ struct AddressPillCollapseTests {
                     }
                     Attachment.record(try #require(start.pngData()), named: "\(name)-start-before-\(Int(scale))x-frame.png")
                     Attachment.record(try #require(rest.pngData()), named: "\(name)-start-before-\(Int(scale))x-rest.png")
+                    return worstX
                 }
-                #expect(beforeDiff <= Self.same,
-                        "the start before the shared host, at \(scale)x: \(String(format: "diff %.4f at %.2f (start %.2f, cut %.2f, edge %.2f)", beforeDiff, worstX, check.start, check.cut, check.edge))")
+                if restInk < Self.inked {
+                    // The resting host starts at the glass's leading edge, so before it lies Page
+                    // Appearance's empty room and both renders may be blank there.
+                    let beforeDiff = Self.inkDifference(start, rest, in: before, most: true, blankAllowed: true)
+                    var worstX: CGFloat = 0
+                    if beforeDiff > Self.same { worstX = try recordBeforeFailure() }
+                    #expect(beforeDiff <= Self.same,
+                            "the start before the shared host, at \(scale)x: \(String(format: "diff %.4f at %.2f (start %.2f, cut %.2f, edge %.2f)", beforeDiff, worstX, check.start, check.cut, check.edge))")
+                } else {
+                    // The leads move with the leading edge from the crossover's first frame (a
+                    // fifth of a pixel at e 0.002), so the first frame is judged like the host
+                    // after it: nearer the resting drawing than that drawing moved one pixel
+                    // (run 22: max-pixel 0.05-0.16 from that move).
+                    let soft = Self.inkDifference(start, rest, in: before, blankAllowed: true)
+                    let moved = [(1, 0), (-1, 0), (0, 1), (0, -1)].map { Self.inkDifference(rest, rest, in: before, shift: $0, blankAllowed: true) }
+                    beforeNote = "; before the host: \(soft) against a pixel off \(moved)"
+                    var worstX: CGFloat = 0
+                    if !moved.allSatisfy({ soft < $0 }) { worstX = try recordBeforeFailure() }
+                    #expect(moved.allSatisfy { soft < $0 },
+                            "the start before the shared host, at \(scale)x: \(soft) against a pixel off \(moved), \(String(format: "worst at %.2f (start %.2f, cut %.2f, edge %.2f)", worstX, check.start, check.cut, check.edge))")
+                }
             }
             let end = try hostEnd().maxX
             let region = CGRect(x: check.start, y: 0, width: end - check.start, height: all.height)
             let soft = Self.inkDifference(start, rest, in: region)
             let moved = [(1, 0), (-1, 0), (0, 1), (0, -1)].map { Self.inkDifference(rest, rest, in: region, shift: $0) }
             Attachment.record("the crossover's first frame (e \(e), crossover \(check.crossover)) against the resting drawing: \(soft); "
-                              + "the resting drawing a pixel off: \(moved)", named: "\(name)-start-softness-\(Int(scale))x.txt")
+                              + "the resting drawing a pixel off: \(moved)\(beforeNote)", named: "\(name)-start-softness-\(Int(scale))x.txt")
             #expect(moved.allSatisfy { soft < $0 }, "the crossover's first frame, at \(scale)x: \(soft) against a pixel off \(moved)")
         }
         for label in labels {

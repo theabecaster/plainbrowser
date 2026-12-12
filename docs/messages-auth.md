@@ -986,6 +986,18 @@ account's before the first of them, and someone who has only the email inbox mus
     sign-out's answer is recorded before its token goes. A reinstall's old session becomes a
     pending sign-out; the check credential is never a proof's only copy. Each start asks about
     every token to ask about with `GET /v1/account/status`.
+  - **The lifecycle planner (`AccountLifecycle`).** One pure planner in `MessagesCore` owns the
+    order of every session and account lifecycle transition (sign-in, account switch, Sign Out,
+    Delete Account, the Start Fresh token read, start checks, and pending sign-out retries);
+    `MessagesEngine` reads the durable state, calls `AccountLifecycle.plan`, and executes the
+    steps through one executor. Each step carries a failure policy: `.abort` stops the
+    transition before any destructive step runs, while `.continueAndOwe` logs and continues
+    because whatever it left undone stays visible in durable state. At each start,
+    `AccountLifecycle.owed` plans those unfinished cleanups from the state alone—forgetting
+    other accounts' entries once another account's session is written, releasing a check
+    credential beside a valid session, listing orphan pending sign-out items, queueing live
+    vault tokens through the single pending-sign-out retry path, and finishing an incomplete
+    `deleteEverything`.
   - Each Start Fresh sends the account's proofs as `ended` (base64url tokens, newest first),
     read before anything changes: a Keychain that cannot read them fails the Start Fresh.
   - `ResetProofModelTests` checks the rule as a property for one account and its one proof:
@@ -1016,7 +1028,7 @@ account's before the first of them, and someone who has only the email inbox mus
 - Tests: Go `TestEveryRefusalAtTheLimitTakesTheSameWork`, `TestTheOwnerGetsOneMoreStartFresh`,
   `TestTheOneMoreIsOnceInAnyDay`, `TestTheIntruderWhoStartedTheRunCannotWin`, `TestTheRunsFirstStartFreshStaysTheAnchor`,
   `TestAnotherAccountsTokenProvesNothing`, `TestAProofUnderTheLimitIsIgnored`; Swift
-  `ResetProofTests`, `ResetProofModelTests`.
+  `ResetProofTests`, `ResetProofModelTests`, `AccountLifecyclePlanTests`.
 
 ## 8. Account deletion at the auth layer
 

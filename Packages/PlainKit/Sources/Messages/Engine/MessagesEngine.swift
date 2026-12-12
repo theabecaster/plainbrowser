@@ -358,6 +358,15 @@ actor MessagesEngine: MessagesBackend {
     /// The ids of sign-outs the server has not confirmed (their tokens are Keychain items), when
     /// there is no folder to keep them in (tests).
     var memorySignOuts: [String] = []
+    /// Token ids the server last said are live (200 on `/v1/account/status`), or live signed-out
+    /// tokens whose pending sign-out could not be persisted yet (`AccountLifecycle.State`).
+    var liveTokens: Set<ID16> = []
+    /// Accounts whose Delete Account (`deleteEverything`) did not finish yet, when there is no
+    /// folder to keep them in (tests).
+    var memoryPendingDeletes: Set<ID16> = []
+    /// Pending sign-out token ids currently being signed out on the server, so concurrent passes
+    /// never sign out the same token twice.
+    var signingOutIDs: Set<ID16> = []
     /// `forget-joined-key` where there is no folder to keep it in (tests).
     var joinedToForgetInMemory: Set<String> = []
     /// A sign-out's leftovers (`SignOutLeftovers`) by id, when there is no folder (tests).
@@ -596,7 +605,7 @@ actor MessagesEngine: MessagesBackend {
             // An erase the vault cannot back yet erases nothing (review rx-code16): the session
             // counts as ended, so its token is never used again, and the next start, sign-in or
             // Sign Out sweeps it and finishes.
-            if !eraseLocalNow(deleteAccountKey: false) {
+            if !runLifecycleSync(.signOut) {
                 session?.invalid = true
                 saveSession()
             }
@@ -670,13 +679,14 @@ actor MessagesEngine: MessagesBackend {
         await boot()
         active = value
         if value {
-            // A sign-out the server never heard of, and a ban that may have been lifted: both
-            // asked once per activation, beside everything else (review M15, account minors).
-            Task { await self.retryPendingSignOut() }
+            // A sign-out the server never heard of, then the start's owed clean-up and ended-token
+            // status checks (review M15, N15, auth §7.8), run in order so the pending retry and
+            // status checks never race on the same token.
+            Task {
+                await self.retryPendingSignOut()
+                await self.checkEndedAccount()
+            }
             if session?.banned == true, token != nil { Task { _ = try? await self.banRule() } }
-            // "Sign in again": was the account deleted since (review N15)? And the ended tokens
-            // the vault still has to ask about (auth §7.8).
-            Task { await self.checkEndedAccount() }
             // The Share extension heard the server refuse the session: Plain asks it too.
             Task { await self.checkSessionEndMark() }
             // The extensions' copy, written again at each return to Plain: the Share sheet lists
@@ -777,7 +787,7 @@ actor MessagesEngine: MessagesBackend {
                 // Deleted from another device (or this one's answer was lost): everything this
                 // device holds for the account goes, the account key too (review M14).
                 // At once, with no suspension: exactly the account this answer was about.
-                eraseLocalNow(deleteAccountKey: true, notice: deletingAccount ? nil : .accountDeleted)
+                runLifecycleSync(.deleteAccount, notice: deletingAccount ? nil : .accountDeleted)
                 return
             }
             // This device's own copy of the key (key-recovery-design §7.3): a replacement elsewhere

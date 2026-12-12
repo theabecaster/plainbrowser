@@ -544,8 +544,12 @@ public final class InMemorySecretStore: SecretStore, @unchecked Sendable {
         }
     }
 
+    /// Tests: asked once per listing of the reset-proof names; true fails that listing.
+    public var refusesListing: (@Sendable () -> Bool)?
+
     public func resetProofNames() throws -> [ResetProofName] {
         if process == .appExtension { throw SecretStoreError.appOnly }
+        if (backing ?? self).refusesListing?() == true { throw SecretStoreError.keychain(-25308) }
         return withItems { items in
             items.keys.compactMap { if case .resetProof(let name) = $0 { name } else { nil } }.sorted { $0.itemName < $1.itemName }
         }

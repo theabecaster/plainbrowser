@@ -1145,6 +1145,36 @@ struct ResetProofTests {
         #expect(try vault.toAsk(nowMs: 7_000).contains(oldest), "the oldest token lost its place to a hidden name")
     }
 
+    /// A full room left over by an eviction that stopped (nine proofs), and a listing of the names
+    /// that fails while the vault looks at it again: nothing is evicted then, and the oldest token
+    /// is never taken for gone, renewed and kept over a newer proof (review rx-code19).
+    @Test func aListingThatFailsEvictsNothing() throws {
+        let store = InMemorySecretStore()
+        let vault = ResetProofVault(store)
+        let account = ID16.random()
+        let tokens = (0...ResetProofName.limit).map { _ in Crypto.random32() }
+        for (i, token) in tokens.enumerated() {
+            // Its name as the vault writes it, from a vault of its own, then put here as is.
+            let alone = InMemorySecretStore()
+            try ResetProofVault(alone).record(token, .proof(account), nowMs: UInt64(1_000 + i))
+            let name = try #require(try alone.resetProofNames().first)
+            try store.write(.resetProof(name), token)
+        }
+        #expect(try store.resetProofNames().count == ResetProofName.limit + 1)
+        final class Calls: @unchecked Sendable { var count = 0 }
+        let calls = Calls()
+        // The first listing works; the one that would evict fails.
+        store.refusesListing = {
+            calls.count += 1
+            return calls.count == 2
+        }
+        try vault.record(tokens[0], .proof(account), nowMs: 9_000)
+        store.refusesListing = nil
+        let kept = try vault.proofs(account, nowMs: 9_500)
+        #expect(kept.contains(tokens[1]), "a newer proof was pushed out by the oldest one, renewed")
+        #expect(!kept.contains(tokens[0]) || kept.count == ResetProofName.limit, "more than the room")
+    }
+
     @Test func deleteAccountForgetsTheProofs() async throws {
         let store = InMemorySecretStore()
         let vault = ResetProofVault(store)

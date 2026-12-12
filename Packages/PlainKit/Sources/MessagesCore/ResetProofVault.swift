@@ -306,9 +306,14 @@ public struct ResetProofVault: Sendable {
         }
         for kind in [ResetProofName.Kind.proof, .toAsk] {
             let same = names.filter { $0.kind == kind }.sorted { ($0.keptAtMs, $0.itemName) < ($1.keptAtMs, $1.itemName) }
-            let raw = same.count > ResetProofName.limit ? (try? secrets.resetProofNames()) ?? [] : []
-            for old in same.prefix(max(0, same.count - ResetProofName.limit)) where (try? remove(raw.filter { $0.id == old.id })) != nil {
-                names.removeAll { $0 == old }
+            guard same.count > ResetProofName.limit else { continue }
+            // A listing that fails evicts nothing this time: a name is dropped from what this
+            // returns only once all of its token's names are gone (review rx-code19).
+            guard let raw = try? secrets.resetProofNames() else { continue }
+            for old in same.prefix(same.count - ResetProofName.limit) {
+                let all = raw.filter { $0.id == old.id }
+                guard !all.isEmpty, (try? remove(all)) != nil else { continue }
+                names.removeAll { $0.id == old.id }
             }
         }
         return names
@@ -348,8 +353,8 @@ public struct ResetProofVault: Sendable {
         try secrets.write(.resetProof(name), token)
         let same = (names.filter { $0.kind == name.kind } + [name]).sorted { ($0.keptAtMs, $0.itemName) < ($1.keptAtMs, $1.itemName) }
         let evicted = same.prefix(max(0, same.count - ResetProofName.limit))
-        guard !evicted.isEmpty else { return }
-        let raw = (try? secrets.resetProofNames()) ?? []
+        // A listing that fails evicts nothing now; the next `live` does it.
+        guard !evicted.isEmpty, let raw = try? secrets.resetProofNames() else { return }
         for old in evicted { try? remove(raw.filter { $0.id == old.id }) }
     }
 

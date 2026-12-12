@@ -75,6 +75,8 @@ with_timeout() {
 # and returns 124. Otherwise returns the command's exit status.
 xcb_idle_guard() {
   setopt localoptions localtraps
+  # Keep the backgrounded command at normal priority (zsh BG_NICE lowers it by 5).
+  unsetopt bgnice
   if (( $# < 3 )) || [[ ! $1 =~ '^[1-9][0-9]*$' ]] || [[ -z $2 || -z $3 ]]; then
     print -u2 "usage: xcb_idle_guard <idle seconds> <log file> <command...>"
     return 2
@@ -121,16 +123,17 @@ xcb_idle_guard() {
     exit "$sig_rc"
   fi
 
-  local last_check=$start now mtime age msg rc=0
+  local last_check=$start last_mtime=$start now mtime age msg rc=0
   while kill -0 "$pid" 2>/dev/null; do
     sleep 1 || true
     kill -0 "$pid" 2>/dev/null || break
     now=${EPOCHSECONDS:-$(date +%s)}
     (( now - last_check >= 15 )) || continue
     last_check=$now
-    mtime=$(stat -f %m "$log" 2>/dev/null) || mtime=$start
-    [[ $mtime =~ '^[0-9]+$' ]] || mtime=$start
-    age=$(( now - mtime ))
+    mtime=$(stat -f %m "$log" 2>/dev/null) || continue
+    [[ $mtime =~ '^[0-9]+$' ]] || continue
+    last_mtime=$mtime
+    age=$(( now - last_mtime ))
     if (( age >= idle )); then
       msg="xcb_idle_guard: no output for $age s; stopping $pid"
       print -r -- "$msg" >>"$log" 2>/dev/null || true

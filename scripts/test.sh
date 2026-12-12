@@ -188,54 +188,86 @@ run_tests() {
     return
   fi
   fails=(${(f)"$(python3 $results xcresult-failed $bundle)"})
-  if (( ! ${#fails} )); then
+  if (( ! retry )); then
+    failed=1
+    if (( ${#fails} )); then
+      note "FAIL $label: $f failed, $p passed ($bundle)"
+      print -l -- ${fails/#/  } | tee -a $summary
+    else
+      note "FAIL $label: $p passed, but the run failed without a failed test (crash or timeout?) ($log)"
+      grep -E 'error:|failed|encountered an error' $log | sort -u | head -15 || true
+    fi
+    return
+  fi
+  # The tests the run should have reached, to name the ones it never did (a crash or a stopped
+  # runner took them): by id, never by count (a test reported twice hid one never run).
+  local listargs=() missing=() a
+  for a in "$@"; do [[ $a == test ]] && listargs+=test-without-building || listargs+=$a; done
+  # xcodebuild will not write over an earlier run's list: it fails, and every run then looked
+  # stopped early and lost its retry.
+  rm -f ${bundle:r}-list.json
+  local listed=0
+  if "${listargs[@]}" -enumerate-tests -test-enumeration-style flat -test-enumeration-format json \
+      -test-enumeration-output-path ${bundle:r}-list.json > ${log:r}-list.log 2>&1; then
+    listed=$(jq '[.. | objects | select(has("enabledTests")) | .enabledTests[]] | length' ${bundle:r}-list.json 2>/dev/null || print 0)
+  fi
+  local out=
+  if (( listed == 0 )) || ! out=$(python3 $results xcresult-missing $bundle ${bundle:r}-list.json); then
+    failed=1
+    note "FAIL $label: $f failed, and the run's test list could not be read, so the tests it never reached cannot be named ($bundle)"
+    print -l -- ${fails/#/  } | tee -a $summary
+    return
+  fi
+  missing=(${(f)out})
+  if (( ! ${#fails} && ! ${#missing} )); then
     failed=1
     note "FAIL $label: $p passed, but the run failed without a failed test (crash or timeout?) ($log)"
     grep -E 'error:|failed|encountered an error' $log | sort -u | head -15 || true
     return
   fi
-  # A second try of the failures alone is fair only when the first run reached every test.
-  local listargs=() expected=0 a
-  for a in "$@"; do [[ $a == test ]] && listargs+=test-without-building || listargs+=$a; done
-  # xcodebuild will not write over an earlier run's list: it fails, and every run then looked
-  # stopped early ("N of 0 tests ran") and lost its retry.
-  rm -f ${bundle:r}-list.json
-  if "${listargs[@]}" -enumerate-tests -test-enumeration-style flat -test-enumeration-format json \
-      -test-enumeration-output-path ${bundle:r}-list.json > ${log:r}-list.log 2>&1; then
-    expected=$(jq '[.. | objects | select(has("enabledTests")) | .enabledTests[]] | length' ${bundle:r}-list.json 2>/dev/null || print 0)
-  fi
-  if (( retry && (expected == 0 || p + f + s < expected) )); then
-    failed=1
-    note "FAIL $label: $f failed, and $(( p + f + s )) of ${expected:-?} tests ran: the run stopped early ($bundle)"
-    print -l -- ${fails/#/  } | tee -a $summary
-    return
-  fi
-  if (( ! retry )); then
-    failed=1
-    note "FAIL $label: $f failed, $p passed ($bundle)"
-    print -l -- ${fails/#/  } | tee -a $summary
-    return
-  fi
+  # Named under the run's result line below; here only in the log.
+  (( ${#missing} )) && print -r -- "$label: ${#missing} of $listed tests not reached; they go to the second try"
   # Only the failures, once. The args that chose tests go; these ids choose instead.
-  local args=() a
+  local args=()
   for a in "$@"; do [[ $a == -only-testing:* || $a == -skip-testing:* ]] || args+=$a; done
   args=(${args:/test/test-without-building})
   local rerun_rc=0
-  "${args[@]}" ${^fails/#/-only-testing:} -resultBundlePath ${bundle:r}-rerun.xcresult > ${log:r}-rerun.log 2>&1 || rerun_rc=$?
-  again=(); local rp=0
-  if [[ -d ${bundle:r}-rerun.xcresult ]]; then
-    again=(${(f)"$(python3 $results xcresult-failed ${bundle:r}-rerun.xcresult)"})
-    read rp _ _ _ <<<"$(python3 $results xcresult-count ${bundle:r}-rerun.xcresult)"
-  fi
-  # FLAKY only when the second run ended cleanly and ran every failed test.
-  if (( rerun_rc || ${#again} || ${rp:-0} < ${#fails} )); then
+  # One id per test: a failure and a not-reached entry can name the same test in its two spellings.
+  local asked=() seen=() id k
+  for id in $fails $missing; do
+    k=${id%\(\)}
+    (( ${seen[(Ie)$k]} )) && continue
+    seen+=$k; asked+=$id
+  done
+  # Each id is an argument: far more than the plans hold would pass the system's limit, and the
+  # retry would never start. Past that, the run fails and names them.
+  if (( ${#asked} > 3000 )); then
     failed=1
-    note "FAIL $label: $f failed, ${#again} again on a second try ($bundle)"
-    print -l -- ${${again:-$fails}/#/  } | tee -a $summary
+    note "FAIL $label: $f failed${missing:+, ${#missing} not reached}: too many to try again by id (${#asked}) ($bundle)"
+    print -l -- ${asked/#/  } | tee -a $summary
+    return
+  fi
+  "${args[@]}" ${^asked/#/-only-testing:} -resultBundlePath ${bundle:r}-rerun.xcresult > ${log:r}-rerun.log 2>&1 || rerun_rc=$?
+  # Every asked test, as it ended on the second try: failed again, skipped, or not run at all (a
+  # retry by id that selects nothing ends cleanly with 0 tests, 2026-12-11).
+  local unpassed=() notrun=()
+  if [[ -d ${bundle:r}-rerun.xcresult ]] && out=$(python3 $results xcresult-unpassed ${bundle:r}-rerun.xcresult $asked); then
+    unpassed=(${(f)out})
   else
-    note "FLAKY $label: $f failed, then passed alone ($bundle)"
-    print -l -- ${fails/#/  } | tee -a $summary
-    print -l -- $fails | sed "s/^/$plan /" >> build/test/flaky.txt
+    # No results, or results that cannot be read: nothing asked is known to have passed.
+    unpassed=(${^asked}' not run')
+  fi
+  notrun=(${(M)unpassed:#* not run})
+  local first="$f failed${missing:+, ${#missing} not reached}"
+  # FLAKY only when the second run ended cleanly and passed every asked test.
+  if (( rerun_rc || ${#unpassed} )); then
+    failed=1
+    note "FAIL $label: $first; on a second try ${#unpassed} did not pass, ${#notrun} of them not run ($bundle)"
+    print -l -- ${${unpassed:-$asked}/#/  } | tee -a $summary
+  else
+    note "FLAKY $label: $first, then passed alone ($bundle)"
+    print -l -- ${asked/#/  } | tee -a $summary
+    print -l -- $asked | sed "s/^/$plan /" >> build/test/flaky.txt
   fi
 }
 

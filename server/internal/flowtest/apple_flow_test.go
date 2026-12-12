@@ -107,7 +107,7 @@ func TestAppleNonces(t *testing.T) {
 	// Spent by its first use even when the rest fails.
 	body = e.appleBody("sign_in", subA, "", map[string]any{"iss": "x"})
 	e.want(e.call("POST", "/v1/auth/apple", "", body), 401, "apple_token")
-	body["identity_token"] = e.signer.Token(e.claims(subA, body["nonce"].(string), nil))
+	body["identity_token"] = e.secret(e.signer.Token(e.claims(subA, body["nonce"].(string), nil)))
 	e.want(e.call("POST", "/v1/auth/apple", "", body), 401, "apple_nonce")
 
 	// A sign_in nonce presented for link, and for reauth.
@@ -126,7 +126,7 @@ func TestAppleNonces(t *testing.T) {
 	// Expired: at exactly 5 minutes the nonce is dead.
 	body = e.appleBody("sign_in", subA, "", nil)
 	e.clock.Advance(5 * time.Minute)
-	body["identity_token"] = e.signer.Token(e.claims(subA, body["nonce"].(string), nil))
+	body["identity_token"] = e.secret(e.signer.Token(e.claims(subA, body["nonce"].(string), nil)))
 	e.want(e.call("POST", "/v1/auth/apple", "", body), 401, "apple_nonce")
 
 	// reauth and link nonces need a session to be issued at all.

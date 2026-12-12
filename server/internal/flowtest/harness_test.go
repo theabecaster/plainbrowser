@@ -177,7 +177,7 @@ func newEnvWith(t *testing.T, realDevices bool) *env {
 				continue
 			}
 			seen[s] = struct{}{}
-			if hit, ok := findSecretInLogs(logs, s, secrets...); ok {
+			if hit, ok := findSecretInLogs(logs, s); ok {
 				t.Error(hit.Report())
 			}
 		}

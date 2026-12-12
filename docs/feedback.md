@@ -4,6 +4,8 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **Bar motion probe:** for a shared host without leads both reported label opacities are 0 while the shared reveal shows, so BarScrollMotionTests skips its visible-host checks then; with leads it pairs the stand-ins' opacity with the original labels' geometry. Report the visible shared drawing and its presentation geometry. (Codex, bar-scroll-followup final round 1, MINOR.)
+
 - **Bar motion test follow-ups (Codex rounds 7-13 on fix-bar-motion-test, 2026-12-12): not blocking under the close rule.**
   - The one-step reveal does not judge the glass's own opacity: a glass left fully transparent at the right place passes. The probe's `barAlpha` is the button bar's, which the search sheet's morph fades out right after the reveal, so it cannot be used; the probe would need the pill's own presentation opacity (Codex round 8 rigor).
   - ChromeProbe keeps at most 64 pending set-events and drops the oldest silently (`BrowserViewController+ChromeProbe.swift`, `noteSet`). A stall with more sets than that would fail as unset instead of being read; keep them all until the sample or mark the overflow (Codex round 8 code, Polish).

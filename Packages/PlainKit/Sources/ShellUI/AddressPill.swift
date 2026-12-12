@@ -591,6 +591,12 @@ final class AddressPill: UIView {
     /// What the two drawings share, for the labels' widths it was found at (`hostShare`): found
     /// once per widening, not per frame.
     private var hostShareKey: (rest: CGFloat, wide: CGFloat, share: HostShare?)?
+    /// Cached carets, lead spans and resting host start for the active crossover
+    /// (`resolveCrossoverGeometry`): recomputed only when a drawing, width, resting inset or
+    /// share changes.
+    private var crossoverGeometry: CrossoverGeometry?
+    /// Whether the pill currently shows a search query rather than a host (`display(url:)`).
+    private var isSearchQuery = false
     /// What `wideHost` was fitted from: the resting label's text, the room, the font, and whether
     /// the resting label draws its text whole (a narrower rest can draw the same text smaller).
     private var wideHostKey: (text: NSAttributedString?, room: CGFloat, font: UIFont?, restWhole: Bool)?
@@ -603,7 +609,7 @@ final class AddressPill: UIView {
     private var hostWidening: CGFloat = 0
     private var wideHostWidth: CGFloat = 0
     private var hostCrossover: CGFloat = 0
-    /// Where the resting host started in the glass as the widening began (`applyHostWidening`).
+    /// Where the resting host starts in the glass at widening 0 (`restingHostStart`).
     private var restingHostLeft: CGFloat = 0
 
     /// The host's text over the small pill's widening, `widening` from 0 (as it rests) to 1 (the
@@ -626,10 +632,6 @@ final class AddressPill: UIView {
         if !wideHostShown {
             wideHostShown = true
             wideHost.isHidden = false
-            // Where the resting host starts in the glass as the widening begins (past Page
-            // Appearance's room): the text's leading edge starts there (`leadStart`).
-            glass.contentView.layoutIfNeeded()
-            restingHostLeft = hostLabel.center.x - hostLabel.bounds.width / 2
             // Both drawings stay inside the glass while it is narrower than the small pill's.
             contentClippedBeforeWidening = glass.contentView.clipsToBounds
             glass.contentView.clipsToBounds = true
@@ -662,22 +664,20 @@ final class AddressPill: UIView {
         let restBase = hostLabel.drawnBaselineOffset, wideBase = wideHost.drawnBaselineOffset
         let base = hostLabel.center.y + restBase + (wideHost.center.y + wideBase - hostLabel.center.y - restBase) * e
         let share = hostShare()
+        let geometry = resolveCrossoverGeometry(share: share)
+        restingHostLeft = geometry.restingHostLeft
         let restTransform = CGAffineTransform(
             translationX: end - (hostLabel.center.x + k * restHalf), y: base - (hostLabel.center.y + k * restBase)
         ).scaledBy(x: k, y: k)
         let wideTransform = CGAffineTransform(
             translationX: end - (wideHost.center.x + m * wideHalf), y: base - (wideHost.center.y + m * wideBase)
         ).scaledBy(x: m, y: m)
-        // A drawing whose head fades draws its lead apart from its host: shared there is the host.
-        func leadLength(_ label: HostLabel) -> Int { (label.attributedText?.length ?? 0) - (label.hostLength ?? 0) }
-        guard let share, let restFit = hostLabel.drawing, let wideFit = wideHost.drawing,
-              !restFit.fades || share.rest == leadLength(hostLabel), !wideFit.fades || share.wide == leadLength(wideHost),
-              let hostStart = wideHost.caretX(share.wide) else {
-            // Nothing shared (a line set differently, a search's words): the two drawings cross
-            // over whole. The small pill's is never cut at the glass's start (the glass can be
-            // narrower than it well into the widening): the crossover goes no further than the
-            // glass holds it, none while its start is outside the glass, all once it is three
-            // insets inside (or where it ends, if that is nearer).
+        guard let share, let shared = geometry.shared else {
+            // Nothing shared (a line set differently, a search's words, or a non-LTR shared run):
+            // the two drawings cross over whole. The small pill's is never cut at the glass's
+            // start (the glass can be narrower than it well into the widening): the crossover goes
+            // no further than the glass holds it, none while its start is outside the glass, all
+            // once it is three insets inside (or where it ends, if that is nearer).
             let wideStart = end - m * (wideHalf + wide / 2)
             let finalStart = min(wideWidth / 2 + wideHalf, wideWidth - lead) - (wideHalf + wide / 2)
             let ramp = max(1, min(finalStart, 3 * lead))
@@ -696,22 +696,15 @@ final class AddressPill: UIView {
         // waits for the small pill's line to fit.
         let crossover = e
         hostCrossover = crossover
-        // Where each drawing's lead starts and how wide it is, in its own points: a head that
-        // fades draws its lead from the label's start; a whole line is centred.
-        func leadSpan(_ label: HostLabel, _ fit: HostLabel.Fit, _ index: Int) -> (start: CGFloat, width: CGFloat) {
-            if fit.fades { return (0, fit.leadWidth) }
-            let start = fit.centredOrigin(in: label.bounds.width)
-            return (start, max(0, (label.caretX(index) ?? start) - start))
-        }
-        let restLead = leadSpan(hostLabel, restFit, share.rest), wideLead = leadSpan(wideHost, wideFit, share.wide)
+        let hostStart = shared.hostStart, restLead = shared.restLead, wideLead = shared.wideLead
         func onGlass(_ label: UIView, _ t: CGAffineTransform, _ x: CGFloat) -> CGFloat {
             label.center.x + t.tx + t.a * (x - label.bounds.width / 2)
         }
-        // The text's leading edge follows the glass's: from where the resting host started in
-        // the glass as the widening began to the small pill's inset, as far from the glass's
-        // leading edge as the widening has gone (the resting label itself drifts right as the
-        // glass widens, its room centred; the text does not). Where a line fits whole, it starts
-        // where it is centred instead (`leadStart`).
+        // The text's leading edge follows the glass's: from where the resting host sits at
+        // widening 0 to the small pill's inset, as far from the glass's leading edge as the
+        // widening has gone (the resting label itself drifts right as the glass widens, its room
+        // centred; the text does not). Where a line fits whole, it starts where it is centred
+        // instead (`leadStart`).
         let edge = restingHostLeft + (lead - restingHostLeft) * e
         let leadWidth = k * restLead.width * (1 - crossover) + m * wideLead.width * crossover
         let hostOnGlass = onGlass(wideHost, wideTransform, hostStart)
@@ -724,7 +717,7 @@ final class AddressPill: UIView {
         // The fade narrows to nothing as the head comes whole into the glass, so the line goes
         // from cut to whole without a step; where the resting head was cut by less than a fade,
         // it narrows from that much, so the first frame is the rest's own fade.
-        let restHidden = restLead.start + restLead.width - (hostLabel.caretX(share.rest) ?? 0)
+        let restHidden = shared.restHidden
         let fade = fadeWidth * min(1, max(hidden, 0) / min(fadeWidth, max(restHidden, 0.5)))
         UIView.performWithoutAnimation {
             hostLabel.transform = restTransform
@@ -741,20 +734,23 @@ final class AddressPill: UIView {
                 label.layer.displayIfNeeded()
             }
             wideHost.layer.displayIfNeeded()
-            // Each image made once: again only if its line drew again, or the head needs more
-            // strips. The host's strips start a point before its first letter (a glyph can reach
-            // past its origin); the leads are stripped whole.
+            if self.crossoverGeometry?.key.wideGeneration != self.wideHost.drawGeneration {
+                self.crossoverGeometry?.key.wideGeneration = self.wideHost.drawGeneration
+            }
+            // Each image made once: again only if its line drew again, or its label or strip
+            // span changed. The host's strips cover the head the crossover can cut at its start
+            // plus a fade, from a point before its first letter (a glyph can reach past its
+            // origin), and the line past that is one layer; the leads are stripped whole.
             func show(_ reveal: HostReveal, _ label: HostLabel, from: CGFloat, to: CGFloat) {
                 if reveal.bounds != label.bounds { reveal.bounds = label.bounds }
                 if reveal.center != label.center { reveal.center = label.center }
                 let loaded = reveal.source
                 if loaded == nil || loaded?.label != ObjectIdentifier(label) || loaded?.generation != label.drawGeneration
-                    || loaded?.from != from || (loaded?.to ?? 0) < to {
-                    reveal.load(label, from: from, to: max(to, loaded?.to ?? 0))
+                    || loaded?.from != from || loaded?.to != to {
+                    reveal.load(label, from: from, to: to)
                 }
             }
-            let cutOnLine = (cut - wideHost.center.x - wideTransform.tx) / m + wide / 2
-            show(hostReveal, wideHostTail, from: hostStart - 1, to: cutOnLine + fade / m + 1)
+            show(hostReveal, wideHostTail, from: hostStart - 1, to: shared.hostStripEnd)
             show(restLeadReveal, restingLead, from: restLead.start - 1, to: restLead.start + restLead.width + 1)
             show(wideLeadReveal, self.wideLead, from: wideLead.start - 1, to: wideLead.start + wideLead.width + 1)
             // At either rest, no crossover running (none yet, or all of it), one label alone:
@@ -809,17 +805,142 @@ final class AddressPill: UIView {
     }
 
     /// What the two drawings share mid-crossover: the first shared character in each.
-    struct HostShare {
+    struct HostShare: Equatable {
         let rest: Int
         let wide: Int
     }
 
+    /// Carets, lead spans and resting host start for one prepared pair of drawings, widths,
+    /// resting insets and share (`resolveCrossoverGeometry`).
+    private struct CrossoverGeometry {
+        struct Key {
+            var restGeneration: Int
+            var wideGeneration: Int
+            let restText: NSAttributedString?
+            let wideText: NSAttributedString?
+            let restWidth: CGFloat
+            let wideWidth: CGFloat
+            let restGlassWidth: CGFloat
+            let restLeft: CGFloat
+            let restRight: CGFloat
+            let share: HostShare?
+
+            func matches(_ other: Key) -> Bool {
+                restGeneration == other.restGeneration
+                    && wideGeneration == other.wideGeneration
+                    && restText === other.restText
+                    && wideText === other.wideText
+                    && restWidth == other.restWidth
+                    && wideWidth == other.wideWidth
+                    && restGlassWidth == other.restGlassWidth
+                    && restLeft == other.restLeft
+                    && restRight == other.restRight
+                    && share == other.share
+            }
+        }
+
+        struct Shared {
+            let hostStart: CGFloat
+            let restLead: (start: CGFloat, width: CGFloat)
+            let wideLead: (start: CGFloat, width: CGFloat)
+            let restHidden: CGFloat
+            let hostStripEnd: CGFloat
+        }
+
+        var key: Key
+        let restingHostLeft: CGFloat
+        let shared: Shared?
+    }
+
+    /// Carets, lead spans and resting host start for the current drawings and share, recomputed
+    /// only when a drawing, width, resting inset or share changes.
+    private func resolveCrossoverGeometry(share: HostShare?) -> CrossoverGeometry {
+        let restFit = hostLabel.drawing, wideFit = wideHost.drawing
+        let restWidth = hostLabel.bounds.width, wideWidth = wideHost.bounds.width
+        let restGlassWidth = bounds.width
+        let rtl = effectiveUserInterfaceLayoutDirection == .rightToLeft
+        let leading = max(hostLeading.constant, hostClearsGlyphs.isActive ? hostClearsGlyphs.constant : 0)
+        let trailing = -hostTrailing.constant
+        let restLeft = rtl ? trailing : leading
+        let restRight = rtl ? leading : trailing
+        let key = CrossoverGeometry.Key(
+            restGeneration: hostLabel.drawGeneration,
+            wideGeneration: wideHost.drawGeneration,
+            restText: restFit?.text,
+            wideText: wideFit?.text,
+            restWidth: restWidth,
+            wideWidth: wideWidth,
+            restGlassWidth: restGlassWidth,
+            restLeft: restLeft,
+            restRight: restRight,
+            share: share
+        )
+        if let cached = crossoverGeometry, cached.key.matches(key) { return cached }
+        let restingLeft = restingHostStart(labelWidth: restWidth, restGlassWidth: restGlassWidth, left: restLeft, right: restRight)
+        // A drawing whose head fades draws its lead apart from its host: shared there is the host.
+        func leadLength(_ label: HostLabel) -> Int { (label.attributedText?.length ?? 0) - (label.hostLength ?? 0) }
+        let shared: CrossoverGeometry.Shared?
+        if let share, let restFit, let wideFit,
+           !restFit.fades || share.rest == leadLength(hostLabel),
+           !wideFit.fades || share.wide == leadLength(wideHost),
+           let hostStart = wideHost.caretX(share.wide) {
+            let restCaret = hostLabel.caretX(share.rest)
+            // Where each drawing's lead starts and how wide it is, in its own points: a head that
+            // fades draws its lead from the label's start; a whole line is centred.
+            let restLead: (start: CGFloat, width: CGFloat)
+            if restFit.fades {
+                restLead = (0, restFit.leadWidth)
+            } else {
+                let start = restFit.centredOrigin(in: restWidth)
+                restLead = (start, max(0, (restCaret ?? start) - start))
+            }
+            let wideLead: (start: CGFloat, width: CGFloat)
+            if wideFit.fades {
+                wideLead = (0, wideFit.leadWidth)
+            } else {
+                let start = wideFit.centredOrigin(in: wideWidth)
+                wideLead = (start, max(0, hostStart - start))
+            }
+            let restHidden = restLead.start + restLead.width - (restCaret ?? 0)
+            let m = restFit.scale / wideFit.scale
+            let restEnd = restingLeft + restWidth - hostLabel.drawnTrailingInset
+            let end = min(restEnd, restGlassWidth - hostLeading.constant)
+            let wideHalf = wideWidth / 2 - wideHost.drawnTrailingInset
+            let wideMid = end - m * wideHalf
+            let hostOnGlass = wideMid + m * (hostStart - wideWidth / 2)
+            let cut = max(restingLeft, hostOnGlass - restLead.width) + restLead.width
+            let cutOnLine = (cut - wideMid) / m + wideWidth / 2
+            let hostStripEnd = min(wideWidth, cutOnLine + CGFloat(FixedChoices.pillHostFadeWidth) / m + 1)
+            shared = CrossoverGeometry.Shared(
+                hostStart: hostStart, restLead: restLead, wideLead: wideLead, restHidden: restHidden, hostStripEnd: hostStripEnd
+            )
+        } else {
+            shared = nil
+        }
+        let geometry = CrossoverGeometry(key: key, restingHostLeft: restingLeft, shared: shared)
+        crossoverGeometry = geometry
+        return geometry
+    }
+
+    /// Where `hostLabel` starts from the glass's left edge at widening 0 (under `hostLeading`,
+    /// `hostClearsGlyphs`, `hostTrailing` and the centred constraint), independent of how far the
+    /// glass is currently widened.
+    private func restingHostStart(labelWidth: CGFloat, restGlassWidth: CGFloat, left: CGFloat, right: CGFloat) -> CGFloat {
+        let room = max(0, restGlassWidth - left - right)
+        let width = min(labelWidth, room)
+        let x = min(max((restGlassWidth - width) / 2, left), restGlassWidth - right - width)
+        let scale = traitCollection.displayScale > 0 ? traitCollection.displayScale : hostLabel.contentScaleFactor
+        guard scale > 1 else { return x }
+        return (x * scale).rounded() / scale
+    }
+
     /// The most the two drawings share: the longest end of their texts alike in letters and look,
     /// where both lines set it the same way (the same glyphs at the same places from the line's
-    /// end) and both can hand it over between whole glyphs (never inside a ligature or a
-    /// composed character). A drawing whose host's head fades draws its lead apart from the
-    /// line, so there the share is the host at most. Nil where nothing is shared: the two then
-    /// cross over whole. Found once per pair of label widths.
+    /// end), both can hand it over between whole glyphs (never inside a ligature or a composed
+    /// character), and the shared run is wholly left-to-right. A drawing whose host's head fades
+    /// draws its lead apart from the line, so there the share is the host at most. Nil for search
+    /// words or where nothing can be shared: the two then cross over whole. Found once per pair
+    /// of label widths.
     private func hostShare() -> HostShare? {
         let restWidth = hostLabel.bounds.width, wideWidth = wideHost.bounds.width
         if let key = hostShareKey, key.rest == restWidth, key.wide == wideWidth { return key.share }
@@ -829,7 +950,10 @@ final class AddressPill: UIView {
     }
 
     private func findHostShare() -> HostShare? {
-        guard let host = hostLabel.hostLength, let restText = hostLabel.attributedText, let wideText = wideHost.attributedText,
+        // Search words (e.g. a private search query) always cross over whole, never through the
+        // host's shared reveal.
+        guard !isSearchQuery,
+              let host = hostLabel.hostLength, let restText = hostLabel.attributedText, let wideText = wideHost.attributedText,
               let restDrawing = hostLabel.drawing, let wideDrawing = wideHost.drawing else { return nil }
         var most = Self.sameEndLength(restText, wideText)
         if restDrawing.fades || wideDrawing.fades { most = min(most, host) }
@@ -848,6 +972,17 @@ final class AddressPill: UIView {
             shared -= 1
         }
         guard shared > 0 else { return nil }
+        // The shared reveal cuts and fades from the shared run's logical start rightward, so the
+        // revealed run must be wholly left-to-right with its visual start at its logical start.
+        if !(hostLabel.isLeftToRightShare(from: restText.length - shared) && wideHost.isLeftToRightShare(from: wideText.length - shared)) {
+            // An RTL lead that shared trailing characters ahead of an LTR host: share only the
+            // host when it is wholly left-to-right, else cross over whole.
+            guard shared > host,
+                  hostLabel.canSplit(at: restText.length - host), wideHost.canSplit(at: wideText.length - host),
+                  hostLabel.isLeftToRightShare(from: restText.length - host),
+                  wideHost.isLeftToRightShare(from: wideText.length - host) else { return nil }
+            shared = host
+        }
         return HostShare(rest: restText.length - shared, wide: wideText.length - shared)
     }
 
@@ -932,6 +1067,7 @@ final class AddressPill: UIView {
         restingLead.bounds = hostLabel.bounds
         restingLead.center = hostLabel.center
         hostShareKey = nil
+        crossoverGeometry = nil
     }
 
     /// The widened glass takes taps too: the collapsed pill is a tap anywhere on it.
@@ -1673,6 +1809,12 @@ final class AddressPill: UIView {
         self.url = url
         self.notSecure = notSecure
         let query = url.flatMap(searchQuery).map(Self.oneLine)
+        let showsSearch = query != nil && lead == nil
+        if showsSearch != isSearchQuery {
+            isSearchQuery = showsSearch
+            hostShareKey = nil
+            crossoverGeometry = nil
+        }
         let parts = Self.hostParts(of: url, query: query, lead: lead)
         hostParts = parts
         wholeHostTexts = hostTexts(url: url, query: query, siteAlone: false)
@@ -2977,6 +3119,50 @@ final class HostLabel: UILabel {
         guard (text.string as NSString).rangeOfComposedCharacterSequence(at: index).location == index,
               let shape = lineShape else { return false }
         return shape.glyphStarts.contains(index)
+    }
+
+    /// Whether the suffix from `start` (UTF-16 units) is wholly left-to-right and starts visually
+    /// at its logical start, with nothing from the lead laid out after it (`AddressPill.findHostShare`).
+    func isLeftToRightShare(from start: Int) -> Bool {
+        guard let text = attributedText, start >= 0, start < text.length, let shape = lineShape else { return false }
+        let suffix = (text.string as NSString).substring(from: start)
+        for scalar in suffix.unicodeScalars {
+            switch scalar.value {
+            case 0x061C, 0x200F, 0x202A...0x202E, 0x2066...0x2069:
+                return false
+            default:
+                break
+            }
+        }
+        var sawShared = false
+        var lastSharedEnd = start
+        for run in CTLineGetGlyphRuns(shape.line) as? [CTRun] ?? [] {
+            let range = CTRunGetStringRange(run)
+            guard range.length > 0 else { continue }
+            let runEnd = range.location + range.length
+            if runEnd <= start {
+                // A lead run laid out visually to the right of the shared run (an RTL line).
+                if sawShared { return false }
+                continue
+            }
+            if CTRunGetStatus(run).contains(.rightToLeft) { return false }
+            let overlapStart = max(range.location, start)
+            if overlapStart < lastSharedEnd { return false }
+            lastSharedEnd = runEnd
+            sawShared = true
+        }
+        guard sawShared else { return false }
+        let startOffset = CTLineGetOffsetForStringIndex(shape.line, start, nil)
+        let endOffset = CTLineGetOffsetForStringIndex(shape.line, text.length, nil)
+        guard endOffset > startOffset else { return false }
+        var firstLogicalX: CGFloat?
+        var minSharedX = CGFloat.greatestFiniteMagnitude
+        for glyph in shape.glyphs where glyph.index >= start {
+            if firstLogicalX == nil { firstLogicalX = glyph.x }
+            if glyph.x < minSharedX { minSharedX = glyph.x }
+        }
+        guard let firstLogicalX, minSharedX >= firstLogicalX - 1 else { return false }
+        return true
     }
 
     /// Whether two labels' lines set their last `count` characters alike: the same glyphs at the

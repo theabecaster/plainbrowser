@@ -526,7 +526,13 @@ actor MessagesEngine: MessagesBackend {
 
     private var continuations: [UUID: AsyncStream<MessagesBackendEvent>.Continuation] = [:]
 
-    deinit { try? FileManager.default.removeItem(at: scratchFolder) }
+    deinit {
+        // A listener never holds the engine; the engine ends its listeners.
+        for c in continuations.values { c.finish() }
+        for c in scanContinuations.values { c.finish() }
+        for c in acceptContinuations.values { c.finish() }
+        try? FileManager.default.removeItem(at: scratchFolder)
+    }
 
     init(_ config: MessagesEngineConfiguration) {
         self.config = config
@@ -542,7 +548,7 @@ actor MessagesEngine: MessagesBackend {
     nonisolated func events() -> AsyncStream<MessagesBackendEvent> {
         AsyncStream { continuation in
             let key = UUID()
-            continuation.onTermination = { _ in Task { await self.removeContinuation(key) } }
+            continuation.onTermination = { [weak self] _ in Task { await self?.removeContinuation(key) } }
             Task { await self.addContinuation(key, continuation) }
         }
     }

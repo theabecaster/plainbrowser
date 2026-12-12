@@ -173,6 +173,7 @@ struct ResetProofModelTests {
         await server.setProofOnReplace(true)
         try await new.engine.replaceAccountKey()
         await server.setProofOnReplace(false)
+        try await new.engine.closeForTest()
         #expect(try store.resetProofNames().isEmpty, "the old phone heard the Start Fresh by itself; \(note)")
 
         var engine = old.engine
@@ -305,8 +306,11 @@ struct ResetProofModelTests {
                 config.accountKeyPoll = 0.05
                 config.enrollRetryDelay = nil
                 config.now = { clock.now }
+                try await engine.closeForTest()
                 engine = MessagesEngine(config)
             case .restart:
+                // A relaunch ends the old process, so its engine is closed and its files released (batch b62: too many open files).
+                try await engine.closeForTest()
                 engine = relaunched()
                 await start(engine)
             case .raceHearSignOut:
@@ -353,5 +357,6 @@ struct ResetProofModelTests {
             && names.contains { $0.kind == .toAsk && $0.account == account && (try? store.read(.resetProof($0))) == proof }
             && ResetProofVault(store).startFreshTokens(account, nowMs: clock.now).contains(proof)
         #expect(kept || waits, "not a proof after recovery; \(note); names \(names.map(\.kind))")
+        try await engine.closeForTest()
     }
 }

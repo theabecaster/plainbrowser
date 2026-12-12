@@ -4,6 +4,13 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **Account lifecycle holes found by reset-extra review round 26, pre-existing on dev (lead, 2026-12-12):**
+  four pre-existing lifecycle holes on `origin/dev` belong to the later lane `account-session-object`:
+  (a) Delete Account races a sign-in: `deleteAccount()` (`Packages/PlainKit/Sources/Messages/Engine/MessagesEngine+Account.swift:1807-1823` on `origin/dev`) awaits `POST /v1/account/delete` under account A's token and then erases whatever session is current, so if account B was adopted meanwhile, B's local data and keys are erased; the event should carry the account and session it was made under.
+  (b) An unreadable session at boot is treated as ended: `bootOnce` (`Packages/PlainKit/Sources/Messages/Engine/MessagesEngine.swift:587-597` on `origin/dev`) sets `session.invalid` when the `.session` read fails, so a later Sign Out holds no token and keeps no pending sign-out while the session stays live on the server; unknown validity should stay unknown until a successful read.
+  (c) A refused check-credential write has no recovery: `handleSessionError` (`Packages/PlainKit/Sources/Messages/Engine/MessagesEngine.swift:791-793` on `origin/dev`) writes `.endedSession` with `try?` and then deletes the session token, so a later `account_deleted` can no longer be heard (`docs/messages-auth.md` §7.7); the write should be a prerequisite of deleting its source, or rebuilt at the next start.
+  (d) A failed session-file removal is ignored at erase: `eraseLocalNow` (`Packages/PlainKit/Sources/Messages/Engine/MessagesEngine+Account.swift:1978` on `origin/dev`) ignores `saveSession()`'s result, so after Delete Account a stale session file returns at restart and Passport shows "Sign in again" for a deleted account; erase completion should include the session file.
+
 - **Use Another Device and Start Fresh: privacy policy, email and reset limit (owner, 2026-12-10):**
   both sentences the lane adds to the privacy policy (docs/privacy.md and
   server/internal/web/privacy.md) are approved as written: "one short notice when Messages

@@ -2275,8 +2275,11 @@ extension MessagesEngine {
             if pendingSignOutIDs().isEmpty { forgetLocalKeyAfterSignOut() }
             if let firstError { throw firstError }
 
-        case .erase(let deleteAccountKey, let expected):
-            try revalidateErase(expected, deleteAccountKey: deleteAccountKey)
+        case .revalidateErase(let expected):
+            try revalidateErase(expected, deleteAccountKey: false, checkSessionItem: true)
+
+        case .erase(let deleteAccountKey, let expected, let checkSessionItem):
+            try revalidateErase(expected, deleteAccountKey: deleteAccountKey, checkSessionItem: checkSessionItem)
             performEraseLocal(deleteAccountKey: deleteAccountKey, notice: driver.eraseNotice)
 
         case .deleteEverything(let account, let scope):
@@ -2318,7 +2321,8 @@ extension MessagesEngine {
 
     private func revalidateErase(
         _ expected: AccountLifecycle.EraseExpectation,
-        deleteAccountKey: Bool
+        deleteAccountKey: Bool,
+        checkSessionItem: Bool = true
     ) throws {
         guard sessionEpoch == expected.sessionEpoch else {
             throw AccountLifecycle.StaleError.sessionChanged
@@ -2328,6 +2332,7 @@ extension MessagesEngine {
         guard currentAccount == expected.account, currentFileTokenID == expected.sessionFileTokenID else {
             throw AccountLifecycle.StaleError.sessionChanged
         }
+        guard checkSessionItem else { return }
         if deleteAccountKey {
             if let currentItemID = (try? config.secrets.read(.session)).flatMap({ $0 }).flatMap(AccountLifecycle.tokenID(of:)) {
                 if currentItemID != expected.sessionItemTokenID

@@ -98,8 +98,9 @@ import Testing
             .init(.sweep(ending: true), onFailure: .abort),
             .init(.ensureHeld(Self.t1), onFailure: .abort),
             .init(.ensureHeld(Self.t2), onFailure: .abort),
+            .init(.revalidateErase(expected: liveErase), onFailure: .abort),
             .init(.keepPending(Self.t1), onFailure: .abort),
-            .init(.erase(deleteAccountKey: false, expected: liveErase), onFailure: .abort),
+            .init(.erase(deleteAccountKey: false, expected: liveErase, checkSessionItem: false), onFailure: .continueAndOwe),
             .init(.releaseCheck(expectedTokenID: Self.t2, expectedEpoch: 8), onFailure: .continueAndOwe),
         ])
 
@@ -118,9 +119,47 @@ import Testing
         #expect(AccountLifecycle.plan(invalidState, .signOut) == [
             .init(.sweep(ending: true), onFailure: .abort),
             .init(.ensureHeld(Self.t1), onFailure: .abort),
-            .init(.erase(deleteAccountKey: false, expected: invalidErase), onFailure: .abort),
+            .init(.revalidateErase(expected: invalidErase), onFailure: .abort),
+            .init(.erase(deleteAccountKey: false, expected: invalidErase, checkSessionItem: false), onFailure: .abort),
             .init(.releaseCheck(expectedTokenID: Self.t1, expectedEpoch: 4), onFailure: .continueAndOwe),
         ])
+    }
+
+    @Test func signOutRevalidatesBeforeKeepPendingAndNeverAbortsAfterCommit() {
+        let state = AccountLifecycle.State(
+            session: .init(account: Self.a, tokenID: Self.t1, invalid: false, fileNamesSessionItem: true),
+            sessionItemTokenID: Self.t1,
+            checkTokenID: Self.t2,
+            sessionEpoch: 7
+        )
+        let expected = AccountLifecycle.EraseExpectation(
+            account: Self.a,
+            sessionItemTokenID: Self.t1,
+            sessionFileTokenID: Self.t1,
+            sessionEpoch: 7
+        )
+        let steps = AccountLifecycle.plan(state, .signOut)
+        let revalidateIdx = steps.firstIndex { $0 == .init(.revalidateErase(expected: expected), onFailure: .abort) }
+        let keepPendingIdx = steps.firstIndex { $0 == .init(.keepPending(Self.t1), onFailure: .abort) }
+        #expect(revalidateIdx != nil)
+        #expect(keepPendingIdx != nil)
+        if let revalidateIdx, let keepPendingIdx {
+            #expect(revalidateIdx < keepPendingIdx)
+            let afterCommit = steps[(keepPendingIdx + 1)...]
+            #expect(!afterCommit.isEmpty)
+            // Nothing after `.keepPending` may abort Sign Out or re-read `.session`.
+            #expect(afterCommit.allSatisfy { $0.policy == .continueAndOwe })
+            #expect(!afterCommit.contains { planned in
+                switch planned.step {
+                case .revalidateErase:
+                    true
+                case .erase(_, _, let checkSessionItem):
+                    checkSessionItem
+                default:
+                    false
+                }
+            })
+        }
     }
 
     @Test func deleteAccountRecordsPendingDeleteBeforeErase() {
@@ -2034,8 +2073,11 @@ private actor ModelHarness {
             liveTokens.remove(id)
             if let firstError { throw firstError }
 
-        case .erase(let deleteAccountKey, let expected):
-            try revalidateErase(expected, deleteAccountKey: deleteAccountKey)
+        case .revalidateErase(let expected):
+            try revalidateErase(expected, deleteAccountKey: false, checkSessionItem: true)
+
+        case .erase(let deleteAccountKey, let expected, let checkSessionItem):
+            try revalidateErase(expected, deleteAccountKey: deleteAccountKey, checkSessionItem: checkSessionItem)
             let wasLiveToken: ID16? = if !deleteAccountKey, let s = session, !s.invalid {
                 expected.sessionItemTokenID ?? s.tokenID
             } else {
@@ -2118,7 +2160,8 @@ private actor ModelHarness {
 
     private func revalidateErase(
         _ expected: AccountLifecycle.EraseExpectation,
-        deleteAccountKey: Bool
+        deleteAccountKey: Bool,
+        checkSessionItem: Bool = true
     ) throws {
         guard sessionEpoch == expected.sessionEpoch else {
             throw AccountLifecycle.StaleError.sessionChanged
@@ -2126,6 +2169,7 @@ private actor ModelHarness {
         guard session?.account == expected.account, session?.tokenID == expected.sessionFileTokenID else {
             throw AccountLifecycle.StaleError.sessionChanged
         }
+        guard checkSessionItem else { return }
         if deleteAccountKey {
             if let currentItemID = (try? store.read(.session)).flatMap({ $0 }).flatMap(AccountLifecycle.tokenID(of:)) {
                 if currentItemID != expected.sessionItemTokenID

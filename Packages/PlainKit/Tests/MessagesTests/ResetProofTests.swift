@@ -192,6 +192,80 @@ struct ResetProofTests {
         try await eventually("signed out") { await old.probe.account == .signedOut }
     }
 
+    private final class CommitBoundary: @unchecked Sendable {
+        private let lock = NSLock()
+        private var committed = false
+
+        func markCommitted() {
+            lock.withLock { committed = true }
+        }
+
+        var isCommitted: Bool {
+            lock.withLock { committed }
+        }
+    }
+
+    /// Sign Out whose `.session` read is refused only after `.keepPending` has durably written
+    /// the pending sign-out (review round 26): all fallible validation ran before commit, so
+    /// Sign Out returns without error, the pending sign-out is listed, and after the next start
+    /// the session is erased locally.
+    @Test func aSignOutThatRefusesSessionReadAfterCommitSucceedsAndErases() async throws {
+        let server = FakeServer()
+        let directory = FileManager.default.temporaryDirectory.appending(path: "reset-signout-boundary-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let (old, _) = try await Self.phones(server, directory: directory)
+        let token = try #require(try old.secrets.read(.session))
+        let id = try #require(PendingSignOuts.id(of: token))
+        // Keep the server from draining the pending sign-out before we inspect the list.
+        await server.fail("/v1/devices/me/push", times: 1000)
+
+        let boundary = CommitBoundary()
+        let writeHook: @Sendable (SecretItem) -> Bool = { item in
+            if case .signOutToken = item {
+                boundary.markCommitted()
+            }
+            return false
+        }
+        let readHook: @Sendable (SecretItem) -> Bool = { item in
+            if case .session = item {
+                return boundary.isCommitted
+            }
+            return false
+        }
+        old.secrets.refusesWrite = writeHook
+        old.secrets.refusesRead = readHook
+
+        try await old.engine.signOut()
+        await old.engine.leavingTask?.value
+
+        old.secrets.refusesWrite = nil
+        old.secrets.refusesRead = nil
+
+        #expect(boundary.isCommitted, "Sign Out did not reach the .keepPending commit boundary")
+        #expect(await old.engine.pendingSignOutIDs() == [id], "the pending sign-out was not listed")
+        #expect(PendingSignOuts.read(in: directory) == [id], "the pending sign-out was not written to disk")
+
+        // Next start on the same durable storage: the session is erased locally.
+        await server.fail("/v1/devices/me/push", times: 0)
+        var config = MessagesEngineConfiguration(
+            server: .dev, directory: directory, clientHeader: "ios/1/1", secrets: old.secrets, transport: server, devAuthSecret: "s"
+        )
+        config.baseURL = Self.base
+        config.accountKeyWait = 0.1
+        config.accountKeyPoll = 0.05
+        config.enrollRetryDelay = nil
+        let restarted = MessagesEngine(config)
+        await restarted.boot()
+        await restarted.checkEndedAccount()
+        await restarted.retryPendingSignOut()
+        #expect(await restarted.session == nil, "the session remained locally after the next start")
+        #expect(try old.secrets.read(.session) == nil, "the session token remained after the next start")
+        #expect(!FileManager.default.fileExists(atPath: directory.appending(path: "session.json").path))
+        #expect(await restarted.pendingSignOutIDs().isEmpty, "the pending sign-out did not drain on the next start")
+    }
+
     /// Sign Out whose new pending sign-out cannot be read back (the Keychain refuses reads of
     /// pending sign-out items): every check is made before Sign Out writes anything, so it
     /// finishes, and the vault has the token (review rx-code18).

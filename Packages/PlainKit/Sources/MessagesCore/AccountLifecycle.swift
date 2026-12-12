@@ -31,9 +31,9 @@ public enum AccountLifecycle {
         case accountOnly
     }
 
-    /// What `.erase` expects to find at the point of mutation. If the session epoch, account,
-    /// session file's token id, or `.session` Keychain item changed meanwhile, `.erase` aborts
-    /// without destroying the newer session.
+    /// What `.revalidateErase` and `.erase` expect to find before mutating. If the session epoch,
+    /// account, session file's token id, or `.session` Keychain item changed meanwhile,
+    /// revalidation aborts without destroying the newer session.
     public struct EraseExpectation: Equatable, Sendable {
         public var account: ID16?
         public var sessionItemTokenID: ID16?
@@ -240,8 +240,13 @@ public enum AccountLifecycle {
         case signOutOnServer(ID16)
         /// Delete `.signOutToken(id)`, clear leftovers, and remove `id` from `signouts.json`.
         case dropPending(ID16)
+        /// Revalidate that the session epoch, account, session file token, and `.session` Keychain
+        /// item still match `expected` before committing a transition (Sign Out's `.keepPending`).
+        case revalidateErase(expected: EraseExpectation)
         /// Erase local Messages state, store, and device items if `expected` still matches.
-        case erase(deleteAccountKey: Bool, expected: EraseExpectation)
+        /// When `checkSessionItem` is false, revalidation checks in-memory epoch, account, and
+        /// session file token without re-reading `.session` (already validated before commit).
+        case erase(deleteAccountKey: Bool, expected: EraseExpectation, checkSessionItem: Bool = true)
         /// Delete Keychain items for a deleted account according to `scope`.
         case deleteEverything(account: ID16, scope: DeletionScope)
         /// Read and validate Start Fresh tokens for `account` (throws `.offline` on unresolved
@@ -502,12 +507,18 @@ public enum AccountLifecycle {
             if let check = state.checkTokenID, check != state.sessionItemTokenID {
                 steps.append(PlannedStep(.ensureHeld(check), onFailure: .abort))
             }
+            let expected = eraseExpectation(for: state)
+            steps.append(PlannedStep(.revalidateErase(expected: expected), onFailure: .abort))
+            let hasPendingCommit: Bool
             if let s = state.session, !s.invalid, let id = state.sessionItemTokenID {
                 steps.append(PlannedStep(.keepPending(id), onFailure: .abort))
+                hasPendingCommit = true
+            } else {
+                hasPendingCommit = false
             }
             steps.append(PlannedStep(
-                .erase(deleteAccountKey: false, expected: eraseExpectation(for: state)),
-                onFailure: .abort
+                .erase(deleteAccountKey: false, expected: expected, checkSessionItem: false),
+                onFailure: hasPendingCommit ? .continueAndOwe : .abort
             ))
             if let check = state.checkTokenID {
                 steps.append(PlannedStep(

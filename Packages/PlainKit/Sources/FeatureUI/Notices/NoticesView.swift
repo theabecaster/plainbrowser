@@ -170,7 +170,10 @@ struct NoticesView: View {
 
     /// What decides each row's shape: its standing and its field's state.
     private var layout: [String] {
-        center.notices.map { "\($0.id)|\(NoticeRules.standing($0))|\(String(describing: center.appeals[$0.id]))" }
+        let standingBan = center.standingBan
+        return center.notices.map {
+            "\($0.id)|\(NoticeRules.standing($0))|\(NoticeRules.showsReversalLine($0, standingBan: standingBan))|\(String(describing: center.appeals[$0.id]))"
+        }
     }
 
     /// An entry that arrives once acknowledged comes in where it belongs; under Reduce Motion it
@@ -372,20 +375,27 @@ struct NoticeStandingView: View {
                     SupportLink(url: environment.supportURL)
                 }
             case .reversed(let restored):
-                VStack(alignment: .leading, spacing: Spacing.xs) {
-                    if notice.kind == .ban {
-                        Text(NoticeWording.accountOpen).font(.subheadline).foregroundStyle(Style.ink)
-                    } else if restored {
-                        Text(NoticeWording.commentBack).font(.subheadline).foregroundStyle(Style.ink)
-                            .accessibilityIdentifier("notice.back")
-                    }
-                    if let note = notice.appeal?.note, !note.isEmpty {
-                        Text("“\(note)”").font(.subheadline).foregroundStyle(Style.inkSecondary)
-                            .accessibilityIdentifier("notice.note")
-                    }
-                    if notice.kind != .ban, !restored {
-                        // Reversed, the comment not back (its thread expired): no entry is a dead end.
-                        SupportLink(url: environment.supportURL)
+                let showsLine = NoticeRules.showsReversalLine(notice, standingBan: center.standingBan)
+                let hasNote = notice.appeal?.note?.isEmpty == false
+                let showsSupport = notice.kind != .ban && !restored
+                if showsLine || hasNote || showsSupport {
+                    VStack(alignment: .leading, spacing: Spacing.xs) {
+                        if showsLine {
+                            if notice.kind == .ban {
+                                Text(NoticeWording.accountOpen).font(.subheadline).foregroundStyle(Style.ink)
+                            } else {
+                                Text(NoticeWording.commentBack).font(.subheadline).foregroundStyle(Style.ink)
+                                    .accessibilityIdentifier("notice.back")
+                            }
+                        }
+                        if let note = notice.appeal?.note, !note.isEmpty {
+                            Text("“\(note)”").font(.subheadline).foregroundStyle(Style.inkSecondary)
+                                .accessibilityIdentifier("notice.note")
+                        }
+                        if showsSupport {
+                            // Reversed, the comment not back (its thread expired): no entry is a dead end.
+                            SupportLink(url: environment.supportURL)
+                        }
                     }
                 }
             case .reviewed:
@@ -407,6 +417,7 @@ struct NoticeStandingView: View {
         // Under Reduce Motion the screen it sits in crossfades instead (Notices' list, the banned
         // Passport), so nothing here moves.
         .animation(reduceMotion ? nil : Motion.reveal, value: NoticeRules.standing(notice))
+        .animation(reduceMotion ? nil : Motion.reveal, value: NoticeRules.showsReversalLine(notice, standingBan: center.standingBan))
     }
 }
 

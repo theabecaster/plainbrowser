@@ -135,6 +135,33 @@ import Testing
         #expect(NoticeRules.standing(Self.entry(.report, state: .closed, outcome: .acted)) == .reviewed)
     }
 
+    @Test func aClosedEntryKeepsItsUpheldAnswer() {
+        let appeal = ModerationNotice.Appeal(
+            state: .upheld, at: Self.now, answeredAt: Self.now.addingTimeInterval(60), answer: .rule, note: "Still spam."
+        )
+        var closedUpheld = Self.entry(.comment, .removed, state: .closed)
+        closedUpheld.appeal = appeal
+        #expect(NoticeRules.standing(closedUpheld) == .answered(appeal))
+        #expect(NoticeRules.standing(Self.entry(.comment, .removed, state: .closed)) == .support)
+        #expect(NoticeRules.standing(Self.entry(.comment, .removed, state: .closed, appeal: .withdrawn)) == .support)
+        #expect(NoticeRules.standing(Self.entry(.comment, .removed, state: .unknown("archived"), appeal: .upheld)) == .support)
+    }
+
+    @Test func aReversedBanSaysOpenOnlyWhileNoBanStands() {
+        let reversedBan = Self.entry(.ban, state: .reversed)
+        let standingBan = Self.entry(.ban, state: .active)
+        let otherReversedBan = Self.entry(.ban, state: .reversed)
+        #expect(NoticeRules.showsReversalLine(reversedBan, standingBan: nil))
+        #expect(!NoticeRules.showsReversalLine(reversedBan, standingBan: standingBan))
+        #expect(NoticeRules.showsReversalLine(reversedBan, standingBan: otherReversedBan))
+        var sameIDBan = standingBan
+        sameIDBan.id = reversedBan.id
+        #expect(NoticeRules.showsReversalLine(reversedBan, standingBan: sameIDBan))
+        #expect(!NoticeRules.showsReversalLine(standingBan, standingBan: nil))
+        #expect(NoticeRules.showsReversalLine(Self.entry(.comment, .removed, state: .reversed, restored: true), standingBan: standingBan))
+        #expect(!NoticeRules.showsReversalLine(Self.entry(.comment, .removed, state: .reversed, restored: false), standingBan: nil))
+    }
+
     @Test func anAppealNamesItsDecisionsPhase() {
         #expect(Self.entry(.ban).appealPhase == "ban")
         #expect(Self.entry(.comment, .hidden).appealPhase == "hidden")

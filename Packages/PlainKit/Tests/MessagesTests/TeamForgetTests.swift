@@ -427,6 +427,24 @@ import Testing
         await stop(p, back, ana2)
     }
 
+    /// Codex r30: after a relaunch with the same account, the engine's gate is open before the
+    /// account's first event, so a help chat reads its saved log and can save again.
+    @MainActor @Test func aRelaunchedAccountOpensItsHelpLog() async throws {
+        let p = try await phones()
+        let (folder, file) = try await helpLog(p)
+        try await p.ana.engine.closeForTest()
+        await p.ana.probe.stop()
+
+        let back = try await launch(p.server, p.anaSecrets, p.directory, p.sleep, p.clock, p.anchor)
+        let service = MessagesService(backend: back.engine)
+        service.teamHelpDirectory = folder
+        try await eventually("the account is ready") { await MainActor.run { service.account.isReady } }
+        let (data, lease) = await service.teamLog.open(file, account: service.teamLog.account)
+        #expect(data != nil, "the saved help log was not read after the relaunch")
+        #expect(lease > 0, "the help chat cannot save after the relaunch")
+        await stop(p, back)
+    }
+
     /// Review r21: the help log cannot be removed (here a folder the phone may not write; on a
     /// phone, a file-system error). The erase stays owed, and once the removal can work, a retry
     /// erases the log with no new delete (review r24).

@@ -311,14 +311,26 @@ public actor TeamLogStore {
         return remover(url)
     }
 
-    /// The help chat was deleted (the engine's event; the service has closed the chats on screen),
-    /// before its erase is read: every lease ends, waiting or not, and nothing held is saved: all of
-    /// it is from before the delete (r24). An erase step under way stops; the next reads this
+    /// The help chat was deleted (the engine's event), before its erase runs. With the delete's
+    /// erase token, every lease from before that delete ends (valid ones, and those waiting on an
+    /// older erase), with their held writes; a chat opened since the delete keeps its lease, also
+    /// when the event comes late (Codex r30). With none (the engine cannot say), every lease
+    /// ends and nothing held is saved (r24). An erase step under way stops; the next reads this
     /// delete. Then `eraseIfOwed`.
-    public func deleted(_ url: URL) {
-        files[url] = Leases()
+    ///
+    /// - Returns: the leases that ended: the service closes their chats.
+    @discardableResult
+    public func deleted(_ url: URL, through token: String? = nil) -> Set<Int> {
+        let before = files[url] ?? Leases()
+        if let token {
+            _ = owe(url, token: token)
+        } else {
+            files[url] = Leases()
+        }
         changes += 1
         generation += 1
+        let after = files[url] ?? Leases()
+        return before.valid.union(before.pending.keys).subtracting(after.valid.union(after.pending.keys))
     }
 
     /// Erases the log if the engine owes it (after a delete, here or on another phone, or at

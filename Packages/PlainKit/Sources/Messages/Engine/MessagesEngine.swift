@@ -435,6 +435,8 @@ actor MessagesEngine: MessagesBackend {
     private func addContinuation(_ key: UUID, _ continuation: AsyncStream<MessagesBackendEvent>.Continuation) async {
         continuations[key] = continuation
         await boot()
+        // A restored account is ready before its first event: the help log opens (Codex r30).
+        if accountState.isReady { teamLogGate?.admit() }
         continuation.yield(.account(accountState))
         continuation.yield(.connection(connection))
         continuation.yield(.signInMethod(session.flatMap { SignInMethod(rawValue: $0.method) }))

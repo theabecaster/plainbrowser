@@ -265,9 +265,9 @@ struct TeamHelpLogRemovalTests {
         let engine = SuspendingEngine()
         let removal = Removal()
         let world = ChatWorld()
-        func makeStore() -> TeamLogStore {
+        func makeStore(open: Bool = true) -> TeamLogStore {
             TeamLogStore(
-                eraseState: { await engine.state() }, acknowledge: { await engine.acknowledge($0) }, remover: { removal.remove($0) },
+                gate: TeamLogGate(open: open), eraseState: { await engine.state() }, acknowledge: { await engine.acknowledge($0) }, remover: { removal.remove($0) },
                 openRetries: [.milliseconds(1)], eraseRetries: [.milliseconds(1)]
             )
         }
@@ -279,9 +279,30 @@ struct TeamHelpLogRemovalTests {
             { leases in world.closeByErase(leases, store: id) }
         }
         func fail(_ what: String) -> String { "\(what) (ops \(trace.joined(separator: ",")))" }
+        /// Delete events not yet delivered.
+        var events = 0
+        /// The service on a delete's event (MessagesService.teamChatDeleted): the log's owner ends
+        /// the leases from before the delete the engine owes, and the service closes those chats
+        /// and the chats still opening; then the erase.
+        func deliver() {
+            let now = store, id = storeID, close = closer(storeID)
+            world.queue {
+                switch await engine.peek() {
+                case .owed(let token):
+                    let ended = await now.deleted(file, through: token)
+                    await world.closeByEvent(ended.union([0]), serial: TeamEraseToken.serial(token), store: id, file: file)
+                case .none:
+                    break
+                case .unknown:
+                    await now.deleted(file)
+                    await world.closeAll(store: now, storeID: id, file: file)
+                }
+                await now.eraseIfOwed(file, close: close)
+            }
+        }
 
         for _ in 0..<steps {
-            let op = rng.next() % 12
+            let op = rng.next() % 13
             trace.append("\(op)")
             switch op {
             case 0, 1:
@@ -295,18 +316,27 @@ struct TeamHelpLogRemovalTests {
                 if let chat = world.live(store: storeID) { world.release(chat, store: store, file: file) }
             case 4:
                 // A delete, here or on another phone: the engine owes the erase under a new token,
-                // every chat so far held the deleted chat, and the service, on the engine's event
-                // (most times), closes the chats and tells the store before the erase.
-                // The service queues its calls on the store (inTeamLog); chats open after them.
+                // and every chat so far held the deleted chat. The engine's event reaches the
+                // service now, later (chats may open and write before it, Codex r30), or never
+                // (the erase then runs from the account's ready).
                 deletes += 1
                 await engine.owe(TeamEraseToken.make(serial: deletes, id: "d\(deletes)"))
                 world.deleteAll()
-                let now = store, close = closer(storeID)
-                if rng.next() % 4 != 0 {
-                    world.closeAll(store: store, storeID: storeID, file: file)
-                    world.queue { await now.deleted(file) }
+                switch rng.next() % 4 {
+                case 0:
+                    let now = store, close = closer(storeID)
+                    world.queue { await now.eraseIfOwed(file, close: close) }
+                case 1:
+                    events += 1
+                default:
+                    deliver()
                 }
-                world.queue { await now.eraseIfOwed(file, close: close) }
+            case 12:
+                // A delete's event that came late.
+                if events > 0 {
+                    events -= 1
+                    deliver()
+                }
             case 5, 6, 7:
                 await engine.resume(rng.next())
             case 8:
@@ -320,6 +350,11 @@ struct TeamHelpLogRemovalTests {
                 // closes the gate and removes the files; later the service closes the chats, moves
                 // the turn and queues the retire; the sign-in opens the gate, before or after the
                 // service hears of the sign-out (Codex r29).
+                // The service hears of every delete before the sign-out.
+                while events > 0 {
+                    events -= 1
+                    deliver()
+                }
                 store.gate.leave(close: true)
                 try? FileManager.default.removeItem(at: account)
                 world.signedOut()
@@ -342,7 +377,10 @@ struct TeamHelpLogRemovalTests {
                 await world.queued?.value
                 await store.retire()
                 world.relaunched()
-                store = makeStore()
+                events = 0
+                // The engine's gate starts closed and opens before the account's first event.
+                store = makeStore(open: false)
+                store.gate.admit()
                 storeID += 1
                 await store.eraseIfOwed(file, close: closer(storeID))
             default:
@@ -489,6 +527,8 @@ private actor SuspendingEngine {
     }
 
     func owe(_ owed: String) { token = owed }
+    /// The record now, without waiting (the service's read on a delete's event).
+    func peek() -> TeamHelpEraseState { token.map { .owed($0) } ?? .none }
     func failNext(_ count: Int) { failReads = count }
     func dropNextAck() { dropAcks = 1 }
 }
@@ -520,6 +560,8 @@ private final class Removal: @unchecked Sendable {
         var closed = false
         /// Opened after the last delete, sign-out and relaunch.
         var fresh = true
+        /// Deletes made before it opened.
+        var seen = 0
     }
 
     private(set) var chats: [Int: Chat] = [:]
@@ -556,7 +598,7 @@ private final class Removal: @unchecked Sendable {
         mustStayGone = false
         nextID += 1
         let id = nextID
-        chats[id] = Chat(id: id, store: storeID)
+        chats[id] = Chat(id: id, store: storeID, seen: commits)
         let gone = deleted
         // As TeamChat does: the account's turn and the service's queue are taken when the chat is
         // made; the open runs in its own task after that queue, and may reach the store after a
@@ -598,8 +640,23 @@ private final class Removal: @unchecked Sendable {
         tasks.append(Task { await store.release(file, lease: lease) })
     }
 
+    /// Deletes made so far.
+    private var commits = 0
+
+    /// A delete's event closes the chats holding these leases (0: still opening). A chat that
+    /// opened after that delete, with a lease, is never closed by it (Codex r30).
+    func closeByEvent(_ leases: Set<Int>, serial: UInt64, store: Int, file: URL) {
+        for chat in chats.values where chat.store == store && !chat.closed && leases.contains(chat.lease) {
+            if chat.lease > 0, UInt64(chat.seen) >= serial {
+                failure = "chat \(chat.id), opened after delete \(serial), was closed by its event"
+            }
+            chats[chat.id]?.closed = true
+        }
+    }
+
     /// A delete: every chat so far held the deleted chat.
     func deleteAll() {
+        commits += 1
         deleted.formUnion(chats.keys)
         for id in chats.keys { chats[id]?.fresh = false }
     }

@@ -376,6 +376,7 @@ extension MessagesEngine {
         // launch): no spinner takes the choice away.
         let asked = session.keyAsked == true && !replaceKey && setupStep == .keyMissing
         if !asked { setSetupStep(.publishing) }
+        if accountState.isReady { teamLogGate?.admit() }
         emit(.account(accountState))
         let current: Wire.DevicesResponse = try await api.call("GET", "/v1/accounts/\(account.uuidString)/devices", token: token)
         try stillCurrent(epoch, token)

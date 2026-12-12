@@ -46,17 +46,32 @@ extension MessagesService {
         teamHelpDirectory?.appending(path: "\(account.lowercased()).json")
     }
 
-    /// The engine's event for a delete of the chat, here or on another phone: the help chats held
-    /// here close now, before the erase is read, so a store that cannot be read for a while never
-    /// keeps a deleted chat on screen or saving (reviews r24, r25). The log's owner ends every lease
-    /// from before the delete, then erases the log.
+    /// The engine's event for a delete of the chat, here or on another phone. The log's owner ends
+    /// every lease from before the delete and the service closes those chats, and the chats still
+    /// opening; a chat opened since the delete stays open, also when the event comes late (Codex
+    /// r30). While the engine cannot say, every chat closes (reviews r24, r25). A chat from before
+    /// the delete saves nothing meanwhile: a write lands only while no erase is owed. Then the log
+    /// is erased.
     func teamChatDeleted() {
-        onTeamChatCleared?(nil)
-        guard let id = account.account?.id, let url = teamHelpLogURL(account: id) else { return }
+        guard let id = account.account?.id, let url = teamHelpLogURL(account: id) else {
+            onTeamChatCleared?(nil)
+            return
+        }
         let retries = teamHelpEraseRetries
         let close = teamChatCloser
-        inTeamLog { log in
-            await log.deleted(url)
+        let closeAll: @MainActor @Sendable () -> Void = { [weak self] in self?.onTeamChatCleared?(nil) }
+        inTeamLog { [backend] log in
+            switch await backend.teamHelpEraseState() {
+            case .owed(let token):
+                let ended = await log.deleted(url, through: token)
+                await close(ended.union([0]))
+            case .none:
+                // Erased already (a launch or sign-in ran it): its steps ended every older lease.
+                break
+            case .unknown:
+                await log.deleted(url)
+                await closeAll()
+            }
             await log.eraseIfOwed(url, retries: retries, close: close)
         }
     }

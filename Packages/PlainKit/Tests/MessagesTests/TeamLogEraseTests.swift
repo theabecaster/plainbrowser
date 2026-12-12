@@ -175,6 +175,8 @@ import Testing
         await store.erased()
         #expect(world.acks == ["1.a", "2.b"])
         #expect(read(file) == nil, "a chat from before the newer delete was let save")
+        // Codex r31: that chat closes; it never stays on screen unable to save.
+        #expect(world.closes.contains { $0.contains(lease) }, "the chat waiting on the older delete was not closed")
     }
 
     /// Review r26: delete 1 is acknowledged; the step that reads "none" waits while delete 2

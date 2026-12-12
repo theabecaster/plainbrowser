@@ -409,6 +409,12 @@ struct TeamHelpLogRemovalTests {
         if world.mustStayGone, FileManager.default.fileExists(atPath: account.path) {
             return fail("the signed-out account's log came back, at the end")
         }
+        // Every chat still on screen can save (Codex r31): none was left open by a delete.
+        for chat in world.chats.values where chat.store == storeID && !chat.closed {
+            if !(await store.holds(file, lease: chat.lease)) {
+                return fail("chat \(chat.id) is still open but cannot save (lease \(chat.lease))")
+            }
+        }
         for chat in world.chats.values where chat.fresh && chat.store == storeID && world.closedByErase.contains(chat.id) {
             return fail("chat \(chat.id), opened after the last delete, was closed by an erase")
         }

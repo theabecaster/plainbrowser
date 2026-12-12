@@ -363,6 +363,11 @@ public actor TeamLogStore {
     /// Whether an erase is under way (tests).
     public var isErasing: Bool { eraseTask != nil }
 
+    /// Whether `lease` may still save, now or once the erase it waits on is done (tests).
+    public func holds(_ url: URL, lease: Int) -> Bool {
+        files[url]?.valid.contains(lease) == true || files[url]?.pending[lease] != nil
+    }
+
     /// Waits until no erase is under way (tests).
     public func erased() async {
         while let task = eraseTask { await task.value }
@@ -431,14 +436,16 @@ public actor TeamLogStore {
         }
     }
 
-    /// An erase is owed under `token`: every valid lease ends (returned, so their chats close),
-    /// and so do leases waiting on an older erase.
+    /// An erase is owed under `token`: every valid lease ends, and so do leases waiting on an
+    /// older erase; all of them are returned, so their chats close (Codex r31: a chat waiting on
+    /// an older delete never stays on screen unable to save).
     private func owe(_ url: URL, token: String) -> Set<Int> {
         var leases = files[url] ?? Leases()
-        let ended = leases.valid
+        var ended = leases.valid
         leases.valid = []
         // Chats opened while this delete or a newer one is owed keep their leases (review r27).
         let serial = TeamEraseToken.serial(token)
+        ended.formUnion(leases.pending.filter { TeamEraseToken.serial($0.value) < serial }.keys)
         leases.pending = leases.pending.filter { TeamEraseToken.serial($0.value) >= serial }
         leases.held = leases.held.filter { TeamEraseToken.serial($0.key) >= serial }
         files[url] = leases

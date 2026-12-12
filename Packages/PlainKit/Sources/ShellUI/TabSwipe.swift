@@ -302,7 +302,12 @@ final class TabSwipe: NSObject, UIGestureRecognizerDelegate {
         if browser.presentedViewController != nil { return "presented" }
         if browser.isEditingAddress { return "editing" }
         if browser.collapseProgress != 0 { return "collapsed" }
-        if !browser.acceptsBarGestures { return "gestures" }
+        if !browser.acceptsBarGestures {
+            if browser.sheetUI.isLaidOutOpen { return "gestures-sheet" }
+            if browser.isShowingGallery { return "gestures-gallery" }
+            if browser.isChromeCollapsed { return "gestures-collapsing" }
+            return "gestures-rules"
+        }
         if !browser.rules.swipeUpOpensGallery { return "rule" }
         if galleryTransition != nil { return "transition" }
         return nil

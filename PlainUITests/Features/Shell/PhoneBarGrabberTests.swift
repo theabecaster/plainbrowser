@@ -348,51 +348,60 @@ final class PhoneBarGrabberTests: XCTestCase {
                       "the next tab is the next try: \(events(log, since: next))")
     }
 
-    /// It never costs a touch: a hold on a link that lands 50, 150 or 300 ms into the motion is
-    /// the page's, and opens the link's menu. The app logs where in the motion each touch landed
-    /// (`hint-touch-<ms>`); the test aims each hold from the last landing until one is within
-    /// 40 ms of its mark. Every hold, on the mark or not, must open the menu.
+    /// It never costs a touch: a hold on a link that lands early, midway or late in the motion's
+    /// rise (`FixedChoices.switcherHintRise`, 0.32 s) is the page's, and opens the link's menu.
+    /// The app logs where in the motion each touch landed (`hint-touch-<ms>`). A synthesized hold
+    /// lands 0 to 300 ms later than asked (measured 2026-12-11 on se, 17 and Pro Max), so the test
+    /// cannot place one to the millisecond: it aims each try at the band still missing, from the
+    /// lateness seen so far, until a landing falls in each band: under 100 ms, 100 to 220 ms, 220
+    /// to 400 ms. Every hold, in a band or not, must open the menu and leave nothing lifted.
     func testAHoldDuringTheTaughtMotionIsThePages() throws {
-        // Up to five launches for each of three marks, about 12 s each: more than the default 2 min.
+        // Up to fifteen launches, about 12 s each: more than the default 2 min.
         executionTimeAllowance = 300
+        let bands: [(name: String, range: Range<Double>)] = [("early", 0..<100), ("midway", 100..<220), ("late", 220..<400)]
+        var covered = Set<String>()
+        var lateness: [Double] = []
         var landings: [String] = []
-        for target in [50.0, 150.0, 300.0] {
-            // The tap on Open in Background returns about as the menu goes; the settle is 1 s.
-            var delay = 0.95 + target / 1000
-            var hit = false
-            for _ in 0..<5 where !hit {
-                let app = try launch(["-PlainSwitcherHint", "-PlainUITestNoMenuDrag", "-PlainSwitcherHintSettle", "1"])
-                try open(app, "/a", "Page A")
-                let log = log(app)
-                let link = app.webViews.links["Go to B"]
-                XCTAssertTrue(link.waitFor(timeout: 5))
-                let frame = link.frame
-                let point = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: frame.midX, dy: frame.midY))
-                let before = count(log)
-                openBInBackground(app)
-                // The sleep stays on purpose: the delay is what this test aims (a hold at a set
-                // time into the motion), not a wait for something to happen.
-                Thread.sleep(forTimeInterval: max(0, delay))
-                point.press(forDuration: 1.2)
-                let opened = app.buttons["linkMenu.openInBackground"].waitFor(timeout: 4)
-                let seen = events(log, since: before)
-                let landed = seen.compactMap { $0.hasPrefix("hint-touch-") ? Double($0.dropFirst("hint-touch-".count)) : nil }.first
-                landings.append("aim \(Int(target)) ms, waited \(Int(delay * 1000)) ms: \(landed.map { "landed \(Int($0)) ms" } ?? "no landing") \(seen)")
-                print("HOLD AIM \(landings.last ?? "")")
-                XCTAssertTrue(opened, "a hold on the link opens its menu (\(landings.last ?? ""))")
-                assertNothingLeftLifted(seen)
-                if let landed {
-                    hit = abs(landed - target) <= 40
-                    delay += (target - landed) / 1000
-                } else if seen.contains("rest-shown") {
-                    delay -= 0.25
-                } else {
-                    delay += 0.2
-                }
-                app.terminate()
+        for _ in 0..<15 {
+            guard let band = bands.first(where: { !covered.contains($0.name) }) else { break }
+            let mid = (band.range.lowerBound + band.range.upperBound) / 2
+            // The motion starts about as the tap on Open in Background returns (its menu's fade and
+            // the 1 s settle run during the tap): the wait is the band's middle less the lateness.
+            let late = lateness.isEmpty ? 100 : lateness.reduce(0, +) / Double(lateness.count)
+            let delay = max(0, (mid - late) / 1000)
+            let app = try launch(["-PlainSwitcherHint", "-PlainUITestNoMenuDrag", "-PlainSwitcherHintSettle", "1"])
+            try open(app, "/a", "Page A")
+            let log = log(app)
+            let link = app.webViews.links["Go to B"]
+            XCTAssertTrue(link.waitFor(timeout: 5))
+            let frame = link.frame
+            let point = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: frame.midX, dy: frame.midY))
+            let before = count(log)
+            openBInBackground(app)
+            // The sleep stays on purpose: the delay is what this test aims (a hold at a set
+            // time into the motion), not a wait for something to happen.
+            Thread.sleep(forTimeInterval: delay)
+            point.press(forDuration: 1.2)
+            let opened = app.buttons["linkMenu.openInBackground"].waitFor(timeout: 4)
+            let seen = events(log, since: before)
+            let landed = seen.compactMap { $0.hasPrefix("hint-touch-") ? Double($0.dropFirst("hint-touch-".count)) : nil }.first
+            landings.append("aim \(band.name), waited \(Int(delay * 1000)) ms: \(landed.map { "landed \(Int($0)) ms" } ?? "no landing") \(seen)")
+            print("HOLD AIM \(landings.last ?? "")")
+            XCTAssertTrue(opened, "a hold on the link opens its menu (\(landings.last ?? ""))")
+            assertNothingLeftLifted(seen)
+            if let landed {
+                lateness.append(landed - delay * 1000)
+                if let hit = bands.first(where: { $0.range.contains(landed) }) { covered.insert(hit.name) }
+            } else if seen.contains("rest-shown") {
+                // The motion was over before the hold landed: it came later than thought.
+                lateness.append(late + 300)
+            } else {
+                // No motion before the hold: it came earlier than thought.
+                lateness.append(late - 200)
             }
-            XCTAssertTrue(hit, "a hold \(Int(target)) ms into the motion: \(landings)")
+            app.terminate()
         }
+        XCTAssertEqual(covered.count, bands.count, "a hold in each band of the motion: \(landings)")
         let note = XCTAttachment(string: landings.joined(separator: "\n"))
         note.name = "holds during the taught motion"
         note.lifetime = .keepAlways

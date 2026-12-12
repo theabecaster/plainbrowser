@@ -597,7 +597,7 @@ extension World {
             serverTake(p, accepted: accepted, replyLost: lost, cfg, &cov)
         case .takeTap(let p):
             let w = phones[p].waiting.removeFirst()
-            takeTap(p, w.lc, w.value, moment: w.moment, at: w.at, fired: w.fired, fromRow: w.fromRow, cfg, &cov)
+            takeTap(p, w.lc, w.value, moment: w.moment, at: w.at, fired: w.fired, rang: w.rang, fromRow: w.fromRow, cfg, &cov)
             cov.hit("R5.waitingTapTaken")
         case .fire(let p):
             fire(p, cfg, &cov)
@@ -940,7 +940,7 @@ extension World {
         // R1 (3), round 7: the process knew a removal was owed and died before making it.
         // Round 12: the witness is written by this event from the oracle (a ring now would be
         // wrong: a stop, a change, a +5, the grace, the words), with no removal issued for it.
-        if runs(p), phones[p].trace.removalsOut == 0, let r = phones[p].request, ringWrong(p, r, cfg) != nil {
+        if runs(p), phones[p].trace.removalsOut == 0, let r = phones[p].request, ringWrong(p, r, cfg, atFire: true) != nil {
             phones[p].request?.diedOwing = true
             cov.hit("R1.3.diedOwingRemoval")
         }
@@ -1104,8 +1104,9 @@ extension World {
         // R5 design (b): a Can't that arrives while a local card start is in flight waits for it
         // (it removes the reminder at once), and every tap after it waits behind it, in order.
         if cfg.cantWaitsForStarts, signedInR(p), !phones[p].waiting.isEmpty || (v == .cant && startInFlight(p)) {
+            let rang = v == .cant && phones[p].deliveredRow != nil
             let fired = v == .cant ? cantFirstRemoval(p, cfg, &cov) : false
-            phones[p].waiting.append(WaitingTap(lc: lc, value: v, moment: now(p), at: server.now, fired: fired, fromRow: fromRow))
+            phones[p].waiting.append(WaitingTap(lc: lc, value: v, moment: now(p), at: server.now, fired: fired, rang: rang, fromRow: fromRow))
             cov.hit("R5.tapWaitsForStart")
             return
         }
@@ -1144,7 +1145,7 @@ extension World {
     }
 
     /// Plain takes a tap: its intake (§13.7), at the moment it arrived.
-    mutating func takeTap(_ p: Int, _ lc: Int, _ v: Ans, moment n: Int?, at: Int, fired: Bool = false, fromRow: Bool = false, _ cfg: Config,
+    mutating func takeTap(_ p: Int, _ lc: Int, _ v: Ans, moment n: Int?, at: Int, fired: Bool = false, rang: Bool = false, fromRow: Bool = false, _ cfg: Config,
                           _ cov: inout Coverage) {
         phones[p].taken.append(lc)
         guard signedInR(p) else {
@@ -1159,6 +1160,8 @@ extension World {
                                           gap: phones[p].historyIncomplete, unreadAtTap: phones[p].stored & 1 == 0, fromRow: fromRow,
                                           takenAt: server.now))
         var firedNow = false
+        // Round 12, G8: the delivered row this Can't takes (now, or at its arrival) is its ring.
+        let rangNow = rang || (v == .cant && phones[p].deliveredRow != nil)
         if v == .cant {
             // The stop's first removal comes before anything else, without the lock (§13.7): a
             // process killed after it has removed the reminder; one killed before it never took
@@ -1192,7 +1195,7 @@ extension World {
         // The Can't's journal append and its reminder record are one write (round 6): an armed
         // reminder it removed is none (a newer In arms it again), or consumed when it had fired.
         // An action on the delivered reminder's row is that reminder's ring (round 12, G8).
-        if v == .cant { recordResult(p, .removed(.fired, fired: fired || firedNow, rang: fromRow), byOp: false, cfg) }
+        if v == .cant { recordResult(p, .removed(.fired, fired: fired || firedNow, rang: fromRow || rangNow), byOp: false, cfg) }
         if phones[p].record != nil || !cardsOfR(p).isEmpty {
             writeRecord(p, cfg)
             phones[p].tapRev = phones[p].record?.rev ?? 0

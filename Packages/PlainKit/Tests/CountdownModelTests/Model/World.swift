@@ -660,6 +660,8 @@ struct WaitingTap: Hashable, Sendable {
     var at: Int
     /// A Can't's first removal at arrival saw evidence that the reminder fired.
     var fired = false
+    /// Round 12: that first removal took the delivered reminder's row (it rang, G8).
+    var rang = false
     /// Round 9: made on the delivered reminder's row (a notification action), not in the app.
     var fromRow = false
 }

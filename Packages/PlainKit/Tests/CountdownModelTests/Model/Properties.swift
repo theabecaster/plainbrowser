@@ -698,18 +698,21 @@ extension World {
     /// that ends Wants (`historyWants`), an add made for an end before the one stored (a +5
     /// read: it would ring early), a second ring, the late grace past, or a record written
     /// consumed (`Trace.consumed`, written at the record's write). Nil: a ring would be right.
-    func ringWrong(_ p: Int, _ r: Request, _ cfg: Config) -> String? {
+    /// `atFire`: judged on Plain's clock at the request's own fire moment (a crash asks whether
+    /// the ring it leaves behind will be wrong), else now (the fire event).
+    func ringWrong(_ p: Int, _ r: Request, _ cfg: Config, atFire: Bool = false) -> String? {
         let ph = phones[p]
         let rep = replay(ph.stored, cfg)
+        let clock = atFire ? now(p).map { r.fire + ($0 - server.now) } : now(p)
         if !r.redacted && rep.hidden { return "rang with the words of a hidden message" }
         if expectedStop(p, cfg) || ph.nseMark || (rep.held && historyWants(p, cfg) != true) {
             return "rang after a stop, an NSE mark, or a change this phone had processed"
         }
-        if rep.held, r.end < rep.end, now(p).map({ $0 < rep.end }) ?? true {
+        if rep.held, r.end < rep.end, clock.map({ $0 < rep.end }) ?? true {
             return "rang before the end this phone had stored (a +5 it had read)"
         }
         if ph.rings >= 1 { return "rang twice" }
-        if rep.held, let n = now(p), n >= rep.end + cfg.grace { return "rang past the late grace" }
+        if rep.held, let n = clock, n >= rep.end + cfg.grace { return "rang past the late grace" }
         if ph.trace.consumed { return "rang after the reminder was consumed (G8)" }
         return nil
     }

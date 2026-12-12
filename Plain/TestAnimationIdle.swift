@@ -98,6 +98,17 @@ enum TestAnimationIdle {
     /// the ledger observed every UIKit animation start in the process; a late fallback install
     /// suppresses synthetic stops for the whole run so an unseen start cannot cause over-reporting.
     private static var installedBeforeLaunch = false
+    /// Running sum of `open` across live ledgers, used only for probe logging.
+    private static var countedOpenTotal = 0
+    private static var loggedNotifier = false
+    private static var countedStopLogs = 0
+    private static let countedStopLogLimit = 50
+
+    private enum StopKind: Sendable {
+        case uncounted
+        case counted
+        case ignored
+    }
 
     /// The open starts of one animation state; freed with it.
     private final class Ledger {
@@ -142,8 +153,28 @@ enum TestAnimationIdle {
         let originalStop = unsafeBitCast(method_getImplementation(stop), to: Stop.self)
         let stopBlock: @convention(block) (AnyObject, CAAnimation?, Bool) -> Void = { object, animation, finished in
             nonisolated(unsafe) let stateObject = object
-            MainActor.assumeIsolated { didStop(stateObject) }
+            let probeStop: (kind: StopKind, before: Bool?)? = MainActor.assumeIsolated {
+                let kind = didStop(stateObject)
+                guard IdleProbe.isRunning else { return nil }
+                switch kind {
+                case .uncounted:
+                    return (kind, IdleProbe.xctestBusy())
+                case .counted:
+                    guard countedStopLogs < countedStopLogLimit else { return nil }
+                    countedStopLogs += 1
+                    return (kind, IdleProbe.xctestBusy())
+                case .ignored:
+                    return nil
+                }
+            }
             originalStop(object, stopSelector, animation, finished)
+            if let probeStop {
+                MainActor.assumeIsolated {
+                    let after = IdleProbe.xctestBusy()
+                    let label = probeStop.kind == .uncounted ? "uncounted stop" : "counted stop"
+                    IdleProbe.note("ledger: \(label): xctest busy \(formatBusy(probeStop.before)) -> \(formatBusy(after)), counted open total \(countedOpenTotal)")
+                }
+            }
         }
         method_setImplementation(stop, imp_implementationWithBlock(stopBlock))
     }
@@ -183,6 +214,9 @@ enum TestAnimationIdle {
             xctestCounts = true
             IdleProbe.note("ledger: XCTest's wrapper is in the chain; counting from here")
         }
+        if !loggedNotifier, xctestCounts || xctestStops {
+            logNotifierOnce()
+        }
         let ledger = objc_getAssociatedObject(state, &ledgerKey) as? Ledger ?? {
             let made = Ledger()
             objc_setAssociatedObject(state, &ledgerKey, made, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
@@ -190,17 +224,21 @@ enum TestAnimationIdle {
         }()
         if xctestCounts {
             ledger.open += 1
+            countedOpenTotal += 1
         } else {
             ledger.uncounted += 1
             uncountedOutstanding += 1
         }
     }
 
-    private static func didStop(_ state: AnyObject) {
+    private static func didStop(_ state: AnyObject) -> StopKind {
         if !xctestStops, isXCTestOutermost(stopSelector) {
             // XCTest's stop wrapper is the outermost, so it sees this stop and every one after it.
             xctestStops = true
             IdleProbe.note("ledger: XCTest's stop wrapper is in the chain")
+        }
+        if !loggedNotifier, xctestCounts || xctestStops {
+            logNotifierOnce()
         }
         let ledger = objc_getAssociatedObject(state, &ledgerKey) as? Ledger
         if let ledger {
@@ -215,11 +253,12 @@ enum TestAnimationIdle {
                     IdleProbe.note("ledger: unmatched stop for uncounted start; deficit now \(xctestDeficit), uncounted outstanding \(uncountedOutstanding)")
                 }
                 schedulePendingFlush()
-                return
+                return xctestStops ? .uncounted : .ignored
             }
             if ledger.open > 0 {
                 ledger.open -= 1
-                return
+                countedOpenTotal -= 1
+                return .counted
             }
         }
         // No ledger, or a ledger with neither `uncounted` nor `open` starts left. Because
@@ -234,7 +273,9 @@ enum TestAnimationIdle {
             xctestDeficit += 1
             let reason = ledger == nil ? "no ledger" : "no recorded start"
             IdleProbe.note("ledger: unmatched stop (\(reason)); deficit now \(xctestDeficit)")
+            return .uncounted
         }
+        return .ignored
     }
 
     /// Runs on a later main-queue turn when a state's `Ledger` is freed: releases any remaining
@@ -242,6 +283,9 @@ enum TestAnimationIdle {
     /// see their stop) and reports any remaining `open` starts (plus any carried `pendingSynthetic`
     /// that is now unblocked).
     private static func didFree(open: Int, uncounted: Int) {
+        if open > 0 {
+            countedOpenTotal -= open
+        }
         if uncounted > 0 {
             uncountedOutstanding -= uncounted
             IdleProbe.note("ledger: freed state released \(uncounted) uncounted (outstanding now \(uncountedOutstanding))")
@@ -320,6 +364,75 @@ enum TestAnimationIdle {
         if pendingSynthetic > 0 { details.append("held \(pendingSynthetic) against \(uncountedOutstanding) uncounted") }
         let detail = details.isEmpty ? "" : " (\(details.joined(separator: ", ")))"
         IdleProbe.note("ledger: \(origin)\(detail); reported \(told) stops, xctest busy \(before) then \(ask(notifier, inProgress))")
+    }
+
+    private static func formatBusy(_ value: Bool?) -> String {
+        value.map { $0 ? "true" : "false" } ?? "nil"
+    }
+
+    /// Logs `XCTAnimationsIdleNotifier`'s superclass chain, ivars, methods, and properties (on
+    /// both the class and its metaclass) once per run while `-PlainIdleProbe` is active.
+    private static func logNotifierOnce() {
+        guard !loggedNotifier, IdleProbe.isRunning else { return }
+        loggedNotifier = true
+        guard let cls = NSClassFromString(notifierName) else {
+            IdleProbe.note("ledger: notifier \(notifierName) not found")
+            return
+        }
+        var chain: [String] = []
+        var current: AnyClass? = cls
+        while let type = current {
+            chain.append(String(cString: class_getName(type)))
+            current = class_getSuperclass(type)
+        }
+        IdleProbe.note("ledger: notifier superclass chain: \(chain.joined(separator: " -> "))")
+        IdleProbe.note("ledger: notifier ivars: \(describeIvars(of: cls))")
+        IdleProbe.note("ledger: notifier instance methods: \(describeMethods(of: cls))")
+        IdleProbe.note("ledger: notifier instance properties: \(describeProperties(of: cls))")
+        if let meta = object_getClass(cls) {
+            IdleProbe.note("ledger: notifier metaclass ivars: \(describeIvars(of: meta))")
+            IdleProbe.note("ledger: notifier class methods: \(describeMethods(of: meta))")
+            IdleProbe.note("ledger: notifier class properties: \(describeProperties(of: meta))")
+        }
+    }
+
+    private static func describeIvars(of cls: AnyClass) -> String {
+        var count: UInt32 = 0
+        guard let list = class_copyIvarList(cls, &count) else { return "none" }
+        defer { free(list) }
+        guard count > 0 else { return "none" }
+        return (0..<Int(count)).map { i in
+            let ivar = list[i]
+            let name = ivar_getName(ivar).map { String(cString: $0) } ?? "?"
+            let type = ivar_getTypeEncoding(ivar).map { String(cString: $0) } ?? "?"
+            return "\(name)(\(type))"
+        }.joined(separator: ", ")
+    }
+
+    private static func describeMethods(of cls: AnyClass) -> String {
+        var count: UInt32 = 0
+        guard let list = class_copyMethodList(cls, &count) else { return "none" }
+        defer { free(list) }
+        guard count > 0 else { return "none" }
+        return (0..<Int(count)).map { i in
+            let method = list[i]
+            let name = NSStringFromSelector(method_getName(method))
+            let type = method_getTypeEncoding(method).map { String(cString: $0) } ?? "?"
+            return "\(name)(\(type))"
+        }.joined(separator: ", ")
+    }
+
+    private static func describeProperties(of cls: AnyClass) -> String {
+        var count: UInt32 = 0
+        guard let list = class_copyPropertyList(cls, &count) else { return "none" }
+        defer { free(list) }
+        guard count > 0 else { return "none" }
+        return (0..<Int(count)).map { i in
+            let prop = list[i]
+            let name = String(cString: property_getName(prop))
+            let attrs = property_getAttributes(prop).map { String(cString: $0) } ?? "?"
+            return "\(name)(\(attrs))"
+        }.joined(separator: ", ")
     }
 }
 #endif

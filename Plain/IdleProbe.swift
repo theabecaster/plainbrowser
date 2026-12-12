@@ -57,9 +57,12 @@ enum IdleProbe {
         }
     }
 
+    /// Whether the probe is currently running (`-PlainIdleProbe`).
+    static var isRunning: Bool { timer != nil }
+
     /// A line from elsewhere in the app (`TestAnimationIdle`), only while the probe runs.
     static func note(_ line: String) {
-        guard timer != nil else { return }
+        guard isRunning else { return }
         write("t=\(fmt(CACurrentMediaTime())) \(line)")
     }
 

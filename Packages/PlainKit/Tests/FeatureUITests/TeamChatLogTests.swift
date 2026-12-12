@@ -36,6 +36,33 @@ import Testing
         for _ in 0..<200 { await Task.yield() }
     }
 
+    /// Codex r29, r30: a chat opens its log only after the service's calls queued before it was
+    /// made (here a sign-out's retire, held back): the retire never ends the new chat's lease, and
+    /// the chat saves.
+    @Test func aChatOpensItsLogAfterTheServicesQueuedCalls() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "team-queue-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appending(path: "PlainTeam/log.json")
+        let store = TeamLogStore()
+        let (held, release) = AsyncStream<Void>.makeStream()
+        store.leave()
+        let queued = Task {
+            for await _ in held { break }
+            await store.retire(left: true)
+        }
+        let chat = TeamChat(
+            conversation: UUID(), transport: Recorder(), facts: TeamDeviceFacts(version: "1.0", build: 7, ios: "27.2", device: "phone-large", lang: "en"),
+            logURL: file, logStore: store, logAfter: queued, helpData: { TeamChatTests.data() }
+        )
+        for _ in 0..<500 { await Task.yield() }
+        #expect(chat.logLease == 0, "the chat opened its log before the service's queued calls ran")
+        release.yield()
+        release.finish()
+        await until("the log opened") { chat.logLease > 0 }
+        await ask(chat, "where is my history")
+        await until("the chat saved") { FileManager.default.fileExists(atPath: file.path) }
+    }
+
     @Test func aDeviceThatNeverShowedTheNoticeSendsNothing() async {
         let recorder = Recorder()
         let chat = await make(recorder)

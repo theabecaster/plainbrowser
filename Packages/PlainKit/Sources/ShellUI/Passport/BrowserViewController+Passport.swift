@@ -52,7 +52,7 @@ extension BrowserViewController {
     func startPassportIfRequested() {
         // Notices' links in a tab here, as the app's own wiring does (AppMessages.swift).
         if PassportHost.debugScenario != nil, PassportHost.shared.prepareOpenURL == nil && PassportHost.shared.onOpenURL == nil {
-            PassportHost.shared.prepareOpenURL = { [weak self] in
+            PassportHost.shared.prepareOpenURL = { [weak self] _ in
                 let ticket = self?.sidePaneTicket()
                 return { [weak self] url in
                     guard let self, let ticket else { return }

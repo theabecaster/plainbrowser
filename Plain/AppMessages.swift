@@ -106,8 +106,8 @@ extension AppServices {
         // Capture originating browser and ticket synchronously at the tap, BEFORE Passport
         // dismissal; delivery targets `frontBrowser` as on dev, dropping only the pane step if
         // another window is in front or the originating window closed.
-        PassportHost.shared.prepareOpenURL = { [weak self] in
-            let origin = self?.frontBrowser
+        PassportHost.shared.prepareOpenURL = { [weak self] presenter in
+            let origin = self?.browser(for: presenter)
             let ticket = origin?.sidePaneTicket()
             return { [weak self, weak origin] url in
                 guard let browser = self?.frontBrowser else { return }
@@ -361,6 +361,34 @@ extension AppServices {
             case .passport: PassportHost.shared.present()
             }
         }
+    }
+
+    /// The browser whose window hosts `presenter`: used when a Passport link needs the ticket of
+    /// the window that presented the Passport rather than whichever window is currently in front.
+    private func browser(for presenter: UIViewController?) -> BrowserViewController? {
+        guard let presenter else { return nil }
+        if let window = presenter.viewIfLoaded?.window {
+            if let match = browsers.allObjects.first(where: { $0.viewIfLoaded?.window === window }) {
+                return match
+            }
+            if let scene = window.windowScene,
+               let match = browsers.allObjects.first(where: { $0.viewIfLoaded?.window?.windowScene === scene }) {
+                return match
+            }
+            if let delegate = window.windowScene?.delegate as? SceneDelegate, let browser = delegate.browser {
+                return browser
+            }
+        }
+        var current: UIViewController? = presenter
+        while let controller = current {
+            if let browser = controller as? BrowserViewController { return browser }
+            if let nav = controller as? UINavigationController,
+               let browser = nav.viewControllers.first(where: { $0 is BrowserViewController }) as? BrowserViewController {
+                return browser
+            }
+            current = controller.parent ?? controller.presentingViewController
+        }
+        return nil
     }
 
     /// The window the user is in: where a notification's conversation, Notices, and a finished

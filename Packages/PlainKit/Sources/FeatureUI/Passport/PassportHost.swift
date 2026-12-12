@@ -122,9 +122,10 @@ public final class PassportHost {
     /// the time this runs. Nil: the system opens it.
     public var onOpenURL: ((URL) -> Void)?
     /// Synchronous capture hook run at the person's tap on a Notices link, BEFORE Passport
-    /// dismissal, returning the delivery closure invoked after dismissal with the URL (captures
-    /// originating browser and its side-pane ticket). Takes precedence over `onOpenURL` when set.
-    public var prepareOpenURL: (() -> (@MainActor (_ url: URL) -> Void))?
+    /// dismissal, receiving the presenting view controller and returning the delivery closure
+    /// invoked after dismissal with the URL (captures originating browser and its side-pane
+    /// ticket). Takes precedence over `onOpenURL` when set.
+    public var prepareOpenURL: ((_ presenter: UIViewController?) -> (@MainActor (_ url: URL) -> Void))?
     /// A new account finished its print. When set, the Passport closes first (the host lands
     /// in Messages); otherwise it stays on the card.
     public var onSignedUp: (() -> Void)?
@@ -337,10 +338,10 @@ public final class PassportHost {
             }
         }
         if prepareOpenURL != nil || onOpenURL != nil {
-            coordinator.onOpenURL = { [weak self] url in
+            coordinator.onOpenURL = { [weak self, weak top] url in
                 guard let self else { return }
                 Signposts.signposter.emitEvent(Signposts.passportLink, "page")
-                let deliver = self.prepareOpenURL?() ?? { [weak self] url in self?.onOpenURL?(url) }
+                let deliver = self.prepareOpenURL?(top) ?? { [weak self] url in self?.onOpenURL?(url) }
                 self.dismiss { deliver(url) }
             }
         }

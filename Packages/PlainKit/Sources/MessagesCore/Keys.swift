@@ -223,6 +223,10 @@ public struct ResetProofName: Hashable, Sendable {
         case proof = "reset-proof."
         /// The answer that ended the session did not say: asked at the next start.
         case toAsk = "reset-ask."
+        /// Let go past the room while another place may still hold the token (the check
+        /// credential, a pending sign-out's item): never kept again, in its old place or a new one,
+        /// until no place holds it (review rx-code21, rx-adv21). Never read, sent or asked about.
+        case gone = "reset-gone."
     }
 
     public let kind: Kind
@@ -241,7 +245,7 @@ public struct ResetProofName: Hashable, Sendable {
 
     /// From an item's name; nil for any other item.
     public init?(itemName: String) {
-        guard let kind = [Kind.proof, .toAsk].first(where: { itemName.hasPrefix($0.rawValue) }) else { return nil }
+        guard let kind = [Kind.proof, .toAsk, .gone].first(where: { itemName.hasPrefix($0.rawValue) }) else { return nil }
         let parts = itemName.dropFirst(kind.rawValue.count).split(separator: ".", omittingEmptySubsequences: false)
         guard parts.count == 3, parts[1].count == 16,
               let account = Hex.decode(String(parts[0])).flatMap(ID16.init),

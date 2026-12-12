@@ -1171,6 +1171,38 @@ struct ResetProofTests {
         #expect(try store.resetProofNames().count == ResetProofName.limit)
     }
 
+    /// A proof let go past the room while the check credential and a pending sign-out's item
+    /// still hold it: answered or found again, it is never kept again, so it never pushes out a
+    /// newer proof; once no place holds it, its mark goes (reviews rx-code21, rx-adv21).
+    @Test func aTokenPastTheRoomIsNeverKeptAgain() throws {
+        let store = InMemorySecretStore()
+        let vault = ResetProofVault(store)
+        let account = ID16.random()
+        let proofs = (0..<ResetProofName.limit).map { _ in Crypto.random32() }
+        for (i, token) in proofs.enumerated() { try vault.record(token, .proof(account), nowMs: UInt64(1_000 + i)) }
+        let oldest = proofs[0]
+        let pending = try #require(PendingSignOuts.id(of: oldest))
+        try store.write(.endedSession, oldest)
+        try store.write(.signOutToken(pending), oldest)
+        // A newer token, asked about, then the server's word: the room lets the oldest go.
+        let newer = Crypto.random32()
+        try vault.record(newer, .unknown(ResetProofVault.unknownAccount), nowMs: 2_000)
+        try vault.record(newer, .proof(account), nowMs: 2_001)
+        #expect(Set(try vault.proofs(account, nowMs: 2_002)) == Set(proofs.dropFirst() + [newer]))
+        // The oldest answered again (the check's question), and found again by sweeps.
+        try vault.record(oldest, .proof(account), nowMs: 3_000)
+        try vault.sweep(holder: { _ in .none }, liveSession: true, nowMs: 3_001)
+        try vault.record(oldest, .proof(account), nowMs: 3_002)
+        #expect(Set(try vault.proofs(account, nowMs: 3_003)) == Set(proofs.dropFirst() + [newer]), "a token past the room was kept again")
+        #expect(try vault.holds(oldest), "the mark went while a place holds the token")
+        // No place holds it: the next sweep lets the mark go.
+        try store.delete(.endedSession)
+        try store.delete(.signOutToken(pending))
+        try vault.sweep(holder: { _ in .none }, liveSession: true, nowMs: 4_000)
+        #expect(try !vault.holds(oldest))
+        #expect(Set(try vault.proofs(account, nowMs: 4_001)) == Set(proofs.dropFirst() + [newer]))
+    }
+
     @Test func deleteAccountForgetsTheProofs() async throws {
         let store = InMemorySecretStore()
         let vault = ResetProofVault(store)

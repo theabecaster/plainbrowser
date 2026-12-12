@@ -171,17 +171,19 @@ jq -e '.devices | type == "object"' <<<"$devices_json" >/dev/null || {
   print -u2 "sim-set: refusing --cleanup-old: invalid simulator list"
   exit 1
 }
-booted=$(jq -r '
-  [.devices[][] | select((.name | startswith("plain-")) and (.state == "Booted" or .state == "Booting" or .state == "Shutting Down")) | "\(.name) (\(.udid))"]
+not_shutdown=$(jq -r '
+  [.devices[][]
+   | select((.name | type == "string" and startswith("plain-")) and .state != "Shutdown")
+   | "\(.name) (\(.udid // "unknown"), state: \(if (.state | type == "string" and length > 0) then .state else "unknown" end))"]
   | join(", ")
 ' <<<"$devices_json") || exit 1
-if [[ -n $booted ]]; then
-  print -u2 "sim-set: refusing --cleanup-old: plain-* simulator is Booted: $booted"
+if [[ -n $not_shutdown ]]; then
+  print -u2 "sim-set: refusing --cleanup-old: plain-* simulator is not Shutdown: $not_shutdown"
   exit 1
 fi
 
 victims=$(jq -r '
-  .devices[][] | select(.name | startswith("plain-")) | [.udid, .name] | join("\u001f")
+  .devices[][] | select((.name | type == "string" and startswith("plain-")) and .state == "Shutdown") | [.udid, .name] | join("\u001f")
 ' <<<"$devices_json") || exit 1
 if [[ -z $victims ]]; then
   exit 0

@@ -77,8 +77,25 @@ sim_boot() {
 
 # --- Pin file helpers ---
 
-# Prints the pin file's compact JSON object if it exists and is valid, prints nothing (returns 0)
-# if no pin file exists yet, and prints an error and returns 1 on read or parse failure.
+# Pin file schema: an object; optional "sets" is a positive integer number; every other key is a
+# positive-integer string mapping non-empty strings to UDID-shaped strings.
+SIM_SET_PIN_SCHEMA='
+  (type == "object")
+  and ((has("sets") | not)
+       or (.sets | type == "number" and . >= 1 and floor == . and (tostring | test("\\A[1-9][0-9]*\\z"))))
+  and ([to_entries[] | select(.key != "sets")]
+       | all(
+           (.key | test("\\A[1-9][0-9]*\\z"))
+           and (.value | type == "object")
+           and (.value | to_entries | all(
+                 (.key | length > 0)
+                 and (.value | type == "string" and test("\\A[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\\z"))
+               ))
+         ))
+'
+
+# Prints the pin file's compact JSON object if it exists and matches SIM_SET_PIN_SCHEMA, prints
+# nothing (returns 0) if no pin file exists yet, and prints an error and returns 1 otherwise.
 _sim_set_pin_read() {
   [[ -e $SIM_SET_PIN || -L $SIM_SET_PIN ]] || return 0
   local raw parsed rc=0
@@ -90,7 +107,7 @@ _sim_set_pin_read() {
     print -u2 "sim-set: invalid pin file ($SIM_SET_PIN): empty"
     return 1
   fi
-  parsed=$(jq -s -e -c 'if length == 1 and (.[0] | type == "object") then .[0] else false end' <<<"$raw" 2>&1) || rc=$?
+  parsed=$(jq -s -e -c "if length == 1 and (.[0] | ($SIM_SET_PIN_SCHEMA)) then .[0] else false end" <<<"$raw" 2>&1) || rc=$?
   if (( rc != 0 )) || [[ $parsed != \{*\} ]]; then
     print -u2 "sim-set: invalid or unreadable pin file ($SIM_SET_PIN)"
     return 1
@@ -105,7 +122,7 @@ _sim_set_pin_sets() {
     print -r -- 2
     return 0
   fi
-  n=$(jq -r 'if has("sets") and .sets != null then (.sets | tostring) else "2" end' <<<"$pin_json") || {
+  n=$(jq -r 'if has("sets") then (.sets | tostring) else "2" end' <<<"$pin_json") || {
     print -u2 "sim-set: failed to read set count from pin file ($SIM_SET_PIN)"
     return 1
   }
@@ -174,7 +191,7 @@ _sim_set_pin_put() {
   /usr/bin/lockf -k -t 120 "$SIM_SET_PIN_LOCK" zsh -c '
     set -euo pipefail
     zmodload zsh/datetime 2>/dev/null || true
-    pin=$1 setn=$2 type=$3 udid=$4 jq_conflict=$5 jq_put=$6
+    pin=$1 setn=$2 type=$3 udid=$4 jq_conflict=$5 jq_put=$6 schema=$7
     mkdir -p "${pin:h}"
     cur="{}"
     if [[ -e $pin || -L $pin ]]; then
@@ -187,7 +204,7 @@ _sim_set_pin_put() {
         corrupt=1
       else
         val_rc=0
-        parsed=$(jq -s -e -c "if length == 1 and (.[0] | type == \"object\") then .[0] else false end" <<<"$raw" 2>&1) || val_rc=$?
+        parsed=$(jq -s -e -c "if length == 1 and (.[0] | ($schema)) then .[0] else false end" <<<"$raw" 2>&1) || val_rc=$?
         if (( val_rc == 0 )) && [[ $parsed == \{*\} ]]; then
           cur=$parsed
         elif (( val_rc == 1 )) && [[ $parsed == false ]]; then
@@ -222,13 +239,13 @@ _sim_set_pin_put() {
       rm -f -- "$tmp"
       exit 1
     fi
-    if [[ ! -s $tmp ]] || ! jq -s -e "length == 1 and (.[0] | type == \"object\")" "$tmp" >/dev/null 2>&1; then
+    if [[ ! -s $tmp ]] || ! jq -s -e "length == 1 and (.[0] | ($schema))" "$tmp" >/dev/null 2>&1; then
       rm -f -- "$tmp"
       exit 1
     fi
     mv -f "$tmp" "$pin"
     trap - EXIT
-  ' sim-pin-put "$SIM_SET_PIN" "$set" "$type" "$udid" "$jq_conflict" "$jq_put" || rc=$?
+  ' sim-pin-put "$SIM_SET_PIN" "$set" "$type" "$udid" "$jq_conflict" "$jq_put" "$SIM_SET_PIN_SCHEMA" || rc=$?
   if (( rc == 0 || rc == 3 )); then
     return $rc
   fi
@@ -241,7 +258,7 @@ sim_set_set_count() {
   /usr/bin/lockf -k -t 120 "$SIM_SET_PIN_LOCK" zsh -c '
     set -euo pipefail
     zmodload zsh/datetime 2>/dev/null || true
-    pin=$1 n=$2
+    pin=$1 n=$2 schema=$3
     mkdir -p "${pin:h}"
     cur="{}"
     if [[ -e $pin || -L $pin ]]; then
@@ -254,7 +271,7 @@ sim_set_set_count() {
         corrupt=1
       else
         val_rc=0
-        parsed=$(jq -s -e -c "if length == 1 and (.[0] | type == \"object\") then .[0] else false end" <<<"$raw" 2>&1) || val_rc=$?
+        parsed=$(jq -s -e -c "if length == 1 and (.[0] | ($schema)) then .[0] else false end" <<<"$raw" 2>&1) || val_rc=$?
         if (( val_rc == 0 )) && [[ $parsed == \{*\} ]]; then
           cur=$parsed
         elif (( val_rc == 1 )) && [[ $parsed == false ]]; then
@@ -282,13 +299,13 @@ sim_set_set_count() {
       rm -f -- "$tmp"
       exit 1
     fi
-    if [[ ! -s $tmp ]] || ! jq -s -e "length == 1 and (.[0] | type == \"object\")" "$tmp" >/dev/null 2>&1; then
+    if [[ ! -s $tmp ]] || ! jq -s -e "length == 1 and (.[0] | ($schema))" "$tmp" >/dev/null 2>&1; then
       rm -f -- "$tmp"
       exit 1
     fi
     mv -f "$tmp" "$pin"
     trap - EXIT
-  ' sim-pin-sets "$SIM_SET_PIN" "$n"
+  ' sim-pin-sets "$SIM_SET_PIN" "$n" "$SIM_SET_PIN_SCHEMA"
 }
 
 _sim_device_runtime() {
@@ -706,6 +723,19 @@ _sim_set_drop_clean() {
   rm -rf "$devdir/plain-clean"
 }
 
+# Removes stale prime and restore staging entries from <devdir> (must be shut down first).
+_sim_set_clean_stages() {
+  local devdir=$1
+  local -a stale=(
+    "$devdir"/plain-clean.new.*(N)
+    "$devdir"/plain-clean-ready.new.*(N)
+    "$devdir"/data.restore.*(N)
+    "$devdir"/data.old.*(N)
+  )
+  (( ${#stale} )) || return 0
+  rm -rf -- $stale
+}
+
 # Makes <udid>'s saved clean copy (plain-clean/) after first-boot setup and quiet-daemon pruning.
 sim_set_prime() {
   local udid=$1
@@ -759,10 +789,7 @@ sim_set_prime() {
   # Stage and publish directly in the claiming shell (never a subshell or pipeline).
   local stage="$devdir/plain-clean.new.$$"
   local ready_stage="$devdir/plain-clean-ready.new.$$"
-  local -a stale_stages=("$devdir"/plain-clean.new.*(N) "$devdir"/plain-clean-ready.new.*(N))
-  if (( ${#stale_stages} )); then
-    rm -rf -- $stale_stages || return 1
-  fi
+  _sim_set_clean_stages "$devdir" || return 1
   if ! cp -cR "$devdir/data" "$stage" \
      || ! _sim_set_drop_clean "$devdir" \
      || ! mv "$stage" "$devdir/plain-clean"; then
@@ -807,12 +834,9 @@ sim_set_reset() {
 
   _sim_set_shutdown "$udid" || return 1
 
-  local -a stale_dirs=("$devdir"/data.restore.*(N) "$devdir"/data.old.*(N))
-  if (( ${#stale_dirs} )); then
-    rm -rf -- $stale_dirs || {
-      print -u2 "sim-set: $name: failed to remove stale restore dir"
-      return 1
-    }
+  if ! _sim_set_clean_stages "$devdir"; then
+    print -u2 "sim-set: $name: failed to remove stale stage dir"
+    return 1
   fi
 
   local used_mode=$mode

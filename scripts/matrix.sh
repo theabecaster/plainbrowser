@@ -402,7 +402,7 @@ for row in $rows; do
     with_timeout 60 xcrun simctl spawn $udid defaults write com.apple.Accessibility EnhancedBackgroundContrastEnabled -bool true
   fi
 
-  orientation=portrait extra="" how="" held="" duo_opened=0
+  orientation=portrait extra="" how="" held="" duo_opened=0 resize_pid=""
   case $screen in
     landscape) orientation=landscape ;;
     portrait) ;;
@@ -455,7 +455,8 @@ for row in $rows; do
         window=951x669
         [[ $screen == *Rotate* ]] && window=669x951
         keep_resized $udid $window $$ &
-        background+=$!
+        resize_pid=$!
+        background+=($resize_pid)
       elif [[ -z $how ]]; then
         how="the simulator's default (closed); Device Hub not driven"
       fi
@@ -489,7 +490,12 @@ for row in $rows; do
     failed=1
   fi
   if [[ -n $extra ]]; then
-    kill ${background[-1]} 2>/dev/null || true
+    if [[ -n $resize_pid ]]; then
+      kill $resize_pid 2>/dev/null || true
+      wait $resize_pid 2>/dev/null || true
+      background=(${background:#$resize_pid})
+      resize_pid=""
+    fi
     pkill -f "appResize start --device $udid" 2>/dev/null || true
   fi
   counts=""

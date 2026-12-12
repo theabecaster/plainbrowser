@@ -15636,8 +15636,9 @@ plainly named set per test slot on each Mac instead.
 
 - **Chosen: fixed sets per slot, pinned in `~/Library/Developer/plain-sim-set.json` (default 2
   sets).** Set 1 uses each device type's own name (`iPhone 17`, `iPhone Duo`); set `n > 1` appends
-  ` (<n>)`. The queue already caps simulator jobs per Mac, so set 2 is created only when two
-  simulator jobs run at once. A pinned UDID is accepted only when its exact name, device type,
+  ` (<n>)`. The queue already caps simulator jobs per Mac; set 2 is created on first use (usually
+  when two simulator jobs overlap, and also for `nearby-pair.sh` or `PLAIN_SIM_SET=2`). A pinned
+  UDID is accepted only when its exact name, device type,
   runtime and availability match and no other set or type pins it; the locked pin writer validates
   the JSON before and after writing and refuses duplicate UDIDs. Jobs shut down the devices they
   used and never delete simulators: an unavailable device from a removed runtime is left alone and a
@@ -15647,8 +15648,9 @@ plainly named set per test slot on each Mac instead.
   than creating a duplicate. Missing devices are created on first use.
 - **Reset by restore over erase and clone.** Before touching a device's folder, `sim_set_reset` and
   `sim_set_prime` confirm `Shutdown` state (`_sim_set_shutdown`, polling up to 120 s with 30 s
-  per-call timeouts; the job fails if not confirmed). Restore cleans stale `data.restore.*` and
-  `data.old.*` folders, stages the APFS clone (`cp -cR`) of `plain-clean/` into
+  per-call timeouts; the job fails if not confirmed) and `sim_set_reset` cleans stale
+  `plain-clean.new.*`, `plain-clean-ready.new.*`, `data.restore.*` and `data.old.*` entries before
+  choosing the reset mode. Restore stages the APFS clone (`cp -cR`) of `plain-clean/` into
   `data.restore.<pid>`, moves `data/` aside to `data.old.<pid>`, moves the stage into `data/`, and
   then removes `data.old.<pid>` (so a kill mid-publish is repaired by the next reset), and priming
   stages into `plain-clean.new.<pid>` before replacing `plain-clean/` and writing

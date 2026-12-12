@@ -132,14 +132,20 @@ simulator SDK $(xcrun --sdk iphonesimulator --show-sdk-build-version)"
   duo_type=com.apple.CoreSimulator.SimDeviceType.iPhone-Duo
   duo_runtime=com.apple.CoreSimulator.SimRuntime.iOS-27-2-iPhone19-4
   udid=$(sim_set_device $duo_type $duo_runtime) || { print -u2 "perf-ab: failed to resolve iPhone Duo simulator"; exit 2; }
-  print -r -- $udid >$D/out/udid
+  [[ -n $udid ]] || { print -u2 "perf-ab: empty simulator udid"; exit 2; }
+  { print -r -- "$udid" >$D/out/udid; } || { print -u2 "perf-ab: failed to write $D/out/udid"; exit 2; }
   sim_set_reset $udid $duo_runtime || { print -u2 "perf-ab: failed to reset simulator $udid"; exit 2; }
   sim_boot $udid || { print -u2 "perf-ab: failed to boot simulator $udid"; exit 2; }
   runtime=$(_sim_device_runtime "$udid") || { print -u2 "perf-ab: failed to read simulator runtime ($udid)"; exit 2; }
   [[ -n $runtime ]] || { print -u2 "perf-ab: simulator $udid not found in simctl"; exit 2; }
   runtimes_json=$(with_timeout 30 xcrun simctl list runtimes -j) || { print -u2 "perf-ab: failed to list simulator runtimes"; exit 2; }
-  jq -r --arg id "$runtime" '.runtimes[] | select(.identifier == $id) | "iOS \(.version) (\(.buildversion))"' <<<"$runtimes_json" >$D/out/os.txt \
-    || { print -u2 "perf-ab: failed to parse simulator runtime ($runtime)"; exit 2; }
+  os_text=$(jq -e -r --arg id "$runtime" '
+    [.runtimes[]
+     | select(.identifier == $id and (.version | type == "string" and length > 0) and (.buildversion | type == "string" and length > 0))
+     | "iOS \(.version) (\(.buildversion))"][0] // empty
+  ' <<<"$runtimes_json") || { print -u2 "perf-ab: failed to resolve simulator runtime OS ($runtime)"; exit 2; }
+  [[ -n $os_text ]] || { print -u2 "perf-ab: simulator runtime $runtime not found in simctl runtimes"; exit 2; }
+  { print -r -- "$os_text" >$D/out/os.txt; } || { print -u2 "perf-ab: failed to write $D/out/os.txt"; exit 2; }
 
   ncpu=$(sysctl -n hw.ncpu)
   max_load=$(jq -r --argjson n $ncpu '.simAb.maxLoadPerCore * $n' $B)

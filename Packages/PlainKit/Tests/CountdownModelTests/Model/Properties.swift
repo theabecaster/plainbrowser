@@ -775,7 +775,9 @@ extension World {
         guard let n = now(p) else { return nil }
         if ph.remFire > 0, ph.remFire <= server.now { return .pastFire }
         let rep = replay(ph.stored, cfg)
-        if rep.held, n >= rep.end + cfg.grace { return .pastGrace }
+        // §13.3 step 4: a ring that can no longer come within the late grace (its next moment,
+        // on Plain's clock, is at or past it) is removed and consumed.
+        if rep.held, n + 1 >= rep.end + cfg.grace { return .pastGrace }
         return nil
     }
 

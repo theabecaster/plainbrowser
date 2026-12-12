@@ -966,7 +966,7 @@ enum ConsumeCause: Hashable, Sendable {
     case unrecordedRemoval
     /// The fire moment Plain asked for is past: Plain cannot tell whether it fired (§13.3 step 1).
     case pastFire
-    /// Past the late grace on Plain's clock (§13.3 step 4).
+    /// No ring can come within the late grace any more: its next moment on Plain's clock is at or past it (§13.3 step 4).
     case pastGrace
 }
 

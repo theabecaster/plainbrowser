@@ -12,7 +12,7 @@ extension NoticesCenter {
         if let fixture = fixture() { return fixture }
         #endif
         return NoticesCenter(
-            client: NoticesClient(transport: messages), isOnline: { PassportReachability.shared.isOnline },
+            client: NoticesClient(transport: messages), isOnline: { NetworkPath.shared.isUsable },
             inFront: { UIApplication.shared.applicationState == .active }, defaults: TestIsolation.defaults
         )
     }

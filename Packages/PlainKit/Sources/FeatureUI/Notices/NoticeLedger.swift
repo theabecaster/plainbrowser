@@ -59,6 +59,9 @@ struct NoticeLedger: Sendable {
     /// The cursors the list's later pages were asked with.
     private(set) var cursors: Set<String> = []
 
+    /// The newest request's start so far.
+    var lastStart: Int { tick }
+
     /// The next request's start.
     mutating func start() -> Int {
         tick += 1

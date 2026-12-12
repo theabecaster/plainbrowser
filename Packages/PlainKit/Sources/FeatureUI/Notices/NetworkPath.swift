@@ -14,6 +14,9 @@ public final class NetworkPath {
     public static let shared = NetworkPath()
 
     public private(set) var state = State.unknown
+    /// A path that may carry a request: online, or not known yet (no answer is not "offline").
+    /// Read in a view's body, it is observed.
+    public var isUsable: Bool { state == .online || state == .unknown }
     @ObservationIgnored private let monitor = NWPathMonitor()
     @ObservationIgnored private var waiters: [UUID: CheckedContinuation<Bool, Never>] = [:]
 

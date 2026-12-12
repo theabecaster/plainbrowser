@@ -90,6 +90,9 @@ public final class NoticesCenter {
     /// The newest start (`ledger.start()`) of a request whose answer was applied: a word that
     /// Notices are on, as of then. Reset with the ledger.
     @ObservationIgnored private var answeredAt = 0
+    /// A 404 for Notices met a newer request already asked: one read of the list, asked after
+    /// this start, decides (review 128-1). Nil when no such read is under way.
+    @ObservationIgnored private var decidingFrom: Int?
     /// Revisions drawn here that the server still counts unseen (the ban shown while its
     /// acknowledgment is owed): never toasted later, a relaunch included (review 124-2). Kept
     /// across a quit (`drawnUnseenKey`) until the server counts it seen or moves it on, or the
@@ -652,6 +655,7 @@ public final class NoticesCenter {
         availability = .unknown
         ledger = NoticeLedger()
         answeredAt = 0
+        decidingFrom = nil
         notices = []
         places = [:]
         next = nil
@@ -1261,6 +1265,9 @@ public final class NoticesCenter {
     public func canSend(_ id: String) -> Bool {
         switch appeals[id] {
         case .editing?, .failed(.couldNotSend)?: break
+        // Failed offline, and the phone is online now (the network may have come back before the
+        // failure was told): the same check the send makes (review 128-2).
+        case .failed(.offline)? where isOnline(): break
         default: return false
         }
         guard limitedUntil[id] == nil, notice(id)?.canAppeal == true || opensOnAcknowledgment(id) else { return false }
@@ -1444,6 +1451,19 @@ public final class NoticesCenter {
         }
     }
 
+    /// Reads the list once more, asked after every request so far: its answer says whether
+    /// Notices are on (a 200) or off (its own 404, taken).
+    private func decideAvailability() {
+        guard decidingFrom == nil else { return }
+        decidingFrom = ledger.lastStart
+        let generation = self.generation
+        Task { [weak self] in
+            await self?.refresh(force: true)
+            guard let self, generation == self.generation else { return }
+            decidingFrom = nil
+        }
+    }
+
     /// A field that failed offline gets its arrow back once the phone is online again, its words
     /// kept (review 127-3); a read of the list that answers does the same.
     private func waitForConnection() {
@@ -1576,10 +1596,18 @@ public final class NoticesCenter {
         switch error {
         case .unavailable:
             guard started > answeredAt else { return false }
+            // A request asked after this one may still find Notices on: clearing now would drop
+            // its answer. One read of the list asked from now on decides; a 404 asked after
+            // that read began is taken (review 128-1).
+            if started <= (decidingFrom ?? (started < ledger.lastStart ? Int.max : 0)) {
+                decideAvailability()
+                return false
+            }
             // No Notices on this server: nothing shows, no dead row, and no answer still on its
             // way brings anything back.
             generation += 1
             answeredAt = 0
+            decidingFrom = nil
             reading = nil
             asking?.cancel()
             asking = nil

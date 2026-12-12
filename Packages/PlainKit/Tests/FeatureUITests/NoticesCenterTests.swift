@@ -1174,6 +1174,44 @@ import Testing
         #expect(center.availability == .unavailable)
     }
 
+    /// The other order: the older request's 404 arrives first, while a newer read is still on its
+    /// way. Nothing is cleared until a read asked after it says; the newer read's 200 stands
+    /// (review 128-1).
+    @Test func anOlderNotFoundArrivingFirstWaitsForTheNewerRead() async throws {
+        let (server, center) = Self.make()
+        await server.add(Self.removed(), toast: true)
+        await center.becameActive()
+        let entry = try #require(center.notice("r1"))
+        await server.holdSeen(true)
+        let ack = Task { await center.acknowledge([entry], stillShown: { _ in true }) }
+        let read: Task<Void, Never>
+        do {
+            #expect(try await Self.held(server, 1), "the acknowledgment went")
+            await server.hold("list", at: [.answered])
+            read = Task { await center.refresh(force: true) }
+            #expect(try await Self.held(server, 2), "the newer read was answered, held")
+            // Notices off for a moment: the older request's 404 arrives first.
+            await server.setRoutesOff(true)
+            let held = await server.heldRequests
+            let seen = try #require(held.first { $0.route == "seen" })
+            await server.release(seen.id)
+            #expect(await ack.value == false)
+            #expect(center.availability == .available, "nothing cleared while a newer read is on its way")
+            await server.setRoutesOff(false)
+        } catch {
+            await server.holdSeen(false)
+            await server.hold("list", at: [])
+            await server.releaseSeen()
+            throw error
+        }
+        await server.holdSeen(false)
+        await server.hold("list", at: [])
+        await server.releaseSeen()
+        await read.value
+        #expect(center.availability == .available)
+        #expect(center.notice("r1") != nil)
+    }
+
     /// An older revision's acknowledgment that fails after the newer one's failed never puts the
     /// older revision back as the one owed: the newer ban keeps its appeal (review 124-1).
     @Test func anOlderBanAcknowledgmentFailingLastLeavesTheNewerOwed() async throws {

@@ -81,6 +81,8 @@ final class SearchSheetIdleTests: XCTestCase {
         }
         XCTAssertTrue(pill.waitFor(timeout: 5))
         let last = timed("after the last submit: tap the pill") { pill.tap() }
+        XCTAssertTrue(field.waitFor(timeout: 5), "the last pill tap opened the search field")
+        XCTAssertTrue(waitUntil(timeout: 5) { field.hasKeyboardFocus }, "the search field took keyboard focus")
         XCTAssertLessThan(last, idleBudget, "the app idled after the last submit")
     }
 }

@@ -5494,11 +5494,22 @@ starts it.
 The cure covers every such state, not one keyboard path. XCTest's counter is
 `+[XCTAnimationsIdleNotifier animationDidStart]` and `animationDidStop`, called from its
 wrappers of the two `UIViewAnimationState` callbacks. In Debug builds under test isolation,
-`Plain/TestAnimationIdle.swift` keeps a small object on each state that counts its open
-starts. When UIKit frees the state with starts still open, that object reports one
-`animationDidStop` per open start.
-- It counts a start only once XCTest has wrapped the callbacks, so both count the same starts.
-- It never reports past XCTest's own count (`isAnimationInProgress`).
+`Plain/TestAnimationIdle.swift` keeps a small `Ledger` on every state that starts, counting
+`open` starts (once XCTest's start wrapper is in the chain) separately from `uncounted` starts
+(before it). When UIKit frees a state with `open` starts left, `reportStops` balances them on
+the next main-queue turn.
+- **Unmatched-stop deficit (2026-12-12, `fix-dev-flakes-c`).** `isAnimationInProgress` only
+  proves some animation is open, not that XCTest still holds the freed state's count. If A
+  starts before XCTest wraps, B starts after, A stops while B is open (XCTest drops B's count),
+  C starts, and B frees, reporting B's stop would consume C's count and let XCUITest act while
+  C still moves. So a stop consumes `open` first; when it instead matches an `uncounted` start
+  — or arrives with no ledger or no open start left (either a start before our install or a
+  stop with no start; when XCTest wrapped after us it could not have counted the start, and
+  when XCTest wrapped before us it is uncertain) — while XCTest's stop wrapper is in the chain,
+  a global `xctestDeficit` grows by 1. `reportStops` pays down `xctestDeficit` first (skipping
+  that many synthetic stops) and reports only the remainder under `isAnimationInProgress`.
+  Over-reporting hides live motion and is never acceptable; under-reporting can only cost a
+  60 s wait.
 - Release builds don't contain it.
 
 It does not cover a state that stays alive and never stops, such as the paused drag lift under

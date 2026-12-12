@@ -77,6 +77,14 @@ public final class MessagesService {
     @ObservationIgnored var commentDeleteConfirms: [(count: Int, comment: UUID)] = []
     /// Each open thread's confirmation reader, and the count it has read up to.
     @ObservationIgnored var commentDeleteConfirmReaders: [UUID: Int] = [:]
+    /// How many pending Deletes Clear History discarded so far: open sheets follow it and read the
+    /// cancelled ids (`readCommentDeleteCancellations`; Codex round 53, item 3).
+    public internal(set) var commentDeleteCancelCount = 0
+    /// The cancellations some open thread has not read yet, oldest first, each with its place in
+    /// the count.
+    @ObservationIgnored var commentDeleteCancels: [(count: Int, comment: UUID)] = []
+    /// Each open thread's cancellation reader, and the count it has read up to.
+    @ObservationIgnored var commentDeleteCancelReaders: [UUID: Int] = [:]
     /// How many Remove My Name calls succeeded so far: an open comment sheet follows it and reads
     /// the new removals (`readCommentNameRemovals`; independent round 45, item 2).
     public internal(set) var commentNameRemovalCount = 0
@@ -180,6 +188,8 @@ public final class MessagesService {
             commentDeleteRefused(id)
         case .commentDeleteConfirmed(let id):
             commentDeleteConfirmed(id)
+        case .commentDeletesCancelled(let ids):
+            commentDeletesCancelled(ids)
         case .commentNameRemoved(let commentID, let accountID):
             commentNameRemoved(commentID, accountID: accountID)
         case .joinAvailability(let value):

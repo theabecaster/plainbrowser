@@ -1678,6 +1678,9 @@ import UIKit
                 owner.id = Self.robinID
                 model.accountChanged(.signedIn(handle: "robin", hasConversations: true))
             }
+            // Wait for the account-switch window re-read before releasing the old account's removal
+            // (Codex round 53, item 1).
+            await until { model.windowReadsForTesting >= 1 }
             await hold.open()
             await until { client.removesAnswered == 1 }
             await settle()

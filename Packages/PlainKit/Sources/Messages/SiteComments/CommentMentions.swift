@@ -244,6 +244,54 @@ extension MessagesService {
         commentDeleteConfirms.removeAll { $0.count <= oldest }
     }
 
+    // Pending Deletes discarded by Clear History and Data (Codex round 53, item 3). Every open
+    // sheet reads cancellations through its own reader, releases local hiding and re-reads.
+
+    /// An open thread starts following cancelled pending Deletes from now on.
+    /// `endReadingCommentDeleteCancellations` when it closes.
+    public func beginReadingCommentDeleteCancellations() -> UUID {
+        let reader = UUID()
+        commentDeleteCancelReaders[reader] = commentDeleteCancelCount
+        return reader
+    }
+
+    /// The comments whose pending Delete Clear History discarded since this reader last read,
+    /// oldest first. A cancellation every open reader has read is forgotten.
+    public func readCommentDeleteCancellations(_ reader: UUID) -> [UUID] {
+        guard let read = commentDeleteCancelReaders[reader] else { return [] }
+        let new = commentDeleteCancels.filter { $0.count > read }.map { $0.comment }
+        commentDeleteCancelReaders[reader] = commentDeleteCancelCount
+        forgetReadCommentDeleteCancellations()
+        return new
+    }
+
+    /// The thread closed: what only it had left to read is forgotten.
+    public func endReadingCommentDeleteCancellations(_ reader: UUID) {
+        guard commentDeleteCancelReaders.removeValue(forKey: reader) != nil else { return }
+        forgetReadCommentDeleteCancellations()
+    }
+
+    /// The engine's cancellation (`MessagesBackendEvent.commentDeletesCancelled`): drops the ids
+    /// from `commentsDeleting` at once and delivers them to every open reader.
+    func commentDeletesCancelled(_ ids: [UUID]) {
+        guard !ids.isEmpty else { return }
+        for id in ids {
+            if commentsDeleting.contains(id) { commentsDeleting.remove(id) }
+            commentDeleteCancelCount += 1
+            if !commentDeleteCancelReaders.isEmpty {
+                commentDeleteCancels.append((count: commentDeleteCancelCount, comment: id))
+            }
+        }
+    }
+
+    private func forgetReadCommentDeleteCancellations() {
+        guard let oldest = commentDeleteCancelReaders.values.min() else {
+            commentDeleteCancels.removeAll()
+            return
+        }
+        commentDeleteCancels.removeAll { $0.count <= oldest }
+    }
+
     // A completed Remove My Name (independent round 45, item 2). Every open comment sheet reads
     // removals through its own reader so a removal from Passport or Messages updates open rows
     // without one sheet taking events from another.

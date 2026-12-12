@@ -54,6 +54,8 @@ nonisolated enum SiteCommentsWindow {
         var cardLookedUp: Bool
         var authorIDs: Set<String>
         var commentIDs: Set<UUID>
+        var lastTopPageIDs: Set<UUID>
+        var exhaustedEmptyBudget: Bool
     }
 
     enum FetchResult: Sendable {
@@ -82,6 +84,8 @@ nonisolated enum SiteCommentsWindow {
         var forceExpanded: Set<UUID>
         var cardOutcome: CardOutcome
         var presentIDs: Set<UUID>
+        var lastTopPageHadVisible: Bool
+        var exhaustedEmptyBudget: Bool
     }
 
     /// Reads the loaded top-level pages, every expanded reply list through its loaded cursor, and
@@ -91,19 +95,31 @@ nonisolated enum SiteCommentsWindow {
         var topPages = 0
         var cursor: String?
         var lastTop: SiteCommentsPage?
+        var seenTop: Set<UUID> = []
+        var lastTopPageIDs: Set<UUID> = []
+        var lastPageHadVisible = false
         var emptyLeft = 5
-        let maxTop = plan.topExhausted ? max(plan.topPages + 10, 50) : plan.topPages + 5
+        let maxTop = plan.topExhausted ? max(plan.topPages + 10, 50) : plan.topPages + 6
         while topPages < maxTop {
             if Task.isCancelled { return .failed(.server) }
             let page: SiteCommentsPage
             do throws(SiteCommentsReadError) {
                 page = try await client.read(host: plan.host, cursor: cursor)
-            } catch .off(let off) {
-                return .off(off)
-            } catch .failed(let failure) {
-                return .failed(failure)
+            } catch {
+                switch error {
+                case .off(let off): return .off(off)
+                case .failed(let failure): return .failed(failure)
+                }
             }
             topComments.append(contentsOf: page.comments)
+            var pageNewIDs: Set<UUID> = []
+            var pageHasVisible = false
+            for comment in page.comments where seenTop.insert(comment.id).inserted {
+                pageNewIDs.insert(comment.id)
+                if !isHidden(comment, plan.blockedFriends) { pageHasVisible = true }
+            }
+            lastTopPageIDs = pageNewIDs
+            lastPageHadVisible = pageHasVisible
             lastTop = page
             topPages += 1
             guard let next = page.next, next != cursor else { break }
@@ -112,9 +128,9 @@ nonisolated enum SiteCommentsWindow {
                 continue
             }
             if topPages >= plan.topPages {
-                // Follow empty filtered pages while a continuation cursor exists (window re-read, lead decision).
-                let hasVisible = topComments.contains { !isHidden($0, plan.blockedFriends) }
-                if !hasVisible, emptyLeft > 0 {
+                // Judge visibility on the newly requested page so paging does not stall behind a
+                // blocked page after a nonempty earlier page (Codex round 53, item 5).
+                if !pageHasVisible, emptyLeft > 0 {
                     emptyLeft -= 1
                     cursor = next
                     continue
@@ -124,6 +140,7 @@ nonisolated enum SiteCommentsWindow {
             cursor = next
         }
         guard let lastTop else { return .failed(.server) }
+        let exhaustedEmptyBudget = !lastPageHadVisible && lastTop.next != nil && (emptyLeft == 0 || topPages >= maxTop)
 
         var replies: [UUID: RawReplies] = [:]
         var goneParents: Set<UUID> = []
@@ -150,10 +167,11 @@ nonisolated enum SiteCommentsWindow {
                     if let found = try await client.one(target.id, host: plan.host) {
                         cardFound = CardFound(comment: found.comment, parent: found.parent)
                     }
-                } catch .off(let off) {
-                    return .off(off)
-                } catch .failed(let failure) {
-                    return .failed(failure)
+                } catch {
+                    switch error {
+                    case .off(let off): return .off(off)
+                    case .failed(let failure): return .failed(failure)
+                    }
                 }
                 let pinnedRoot = cardFound?.parent?.id ?? cardFound?.comment.id
                 if let rootID = pinnedRoot, !fetchedParents.contains(rootID), let rPlan = plan.replyPlans[rootID] {
@@ -183,7 +201,8 @@ nonisolated enum SiteCommentsWindow {
             topComments: topComments, topPages: topPages, topNext: lastTop.next,
             isReadOnly: lastTop.isReadOnly, mentionsOn: lastTop.mentionsOn,
             replies: replies, cardFound: cardFound, cardLookedUp: cardLookedUp,
-            authorIDs: authorIDs, commentIDs: commentIDs
+            authorIDs: authorIDs, commentIDs: commentIDs,
+            lastTopPageIDs: lastTopPageIDs, exhaustedEmptyBudget: exhaustedEmptyBudget
         ))
     }
 
@@ -194,8 +213,9 @@ nonisolated enum SiteCommentsWindow {
         var pages = 0
         var cursor: String?
         var last: SiteCommentsPage?
+        var seen: Set<UUID> = []
         var emptyLeft = 5
-        let maxPages = plan.exhausted ? max(plan.pages + 10, 50) : plan.pages + 5
+        let maxPages = plan.exhausted ? max(plan.pages + 10, 50) : plan.pages + 6
         while pages < maxPages {
             if Task.isCancelled { return .failure(.server) }
             let page: SiteCommentsPage
@@ -205,6 +225,10 @@ nonisolated enum SiteCommentsWindow {
                 return .failure(error)
             }
             comments.append(contentsOf: page.comments)
+            var pageHasVisible = false
+            for comment in page.comments where seen.insert(comment.id).inserted {
+                if !isHidden(comment, blocked) { pageHasVisible = true }
+            }
             last = page
             pages += 1
             guard let next = page.next, next != cursor else { break }
@@ -213,8 +237,9 @@ nonisolated enum SiteCommentsWindow {
                 continue
             }
             if pages >= plan.pages {
-                let hasVisible = comments.contains { !isHidden($0, blocked) }
-                if !hasVisible, emptyLeft > 0 {
+                // Judge visibility on the newly requested reply page so paging continues past
+                // empty blocked pages while demand remains (Codex round 53, item 5).
+                if !pageHasVisible, emptyLeft > 0 {
                     emptyLeft -= 1
                     cursor = next
                     continue
@@ -299,10 +324,12 @@ nonisolated enum SiteCommentsWindow {
         }
 
         let replyPages = raw.replies.mapValues(\.pages)
+        let lastTopPageHadVisible = threads.contains { raw.lastTopPageIDs.contains($0.id) }
         return Built(
             threads: threads, changed: threads != previous, topPages: raw.topPages, topNext: raw.topNext,
             isReadOnly: raw.isReadOnly, mentionsOn: raw.mentionsOn, replyPages: replyPages,
-            hiddenByDelete: hiddenByDelete, forceExpanded: forceExpanded, cardOutcome: cardOutcome, presentIDs: seenIDs
+            hiddenByDelete: hiddenByDelete, forceExpanded: forceExpanded, cardOutcome: cardOutcome, presentIDs: seenIDs,
+            lastTopPageHadVisible: lastTopPageHadVisible, exhaustedEmptyBudget: raw.exhaustedEmptyBudget
         )
     }
 
@@ -419,8 +446,19 @@ nonisolated enum SiteCommentsWindow {
         comment.state != .deleted && (comment.authorID.map { blocked.contains($0.lowercased()) } ?? false)
     }
 
-    static func ownComment(_ comment: SiteComment, account: SiteCommentsAccount, ownID: String?) -> SiteComment {
+    /// Whether two `SiteCommentsAccount` values represent the same signed-in identity or state
+    /// (ignoring non-identity fields like `hasConversations` or a ban rule; Codex round 53, item 1).
+    static func sameAccountIdentity(_ lhs: SiteCommentsAccount, _ rhs: SiteCommentsAccount) -> Bool {
+        switch (lhs, rhs) {
+        case (.signedIn(let a, _), .signedIn(let b, _)): a.lowercased() == b.lowercased()
+        case (.banned, .banned), (.settingUp, .settingUp), (.signedOut, .signedOut): true
+        default: false
+        }
+    }
+
+    static func ownComment(_ comment: SiteComment, account: SiteCommentsAccount, ownID: String?, clearLikes: Bool = false) -> SiteComment {
         var comment = comment
+        if clearLikes { comment.isLiked = false }
         switch account {
         case .signedIn(let handle, _):
             if let own = ownID, let author = comment.authorID?.lowercased() {

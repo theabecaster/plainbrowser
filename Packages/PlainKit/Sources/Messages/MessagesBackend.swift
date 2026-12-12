@@ -46,6 +46,9 @@ enum MessagesBackendEvent: Sendable {
     /// A Delete was confirmed by the server: every open sheet drops the comment and records a
     /// tombstone without relying on `commentsDeleting` snapshots (Codex round 49, item 2).
     case commentDeleteConfirmed(UUID)
+    /// Pending Deletes discarded by a successful Clear History and Data: open comment sheets
+    /// release their local pending-delete hiding and re-read their window (Codex round 53, item 3).
+    case commentDeletesCancelled([UUID])
     /// A Remove My Name succeeded: open comment sheets drop that account's mention from the row
     /// (independent round 45, item 2).
     case commentNameRemoved(commentID: UUID, accountID: String)

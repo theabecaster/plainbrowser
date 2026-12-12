@@ -1236,20 +1236,27 @@ extension MessagesEngine {
                 for waiter in waiters { waiter.resume() }
             }
         }
-        let done: Void? = await store.attempt("messages.commentMentionClear") { db -> Void in
+        let discarded: [String]? = await store.attempt("messages.commentMentionClear") { db -> [String] in
+            let pending = try String.fetchAll(db, sql: "SELECT comment_id FROM comment_retraction WHERE phase = 0")
             try db.execute(sql: "DELETE FROM comment_mention")
             try db.execute(sql: "DELETE FROM comment_retraction")
             try db.execute(sql: "DELETE FROM comment_mention_removed")
+            return pending
         }
-        guard done != nil, self.store === store else {
+        guard let discarded, self.store === store else {
             publishCommentsDeleting()
             return false
         }
+        let cancelled = Set(discarded.compactMap(UUID.init(uuidString:)))
+            .union(commentDeletesInFlight.compactMap(UUID.init(uuidString:)))
         commentDeletesInFlight = []
         commentsDeletingGeneration += 1
         commentsDeletingKnown = (store, [])
         commentsDeletingStale = false
         emit(.commentsDeleting([]))
+        // Tell open sheets which pending deletes Clear History discarded so they release local
+        // hiding and re-read their window (Codex round 53, item 3).
+        if !cancelled.isEmpty { emit(.commentDeletesCancelled(Array(cancelled))) }
         return true
     }
 
@@ -1287,6 +1294,9 @@ extension MessagesEngine {
         let result = await sendRemoveMention(id)
         guard isCurrent(workSession) else { return .failure(.notSignedIn) }
         guard case .success = result else { return result }
+        // Publish the server-confirmed removal independently of the local card-mark write so open
+        // sheets always converge to plain `@handle` (Codex round 53, item 2).
+        if let removedAccount { emit(.commentNameRemoved(commentID: id, accountID: removedAccount)) }
         if let work = commentRemovalBeforeWrite { await work() }
         let store = workSession.store
         let key = Self.commentKey(id)
@@ -1308,9 +1318,6 @@ extension MessagesEngine {
         // can try again (the server's removal answers the same every time), never a success the
         // card would not show.
         guard let written else { return .failure(.server) }
-        // Tell open comment sheets so a removal from Passport or Messages drops the mention right
-        // away (independent round 45, item 2).
-        if let removedAccount { emit(.commentNameRemoved(commentID: id, accountID: removedAccount)) }
         // A Clear came first: no mark (the card offers it again; a repeat is a harmless 204).
         guard let conversations = written else { return result }
         for conversation in conversations { emit(.messagesChanged(conversationID: conversation)) }

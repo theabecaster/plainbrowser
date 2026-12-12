@@ -37,6 +37,8 @@ import Observation
     private var refusalReader: UUID?
     /// This sheet's place in Messages' confirmed Deletes; nil once it stopped.
     private var confirmReader: UUID?
+    /// This sheet's place in Messages' cancelled pending Deletes; nil once it stopped.
+    private var cancelReader: UUID?
     /// This sheet's place in Messages' completed Remove My Name events; nil once it stopped.
     private var nameRemovalReader: UUID?
 
@@ -79,18 +81,21 @@ import Observation
         }
         refusalReader = messages.beginReadingCommentDeleteRefusals()
         confirmReader = messages.beginReadingCommentDeleteConfirmations()
+        cancelReader = messages.beginReadingCommentDeleteCancellations()
         nameRemovalReader = messages.beginReadingCommentNameRemovals()
         followPage()
         followPeople()
         followDeleting()
         followRefusals()
         followConfirmations()
+        followCancellations()
         followNameRemovals()
     }
 
     isolated deinit {
         endRefusals()
         endConfirmations()
+        endCancellations()
         endNameRemovals()
     }
 
@@ -99,6 +104,7 @@ import Observation
         isActive = false
         endRefusals()
         endConfirmations()
+        endCancellations()
         endNameRemovals()
     }
 
@@ -113,6 +119,12 @@ import Observation
         guard let confirmReader else { return }
         self.confirmReader = nil
         messages?.endReadingCommentDeleteConfirmations(confirmReader)
+    }
+
+    private func endCancellations() {
+        guard let cancelReader else { return }
+        self.cancelReader = nil
+        messages?.endReadingCommentDeleteCancellations(cancelReader)
     }
 
     private func endNameRemovals() {
@@ -174,6 +186,17 @@ import Observation
         // it missed the pending-delete set publication (Codex round 49, item 2; window re-read,
         // lead decision).
         for id in messages.readCommentDeleteConfirmations(reader) { model.deleteConfirmed(id) }
+    }
+
+    private func followCancellations() {
+        guard isActive, let messages, let reader = cancelReader else { return }
+        guard let model else { return endCancellations() }
+        _ = withObservationTracking { messages.commentDeleteCancelCount } onChange: { [weak self] in
+            Task { @MainActor in self?.followCancellations() }
+        }
+        // Clear History discarded pending Deletes: release local hiding and re-read (Codex round 53, item 3).
+        let cancelled = messages.readCommentDeleteCancellations(reader)
+        if !cancelled.isEmpty { model.deletesCancelled(cancelled) }
     }
 
     private func followNameRemovals() {

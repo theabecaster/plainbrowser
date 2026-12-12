@@ -67,11 +67,11 @@ import Testing
             case read(cursor: String?)
             case replies(parent: UUID, cursor: String?)
             case one(UUID)
-            case post(SiteComment, parent: UUID?, replyTo: String?, mentioning: SiteCommentMentionPost?, mode: PostMode)
-            case setLiked(UUID, Bool, fails: Bool)
-            case deleteWithinWindow(UUID, mode: DeleteMode)
-            case deleteOutside(UUID, fails: Bool)
-            case removeMyName(UUID, account: String)
+            case post(SiteComment, parent: UUID?, replyTo: String?, mentioning: SiteCommentMentionPost?, account: String?, mode: PostMode)
+            case setLiked(UUID, Bool, account: String?, fails: Bool)
+            case deleteWithinWindow(UUID, account: String?, mode: DeleteMode)
+            case deleteOutside(UUID, account: String?, fails: Bool)
+            case removeMyName(UUID, account: String?)
         }
 
         let kind: Kind
@@ -98,8 +98,22 @@ import Testing
     @MainActor final class Server {
         var roots: [SiteComment] = []
         var replies: [UUID: [SiteComment]] = [:]
-        var blocked: Set<String> = []
-        var likedByMe: Set<UUID> = []
+        /// Current viewer account id; nil when signed out (Codex round 53, item 1).
+        var viewerID: String? = SiteCommentsConvergencePropertyTests.me
+        var blockedByAccount: [String: Set<String>] = [:]
+        var likedByAccount: [String: Set<UUID>] = [:]
+        var blocked: Set<String> {
+            get { viewerID.map { blockedByAccount[$0] ?? [] } ?? [] }
+            set { if let viewerID { blockedByAccount[viewerID] = newValue } }
+        }
+        var likedByMe: Set<UUID> {
+            get { viewerID.map { likedByAccount[$0] ?? [] } ?? [] }
+            set { if let viewerID { likedByAccount[viewerID] = newValue } }
+        }
+        var viewerAccount: SiteCommentsAccount {
+            guard let viewerID, let handle = SiteCommentsConvergencePropertyTests.handles[viewerID] else { return .signedOut }
+            return .signedIn(handle: handle, hasConversations: true)
+        }
         var commentsDeleting: Set<UUID> = []
         var pendingDeletes: [PendingDelete] = []
         /// Refusal events emitted by `MessagesEngine` alongside `.notDeleted` so both delivery
@@ -124,14 +138,27 @@ import Testing
         }
 
         func friends() -> [Friend] {
-            [
+            guard let viewerID else { return [] }
+            if viewerID == SiteCommentsConvergencePropertyTests.me {
+                return [
+                    Friend(
+                        id: SiteCommentsConvergencePropertyTests.robin, handle: "robin", name: "Robin García",
+                        conversationID: "dm-robin", isBlocked: blocked.contains(SiteCommentsConvergencePropertyTests.robin)
+                    ),
+                    Friend(
+                        id: SiteCommentsConvergencePropertyTests.leo, handle: "leo", name: "Leo Brandt",
+                        conversationID: "dm-leo", isBlocked: blocked.contains(SiteCommentsConvergencePropertyTests.leo)
+                    ),
+                ]
+            }
+            return [
                 Friend(
                     id: SiteCommentsConvergencePropertyTests.robin, handle: "robin", name: "Robin García",
                     conversationID: "dm-robin", isBlocked: blocked.contains(SiteCommentsConvergencePropertyTests.robin)
                 ),
                 Friend(
-                    id: SiteCommentsConvergencePropertyTests.leo, handle: "leo", name: "Leo Brandt",
-                    conversationID: "dm-leo", isBlocked: blocked.contains(SiteCommentsConvergencePropertyTests.leo)
+                    id: SiteCommentsConvergencePropertyTests.me, handle: "me", name: "Me",
+                    conversationID: "dm-me", isBlocked: blocked.contains(SiteCommentsConvergencePropertyTests.me)
                 ),
             ]
         }
@@ -142,8 +169,13 @@ import Testing
 
         func forViewer(_ comment: SiteComment) -> SiteComment {
             var copy = comment
-            copy.isOwn = copy.state != .deleted && copy.authorID?.lowercased() == SiteCommentsConvergencePropertyTests.me
-            copy.isLiked = copy.state == .visible && likedByMe.contains(copy.id)
+            if let viewerID {
+                copy.isOwn = copy.state != .deleted && copy.authorID?.lowercased() == viewerID
+                copy.isLiked = copy.state == .visible && likedByMe.contains(copy.id)
+            } else {
+                copy.isOwn = false
+                copy.isLiked = false
+            }
             return copy
         }
 
@@ -191,7 +223,11 @@ import Testing
 
         // MARK: Server mutations (matching server rules in docs/research/comment-mentions-design.md)
 
-        func applyPost(_ comment: SiteComment, parent: UUID?, replyTo: String?, mentioning: SiteCommentMentionPost?) -> Result<SiteComment, SiteCommentsPostFailure> {
+        func applyPost(
+            _ comment: SiteComment, parent: UUID?, replyTo: String?, mentioning: SiteCommentMentionPost?, account: String?
+        ) -> Result<SiteComment, SiteCommentsPostFailure> {
+            guard let viewerID else { return .failure(.changed(.signedOut)) }
+            if let account, account.lowercased() != viewerID { return .failure(.changed(.signedOut)) }
             // Idempotent retry by comment id (matches `server/internal/comments/write.go:169`).
             if let existing = roots.first(where: { $0.id == comment.id }) { return .success(forViewer(existing)) }
             for list in replies.values {
@@ -204,15 +240,14 @@ import Testing
             }
             var stored = comment
             stored.isPending = false
-            if stored.authorID == nil { stored.authorID = SiteCommentsConvergencePropertyTests.me }
+            if stored.authorID == nil { stored.authorID = viewerID }
             let author = stored.authorID?.lowercased()
+            let friendIDs = Set(friends().filter { !$0.isBlocked }.map(\.id))
             // Keep only eligible (unblocked friend) mentions.
             if let mentioning {
                 stored.mentions = mentioning.mentions.compactMap { out in
                     let target = out.accountID.lowercased()
-                    guard target != author, !blocked.contains(target),
-                          target == SiteCommentsConvergencePropertyTests.robin || target == SiteCommentsConvergencePropertyTests.leo
-                    else { return nil }
+                    guard target != author, !blocked.contains(target), friendIDs.contains(target) else { return nil }
                     return SiteCommentMention(
                         accountID: target, handle: SiteCommentsConvergencePropertyTests.handles[target],
                         start: out.start, length: out.length, name: out.name
@@ -233,7 +268,7 @@ import Testing
         }
 
         func applyDelete(_ id: UUID) {
-            likedByMe.remove(id)
+            for key in likedByAccount.keys { likedByAccount[key]?.remove(id) }
             if let index = roots.firstIndex(where: { $0.id == id }) {
                 let hasReplies = !(replies[id]?.isEmpty ?? true)
                 if hasReplies {
@@ -283,16 +318,16 @@ import Testing
             }
         }
 
-        /// Block by `me`: permanently deletes mentions between `me` and `account` (§1.2) and adds
-        /// `account` to `blocked`.
+        /// Block by the current viewer: permanently deletes mentions between viewer and `account`
+        /// (§1.2) and adds `account` to the viewer's `blocked` set.
         func applyBlock(_ account: String) {
+            guard let blocker = viewerID else { return }
             let account = account.lowercased()
-            let me = SiteCommentsConvergencePropertyTests.me
-            blocked.insert(account)
+            blockedByAccount[blocker, default: []].insert(account)
             func strip(_ comment: inout SiteComment) {
                 let author = comment.authorID?.lowercased()
-                if author == me { comment.mentions.removeAll { $0.accountID.lowercased() == account } }
-                if author == account { comment.mentions.removeAll { $0.accountID.lowercased() == me } }
+                if author == blocker { comment.mentions.removeAll { $0.accountID.lowercased() == account } }
+                if author == account { comment.mentions.removeAll { $0.accountID.lowercased() == blocker } }
             }
             for i in roots.indices { strip(&roots[i]) }
             for parentID in Array(replies.keys) {
@@ -303,15 +338,19 @@ import Testing
         }
 
         func applyUnblock(_ account: String) {
-            blocked.remove(account.lowercased())
+            guard let blocker = viewerID else { return }
+            blockedByAccount[blocker, default: []].remove(account.lowercased())
         }
 
-        func applySetLiked(_ liked: Bool, comment id: UUID) -> Result<LikeAnswer, SiteCommentsActionError> {
+        func applySetLiked(_ liked: Bool, comment id: UUID, by account: String?) -> Result<LikeAnswer, SiteCommentsActionError> {
+            guard let viewerID, let account, account.lowercased() == viewerID else {
+                return .failure(.changed(.signedOut))
+            }
             if let index = roots.firstIndex(where: { $0.id == id }) {
                 guard roots[index].state == .visible else { return .failure(.changed(.gone)) }
                 if liked {
-                    if likedByMe.insert(id).inserted { roots[index].likeCount += 1 }
-                } else if likedByMe.remove(id) != nil {
+                    if likedByAccount[viewerID, default: []].insert(id).inserted { roots[index].likeCount += 1 }
+                } else if likedByAccount[viewerID, default: []].remove(id) != nil {
                     roots[index].likeCount = max(0, roots[index].likeCount - 1)
                 }
                 return .success(LikeAnswer(isLiked: liked, count: roots[index].likeCount))
@@ -320,8 +359,8 @@ import Testing
                 if let index = list.firstIndex(where: { $0.id == id }) {
                     guard list[index].state == .visible else { return .failure(.changed(.gone)) }
                     if liked {
-                        if likedByMe.insert(id).inserted { list[index].likeCount += 1 }
-                    } else if likedByMe.remove(id) != nil {
+                        if likedByAccount[viewerID, default: []].insert(id).inserted { list[index].likeCount += 1 }
+                    } else if likedByAccount[viewerID, default: []].remove(id) != nil {
                         list[index].likeCount = max(0, list[index].likeCount - 1)
                     }
                     replies[parentID] = list
@@ -375,11 +414,11 @@ import Testing
         }
 
         func enqueuePost(
-            _ comment: SiteComment, parent: UUID?, replyTo: String?, mentioning: SiteCommentMentionPost?
+            _ comment: SiteComment, parent: UUID?, replyTo: String?, mentioning: SiteCommentMentionPost?, account: String? = nil
         ) async -> Result<SiteComment, SiteCommentsPostFailure> {
             let mode = nextPostMode
             nextPostMode = .succeeds
-            let call = Call(.post(comment, parent: parent, replyTo: replyTo, mentioning: mentioning, mode: mode))
+            let call = Call(.post(comment, parent: parent, replyTo: replyTo, mentioning: mentioning, account: account ?? viewerID, mode: mode))
             calls.append(call)
             return await withCheckedContinuation { done in call.deliverPost = { done.resume(returning: $0) } }
         }
@@ -387,30 +426,44 @@ import Testing
         func enqueueSetLiked(_ liked: Bool, comment id: UUID) async -> Result<LikeAnswer, SiteCommentsActionError> {
             let fails = nextLikeFails
             nextLikeFails = false
-            let call = Call(.setLiked(id, liked, fails: fails))
+            let call = Call(.setLiked(id, liked, account: viewerID, fails: fails))
             calls.append(call)
             return await withCheckedContinuation { done in call.deliverLike = { done.resume(returning: $0) } }
         }
 
-        func enqueueDeleteWithinWindow(_ id: UUID) async -> SiteCommentDeleteOutcome {
+        func enqueueDeleteWithinWindow(_ id: UUID, account: String? = nil) async -> SiteCommentDeleteOutcome {
             let mode = nextDeleteMode
             nextDeleteMode = .deleted
-            let call = Call(.deleteWithinWindow(id, mode: mode))
+            let call = Call(.deleteWithinWindow(id, account: account ?? viewerID, mode: mode))
             calls.append(call)
             return await withCheckedContinuation { done in call.deliverDeleteWindow = { done.resume(returning: $0) } }
         }
 
         func enqueueDeleteOutside(_ id: UUID) async -> Result<Void, SiteCommentsActionError> {
             let fails = outsideDeleteFails.removeValue(forKey: id) ?? false
-            let call = Call(.deleteOutside(id, fails: fails))
+            let call = Call(.deleteOutside(id, account: viewerID, fails: fails))
             calls.append(call)
             return await withCheckedContinuation { done in call.deliverDeleteOutside = { done.resume(returning: $0) } }
         }
 
-        func enqueueRemoveMyName(_ id: UUID, account: String) async -> Result<Void, SiteCommentsActionError> {
-            let call = Call(.removeMyName(id, account: account))
+        func enqueueRemoveMyName(_ id: UUID, account: String?) async -> Result<Void, SiteCommentsActionError> {
+            let call = Call(.removeMyName(id, account: account ?? viewerID))
             calls.append(call)
             return await withCheckedContinuation { done in call.deliverRemoveName = { done.resume(returning: $0) } }
+        }
+
+        func hasPendingCallFor(_ candidate: String?) -> Bool {
+            guard let candidate else { return false }
+            return calls.contains { call in
+                switch call.kind {
+                case .post(_, _, _, _, let account, _), .setLiked(_, _, let account, _),
+                     .deleteWithinWindow(_, let account, _), .deleteOutside(_, let account, _),
+                     .removeMyName(_, let account):
+                    account?.lowercased() == candidate
+                case .read, .replies, .one:
+                    false
+                }
+            }
         }
 
         // MARK: Processing and delivering held calls
@@ -444,59 +497,75 @@ import Testing
                 } else {
                     call.processed = Result<OneAnswer, SiteCommentsReadError>.success(OneAnswer(value: freshOne(id)))
                 }
-            case .post(let comment, let parent, let replyTo, let mentioning, let mode):
-                switch mode {
-                case .succeeds:
-                    call.processed = applyPost(comment, parent: parent, replyTo: replyTo, mentioning: mentioning)
-                case .failsNotStored:
-                    call.processed = Result<SiteComment, SiteCommentsPostFailure>.failure(.offline)
-                case .failsAfterStored:
-                    _ = applyPost(comment, parent: parent, replyTo: replyTo, mentioning: mentioning)
-                    call.processed = Result<SiteComment, SiteCommentsPostFailure>.failure(.offline)
+            case .post(let comment, let parent, let replyTo, let mentioning, let account, let mode):
+                if let account, account.lowercased() != viewerID {
+                    call.processed = Result<SiteComment, SiteCommentsPostFailure>.failure(.changed(.signedOut))
+                } else {
+                    switch mode {
+                    case .succeeds:
+                        call.processed = applyPost(comment, parent: parent, replyTo: replyTo, mentioning: mentioning, account: account)
+                    case .failsNotStored:
+                        call.processed = Result<SiteComment, SiteCommentsPostFailure>.failure(.offline)
+                    case .failsAfterStored:
+                        _ = applyPost(comment, parent: parent, replyTo: replyTo, mentioning: mentioning, account: account)
+                        call.processed = Result<SiteComment, SiteCommentsPostFailure>.failure(.offline)
+                    }
                 }
-            case .setLiked(let id, let liked, let fails):
+            case .setLiked(let id, let liked, let account, let fails):
                 if fails {
                     call.processed = Result<LikeAnswer, SiteCommentsActionError>.failure(.offline)
                 } else {
-                    call.processed = applySetLiked(liked, comment: id)
+                    call.processed = applySetLiked(liked, comment: id, by: account)
                 }
-            case .deleteWithinWindow(let id, let mode):
-                switch mode {
-                case .deleted:
-                    applyDelete(id)
-                    call.processed = SiteCommentDeleteOutcome.deleted
-                case .pendingConfirm:
-                    commentsDeleting.insert(id)
-                    pendingDeletes.append(PendingDelete(id: id, confirm: true))
-                    call.processed = SiteCommentDeleteOutcome.pending
-                case .pendingRefuse:
-                    commentsDeleting.insert(id)
-                    pendingDeletes.append(PendingDelete(id: id, confirm: false))
-                    call.processed = SiteCommentDeleteOutcome.pending
-                case .notDeleted:
-                    pendingRefusalEvents.append(id)
-                    call.processed = SiteCommentDeleteOutcome.notDeleted(.server)
-                case .notDeletedOffline:
-                    pendingRefusalEvents.append(id)
-                    offlineReadsRemaining = max(offlineReadsRemaining, 2)
-                    call.processed = SiteCommentDeleteOutcome.notDeleted(.offline)
-                case .outsideWindowSucceeds:
-                    outsideDeleteFails[id] = false
-                    call.processed = SiteCommentDeleteOutcome.outsideWindow
-                case .outsideWindowFails:
-                    outsideDeleteFails[id] = true
-                    call.processed = SiteCommentDeleteOutcome.outsideWindow
+            case .deleteWithinWindow(let id, let account, let mode):
+                if let account, account.lowercased() != viewerID {
+                    call.processed = SiteCommentDeleteOutcome.notDeleted(.changed(.signedOut))
+                } else {
+                    switch mode {
+                    case .deleted:
+                        applyDelete(id)
+                        call.processed = SiteCommentDeleteOutcome.deleted
+                    case .pendingConfirm:
+                        commentsDeleting.insert(id)
+                        pendingDeletes.append(PendingDelete(id: id, confirm: true))
+                        call.processed = SiteCommentDeleteOutcome.pending
+                    case .pendingRefuse:
+                        commentsDeleting.insert(id)
+                        pendingDeletes.append(PendingDelete(id: id, confirm: false))
+                        call.processed = SiteCommentDeleteOutcome.pending
+                    case .notDeleted:
+                        pendingRefusalEvents.append(id)
+                        call.processed = SiteCommentDeleteOutcome.notDeleted(.server)
+                    case .notDeletedOffline:
+                        pendingRefusalEvents.append(id)
+                        offlineReadsRemaining = max(offlineReadsRemaining, 2)
+                        call.processed = SiteCommentDeleteOutcome.notDeleted(.offline)
+                    case .outsideWindowSucceeds:
+                        outsideDeleteFails[id] = false
+                        call.processed = SiteCommentDeleteOutcome.outsideWindow
+                    case .outsideWindowFails:
+                        outsideDeleteFails[id] = true
+                        call.processed = SiteCommentDeleteOutcome.outsideWindow
+                    }
                 }
-            case .deleteOutside(let id, let fails):
-                if fails {
+            case .deleteOutside(let id, let account, let fails):
+                if let account, account.lowercased() != viewerID {
+                    call.processed = Result<Void, SiteCommentsActionError>.failure(.changed(.signedOut))
+                } else if fails {
                     call.processed = Result<Void, SiteCommentsActionError>.failure(.server)
                 } else {
                     applyDelete(id)
                     call.processed = Result<Void, SiteCommentsActionError>.success(())
                 }
             case .removeMyName(let id, let account):
-                applyRemoveName(from: id, account: account)
-                call.processed = Result<Void, SiteCommentsActionError>.success(())
+                if let account, account.lowercased() != viewerID {
+                    call.processed = Result<Void, SiteCommentsActionError>.failure(.changed(.signedOut))
+                } else if let targetAccount = account ?? viewerID {
+                    applyRemoveName(from: id, account: targetAccount)
+                    call.processed = Result<Void, SiteCommentsActionError>.success(())
+                } else {
+                    call.processed = Result<Void, SiteCommentsActionError>.failure(.changed(.signedOut))
+                }
             }
         }
 
@@ -583,7 +652,7 @@ import Testing
         )
         model.restoreRetry = .zero
         model.mentionFriends = { server.friends() }
-        model.ownAccountID = { Self.me }
+        model.ownAccountID = { server.viewerID }
         model.isDeleting = { server.commentsDeleting.contains($0) }
         model.isBlocked = { server.blocked.contains($0.lowercased()) }
         model.onBlock = { comment in
@@ -624,10 +693,10 @@ import Testing
         for _ in 0..<steps {
             let roll = random.below(100)
             switch roll {
-            case ..<12:
+            case ..<11:
                 // Local Post, or an unchanged Try Again retry after a failed Post (including lost
                 // responses where the server stored the comment; Codex round 51, item 3).
-                guard model.phase == .thread, !model.isPosting else { continue }
+                guard server.viewerID != nil, model.phase == .thread, !model.isPosting else { continue }
                 if model.postFailure != nil, model.canPost, random.chance(70) {
                     let postModeRoll = random.below(100)
                     server.nextPostMode = postModeRoll < 60 ? .succeeds : (postModeRoll < 80 ? .failsNotStored : .failsAfterStored)
@@ -659,10 +728,10 @@ import Testing
                 log.append("post(\(server.nextPostMode))")
                 model.post()
 
-            case ..<22:
+            case ..<20:
                 // Local Delete of an own loaded comment (including offline refusals and roots with
                 // surviving replies; c52 items 1 and 3).
-                guard model.phase == .thread else { continue }
+                guard server.viewerID != nil, model.phase == .thread else { continue }
                 let own = allLoaded().filter { model.canDelete($0) }
                 guard !own.isEmpty else { continue }
                 let target = own[random.below(own.count)]
@@ -675,7 +744,7 @@ import Testing
                 log.append("delete \(short(target.id)) \(mode)")
                 model.delete(target)
 
-            case ..<30:
+            case ..<27:
                 // Settle one pending Delete or deliver a queued refusal event (both orders with
                 // direct `.notDeleted` and held window re-reads; Codex round 51, item 4).
                 if !server.pendingRefusalEvents.isEmpty, server.pendingDeletes.isEmpty || random.chance(50) {
@@ -696,8 +765,34 @@ import Testing
                     }
                 }
 
-            case ..<37:
+            case ..<32:
+                // Clear History and Data discarding pending Deletes (Codex round 53, item 3).
+                let cancelled = Array(server.commentsDeleting.union(server.pendingDeletes.map(\.id)))
+                guard !cancelled.isEmpty else { continue }
+                server.commentsDeleting = []
+                server.pendingDeletes = []
+                log.append("clearHistory(\(cancelled.count))")
+                model.deletingChanged([])
+                model.deletesCancelled(cancelled)
+
+            case ..<38:
+                // Sign out or switch accounts while reads or writes may be held (Codex round 53, item 1).
+                let choices: [String?] = [nil, Self.me, Self.leo].filter {
+                    $0 != server.viewerID && !server.hasPendingCallFor($0)
+                }
+                guard !choices.isEmpty else { continue }
+                let nextViewer = choices[random.below(choices.count)]
+                server.viewerID = nextViewer
+                server.commentsDeleting = []
+                server.pendingDeletes = []
+                server.pendingRefusalEvents = []
+                log.append("account(\(nextViewer.flatMap { Self.handles[$0] } ?? "signedOut"))")
+                model.deletingChanged([])
+                model.accountChanged(server.viewerAccount)
+
+            case ..<44:
                 // Remove My Name (sheet or Passport; Passport may arrive during `.loading`).
+                guard let viewer = server.viewerID else { continue }
                 if model.phase == .thread, random.chance(50) {
                     let mentioningMe = allLoaded().filter { model.canRemoveMyName($0) }
                     guard !mentioningMe.isEmpty else { continue }
@@ -706,18 +801,18 @@ import Testing
                     model.removeMyName(from: target)
                 } else {
                     let allServer = (server.roots + server.replies.values.flatMap { $0 }).filter {
-                        $0.state == .visible && $0.mentions.contains { $0.accountID.lowercased() == Self.me }
+                        $0.state == .visible && $0.mentions.contains { $0.accountID.lowercased() == viewer }
                     }
                     guard !allServer.isEmpty else { continue }
                     let target = allServer[random.below(allServer.count)]
-                    server.applyRemoveName(from: target.id, account: Self.me)
+                    server.applyRemoveName(from: target.id, account: viewer)
                     log.append("nameRemoved \(short(target.id))")
-                    model.nameRemoved(from: target.id, account: Self.me)
+                    model.nameRemoved(from: target.id, account: viewer)
                 }
 
-            case ..<44:
+            case ..<50:
                 // Like or unlike a loaded comment.
-                guard model.phase == .thread else { continue }
+                guard server.viewerID != nil, model.phase == .thread else { continue }
                 let likeable = allLoaded().filter { model.showsHeart($0) }
                 guard !likeable.isEmpty else { continue }
                 let target = likeable[random.below(likeable.count)]
@@ -725,10 +820,13 @@ import Testing
                 log.append("toggleLike \(short(target.id))")
                 model.toggleLike(target)
 
-            case ..<54:
+            case ..<58:
                 // Block or unblock a friend (from the sheet or from outside, racing held page reads;
                 // Codex round 52, item 4).
-                let friendID = random.chance(60) ? Self.robin : Self.leo
+                guard server.viewerID != nil else { continue }
+                let friendIDs = server.friends().map(\.id)
+                guard !friendIDs.isEmpty else { continue }
+                let friendID = friendIDs[random.below(friendIDs.count)]
                 if !server.blocked.contains(friendID) {
                     let byFriend = model.phase == .thread
                         ? allLoaded().filter { $0.state == .visible && !$0.isPending && $0.authorID?.lowercased() == friendID }
@@ -752,12 +850,12 @@ import Testing
                     }
                 }
 
-            case ..<61:
+            case ..<64:
                 // Remote delete of own comment (another sheet, including during `.loading`; c52 item 2)
                 // or unannounced remote post/delete by others.
-                if random.chance(45) {
+                if let viewer = server.viewerID, random.chance(45) {
                     let own = (server.roots + server.replies.values.flatMap { $0 }).filter {
-                        $0.state == .visible && $0.authorID?.lowercased() == Self.me && !server.commentsDeleting.contains($0.id)
+                        $0.state == .visible && $0.authorID?.lowercased() == viewer && !server.commentsDeleting.contains($0.id)
                     }
                     guard !own.isEmpty else { continue }
                     let target = own[random.below(own.count)]
@@ -774,7 +872,7 @@ import Testing
                         log.append("remotePost \(Self.handles[author]!)")
                     } else {
                         let others = (server.roots + server.replies.values.flatMap { $0 }).filter {
-                            $0.state == .visible && $0.authorID?.lowercased() != Self.me
+                            $0.state == .visible && $0.authorID?.lowercased() != server.viewerID
                         }
                         guard !others.isEmpty else { continue }
                         let target = others[random.below(others.count)]
@@ -943,7 +1041,7 @@ import Testing
         )
         model.restoreRetry = .zero
         model.mentionFriends = { server.friends() }
-        model.ownAccountID = { Self.me }
+        model.ownAccountID = { server.viewerID }
         model.isDeleting = { server.commentsDeleting.contains($0) }
         model.isBlocked = { server.blocked.contains($0.lowercased()) }
         model.onBlock = { comment in
@@ -1185,10 +1283,10 @@ import Testing
         case .read(let cursor): "read(\(cursor ?? "nil"))"
         case .replies(let parent, let cursor): "replies(\(short(parent)), \(cursor ?? "nil"))"
         case .one(let id): "one(\(short(id)))"
-        case .post(let c, _, _, _, let mode): "post(\(short(c.id)), \(mode))"
-        case .setLiked(let id, let liked, let fails): "like(\(short(id)), \(liked), fails:\(fails))"
-        case .deleteWithinWindow(let id, let mode): "delWin(\(short(id)), \(mode))"
-        case .deleteOutside(let id, let fails): "delOut(\(short(id)), fails:\(fails))"
+        case .post(let c, _, _, _, _, let mode): "post(\(short(c.id)), \(mode))"
+        case .setLiked(let id, let liked, _, let fails): "like(\(short(id)), \(liked), fails:\(fails))"
+        case .deleteWithinWindow(let id, _, let mode): "delWin(\(short(id)), \(mode))"
+        case .deleteOutside(let id, _, let fails): "delOut(\(short(id)), fails:\(fails))"
         case .removeMyName(let id, _): "removeName(\(short(id)))"
         }
     }
@@ -1254,7 +1352,7 @@ private nonisolated struct SiteCommentsConvergenceClient: SiteCommentsClient {
     func post(
         _ comment: SiteComment, host: String, parent: UUID?, replyTo: String?, mentioning: SiteCommentMentionPost?, as account: String?
     ) async throws(SiteCommentsPostFailure) -> SiteComment {
-        try await server.enqueuePost(comment, parent: parent, replyTo: replyTo, mentioning: mentioning).get()
+        try await server.enqueuePost(comment, parent: parent, replyTo: replyTo, mentioning: mentioning, account: account).get()
     }
 
     func setLiked(_ liked: Bool, comment: UUID) async throws(SiteCommentsActionError) -> (isLiked: Bool, count: Int) {
@@ -1271,7 +1369,7 @@ private nonisolated struct SiteCommentsConvergenceClient: SiteCommentsClient {
     }
 
     func deleteWithinWindow(_ comment: UUID, host: String, tappedAt: Date, as account: String?) async -> SiteCommentDeleteOutcome {
-        await server.enqueueDeleteWithinWindow(comment)
+        await server.enqueueDeleteWithinWindow(comment, account: account)
     }
 
     func report(_ comment: UUID, category: SiteCommentReportCategory, note: String) async throws(SiteCommentsActionError) {}
@@ -1281,11 +1379,11 @@ private nonisolated struct SiteCommentsConvergenceClient: SiteCommentsClient {
     }
 
     func removeMyName(from comment: UUID) async throws(SiteCommentsActionError) {
-        try await server.enqueueRemoveMyName(comment, account: SiteCommentsConvergencePropertyTests.me).get()
+        try await server.enqueueRemoveMyName(comment, account: nil).get()
     }
 
     func removeMyName(from comment: UUID, as account: String?) async throws(SiteCommentsActionError) {
-        try await server.enqueueRemoveMyName(comment, account: account ?? SiteCommentsConvergencePropertyTests.me).get()
+        try await server.enqueueRemoveMyName(comment, account: account).get()
     }
 }
 #endif

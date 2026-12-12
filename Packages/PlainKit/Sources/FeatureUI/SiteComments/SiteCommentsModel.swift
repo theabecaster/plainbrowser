@@ -629,27 +629,30 @@ public struct SiteCommentPerson: Identifiable {
     // MARK: The account
 
     /// The account changed while the sheet is open (a sign-out elsewhere, a ban): what the
-    /// composer's place holds follows it.
+    /// composer's place holds follows it, and an identity change invalidates and re-reads the
+    /// window so a held read from the old account never lands (Codex round 53, item 1).
     public func accountChanged(_ account: SiteCommentsAccount) {
         guard account != self.account else { return }
-        likesInFlight = [:]
-        confirmedLikes = [:]
+        let identityChanged = !SiteCommentsWindow.sameAccountIdentity(self.account, account)
+        (likesInFlight, confirmedLikes) = ([:], [:])
+        if identityChanged { (hiddenDeletes, settledDeletes, handledDeleteRefusals, deletingTarget) = ([], [], [], nil) }
         withAnimation(SiteCommentsMotion.quick) {
             self.account = account
             if !isSignedIn { replyTarget = nil }
-            markOwn()
+            markOwn(clearLikes: identityChanged)
         }
         friendsChanged()
+        if identityChanged { windowGeneration += 1; refreshWindow() }
     }
 
     /// Whose comments are one's own follows the account: after a sign-in in the open sheet, the
     /// rows read earlier get Delete and lose Report; after a sign-out, the reverse. Handles are
     /// unique. Hearts are not known for rows read signed out: a tap answers with the truth.
-    private func markOwn() {
+    private func markOwn(clearLikes: Bool = false) {
         for index in threads.indices {
-            threads[index].root = ownComment(threads[index].root)
+            threads[index].root = ownComment(threads[index].root, clearLikes: clearLikes)
             for reply in threads[index].replies.indices {
-                threads[index].replies[reply] = ownComment(threads[index].replies[reply])
+                threads[index].replies[reply] = ownComment(threads[index].replies[reply], clearLikes: clearLikes)
             }
         }
     }
@@ -805,7 +808,7 @@ public struct SiteCommentPerson: Identifiable {
         guard hasMore, !isLoadingMore, phase == .thread, let cursor = nextCursor else { return }
         isLoadingMore = true
         if moreFailed { withAnimation(SiteCommentsMotion.quick) { moreFailed = false } }
-        let (startGen, startTopPages) = (windowGeneration, max(1, loadedTopPages))
+        let (startGen, startTopPages, startAccount) = (windowGeneration, max(1, loadedTopPages), account)
         run { [weak self] in
             guard let self else { return }
             let interval = Signposts.signposter.beginInterval(Signposts.commentsPage, id: Signposts.signposter.makeSignpostID())
@@ -814,8 +817,10 @@ public struct SiteCommentPerson: Identifiable {
             Signposts.signposter.endInterval(Signposts.commentsPage, interval)
             guard !self.isClosed, self.phase == .thread else { return }
             self.isLoadingMore = false
+            guard SiteCommentsWindow.sameAccountIdentity(startAccount, self.account) else { return } // (Codex round 53, item 1)
             switch result {
             case .failure(.off):
+                guard startGen == self.windowGeneration, self.windowTask == nil else { return } // (Codex round 53, item 4)
                 self.show(result)
             case .failure:
                 guard startGen == self.windowGeneration, self.windowTask == nil else { return }
@@ -932,7 +937,7 @@ public struct SiteCommentPerson: Identifiable {
         loadingReplies.insert(id)
         let fromStart = thread.earlierReplies > 0 || !thread.didLoadReplies
         let cursor = fromStart ? nil : thread.cursor
-        let (startGen, startPages) = (windowGeneration, fromStart ? 0 : max(1, loadedReplyPages[id] ?? 1))
+        let (startGen, startPages, startAccount) = (windowGeneration, fromStart ? 0 : max(1, loadedReplyPages[id] ?? 1), account)
         run { [weak self] in
             guard let self else { return }
             let result: Result<SiteCommentsPage, SiteCommentsActionError>
@@ -941,6 +946,7 @@ public struct SiteCommentPerson: Identifiable {
             Signposts.signposter.endInterval(Signposts.commentsReplies, interval)
             guard !self.isClosed, self.phase == .thread else { return }
             self.loadingReplies.remove(id)
+            guard SiteCommentsWindow.sameAccountIdentity(startAccount, self.account) else { return } // (Codex round 53, item 1)
             guard let index = self.threads.firstIndex(where: { $0.id == id }) else { return }
             switch result {
             case .success(let page):
@@ -966,6 +972,7 @@ public struct SiteCommentPerson: Identifiable {
                 // Follow empty filtered reply pages while a continuation cursor exists (window re-read, lead decision).
                 if incoming.isEmpty, page.hasMore, emptyPagesLeft > 0 { self.loadReplies(of: id, emptyPagesLeft: emptyPagesLeft - 1) }
             case .failure(.changed(let change)):
+                guard startGen == self.windowGeneration, self.windowTask == nil else { return } // (Codex round 53, item 4)
                 self.apply(change, comment: id)
             case .failure(let error):
                 guard startGen == self.windowGeneration, self.windowTask == nil else { return }
@@ -1066,7 +1073,7 @@ public struct SiteCommentPerson: Identifiable {
             // (independent round 42, item 2).
             self.send(
                 as: handle, account: poster, text: snapshot.text, tokens: snapshot.tokens, unnamed: over,
-                to: destination, page: shownPage
+                to: destination, page: shownPage, retriedID: own
             )
             guard !self.isClosed else { return }
             self.fieldStore?.unname(over)
@@ -1099,8 +1106,15 @@ public struct SiteCommentPerson: Identifiable {
     /// measured on screen), and never once the writer removed it (`pageRemoved`).
     private func send(
         as handle: String, account poster: String?, text raw: String, tokens: [CommentToken], unnamed: Set<String> = [],
-        to destination: PostDestination, page shownPage: String?
+        to destination: PostDestination, page shownPage: String?, retriedID: UUID? = nil
     ) {
+        // If recovery already confirmed or cleared the tap-captured retry id, do not send again (Codex round 53, item 6).
+        if let retriedID, failedPost?.id != retriedID || comment(retriedID)?.isPending == false {
+            if failedPost?.id == retriedID { reconcileFailedPost(retriedID) }
+            else if !isClosed, !isLimited { withAnimation(SiteCommentsMotion.quick) { postFailure = nil } }
+            if !isClosed, comment(retriedID)?.isPending == false { scroll(to: retriedID, atTop: destination.target == nil) }
+            return
+        }
         // Turn over-limit friends into spaced plain `@handle` text once so the posted body and
         // any restored draft agree, letting an unchanged retry match `failedPost` (Codex round
         // 46, item 3).
@@ -1423,7 +1437,7 @@ public struct SiteCommentPerson: Identifiable {
             var failure: SiteCommentsActionError?
             switch await self.client.deleteWithinWindow(id, host: self.host, tappedAt: tappedAt, as: account) {
             case .deleted:
-                _ = self.finishDelete(id: id, attempt: attempt, confirmed: true)
+                if !self.finishDelete(id: id, attempt: attempt, confirmed: true), !self.isClosed, self.activeDeletes[id] == nil { self.refreshWindow() }
                 return
             case .pending:
                 return
@@ -1843,7 +1857,7 @@ public struct SiteCommentPerson: Identifiable {
                 return
             case .failed:
                 windowDirty = true
-                let sleep = Task { try? await Task.sleep(for: wait) }
+                let sleep = Task { _ = try? await Task.sleep(for: wait) }
                 windowSleep = sleep
                 await sleep.value
                 windowSleep = nil
@@ -1916,7 +1930,7 @@ public struct SiteCommentPerson: Identifiable {
         }
         if wasLoading || mentionsChanged || readOnlyChanged { friendsChanged() }
         if let shown = onFirstShown { onFirstShown = nil; shown() }
-        if threads.isEmpty, hasMore { loadMore() }
+        if (threads.isEmpty || (!built.lastTopPageHadVisible && !built.exhaustedEmptyBudget)), hasMore { loadMore() }
     }
 
     /// Reconciles a failed Post when a window or page read finds its id stored on the server:
@@ -1956,8 +1970,8 @@ public struct SiteCommentPerson: Identifiable {
         return hiddenDeletes.contains(id) || isDeleting(id)
     }
 
-    private func ownComment(_ comment: SiteComment) -> SiteComment {
-        SiteCommentsWindow.ownComment(comment, account: account, ownID: ownAccountID()?.lowercased())
+    private func ownComment(_ comment: SiteComment, clearLikes: Bool = false) -> SiteComment {
+        SiteCommentsWindow.ownComment(comment, account: account, ownID: ownAccountID()?.lowercased(), clearLikes: clearLikes)
     }
 
     private func hideForDelete(_ id: UUID, at place: (thread: Int, reply: Int?)) {
@@ -1995,6 +2009,17 @@ public struct SiteCommentPerson: Identifiable {
         if deletingTarget == id { deletingTarget = nil }
         if cardTarget?.id == id { cardTarget = nil }
         if let place = position(of: id), comment(id)?.state != .deleted { hideForDelete(id, at: place) }
+        refreshWindow()
+    }
+
+    /// Clear History discarded pending Deletes: release hiding and re-read (Codex round 53, item 3).
+    public func deletesCancelled(_ ids: [UUID]) {
+        guard !isClosed, !ids.isEmpty else { return }
+        for id in ids {
+            hiddenDeletes.remove(id); activeDeletes[id] = nil; handledDeleteRefusals.remove(id)
+            if deletingTarget == id { deletingTarget = nil }
+            if isDeleting(id) { settledDeletes.insert(id) }
+        }
         refreshWindow()
     }
 

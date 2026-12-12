@@ -563,6 +563,50 @@ private final class Session: SiteCommentsSession, @unchecked Sendable {
         wiring.stop()
         #expect(service.commentDeleteConfirmReaders.isEmpty)
     }
+
+    /// Codex round 53, item 3: Clear History discarding an unknown-outcome Delete publishes
+    /// `.commentDeletesCancelled`, releasing local hiding in every open wired sheet and bringing
+    /// the comment back without a failure toast.
+    @Test func row_c53_3_wiringCancelsPendingDeleteOnClearHistoryAndRestoresComment() async throws {
+        let service = MessagesService.preview()
+        Reads.set("/v1/comments/read", ["mode": "open", "mentions": true, "comments": [Self.wire(Self.comment, body: "still on server")]])
+        func sheet() -> (model: SiteCommentsModel, wiring: SiteCommentsMentionWiring) {
+            let model = SiteCommentsModel(
+                host: Self.host, account: .signedIn(handle: "abe", hasConversations: true),
+                client: LiveSiteCommentsClient(feed: feed(Session()), mentions: service)
+            )
+            return (model, SiteCommentsMentionWiring(model: model, messages: service) { (nil, false) })
+        }
+        let first = sheet()
+        let second = sheet()
+        defer {
+            first.wiring.stop(); first.model.close()
+            second.wiring.stop(); second.model.close()
+        }
+        await first.model.load()
+        await second.model.load()
+        #expect(first.model.threads.map(\.id) == [Self.comment])
+        #expect(second.model.threads.map(\.id) == [Self.comment])
+
+        // Unknown-outcome delete hides the row in both open sheets.
+        service.apply(.commentsDeleting([Self.comment]))
+        await until { first.model.threads.isEmpty && second.model.threads.isEmpty }
+
+        // Clear History empties pending deletes and emits cancellation: both sheets restore it.
+        service.apply(.commentsDeleting([]))
+        service.apply(.commentDeletesCancelled([Self.comment]))
+        await until {
+            first.model.threads.map(\.id) == [Self.comment] && second.model.threads.map(\.id) == [Self.comment]
+        }
+        for open in [first, second] {
+            #expect(open.model.threads.map(\.id) == [Self.comment])
+            #expect(open.model.toast == nil, "cancellation shows no Couldn't delete. toast")
+        }
+        #expect(service.commentDeleteCancels.isEmpty)
+        first.wiring.stop()
+        second.wiring.stop()
+        #expect(service.commentDeleteCancelReaders.isEmpty)
+    }
 }
 
 private actor ConfirmedDeleteGate {

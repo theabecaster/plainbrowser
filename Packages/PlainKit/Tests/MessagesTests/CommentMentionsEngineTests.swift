@@ -1722,24 +1722,38 @@ import Testing
         await stop([ana, friends[0].device])
     }
 
-    /// Independent round 7 item 2: Remove My Name's answer was a success even when this phone
-    /// could not keep it, so the card went on offering it. It is a failure the person can try
-    /// again; the server's removal answers the same each time, and the next try keeps it.
+    /// Independent round 7 item 2 / Codex round 53, item 2: Remove My Name's answer was a success
+    /// even when this phone could not keep it, so the card went on offering it. It is a failure the
+    /// person can try again; the server's removal answers the same each time, and the next try keeps
+    /// it. Meanwhile, the server-confirmed removal is still published to open comment sheets so they
+    /// drop the mention without waiting for the local mark write.
     @Test func test51h_i7_2_aRemovalThisPhoneCouldNotKeepIsAFailureToTryAgain() async throws {
         let (ana, friends, _) = try await scene()
         let ben = friends[0]
         await ben.device.engine.setCommentsRemote(Remote())
+        let service = await MainActor.run { MessagesService(backend: ben.device.engine) }
+        try await eventually("ben's service is ready") {
+            await MainActor.run { service.account.isReady }
+        }
+        let reader = await MainActor.run { service.beginReadingCommentNameRemovals() }
         let id = newComment()
         let stored = comment(id, by: await ana.accountID, mentioning: [ben.id])
         await post(ana, draft(id, friends)) { .success(stored) }
         try await eventually("ben has the card") { await mentionCards(ben.device, in: ben.dm).count == 1 }
+        let before = await MainActor.run { service.commentNameRemovalCount }
         try await ben.device.failWrites(.insert, on: "comment_mention_removed")
         let failed = await ben.device.engine.removeMyName(fromComment: id)
         #expect({ if case .failure = failed { true } else { false } }(), "not kept: a failure")
         #expect(await removedMarks(ben.device).isEmpty)
+        try await eventually("confirmed server removal published to open sheets despite local write failure") {
+            await MainActor.run { service.commentNameRemovalCount > before }
+        }
+        let published = await MainActor.run { service.readCommentNameRemovals(reader) }
+        #expect(published == [CommentNameRemoval(commentID: id, accountID: ben.id.lowercased())])
         try await ben.device.healWrites(.insert, on: "comment_mention_removed")
         #expect((try? await ben.device.engine.removeMyName(fromComment: id).get()) != nil)
         #expect(await removedMarks(ben.device) == [id.uuidString.lowercased()])
+        await MainActor.run { service.endReadingCommentNameRemovals(reader) }
         await stop([ana, ben.device])
     }
 
@@ -2804,6 +2818,51 @@ import Testing
             await stop([ana, ben.device, ben2])
             throw error
         }
+    }
+
+    /// Codex round 53, item 3: Clear History and Data discarding pending deletes publishes an
+    /// explicit cancellation to every open reader so open sheets release local hiding and re-read.
+    @Test func row_c53_3_clearHistoryPublishesCancelledPendingDeletesToOpenReaders() async throws {
+        let (ana, friends, remote, id) = try await delivered()
+        let service = await MainActor.run { MessagesService(backend: ana.engine) }
+        try await eventually("ana's service is ready") {
+            await MainActor.run { service.account.isReady }
+        }
+        let reader1 = await MainActor.run { service.beginReadingCommentDeleteCancellations() }
+        let reader2 = await MainActor.run { service.beginReadingCommentDeleteCancellations() }
+
+        remote.script(deletes: [.unknown])
+        #expect(await ana.engine.deleteComment(id, host: Self.host, tappedAt: tapped(clock.now)) == .pending)
+        try await eventually("delete is pending") {
+            await MainActor.run { service.commentsDeleting.contains(id) }
+        }
+
+        // A failed Clear publishes no cancellation and keeps the retraction pending.
+        let before = await MainActor.run { service.commentDeleteCancelCount }
+        try await ana.failWrites(.delete, on: "comment_retraction")
+        #expect(!(await ana.engine.clearCommentMentions()))
+        #expect(await MainActor.run { service.commentDeleteCancelCount == before })
+        try await ana.healWrites(.delete, on: "comment_retraction")
+
+        // A successful Clear publishes the discarded id to every open reader and clears pending.
+        #expect(await ana.engine.clearCommentMentions())
+        try await eventually("cancellation published") {
+            await MainActor.run { service.commentDeleteCancelCount > before && service.commentsDeleting.isEmpty }
+        }
+        let seen1 = await MainActor.run { service.readCommentDeleteCancellations(reader1) }
+        let seen2 = await MainActor.run { service.readCommentDeleteCancellations(reader2) }
+        let empty1 = await MainActor.run { service.readCommentDeleteCancellations(reader1) }
+        let pruned = await MainActor.run { service.commentDeleteCancels.isEmpty }
+        #expect(seen1 == [id])
+        #expect(seen2 == [id], "each open sheet reads its own copy")
+        #expect(empty1.isEmpty)
+        #expect(pruned, "pruned once all readers have read it")
+
+        await MainActor.run {
+            service.endReadingCommentDeleteCancellations(reader1)
+            service.endReadingCommentDeleteCancellations(reader2)
+        }
+        await stop([ana, friends[0].device])
     }
 }
 

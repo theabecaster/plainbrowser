@@ -123,7 +123,7 @@ import Testing
 
     @Test func receiptsGatheredForOneAccountNeverGoAsTheNext() async throws {
         let server = FakeServer()
-        let transport = RecordingTransport(server)
+        let transport = DrainRecordingTransport(server)
         let cloud = InMemorySecretStore()
         let device = await TestDevice.make(transport: transport, baseURL: Self.base, secret: "x", cloud: cloud)
         let benPhone = await TestDevice.make(transport: transport, baseURL: Self.base, secret: "x", cloud: cloud)
@@ -237,7 +237,7 @@ private actor RowGate {
 }
 
 /// Wraps `FakeServer` to record each HTTP request with its `Authorization` header.
-private actor RecordingTransport: MessagesTransport {
+private actor DrainRecordingTransport: MessagesTransport {
     struct Entry: Sendable {
         let method: String
         let path: String

@@ -113,15 +113,33 @@ public final class PassportHost {
     /// A conversation to open (Add, Message, Accept). The
     /// Passport has closed by the time this runs.
     public var onOpenConversation: ((String) -> Void)?
+    /// Synchronous capture hook run at the person's action, BEFORE any async work (such as
+    /// accepting a request or creating a conversation) and BEFORE Passport dismissal, returning
+    /// the delivery closure invoked after dismissal with the conversation ID (captures originating
+    /// browser and its side-pane ticket; F5, B3). Takes precedence over `onOpenConversation` when set.
+    public var prepareOpenConversation: (() -> (@MainActor (_ conversationID: String) -> Void))?
     /// A web page to open in a tab (Notices' support line and Rules). The Passport has closed by
     /// the time this runs. Nil: the system opens it.
     public var onOpenURL: ((URL) -> Void)?
+    /// Synchronous capture hook run at the person's tap on a Notices link, BEFORE Passport
+    /// dismissal, receiving the presenting view controller and returning the delivery closure
+    /// invoked after dismissal with the URL (captures originating browser and its side-pane
+    /// ticket). Takes precedence over `onOpenURL` when set.
+    public var prepareOpenURL: ((_ presenter: UIViewController?) -> (@MainActor (_ url: URL) -> Void))?
     /// A new account finished its print. When set, the Passport closes first (the host lands
     /// in Messages); otherwise it stays on the card.
     public var onSignedUp: (() -> Void)?
+    /// Synchronous capture hook run when sign-up starts (BEFORE async handle save, print hold,
+    /// notification permission, and Passport dismissal). Takes precedence over `onSignedUp` when
+    /// set; return nil to leave the Passport on the card.
+    public var prepareSignedUp: (() -> (@MainActor () -> Void)?)?
     /// An existing account signed in: the Passport has closed, and the host shows its
     /// conversations.
     public var onSignedIn: (() -> Void)?
+    /// Synchronous capture hook run when sign-in starts (BEFORE async authentication, readiness
+    /// wait, notification permission, and Passport dismissal). Takes precedence over `onSignedIn`
+    /// when set.
+    public var prepareSignedIn: (() -> (@MainActor () -> Void)?)?
     /// Messages' privacy rows (blocked people, who can add me, read receipts), read each time
     /// the Passport opens.
     public var entries: () -> [PassportEntry] = { [] }
@@ -287,13 +305,44 @@ public final class PassportHost {
     private func show(_ coordinator: PassportCoordinator, over top: UIViewController, onClosed: (@MainActor () -> Void)?) {
         let interval = Signposts.signposter.beginInterval(Signposts.passportOpen)
         self.coordinator = coordinator
-        coordinator.onOpenConversation = { [weak self] id in
-            self?.dismiss { self?.onOpenConversation?(id) }
+        coordinator.prepareOpenConversation = { [weak self] in
+            if let prepare = self?.prepareOpenConversation { return prepare() }
+            return { [weak self] id in self?.onOpenConversation?(id) }
         }
-        if onOpenURL != nil {
-            coordinator.onOpenURL = { [weak self] url in
+        coordinator.onDeliverPreparedConversation = { [weak self] id, deliver in
+            self?.dismiss { deliver(id) }
+        }
+        coordinator.onOpenConversation = { [weak self] id in
+            guard let self else { return }
+            let deliver = self.prepareOpenConversation?() ?? { [weak self] id in self?.onOpenConversation?(id) }
+            self.dismiss { deliver(id) }
+        }
+        if onClosed == nil {
+            coordinator.prepareSignedUp = { [weak self] in
+                guard let self else { return nil }
+                if let prepare = self.prepareSignedUp { return prepare() }
+                guard self.onSignedUp != nil else { return nil }
+                return { [weak self] in self?.onSignedUp?() }
+            }
+            coordinator.onDeliverPreparedSignedUp = { [weak self] deliver in
+                self?.dismiss { deliver() }
+            }
+            coordinator.prepareSignedIn = { [weak self] in
+                guard let self else { return nil }
+                if let prepare = self.prepareSignedIn { return prepare() }
+                guard self.onSignedIn != nil else { return nil }
+                return { [weak self] in self?.onSignedIn?() }
+            }
+            coordinator.onDeliverPreparedSignedIn = { [weak self] deliver in
+                self?.dismiss { deliver() }
+            }
+        }
+        if prepareOpenURL != nil || onOpenURL != nil {
+            coordinator.onOpenURL = { [weak self, weak top] url in
+                guard let self else { return }
                 Signposts.signposter.emitEvent(Signposts.passportLink, "page")
-                self?.dismiss { self?.onOpenURL?(url) }
+                let deliver = self.prepareOpenURL?(top) ?? { [weak self] url in self?.onOpenURL?(url) }
+                self.dismiss { deliver(url) }
             }
         }
         coordinator.onSignedUp = { [weak self] in

@@ -4,6 +4,57 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **Late answers outside the side pane (Codex r80, second round 33, 2026-12-12): follow-ups, not part of msg-button-taps.**
+  - A page link tap while an external link's app check waits can be overtaken when the external link finishes.
+  - A second card tap while the first card's app check waits is ignored until the first check answers.
+  - Leaving a conversation while its card's app check waits still opens that post over the next chat.
+  - A late external arrival still dismisses the tab switcher or address editing when it opens its tab.
+  - Undo under Full Width restores the page behind the pane (BrowserViewController+KeyCommands.swift:338, `messagesOwnsTheKeys` excludes Full Width); add a Full Width undo test.
+  - Pane gate lint: escaping closures with unknown callback names and whole-function allowlist entries are not checked (Codex r82 MINOR 2).
+  - A card whose app check answers while the tab switcher shows is dropped (the `!isShowingGallery` guard in `messagesOpenPostInPlain`; same on dev).
+  - A card whose app check answers while a sheet is presented is dropped (the `presentedViewController == nil` guard; same on dev).
+  - A link dropped on the tab strip or sidebar is lost if a resize releases that controller before the item provider answers (weak `self` in the drop handlers; same on dev).
+  - Passport's Debug-only Fill Test Code button takes its pane ticket after the code lookup, not at the tap (Codex r86 #4).
+  - Some PaneGateTests phase waits use a bare continuation and can hang on a regression instead of failing (Codex r88 note); give them a timeout.
+
+- **The Messages pane can jump while it opens under load (lead, msg-button-taps final runs, 2026-12-12): follow-up, not part of msg-button-taps.**
+  - MessagesButtonTapsTests' frame probe counted a pop (`pops=2`, `popAt=pane:fast,f11`) in testFastTapsWhileTheWindowTurns, run `10@300`, on the Duo inner simulator at 375ebf5cc: the pane's x went 951, 950, 950, 950, then 778 at frame f11 (the window stayed 951 wide; the run ended closed, want=owner=0).
+  - Reading: the pane's opening animation stalled (frame f9 took 81 ms while another lane's simulator job ran on the same Mac), then caught up 172 pt in one frame. A frame stall, not the pane moving against its state.
+  - Rare: 1 run line of 8 at 375ebf5cc, 0 of 12 at 70a2ab92a; ipad-mini showed one pop (`testLeavingTheAppMidWay`, 756 to 506) that passed on rerun; matrix-pops failed the same way on ipad-mini on 2026-12-10, before the pane gate rounds. None of rounds 83-88 touched the button's open animation.
+  - Logs: build/msg-button-taps-proof/matrix-rerun9a/duo-inner/xcodebuild.log, matrix-final9a/ipad-mini/xcodebuild.log, runs/bisect-duo-70a2ab92a.log, matrix-pops/ipad-mini/xcodebuild.log.
+  - Next: rerun on a quiet host; if it shows there, find why the pane's open animation can skip ahead after a stalled frame.
+
+- **Duo inner simulator: the scene no longer gets background or size changes in UI tests (lead, msg-button-taps, 2026-12-12): ci-green owns it.**
+  - Before the `dev` `49a82fdd9` merge (`matrix-final6`, 2026-12-12 02:22, and every earlier duo-inner run), both interrupted tests had `cut=1`.
+  - After it (`dev`'s simulator sets: one fixed set per Mac, restore-based reset, the Duo folded from Device Hub), every duo-inner run had `cut=0`: `final9` and `rerun9` at `375ebf5cc`, 12 of 12 run lines at `70a2ab92a` (`runs/bisect-duo-70a2ab92a.log`), and `final10` at `6960e5b70` after 3 attempts per run.
+  - The XCUI timing did not change: "Pressing Home button" at t=6.52 s during a 3 s run starting at about t=6.5 s, and reactivation at t=13.24 s (`final6` had about 6.7 s as well). The press is not late; the app's scene no longer reports entering the background, and rotation does not change its bounds during the run.
+  - Every pane assertion passes on those runs (`pops=0`, `want=owner=button=shown`).
+  - `ci-green` owns the cause, since it may weaken every duo-inner test.
+  - `MessagesButtonTapsTests` records `cut=0` as a note (`cut-missed-duo-inner`) on duo-inner only until this is fixed.
+  - Logs: `build/msg-button-taps-proof/runs/final10.log`, `matrix-final10a/duo-inner/xcodebuild.log`, `matrix-final6/duo-inner/xcodebuild.log`.
+
+- **Show the page under Full Width or a covered split half (owner decision, 2026-12-10): open.**
+  When Messages (or any side pane section) has the whole width, or a split's half is under the
+  pane, and the user types an address, picks a tab, opens New Tab or uses Switch to Window, the
+  page comes into view ("Show the page"). This supersedes the state rules' line "page kept out
+  of sight under Full Width; the bar acts on it". Its own lane after `msg-button-taps` lands:
+  every door calls `givePageItsRoom(for:)`; the doors found so far are listed in that lane's
+  handoff (address submit and suggestions, sidebar/strip/keys/switcher tab picks, gallery card,
+  gallery New Tab and its fallback branch, the gallery's automatic exit (must not), mode
+  switches, Leave Private, Reopen Closed (menu, key, toast, address field), archived restore,
+  bar swipe, drag to split and VoiceOver Split With, Browse for Me sources and Search Instead).
+
+- **A link opened while Messages was up stayed on Messages (owner, 2026-12-09):** fixed on branch
+  `msg-button-taps` (its last commits), for the next TestFlight once merged. A page that takes
+  the screen closes Messages where it covers the page; the pane beside the page stays
+  (docs/decisions.md, "A page that takes the screen closes Messages over it").
+
+- **Tapping the Messages button fast left the button on and nothing open (owner, 2026-12-09):**
+  fixed on branch `msg-button-taps`, for the next TestFlight once merged. Messages open is one
+  state per window; the button, the pane and the full-screen surface are drawn from it, and the
+  surface turns around mid-way, so the last tap wins (docs/decisions.md, "A control never stores
+  the state it shows"). Not run: a fold in the middle of the motion (needs the device's hinge).
+
 - **Notices: saved appeal meeting 409 changed shows no line saying it was not sent (lead,
   mod-notices-app review, 2026-12-12):** a saved appeal sent after a hold became a removal meets
   `409 changed`. The field goes back to editing with no line saying the appeal was not sent. Keep

@@ -333,7 +333,10 @@ struct PassportSignInForm: View {
             "This is a different account",
             isPresented: Binding(get: { flow.asksAccountSwitch }, set: { if !$0 { Task { await flow.cancelAccountSwitch() } } })
         ) {
-            Button("Use This Account", role: .destructive) { Task { await flow.confirmAccountSwitch() } }
+            Button("Use This Account", role: .destructive) {
+                let delivery = flow.prepareSignInDelivery()
+                Task { await flow.confirmAccountSwitch(preparedDelivery: delivery) }
+            }
             Button("Cancel", role: .cancel) { Task { await flow.cancelAccountSwitch() } }
         } message: {
             Text("Messages on this device from your other account will be deleted.")
@@ -353,8 +356,7 @@ struct PassportSignInForm: View {
             // Apple's own button, the main action; it signs in and signs up alike. It stays while
             // the email opens, so changing one's mind is one tap (HIG: never less prominent).
             AppleContinueButton(busy: flow.busy == .apple, identifier: place.appleID) {
-                if place.isIntro { Signposts.signposter.emitEvent(Signposts.introMessagesAction, "apple") }
-                Task { await flow.continueWithApple() }
+                triggerAppleContinue()
             }
             .frame(maxWidth: .infinity, minHeight: MessagesButtons.height, maxHeight: MessagesButtons.height)
             .opacity(hidesApple ? 0 : 1)
@@ -400,7 +402,10 @@ struct PassportSignInForm: View {
                 }
                 if phase == .code, flow.canSubmitCode, let failure = flow.failure, ![.codeWrong, .codeExpired, .differentAccount, .noAccount].contains(failure) {
                     // The code was not checked (offline, the server): the same digits again.
-                    Button("Try Again") { Task { await flow.submitCode() } }
+                    Button("Try Again") {
+                        let delivery = flow.canSubmitCode && flow.sentTo != nil ? flow.prepareSignInDelivery() : nil
+                        Task { await flow.submitCode(preparedDelivery: delivery) }
+                    }
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(Style.accent)
                         .frame(minHeight: Metrics.tapTarget)
@@ -603,7 +608,10 @@ struct PassportSignInForm: View {
         if flow.canUseDevelopmentSignIn {
             switch phase {
             case .start:
-                Button("Test Sign-In") { Task { await flow.signInForDevelopment() } }
+                Button("Test Sign-In") {
+                    let delivery = flow.canUseDevelopmentSignIn ? flow.prepareSignInDelivery() : nil
+                    Task { await flow.signInForDevelopment(preparedDelivery: delivery) }
+                }
                     .font(.footnote)
                     .foregroundStyle(Style.inkSecondary)
                     .frame(minHeight: Metrics.tapTarget)
@@ -651,7 +659,7 @@ struct PassportSignInForm: View {
                     // runs; otherwise the line under the field says why.
                     .onSubmit {
                         focus = .handle
-                        Task { await flow.submitHandle() }
+                        triggerHandleSubmit()
                     }
                     .accessibilityLabel("Username")
                     .accessibilityIdentifier("passportHandleField")
@@ -675,7 +683,7 @@ struct PassportSignInForm: View {
                     .frame(minHeight: Metrics.tapTarget)
                     .accessibilityIdentifier("passportHandleRetry")
             }
-            Button { Task { await flow.setHandle() } } label: {
+            Button { triggerHandleContinue() } label: {
                 PassportButtonLabel(title: "Continue", isBusy: flow.busy == .handle)
             }
             .passportMainButton()
@@ -697,7 +705,8 @@ struct PassportSignInForm: View {
                 .focused($focus, equals: .name)
                 .onSubmit {
                     focus = .name
-                    Task { await flow.saveName() }
+                    let delivery = flow.prepareSaveNameDelivery()
+                    Task { await flow.saveName(preparedDelivery: delivery) }
                 }
                 .accessibilityLabel("Name, optional")
                 .accessibilityIdentifier("passportNameField")
@@ -707,7 +716,10 @@ struct PassportSignInForm: View {
             PassportLine(text: flow.failure?.line ?? "People you message see your name.", isProblem: flow.failure != nil)
                 .accessibilityIdentifier("passportNameLine")
                 .id(PassportFormAnchor.nameLine).formBottom(of: .nameLine, in: fit)
-            Button { Task { await flow.saveName() } } label: {
+            Button {
+                let delivery = flow.prepareSaveNameDelivery()
+                Task { await flow.saveName(preparedDelivery: delivery) }
+            } label: {
                 PassportButtonLabel(title: "Continue", isBusy: flow.busy == .name)
             }
             .passportMainButton()
@@ -721,6 +733,24 @@ struct PassportSignInForm: View {
     private var handleRing: PassportFieldRing {
         if flow.handleStatus.isUnavailable { return .problem }
         return flow.handleStatus == .available ? .good : .rest
+    }
+
+    // MARK: Actions
+
+    func triggerAppleContinue() {
+        if place.isIntro { Signposts.signposter.emitEvent(Signposts.introMessagesAction, "apple") }
+        let delivery = flow.prepareSignInDelivery()
+        Task { await flow.continueWithApple(preparedDelivery: delivery) }
+    }
+
+    func triggerHandleSubmit() {
+        let delivery = flow.prepareSubmitHandleDelivery()
+        Task { await flow.submitHandle(preparedDelivery: delivery) }
+    }
+
+    func triggerHandleContinue() {
+        let delivery = flow.prepareSetHandleDelivery()
+        Task { await flow.setHandle(preparedDelivery: delivery) }
     }
 
     // MARK: Focus

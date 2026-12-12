@@ -647,7 +647,10 @@ public final class SideTabsViewController: UIViewController, UICollectionViewDel
         }
         guard TabDrag.isLinkDrop(coordinator.session, ownTab: { [diffable] in diffable?.indexPath(for: $0) != nil }) else { return }
         let isPrivate = dataSource.dropsOpenPrivate
-        TabDrag.loadLinks(coordinator.session) { [weak self] urls in self?.dataSource.openDropped(urls, private: isPrivate) }
+        let ticket = dataSource.paneTicket()
+        TabDrag.loadLinks(coordinator.session) { [weak self] urls in
+            self?.dataSource.openDropped(urls, private: isPrivate, ticket: ticket)
+        }
     }
 
     public func collectionView(_ collectionView: UICollectionView, dropSessionDidExit session: any UIDropSession) {

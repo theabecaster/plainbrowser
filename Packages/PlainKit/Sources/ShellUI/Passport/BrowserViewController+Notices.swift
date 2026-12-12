@@ -104,7 +104,7 @@ extension BrowserViewController {
         withObservationTracking {
             guard center.retryOwed else { return }
             _ = isShowingGallery
-            _ = messagesUI.isSurfaceShown
+            _ = messagesUI.surfaceTarget
             _ = isShowingPostViewer
             _ = isPrivateLocked
             _ = autoFillUI.shown
@@ -127,7 +127,7 @@ extension BrowserViewController {
               !SceneCover.shared.isCovered(scene) else { return false }
         return presentedViewController == nil
             && viewIfLoaded?.window?.rootViewController?.presentedViewController == nil && !isShowingGallery
-            && !messagesUI.isSurfaceShown && !isShowingPostViewer && !isPrivateLocked && !isShowingHideItemsBar
+            && !isMessagesSurfaceOpen && !messagesUI.surfaceTarget && !isShowingPostViewer && !isPrivateLocked && !isShowingHideItemsBar
             // The AutoFill bar holds the toast's place over the keyboard: the notice waits.
             && autoFillUI.shown == nil
     }

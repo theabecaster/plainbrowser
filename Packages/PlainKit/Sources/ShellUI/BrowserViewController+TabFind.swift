@@ -154,7 +154,7 @@ extension BrowserViewController {
     /// Another window picked one of this window's tabs ("Switch to Tab"): whatever is up here
     /// (the field, the switcher, a sheet) gives way and the tab shows as a strip tap shows it.
     /// The store's guard still applies: a tab of another profile than this window's is refused.
-    func showRequestedTab(_ id: TabID) -> Bool {
+    func showRequestedTab(_ id: TabID, cause: PaneCause) -> Bool {
         let store = session.tabs.store
         guard let entry = store.tabs[id], !entry.isPrivate, store.windowID(of: id) == session.tabs.windowID,
               entry.profileID == store.profileID(of: session.tabs.windowID)
@@ -163,7 +163,12 @@ extension BrowserViewController {
         if presentedViewController != nil { closeSheet() }
         if isShowingGallery { dismissGalleryFading() }
         sideTabsSelect(id)
-        return store.selectedTabID(in: session.tabs.windowID) == id
+        // A page asked for from outside this window: Messages over it gives way, as for a link
+        // from another app (second round 9), once the tab has its pane (a split's covered half
+        // closes the side pane; second round 11).
+        guard store.selectedTabID(in: session.tabs.windowID) == id else { return false }
+        givePageItsRoom(for: .requestedTab, cause: cause)
+        return true
     }
 }
 

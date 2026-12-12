@@ -141,7 +141,7 @@ extension BrowserViewController {
         // A post tab on its first page zooms back into its card (after Reader, the page's own
         // history and a summary's source, as the chain below orders them).
         if !isShowingReader, !tab.canGoBack, summaryUI.returnTab !== tab, postReturnsToConversation(tab) {
-            return postBackToConversation(tab)
+            return postBackToConversation(tab, cause: .user)
         }
         if isShowingReader {
             closeReader(animated: true)
@@ -379,11 +379,16 @@ extension BrowserViewController {
     ///   the window may move to that profile. Every other way to a tab stays in the window's
     ///   profile: a regular tab of another one is refused (F14 of the tab model, "The window's
     ///   profile changes only by an explicit pick").
-    func show(_ tab: Tab, pickingProfile: Bool = false, keepingSwipeQueue: Bool = false) {
+    /// - Parameter keepingPostViewer: the layout changed the focused pane (`focusPane`), so a
+    ///   post open beside the chat stays.
+    /// - Parameter keepingSwipeQueue: handoff from a finished swipe, so queued tab-switch presses stay.
+    func show(_ tab: Tab, pickingProfile: Bool = false, keepingPostViewer: Bool = false, keepingSwipeQueue: Bool = false) {
         guard self.currentTab !== tab else { return }
         // Another tab takes the screen (a link from outside, a tab picked beside the chat): the
         // post viewer does not stay over it. "Open as Tab" has already let go of its page here.
-        dismissPostViewer()
+        if !keepingPostViewer {
+            dismissPostViewer()
+        }
         guard pickingProfile || !session.tabs.isOfOtherProfile(tab) else {
             Signposts.signposter.emitEvent(Signposts.profileKept)
             return Haptic.nothingThere.play(in: view)
@@ -981,7 +986,11 @@ extension BrowserViewController {
                         action: { [weak self, weak tab] in
                             Signposts.signposter.emitEvent(Signposts.pageStateAction, "go back")
                             guard let tab else { return }
-                            if tab.pageUnderFailedLoad != nil { tab.leaveFailedLoad() } else { self?.performBack() }
+                            if tab.pageUnderFailedLoad != nil {
+                                tab.leaveFailedLoad()
+                            } else {
+                                self?.performBack()
+                            }
                         },
                         secondary: ("Open Anyway", openAnyway)
                     ))
@@ -1100,9 +1109,12 @@ extension BrowserViewController {
 
     /// Find on Page: in the reader while it shows, else on the page (`Tab.beginFind`, which emits
     /// the signpost itself).
-    func findOnPage() {
+    func findOnPage(cause: PaneCause) {
         // A list of matches beside the page where the side pane can show.
-        if currentRules().findInSidePane { return openSidePane(.find, focus: true) }
+        if currentRules().findInSidePane {
+            openSidePane(.find, focus: true, cause: cause)
+            return
+        }
         if let reader = engineUI.reader.webView {
             Signposts.signposter.emitEvent(Signposts.findOnPage)
             reader.findInteraction?.presentFindNavigator(showingReplace: false)

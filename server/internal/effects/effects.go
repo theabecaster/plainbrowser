@@ -49,6 +49,12 @@ type Recorder struct {
 	// bucket alone (a dry run); an error refuses the write before the
 	// bucket changes.
 	OnBucket func(ctx context.Context, tx any) (skip bool, err error)
+	// Repeat: the command resumes a claim an attempt marked, so a bucket
+	// step of it may be done already. A repair (a missing banned/ object
+	// written, a leftover one removed) is then made again even when the
+	// bucket no longer needs it: it is harmless, and the resume makes, and
+	// reports, the step its claim was confirmed with (RepeatBucket).
+	Repeat bool
 }
 
 type kind int
@@ -136,6 +142,13 @@ func Bucket(ctx context.Context, tx any, step string) (skip bool, err error) {
 		return false, nil
 	}
 	return r.OnBucket(ctx, tx)
+}
+
+// RepeatBucket reports whether the command resumes a marked claim: its
+// repair steps are made again whatever the bucket holds now.
+func RepeatBucket(ctx context.Context) bool {
+	r := from(ctx)
+	return r != nil && r.Repeat
 }
 
 // Main marks tx as the write's own transaction: the one whose effects are

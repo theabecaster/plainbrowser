@@ -296,10 +296,9 @@ type opRun struct {
 	rec     *effects.Recorder
 	effects map[string]any
 	digest  string
-	// expect is --expect-effects; skipExpect: not checked, as the op
-	// resumes a claim an attempt marked (its bucket may have changed).
-	expect     string
-	skipExpect bool
+	// expect is --expect-effects: the write's own effects must have that
+	// digest (settle), a resume's too.
+	expect string
 }
 
 // claimIs names an attempt's claim whole, still pending: $1 to $5 are
@@ -373,19 +372,28 @@ func (e *Env) recordOp(ctx context.Context, q db.Querier, command string, accoun
 }
 
 // claimHold is the bucket writes' first check in their transaction, under
-// the account's lock: the op's claim is still pending. It takes no lock on
+// the account's lock: the op's claim is still pending; and whether an
+// attempt marked it. It takes no lock on
 // the row: the fence (committed apart) and the final write (only while
 // pending) decide.
 func (e *Env) claimHold(ctx context.Context, tx pgx.Tx) error {
 	if e.op == nil || !e.op.claim {
 		return nil
 	}
-	var ok bool
-	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM ops_log WHERE `+claimIs+`)`, e.op.claimArgs()...).Scan(&ok); err != nil {
+	// The claim's mark too, read fresh on every transaction attempt under
+	// the account's lock: an attempt that marked it while this one waited
+	// for that lock (one that lost its op lock) may have made the bucket
+	// step, so this one repeats it (Recorder.Repeat), the repairs included.
+	var marked bool
+	err := tx.QueryRow(ctx, `SELECT coalesce(op_bucket, false) FROM ops_log WHERE `+claimIs, e.op.claimArgs()...).Scan(&marked)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return errOpUsed
+	}
+	if err != nil {
 		return err
 	}
-	if !ok {
-		return errOpUsed
+	if e.op.rec != nil {
+		e.op.rec.Repeat = marked
 	}
 	return nil
 }
@@ -856,22 +864,36 @@ func (e *Env) jsonWrite(ctx context.Context, args []string, r *opRun) (map[strin
 				return coded("invalid", "refused: the op is pending with other arguments; run it again as it was sent. Nothing changed")
 			}
 			r.claim, r.claimID = true, row.ID
-			if r.expect != "" {
-				// A claim an attempt marked may have changed the bucket: the
-				// resume finishes what the op was claimed to do, and its
-				// --expect-effects is not checked (its object still gives
-				// effects and effects_digest). An unmarked one is checked as
-				// a new write is.
-				var marked bool
-				if err := e.Pool.QueryRow(ctx, `SELECT coalesce(op_bucket, false) FROM ops_log WHERE id = $1`, row.ID).Scan(&marked); err != nil {
-					return err
-				}
-				r.skipExpect = marked
+			// The effects the claim was confirmed with: a resume sends the
+			// same --expect-effects, or none when the claim has none (an
+			// older client). Another one is the caller's mistake, found
+			// under the op's lock before anything is done: refused at once,
+			// the claim left exactly as it is (never abandoned), so a retry
+			// with the right digest goes on. The resume's own effects are
+			// then compared with that digest as any write's are (settle),
+			// and a mismatch there is an ordinary refusal: an unmarked claim
+			// is abandoned, a marked one stays pending.
+			var marked bool
+			var confirmed *string
+			if err := e.Pool.QueryRow(ctx, `SELECT coalesce(op_bucket, false), op_effects FROM ops_log WHERE id = $1`, row.ID).Scan(&marked, &confirmed); err != nil {
+				return err
 			}
+			if confirmed != nil && *confirmed != r.expect {
+				return coded("wrong_effects", wrongEffectsMsg)
+			}
+			// A claim an attempt marked: a bucket step of it may be done. Its
+			// resume makes the step again (writing or removing the banned/
+			// object twice is harmless), the repairs included, so it does,
+			// and reports, what its claim was confirmed with.
+			r.rec.Repeat = marked
 		} else if claims[r.command] {
-			if err := e.Pool.QueryRow(ctx, ownLog+`INSERT INTO ops_log (at, command, op_id, changed, op_args)
-				SELECT $1::timestamptz, $2::text, $3::text, NULL, $4::text FROM own RETURNING id`,
-				e.Clock.Now(), r.command, token, r.args).Scan(&r.claimID); err != nil {
+			var confirmed *string
+			if r.expect != "" {
+				confirmed = &r.expect
+			}
+			if err := e.Pool.QueryRow(ctx, ownLog+`INSERT INTO ops_log (at, command, op_id, changed, op_args, op_effects)
+				SELECT $1::timestamptz, $2::text, $3::text, NULL, $4::text, $5::text FROM own RETURNING id`,
+				e.Clock.Now(), r.command, token, r.args, confirmed).Scan(&r.claimID); err != nil {
 				return err
 			}
 			r.claim, r.created = true, true

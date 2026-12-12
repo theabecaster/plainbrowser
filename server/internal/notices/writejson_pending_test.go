@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -252,36 +254,51 @@ func TestStartupFailureJSON(t *testing.T) {
 // and its resume, finding nothing left to do, still says it changed.
 func TestOpPendingBucketOnlyRepeats(t *testing.T) {
 	e := newEnv(t)
-	ana, ben := e.user("ana"), e.user("ben")
-	anaKey, benKey := "banned/"+ana.id.String()+".json", "banned/"+ben.id.String()+".json"
-	e.mustOps("ban", "@ana", "--rule", "3", "--reason", "account")
-	if err := e.bucket.Delete(t.Context(), anaKey); err != nil {
-		t.Fatal(err)
-	}
-	if err := e.bucket.Put(t.Context(), benKey, []byte("{}")); err != nil {
-		t.Fatal(err)
-	}
-	for _, c := range []struct {
-		args   []string
-		token  string
-		result string
-		done   func() bool
-	}{
-		{[]string{"ban", "@ana", "--rule", "3", "--reason", "account"}, e.tok("repair"), "already_banned", func() bool { return e.bucket.Has(anaKey) }},
-		{[]string{"unban", "@ben"}, e.tok("leftover"), "not_banned", func() bool { return !e.bucket.Has(benKey) }},
-	} {
-		lift := e.failFinal()
-		if m := e.opsJSON(withOp(c.args, c.token)...); m["code"] != "internal" || m["changed"] != nil || !c.done() {
-			t.Fatalf("%v failing after the bucket: %v", c.args, m)
+	for _, confirmed := range []bool{false, true} {
+		v := map[bool]string{false: "a", true: "b"}[confirmed]
+		ana, ben := e.user("ana"+v), e.user("ben"+v)
+		anaKey, benKey := "banned/"+ana.id.String()+".json", "banned/"+ben.id.String()+".json"
+		e.mustOps("ban", "@"+ana.handle, "--rule", "3", "--reason", "account")
+		if err := e.bucket.Delete(t.Context(), anaKey); err != nil {
+			t.Fatal(err)
 		}
-		if e.str(`SELECT coalesce(changed::text, 'pending') || ' ' || coalesce(op_bucket::text, 'null') FROM ops_log WHERE op_id = $1`, c.token) != "pending true" {
-			t.Fatalf("%v: the claim", c.args)
+		if err := e.bucket.Put(t.Context(), benKey, []byte("{}")); err != nil {
+			t.Fatal(err)
 		}
-		lift()
-		m := e.opsJSON(withOp(c.args, c.token)...)
-		if m["ok"] != true || m["changed"] != true || m["result"] != c.result ||
-			e.str(`SELECT changed::text FROM ops_log WHERE op_id = $1`, c.token) != "true" {
-			t.Fatalf("%v: the resume: %v", c.args, m)
+		for _, c := range []struct {
+			args   []string
+			token  string
+			result string
+			done   func() bool
+		}{
+			{[]string{"ban", "@" + ana.handle, "--rule", "3", "--reason", "account"}, e.tok("repair" + v), "already_banned", func() bool { return e.bucket.Has(anaKey) }},
+			{[]string{"unban", "@" + ben.handle}, e.tok("leftover" + v), "not_banned_leftover_removed", func() bool { return !e.bucket.Has(benKey) }},
+		} {
+			// With a dry run's digest, the claim is confirmed with it: the
+			// resume repeats the repair (the bucket needs it no longer) and so
+			// makes the confirmed effects.
+			var expect []string
+			if confirmed {
+				d := e.opsJSON(append(slices.Clone(c.args), "--json", "--dry-run")...)
+				if d["effects"].(map[string]any)["bucket"] == "none" {
+					t.Fatalf("%v: the dry run names no repair: %v", c.args, d)
+				}
+				expect = []string{"--expect-effects", d["effects_digest"].(string)}
+			}
+			lift := e.failFinal()
+			if m := e.opsJSON(append(withOp(c.args, c.token), expect...)...); m["code"] != "internal" || m["changed"] != nil || !c.done() {
+				t.Fatalf("%v failing after the bucket: %v", c.args, m)
+			}
+			if e.str(`SELECT coalesce(changed::text, 'pending') || ' ' || coalesce(op_bucket::text, 'null') FROM ops_log WHERE op_id = $1`, c.token) != "pending true" {
+				t.Fatalf("%v: the claim", c.args)
+			}
+			lift()
+			m := e.opsJSON(append(withOp(c.args, c.token), expect...)...)
+			if m["ok"] != true || m["changed"] != true || m["result"] != c.result || !c.done() ||
+				(confirmed && m["effects_digest"] != expect[1]) ||
+				e.str(`SELECT changed::text FROM ops_log WHERE op_id = $1`, c.token) != "true" {
+				t.Fatalf("%v: the resume: %v", c.args, m)
+			}
 		}
 	}
 }
@@ -649,5 +666,95 @@ func TestRepeatBanNamesNoReport(t *testing.T) {
 	m := e.opsJSON("ban", "@ana", "--rule", "3", "--comment-report", b.String(), "--json", "--op", e.tok("reportb"))
 	if m["result"] != "already_banned" || m["report"] != nil {
 		t.Fatalf("the repeat: %v", m)
+	}
+}
+
+// A resume that waits on an attempt which then marks the claim and makes a
+// repair (a missing banned/ object written, a leftover one removed) before
+// it fails: the resume reads the mark fresh under the account's lock, so it
+// repeats the repair and finishes with the digest the claim was confirmed
+// with; it is never refused for it.
+func TestOpResumeAfterAWaitedMark(t *testing.T) {
+	e := newEnv(t)
+	defer func() { e.bucket.FailAfter = nil }()
+	for i, c := range []struct {
+		name  string
+		setup func() (args []string, key string, done func() bool)
+	}{
+		{"ban repair", func() ([]string, string, func() bool) {
+			u := e.user("wr")
+			key := "banned/" + u.id.String() + ".json"
+			e.mustOps("ban", "@"+u.handle, "--rule", "3", "--reason", "account")
+			if err := e.bucket.Delete(t.Context(), key); err != nil {
+				t.Fatal(err)
+			}
+			return []string{"ban", "@" + u.handle, "--rule", "3", "--reason", "account"}, key, func() bool { return e.bucket.Has(key) }
+		}},
+		{"unban leftover", func() ([]string, string, func() bool) {
+			u := e.user("wl")
+			key := "banned/" + u.id.String() + ".json"
+			if err := e.bucket.Put(t.Context(), key, []byte("{}")); err != nil {
+				t.Fatal(err)
+			}
+			return []string{"unban", "@" + u.handle}, key, func() bool { return !e.bucket.Has(key) }
+		}},
+	} {
+		args, key, done := c.setup()
+		digest := e.opsJSON(append(slices.Clone(args), "--json", "--dry-run")...)["effects_digest"].(string)
+		token := e.tok("waitmark" + itoa(i))
+		full := append(withOp(args, token), "--expect-effects", digest)
+		// A's bucket change lands, then fails (as a lost answer): A's
+		// transaction rolls back after its mark and its change.
+		var failed atomic.Bool
+		e.bucket.FailAfter = func(op, k string) error {
+			if k == key && (op == "put" || op == "delete") && failed.CompareAndSwap(false, true) {
+				return errors.New("no answer")
+			}
+			return nil
+		}
+		paused, goOn := make(chan struct{}), make(chan struct{})
+		var release sync.Once
+		aDone, bDone := make(chan string, 1), make(chan string, 1)
+		go func() {
+			// A pauses before its mark, holding the account's lock.
+			out, _ := e.runEnv(func(env *ops.Env) {
+				env.BeforeFence = func() {
+					close(paused)
+					<-goOn
+				}
+			}, full...)
+			aDone <- out
+		}()
+		<-paused
+		if n := e.count(`WITH l AS MATERIALIZED (SELECT pid FROM pg_locks WHERE locktype = 'advisory' AND classid = 31034 AND granted AND pid <> pg_backend_pid())
+			SELECT count(*) FROM l WHERE pg_terminate_backend(pid)`); n != 1 {
+			release.Do(func() { close(goOn) })
+			t.Fatalf("%s: A's lock: %d killed", c.name, n)
+		}
+		aPid := e.count(`SELECT pid FROM pg_stat_activity WHERE datname = current_database() AND state = 'idle in transaction'`)
+		// B resumes: it reads the claim unmarked, then waits on A.
+		go func() {
+			out, _ := e.runOps(nil, full...)
+			bDone <- out
+		}()
+		waiting := false
+		for try := 0; try < 250 && !waiting; try++ {
+			waiting = e.count(`SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND $1::int = ANY (pg_blocking_pids(pid))`, aPid) == 1
+			if !waiting {
+				time.Sleep(20 * time.Millisecond)
+			}
+		}
+		release.Do(func() { close(goOn) })
+		a, b := decode(t, <-aDone), decode(t, <-bDone)
+		if !waiting {
+			t.Fatalf("%s: B never waited on A (pid %d): A %v, B %v", c.name, aPid, a, b)
+		}
+		if a["code"] != "internal" || !failed.Load() {
+			t.Fatalf("%s: A did not fail after its change: %v", c.name, a)
+		}
+		if b["ok"] != true || b["changed"] != true || b["effects_digest"] != digest || !done() ||
+			e.str(`SELECT coalesce(changed::text, 'pending') || ' ' || coalesce(op_bucket::text, 'null') FROM ops_log WHERE op_id = $1`, token) != "true true" {
+			t.Fatalf("%s: B, which waited on A's mark: %v", c.name, b)
+		}
 	}
 }

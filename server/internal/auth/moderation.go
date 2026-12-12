@@ -387,10 +387,12 @@ func (s *Service) rewriteBanObject(ctx context.Context, tx pgx.Tx, a *account, h
 	gctx, cancel := context.WithTimeout(ctx, bucketTimeout)
 	defer cancel()
 	_, err = s.Bucket.Get(gctx, bannedKey(a.ID))
-	if err == nil {
+	// A resume of a marked claim writes it again even when it is there: an
+	// attempt may have written it before its database failed.
+	if err == nil && !effects.RepeatBucket(ctx) {
 		return false, false, nil
 	}
-	if !errors.Is(err, bucket.ErrNotFound) {
+	if err != nil && !errors.Is(err, bucket.ErrNotFound) {
 		return false, false, fmt.Errorf("the bucket did not answer; run status: %w", err)
 	}
 	var at time.Time
@@ -533,7 +535,13 @@ func (s *Service) unban(ctx context.Context, tx pgx.Tx, resp *UnbanResult, touch
 			res.Result = "not banned"
 			gctx, cancel := context.WithTimeout(ctx, bucketTimeout)
 			defer cancel()
-			if _, err := s.Bucket.Get(gctx, bannedKey(id)); err == nil {
+			_, err := s.Bucket.Get(gctx, bannedKey(id))
+			if err != nil && !errors.Is(err, bucket.ErrNotFound) {
+				return fmt.Errorf("the bucket did not answer; run status: %w", err)
+			}
+			// A resume of a marked claim removes it again even when it is
+			// gone: an attempt may have removed it before its database failed.
+			if err == nil || effects.RepeatBucket(ctx) {
 				if _, err := bucketStep(ctx, tx, effects.BucketDelete, u.Fence, touched, func() error {
 					if err := s.Bucket.Delete(gctx, bannedKey(id)); err != nil && !errors.Is(err, bucket.ErrNotFound) {
 						return errors.New("the bucket did not confirm; nothing changed")
@@ -543,8 +551,6 @@ func (s *Service) unban(ctx context.Context, tx pgx.Tx, resp *UnbanResult, touch
 					return err
 				}
 				res.Result = "not banned; a leftover banned/ object was removed"
-			} else if !errors.Is(err, bucket.ErrNotFound) {
-				return fmt.Errorf("the bucket did not answer; run status: %w", err)
 			}
 			return nil
 		}

@@ -152,8 +152,7 @@ final class StorageSiteContentModeStore {
 
     func setContentMode(_ mode: ContentMode?, forSite site: String) {
         modes[site] = mode
-        // `.some`: a reset (nil) is an edit too, not the absence of one.
-        if !isLoaded { editsBeforeLoad[site] = .some(mode) }
+        if !isLoaded { editsBeforeLoad[site] = mode }
         let database = database
         writes.add("siteChoices.contentMode") { try await database()?.setSiteContentMode(mode?.rawValue, forSite: site) }
     }

@@ -36,8 +36,8 @@ import WebEngine
     }
 
     /// A reset made while the store is unread (back to the default, nil) is an edit too: the
-    /// stored choice the read brings back does not return over it, even when the reset's own
-    /// write failed.
+    /// stored choice the read brings back does not return over it. (A nil `ContentMode?` set into
+    /// the edits map is kept as `.some(nil)`, so this already held; the test keeps it so.)
     @Test func aResetWhileUnreadWinsOverTheStoredChoice() async throws {
         let database = try AppDatabase.inMemory()
         try await database.setSiteContentMode(ContentMode.desktop.rawValue, forSite: "a.example")

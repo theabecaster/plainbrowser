@@ -15,7 +15,6 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -166,9 +165,20 @@ func newEnvWith(t *testing.T, realDevices bool) *env {
 	t.Cleanup(func() {
 		// X1: no test's log holds a secret the test handled.
 		logs := e.logs.String()
-		for _, s := range e.secrets {
-			if s != "" && strings.Contains(logs, s) {
-				t.Errorf("X1: the log holds a secret value %q", s)
+		e.mu.Lock()
+		secrets := append([]string(nil), e.secrets...)
+		e.mu.Unlock()
+		seen := make(map[string]struct{}, len(secrets))
+		for _, s := range secrets {
+			if s == "" {
+				continue
+			}
+			if _, dup := seen[s]; dup {
+				continue
+			}
+			seen[s] = struct{}{}
+			if line, n := findSecretInLogs(logs, s); n > 0 {
+				t.Errorf("X1: log holds a secret (len=%d, %d matching line(s)): %s", len(s), n, line)
 			}
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)

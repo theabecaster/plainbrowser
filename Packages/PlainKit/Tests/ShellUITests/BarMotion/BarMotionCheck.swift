@@ -163,8 +163,8 @@ struct BarMotionCheck {
     /// (the drawn rect is a frame behind its model): in those two frames only, a drawn rect on the
     /// bar's own curve (`setModels`, the models it set) at a progress strictly between this
     /// frame's sample and the last one's, every edge within half a point, is a model the bar set.
-    /// Never where the bar retraces its path (`retraces`: a model sampled there, drawn late, lies
-    /// between the samples again), and never at a turn (`turns`), where the path just taken lies between the two samples. The
+    /// Never where the bar retraces its path (`retraces`: a model or drawing from its earlier pass,
+    /// drawn late, lies between the samples again), and never at a turn (`turns`), where the path just taken lies between the two samples. The
     /// cap on the frames that need it is the gesture's (`judge`). Returns the frames that fail
     /// (described, and their indices), and the frames the allowance passed.
     private func drawnAsSet(_ frames: [Sample]) -> (steps: [String], relaxed: Set<Int>, failing: Set<Int>) {
@@ -175,11 +175,11 @@ struct BarMotionCheck {
             guard Self.distance(s.drawn, s.model) > 1.5, Self.distance(s.drawn, previousModel) > 1.5 else { continue }
             let late = index > 0 && s.time - frames[index - 1].time > 1.5 * tick
             let afterLate = index > 1 && frames[index - 1].time - frames[index - 2].time > 1.5 * tick
-            // Never where the bar retraces its path: when a frame before the last sat at a progress
-            // strictly between the two samples, every model the probe sampled there, and every
-            // drawing of them (within the drawing's own 1.5 pt), lies between them again, and a bar
-            // drawn late replays one. A bar that moves one way never retraces: its older models all
-            // lie outside the span, off the curve between the two samples.
+            // Never where the bar retraces its path: when its path before the last move crossed a
+            // progress strictly between the two samples, every model it set there, sampled or
+            // not, and every drawing of them, lies between them again, and a bar drawn late
+            // replays one. A bar that moves one way never retraces: its older path lies outside
+            // the span, off the curve between the two samples.
             let retraces = Self.retraces(frames, at: index)
             // Nor at a turn: between two samples either side of a turn lies the path the bar just
             // took, every model it set there, so a bar drawn frames late would pass as one the
@@ -196,12 +196,19 @@ struct BarMotionCheck {
         return (steps, relaxed, failing)
     }
 
-    /// Whether a frame before the last sat at a progress strictly between the last sample's and
-    /// this one's: the bar is going back over a path it took.
+    /// Whether the bar's path before the last move crossed a progress strictly between the last
+    /// sample's and this one's: the bar is going back over a path it took. The path, not only the
+    /// samples: between two samples the bar passed every progress between theirs and was drawn
+    /// there in frames the probe saw only as drawn rects, so a late frame replaying one of those
+    /// drawings lies on the curve between the samples again (Codex round 5's case). The last move
+    /// itself is the turn rule's (`turns`).
     private static func retraces(_ frames: [Sample], at index: Int) -> Bool {
-        guard index >= 2 else { return false }
+        guard index >= 3 else { return false }
         let (low, high) = (min(frames[index - 1].progress, frames[index].progress), max(frames[index - 1].progress, frames[index].progress))
-        return frames[..<(index - 1)].contains { $0.progress > low + 0.000_1 && $0.progress < high - 0.000_1 }
+        return (1...(index - 2)).contains { k in
+            let (a, b) = (min(frames[k - 1].progress, frames[k].progress), max(frames[k - 1].progress, frames[k].progress))
+            return min(b, high) - max(a, low) > 0.000_1
+        }
     }
 
     /// Whether the bar's progress moves the other way from the last sample to this one than in

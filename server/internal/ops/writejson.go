@@ -841,9 +841,6 @@ func (e *Env) jsonWrite(ctx context.Context, args []string, r *opRun) (map[strin
 	r.args = argsDigest(pos, flags)
 	ctx = e.track(ctx, r)
 	if err := e.withOp(ctx, token, func(used bool) error {
-		// refused: a resume whose --expect-effects is not its claim's; it
-		// ends as any refusal after a claim does (abandonClaim).
-		var refused error
 		if used {
 			row, err := e.opRow(ctx, e.Pool, token)
 			if err != nil {
@@ -858,25 +855,28 @@ func (e *Env) jsonWrite(ctx context.Context, args []string, r *opRun) (map[strin
 				return coded("invalid", "refused: the op is pending with other arguments; run it again as it was sent. Nothing changed")
 			}
 			r.claim, r.claimID = true, row.ID
-			// The effects the claim was confirmed with, compared under the
-			// op's lock before any mark, fence or bucket change: a resume
-			// sends the same --expect-effects, or none when the claim has
-			// none (an older client). Then the resume's own effects are
-			// compared with that digest as any write's are (settle): at its
-			// bucket step, before its fence, and before its commit. A marked
-			// claim's resume makes the same effects as the first attempt
-			// did: its database change rolled back, so it takes the same
-			// path, the bucket step included (writing or removing the
-			// banned/ object again is harmless); no exception is needed. A
-			// refusal leaves a marked claim pending and abandons an unmarked
-			// one, as any refusal does.
+			// The effects the claim was confirmed with: a resume sends the
+			// same --expect-effects, or none when the claim has none (an
+			// older client). Another one is the caller's mistake, found
+			// under the op's lock before anything is done: refused at once,
+			// the claim left exactly as it is (never abandoned), so a retry
+			// with the right digest goes on. The resume's own effects are
+			// then compared with that digest as any write's are (settle),
+			// and a mismatch there is an ordinary refusal: an unmarked claim
+			// is abandoned, a marked one stays pending.
+			var marked bool
 			var confirmed *string
-			if err := e.Pool.QueryRow(ctx, `SELECT op_effects FROM ops_log WHERE id = $1`, row.ID).Scan(&confirmed); err != nil {
+			if err := e.Pool.QueryRow(ctx, `SELECT coalesce(op_bucket, false), op_effects FROM ops_log WHERE id = $1`, row.ID).Scan(&marked, &confirmed); err != nil {
 				return err
 			}
 			if confirmed != nil && *confirmed != r.expect {
-				refused = coded("wrong_effects", wrongEffectsMsg)
+				return coded("wrong_effects", wrongEffectsMsg)
 			}
+			// A claim an attempt marked: a bucket step of it may be done. Its
+			// resume makes the step again (writing or removing the banned/
+			// object twice is harmless), the repairs included, so it does,
+			// and reports, what its claim was confirmed with.
+			r.rec.Repeat = marked
 		} else if claims[r.command] {
 			var confirmed *string
 			if r.expect != "" {
@@ -889,8 +889,8 @@ func (e *Env) jsonWrite(ctx context.Context, args []string, r *opRun) (map[strin
 			}
 			r.claim, r.created = true, true
 		}
-		err := refused
-		if err == nil && e.AfterClaim != nil {
+		err := error(nil)
+		if e.AfterClaim != nil {
 			err = e.AfterClaim()
 		}
 		if err == nil {

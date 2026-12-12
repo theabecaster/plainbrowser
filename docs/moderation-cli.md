@@ -33,6 +33,12 @@ Changes for a client with capability `write_json` (migrations 0033 and 0034): th
 ran, and `ops cancel` makes sure a lost one never runs ("Writes with `--json`" below). Without
 `--json` every command prints and behaves as before.
 
+Changes for a client with capability `dry_run`: each of those writes takes `--json --dry-run`,
+which runs it and keeps nothing, and says what it would do to people (`effects`, with its
+`effects_digest`); the write's own object has the same two members, and the write takes
+`--expect-effects <digest>`, refused `wrong_effects` when it would do anything else ("Dry runs"
+below).
+
 ## Rules
 
 - `--json` is a flag without a value, anywhere on the command line. With it the command prints
@@ -54,7 +60,7 @@ ran, and `ops cancel` makes sure a lost one never runs ("Writes with `--json`" b
   another database. `reports show`, `comments show` and `appeals show` append an `ops_log` row
   (`reports show`, `comments show`, `appeals show`) on the service's own database, with or
   without `--json`: who looked at what is part of the record. The others write nothing.
-- Flags: `--json`, `--silent` and `--mistake` take no value; every other flag takes one. A flag
+- Flags: `--json`, `--dry-run`, `--silent` and `--mistake` take no value; every other flag takes one. A flag
   given twice is refused (exit 1, nothing runs). With `--json` anywhere, for any command (a read
   too), a value never starts with `--` (`--database`'s included): `--note --json` is refused (`--note needs a value`), so a switch
   is never taken for a value; free text that starts with `--` goes as `--note-b64` or
@@ -83,7 +89,7 @@ never removed within `v` 1.
 
 ```json
 {"v": 1, "version": "<commit or dev>", "env": "prod" | "dev",
- "capabilities": ["b64", "sites", "guards", "targets", "appeals", "silent", "mistake", "history", "report_rev", "report_kind", "target_rev", "incarnation", "generation", "write_json", "notices"],
+ "capabilities": ["b64", "sites", "guards", "targets", "appeals", "silent", "mistake", "history", "report_rev", "report_kind", "target_rev", "incarnation", "generation", "write_json", "dry_run", "notices"],
  "tells": ["app", "push", "email"]}
 ```
 
@@ -103,6 +109,7 @@ never removed within `v` 1.
 | `incarnation` | `comments show` (and its `--json` `comment.incarnation`) gives the comment's token, opaque: pass the one the last `comments show` printed. `comments hold`, `remove` and `restore` take `--incarnation <token>` and refuse it (`the comment is not the one you read`, nothing changed) once the comment changed in any way since, or was deleted and posted again under its id, or its decisions changed (retention included). Without the flag they act and warn on stderr; pass it always (it becomes required) |
 | `generation` | `account history` (and its `--json` `generation`) gives the account's token, opaque: pass the one the last `account history` printed. `ban` and `unban` take `--generation <token>` and refuse it (`the account is not as you read it`, nothing changed) once the account's ban or its ban decisions changed in any way since, by either build, retention and Delete Account included; another account's token never matches. The token of an account with no moderation records left can also go stale when retention forgets another account's: read it again. `invite hold\|release` and `moderators add\|remove` refuse the flag (`--generation is only for ban and unban`). With it, `comments restore` takes `--incarnation` as hold and remove do, and `reports hold` takes `--rev` (the report's `rev`; refused when stale: `the report is at revision n, not m`). Without the flag each acts and warns on stderr; pass it always (it becomes required) |
 | `write_json` | `--json --op <token>` (and `--expect-env`, `--expect-tells`) on `reports close`, `comments hold\|remove\|restore`, `ban`, `unban` and `appeals uphold\|reverse`; `log --op`; `ops cancel` ("Writes with `--json`" below). Without it (an older server) a write has no `--json`: run it as before |
+| `dry_run` | `--json --dry-run` on the same writes, `effects` and `effects_digest` on their success, `--expect-effects <digest>` and the code `wrong_effects` ("Dry runs" below). Without it (an older server) send neither flag |
 | `notices` | listed only while the app's routes are on: a person is told in the app. `tells` names the channels: `[]` (off: nobody is told now; the decision waits for the routes), `["app"]`, or `["app", "push", "email"]` |
 
 Without `--json` it prints the names, one a line.
@@ -526,7 +533,7 @@ was given twice`, `unknown command`. Exit 2 is a configuration error, 1 anything
 `--json` with these flags. Without `--json` none of them is accepted (refused, nothing runs), and
 the command prints and behaves exactly as above.
 
-- `--op <token>`: needed with `--json`. `YYYYMMDD-` then 16 to 48 characters of `a-z` and `0-9`
+- `--op <token>`: needed with `--json` (but for a dry run, `--dry-run`, which takes none). `YYYYMMDD-` then 16 to 48 characters of `a-z` and `0-9`
   (for example `20261211-k3v9q0d7x2m4p8sa`), made by the caller, one per write it means to do (a
   retry of the same write after a lost answer sends the same token). The date is the day the
   caller made it, in UTC. A write or `ops cancel` takes a token only when its date is from 30 days
@@ -562,9 +569,14 @@ the command prints and behaves exactly as above.
   of the command or its lock (two attempts that overlap after a lost lock included): the error
   says `"changed": null`. The same command sent again with the same token and the same arguments
   resumes it: the bucket change is made again (writing or removing the `banned/` object twice is
-  harmless) and the row made final, with the success object. Once any attempt marked the claim,
-  the op's `changed` is true, though the resume found nothing left to do. Other arguments are
-  refused `invalid`; another command with the token, `op_used`.
+  harmless) and the row made final, with the success object. A resume of a claim an attempt
+  marked makes a repair again too (a missing object written by a repeated `ban`, a leftover one
+  removed by `unban`) even when the bucket no longer needs it, so it does and reports what its
+  claim was confirmed with (`unban`'s `result` is then `not_banned_leftover_removed`). Once any
+  attempt marked the claim, the op's `changed` is true, though the resume found nothing left to do. Other arguments are
+  refused `invalid`; another command with the token, `op_used`. A claim keeps the
+  `--expect-effects` digest its first attempt was sent with (migration 0035): a resume sends the
+  same one, or is refused `wrong_effects` ("Dry runs" below).
 - Known residual: an attempt of `ban`, `unban` or `appeals reverse` that stalls after its mark
   (the fence) can lose its database sessions and its lock. Another attempt can then finish the
   op, and later writes can follow; the stalled attempt's bucket write (a PUT or a DELETE of the
@@ -588,6 +600,9 @@ the command prints and behaves exactly as above.
 - `--expect-tells <list>`: `app`, `push` and `email` separated by commas, in any order, or `none`:
   the notice channels the change would use now (`capabilities`' `tells`, from
   `PLAIN_MOD_NOTICES`). Refused `wrong_tells` when they differ, before anything is read or changed.
+- `--expect-effects <digest>` (capability `dry_run`): the `effects_digest` of the write's dry run
+  ("Dry runs" below). Refused `wrong_effects` when the write's own effects differ, before
+  anything is committed.
 - Stdout gets exactly one line: one JSON object. Stderr's warnings (no `--incarnation`, no
   `--generation`, the note's warning) are as without `--json`.
 
@@ -598,6 +613,7 @@ Success (exit 0):
  "env": "prod" | "dev", "changed": true | false,
  "log_id": 1234,                      // the id of the log row that carries the token
  "tells": ["app", "push", "email"],   // the channels this change used or would use now
+ "effects": Effects, "effects_digest": "<hex>",   // capability dry_run ("Dry runs" below)
  … the command's own members:}
 ```
 
@@ -627,6 +643,7 @@ bucket's: `internal`'s is always `internal error; nothing more is known`, and `o
 |---|---|
 | `stale_rev` | what was read is not what stands: a revision, a `--generation`, an `--incarnation`, an `--account` |
 | `wrong_env`, `wrong_tells` | `--expect-env`, `--expect-tells` (above) |
+| `wrong_effects` | `--expect-effects`: the write would do something else than its dry run said ("Dry runs" below) |
 | `op_used` | the token is on a row already: an earlier run of the op, or `ops cancel` |
 | `not_found` | no such report, comment, decision or handle |
 | `refused` | any other refusal (`refused: …`) |
@@ -650,6 +667,112 @@ A caller that lost an answer: `log --op <token> --json`. `done`: the write happe
 `pending`: send the same command with the same token again (it resumes). `unknown`: it never
 committed; to make sure it never will, `ops cancel --op <token>`, then send a
 new write with a new token.
+
+## Dry runs (capability `dry_run`)
+
+`reports close`, `comments hold|remove|restore`, `ban`, `unban` and `appeals uphold|reverse` take
+`--json --dry-run` in place of `--op`. A dry run runs the write's own code, with its own checks,
+reads and row locks, in transactions that are always rolled back. It changes nothing: no log row,
+no outbox row, no claim, no decision, and never the bucket (`ban`, `unban` and `appeals reverse`
+say the bucket step they would make, and make none). It takes no token and no lock of an op: it
+holds no advisory lock once it returns, and waits, as the write would, on a row another write
+holds.
+
+- `--dry-run` needs `--json` (without it: refused, nothing runs), and refuses `--op`,
+  `--expect-effects` and `--database` (`invalid`); `ops cancel` refuses it. `--expect-env` and
+  `--expect-tells` are checked as for the write.
+- `--dry-run` is read from the arguments before they are parsed: every refusal of a dry run, an
+  argument that does not parse included, is a dry run's error object, and no op is looked up.
+- A refusal is the write's own error object (`stale_rev`, `not_found`, `refused`, `invalid`,
+  `wrong_env`, `wrong_tells`, `internal`) with `"dry_run": true`, `"op": null` and
+  `"changed": false`; exit 1.
+
+Success (exit 0):
+
+```json
+{"v": 1, "ok": true, "dry_run": true, "op": null, "command": "comments restore", "env": "prod" | "dev",
+ "tells": ["app", "push", "email"],   // as capabilities
+ "changed": true | false,             // what the write would report
+ "effects": Effects, "effects_digest": "<hex>",
+ … the command's own members, as the write prints them}
+```
+
+The members only the write makes differ from the write's: a new decision's `id`, a report's `rev`
+(it comes from a sequence), the `generation`. `log_id` is absent.
+
+```
+Effects = {
+  "recipients": [{
+    "role": "person" | "reporter",    // the person decided on; a reporter told the report was reviewed
+    "account": Account | null,        // null for reporters: they are grouped
+    "count": 1,                       // reporters with the same effects, in one group
+    "entry": "none" | "quiet" | "entry",   // the person's list, by the notices API's own rules:
+                                      // nothing listed (a decision that is or stays silent, a
+                                      // retracted one), an entry with no app alert (a hold, a hold
+                                      // reversed, "Report reviewed"), or one with an app alert
+    "shown": "now" | "when_notices_on",    // the app's routes are on now, or the entry waits for them
+    "app_alert": true | false,        // the app alerts the person (the decision's toast)
+    "push": "none" | "queued",        // a push row is queued (sent after 10 minutes)
+    "email": "none" | "queued"
+  }, …],
+  "reports_closed": 0,
+  "bucket": "none" | "put" | "delete",    // the banned/ object written or removed
+  "conditional": [{"effect": "push" | "email", "if": "delivery"}, …]
+}
+```
+
+- `recipients`: persons first, by account id; then reporter groups, by their effects' shape. An
+  account appears when the write changes something of theirs; no entry for an account means
+  nothing reaches it.
+- `conditional` lists what can still change between this answer and the send, from a fixed set
+  of codes. `delivery`: a queued push or email goes only if, when it is due, the decision is still
+  current, `PLAIN_MOD_NOTICES` is `all`, and the person can be reached (a device with a push token
+  under the daily push cap; an email sign-in). A new code comes with a new capability.
+- `effects_digest` is the hex SHA-256 of the effects object's canonical JSON: keys sorted, no white
+  space, arrays in the order above, Go's `encoding/json` encoding (exactly the `effects` member as
+  the object prints it). A caller compares digests; it never needs to compute one.
+
+Every place that makes an effect reports it, at its source, to one collector the command carries:
+the write and its dry run build `effects` from the same reports, in the write's own transaction
+right before its commit, so on the same state the two cannot disagree.
+
+`--expect-effects <digest>` on the write binds it to a dry run. The write computes its own effects
+in its own transaction and, when the digest differs, rolls back and is refused `wrong_effects`
+(`refused: the change would not do what its dry run said (run the dry run again). Nothing
+changed`). The write's change never commits, and the bucket is never touched. `ban`, `unban` and
+`appeals reverse` check it before their fence and before any bucket change (their bucket change
+comes after every other change of their transaction). The one row that does change is their
+claim's, as after any refusal: a claim no attempt marked is abandoned (it becomes an `ops cancel`
+row, note `abandoned: <command>`, `changed` false), so the token is used up; a marked one stays
+pending, as it was. The message's "Nothing changed" means the write's own change. A digest not of
+the form (64 of `0-9`, `a-f`) is `invalid`.
+
+A claim (`ban`, `unban`, `appeals reverse`) keeps the effects it was confirmed with: the
+`--expect-effects` digest of its first attempt, or none when that attempt was sent without one.
+A resume (the same command sent again with a pending op's token) must send the same
+`--expect-effects`. Another digest, or none while the claim has one, is the caller's mistake: it
+is refused `wrong_effects` at once, under the op's lock, before anything is read or done. That
+attempt never touches the bucket, writes no row and leaves the claim exactly as it was, marked or
+not, never abandoned: a retry with the right digest goes on. The digest stays out of the op's
+arguments (other arguments are still `invalid`): it is compared on its own.
+
+A resume sent with the confirmed digest then computes its own effects, in its own transaction,
+and compares them with it as any write does: at its bucket step, before its fence, and before its
+commit. A mismatch (what the change would do now differs from what was confirmed, for example
+`PLAIN_MOD_NOTICES` changed since) is refused `wrong_effects` the same way. There is no exception
+for a claim an attempt marked: its first attempt's database change rolled back, so the resume
+takes the same path and reports the same effects, its bucket step included (the `banned/` object
+written or removed again, which is harmless). A repair a marked attempt already made (a missing
+object written, a leftover one removed) is made again by the resume whatever the bucket holds
+now, so its effects keep that bucket step. Whether an attempt marked the claim is read again in
+each of the resume's transactions, under the account's lock: a resume that waited there on an
+attempt that marked the claim and then failed repeats that attempt's repair too.
+
+After a resume refused because its own effects differ: a claim an attempt marked stays pending
+and marked, with no new row (send the resume again with its digest once what it would do is what
+was confirmed); a claim no attempt marked is abandoned, as after any refusal, its row becoming an
+`ops cancel` row (`abandoned: <command>`, `changed` false), and its token is used up. A claim stored without a digest (an older client) resumes as before, and a
+resume of it that sends `--expect-effects` has its own effects checked against that.
 
 ## Receiving mail at plainbrowser.com (for `PLAIN_REPORT_ALERT_EMAIL`)
 

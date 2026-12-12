@@ -34,7 +34,7 @@ import (
 //	report_kind --kind on reports show, close and hold (needed when an id names two kinds)
 //	write_json  --json --op on reports close, comments hold|remove|restore, ban, unban and
 //	            appeals uphold|reverse; log --op; ops cancel
-var Capabilities = []string{"b64", "sites", "guards", "targets", "appeals", "silent", "mistake", "history", "report_rev", "report_kind", "target_rev", "incarnation", "generation", "write_json"}
+var Capabilities = []string{"b64", "sites", "guards", "targets", "appeals", "silent", "mistake", "history", "report_rev", "report_kind", "target_rev", "incarnation", "generation", "write_json", "dry_run"}
 
 // capabilities is `capabilities [--json]`. "notices" is added while the
 // app's routes are on (PLAIN_MOD_NOTICES): only then is a person told in

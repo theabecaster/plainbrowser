@@ -589,7 +589,7 @@ private actor ModelHarness: AccountLifecycleExecutor {
         liveTokens.remove(id)
     }
 
-    func logContinueError(_ step: AccountLifecycle.Step, _ error: any Error) {}
+    nonisolated func logContinueError(_ step: AccountLifecycle.Step, _ error: any Error) {}
 
     func perform(_ step: AccountLifecycle.Step) async throws {
         switch step {

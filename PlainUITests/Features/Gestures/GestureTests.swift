@@ -64,8 +64,12 @@ final class GestureTests: XCTestCase {
         app.waitForPage("Page C")
         try app.typeKeyReachingPlain(XCUIKeyboardKey.tab.rawValue, modifierFlags: [.control, .shift])
         app.waitForPage("Page B")
+        // Page B counts as shown when the slide starts (its live view is attached then): wait for
+        // the slide to end, so the next key starts a switch of its own.
+        XCTAssertTrue(app.waitForTabSwitchEnd(), "⌃⇧Tab's slide ends")
         try app.typeKeyReachingPlain(XCUIKeyboardKey.tab.rawValue, modifierFlags: .control)
         app.waitForPage("Page C")
+        XCTAssertTrue(app.waitForTabSwitchEnd(), "⌃Tab's slide ends")
 
         // ⌘W closes the tab; ⌘⇧T brings it back.
         try app.typeKeyReachingPlain("w", modifierFlags: .command)
@@ -87,6 +91,21 @@ final class GestureTests: XCTestCase {
         XCTAssertTrue(gallery.waitFor(timeout: 3), "⌘⇧\\ shows all tabs")
         try app.typeKeyReachingPlain("\\", modifierFlags: [.command, .shift])
         wait({ !gallery.exists || !gallery.isHittable }, "⌘⇧\\ again goes back to the page")
+
+        // Two quick ⌃Tab presses move two tabs, as in Safari: the second waits for the first's
+        // slide instead of being dropped. A third tab after C (⌘T opens it next to the current
+        // one): B, C, A. From B, two presses land on A; a dropped one would stop at C.
+        try app.typeKeyReachingPlain("t", modifierFlags: .command)
+        wait({ field.exists && field.hasKeyboardFocus }, "⌘T opens the field")
+        field.typeText(server.address("/a") + "\n")
+        app.waitForPage("Page A")
+        try app.typeKeyReachingPlain("1", modifierFlags: .command)
+        app.waitForPage("Page B")
+        XCTAssertTrue(app.waitForTabSwitchEnd(), "⌘1 left no switch running")
+        try app.typeKeyReachingPlain(XCUIKeyboardKey.tab.rawValue, modifierFlags: .control)
+        try app.typeKeyReachingPlain(XCUIKeyboardKey.tab.rawValue, modifierFlags: .control)
+        XCTAssertTrue(app.waitForTabSwitchEnd(), "both slides end")
+        app.waitForPage("Page A")
         // Escape (the overview's and the field's) isn't checked here: the simulator's typed Escape
         // never reaches a key command or a field; check it with a keyboard on the device.
     }

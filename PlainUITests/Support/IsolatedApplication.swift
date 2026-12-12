@@ -254,6 +254,17 @@ extension XCUIApplication {
         return Int(value[range].dropFirst(5))
     }
 
+    /// Waits until no tab switch runs or waits its turn: the isolation marker's `swiping:0`. True
+    /// at once in a build that reports none (Release).
+    func waitForTabSwitchEnd(timeout: TimeInterval = 10) -> Bool {
+        let marker = descendants(matching: .any).matching(identifier: IsolatedApplication.markerIdentifier).firstMatch
+        let ended = NSPredicate { _, _ in
+            guard let value = marker.value as? String, value.contains("swiping:") else { return true }
+            return value.contains("swiping:0")
+        }
+        return fastWait(for: [XCTNSPredicateExpectation(predicate: ended, object: nil)], timeout: timeout) == .completed
+    }
+
     /// Types a key, as `typeKey`, and skips the test when the key never reached Plain at all. The
     /// iPhone Duo simulator on the test Macs (and test Mac 2's iPhone) stops delivering typed keys
     /// outside a text field to an app launched after the first key test of a run: not one event

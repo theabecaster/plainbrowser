@@ -79,7 +79,7 @@ extension MessagesEngine {
             } catch {
                 // An older server (404) or no answer: nothing is offered that may not work.
                 guard sessionEpoch == epoch, self.token == token, joins.availabilityAsk == ask else { return }
-                if error.status == 404 || error.status == 403 { setJoinAvailability(.none) }
+                if (error as? APIError)?.status == 404 || (error as? APIError)?.status == 403 { setJoinAvailability(.none) }
             }
         }
     }

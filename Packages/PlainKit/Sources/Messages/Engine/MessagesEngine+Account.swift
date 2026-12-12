@@ -876,7 +876,7 @@ extension MessagesEngine {
             if let rawOpened {
                 provisionalStores.removeAll { $0 === rawOpened }
                 rawOpened.close()
-                if current.stored == nil { removeStoreFiles() }
+                if self.current.stored == nil { removeStoreFiles() }
             }
             throw error
         }
@@ -2334,7 +2334,7 @@ extension MessagesEngine {
             if changed { try savePendingDeletes(current) }
 
         case .recordPendingDelete(let account, let expectedEpoch):
-            guard sessionEpoch == expectedEpoch, current.stored?.accountID == account.uuidString else {
+            guard sessionEpoch == expectedEpoch, self.current.stored?.accountID == account.uuidString else {
                 throw AccountLifecycle.StaleError.sessionChanged
             }
             var current = try readPendingDeletes()

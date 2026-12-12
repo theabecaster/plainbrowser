@@ -270,10 +270,12 @@ extension MessagesEngine {
                 do {
                     page = try await api.call("GET", "/v1/queue?after=\(cursor)&limit=\(FixedChoices.messagesQueuePage)", token: token)
                 } catch {
-                    if await resolveBareSessionInvalid(error, token: token) != nil { return false }
-                    handleSessionError(error, token: token)
-                    // An ack_ahead for an older session never resets another account's cursor.
-                    if error.code == "ack_ahead", currentBatchEpoch == epoch, self.token == token, startStore.sameBase(self.store) { await resetQueueCursor() }
+                    if let error = error as? APIError {
+                        if await resolveBareSessionInvalid(error, token: token) != nil { return false }
+                        handleSessionError(error, token: token)
+                        // An ack_ahead for an older session never resets another account's cursor.
+                        if error.code == "ack_ahead", currentBatchEpoch == epoch, self.token == token, startStore.sameBase(self.store) { await resetQueueCursor() }
+                    }
                     return false
                 }
                 // A page fetched as one account is never written into another's store.

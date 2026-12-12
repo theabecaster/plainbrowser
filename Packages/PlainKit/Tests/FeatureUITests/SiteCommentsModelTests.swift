@@ -53,6 +53,12 @@ import Testing
         var oneReads: Int { lock.withLock { _oneReads } }
         /// What `one` finds: a comment not on the first page, with its parent for a reply.
         var oneFound: (comment: SiteComment, parent: SiteComment?)?
+        private var _stored: [UUID: (comment: SiteComment, parent: SiteComment?)] = [:]
+        /// Comments currently on the server, answered by `one(_:host:)`.
+        var stored: [UUID: (comment: SiteComment, parent: SiteComment?)] {
+            get { lock.withLock { _stored } }
+            set { lock.withLock { _stored = newValue } }
+        }
         /// A read with this cursor answers that the host is off.
         var offCursor: String?
         var postDelay = 0
@@ -95,6 +101,8 @@ import Testing
             if let postFailure { throw postFailure }
             var stored = comment
             stored.isPending = false
+            let parentComment = parent.flatMap { id in pages.values.flatMap(\.comments).first { $0.id == id } }
+            lock.withLock { _stored[stored.id] = (stored, parentComment) }
             return stored
         }
 
@@ -111,7 +119,12 @@ import Testing
         func one(_ comment: UUID, host: String) async throws(SiteCommentsReadError) -> (comment: SiteComment, parent: SiteComment?)? {
             lock.withLock { _oneReads += 1 }
             if let oneError { throw oneError }
-            return oneFound
+            if let found = lock.withLock({ _stored[comment] }) { return found }
+            if let oneFound {
+                if oneFound.comment.id == comment { return oneFound }
+                if let parent = oneFound.parent, parent.id == comment { return (parent, nil) }
+            }
+            return nil
         }
     }
 
@@ -416,6 +429,7 @@ import Testing
         #expect(model.threads.first?.replies.map(\.id) == [leo.id])
         #expect(model.openedAt == leo.id)
         #expect(model.deleteRefused(ana.id), "the sheet kept the parent for a refusal")
+        await until { model.threads.first { $0.id == ana.id }?.root.body == ana.body }
         #expect(model.threads.first { $0.id == ana.id }?.root.body == ana.body)
         model.close()
     }
@@ -542,6 +556,7 @@ import Testing
         let parent = SiteComment(authorID: "a", handle: "ana", body: "first", created: Date(), replyCount: 2)
         client.pages = [nil: SiteCommentsPage(comments: [parent])]
         client.replyPages = [nil: SiteCommentsPage(comments: [leo, sam])]
+        client.oneFound = (leo, parent)
         let deleting = Deleting([leo.id])
         let model = model(client)
         model.isDeleting = { deleting.ids.contains($0) }
@@ -551,6 +566,7 @@ import Testing
         #expect(model.threads.first?.replies.map(\.id) == [sam.id])
         deleting.ids = []
         #expect(model.deleteRefused(leo.id))
+        await until { model.threads.first?.replies.map(\.id) == [leo.id, sam.id] }
         #expect(model.threads.first?.replies.map(\.id) == [leo.id, sam.id])
         #expect(model.threads.first?.root.replyCount == 2, "still the server's count")
         model.close()
@@ -670,6 +686,7 @@ import Testing
         let lone = SiteComment(authorID: "me", handle: "me", isOwn: true, body: "solo", created: Date())
         client.pages = [nil: SiteCommentsPage(comments: [rootWithReply, lone])]
         client.replyPages = [nil: SiteCommentsPage(comments: [ownReply])]
+        client.stored = [rootWithReply.id: (rootWithReply, nil), ownReply.id: (ownReply, rootWithReply), lone.id: (lone, nil)]
 
         let first = model(client)
         let second = model(client)
@@ -684,6 +701,7 @@ import Testing
         second.deletingChanged([lone.id])
         #expect(second.threads.map(\.id) == [rootWithReply.id])
         #expect(second.deleteRefused(lone.id))
+        await until { second.threads.map(\.id) == [rootWithReply.id, lone.id] }
         #expect(second.threads.map(\.id) == [rootWithReply.id, lone.id])
         #expect(second.toast == String(localized: "Couldn't delete."))
 
@@ -692,6 +710,7 @@ import Testing
         #expect(second.threads[0].replies.isEmpty)
         #expect(second.threads[0].root.replyCount == 0)
         #expect(second.deleteRefused(ownReply.id))
+        await until { second.threads[0].replies.map(\.id) == [ownReply.id] }
         #expect(second.threads[0].replies.map(\.id) == [ownReply.id])
         #expect(second.threads[0].root.replyCount == 1)
 
@@ -700,6 +719,7 @@ import Testing
         #expect(second.threads[0].root.state == .deleted)
         #expect(second.threads[0].root.body.isEmpty)
         #expect(second.deleteRefused(rootWithReply.id))
+        await until { second.threads[0].root.state == .visible }
         #expect(second.threads[0].root.state == .visible)
         #expect(second.threads[0].root.body == "parent")
     }
@@ -816,6 +836,7 @@ import Testing
         let client = Client()
         let pending = SiteComment(authorID: "me", handle: "me", isOwn: true, body: "parent", created: Date(), replyCount: 1)
         client.pages = [nil: SiteCommentsPage(comments: [pending, ana])]
+        client.stored = [pending.id: (pending, nil)]
 
         var deleting: Set<UUID> = [pending.id]
         let model = model(client, openAt: pending.id)
@@ -829,6 +850,7 @@ import Testing
 
         deleting = []
         #expect(model.deleteRefused(pending.id))
+        await until { !model.showsGoneNotice && model.threads.first?.root.state == .visible }
         #expect(!model.showsGoneNotice, "a refused Delete clears the gone notice")
         #expect(model.threads[0].root.state == .visible, "the comment comes back")
         #expect(model.threads[0].root.body == "parent")
@@ -846,6 +868,7 @@ import Testing
             let client = Client()
             let own = SiteComment(authorID: "me", handle: "me", isOwn: true, body: "mine", created: Date())
             client.pages = [nil: SiteCommentsPage(comments: [own, ana])]
+            client.stored = [own.id: (own, nil)]
 
             var deleting: Set<UUID> = [own.id]
             let model = model(client)
@@ -867,6 +890,7 @@ import Testing
             client.readHold = nil
             await hold.open()
             await firstLoad.value
+            await until { model.threads.map(\.id) == [own.id, ana.id] }
             #expect(model.threads.map(\.id) == [own.id, ana.id], "refusal before empty set keeps the comment")
             #expect(model.toast == nil)
         }
@@ -876,6 +900,7 @@ import Testing
             let client = Client()
             let own = SiteComment(authorID: "me", handle: "me", isOwn: true, body: "mine", created: Date())
             client.pages = [nil: SiteCommentsPage(comments: [own, ana])]
+            client.stored = [own.id: (own, nil)]
 
             var deleting: Set<UUID> = [own.id]
             let model = model(client)
@@ -897,15 +922,17 @@ import Testing
             client.readHold = nil
             await hold.open()
             await firstLoad.value
+            await until { model.threads.map(\.id) == [own.id, ana.id] }
             #expect(model.threads.map(\.id) == [own.id, ana.id], "empty set before refusal keeps the comment")
             #expect(model.toast == nil)
         }
 
-        // Order 1 with read returning before `isDeleting` clears: recorded refusal keeps it visible.
+        // Order 1 with read returning before `isDeleting` clears: refusal reread keeps it visible.
         do {
             let client = Client()
             let own = SiteComment(authorID: "me", handle: "me", isOwn: true, body: "mine", created: Date())
             client.pages = [nil: SiteCommentsPage(comments: [own, ana])]
+            client.stored = [own.id: (own, nil)]
 
             let deleting: Set<UUID> = [own.id]
             let model = model(client)
@@ -925,7 +952,8 @@ import Testing
             client.readHold = nil
             await hold.open()
             await firstLoad.value
-            #expect(model.threads.map(\.id) == [own.id, ana.id], "recorded refusal keeps the comment even before the pending set clears")
+            await until { model.threads.map(\.id) == [own.id, ana.id] }
+            #expect(model.threads.map(\.id) == [own.id, ana.id], "refusal reread keeps the comment even before the pending set clears")
         }
     }
 
@@ -938,6 +966,13 @@ import Testing
         let own = SiteComment(authorID: "me", handle: "me", isOwn: true, body: "solo", created: Date())
         let parentWithReply = SiteComment(authorID: "me", handle: "me", isOwn: true, body: "parent", created: Date(), replyCount: 1)
         client.pages = [nil: SiteCommentsPage(comments: [own, parentWithReply, ana])]
+        var deletedParent = parentWithReply
+        deletedParent.state = .deleted
+        deletedParent.authorID = nil
+        deletedParent.handle = nil
+        deletedParent.body = ""
+        deletedParent.isOwn = false
+        client.stored = [parentWithReply.id: (deletedParent, nil)]
 
         let second = model(client)
         defer { second.close() }

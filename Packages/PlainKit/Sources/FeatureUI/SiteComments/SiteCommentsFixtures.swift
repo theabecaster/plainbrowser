@@ -369,7 +369,7 @@ actor ScriptedSiteComments: SiteCommentsClient {
         var handles: [String: String] = [:]
     }
 
-    private let script: Script
+    private var script: Script
     /// A page of replies (section 7).
     private static let repliesPage = FixedChoices.commentRepliesPageSize
 
@@ -407,6 +407,7 @@ actor ScriptedSiteComments: SiteCommentsClient {
         case .succeeds:
             var stored = comment
             stored.isPending = false
+            store(stored, parent: parent)
             return stored
         case .fails(let failure): throw failure
         case .never:
@@ -424,7 +425,32 @@ actor ScriptedSiteComments: SiteCommentsClient {
         return (liked, base + (liked ? 1 : 0))
     }
 
-    func delete(_ comment: UUID) async throws(SiteCommentsActionError) {}
+    func delete(_ comment: UUID) async throws(SiteCommentsActionError) {
+        if let index = script.page.comments.firstIndex(where: { $0.id == comment }) {
+            let hasReplies = script.page.comments[index].replyCount > 0 || !(script.replies[comment]?.isEmpty ?? true)
+            if hasReplies {
+                script.page.comments[index].state = .deleted
+                script.page.comments[index].authorID = nil
+                script.page.comments[index].handle = nil
+                script.page.comments[index].body = ""
+                script.page.comments[index].isOwn = false
+                script.page.comments[index].mentions = []
+            } else {
+                script.page.comments.remove(at: index)
+            }
+            return
+        }
+        for (parent, var list) in script.replies {
+            if let index = list.firstIndex(where: { $0.id == comment }) {
+                list.remove(at: index)
+                script.replies[parent] = list
+                if let root = script.page.comments.firstIndex(where: { $0.id == parent }) {
+                    script.page.comments[root].replyCount = max(0, script.page.comments[root].replyCount - 1)
+                }
+                return
+            }
+        }
+    }
 
     /// A post naming friends: stored with each mention, as the server answers one.
     func post(
@@ -435,11 +461,22 @@ actor ScriptedSiteComments: SiteCommentsClient {
         stored.mentions = mentioning.mentions.map {
             SiteCommentMention(accountID: $0.accountID, handle: handles[$0.accountID], start: $0.start, length: $0.length, name: $0.name)
         }
+        store(stored, parent: parent)
         return stored
     }
 
     func removeMyName(from comment: UUID) async throws(SiteCommentsActionError) {
         try? await Task.sleep(for: .milliseconds(300))
+        let me = await SiteCommentsFixtures.account(1)
+        if let index = script.page.comments.firstIndex(where: { $0.id == comment }) {
+            script.page.comments[index].mentions.removeAll { $0.accountID.lowercased() == me }
+        }
+        for (parent, var list) in script.replies {
+            if let index = list.firstIndex(where: { $0.id == comment }) {
+                list[index].mentions.removeAll { $0.accountID.lowercased() == me }
+                script.replies[parent] = list
+            }
+        }
     }
 
     func report(_ comment: UUID, category: SiteCommentReportCategory, note: String) async throws(SiteCommentsActionError) {
@@ -447,8 +484,34 @@ actor ScriptedSiteComments: SiteCommentsClient {
     }
 
     func one(_ comment: UUID, host: String) async throws(SiteCommentsReadError) -> (comment: SiteComment, parent: SiteComment?)? {
-        guard let shared = script.shared, shared.comment.id == comment else { return nil }
-        return shared
+        if let shared = script.shared, shared.comment.id == comment { return shared }
+        if let root = script.page.comments.first(where: { $0.id == comment }) { return (root, nil) }
+        for (parentID, list) in script.replies {
+            if let reply = list.first(where: { $0.id == comment }) {
+                let parent = script.page.comments.first { $0.id == parentID }
+                return (reply, parent)
+            }
+        }
+        return nil
+    }
+
+    private func store(_ comment: SiteComment, parent: UUID?) {
+        if let parent {
+            var list = script.replies[parent] ?? []
+            if let index = list.firstIndex(where: { $0.id == comment.id }) {
+                list[index] = comment
+            } else {
+                list.append(comment)
+                if let root = script.page.comments.firstIndex(where: { $0.id == parent }) {
+                    script.page.comments[root].replyCount += 1
+                }
+            }
+            script.replies[parent] = list
+        } else if let index = script.page.comments.firstIndex(where: { $0.id == comment.id }) {
+            script.page.comments[index] = comment
+        } else {
+            script.page.comments.insert(comment, at: 0)
+        }
     }
 }
 #endif

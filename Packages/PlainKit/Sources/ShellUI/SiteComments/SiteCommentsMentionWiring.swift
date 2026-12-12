@@ -14,8 +14,8 @@ import Observation
 ///   cleans and checks it (https only, the comment's host, never a private tab);
 /// - a change to the friends, the blocks or a DM: the field's people follow and the counts are
 ///   read again;
-/// - a pending Delete that Messages confirmed or refused in the end: confirmations drop any loaded
-///   row and tombstone earlier reads, and refusals put the comment back with "Couldn't delete.".
+/// - a pending Delete that Messages confirmed or refused in the end: confirmations and refusals
+///   reread the touched comment from the store, and refusals show "Couldn't delete.".
 ///   Each sheet reads confirmations and refusals through its own readers, so every open sheet
 ///   learns each outcome regardless of snapshot coalescing (Codex round 49, items 1 and 2).
 ///
@@ -53,6 +53,10 @@ import Observation
             for summary in messages.conversations where summary.kind == .dm { dms[summary.id] = summary.lastActivity }
             self.dms = dms
         }
+
+        var blockedAccounts: Set<String> {
+            Set(blocked.map { $0.lowercased() }).union(friends.filter(\.isBlocked).map { $0.id.lowercased() })
+        }
     }
 
     init(model: SiteCommentsModel, messages: MessagesService, page: @escaping PageSource) {
@@ -66,6 +70,12 @@ import Observation
         }
         model.ownAccountID = { [weak messages] in messages?.account.account?.id }
         model.isDeleting = { [weak messages] id in messages?.commentsDeleting.contains(id) ?? false }
+        model.isBlocked = { [weak messages] account in
+            guard let messages else { return false }
+            let id = account.lowercased()
+            return messages.blockedAccountIDs.contains { $0.lowercased() == id }
+                || messages.friends.contains { $0.id.lowercased() == id && $0.isBlocked }
+        }
         refusalReader = messages.beginReadingCommentDeleteRefusals()
         confirmReader = messages.beginReadingCommentDeleteConfirmations()
         nameRemovalReader = messages.beginReadingCommentNameRemovals()
@@ -125,7 +135,9 @@ import Observation
             Task { @MainActor in self?.followPeople() }
         }
         // The sheet's first read works out the people itself.
-        if let people, people != now { model.friendsChanged() }
+        if let people, people != now {
+            model.friendsChanged(blocksChanged: people.blockedAccounts.symmetricDifference(now.blockedAccounts))
+        }
         people = now
     }
 
@@ -157,7 +169,7 @@ import Observation
         _ = withObservationTracking { messages.commentDeleteConfirmCount } onChange: { [weak self] in
             Task { @MainActor in self?.followConfirmations() }
         }
-        // Each open sheet drops the comment and records a tombstone directly, even if it missed the
+        // Each open sheet drops the comment and rereads it from the store, even if it missed the
         // pending-delete set publication (Codex round 49, item 2).
         for id in messages.readCommentDeleteConfirmations(reader) { model.deleteConfirmed(id) }
     }

@@ -12,10 +12,10 @@ import UIKit
 /// the comment field's names, what a Post hands the client, the page capsule, a mention in a
 /// comment, Remove My Name and a Delete within the window. Each test names its edge case row.
 @MainActor @Suite(.serialized) struct SiteCommentMentionFieldTests {
-    static let me = "00000000-0000-7000-8000-000000000001"
-    static let robinID = "00000000-0000-7000-8000-000000000002"
-    static let leoID = "00000000-0000-7000-8000-000000000004"
-    static let page = "https://www.nytimes.com/2026/12/09/tech/x.html?page=2"
+    nonisolated static let me = "00000000-0000-7000-8000-000000000001"
+    nonisolated static let robinID = "00000000-0000-7000-8000-000000000002"
+    nonisolated static let leoID = "00000000-0000-7000-8000-000000000004"
+    nonisolated static let page = "https://www.nytimes.com/2026/12/09/tech/x.html?page=2"
 
     /// Holds whoever waits until opened.
     actor Hold {
@@ -55,6 +55,8 @@ import UIKit
         private var _deletes: [UUID] = []
         private var _windowDeletes: [UUID] = []
         var page = SiteCommentsPage(comments: [], mentionsOn: true)
+        var readStarted: Hold?
+        var readHold: Hold?
         var nextPage: SiteCommentsPage?
         var nextPageStarted: Hold?
         var nextPageHold: Hold?
@@ -75,6 +77,10 @@ import UIKit
         var deleteOutcome = SiteCommentDeleteOutcome.outsideWindow
         /// Holds each Delete within the window until opened.
         var deleteHold: Hold?
+        private var _truth: [UUID: (comment: SiteComment, parent: SiteComment?)] = [:]
+        private var _deletedOnServer: Set<UUID> = []
+        private var _blockedOnServer: Set<String> = []
+        private var _blockedMentionsByAuthor: [String: Set<String>] = [:]
         var posts: [Post] { lock.withLock { _posts } }
         var removed: [UUID] { lock.withLock { _removed } }
         /// The account each Remove My Name and each Delete within the window was sent as.
@@ -84,74 +90,169 @@ import UIKit
         var windowDeletes: [UUID] { lock.withLock { _windowDeletes } }
 
         func makeID() -> UUID { UUID() }
+
+        private func seedTruth(_ comments: [SiteComment], parent: SiteComment? = nil) {
+            lock.withLock {
+                for comment in comments where _truth[comment.id] == nil && !_deletedOnServer.contains(comment.id) {
+                    var stored = comment
+                    if let author = stored.authorID?.lowercased(), let blocked = _blockedMentionsByAuthor[author] {
+                        stored.mentions.removeAll { blocked.contains($0.accountID.lowercased()) }
+                    }
+                    _truth[stored.id] = (stored, parent)
+                }
+            }
+        }
+
+        func blockOnServer(_ blockedAccount: String, by blocker: String) {
+            let blocked = blockedAccount.lowercased(), blocker = blocker.lowercased()
+            lock.withLock {
+                _blockedOnServer.insert(blocked)
+                _blockedMentionsByAuthor[blocker, default: []].insert(blocked)
+                for (id, entry) in _truth {
+                    var updated = entry
+                    if updated.comment.authorID?.lowercased() == blocker {
+                        updated.comment.mentions.removeAll { $0.accountID.lowercased() == blocked }
+                    }
+                    if updated.parent?.authorID?.lowercased() == blocker {
+                        updated.parent?.mentions.removeAll { $0.accountID.lowercased() == blocked }
+                    }
+                    _truth[id] = updated
+                }
+            }
+        }
+
+        func unblockOnServer(_ account: String) {
+            let account = account.lowercased()
+            lock.withLock {
+                _blockedOnServer.remove(account)
+                for key in _blockedMentionsByAuthor.keys { _blockedMentionsByAuthor[key]?.remove(account) }
+            }
+        }
+
+        func removeNameOnServer(from comment: UUID, account: String) {
+            let account = account.lowercased()
+            lock.withLock {
+                if var entry = _truth[comment] {
+                    entry.comment.mentions.removeAll { $0.accountID.lowercased() == account }
+                    _truth[comment] = entry
+                }
+            }
+        }
+
+        func deleteOnServer(_ comment: UUID) {
+            lock.withLock {
+                _deletedOnServer.insert(comment)
+                _truth[comment] = nil
+            }
+        }
+
         func read(host: String, cursor: String?) async throws(SiteCommentsReadError) -> SiteCommentsPage {
             if cursor != nil {
                 if let nextPageStarted { await nextPageStarted.open() }
+                let page = nextPage ?? self.page
+                seedTruth(page.comments)
                 if let nextPageHold { await nextPageHold.wait() }
-                return nextPage ?? page
+                return page
             }
-            return page
+            if let readStarted { await readStarted.open() }
+            let snapshot = page
+            seedTruth(snapshot.comments)
+            if let readHold { await readHold.wait() }
+            return snapshot
         }
+
         func replies(to parent: UUID, host: String, cursor: String?) async throws(SiteCommentsActionError) -> SiteCommentsPage {
-            repliesPage ?? SiteCommentsPage(comments: [])
+            let page = repliesPage ?? SiteCommentsPage(comments: [])
+            let parentComment = lock.withLock { _truth[parent]?.comment }
+            seedTruth(page.comments, parent: parentComment)
+            return page
         }
 
         func post(_ comment: SiteComment, host: String, parent: UUID?, replyTo: String?) async throws(SiteCommentsPostFailure) -> SiteComment {
-            await held()
-            return try record(comment, nil, parent: parent)
+            try await performPost(comment, mentioning: nil, parent: parent, as: nil)
         }
 
         func post(
             _ comment: SiteComment, host: String, parent: UUID?, replyTo: String?, mentioning: SiteCommentMentionPost
         ) async throws(SiteCommentsPostFailure) -> SiteComment {
-            await held()
-            return try record(comment, mentioning, parent: parent)
+            try await performPost(comment, mentioning: mentioning, parent: parent, as: nil)
         }
 
         func post(
             _ comment: SiteComment, host: String, parent: UUID?, replyTo: String?, mentioning: SiteCommentMentionPost?, as account: String?
         ) async throws(SiteCommentsPostFailure) -> SiteComment {
             lock.withLock { _accounts.append(account) }
-            await held()
-            return try record(comment, mentioning, parent: parent)
+            return try await performPost(comment, mentioning: mentioning, parent: parent, as: account)
         }
 
-        private func held() async {
-            lock.withLock { _postsAsked += 1 }
-            if let postHold { await postHold.wait() }
-        }
-
-        private func record(_ comment: SiteComment, _ mentioning: SiteCommentMentionPost?, parent: UUID?) throws(SiteCommentsPostFailure) -> SiteComment {
-            lock.withLock { _posts.append(Post(id: comment.id, body: comment.body, mentioning: mentioning, parent: parent)) }
-            if let postFailure { throw postFailure }
+        private func performPost(
+            _ comment: SiteComment, mentioning: SiteCommentMentionPost?, parent: UUID?, as account: String?
+        ) async throws(SiteCommentsPostFailure) -> SiteComment {
             var stored = comment
             stored.isPending = false
+            if stored.authorID == nil, stored.isOwn { stored.authorID = account ?? SiteCommentMentionFieldTests.me }
+            let failure = postFailure
+            let hold = lock.withLock { () -> Hold? in
+                _postsAsked += 1
+                if failure == nil {
+                    let parentComment = parent.flatMap { _truth[$0]?.comment }
+                    _truth[stored.id] = (stored, parentComment)
+                }
+                return postHold
+            }
+            if let hold { await hold.wait() }
+            lock.withLock { _posts.append(Post(id: comment.id, body: comment.body, mentioning: mentioning, parent: parent)) }
+            if let failure { throw failure }
             return stored
         }
 
         func setLiked(_ liked: Bool, comment: UUID) async throws(SiteCommentsActionError) -> (isLiked: Bool, count: Int) { (liked, 0) }
         func delete(_ comment: UUID) async throws(SiteCommentsActionError) {
-            lock.withLock { _deletes.append(comment) }
+            lock.withLock {
+                _deletes.append(comment)
+                _deletedOnServer.insert(comment)
+                _truth[comment] = nil
+            }
         }
 
         func report(_ comment: UUID, category: SiteCommentReportCategory, note: String) async throws(SiteCommentsActionError) {}
-        func one(_ comment: UUID, host: String) async throws(SiteCommentsReadError) -> (comment: SiteComment, parent: SiteComment?)? { nil }
+        func one(_ comment: UUID, host: String) async throws(SiteCommentsReadError) -> (comment: SiteComment, parent: SiteComment?)? {
+            lock.withLock {
+                guard !_deletedOnServer.contains(comment), let found = _truth[comment] else { return nil }
+                if found.comment.state != .deleted, let author = found.comment.authorID?.lowercased(), _blockedOnServer.contains(author) {
+                    return nil
+                }
+                if let parent = found.parent, parent.state != .deleted, let author = parent.authorID?.lowercased(), _blockedOnServer.contains(author) {
+                    return nil
+                }
+                return found
+            }
+        }
 
         func removeMyName(from comment: UUID) async throws(SiteCommentsActionError) {
-            lock.withLock { _removed.append(comment) }
-            if let removeHold { await removeHold.wait() }
-            lock.withLock { _removesAnswered += 1 }
-            if removeFails { throw .offline }
+            try await removeMyName(from: comment, as: SiteCommentMentionFieldTests.me)
         }
 
         func deleteWithinWindow(_ comment: UUID, host: String, tappedAt: Date) async -> SiteCommentDeleteOutcome {
-            lock.withLock { _windowDeletes.append(comment) }
+            lock.withLock {
+                _windowDeletes.append(comment)
+                if deleteOutcome == .deleted {
+                    _deletedOnServer.insert(comment)
+                    _truth[comment] = nil
+                }
+            }
             return deleteOutcome
         }
 
         func removeMyName(from comment: UUID, as account: String?) async throws(SiteCommentsActionError) {
-            lock.withLock { _actionAccounts.append(account) }
-            try await removeMyName(from: comment)
+            lock.withLock {
+                _actionAccounts.append(account)
+                _removed.append(comment)
+            }
+            if let removeHold { await removeHold.wait() }
+            lock.withLock { _removesAnswered += 1 }
+            if removeFails { throw .offline }
+            if let account = account?.lowercased() { removeNameOnServer(from: comment, account: account) }
         }
 
         func deleteWithinWindow(_ comment: UUID, host: String, tappedAt: Date, as account: String?) async -> SiteCommentDeleteOutcome {
@@ -1463,8 +1564,8 @@ import UIKit
         model.close()
     }
 
-    /// Independent round 34: a read that left before Remove My Name was answered (here, the
-    /// thread read again with the server's old answer) never shows the removed name again.
+    /// Independent round 34: a read that left before Remove My Name was answered never shows the
+    /// removed name again, and a later read after Sign Out sees the server's updated comment too.
     @Test func row51_aReadAfterTheRemovalNeverShowsTheNameAgain() async {
         let client = Client()
         let comment = comment(mentioning: [mine, robinMention])
@@ -1472,12 +1573,26 @@ import UIKit
         let model = SiteCommentsModel(host: "nytimes.com", account: .signedIn(handle: "me", hasConversations: true), client: client)
         model.ownAccountID = { Self.me }
         await model.load()
+        // Start a read before Remove My Name runs and hold its stale answer on the network.
+        let started = Hold(), hold = Hold()
+        client.readStarted = started
+        client.readHold = hold
+        let staleRead = Task { await model.load() }
+        await started.wait()
+
         model.removeMyName(from: comment)
-        await until { model.threads.first?.root.mentions.count == 1 }
-        // The old answer, with the name, arrives after the removal.
-        await model.load()
+        await until { client.removesAnswered == 1 }
+        // The stale read carrying the old name arrives after the removal: the reread wins.
+        client.readStarted = nil
+        client.readHold = nil
+        await hold.open()
+        await staleRead.value
+        await settle()
         #expect(model.threads.first?.root.mentions == [robinMention], "the name stays gone")
-        // Codex round 38, item 2: and after a Sign Out too, whoever reads now.
+        // Codex round 38, item 2: after Sign Out, a fresh read from the server also sees it gone.
+        var updated = comment
+        updated.mentions = [robinMention]
+        client.page = SiteCommentsPage(comments: [updated], mentionsOn: true)
         model.ownAccountID = { nil }
         await model.load()
         #expect(model.threads.first?.root.mentions == [robinMention], "gone for any reader of this sheet")
@@ -1569,7 +1684,7 @@ import UIKit
             let model = SiteCommentsModel(host: "nytimes.com", account: .signedIn(handle: "me", hasConversations: true), client: client)
             await model.load()
             model.delete(own)
-            await until { model.toast != nil }
+            await until { model.toast != nil && model.threads.map(\.id) == [own.id] }
             #expect(model.threads.map(\.id) == [own.id], "\(outcome): the comment is back")
             #expect(model.toast != nil, "with a line")
             #expect(client.deletes.isEmpty, "Messages owned the delete: the sheet sent none of its own")
@@ -1636,15 +1751,11 @@ import UIKit
         await model.load()
         model.delete(own)
         #expect(model.threads.isEmpty)
-        // Messages' GET …/mine said it is still there, once the sheet kept its copy.
-        var refused = false
-        await until {
-            refused = refused || model.deleteRefused(own.id)
-            return refused
-        }
-        #expect(refused)
+        await until { client.windowDeletes == [own.id] }
+        #expect(model.deleteRefused(own.id))
+        await until { model.threads.map(\.id) == [own.id] }
         #expect(model.threads.map(\.id) == [own.id])
-        #expect(model.toast != nil)
+        #expect(model.toast == String(localized: "Couldn't delete."))
         #expect(!model.deleteRefused(own.id), "once")
         model.close()
     }
@@ -1661,11 +1772,9 @@ import UIKit
         defer { model.close() }
         await model.load()
         model.delete(own)
-        var refused = false
-        await until {
-            refused = refused || model.deleteRefused(own.id)
-            return refused
-        }
+        await until { client.windowDeletes == [own.id] }
+        #expect(model.deleteRefused(own.id))
+        await until { model.threads.map(\.id) == [own.id] }
         #expect(model.threads.map(\.id) == [own.id], "the first attempt's refusal put it back")
         // A second tap; this time the answer itself is a definite failure.
         client.deleteOutcome = .notDeleted(.server)
@@ -1727,9 +1836,16 @@ import UIKit
         model.loadMore()
         await started.wait()
 
-        model.onBlock = { _ in true }
+        model.onBlock = { _ in
+            client.blockOnServer(Self.robinID, by: Self.me)
+            return true
+        }
         model.block(robinComment)
-        await until { !model.threads.contains { $0.id == robinComment.id } }
+        await until {
+            !model.threads.contains { $0.id == robinComment.id }
+                && model.threads.first { $0.id == ownRoot.id }?.root.mentions == [leoMention]
+                && model.threads.first { $0.id == ownRoot.id }?.replies.first?.mentions.isEmpty == true
+        }
 
         let updatedRoot = model.threads.first { $0.id == ownRoot.id }?.root
         #expect(updatedRoot?.body == "hi @robin and @leo", "own comment keeps its words")
@@ -1740,12 +1856,12 @@ import UIKit
         let updatedOther = model.threads.first { $0.id == otherComment.id }?.root
         #expect(updatedOther?.mentions == [robinMention], "another author's comment keeps its mention")
 
-        // The in-flight page read arrives after the block: Robin's mention on the own comment is filtered.
+        // The in-flight page read arrives after the block: rereading strips Robin's mention on the own comment.
         await hold.open()
-        await until { model.threads.contains { $0.id == lateOwn.id } }
+        await until { model.threads.first { $0.id == lateOwn.id }?.root.mentions.isEmpty == true }
         let updatedLate = model.threads.first { $0.id == lateOwn.id }?.root
         #expect(updatedLate?.body == "hi @robin later")
-        #expect(updatedLate?.mentions.isEmpty == true, "in-flight read drops blocked mention on own comment")
+        #expect(updatedLate?.mentions.isEmpty == true, "in-flight read settles to the server's post-block truth")
     }
 
     /// Codex round 47, item 3: after a failed post at Robin's 4th mention of the day, changing
@@ -1801,11 +1917,15 @@ import UIKit
         let (model, field, window) = await sheet(client)
         defer { window.isHidden = true; model.close() }
 
-        model.onBlock = { _ in true }
+        model.onBlock = { _ in
+            client.blockOnServer(Self.robinID, by: Self.me)
+            return true
+        }
         model.block(robinComment)
         await until { !model.threads.contains { $0.id == robinComment.id } }
 
         // After an unblock, posting a new comment mentioning Robin keeps the mention.
+        client.unblockOnServer(Self.robinID)
         type("welcome back @ro", in: field)
         field.mentions.pick(robin, how: "test")
         model.post()
@@ -1889,14 +2009,19 @@ import UIKit
         #expect(model.threads.first?.root.mentions.map(\.accountID) == [Self.robinID])
 
         // Block Robin while the Post is still in flight.
-        model.onBlock = { _ in true }
+        model.onBlock = { _ in
+            client.blockOnServer(Self.robinID, by: Self.me)
+            return true
+        }
         model.block(robinComment)
         await until { !model.threads.contains { $0.id == robinComment.id } }
-        #expect(model.threads.first { $0.id == pendingID }?.root.mentions.isEmpty == true, "pending row loses the blocked mention")
 
-        // The delayed server answer still carries Robin's mention: the model strips it.
+        // The delayed server answer still carries Robin's mention: the post-answer reread settles it.
         await hold.open()
-        await until { client.posts.count == 1 && !model.isPosting }
+        await until {
+            client.posts.count == 1 && !model.isPosting
+                && model.threads.first { $0.id == pendingID }?.root.mentions.isEmpty == true
+        }
         let posted = try #require(model.threads.first { $0.id == pendingID }?.root)
         #expect(!posted.isPending)
         #expect(posted.body == "hi @robin")
@@ -1905,8 +2030,8 @@ import UIKit
 
     /// Codex round 48, item 3 / independent round 45, item 1 / Codex round 49, item 6: drive the
     /// blocked and unblocked friend-list transitions, verifying strip eligibility in each state,
-    /// that a delayed pre-block Post loses its mention even after unblock, and that a new Post
-    /// started after unblock gets a higher counter and keeps its mention.
+    /// that a delayed pre-block Post settles without its mention even after unblock, and that a
+    /// new Post started after unblock keeps its mention.
     @Test func row_c48_3_aPostAfterUnblockKeepsItsName() async throws {
         let client = Client()
         let robinComment = SiteComment(authorID: Self.robinID, handle: "robin", isOwn: false, body: "from robin", created: Date())
@@ -1928,18 +2053,19 @@ import UIKit
         let preBlockID = try #require(model.threads.first?.id)
         #expect(model.threads.first?.root.mentions.map(\.accountID) == [Self.robinID])
 
-        // Block Robin and update the friend list: Robin leaves the strip and the pending row loses
-        // her mention.
+        // Block Robin and update the friend list: Robin leaves the strip.
         var blockedFriends = Self.friends
         blockedFriends[0].isBlocked = true
         let blocked = blockedFriends
-        model.onBlock = { _ in true }
+        model.onBlock = { _ in
+            client.blockOnServer(Self.robinID, by: Self.me)
+            return true
+        }
         model.block(robinComment)
         await until { !model.threads.contains { $0.id == robinComment.id } }
         model.mentionFriends = { blocked }
         model.friendsChanged()
         #expect(field.friends[robinUUID] == nil, "Robin is ineligible while blocked")
-        #expect(model.threads.first { $0.id == preBlockID }?.root.mentions.isEmpty == true, "pending pre-block row loses the blocked mention")
         type("hi @", in: field)
         #expect(field.mentions.isListShown, "Leo is still offered while Robin is blocked")
         #expect(field.strip.people.map(\.handle) == ["leo"], "Robin is absent from the strip while blocked")
@@ -1947,23 +2073,26 @@ import UIKit
         #expect(!field.mentions.isListShown, "typing @ro offers nobody while Robin is blocked")
 
         // Unblock Robin and restore the friend list: Robin becomes eligible in the strip again.
+        client.unblockOnServer(Self.robinID)
         model.mentionFriends = { Self.friends }
         model.friendsChanged()
         await until { field.mentions.isListShown }
         #expect(field.friends[robinUUID] != nil, "Robin is eligible again after unblock")
         #expect(field.strip.people.map(\.handle) == ["robin"], "Robin returns to the strip after unblock")
 
-        // The delayed pre-block Post finishes after the unblock: it started before the block, so it
-        // must still lose Robin's mention.
+        // The delayed pre-block Post finishes after the unblock: the reread settles it to the
+        // server truth (Robin's mention was deleted for good by the block).
         await preBlockHold.open()
-        await until { client.posts.count == 1 && !model.isPosting }
+        await until {
+            client.posts.count == 1 && !model.isPosting
+                && model.threads.first { $0.id == preBlockID }?.root.mentions.isEmpty == true
+        }
         let prePosted = try #require(model.threads.first { $0.id == preBlockID }?.root)
         #expect(!prePosted.isPending)
         #expect(prePosted.body == "pre @robin")
         #expect(prePosted.mentions.isEmpty, "delayed pre-block Post loses its mention even after unblock")
 
-        // Start a new Post after unblock (without any read in between): its higher counter keeps
-        // Robin's mention.
+        // Start a new Post after unblock (without any read in between): it keeps Robin's mention.
         model.draft = ""
         let postUnblockHold = Hold()
         client.postHold = postUnblockHold
@@ -1974,6 +2103,7 @@ import UIKit
         await until { client.postsAsked == 2 }
         await postUnblockHold.open()
         await until { client.posts.count == 2 && !model.isPosting }
+        await settle()
 
         let posted = try #require(model.threads.first { $0.id != preBlockID }?.root)
         #expect(!posted.isPending)
@@ -1983,7 +2113,8 @@ import UIKit
 
     /// Independent round 45, item 2: delivering a completed Remove My Name `(commentID, accountID)`
     /// pair from Passport drops the mention from an open sheet's row so it renders as plain
-    /// `@handle` words and no longer offers Remove My Name, and keeps stale reads from restoring it.
+    /// `@handle` words and no longer offers Remove My Name, and keeps an earlier in-flight stale
+    /// read from restoring it.
     @Test func row_i45_2_aPassportRemovalReachesAnOpenSheetRow() async throws {
         let client = Client()
         let row = comment(mentioning: [mine, robinMention])
@@ -1994,6 +2125,14 @@ import UIKit
         await model.load()
         #expect(model.canRemoveMyName(try #require(model.threads.first?.root)))
 
+        // Start a read before the removal and hold its stale answer on the network.
+        let started = Hold(), hold = Hold()
+        client.readStarted = started
+        client.readHold = hold
+        let staleRead = Task { await model.load() }
+        await started.wait()
+
+        client.removeNameOnServer(from: row.id, account: Self.me)
         model.nameRemoved(from: row.id, account: Self.me.uppercased())
         let updated = try #require(model.threads.first?.root)
         #expect(updated.body == "@me and @robin, look")
@@ -2004,8 +2143,12 @@ import UIKit
         )
         #expect(String(rendered.characters) == "@me and Robin G, look", "removed name shows as plain @handle words")
 
-        // A stale read carrying the old mention never brings it back.
-        await model.load()
+        // The earlier stale read carrying the old mention never brings it back.
+        client.readStarted = nil
+        client.readHold = nil
+        await hold.open()
+        await staleRead.value
+        await settle()
         #expect(model.threads.first?.root.mentions == [robinMention])
     }
 
@@ -2031,7 +2174,10 @@ import UIKit
             await until { client.windowDeletes == [own.id] }
             #expect(!model.threads.contains { $0.id == own.id })
 
-            model.onBlock = { _ in true }
+            model.onBlock = { _ in
+                client.blockOnServer(Self.robinID, by: Self.me)
+                return true
+            }
             model.block(robinComment)
             await until { !model.threads.contains { $0.id == robinComment.id } }
 
@@ -2043,8 +2189,8 @@ import UIKit
             #expect(model.toast == String(localized: "Couldn't delete."))
         }
 
-        // Path 2: pending outcome (`.pending`) saved after blocking Robin while DELETE is in
-        // flight, followed later by `deleteRefused`.
+        // Path 2: pending outcome (`.pending`) after blocking Robin while DELETE is in flight,
+        // followed later by `deleteRefused`.
         do {
             let client = Client()
             let own = SiteComment(authorID: Self.me, handle: "me", isOwn: true, body: "hi @robin", created: Date(), mentions: [mention])
@@ -2059,17 +2205,18 @@ import UIKit
             model.delete(own)
             await until { client.windowDeletes == [own.id] }
 
-            model.onBlock = { _ in true }
+            model.onBlock = { _ in
+                client.blockOnServer(Self.robinID, by: Self.me)
+                return true
+            }
             model.block(robinComment)
             await until { !model.threads.contains { $0.id == robinComment.id } }
 
             await deleteHold.open()
-            // Wait until `.pending` saves its hidden copy, then deliver the refusal once as
-            // production's single-delivery reader does (Codex round 50, item 4).
-            await until { model.hasPendingDeleteCopy(for: own.id) }
+            await settle()
             #expect(!model.threads.contains { $0.id == own.id })
             #expect(model.deleteRefused(own.id))
-            #expect(!model.hasPendingDeleteCopy(for: own.id))
+            await until { model.threads.contains { $0.id == own.id } }
             let restored = try #require(model.threads.first { $0.id == own.id }?.root)
             #expect(restored.body == "hi @robin")
             #expect(restored.mentions.isEmpty, "pending Delete refused later never restores Robin's blocked name")
@@ -2077,9 +2224,9 @@ import UIKit
         }
     }
 
-    /// Codex round 50, item 4: a refusal delivered once before the `.pending` answer lands is
-    /// still honored when `.pending` returns, restoring the comment right away without saving a
-    /// pending copy or restoring a blocked account's mention.
+    /// Codex round 50, item 4: a refusal delivered once before the `.pending` answer lands
+    /// restores the comment without re-hiding it when `.pending` arrives or restoring a blocked
+    /// account's mention.
     @Test func row_c50_4_aRefusalBeforeThePendingAnswerRestores() async throws {
         let mention = SiteCommentMention(accountID: Self.robinID, handle: "robin", start: 3, length: 6, name: "Robin García")
         let client = Client()
@@ -2095,25 +2242,92 @@ import UIKit
         model.delete(own)
         await until { client.windowDeletes == [own.id] }
         #expect(!model.threads.contains { $0.id == own.id })
-        #expect(!model.hasPendingDeleteCopy(for: own.id))
 
-        model.onBlock = { _ in true }
+        model.onBlock = { _ in
+            client.blockOnServer(Self.robinID, by: Self.me)
+            return true
+        }
         model.block(robinComment)
         await until { !model.threads.contains { $0.id == robinComment.id } }
 
-        // Deliver the refusal once before `.pending` returns: it is recorded without restoring yet.
-        #expect(!model.deleteRefused(own.id))
-        #expect(!model.threads.contains { $0.id == own.id })
-
-        // Once `.pending` lands, it honors the recorded refusal and restores the comment without
-        // saving a pending copy.
-        await deleteHold.open()
+        // Deliver the refusal once before `.pending` returns: it restores via reread right away.
+        #expect(model.deleteRefused(own.id))
         await until { model.threads.contains { $0.id == own.id } }
-        #expect(!model.hasPendingDeleteCopy(for: own.id))
+
+        // Once `.pending` lands, it must not re-hide the comment or restore Robin's blocked name.
+        await deleteHold.open()
+        await settle()
         let restored = try #require(model.threads.first { $0.id == own.id }?.root)
         #expect(restored.body == "hi @robin")
-        #expect(restored.mentions.isEmpty, "early refusal restored on `.pending` never restores Robin's blocked name")
+        #expect(restored.mentions.isEmpty, "early refusal restored before `.pending` never restores Robin's blocked name")
         #expect(model.toast == String(localized: "Couldn't delete."))
+        #expect(!model.deleteRefused(own.id), "reported once")
+    }
+
+    /// Blocking a friend from outside this sheet (Messages' people/block changes) rereads every
+    /// loaded comment touching that account: removes their rows and strips their mention from your
+    /// own loaded comment.
+    @Test func aBlockFromOutsideStripsTheMentionFromYourOwnLoadedComment() async throws {
+        let client = Client()
+        let robinMention = SiteCommentMention(accountID: Self.robinID, handle: "robin", start: 3, length: 6, name: "Robin García")
+        let leoMention = SiteCommentMention(accountID: Self.leoID, handle: "leo", start: 14, length: 4, name: nil)
+        let own = SiteComment(
+            authorID: Self.me, handle: "me", isOwn: true, body: "hi @robin and @leo", created: Date(),
+            mentions: [robinMention, leoMention]
+        )
+        let other = SiteComment(
+            authorID: "00000000-0000-7000-8000-000000000099", handle: "ana", isOwn: false, body: "hi @robin", created: Date(),
+            mentions: [robinMention]
+        )
+        let robinComment = SiteComment(authorID: Self.robinID, handle: "robin", isOwn: false, body: "from robin", created: Date())
+        client.page = SiteCommentsPage(comments: [own, other, robinComment], mentionsOn: true)
+
+        let (model, _, window) = await sheet(client)
+        defer { window.isHidden = true; model.close() }
+
+        client.blockOnServer(Self.robinID, by: Self.me)
+        var blockedFriends = Self.friends
+        blockedFriends[0].isBlocked = true
+        let updatedFriends = blockedFriends
+        model.mentionFriends = { updatedFriends }
+        model.friendsChanged(blocksChanged: [Self.robinID])
+
+        await until {
+            !model.threads.contains { $0.id == robinComment.id }
+                && model.threads.first { $0.id == own.id }?.root.mentions == [leoMention]
+        }
+        #expect(!model.threads.contains { $0.id == robinComment.id }, "blocked author's row leaves")
+        #expect(model.threads.first { $0.id == own.id }?.root.mentions == [leoMention], "Robin's mention is stripped; Leo's stays")
+        #expect(model.threads.first { $0.id == other.id }?.root.mentions == [robinMention], "another author's comment keeps its mention")
+    }
+
+    /// A delayed Post answer arriving after the comment was deleted elsewhere must not restore it.
+    @Test func aDelayedPostAnswerAfterADeleteElsewhereDoesNotRestoreTheComment() async throws {
+        let client = Client()
+        let existing = SiteComment(authorID: "00000000-0000-7000-8000-000000000099", handle: "ana", body: "first", created: Date())
+        client.page = SiteCommentsPage(comments: [existing], mentionsOn: true)
+        let postHold = Hold()
+        client.postHold = postHold
+
+        let (model, field, window) = await sheet(client)
+        defer { window.isHidden = true; model.close() }
+
+        type("soon gone", in: field)
+        model.post()
+        await until { client.postsAsked == 1 }
+        let postedID = try #require(model.threads.first?.id)
+        #expect(postedID != existing.id)
+
+        // Another sheet deletes the comment while this sheet's Post answer is still in flight.
+        client.deleteOnServer(postedID)
+        model.deleteConfirmed(postedID)
+        await until { !model.threads.contains { $0.id == postedID } }
+
+        // Release the delayed Post answer: the post-answer reread confirms it is gone.
+        await postHold.open()
+        await until { client.posts.count == 1 && !model.isPosting }
+        await settle()
+        #expect(model.threads.map(\.id) == [existing.id], "delayed Post answer does not restore a comment deleted elsewhere")
     }
 }
 

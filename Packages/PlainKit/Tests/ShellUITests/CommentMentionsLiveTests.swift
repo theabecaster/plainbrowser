@@ -332,6 +332,7 @@ private final class Session: SiteCommentsSession, @unchecked Sendable {
         let service = MessagesService.preview()
         await until { service.friends.contains { $0.id == Self.ana } }
         Reads.set("/v1/comments/read", ["mode": "open", "mentions": true, "comments": [Self.wire(Self.comment, body: "mine")]])
+        Reads.set("/v1/comments/one", ["comment": Self.wire(Self.comment, body: "mine"), "mentions": true])
         let model = SiteCommentsModel(
             host: Self.host, account: .signedIn(handle: "abe", hasConversations: true),
             client: LiveSiteCommentsClient(feed: feed(Session()), mentions: service)
@@ -366,6 +367,7 @@ private final class Session: SiteCommentsSession, @unchecked Sendable {
     @Test func wiringPutsBackARefusedDeleteInEverySheetThatHidIt() async throws {
         let service = MessagesService.preview()
         Reads.set("/v1/comments/read", ["mode": "open", "mentions": true, "comments": [Self.wire(Self.comment, body: "mine")]])
+        Reads.set("/v1/comments/one", ["comment": Self.wire(Self.comment, body: "mine"), "mentions": true])
         func sheet() -> (model: SiteCommentsModel, wiring: SiteCommentsMentionWiring) {
             let model = SiteCommentsModel(
                 host: Self.host, account: .signedIn(handle: "abe", hasConversations: true),
@@ -455,6 +457,7 @@ private final class Session: SiteCommentsSession, @unchecked Sendable {
     @Test func wiringHidesAlreadyLoadedRowsWhenCommentsDeletingChanges() async throws {
         let service = MessagesService.preview()
         Reads.set("/v1/comments/read", ["mode": "open", "mentions": true, "comments": [Self.wire(Self.comment, body: "mine")]])
+        Reads.set("/v1/comments/one", ["comment": Self.wire(Self.comment, body: "mine"), "mentions": true])
         func sheet() -> (model: SiteCommentsModel, wiring: SiteCommentsMentionWiring) {
             let model = SiteCommentsModel(
                 host: Self.host, account: .signedIn(handle: "abe", hasConversations: true),
@@ -479,6 +482,35 @@ private final class Session: SiteCommentsSession, @unchecked Sendable {
         await until { second.model.threads.map(\.id) == [Self.comment] }
         #expect(second.model.threads.map(\.id) == [Self.comment])
         #expect(second.model.toast == String(localized: "Couldn't delete."))
+    }
+
+    /// Blocking a friend from outside the sheet triggers `SiteCommentsMentionWiring` to reread
+    /// loaded comments mentioning that account so the sheet converges to the server's truth.
+    @Test func wiringRereadsLoadedCommentWhenFriendIsBlockedOutsideSheet() async throws {
+        let service = MessagesService.preview()
+        await until { service.friends.contains { $0.id == Self.ana } }
+        let anaMention: [String: Any] = ["account_id": Self.ana, "handle": "ana", "s": 3, "l": 4, "name": "Ana García"]
+        var own: [String: Any] = [
+            "id": Self.comment.uuidString.lowercased(), "author": ["account_id": Self.me, "handle": "abe"],
+            "body": "hi @ana look", "created_at": 1_796_385_600_000, "like_count": 0, "reply_count": 0, "state": "visible",
+            "mentions": [anaMention],
+        ]
+        Reads.set("/v1/comments/read", ["mode": "open", "mentions": true, "comments": [own]])
+        let model = SiteCommentsModel(
+            host: Self.host, account: .signedIn(handle: "abe", hasConversations: true),
+            client: LiveSiteCommentsClient(feed: feed(Session()), mentions: service)
+        )
+        let wiring = SiteCommentsMentionWiring(model: model, messages: service) { (nil, false) }
+        defer { wiring.stop(); model.close() }
+        await model.load()
+        #expect(model.threads.first?.root.mentions.map(\.accountID) == [Self.ana])
+
+        // Server removes Ana's mention when the block lands; Messages notifies the wired sheet.
+        own["mentions"] = []
+        Reads.set("/v1/comments/one", ["comment": own, "mentions": true])
+        try await service.block(accountID: Self.ana)
+        await until { model.threads.first?.root.mentions.isEmpty == true }
+        #expect(model.threads.first?.root.mentions.isEmpty == true)
     }
 
     /// Codex round 49, item 2: wiring delivers a confirmed deletion to an open sheet that never
@@ -513,7 +545,7 @@ private final class Session: SiteCommentsSession, @unchecked Sendable {
         #expect(model.threads.map(\.id) == [other.id], "loaded row leaves even without observing commentsDeleting")
         #expect(service.commentDeleteConfirms.isEmpty, "confirmation is pruned once the open sheet reads it")
 
-        // Release the earlier read containing `own`: the tombstone keeps it gone.
+        // Release the earlier read containing `own`: the confirmation reread keeps it gone.
         client.setReadGates(started: nil, hold: nil)
         await hold.open()
         await refresh.value

@@ -11,10 +11,12 @@ extension NoticesCenter {
         #if DEBUG
         if let fixture = fixture() { return fixture }
         #endif
-        return NoticesCenter(
+        let center = NoticesCenter(
             client: NoticesClient(transport: messages), isOnline: { NetworkPath.shared.isUsable },
             inFront: { UIApplication.shared.applicationState == .active }, defaults: TestIsolation.defaults
         )
+        center.flushDrafts(on: [UIApplication.didEnterBackgroundNotification, UIApplication.willResignActiveNotification])
+        return center
     }
 
     #if DEBUG

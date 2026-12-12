@@ -2,6 +2,7 @@
 import BrowserCore
 import DesignSystem
 import FeatureUI
+import Observation
 import PerfSignposts
 import TabGalleryUI
 import UIKit
@@ -9,11 +10,21 @@ import WebEngine
 
 /// What the browser keeps for tabs besides the tab on screen: the gallery while it shows, the bar
 /// swipe, swipe previews and the toast. One stored property on `BrowserViewController`.
-final class TabsUIState {
+final class TabsUIState: Observable {
+    private let observation = ObservationRegistrar()
     /// The Search Tabs sheet's model while it is up: tab changes reach its results.
     weak var tabSearch: TabSearchModel?
+    private var _gallery: TabGalleryViewController?
     var gallery: TabGalleryViewController? {
-        didSet { if (gallery == nil) != (oldValue == nil) { onGalleryChange?() } }
+        get {
+            observation.access(self, keyPath: \.gallery)
+            return _gallery
+        }
+        set {
+            let oldValue = _gallery
+            observation.withMutation(of: self, keyPath: \.gallery) { _gallery = newValue }
+            if (newValue == nil) != (oldValue == nil) { onGalleryChange?() }
+        }
     }
     /// The switcher opened or closed (`BrowserViewController.reconcileStatusItems`).
     var onGalleryChange: (() -> Void)?
@@ -38,8 +49,14 @@ final class TabsUIState {
     var galleryTabs: GalleryTabs?
     let swipe = TabSwipe()
     let toast = ShellToast()
-    /// The center whose toast this window offers; set by `offerNoticeToast`.
+    /// The center whose toast this window offers; set by `attachNotices`.
     weak var noticesCenter: NoticesCenter?
+    /// Calls the app's shared toast-offer path when a blocked offer's page comes free.
+    var onNoticePageFree: (() -> Void)?
+    /// Bumped whenever the attached center changes so an older observation chain stops.
+    var noticeWatch = 0
+    /// Watches `UIScene.didActivateNotification` for this window's scene.
+    var noticeSceneObserver: (any NSObjectProtocol)?
     /// Full-screen pictures of the tab on screen's two neighbours, for a bar swipe toward a tab
     /// without a web view: a 2x snapshot taken when it left the screen, else its thumbnail.
     var previews: [TabID: UIImage] = [:]
@@ -84,6 +101,10 @@ final class TabsUIState {
     /// The recently closed batch the gallery's last close made: nil when it made none (a private
     /// tab, an empty tab), so its Reopen offer never brings back an older close.
     var galleryCloseBatch: UUID?
+
+    isolated deinit {
+        if let noticeSceneObserver { NotificationCenter.default.removeObserver(noticeSceneObserver) }
+    }
 }
 
 // MARK: - The tab gallery
@@ -382,7 +403,6 @@ extension BrowserViewController: GalleryHost {
         updateButtons()
         updatePageState()
         showPendingToast()
-        noticeToastPageMayBeFree()
         tabsUI.tip.showIfPossible(in: self)
         claimKeyFocusIfFree()
     }

@@ -15,6 +15,10 @@ extension FixedChoices {
     /// The counter shows only in the last 100 characters: a number nobody needs earlier is noise
     /// (owner, 2026-12-04: every string earns its place).
     public static let moderationAppealCounterFrom = 900
+    /// Once past the limit by this many characters, the counter stops counting further (it still
+    /// shows red past the limit, without cleaning an uncapped paste on every keystroke; review
+    /// 133-7).
+    public static let moderationAppealCounterOverLimit = 100
     /// Inside the app (the Passport and Notices opening) the list is read again at most this
     /// often: each read costs one of the account's 120 an hour, and a decision is never
     /// minutes-urgent. Each activation reads once whatever this says (design §7).
@@ -64,7 +68,11 @@ extension FixedChoices {
     /// The person's own comment shows this many lines on an entry; a tap shows it whole.
     public static let noticesTextLines = 6
     /// An appeal draft is kept across a quit up to this many characters, ten times what an
-    /// appeal may hold: the words are saved as they are typed, and a huge paste (which cannot be
-    /// sent before it is cut down) must not make every keystroke save it whole (review 125-3).
+    /// appeal may hold: the words are saved after a pause, and a huge paste (which cannot be
+    /// sent before it is cut down) must not make saves write it whole (review 125-3).
     public static let noticesDraftKeptCharacters = 10_000
+    /// Appeal drafts are written this long after the last keystroke: a pause in typing is when a
+    /// draft is worth keeping, and a kill within half a second of a keystroke loses at most that
+    /// keystroke's change. Backgrounding, sending, clearing and signing out write at once.
+    public static let noticesDraftSaveDelay = Duration.milliseconds(500)
 }

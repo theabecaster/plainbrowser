@@ -3,6 +3,7 @@ import BrowserCore
 import DesignSystem
 import FeatureUI
 import Foundation
+import Observation
 import os
 import PerfSignposts
 import Storage
@@ -13,10 +14,20 @@ import WebEngine
 
 /// One window's AutoFill: the suggestion bar, the offer it stands for, and what was offered to
 /// save this launch. One stored property on `BrowserViewController`.
-final class AutoFillUIState {
+final class AutoFillUIState: Observable {
+    private let observation = ObservationRegistrar()
     lazy var bar = AutoFillBar()
     /// The offer the bar shows, and the tab it is for.
-    var shown: (tab: UUID, offer: AutoFillOffer)?
+    private var _shown: (tab: UUID, offer: AutoFillOffer)?
+    var shown: (tab: UUID, offer: AutoFillOffer)? {
+        get {
+            observation.access(self, keyPath: \.shown)
+            return _shown
+        }
+        set {
+            observation.withMutation(of: self, keyPath: \.shown) { _shown = newValue }
+        }
+    }
     /// The read of the store for the newest offer.
     var load: Task<Void, Never>?
     /// Save offers made this launch (`AutoFillRules.key`): each set of details is offered once.
@@ -306,7 +317,6 @@ extension BrowserViewController {
         autoFillUI.roomedPage?.autoFillBarRoom = 0
         autoFillUI.roomedPage = nil
         if autoFillUI.isInstalled { autoFillUI.bar.hide() }
-        noticeToastPageMayBeFree()
     }
 
     /// The bar goes when its page is no longer what is on screen: another tab, the switcher, the

@@ -203,10 +203,7 @@ extension BrowserViewController {
             let controller = UIPrintInteractionController.shared
             controller.printInfo = info
             controller.printFormatter = webView.viewPrintFormatter()
-            controller.present(animated: true) { [weak self] _, _, _ in
-                guard let self else { return }
-                Task { @MainActor in self.noticeToastPageMayBeFree() }
-            }
+            controller.present(animated: true)
         }
     }
 
@@ -243,10 +240,8 @@ extension BrowserViewController {
                 return self.tabsUI.toast.show("This page couldn't be saved as a PDF", haptic: .failed)
             }
             let sheet = UIActivityViewController(activityItems: [file], applicationActivities: nil)
-            sheet.completionWithItemsHandler = { [weak self] _, _, _, _ in
+            sheet.completionWithItemsHandler = { _, _, _, _ in
                 Task.detached { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
-                guard let self else { return }
-                Task { @MainActor in self.noticeToastPageMayBeFree() }
             }
             sheet.popoverPresentationController?.sourceItem = self.pill
             self.present(sheet, animated: true)

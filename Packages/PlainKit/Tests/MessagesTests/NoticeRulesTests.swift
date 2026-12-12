@@ -84,6 +84,31 @@ import Testing
         #expect(NoticeRules.appealCounter(String(repeating: "a", count: 900)) == 100)
         #expect(NoticeRules.appealCounter(String(repeating: "a", count: 1000)) == 0)
         #expect(NoticeRules.appealCounter(String(repeating: "a", count: 1003)) == -3)
+        #expect(NoticeRules.appealCounter(String(repeating: "a", count: 1100)) == -100)
+        // Past limit + 100, counting stops so huge pastes stay bounded (review 133-7).
+        #expect(NoticeRules.appealCounter(String(repeating: "a", count: 10_000)) == -100)
+        // Trimmed whitespace and dropped scalars still match exact cleaned count up to limit + 100.
+        #expect(NoticeRules.appealCounter("  " + String(repeating: "a", count: 900) + "\u{202E}  ") == 100)
+        #expect(NoticeRules.appealCounter(String(repeating: "a", count: 899) + "   ") == nil)
+        #expect(NoticeRules.appealFit(String(repeating: "a", count: 10_000)) == .tooLong)
+        // Byte limit still triggers .tooLong even with <= 1,000 scalars if > 4,000 UTF-8 bytes cannot happen,
+        // and fits at exactly 1,000 four-byte scalars (4,000 bytes).
+        #expect(NoticeRules.appealFit(" " + String(repeating: "😀", count: 1000) + " ") == .fits)
+    }
+
+    @Test func appealAnswerConsistencyMatchesDecisionState() {
+        #expect(NoticeRules.appealAnswerIsConsistent(Self.entry(.comment, .removed, state: .active, appeal: .waiting)))
+        #expect(NoticeRules.appealAnswerIsConsistent(Self.entry(.comment, .removed, state: .active, appeal: .upheld)))
+        #expect(NoticeRules.appealAnswerIsConsistent(Self.entry(.comment, .removed, state: .reversed, appeal: .reversed)))
+        #expect(NoticeRules.appealAnswerIsConsistent(Self.entry(.comment, .removed, state: .closed, appeal: .withdrawn)))
+
+        // Impossible combinations are rejected (review 133-3).
+        #expect(!NoticeRules.appealAnswerIsConsistent(Self.entry(.comment, .removed, state: .active, appeal: .withdrawn)))
+        #expect(!NoticeRules.appealAnswerIsConsistent(Self.entry(.comment, .removed, state: .active, appeal: .reversed)))
+        #expect(!NoticeRules.appealAnswerIsConsistent(Self.entry(.comment, .removed, state: .reversed, appeal: .waiting)))
+        #expect(!NoticeRules.appealAnswerIsConsistent(Self.entry(.comment, .removed, state: .closed, appeal: .waiting)))
+        #expect(!NoticeRules.appealAnswerIsConsistent(Self.entry(.comment, .removed, state: .active, appeal: nil)))
+        #expect(!NoticeRules.appealAnswerIsConsistent(Self.entry(.comment, .removed, state: .active, appeal: .unknown("mystery"))))
     }
 
     // MARK: Where an entry stands (design §8: nobody stranded)

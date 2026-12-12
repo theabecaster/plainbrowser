@@ -45,6 +45,34 @@ import Testing
         #expect(!coordinator.showsMyCode && !coordinator.showsScanner && coordinator.found == nil && coordinator.entry == nil)
     }
 
+    /// The account push opens Notices over the device-joining code, approval sheet, and any
+    /// pending join transition (review 133-4).
+    @Test func notificationsOpenNoticesOverJoinSheets() {
+        let coordinator = make(PassportFixtureService.signedIn())
+        coordinator.notices = NoticesCenter(client: NoticesClient(transport: NoticesFixtureServer(now: { Date() })))
+        coordinator.showsJoinCode = true
+        coordinator.joinAllow = JoinAllowSheet(phase: .checking("join-code"))
+        coordinator.open(.notices)
+        #expect(coordinator.path == [.notices])
+        #expect(!coordinator.showsJoinCode)
+        #expect(coordinator.joinAllow == nil)
+
+        // A pending scanned join code cannot reopen the approval sheet after Notices opens.
+        coordinator.scannedJoin("join-code")
+        coordinator.open(.notices)
+        coordinator.scannerDismissed()
+        #expect(coordinator.path == [.notices])
+        #expect(coordinator.joinAllow == nil)
+
+        // A pending Scan Again cannot reopen the scanner after Notices opens.
+        coordinator.joinAllow = JoinAllowSheet(phase: .checking("join-code"))
+        coordinator.scanAgain()
+        coordinator.open(.notices)
+        coordinator.joinAllowDismissed()
+        #expect(coordinator.path == [.notices])
+        #expect(!coordinator.showsScanner)
+    }
+
     /// The support link is the build's own server's: Plain Dev's never points at production.
     @Test func theSupportLinkFollowsTheBuildsServer() {
         #expect(PassportEnvironment.dev.supportURL.absoluteString == "https://dev.plainbrowser.com/support")

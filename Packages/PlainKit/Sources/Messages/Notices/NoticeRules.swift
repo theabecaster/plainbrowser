@@ -76,21 +76,86 @@ public enum NoticeRules {
     public enum AppealLength: Equatable, Sendable { case tooShort, fits, tooLong }
 
     public static func appealFit(_ raw: String) -> AppealLength {
-        let text = appealText(raw)
-        let count = text.unicodeScalars.count
+        let (count, bytes) = cleanedMeasure(
+            raw, maxScalars: FixedChoices.moderationAppealMaxCharacters + 1,
+            maxBytes: FixedChoices.moderationAppealMaxBytes
+        )
         if count < FixedChoices.moderationAppealMinCharacters { return .tooShort }
-        if count > FixedChoices.moderationAppealMaxCharacters || text.utf8.count > FixedChoices.moderationAppealMaxBytes {
+        if count > FixedChoices.moderationAppealMaxCharacters || bytes > FixedChoices.moderationAppealMaxBytes {
             return .tooLong
         }
         return .fits
     }
 
     /// The counter's number (characters left, below zero when over), or nil while it should not
-    /// show: only in the last stretch before the limit.
+    /// show: only in the last stretch before the limit, stopping once past the limit plus
+    /// `moderationAppealCounterOverLimit` so a huge paste is never cleaned whole on every
+    /// keystroke (review 133-7).
     public static func appealCounter(_ raw: String) -> Int? {
-        let count = appealLength(raw)
+        let cap = FixedChoices.moderationAppealMaxCharacters + FixedChoices.moderationAppealCounterOverLimit
+        let count = cleanedMeasure(raw, maxScalars: cap).scalars
         guard count >= FixedChoices.moderationAppealCounterFrom else { return nil }
         return FixedChoices.moderationAppealMaxCharacters - count
+    }
+
+    private static let whitespace = CharacterSet.whitespacesAndNewlines
+
+    /// Cleaned Unicode scalar and UTF-8 byte counts of `raw`, stopping once the trimmed count
+    /// reaches `maxScalars` or exceeds `maxBytes`. Matches `appealText(raw)`'s counts up to the
+    /// bound without allocating a cleaned string or scanning past it.
+    private static func cleanedMeasure(_ raw: String, maxScalars: Int, maxBytes: Int? = nil) -> (scalars: Int, bytes: Int) {
+        var scalars = 0
+        var bytes = 0
+        var pendingScalars = 0
+        var pendingBytes = 0
+        var started = false
+        for scalar in raw.unicodeScalars {
+            let cleaned: Unicode.Scalar
+            let isSpace: Bool
+            if scalar == " " || scalar == "\n" || scalar == "\r" || scalar == "\t"
+                || scalar == "\u{2028}" || scalar == "\u{2029}" || scalar == "\u{85}" {
+                cleaned = " "
+                isSpace = true
+            } else {
+                switch scalar.properties.generalCategory {
+                case .control, .format: continue
+                default: break
+                }
+                if scalar.properties.isBidiControl { continue }
+                cleaned = scalar
+                // All ASCII whitespace/controls were handled or dropped above.
+                isSpace = cleaned.value >= 0x80 && whitespace.contains(cleaned)
+            }
+            if isSpace {
+                if started {
+                    pendingScalars += 1
+                    pendingBytes += cleaned.utf8.count
+                }
+            } else {
+                started = true
+                scalars += pendingScalars + 1
+                bytes += pendingBytes + cleaned.utf8.count
+                pendingScalars = 0
+                pendingBytes = 0
+                if scalars >= maxScalars || (maxBytes.map { bytes > $0 } ?? false) {
+                    return (min(scalars, maxScalars), bytes)
+                }
+            }
+        }
+        return (scalars, bytes)
+    }
+
+    /// Whether an appeal answer's appeal state agrees with its decision's state (review 133-3):
+    /// waiting or upheld on an active decision, reversed on a reversed one, withdrawn on a closed
+    /// one. Anything else (including unknown values) is refused before the draft is spent.
+    public static func appealAnswerIsConsistent(_ notice: ModerationNotice) -> Bool {
+        guard let appeal = notice.appeal else { return false }
+        switch (appeal.state, notice.state) {
+        case (.waiting, .active), (.upheld, .active), (.reversed, .reversed), (.withdrawn, .closed):
+            return true
+        default:
+            return false
+        }
     }
 
     // MARK: What an entry offers

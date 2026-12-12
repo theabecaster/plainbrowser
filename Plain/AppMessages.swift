@@ -63,7 +63,6 @@ extension AppServices {
         PassportHost.shared.onOpenConversation = { [weak self] id in self?.frontBrowser?.openMessages(conversationID: id) }
         // Notices' support line and Rules: a tab in the window in front, the Passport closed.
         PassportHost.shared.onOpenURL = { [weak self] url in self?.frontBrowser?.open(externalURL: url) }
-        PassportHost.shared.onDismissed = { [weak self] in self?.frontBrowser?.noticeToastPageMayBeFree() }
         // The event stream is held only while Plain is in front (docs/messages-api.md §6).
         let center = NotificationCenter.default
         center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
@@ -80,11 +79,11 @@ extension AppServices {
                 if service.account.account != nil { MessagesBackgroundRefresh.schedule() }
             }
         }
+        for browser in browsers.allObjects { connectMessages(to: browser) }
         if UIApplication.shared.applicationState != .background {
             service.setActive(true)
             checkNotices(service: service)
         }
-        for browser in browsers.allObjects { connectMessages(to: browser) }
         return service
     }
 
@@ -113,6 +112,11 @@ extension AppServices {
             },
             sendInMessages: { [weak browser] card, over in browser?.sendInMessages(card: card, from: over) }
         )
+        if let notices {
+            browser.attachNotices(notices) { [weak self, weak browser] in
+                self?.offerOpenToast(in: browser)
+            }
+        }
         browser.startMessagesIfNeeded()
     }
 
@@ -174,29 +178,40 @@ extension AppServices {
         guard let notices else { return }
         // A new open allows one toast again; an account change inside an open does not.
         if activation { notices.beginOpen() }
-        #if DEBUG
-        // `-PlainNotices`: the made-up server's account, whatever Messages' own state.
-        if NoticesFixtures.requested != nil {
-            Task { @MainActor [weak self] in
-                await notices.refresh(force: true)
-                self?.frontBrowser?.offerNoticeToast(notices)
-            }
+        if !Self.noticesFixtures, service.account == .signedOut || service.account == .signInAgain {
+            notices.reset()
             return
         }
-        #endif
+        offerOpenToast(force: true)
+    }
+
+    /// The one toast-offer path for this open, shared by activation, account changes and a
+    /// blocked offer's retry: reads the list fresh, then asks the window to claim and show the
+    /// open's toast (owner, 127-2).
+    private func offerOpenToast(in browser: BrowserViewController? = nil, force: Bool = false) {
+        guard let service = messages, let notices, Self.canOfferNotices(for: service) else { return }
+        if !force, noticeOffer != nil { return }
+        noticeOfferID &+= 1
+        let mine = noticeOfferID
+        noticeOffer = Task { @MainActor [weak self, weak browser] in
+            defer {
+                if let self, self.noticeOfferID == mine { self.noticeOffer = nil }
+            }
+            await notices.refresh(force: true)
+            guard let self, self.noticeOfferID == mine else { return }
+            await (browser ?? self.frontBrowser)?.offerNoticeToast(notices)
+        }
+    }
+
+    /// Whether Notices may be read and offered for `service` right now. In the background (a
+    /// refresh wake, an inline reply) nothing is read or told: the next open does it.
+    private static func canOfferNotices(for service: MessagesService) -> Bool {
+        if noticesFixtures { return true }
         switch service.account {
         case .needsHandle, .settingUp, .ready, .banned:
-            // In the background (a refresh wake, an inline reply) nothing is read or told: the
-            // next open does it.
-            guard UIApplication.shared.applicationState == .active else { return }
-            Task { @MainActor [weak self] in
-                await notices.refresh(force: true)
-                self?.frontBrowser?.offerNoticeToast(notices)
-            }
-        case .signedOut, .signInAgain:
-            notices.reset()
-        case .loading, .updateRequired:
-            break
+            return UIApplication.shared.applicationState == .active
+        case .signedOut, .signInAgain, .loading, .updateRequired:
+            return false
         }
     }
 

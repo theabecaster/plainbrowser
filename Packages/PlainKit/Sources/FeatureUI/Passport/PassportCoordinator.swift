@@ -325,10 +325,14 @@ public final class PassportCoordinator {
             Signposts.signposter.emitEvent(Signposts.passportLink, "notices")
             root = .home
             path = [.notices]
-            // Nothing the Passport presents stays over it (review 125-2), as for the ban notice.
+            // Nothing the Passport presents stays over it (review 125-2, 133-4), as for the ban notice.
             found = nil
             showsScanner = false
             showsMyCode = false
+            showsJoinCode = false
+            pendingJoinText = nil
+            scansAfterJoinAllow = false
+            joinAllow = nil
             entry = nil
             return
         }

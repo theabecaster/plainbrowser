@@ -1,16 +1,27 @@
 #if canImport(UIKit)
 import BrowserCore
 import DesignSystem
+import Observation
 import PerfSignposts
 import UIKit
 
 /// The window's side of the private lock (`PrivateLock`, docs/state-rules.md, "Private lock").
-final class PrivateLockUIState {
+final class PrivateLockUIState: Observable {
+    private let observation = ObservationRegistrar()
     /// The shield's own window, above the browser's and any alert or sheet it presents later,
     /// while it covers or locks private tabs. Key while it shows, so keyboard shortcuts never
     /// reach the browser under it.
     var window: UIWindow?
-    var shield: PrivateShield?
+    private var _shield: PrivateShield?
+    var shield: PrivateShield? {
+        get {
+            observation.access(self, keyPath: \.shield)
+            return _shield
+        }
+        set {
+            observation.withMutation(of: self, keyPath: \.shield) { _shield = newValue }
+        }
+    }
     /// The scene resigned active (the app switcher, Control Center, a call, the unlock sheet):
     /// private tabs are covered until it is active again.
     var isInactive = false
@@ -191,14 +202,12 @@ extension BrowserViewController {
         if window.isKeyWindow { view.window?.makeKey() }
         guard animated else {
             window.isHidden = true
-            noticeToastPageMayBeFree()
             return
         }
         // The private tabs come back where they were: the shield fades, nothing moves.
         shield.isUserInteractionEnabled = false
-        Motion.animate(Motion.privateUncover, changes: { shield.alpha = 0 }) { [weak self] in
+        Motion.animate(Motion.privateUncover, changes: { shield.alpha = 0 }) {
             window.isHidden = true
-            self?.noticeToastPageMayBeFree()
         }
     }
 

@@ -181,6 +181,33 @@ import Testing
         #expect(center.line == nil && center.isDrawable(r1))
     }
 
+    /// Two rows on screen acknowledged in separate batches: the first fails and the second
+    /// succeeds. The shared error line stays `.couldNotLoad` while the failed placeholder remains
+    /// on screen, and the next refresh retries it (review 133-2).
+    @Test func oneFailedBatchKeepsTryAgain() async throws {
+        let (server, center) = Self.make()
+        await server.add(Self.removed(id: "a"))
+        await server.add(Self.removed(id: "b"))
+        await center.becameActive()
+        await server.fail("seen", with: .server)
+        center.entryAppeared(try #require(center.notice("a")))
+        await center.settled()
+        #expect(center.line == .couldNotLoad)
+        #expect(!center.isDrawable(try #require(center.notice("a"))))
+
+        // A second row's batch succeeds while `a` is still an unacknowledged placeholder on screen.
+        center.entryAppeared(try #require(center.notice("b")))
+        await center.settled()
+        #expect(center.isDrawable(try #require(center.notice("b"))))
+        #expect(center.line == .couldNotLoad, "a later batch succeeding must keep Try Again for `a`")
+
+        // The next refresh retries the stuck on-screen placeholder and clears the line once it lands.
+        await center.refresh(force: true)
+        await center.settled()
+        #expect(center.isDrawable(try #require(center.notice("a"))))
+        #expect(center.line == nil)
+    }
+
     /// A page asked while a read runs waits for the read and for the once-more a forced caller
     /// (a push) asked of it: it never asks with the old list's cursor. Both orders of the two
     /// callers, so nothing rests on which resumes first.
@@ -223,9 +250,10 @@ import Testing
 
     // MARK: The toast
 
-    /// The decision changes to one with no toast (the comment deleted: closed) while the claim's
-    /// acknowledgment is on its way: the claim does not acknowledge the closed revision, which
-    /// nobody saw; it shows nothing (review 118-2).
+    /// The decision changes to one with no toast (the comment deleted: closed, or a recognizable
+    /// reversal carrying `toast: false`) while the claim's acknowledgment is on its way: the claim
+    /// does not acknowledge the newer revision, which nobody saw; it shows nothing (review 118-2,
+    /// 132-2).
     @Test func aClaimDoesNotAcknowledgeARevisionWithoutAToast() async throws {
         let (server, center) = Self.make()
         await server.add(Self.removed(), toast: true)
@@ -245,6 +273,50 @@ import Testing
         #expect(await claim.value == nil)
         #expect(await server.acknowledged.map(\.rev) == [1], "revision 2 is not acknowledged by the claim")
         #expect(center.notice("r1")?.rev == 2)
+
+        // A recognizable reversal whose server flag suppresses its toast (`toast: false`).
+        let (server2, center2) = Self.make()
+        await server2.add(Self.removed(), toast: true)
+        await center2.becameActive()
+        await server2.holdSeen(true)
+        let claim2 = Task { await center2.claimToast() }
+        do {
+            #expect(try await Self.held(server2, 1), "the claim's acknowledgment went")
+            await server2.operatorChanges("r1", toast: false) { $0.state = .reversed; $0.restored = true }
+        } catch {
+            await server2.holdSeen(false)
+            await server2.releaseSeen()
+            throw error
+        }
+        await server2.holdSeen(false)
+        await server2.releaseSeen()
+        #expect(await claim2.value == nil)
+        #expect(await server2.acknowledged.map(\.rev) == [1], "a stale reversal with toast == false is not acknowledged")
+        #expect(center2.notice("r1")?.rev == 2)
+    }
+
+    /// A push tap while a claim's first round is in flight stops the next round for the newer
+    /// revision the answer brings (review 132-1).
+    @Test func aPushTapDuringAClaimStopsItsNextRound() async throws {
+        let (server, center) = Self.make()
+        await server.add(Self.removed(), toast: true)
+        await center.becameActive()
+        await server.operatorChanges("r1", toast: true) { $0.rule = 3 }
+        await server.holdSeenAnswers(true)
+        let claim = Task { await center.claimToast() }
+        do {
+            #expect(try await Self.held(server, 1), "round 1 was answered and its answer held")
+            center.notificationTapped(active: true)
+        } catch {
+            await server.holdSeenAnswers(false)
+            await server.releaseSeen()
+            throw error
+        }
+        await server.holdSeenAnswers(false)
+        await server.releaseSeen()
+        #expect(await claim.value == nil)
+        #expect(await server.acknowledged.map(\.rev) == [1], "no second round sent after a push tap")
+        #expect(center.notice("r1")?.rev == 2)
     }
 
     @Test func theToastShowsOnceTheServerAgreesAndNeverAgain() async {
@@ -253,6 +325,7 @@ import Testing
         await center.becameActive()
         let toast = await center.claimToast()
         #expect(toast?.id == "r1" && toast?.kind == .removed && toast?.host == "example.com" && toast?.rev == 1)
+        if let toast { center.didShow(toast) }
         // One per open.
         #expect(await center.claimToast() == nil)
         // Seen: never repeated at a later open.
@@ -1333,65 +1406,116 @@ import Testing
         #expect(await center.claimToast() == nil, "Notices told it: never twice")
     }
 
-    /// A toast claimed and held unshown in this open can show later in the same open once the page
-    /// is free; once it shows, the open's one toast is spent (decision 127-2).
-    @Test func aToastHeldInThisOpenIsOfferedAgainOnceThePageIsFree() async throws {
+    /// A blocked offer owes a retry once the page is free; an unblocked claim clears it regardless
+    /// of whether a toast is claimed (decision 127-2).
+    @Test func aBlockedOfferOwesARetry() async throws {
+        let (server, center) = Self.make()
+        await server.add(Self.removed(), toast: true)
+        await center.becameActive()
+        #expect(!center.retryOwed)
+        #expect(await center.claimToast(eligible: { false }) == nil)
+        #expect(await server.calls.filter { $0 == "seen" }.isEmpty, "no seen request sent")
+        #expect(center.retryOwed)
+        let toast = try #require(await center.claimToast(eligible: { true }))
+        #expect(toast.id == "r1")
+        #expect(!center.retryOwed)
+
+        // An unblocked claim with nothing to toast still clears `retryOwed`.
+        let (emptyServer, emptyCenter) = Self.make()
+        await emptyServer.add(Self.removed(), toast: false)
+        await emptyCenter.becameActive()
+        #expect(await emptyCenter.claimToast(eligible: { false }) == nil)
+        #expect(emptyCenter.retryOwed)
+        #expect(await emptyCenter.claimToast(eligible: { true }) == nil)
+        #expect(!emptyCenter.retryOwed)
+    }
+
+    /// Once the shell shows a toast (`didShow`), no second toast can be claimed in the same open
+    /// even with another unseen toastable entry; a new open (`beginOpen`) allows one again.
+    @Test func aShownToastEndsTheOpen() async throws {
+        let (server, center) = Self.make()
+        await server.add(Self.removed(id: "r1"), toast: true)
+        await server.add(ModerationNotice(
+            id: "r2", rev: 1, kind: .comment, phase: .removed, rule: 6,
+            at: Self.now.addingTimeInterval(-60), host: "example.org", text: "Buy now"
+        ), toast: true)
+        await center.becameActive()
+        let first = try #require(await center.claimToast())
+        #expect(first.id == "r1")
+        center.didShow(first)
+        #expect(!center.retryOwed)
+        #expect(await center.claimToast() == nil, "at most one toast per open")
+        center.beginOpen()
+        let second = try #require(await center.claimToast())
+        #expect(second.id == "r2")
+    }
+
+    /// A claimed toast the shell could not show is held and owes a retry; after a fresh refresh
+    /// in the same open, claiming again returns the same entry, and `didShow` ends the open
+    /// (decision 127-2).
+    @Test func aHeldToastIsClaimedAgainInTheSameOpen() async throws {
+        let (server, center) = Self.make()
+        await server.add(Self.removed(), toast: true)
+        await center.becameActive()
+        let first = try #require(await center.claimToast())
+        center.hold(first)
+        #expect(center.retryOwed)
+        let seenCalls = await server.acknowledged.count
+        await center.refresh(force: true)
+        let again = try #require(await center.claimToast())
+        #expect(again.id == first.id && again.rev == first.rev)
+        #expect(!center.retryOwed)
+        #expect(await server.acknowledged.count == seenCalls, "no second claim")
+        center.didShow(again)
+        #expect(await center.claimToast() == nil)
+    }
+
+    /// Tapping the account push clears any owed retry and bars the rest of this open from
+    /// claiming a toast (decision 127-2).
+    @Test func aPushTapStopsTheRetry() async {
+        let (server, center) = Self.make()
+        await server.add(Self.removed(), toast: true)
+        await center.becameActive()
+        #expect(await center.claimToast(eligible: { false }) == nil)
+        #expect(center.retryOwed)
+        center.notificationTapped(active: true)
+        #expect(!center.retryOwed)
+        #expect(await center.claimToast() == nil)
+    }
+
+    /// The retry uses the same fresh read + claim path as activation: a held removal reversed on
+    /// the server meanwhile (with `toast: false`) is not shown, and the reversal is not toasted.
+    @Test func aRetryReadsAgainBeforeItShows() async throws {
         let (server, center) = Self.make()
         await server.add(Self.removed(), toast: true)
         await center.becameActive()
         let toast = try #require(await center.claimToast())
         center.hold(toast)
-        #expect(center.wantsToastOffer)
-        let again = try #require(await center.claimToast())
-        #expect(again.id == toast.id && again.rev == toast.rev)
-        #expect(!center.wantsToastOffer)
+        #expect(center.retryOwed)
+        await server.operatorChanges("r1", toast: false) { $0.state = .reversed; $0.restored = true }
+        await center.refresh(force: true)
         #expect(await center.claimToast() == nil)
+        #expect(center.heldToast == nil && !center.retryOwed)
+        #expect(await server.entry("r1")?.seen == false, "the reversal with toast == false was not toasted")
     }
 
-    /// A claim whose shell became ineligible before the server was asked sends nothing and leaves
-    /// this open able to claim the toast once the page is free (decision 127-2).
-    @Test func aClaimTheShellCouldNotShowIsClaimedLaterInTheSameOpen() async throws {
+    /// A graver unseen entry (a ban) outranks a held toast (a removal) and wins this open while
+    /// the removal stays kept for a later open (review 133-5).
+    @Test func aGraverNewEntryWinsOverAHeldToast() async throws {
         let (server, center) = Self.make()
         await server.add(Self.removed(), toast: true)
         await center.becameActive()
-        #expect(await center.claimToast(eligible: { false }) == nil)
-        #expect(await server.calls.filter { $0 == "seen" }.isEmpty, "no seen request sent")
-        #expect(center.wantsToastOffer)
-        let toast = try #require(await center.claimToast(eligible: { true }))
-        #expect(toast.id == "r1")
-        #expect(!center.wantsToastOffer)
-    }
-
-    /// Tapping the account push still bars any toast for the rest of this open (decision 127-2).
-    @Test func aPushTapStillBarsTheOpensToast() async throws {
-        let (server, center) = Self.make()
-        await server.add(Self.removed(), toast: true)
+        let removal = try #require(await center.claimToast())
+        center.hold(removal)
+        await server.add(ModerationNotice(id: "b1", rev: 1, kind: .ban, rule: 3, basis: .messages, at: Self.now), toast: true)
+        await center.refresh(force: true)
+        let shown = try #require(await center.claimToast())
+        #expect(shown.id == "b1" && shown.kind == .closed)
+        center.didShow(shown)
+        #expect(center.heldToast?.id == "r1", "the held removal stays kept for a later open")
         await center.becameActive()
-        center.notificationTapped(active: true)
-        #expect(!center.wantsToastOffer)
-        #expect(await center.claimToast() == nil)
-    }
-
-    /// Nothing to toast in this open: a free page later does not retry the offer.
-    @Test func nothingToToastMeansNoRetryOnAFreePage() async {
-        let (server, center) = Self.make()
-        await server.add(Self.removed(), toast: false)
-        await center.becameActive()
-        #expect(await center.claimToast() == nil)
-        #expect(!center.wantsToastOffer)
-    }
-
-    /// An offer blocked by something over the page retries once the page is free, and stops once
-    /// the toast is claimed (decision 127-2).
-    @Test func aBlockedOfferIsRetried() async throws {
-        let (server, center) = Self.make()
-        await server.add(Self.removed(), toast: true)
-        await center.becameActive()
-        center.offerWasBlocked()
-        #expect(center.wantsToastOffer)
-        let toast = try #require(await center.claimToast())
-        #expect(toast.id == "r1")
-        #expect(!center.wantsToastOffer)
+        let next = try #require(await center.claimToast())
+        #expect(next.id == "r1" && next.kind == .removed)
     }
 
     /// Fifty quiet unseen entries fill the first page: the removal behind them still gets its toast.
@@ -2034,6 +2158,7 @@ import Testing
         await before.becameActive()
         before.startAppeal("r1")
         before.drafts["r1"] = "It was my own shop, not spam."
+        before.flushDrafts()
         // Killed here: the decision moves on before the next launch.
         await server.operatorChanges("r1") { $0.rule = 3 }
         let after = Self.relaunch(server, defaults)
@@ -2050,6 +2175,7 @@ import Testing
         #expect(Self.relaunch(server, defaults).drafts["r1"] == "It was my own shop, not spam.")
         // Emptied: nothing kept.
         after.drafts["r1"] = ""
+        after.flushDrafts()
         #expect(Self.relaunch(server, defaults).drafts.isEmpty)
         // Signed out: nothing kept.
         after.drafts["r1"] = "Again."
@@ -2071,8 +2197,41 @@ import Testing
         center.startAppeal("r1")
         let paste = String(repeating: "a", count: FixedChoices.noticesDraftKeptCharacters * 2)
         center.drafts["r1"] = paste
+        center.flushDrafts()
         #expect(center.drafts["r1"]?.count == paste.count)
         #expect(Self.relaunch(server, defaults).drafts["r1"]?.count == FixedChoices.noticesDraftKeptCharacters)
+    }
+
+    /// Rapid keystrokes coalesce into one write after the pause delay; backgrounding flushes at
+    /// once without waiting for the delay (review 133-7).
+    @Test func draftsAreSavedOncePerPause() async throws {
+        let name = "plain.tests.notices.\(UUID().uuidString)"
+        let defaults = CountingDefaults(suiteName: name)!
+        defer { defaults.removePersistentDomain(forName: name) }
+        let server = NoticesFixtureServer(now: { Self.now })
+        await server.add(Self.removed(), seen: true)
+        let center = Self.relaunch(server, defaults)
+        center.draftSaveDelay = .milliseconds(50)
+        let notifications = NotificationCenter()
+        let background = Notification.Name("plain.tests.notices.background")
+        center.flushDrafts(on: [background], in: notifications)
+        await center.becameActive()
+        center.startAppeal("r1")
+        center.drafts["r1"] = "first"
+        center.drafts["r1"] = "first second"
+        center.drafts["r1"] = "first second third"
+        #expect(defaults.draftWrites == 0, "keystrokes do not write synchronously")
+        await center.draftsSaved()
+        #expect(defaults.draftWrites == 1, "coalesced into one write after the pause")
+        #expect(Self.relaunch(server, defaults).drafts["r1"] == "first second third")
+
+        // Backgrounding flushes pending edits immediately without waiting for the pause delay.
+        center.draftSaveDelay = .seconds(60)
+        center.drafts["r1"] = "fourth edit before background"
+        #expect(defaults.draftWrites == 1)
+        notifications.post(name: background, object: nil)
+        #expect(await Self.until { defaults.draftWrites == 2 }, "background notification flushes at once")
+        #expect(Self.relaunch(server, defaults).drafts["r1"] == "fourth edit before background")
     }
 
     @Test func clearingTakesTheDrafts() async throws {
@@ -2084,6 +2243,7 @@ import Testing
         await center.becameActive()
         center.startAppeal("r1")
         center.drafts["r1"] = "It was my own shop, not spam."
+        center.flushDrafts()
         center.clearDrafts()
         #expect(center.drafts.isEmpty && center.appeals["r1"] == .editing)
         #expect(Self.relaunch(server, defaults).drafts.isEmpty)
@@ -2138,6 +2298,38 @@ import Testing
         #expect(center.canSend("h1"), "the arrow tries again")
     }
 
+    /// A broken server returns a matching id, phase and revision whose appeal state is impossible
+    /// for the decision's state (withdrawn on an active removal on 200, or reversed on an active
+    /// decision on 409 `appeal_exists`): the words stay and the arrow tries again (review 133-3).
+    @Test func anImpossibleAppealAnswerKeepsTheWords() async throws {
+        let cases: [(status: Int, body: String)] = [
+            (
+                200,
+                #"{"notice":{"id":"r1","rev":1,"kind":"comment","phase":"removed","rule":6,"auto":false,"basis":null,"at":0,"changed_at":0,"host":"example.com","text":"Buy now","state":"active","restored":null,"outcome":null,"appeal":{"state":"withdrawn","at":0,"answered_at":null,"answer":null,"note":null},"can_appeal":false,"appeal_until":null,"seen":true,"toast":false,"claimed":true}}"#
+            ),
+            (
+                409,
+                #"{"error":"appeal_exists","message":"x","notice":{"id":"r1","rev":1,"kind":"comment","phase":"removed","rule":6,"auto":false,"basis":null,"at":0,"changed_at":0,"host":"example.com","text":"Buy now","state":"active","restored":null,"outcome":null,"appeal":{"state":"reversed","at":0,"answered_at":0,"answer":null,"note":null},"can_appeal":false,"appeal_until":null,"seen":true,"toast":false,"claimed":true}}"#
+            ),
+        ]
+        for item in cases {
+            let server = NoticesFixtureServer(now: { Self.now })
+            await server.add(Self.removed(), seen: true)
+            let center = NoticesCenter(
+                client: NoticesClient(transport: OtherAppeal(server: server, status: item.status, body: item.body), now: { Self.now }),
+                now: { Self.now }
+            )
+            await center.refresh(force: true)
+            center.rowAppeared("r1")
+            center.startAppeal("r1")
+            center.drafts["r1"] = "It was my own shop, not spam."
+            await center.sendAppeal("r1")
+            #expect(center.drafts["r1"] == "It was my own shop, not spam.", "status \(item.status): words kept")
+            #expect(center.appeals["r1"] == .failed(.couldNotSend), "status \(item.status): field failed")
+            #expect(center.canSend("r1"), "status \(item.status): the arrow tries again")
+        }
+    }
+
     /// The appeal was already in (another phone's): the words are spent with the decision they
     /// named, before the acknowledgment waits, so a kill then keeps no words without their
     /// decision (review 120-1).
@@ -2157,6 +2349,7 @@ import Testing
         center.rowAppeared("r1")
         center.startAppeal("r1")
         center.drafts["r1"] = "It was my own shop, not spam."
+        center.flushDrafts()
         await server.holdSeen(true)
         let send = Task { await center.sendAppeal("r1") }
         do {
@@ -2184,6 +2377,7 @@ import Testing
         await center.becameActive()
         center.startAppeal("r1")
         center.drafts["r1"] = "It was my own shop, not spam."
+        center.flushDrafts()
         await center.sendAppeal("r1")
         #expect(center.appeals["r1"] == nil && center.drafts["r1"] == nil)
         #expect(defaults.array(forKey: NoticesCenter.draftsKey) == nil)
@@ -3078,4 +3272,34 @@ private actor ListWatch: NoticesTransport {
 @MainActor private final class Flag {
     var value: Bool
     init(_ value: Bool) { self.value = value }
+}
+
+/// Counts writes to `NoticesCenter.draftsKey` in `UserDefaults`.
+private final class CountingDefaults: UserDefaults {
+    private let lock = NSLock()
+    private var _draftWrites = 0
+
+    var draftWrites: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return _draftWrites
+    }
+
+    override func set(_ value: Any?, forKey defaultName: String) {
+        if defaultName == NoticesCenter.draftsKey {
+            lock.lock()
+            _draftWrites += 1
+            lock.unlock()
+        }
+        super.set(value, forKey: defaultName)
+    }
+
+    override func removeObject(forKey defaultName: String) {
+        if defaultName == NoticesCenter.draftsKey {
+            lock.lock()
+            _draftWrites += 1
+            lock.unlock()
+        }
+        super.removeObject(forKey: defaultName)
+    }
 }

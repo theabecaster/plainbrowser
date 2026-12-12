@@ -2482,7 +2482,6 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         session.tabs.refreshArchiveState()
         // A pass that ended while the sheet covered the switcher.
         offerArchiveNotice()
-        noticeToastPageMayBeFree()
         // History may have been cleared, favorites edited: read them again.
         refreshFocusContent()
     }
@@ -2511,8 +2510,6 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         let sheet = UIActivityViewController(activityItems: items, applicationActivities: exportActivities(currentRules()))
         sheet.completionWithItemsHandler = { [weak self, weak sheet] type, completed, _, _ in
             if completed, let type, let sheet { self?.runExportActivity(type, after: sheet) }
-            guard let self else { return }
-            Task { @MainActor in self.noticeToastPageMayBeFree() }
         }
         sheet.popoverPresentationController?.sourceItem = source ?? pill
         present(sheet, animated: true)

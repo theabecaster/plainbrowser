@@ -22,6 +22,7 @@ public enum NoticesFixtures {
         public static let ban = "0193a000-0000-7000-8000-000000000006"
         public static let report = "0193a000-0000-7000-8000-000000000007"
         public static let reportNone = "0193a000-0000-7000-8000-000000000008"
+        public static let removed2 = "0193a000-0000-7000-8000-000000000009"
     }
 
     static let removedText = "Honestly the best deal I've found on these headphones, link in my profile if anyone wants the code."
@@ -33,6 +34,9 @@ public enum NoticesFixtures {
         func day(_ n: Double) -> Date { now.addingTimeInterval(-n * 86_400) }
         let removed = ModerationNotice(
             id: ID.removed, rev: 1, kind: .comment, phase: .removed, rule: 6, at: day(0.2), host: "example.com", text: removedText
+        )
+        let removed2 = ModerationNotice(
+            id: ID.removed2, rev: 1, kind: .comment, phase: .removed, rule: 6, at: day(0.3), host: "example.org", text: removedText
         )
         let hidden = ModerationNotice(
             id: ID.hidden, rev: 1, kind: .comment, phase: .hidden, auto: true, at: day(1), host: "news.example", text: hiddenText
@@ -109,7 +113,9 @@ public enum NoticesFixtures {
             await server.setDelay(.seconds(2))
         case "removed-held":
             // The toast's same-open retry: every list read waits until the test releases it (`releaseHeldReads`).
+            // A second unseen removal proves at most one toast shows per open (review 132-5).
             await server.add(removed, toast: true)
+            await server.add(removed2, toast: true)
             await server.hold("list", at: [.arrived])
         case "slow":
             await server.add(removed, seen: true)

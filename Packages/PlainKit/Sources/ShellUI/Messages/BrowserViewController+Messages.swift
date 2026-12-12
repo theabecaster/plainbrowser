@@ -3,6 +3,7 @@ import BrowserCore
 import DesignSystem
 import FeatureUI
 import Messages
+import Observation
 import PerfSignposts
 import TabGalleryUI
 import UIKit
@@ -93,11 +94,21 @@ public enum MessagesEntry {
 }
 
 /// Messages' state on one browser window.
-final class MessagesShellState {
+final class MessagesShellState: Observable {
+    private let observation = ObservationRegistrar()
     /// The full-screen surface (phones), made the first time Messages opens.
     var surface: MessagesViewController?
-    var isSurfaceShown = false {
-        didSet { if isSurfaceShown != oldValue { onSurfaceChange() } }
+    private var _isSurfaceShown = false
+    var isSurfaceShown: Bool {
+        get {
+            observation.access(self, keyPath: \.isSurfaceShown)
+            return _isSurfaceShown
+        }
+        set {
+            let oldValue = _isSurfaceShown
+            observation.withMutation(of: self, keyPath: \.isSurfaceShown) { _isSurfaceShown = newValue }
+            if newValue != oldValue { onSurfaceChange() }
+        }
     }
     /// The bar follows (its Messages button selected; beside the Duo's vertical bar, the page's
     /// buttons resting): set by the window.
@@ -380,7 +391,6 @@ extension BrowserViewController {
             surface.view.transform = .identity
             surface.view.alpha = 1
             UIAccessibility.post(notification: .screenChanged, argument: nil)
-            self.noticeToastPageMayBeFree()
         }
         guard animated else { return finish() }
         Motion.animate(Motion.surfaceLeave, crossfading: view, changes: {
@@ -587,7 +597,6 @@ extension BrowserViewController {
                     messagesPostPicture(picture, for: tab, size: webContainer.bounds.size, top: session.pool.obscuredTop(for: tab)), over: tab
                 )
             }
-            noticeToastPageMayBeFree()
         case .gallery:
             // Turned back to the card mid-way: the tab goes.
             if isShowingGallery {
@@ -776,7 +785,6 @@ extension BrowserViewController {
             state.isSurfaceShown = false
             surface.isShown = false
             setChromeHiddenForGallery(false, animated: true)
-            noticeToastPageMayBeFree()
         }
     }
 

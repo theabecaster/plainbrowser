@@ -568,6 +568,8 @@ struct NoticeAppealField: View {
     }
 
     var body: some View {
+        let counter = NoticeRules.appealCounter(center.drafts[notice.id] ?? "")
+        let counterShows = counter != nil
         VStack(alignment: .leading, spacing: Spacing.xs) {
             HStack(alignment: .bottom, spacing: Spacing.s) {
                 TextField(
@@ -614,7 +616,7 @@ struct NoticeAppealField: View {
                         .accessibilityIdentifier("notice.failure")
                 }
                 Spacer(minLength: 0)
-                if let left = NoticeRules.appealCounter(center.drafts[notice.id] ?? "") {
+                if let left = counter {
                     Text("\(left)")
                         .font(.footnote)
                         .monospacedDigit()
@@ -669,8 +671,6 @@ struct NoticeAppealField: View {
         .accessibilityLabel(sending ? NoticeWording.sending : NoticeWording.send)
         .accessibilityIdentifier("notice.send")
     }
-
-    private var counterShows: Bool { NoticeRules.appealCounter(center.drafts[notice.id] ?? "") != nil }
 
     private var line: String? {
         guard case .failed(let failure)? = state else { return nil }

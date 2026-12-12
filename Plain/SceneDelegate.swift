@@ -65,6 +65,9 @@ final class AppServices {
     var notices: NoticesCenter?
     /// Keeps Notices following the account (`watchNoticesAccount`).
     var noticesWatch: NoticesAccountWatch?
+    /// The open's toast offer under way (`offerOpenToast`), so overlapping triggers run once.
+    var noticeOffer: Task<Void, Never>?
+    var noticeOfferID = 0
     /// The windows Messages has met (`connectMessages`), once each.
     let messagesWindows = NSHashTable<BrowserViewController>.weakObjects()
     private lazy var syncHost = AppSyncHost(services: self)

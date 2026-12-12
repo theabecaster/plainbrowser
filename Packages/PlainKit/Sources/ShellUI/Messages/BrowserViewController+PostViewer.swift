@@ -2,6 +2,7 @@
 import BrowserCore
 import DesignSystem
 import FeatureUI
+import Observation
 import PerfSignposts
 import TabGalleryUI
 import UIKit
@@ -11,8 +12,18 @@ import os
 /// The post viewer's state on one browser window (docs/research/post-viewing.md): the page on
 /// screen, the one kept warm after a close, and the zoom's bookkeeping. The pages are tabs of
 /// the pool's that are in no list (`EngineTabs.makeDetachedTab`); the pool owns their web views.
-final class PostViewerShellState {
-    var rules = PostViewerState()
+final class PostViewerShellState: Observable {
+    private let registrar = ObservationRegistrar()
+    private var _rules = PostViewerState()
+    var rules: PostViewerState {
+        get {
+            registrar.access(self, keyPath: \.rules)
+            return _rules
+        }
+        set {
+            registrar.withMutation(of: self, keyPath: \.rules) { _rules = newValue }
+        }
+    }
     var view: PostViewerView?
     /// The page on screen.
     var tab: Tab?
@@ -324,7 +335,6 @@ extension BrowserViewController {
         viewer.closing = nil
         viewer.view?.setCover(nil)
         viewer.view?.removeFromSuperview()
-        noticeToastPageMayBeFree()
     }
 
     /// The pool releases everything it held for a viewer's page.
@@ -531,7 +541,6 @@ extension BrowserViewController {
             surface.isShown = false
             surface.view.isHidden = true
             setChromeHiddenForGallery(false, animated: true)
-            noticeToastPageMayBeFree()
         } else if placement == .pageArea {
             messagesMakeWayForPage()
         }
@@ -557,10 +566,6 @@ extension BrowserViewController {
         let title = viewerUI.tab.flatMap { $0.title.isEmpty ? nil : $0.title }
         let item = PageShareItem(url: LinkTracking.cleanedNoting(url, for: .sharing, at: "share"), title: title)
         let sheet = UIActivityViewController(activityItems: [item], applicationActivities: nil)
-        sheet.completionWithItemsHandler = { [weak self] _, _, _, _ in
-            guard let self else { return }
-            Task { @MainActor in self.noticeToastPageMayBeFree() }
-        }
         sheet.popoverPresentationController?.sourceItem = source
         present(sheet, animated: true)
     }

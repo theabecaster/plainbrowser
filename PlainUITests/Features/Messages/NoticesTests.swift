@@ -39,7 +39,8 @@ final class NoticesTests: XCTestCase {
     }
 
     /// With the tab gallery up while the activation's read lands, the toast waits until the
-    /// gallery closes, then shows once in the same open (decision 127-2).
+    /// gallery closes, then shows once in the same open (decision 127-2). A second unseen removal
+    /// waits for the next open (review 132-5).
     func testToastWaitsForTheGalleryToClose() throws {
         let server = try startTestServer()
         let app = XCUIApplication.introSeen()
@@ -53,22 +54,40 @@ final class NoticesTests: XCTestCase {
         tabs.tap()
         let gallery = app.scrollViews["tabGallery"]
         XCTAssertTrue(gallery.waitFor(timeout: 3), "the tab gallery opened")
-        CFNotificationCenterPostNotification(
-            CFNotificationCenterGetDarwinNotifyCenter(), CFNotificationName("dev.plain.noticesRelease" as CFString), nil, nil, true
-        )
-        let toast = app.staticTexts["Plain removed your comment on example.com"]
-        XCTAssertFalse(toast.waitFor(timeout: 2), "no toast while the gallery is up")
+        func releaseReads() {
+            CFNotificationCenterPostNotification(
+                CFNotificationCenterGetDarwinNotifyCenter(), CFNotificationName("dev.plain.noticesRelease" as CFString), nil, nil, true
+            )
+        }
+        releaseReads()
+        let firstToast = app.staticTexts["Plain removed your comment on example.com"]
+        let secondToast = app.staticTexts["Plain removed your comment on example.org"]
+        let eitherToast = app.staticTexts.matching(
+            NSPredicate(
+                format: "label == %@ OR label == %@",
+                "Plain removed your comment on example.com",
+                "Plain removed your comment on example.org"
+            )
+        ).firstMatch
+        XCTAssertFalse(eitherToast.waitFor(timeout: 2), "no toast while the gallery is up")
         app.buttons["galleryDone"].tap()
         XCTAssertTrue(gallery.waitForAbsence(timeout: 3), "the tab gallery closed")
-        XCTAssertTrue(toast.waitFor(timeout: 10), "the toast shows once the gallery closes")
-        XCTAssertTrue(toast.waitForAbsence(timeout: 8), "the toast hides")
+        XCTAssertTrue(firstToast.waitFor(timeout: 10), "the toast shows once the gallery closes")
+        XCTAssertTrue(firstToast.waitForAbsence(timeout: 8), "the toast hides")
 
-        // Opening and closing the gallery again in the same open shows no second toast.
+        // Opening and closing the gallery again in the same open shows neither removal's toast.
         tabs.tap()
         XCTAssertTrue(gallery.waitFor(timeout: 3), "the tab gallery opened again")
         app.buttons["galleryDone"].tap()
         XCTAssertTrue(gallery.waitForAbsence(timeout: 3), "the tab gallery closed again")
-        XCTAssertFalse(toast.waitFor(timeout: 4), "at most one toast per open")
+        XCTAssertFalse(eitherToast.waitFor(timeout: 4), "at most one toast per open")
+
+        // Leaving and coming back begins a new open, where the second unseen removal toasts.
+        XCUIApplication.leaveForAnotherApp()
+        XCTAssertTrue(app.waitForBackground(), "Plain went to the background")
+        app.activate()
+        releaseReads()
+        XCTAssertTrue(secondToast.waitFor(timeout: 15), "the second removal's toast shows in the new open")
     }
 
     /// A hold is listed, quietly: no toast, the row on the Passport, Appeal at once.

@@ -163,6 +163,8 @@ private final class NoticesModel {
     private var told: Set<ModerationNotice.Key> = []
     /// Toasts shown, each once.
     private var toasted: Set<ModerationNotice.Key> = []
+    /// Whether a toast already showed in this open (at most one per open).
+    private var showedThisOpen = false
     /// Entries the person wrote an appeal for, each with the number of answers delivered when
     /// the words were written.
     private var drafts: [String: Int] = [:]
@@ -278,6 +280,7 @@ private final class NoticesModel {
             if random.below(3) == 0 {
                 note("a new open")
                 center.beginOpen()
+                showedThisOpen = false
             }
         case 10:
             let candidates = shown.filter { rows.contains($0.id) && $0.canAppeal && center.appeals[$0.id] == nil }
@@ -334,9 +337,22 @@ private final class NoticesModel {
         }
     }
 
-    private func claimed(_ toast: NoticesCenter.Toast?) {
+    private func claimed(_ toast: NoticesCenter.Toast?, mayCover: Bool = true) {
         claims -= 1
         guard let toast else { return }
+        // Mirror the shell (review 132-4): if the page is covered when the claim returns or the
+        // toast is no longer current, hold it without showing.
+        let covered = !free || (mayCover && random.below(4) == 0)
+        guard !covered, center.stillCurrent(toast) else {
+            note("toast \(toast.id)@\(toast.rev) held")
+            center.hold(toast)
+            return
+        }
+        center.didShow(toast)
+        if showedThisOpen {
+            fail("L4: a second toast showed in the same open (\(toast.id)@\(toast.rev))")
+        }
+        showedThisOpen = true
         note("toast \(toast.id)@\(toast.rev) shows")
         // L4: a toast shows once (review 110-4).
         if !toasted.insert(.init(id: toast.id, rev: toast.rev)).inserted {
@@ -525,12 +541,13 @@ private final class NoticesModel {
         placeholders = []
         center.screenClosed()
         free = true
-        for _ in 0..<12 {
+        for _ in 0..<32 {
             center.beginOpen()
+            showedThisOpen = false
             await center.refresh(force: true)
             claims += 1
             let toast = await center.claimToast()
-            claimed(toast)
+            claimed(toast, mayCover: false)
             if toast == nil, center.heldToast == nil { break }
         }
         // The list is the server's, positively: read to its end with nothing in flight, it holds

@@ -492,10 +492,15 @@ final class MessagesButtonTapsTests: XCTestCase {
         // The tip is not one of the app's alerts (the red run, 2026-12-11: `app.alerts` never saw
         // it while it stayed up 25 s): its OK is looked for in the app and in SpringBoard, as an
         // alert's button or any button, and both trees are attached once after the Undo.
+        // On an iPad the tip is UIKit's paged "Productivity Gestures" sheet, its button Continue
+        // (ipad-mini-motion row, 2026-12-11): any button the system's tips use, never one of
+        // Plain's (they all have an identifier), tapped until no tip is left.
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let tipLabels = NSPredicate(format: "label IN %@ AND identifier == ''", ["OK", "Continue", "Done"])
         func tipOK() -> XCUIElement? {
             for root in [app, springboard] as [XCUIApplication] {
-                for candidate in [root.alerts.buttons["OK"].firstMatch, root.buttons["OK"].firstMatch] where candidate.exists {
+                for candidate in [root.alerts.buttons.matching(tipLabels).firstMatch, root.buttons.matching(tipLabels).firstMatch]
+                where candidate.exists {
                     return candidate
                 }
             }
@@ -529,13 +534,25 @@ final class MessagesButtonTapsTests: XCTestCase {
                 }
                 guard tipped else { break }
             }
-            guard let ok = tipOK() else { continue }
-            ok.tap()
-            pause(1.5)
+            guard tipOK() != nil else { continue }
+            for _ in 0..<6 {
+                guard let ok = tipOK() else { break }
+                ok.tap()
+                pause(1)
+            }
+            pause(0.5)
             // Past the tip the undo may go through: seen when the page shows or Messages left.
             if offered, page.exists || !messagesOnScreen(app) { break }
         }
         XCTAssertTrue(offered, "a shake offers Undo Close Tab")
+        // A tip that came later than the wait above is passed the same way.
+        if waitUntil(timeout: 3, { tipOK() != nil }) {
+            for _ in 0..<6 {
+                guard let ok = tipOK() else { break }
+                ok.tap()
+                pause(1)
+            }
+        }
         XCTAssertFalse(app.alerts.firstMatch.exists, "no alert is left")
         XCTAssertNil(tipOK(), "no tip is left")
         pause(1.5)

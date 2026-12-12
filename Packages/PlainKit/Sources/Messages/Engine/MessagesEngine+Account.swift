@@ -978,15 +978,19 @@ extension MessagesEngine {
     func syncBlocks(token: String) async -> Bool {
         // One at a time. A caller while one runs waits for it, and for the pass it runs again
         // for that caller, so an enrollment still goes online only once the list was taken.
+        // The answer is the awaited task's own: a sync started after this one ended and before
+        // this caller resumed never changes it (review round 42).
         if let running = blocksSync {
             blocksSyncAgain = true
-            await running.value
-            return blocksSyncApplied
+            let applied = await running.value
+            if let work = blocksSyncAfterWait { await work() }
+            return applied
         }
         let sync = Task { await self.runBlocksSyncs(token: token) }
         blocksSync = sync
-        await sync.value
-        return blocksSyncApplied
+        let applied = await sync.value
+        if let work = blocksSyncAfterWait { await work() }
+        return applied
     }
 
     /// One read of the block list.
@@ -998,18 +1002,19 @@ extension MessagesEngine {
         case failed
     }
 
-    private func runBlocksSyncs(token: String) async {
+    /// True when the last pass read and applied the list.
+    private func runBlocksSyncs(token: String) async -> Bool {
         var token = token
         while true {
             blocksSyncAgain = false
             // A block or unblock made here, or a `block` row, while the list was on its way would
             // be undone by that older list: the list is read again (at most three times).
-            blocksSyncApplied = false
+            var applied = false
             passes: for _ in 0..<3 {
                 let changes = blockChanges
                 switch await syncBlocksOnce(token: token, unless: changes) {
                 case .done:
-                    blocksSyncApplied = true
+                    applied = true
                     break passes
                 case .failed: break passes
                 case .again: continue
@@ -1019,7 +1024,7 @@ extension MessagesEngine {
             // suspension after the check, so no caller is left waiting on a sync that is over.
             guard blocksSyncAgain, let current = self.token else {
                 blocksSync = nil
-                return
+                return applied
             }
             token = current
         }

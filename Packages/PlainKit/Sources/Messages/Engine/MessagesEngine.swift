@@ -366,10 +366,11 @@ actor MessagesEngine: MessagesBackend {
     /// A block list sync is running (`syncBlocks`): one at a time, because an older list applied
     /// after a newer sync saved the restore mark would delete a block that went back up. A sync
     /// asked for meanwhile (`blocksSyncAgain`) runs when it ends.
-    var blocksSync: Task<Void, Never>?
+    var blocksSync: Task<Bool, Never>?
     var blocksSyncAgain = false
-    /// Whether the last block sync's passes read and applied the list (`syncBlocks`' answer).
-    var blocksSyncApplied = false
+    /// Test seam: runs in `syncBlocks` after its sync ended, before the caller gets the answer.
+    var blocksSyncAfterWait: (@Sendable () async -> Void)?
+    func setBlocksSyncAfterWait(_ work: (@Sendable () async -> Void)?) { blocksSyncAfterWait = work }
     /// A block list sync that could not finish (the network, a failed read or write): it goes
     /// again at the next connect, and after a rest when this phone's storage failed
     /// (`blocksRetry`, one at a time), until one finishes. Kept in the session file, not the

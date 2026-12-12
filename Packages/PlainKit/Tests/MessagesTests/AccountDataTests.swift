@@ -1230,6 +1230,35 @@ import Testing
         await stop(ana)
     }
 
+    /// A block sync's answer is its own: a sync that starts and fails after it ended, before its
+    /// caller resumed, never turns its applied list into a failure (review round 42; a mention
+    /// tap would otherwise open the chat instead of the comment).
+    @Test func aBlocksSyncAnswersForItsOwnPassNotALaterOne() async throws {
+        let ana = await device()
+        try await ana.signUp(name: "ana", handle: "ana")
+        try await online(ana)
+        let token = try #require(await ana.engine.token)
+        let engine = ana.engine
+        let server = server
+        let later = LaterAnswer()
+        // After the first sync ended and before its caller resumes, another starts and fails.
+        await engine.setBlocksSyncAfterWait {
+            await engine.setBlocksSyncAfterWait(nil)
+            await server.fail("/v1/blocks", times: Int.max, of: "ana")
+            await later.set(await engine.syncBlocks(token: token))
+            await server.fail("/v1/blocks", times: 0, of: "ana")
+        }
+        let applied = await engine.syncBlocks(token: token)
+        #expect(await later.value == false, "the later sync failed")
+        #expect(applied, "the first sync's own answer")
+        await stop(ana)
+    }
+
+    private actor LaterAnswer {
+        var value: Bool?
+        func set(_ answer: Bool) { value = answer }
+    }
+
     /// A settings write and a history upload that failed go again with the next connection, not
     /// only with the next change (sync minors).
     @Test func failedWritesGoAgainOnReconnect() async throws {

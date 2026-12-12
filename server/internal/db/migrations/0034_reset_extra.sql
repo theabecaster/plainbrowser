@@ -1,6 +1,6 @@
--- Owner always gets one more (docs/messages-auth.md §7.8), branch reset-extra. Its own file: 0031
+-- Owner always gets one more (docs/messages-auth.md §7.8), branch reset-extra. Its own file: 0033
 -- (new-device-journey) may be applied before this lands, and an applied migration never changes.
--- Renumber at merge if another lane took 0032 first.
+-- Renumber at merge if another lane took 0034 first.
 --
 -- After 3 Start Freshes in 24 hours, one more is allowed from a phone whose Messages the first
 -- Start Fresh of the run ended. The server keeps whether an ended session had Messages set up

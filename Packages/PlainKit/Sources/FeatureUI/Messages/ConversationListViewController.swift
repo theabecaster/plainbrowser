@@ -194,23 +194,97 @@ final class ChatHeaderView: UIView {
         button.showsLargeContentViewer = true
         button.isHidden = false
         button.removeTarget(nil, action: nil, for: .allEvents)
-        button.addAction(UIAction { _ in action() }, for: .primaryActionTriggered)
+        button.addAction(UIAction(identifier: button === trailing ? Self.trailingAction : nil) { _ in action() }, for: .primaryActionTriggered)
         NSLayoutConstraint.activate([
             button.widthAnchor.constraint(greaterThanOrEqualToConstant: Metrics.tapTarget),
             button.heightAnchor.constraint(greaterThanOrEqualToConstant: Metrics.tapTarget),
         ])
+        // A control keeps its word on one line: the centered title gives way first, not the
+        // control (in the narrow pane beside the page, Hide Again broke onto two lines).
+        button.setContentCompressionResistancePriority(.required, for: .horizontal)
         Pointer.highlight(button, .rounded(Radius.large))
     }
+
+    /// A new word for the trailing text control, set in place (a conversation's Show All turning
+    /// into Hide Again): the old word fades out (`stepFadeOut`), the button takes its new width
+    /// while nothing shows, then the new word fades in (`suggestionFade`), so two words never show
+    /// at once and no snapshot stretches (docs/ui-motion.md §4.2). Nothing slides. Configure it
+    /// first (`setTrailing(title:)`).
+    func retitleTrailing(_ title: String, identifier: String, animated: Bool, action: @escaping () -> Void) {
+        guard var configuration = trailing.configuration else { return }
+        configuration.attributedTitle = AttributedString(title, attributes: AttributeContainer([
+            .font: UIFont.preferredFont(forTextStyle: .headline),
+        ]))
+        // What VoiceOver and the finger get changes at once; only the ink waits for its fade.
+        trailing.accessibilityLabel = title
+        trailing.largeContentTitle = title
+        trailing.accessibilityIdentifier = identifier
+        // Same identifier: the new action replaces the old one.
+        trailing.addAction(UIAction(identifier: Self.trailingAction) { _ in action() }, for: .primaryActionTriggered)
+        retitles += 1
+        let retitle = retitles
+        // Shown or not is `setTrailingShown`'s; this fade only runs on a shown control.
+        guard animated, trailing.isUserInteractionEnabled else {
+            // No fade: the word is set now, after any fade still drawing ends (a word never
+            // changes while it shows).
+            trailing.layer.removeAnimation(forKey: "opacity")
+            setTrailingWord(configuration)
+            if trailing.isUserInteractionEnabled { trailing.alpha = 1 }
+            return
+        }
+        pendingWord = configuration
+        UIView.animate(withDuration: Motion.stepFadeOut, delay: 0, options: [.curveLinear, .allowUserInteraction, .beginFromCurrentState]) {
+            self.trailing.alpha = 0
+        } completion: { _ in
+            // Overtaken by a newer word, or by the control coming or going: that one set it.
+            guard retitle == self.retitles, let word = self.pendingWord else { return }
+            self.setTrailingWord(word)
+            UIView.animate(withDuration: Motion.suggestionFade, delay: 0, options: [.curveLinear, .allowUserInteraction, .beginFromCurrentState]) {
+                self.trailing.alpha = 1
+            }
+        }
+    }
+
+    /// The word's configuration at its new width, with nothing animating; no word is pending after.
+    private func setTrailingWord(_ configuration: UIButton.Configuration) {
+        pendingWord = nil
+        UIView.performWithoutAnimation {
+            trailing.configuration = configuration
+            layoutIfNeeded()
+        }
+    }
+
+    /// The trailing control (a conversation's Show All or Hide Again), for VoiceOver's focus.
+    var trailingControl: UIView { trailing }
+
+    /// Counts `retitleTrailing` calls: a fade that a newer word overtook leaves the button to it.
+    private var retitles = 0
+    /// The word a fade-out is taking the control to: while it is set, the control's opacity is
+    /// that fade's, not `setTrailingShown`'s (Codex code rounds 3 and 4).
+    private var pendingWord: UIButton.Configuration?
+
+    /// The trailing control's one action, replaced whole by `retitleTrailing`.
+    private static let trailingAction = UIAction.Identifier("chat.header.trailing")
 
     /// The trailing control (a conversation's Hide Again) comes and goes in a quick fade, out of
     /// VoiceOver's and the finger's way while gone. Configure it first (`setTrailing`).
     func setTrailingShown(_ shown: Bool, animated: Bool) {
-        guard trailing.isUserInteractionEnabled != shown || (shown ? trailing.alpha < 1 : trailing.alpha > 0) else { return }
+        let changes = trailing.isUserInteractionEnabled != shown
+        guard changes || (pendingWord == nil && (shown ? trailing.alpha < 1 : trailing.alpha > 0)) else { return }
+        if changes, let word = pendingWord {
+            // Coming or going mid word change: the fade-out stops where it has the word unseen
+            // (its target, 0), the new word is set, and this fade is the only one.
+            retitles += 1
+            trailing.layer.removeAnimation(forKey: "opacity")
+            setTrailingWord(word)
+        }
         trailing.isUserInteractionEnabled = shown
         trailing.accessibilityElementsHidden = !shown
         trailing.isAccessibilityElement = shown
         if animated {
-            Motion.animate(Motion.quick) { self.trailing.alpha = shown ? 1 : 0 }
+            // `Motion.quick`'s curve as a Core Animation spring: drawn at the screen's rate, where
+            // UIKit's stepping of the SwiftUI animation ran at 60 Hz on a 120 Hz phone.
+            Motion.animate(spring: .snappy(duration: 0.15)) { self.trailing.alpha = shown ? 1 : 0 }
         } else {
             trailing.alpha = shown ? 1 : 0
         }

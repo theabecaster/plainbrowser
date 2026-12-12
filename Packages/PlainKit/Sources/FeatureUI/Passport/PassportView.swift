@@ -294,6 +294,8 @@ struct PassportHomeView: View {
     /// accessibility sizes (`AccessibleQuestion`).
     @State private var signOutAsAlert: Bool?
     @State private var deleteAsAlert: Bool?
+    /// Plain's own question is up (any of the three): the Passport's colors go quiet under it.
+    private var questionIsUp: Bool { startFreshAsAlert == true || signOutAsAlert == true || deleteAsAlert == true }
     @State private var cardWidth: CGFloat = 354
     /// The last account on the card, for the moment the screen leaves after a sign-out.
     @State private var leavingAccount: MessagesAccount?
@@ -514,7 +516,7 @@ struct PassportHomeView: View {
         }
         .tint(Style.ink)
         // A question at the accessibility sizes (Plain's own): nothing bright beside it.
-        .environment(\.passportQuiet, startFreshAsAlert == true || signOutAsAlert == true || deleteAsAlert == true)
+        .environment(\.passportQuiet, questionIsUp)
         // On the screen, never on a row: the Delete Account row is disabled while it runs, and an
         // alert hung on it came up with its field and buttons dead (owner, 2026-12-09). A row
         // scrolled away would not show it at all (Start Fresh asks from the top).
@@ -644,9 +646,9 @@ struct PassportHomeView: View {
                 .frame(maxWidth: .infinity, minHeight: Metrics.tapTarget)
             }
             .buttonStyle(.plain)
-            // While its question is up, no color, as the main buttons (`passportQuiet`).
-            .foregroundStyle(startFreshAsAlert == true ? Style.inkSecondary : Style.accent)
-            .animation(Motion.crossfadeAnimation, value: startFreshAsAlert == true)
+            // While any question is up, no color, as the main buttons (`passportQuiet`).
+            .foregroundStyle(questionIsUp ? Style.inkSecondary : Style.accent)
+            .animation(Motion.crossfadeAnimation, value: questionIsUp)
             .opacity(home.isSettingUpAgain || home.leaving != nil || stalled ? 0.4 : 1)
             .accessibilityIdentifier("passportStartFresh")
             .disabled(home.isSettingUpAgain || home.leaving != nil || stalled)

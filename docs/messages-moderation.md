@@ -283,7 +283,7 @@ database (operations 9.5) writes nothing anywhere.
 | `reports show <id>` | The report (6.3) |
 | `reports close <id> --outcome no_action\|banned [--note <text>]` | Sets `state = closed` (rule below the table) |
 | `reports hold <id> on\|off --reason <text>` | Section 9 |
-| `ban <account_id\|@handle> --rule <1-11> (--report <id> \| --comment-report <id> \| --reason <text>)` | 7.1. With `--report`, rules 1 to 9 |
+| `ban <account_id\|@handle> --rule <1-11> (--report <id> \| --comment-report <id> \| --reason account\|comments)` | 7.1. With `--report`, rules 1 to 9 |
 | `unban <account_id>` | 7.6 |
 | `invite mint [--count n]`, `invite hold <@handle>`, `invite release <@handle>` | Section 8; 7.5 |
 | `away <RFC 3339 time>\|off`, `gate off` | 7.4, section 8 |
@@ -359,8 +359,10 @@ Phase 1 has one sanction: the account ban. It is permanent until lifted (7.6).
 - `--report <id>`: the account is one of that report's `reported_account_ids`, and the report
   holds at least one `chosen` item that verifies (6.3) and whose `sender_account` is that
   account. Otherwise the command refuses and changes nothing; or
-- `--reason <text>`: no report. For what the owner sees first-hand (ban evasion, an
-  impersonating handle). The reason goes to `ops_log`.
+- `--reason account|comments`: no report. For what the owner sees first-hand (ban evasion, an
+  impersonating handle: `account`; comments the owner read: `comments`). A code, never text: it
+  is the decision's basis, as the notice says it, and `ops_log` keeps no words (2026-12-11). A
+  note of the owner's own stays on the owner's machine.
 
 The account may already be deleted (7.5): then the command needs `--report` and the account
 id, and one of three things is true. A pending case exists: the ban proceeds with its tags. No
@@ -475,6 +477,37 @@ Accepted limits, stated plainly:
 Appeals go by email to the support address. The owner answers within 14 days and re-reads the
 report once if it still exists (section 9); otherwise decides on `ops_log` and says so.
 
+**In the app (branch `mod-notices`, 2026-12-09; docs/research/mod-notices-design.md).** Every
+hold, automatic hold, removal and ban records a **decision** (`mod_events`, migration `0032`) in
+the same transaction as the action, whatever `PLAIN_MOD_NOTICES` says; so does every restore and
+unban (the decision is reversed). The person sees their decisions in the Passport under Notices
+(wire §12b) once the flag is `routes` or `all`, and appeals each decision once, within 90 days
+of first seeing it. The operator works them with `appeals list|show|uphold|reverse`, sees an
+account's record with `account history` (and the `Repeat` marker on `reports show`), and every
+change names its target with `--account` and `--rev` (docs/moderation-cli.md). Appeals waiting
+reach the operator by **email only**: the report alert mail names each new one once, under the
+same pace and caps, and the daily digest lists every waiting one, with OVERDUE past 14 days;
+by decision id, kind, age and handle, never the appeal's text or who reported. Nothing is pushed
+to the operator's phone, and nothing assumes a moderator device. `reports summary --json`
+counts them.
+
+**Only a person bans.** The only path to a ban is the `ban` command; the restore step re-applies
+bans the operator already made. `ops/invariant_test.go` walks the server's source and fails on
+any other caller of `auth.Service.Ban`, `ApplyBanObject`, or SQL that sets `banned_at` or
+inserts tombstones or sanctions. The automatic hold of one comment (5.5) is the only automatic
+action; repeat counts inform the operator and never act.
+
+**Repeats are safe.** A second `ban` of a banned account changes nothing (a missing `banned/`
+object is written again; another rule is refused until an unban); `unban` of an account that is
+not banned changes nothing; `comments remove` refuses a removed or deleted comment. None records
+a second decision or tells the person twice.
+
+**Telling the person** (`PLAIN_MOD_NOTICES=all`): a push "An update about your account" for a
+ban, an unban, an appeal's answer, and the reversal of a removal they were shown (at most 2 a
+day); an email, only to an email sign-in address, for a ban, an unban and a ban appeal's answer,
+text only, with no link that signs in. Both wait 10 minutes in `mod_outbox`, so `--mistake` on
+`comments restore` or `unban` retracts a decision nobody was told of.
+
 `plain-server unban <account_id>` is one transaction with 7.1's locks: delete
 `banned/<account_id>.json` (3-second timeout; on failure roll back), then clear `banned_at`,
 delete the account's tombstones, append `sanctions(kind = unban)`, commit. The inviter's hold
@@ -516,6 +549,9 @@ are the numbers and the policy they use.
 | Tombstones | While the ban stands | `unban` |
 | Pending cases | While an `open` report names the account (7.5) | A ban; same job |
 | `ops_log` | 12 months | Same job |
+| A report a decision rests on (`report_holds`) | Past its 90 days while the decision can be appealed or an appeal waits, at most 180 days after the decision | `expire_mod_events`, then `expire_reports` |
+| Decisions and appeals (`mod_events`, `mod_appeals`) | While a hold or ban stands, an appeal waits, or the window is open; then 90 days after the last change, or a year when no app showed that change; a silent or retracted one 90 days | `expire_mod_events` (daily); all of an account's at Delete Account |
+| Pending notices (`mod_outbox`) | 7 days after sent, failed or cancelled | `expire_mod_events` |
 | `banned/` deletion-list objects | While the ban stands | `unban` |
 | Database history | About 4 weeks of point-in-time history may still hold a deleted report; the privacy text says so (plan section 9) | Rolls off |
 

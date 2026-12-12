@@ -11,6 +11,7 @@ import (
 	"plainbrowser.com/server/internal/db"
 	"plainbrowser.com/server/internal/httpx"
 	"plainbrowser.com/server/internal/ids"
+	"plainbrowser.com/server/internal/modevents"
 	"plainbrowser.com/server/internal/ratelimit"
 )
 
@@ -116,7 +117,14 @@ func lockForDelete(ctx context.Context, tx pgx.Tx, id ids.ID) (*account, error) 
 	if _, err := pgx.CollectRows(rows, pgx.RowTo[ids.ID]); err != nil {
 		return nil, err
 	}
-	return lockAccount(ctx, tx, id)
+	a, err := lockAccount(ctx, tx, id)
+	if err != nil {
+		return nil, err
+	}
+	// The deletion deletes the account's decisions, which writes the
+	// revision floor: its lock after the accounts rows, before anything
+	// else (modevents' order, after 2).
+	return a, modevents.LockFloor(ctx, tx)
 }
 
 func (s *Service) afterDelete() {
@@ -244,8 +252,19 @@ func (s *Service) deleteAccountTx(ctx context.Context, tx pgx.Tx, a *account, to
 	if _, err := tx.Exec(ctx, `DELETE FROM accounts WHERE id = $1`, a.ID); err != nil {
 		return err
 	}
-	_, err = tx.Exec(ctx, `UPDATE account_counter SET n = n - 1`)
-	return err
+	// Its moderation decisions and appeals go (design §9): a waiting appeal
+	// ends unanswered. The ban record (tombstones, sanctions, the banned/
+	// object) stays. After the row: a reporter's entry being written holds
+	// the row (FOR KEY SHARE) until it commits, so this sees it.
+	if err := modevents.DeleteAccount(ctx, tx, a.ID); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `UPDATE account_counter SET n = n - 1`); err != nil {
+		return err
+	}
+	// Last, its lock the deletion's last: the log's comment and appeal rows
+	// no longer name the account, one written beside this one included.
+	return modevents.ClearAccountLog(ctx, tx, a.ID)
 }
 
 // DeleteWithoutSession deletes an account no session asked to delete:

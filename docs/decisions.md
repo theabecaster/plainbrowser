@@ -14902,6 +14902,75 @@ went to the owner's phone (at most one per 10 minutes), and nothing else acted. 
 - **Machine-readable CLI:** `--json` on `reports list|show|summary`, `comments show|held` and
   the new `log`; human output unchanged. New: `reports summary`, `comments held`, `log`.
 
+## Moderation notices and appeals: the server (2026-12-09, mod-notices)
+
+Owner, 2026-12-09: "the whole appeals thing and moderation TUI has to be properly set up with
+limitations and properly designed and planned"; "only ban on my command from the TUI, never
+automated"; "do allow me to unban from the TUI"; "I do want to be able to see when a user keeps
+getting these so I can ban them". Design: `docs/research/mod-notices-design.md` (three review
+rounds; §15 lists where the build differs).
+
+- **Decisions always recorded.** Migration `0032_mod_notices`, after `0031_report_revisions` (whose insert triggers refuse a new comment or report an id a decision still names, from either build, once 0032's tables exist; additive; numbered after `0030`, as the loader refuses a gap; whichever of this and `new-device-journey` lands second renumbers)
+  adds `mod_events`, `mod_appeals`, `report_holds`, `mod_outbox` and backfills what stands
+  (bans, held comments, removals of the last 90 days). Every hold, automatic hold, removal,
+  restore, ban and unban changes its decision in the same transaction. `PLAIN_MOD_NOTICES`
+  (`off` default, `routes`, `all`) only opens the app's four routes (wire §12b) and the push
+  and email. Why one variable with three values: the email must not start before its privacy
+  sentence is published (R4), while the routes can be on earlier (R1).
+- **Only a person bans**, as a test: `ops/invariant_test.go` fails on any non-ops path to a ban.
+  The terms' "Only a person ends an account, never a machine." holds for sanctions. Two
+  machine deletions exist and are not sanctions: an account that never picks a handle is
+  deleted after 30 days, and Apple's account-delete notice deletes an Apple-only account.
+- **The operator names the target** (`--account`, `--rev`) on every change, and repeats are safe
+  (`ban` of a banned account, `unban` of an unbanned one change nothing; `comments remove`
+  refuses a removed comment). Why: a wrong id or a stale screen must not act, and a command
+  retried after a lost answer must not tell the person twice.
+- **Appeals reach the operator by email only** (owner, 2026-12-09: "don't push anything to my
+  phone, just email"): the report alert mail and the digest name each waiting appeal by
+  decision id, kind, age and handle; never its text or who reported. `reports summary --json`
+  counts them for the terminal client.
+- **Reporters** get a quiet "Report reviewed" entry ("Plain acted on it." or "No rule was
+  broken."), never which action.
+- **Comment commands log the author's account id** in `ops_log` (ids only), so the 12-month
+  counts behind the `Repeat` marker cover holds and removals and survive Delete Account.
+- **The person's push and email**: generic push text, 2 a day; email only to an email sign-in
+  address, for a ban, unban and ban appeal answer, text only, no sign-in link, with an
+  idempotency key; 10 minutes held so `--mistake` retracts.
+- **One rule for the deploy overlap** (2026-12-10). The previous build changes comments and bans
+  without decisions while the new one starts. Triggers count every change of a target
+  (`target_changes`: a comment's insert, delete, state and text; an account's ban), and a
+  decision notes the count at each revision (`changes_seen`). A decision is its target's while
+  the two agree, or while the only change since is its comment's deletion. Every command,
+  answer and send checks that in one place (`modevents.Lock`); anything else is refused or
+  cancelled until the backfill decides it again. Why: twenty review rounds added a check per
+  transition (lifted holds, the author, `banned_at` in the outbox) and each round found one
+  more; a count does not care which transition happened. Cost: `0031` takes a short share lock
+  on `accounts` for its trigger, capped at 3 seconds a wait and retried; a `ban` of an account
+  whose standing decision the previous build moved past waits for the backfill.
+- **A command acts only on what was just read** (lead, 2026-12-11, reviews 88 to 96). A verb
+  that changes a person's content or standing passes the token of the read the operator just
+  made, and every token changes on every change of its target: a comment's (`--incarnation`:
+  the comment in its state, with its decisions), an account's (`--generation`), a decision's or
+  a report's (`--rev`). The tokens are opaque. Why: per-verb checks each left a replay (after
+  retention, after the previous build's change, after a repost) that the next review found; one
+  property test (`TestEveryTokenGoesStaleOnEveryChange`) holds every verb to the rule.
+- **A token is a stamp from one sequence** (lead, 2026-12-11, after reviews 97 and 99). A
+  comment's and an account's token name the target's stamp (`target_stamps`), which triggers
+  set to the next value of one database sequence on every change of the target and on every
+  decision made, changed or deleted, by either build. An account with no stamp reads the stamp
+  floor, which takes a fresh value whenever retention forgets a stamp; a comment's stamp stays
+  while the comment does. Why: the token had been a tuple of counts, revisions and a floor;
+  each could be reset or left unmoved by some path, and rounds 91 to 99 each found one more. A
+  sequence gives no value twice, so no path needs its own argument
+  (`TestATokenMovesWithEveryWrite`). Cost: a stamp row per moderated target, gone with it,
+  and a stamp is a row every writer of its target locks: retention, which deleted decisions in
+  one statement with no target lock, now deletes them one target per transaction under the
+  locks that target's writers take, in Delete Account's order (reviews 108-3 and 110), and
+  forgets a count before its stamp. A deleted account's sanction takes the floors' lock too.
+- **`invite hold|release` and `moderators add|remove` take no `--generation`** (lead,
+  2026-12-11): they are operator set-up verbs with no person's content at stake, and they set
+  the value they name. They refuse the flag rather than ignore it.
+
 ## Messages: pasting photos into the composer (2026-12-09, paste-image)
 
 A TestFlight friend could not paste a picture into a message. The composer's field was a plain
@@ -15223,9 +15292,9 @@ never a passkey, recovery code, PIN or server-held key; Read Receipts keep the n
   no list), the phone is signed out with that reason, then signing in asks for the key again (Use
   Another Device or Start Fresh), and Start Fresh works once:
   `NewDeviceJoinTests.aStartFreshTheServerLiedAboutEndsInAWayBack`.
-- Server: migration `0031_new_device_journey.sql` (`start_fresh_mail`, `device_joins`,
+- Server: migration `0033_new_device_journey.sql` (`start_fresh_mail`, `device_joins`,
   `devices.supports_joins`), additive and safe for the build serving during the deploy;
-  `0032_reset_extra.sql` (`ended_sessions.bound`, `retired_account_keys.extra`) on reset-extra.
+  `0034_reset_extra.sql` (`ended_sessions.bound`, `retired_account_keys.extra`) on reset-extra.
 - **Owner always gets one more** (owner, 2026-12-10; branch `reset-extra`): after 3 Start
   Freshes in 24 hours, one more in any 24 hours to a phone that had Messages set up before the
   first Start Fresh of the run (a run ends after a quiet day), proved by its ended session's
@@ -15295,6 +15364,40 @@ the keyboard out; this seems like a huge bug". Two per-frame loops, both in
 - **Edit Profile's pushed screen** holds the sheet still under the same drag (before and after),
   so it has no drag to trace; it gets the same keyboard rule. The cause is open
   (docs/polish-backlog.md, "Keyboard sheets").
+## Hidden messages, reworked: one rule, a reveal that opens in place (2026-12-09, hidden-rework)
+
+Owner, 2026-12-09 night: "the hidden to show animation needs to be reviewed, seems weird … I got
+a weird scroll up trying to see it … I'm not sure when things hide again or when all of them
+unhide." Findings, numbers and the review: docs/research/hidden-rework.md.
+
+- **Chosen, the rule:** covered things stay covered; a tap shows that one; Show All shows them
+  all; everything shown covers again when you leave the chat. The header's trailing word is the
+  way out of the state the chat is in: Show All while it holds a covered message and nothing
+  hidden shows, Hide Again while anything hidden shows. While anything hidden shows the chat is
+  open and taps need no Face ID; once nothing hidden shows (Hide Again, leaving, the last shown
+  message hidden or gone) the next show asks. A tap shows only what was tapped, and a message
+  that arrives hidden comes covered even while others show (both the owner's, 2026-12-10;
+  `FixedChoices.messagesHiddenTapShowsAll`). Face ID: the unlock lasts "Until I leave the chat",
+  one Face ID per visit, later taps show at once (the owner's own answer, 2026-12-10). Hide Again,
+  or hiding the last shown message, also ends the unlock, so the next tap asks (the owner,
+  2026-12-10: "sounds good to me"): a cover put back by hand stays shut for anyone who taps it.
+- **Chosen, the place:** the message acted on (a tap, a cover's Show All, Hide, Unhide) keeps its
+  top on screen; what is below makes room. One that would open past the bottom rises just enough
+  to show whole, never past the top (`ConversationViewController.pinnedOffset`). Show All and
+  Hide Again from the header keep the history's place as any change does (the newest message
+  stays put at the end).
+- **Chosen, the motion:** one `Motion.contentSpring`, run as a Core Animation spring
+  (`Motion.animate(spring:)`), for the rows, the scroll, the cover and the parts around the
+  message; the message shows through the opening cover (its parts cut to the cover's outline)
+  while the cover's tint lifts in `Motion.suggestionFade`. Hide is the same move reversed, with
+  the cover opaque from its first frame. Signposts `messages.hidden.revealMove` and
+  `messages.hidden.coverMove`.
+- **Rejected:** a tap that shows everything (shows more than was pointed at, while someone may
+  be watching; kept one constant away); `eye` / `eye.slash` in the header (a glyph there read as a
+  state, design review 1 of hidden-media); a mark on each shown hidden message (noise on every
+  bubble: the header and the covers already say it); a timer that covers again (the moment to
+  cover is leaving, not a clock); a blank cover growing first and the message fading in after it
+  (the old two-step: it read as a pop).
 
 ## The bar's collapse follows the finger (2026-12-09, bar-scroll-stutter)
 

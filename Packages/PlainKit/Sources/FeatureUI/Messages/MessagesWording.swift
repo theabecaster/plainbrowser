@@ -164,8 +164,6 @@ nonisolated enum MessagesWording {
     // Show All: `showAll` below (the same words as a pile's).
     static let hideAgain = String(localized: "Hide Again")
     static let hideMedia = String(localized: "Hide Media")
-    /// Under the switch: what it covers is not in its name.
-    static let hideMediaNote = String(localized: "Photos, videos, files and links in this chat stay covered until you show them.")
     /// Show All's subtitle on a cover: it lasts until the chat is left, unlike Unhide.
     static let untilYouLeave = String(localized: "Until you leave")
     /// Unhide's subtitle: the mark goes on every device of the account.

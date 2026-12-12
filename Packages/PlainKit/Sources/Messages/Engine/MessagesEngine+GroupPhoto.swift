@@ -561,10 +561,13 @@ extension MessagesEngine {
             uploaded = Uploaded(id: server, key: key, sha256: digest, sealedSize: held.size, expiresAt: held.expires)
         } else if let directory = attachmentsDirectory(), let bytes = try? Data(contentsOf: directory.appending(path: held.file)),
                   Crypto.sha256(bytes) == held.hash {
+            let sessionKey = s.key
+            let uploadToken = s.token
             do {
                 uploaded = try await uploadSealed(bytes, conversation: conversation, kind: .image)
                 uploadedNow = true
             } catch {
+                if let uploadToken { handleBestEffortSessionError(error, session: sessionKey, token: uploadToken) }
                 Self.logFailure("messages.groupPhotoUpload", error)
             }
         }

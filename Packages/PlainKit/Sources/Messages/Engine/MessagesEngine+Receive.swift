@@ -94,6 +94,13 @@ extension MessagesEngine {
                 let (response, chunks) = try await config.transport.stream(for: request)
                 if response.statusCode == 200 {
                     openedAt = nowMs
+                    // A 200 stream connect confirms the session is live on the server: cancel any
+                    // pending revocation retry from an earlier inconclusive bare 401.
+                    if let s = scope, s.live, s.token == token {
+                        s.revocation = .none
+                        s.revocationRetry?.cancel()
+                        s.revocationRetry = nil
+                    }
                     // Subscribed, then read again: a history upload announced after the read above
                     // and before this stream opened reached no stream of this device. A pass that
                     // still runs asks for one more (readHistory), so a pass always starts after the
@@ -443,8 +450,9 @@ extension MessagesEngine {
         // still the server's to send again.
         let target = min(through ?? marks.committed, marks.committed)
         guard target > marks.acked else { return }
-        guard let answer: Wire.AckResponse = try? await api.call("POST", "/v1/queue/ack", token: token, body: Wire.AckRequest(through: target))
-        else { return }
+        guard let answer: Wire.AckResponse = await bestEffortAuthed(token: token, { token in
+            try await self.api.call("POST", "/v1/queue/ack", token: token, body: Wire.AckRequest(through: target))
+        }) else { return }
         guard s.live, s.token == token, let writeStore = s.store, startStore.sameLease(writeStore) else { return }
         // Lost, the next batch or connect acknowledges again (the server takes a repeat).
         await writeStore.attempt("messages.ackMark") { db -> Void in

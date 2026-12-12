@@ -223,6 +223,7 @@ extension MessagesEngine {
         guard s.live, connection == .connected, s.token == token, latest.allowed,
               audience.targets.allSatisfy({ !latest.blocked.contains($0.account.uuidString) })
         else { return false }
+        let sessionKey = s.key
         do {
             try await api.run(
                 "POST", "/v1/conversations/\(conversation.uuidString)/typing", token: token,
@@ -233,9 +234,7 @@ extension MessagesEngine {
             // A membership this device has not caught up with, a prekey that moved, the limit:
             // nothing to repair for a signal that is stale in seconds. A session that ended is
             // handled as everywhere.
-            if ["session_invalid", "account_banned", "upgrade_required", "device_required"].contains(error.code ?? "") {
-                handleSessionError(error, token: token)
-            }
+            handleBestEffortSessionError(error, session: sessionKey, token: token)
             return false
         }
     }

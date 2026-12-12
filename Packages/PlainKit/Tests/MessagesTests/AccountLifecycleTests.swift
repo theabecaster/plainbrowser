@@ -1666,10 +1666,12 @@ import Testing
     }
 
     /// When `GET /v1/account/status` answers HTTP 200 without an explicit `"active"` state (empty
-    /// object, null state, or unknown state) after a bare 401 on stream connect, `runStream`
-    /// treats it as unreachable, keeps the session alive, and retries with backoff instead of
-    /// ending the session from the bare error.
-    @Test func streamConnectBare401WhenStatusHasNoStateRetries() async throws {
+    /// object, null state, or unknown state) after a bare 401 on stream connect, `runStream` and
+    /// the session's revocation retry treat it as inconclusive, keep the session alive, and retry
+    /// with backoff instead of ending the session from the bare error; once the stream connects
+    /// with 200, any in-flight revocation ask settles as `.supersededActive` without ending it.
+    @Test(.timeLimit(.minutes(2)))
+    func streamConnectBare401WhenStatusHasNoStateRetries() async throws {
         let phaseServer = FakeServer()
         let sleeps = Sleeps()
         let recordSleep: @Sendable (TimeInterval) async -> Void = { seconds in
@@ -1684,52 +1686,78 @@ import Testing
         _ = try await holdNextStreamConnect(phone, on: phaseServer)
         let bodies = ["{}", "{\"state\":null}", "{\"state\":\"unknown\"}"]
         let statusBefore = await phaseServer.exact("GET /v1/account/status")
-        let sleepsBefore = sleeps.all.count
+        await phaseServer.hold("GET /v1/account/status")
 
-        for (index, body) in bodies.enumerated() {
-            let attempt = index + 1
-            await phaseServer.refuse("GET /v1/events", times: 1, status: 401, code: "session_invalid")
-            await phaseServer.answerStatus(body)
-            await phaseServer.hold("GET /v1/queue")
+        do {
+            for (index, body) in bodies.enumerated() {
+                let attempt = index + 1
+                let sleepsBeforeAttempt = sleeps.all.count
+                await phaseServer.refuse("GET /v1/events", times: 1, status: 401, code: "session_invalid")
+                await phaseServer.hold("GET /v1/queue")
 
-            await phaseServer.release("GET /v1/events")
-            try await eventually("retry \(attempt) reaches queue after status \(body)") {
-                let waiting = await phaseServer.waitingCount("GET /v1/queue") > 0
-                let stopped = await phone.engine.streamTask == nil
-                return waiting || stopped
-            }
+                await phaseServer.release("GET /v1/events")
+                try await within("retry \(attempt) reaches queue after status \(body)") {
+                    while await phaseServer.waitingCount("GET /v1/queue") == 0
+                        && (await phone.engine.streamTask) != nil
+                    {
+                        if await phaseServer.waitingCount("GET /v1/account/status") > 0 {
+                            await phaseServer.answerStatus(body)
+                            await phaseServer.releaseNext("GET /v1/account/status")
+                        }
+                        await Task.yield()
+                    }
+                }
+                // Wait for the session's own revocation retry to park on status as well.
+                try await eventually("retry \(attempt) revocation retry parked on status") {
+                    await phaseServer.waitingCount("GET /v1/account/status") > 0
+                }
 
-            #expect(await phaseServer.exact("GET /v1/account/status") - statusBefore == attempt)
-            #expect(await phone.engine.accountState.isReady)
-            #expect(await phone.engine.session?.invalid == false)
-            #expect(await phone.engine.token != nil)
-            #expect(await phone.engine.streamTask != nil)
-            #expect(await phone.engine.endNotice == nil)
-            try #require(await phaseServer.waitingCount("GET /v1/queue") > 0)
+                #expect(await phaseServer.exact("GET /v1/account/status") - statusBefore >= attempt + 1)
+                #expect(await phone.engine.accountState.isReady)
+                #expect(await phone.engine.session?.invalid == false)
+                #expect(await phone.engine.token != nil)
+                #expect(await phone.engine.streamTask != nil)
+                #expect(await phone.engine.endNotice == nil)
+                try #require(await phaseServer.waitingCount("GET /v1/queue") > 0)
 
-            let recorded = Array(sleeps.all.dropFirst(sleepsBefore))
-            try #require(recorded.count == attempt)
-            let lo = MessagesEngine.reconnectDelay(failures: attempt, random: 0)
-            let hi = MessagesEngine.reconnectDelay(failures: attempt, random: 1)
-            #expect(recorded[index] >= lo && recorded[index] <= hi)
+                let recorded = Array(sleeps.all.dropFirst(sleepsBeforeAttempt))
+                try #require(!recorded.isEmpty)
+                let lo = MessagesEngine.reconnectDelay(failures: attempt, random: 0)
+                let hi = MessagesEngine.reconnectDelay(failures: attempt, random: 1)
+                #expect(recorded.allSatisfy { $0 >= lo })
+                #expect(recorded.contains { $0 >= lo && $0 <= hi })
 
-            if index + 1 < bodies.count {
-                await phaseServer.hold("GET /v1/events")
-                await phaseServer.release("GET /v1/queue")
-                try await eventually("retry \(attempt + 1) stream connect held") {
-                    await phaseServer.waitingCount("GET /v1/events") > 0
+                if index + 1 < bodies.count {
+                    await phaseServer.hold("GET /v1/events")
+                    await phaseServer.release("GET /v1/queue")
+                    try await eventually("retry \(attempt + 1) stream connect held") {
+                        await phaseServer.waitingCount("GET /v1/events") > 0
+                    }
                 }
             }
+        } catch {
+            await phaseServer.release("GET /v1/events")
+            await phaseServer.release("GET /v1/queue")
+            await phaseServer.release("GET /v1/account/status")
+            await phone.probe.stop()
+            throw error
         }
 
         let connectsBefore = await phaseServer.streamConnects
+        let appliedBefore = await phone.engine.statusApplied
         await phaseServer.release("GET /v1/queue")
         try await eventually("stream reconnects after non-active 200 statuses") {
             let connected = await phone.probe.connection == .connected
             let opened = await phaseServer.streamConnects > connectsBefore
             return connected && opened
         }
+        // Releasing the parked revocation ask after the 200 stream opened must not end the live session.
+        await phaseServer.release("GET /v1/account/status")
+        try await eventually("parked status ask settled after live reconnect") {
+            await phone.engine.statusApplied > appliedBefore
+        }
         #expect(await phone.engine.accountState.isReady)
+        #expect(await phone.engine.session?.invalid == false)
         #expect(await phone.engine.endNotice == nil)
 
         try await phone.engine.closeForTest()
@@ -1739,7 +1767,8 @@ import Testing
     /// When `/v1/account/status` takes at least `FixedChoices.messagesStreamStableAfter` and
     /// fails after a bare 401 on stream connect, `runStream` must not reset `failures` to 1: no
     /// 200 stream opened, so consecutive retries still climb the reconnect backoff ladder.
-    @Test func streamConnectBare401SlowUnreachableStatusGrowsBackoff() async throws {
+    @Test(.timeLimit(.minutes(2)))
+    func streamConnectBare401SlowUnreachableStatusGrowsBackoff() async throws {
         let phaseServer = FakeServer()
         let clock = TestClock()
         let sleeps = Sleeps()
@@ -1755,46 +1784,62 @@ import Testing
 
         let stream = try await holdNextStreamConnect(phone, on: phaseServer)
         let statusBefore = await phaseServer.exact("GET /v1/account/status")
-        let sleepsBefore = sleeps.all.count
+        await phaseServer.hold("GET /v1/account/status")
+        await phaseServer.refuse("GET /v1/account/status", times: 10, status: 503, code: "unavailable")
 
-        for attempt in 1...2 {
-            await phaseServer.refuse("GET /v1/events", times: 1, status: 401, code: "session_invalid")
-            await phaseServer.hold("GET /v1/account/status")
-            await phaseServer.refuse("GET /v1/account/status", times: 1, status: 503, code: "unavailable")
-            await phaseServer.hold("GET /v1/queue")
+        do {
+            for attempt in 1...2 {
+                let sleepsBeforeAttempt = sleeps.all.count
+                let statusBeforeAttempt = await phaseServer.exact("GET /v1/account/status")
+                await phaseServer.refuse("GET /v1/events", times: 1, status: 401, code: "session_invalid")
+                await phaseServer.hold("GET /v1/queue")
 
-            await phaseServer.release("GET /v1/events")
-            try await eventually("attempt \(attempt) status held") {
-                await phaseServer.waitingCount("GET /v1/account/status") > 0
-            }
-            clock.advance(FixedChoices.messagesStreamStableAfter + 1)
-            await phaseServer.release("GET /v1/account/status")
+                await phaseServer.release("GET /v1/events")
+                try await within("attempt \(attempt) backed off to queue") {
+                    while await phaseServer.waitingCount("GET /v1/queue") == 0
+                        && (await phone.engine.streamTask) != nil
+                    {
+                        if await phaseServer.waitingCount("GET /v1/account/status") > 0 {
+                            clock.advance(FixedChoices.messagesStreamStableAfter + 1)
+                            await phaseServer.releaseNext("GET /v1/account/status")
+                        }
+                        await Task.yield()
+                    }
+                }
+                try await eventually("attempt \(attempt) revocation retry parked on status") {
+                    await phaseServer.waitingCount("GET /v1/account/status") > 0
+                }
+                try #require(await phaseServer.waitingCount("GET /v1/queue") > 0)
+                #expect(await phaseServer.exact("GET /v1/account/status") > statusBeforeAttempt)
+                #expect(await phaseServer.exact("GET /v1/account/status") - statusBefore >= attempt + 1)
 
-            try await eventually("attempt \(attempt) backed off to queue") {
-                let waiting = await phaseServer.waitingCount("GET /v1/queue") > 0
-                let stopped = await phone.engine.streamTask == nil
-                return waiting || stopped
-            }
-            try #require(await phaseServer.waitingCount("GET /v1/queue") > 0)
-            #expect(await phaseServer.exact("GET /v1/account/status") - statusBefore == attempt)
+                let recorded = Array(sleeps.all.dropFirst(sleepsBeforeAttempt))
+                try #require(!recorded.isEmpty)
+                let lo = MessagesEngine.reconnectDelay(failures: attempt, random: 0)
+                let hi = MessagesEngine.reconnectDelay(failures: attempt, random: 1)
+                #expect(recorded.allSatisfy { $0 >= lo })
+                #expect(recorded.contains { $0 >= lo && $0 <= hi })
 
-            let recorded = Array(sleeps.all.dropFirst(sleepsBefore))
-            try #require(recorded.count == attempt)
-            let lo = MessagesEngine.reconnectDelay(failures: attempt, random: 0)
-            let hi = MessagesEngine.reconnectDelay(failures: attempt, random: 1)
-            #expect(recorded[attempt - 1] >= lo && recorded[attempt - 1] <= hi)
-
-            if attempt < 2 {
-                await phaseServer.hold("GET /v1/events")
-                await phaseServer.release("GET /v1/queue")
-                try await eventually("attempt \(attempt + 1) stream connect held") {
-                    await phaseServer.waitingCount("GET /v1/events") > 0
+                if attempt < 2 {
+                    await phaseServer.hold("GET /v1/events")
+                    await phaseServer.release("GET /v1/queue")
+                    try await eventually("attempt \(attempt + 1) stream connect held") {
+                        await phaseServer.waitingCount("GET /v1/events") > 0
+                    }
                 }
             }
+        } catch {
+            await phone.engine.setActive(false)
+            await phaseServer.release("GET /v1/events")
+            await phaseServer.release("GET /v1/queue")
+            await phaseServer.release("GET /v1/account/status")
+            await phone.probe.stop()
+            throw error
         }
 
         await phone.engine.setActive(false)
         await phaseServer.release("GET /v1/queue")
+        await phaseServer.release("GET /v1/account/status")
         try await awaitTask("stream to end", stream)
         try await phone.engine.closeForTest()
         await phone.probe.stop()
@@ -2580,6 +2625,29 @@ import Testing
         await #expect(throws: MessagesError.server(code: "keychain")) {
             try await relaunched.engine.signOut()
         }
+        // Authenticated operations with no local token in memory fail locally with `.notSignedIn`
+        // without ending the session or showing Sign In Again (A4).
+        let deletesBefore = await phaseServer.exact("POST /v1/account/delete")
+        await #expect(throws: MessagesError.notSignedIn) {
+            try await relaunched.engine.deleteAccount()
+        }
+        await #expect(throws: MessagesError.notSignedIn) {
+            _ = try await relaunched.engine.checkHandle("ana")
+        }
+        _ = try await within("send while .session unreadable does not end session") {
+            await relaunched.send("hello", in: ID16.random().uuidString)
+        }
+        #expect(await phaseServer.exact("POST /v1/account/delete") == deletesBefore)
+        #expect(await relaunched.engine.sessionItemUnreadable == true)
+        #expect(await relaunched.engine.session?.invalid == false)
+        #expect(await relaunched.engine.endNotice == nil)
+        if case .settingUp(let shownAfterAuthed) = await relaunched.engine.accountState {
+            #expect(shownAfterAuthed.id == account.uuidString)
+        } else {
+            Issue.record("expected .settingUp after authed calls with unreadable .session")
+        }
+        #expect(!sawSignInAgain.isSet)
+
         await relaunched.engine.setActive(true)
         await relaunched.engine.checkEndedAccount()
         #expect(await relaunched.engine.session?.invalid == false)
@@ -2625,6 +2693,76 @@ import Testing
 
         try await relaunched.engine.closeForTest()
         await relaunched.probe.stop()
+
+        // A scan-joined phone with `.session` unreadable: authed actions fail locally without
+        // ending the session, revoking its joined key, or showing Sign In Again (A4).
+        do {
+            let joinServer = FakeServer()
+            let joinDir = FileManager.default.temporaryDirectory.appending(path: "plain-f2-unreadable-joined-\(UUID().uuidString)")
+            defer { try? FileManager.default.removeItem(at: joinDir) }
+
+            let (owner, joined, joinAccount) = try await joinedPhoneByScan(directory: joinDir, on: joinServer)
+            let joinedPublicKey = try #require(try joined.secrets.localAccountKey(joinAccount)?.key.publicKey)
+            let joinSecrets = joined.secrets
+            #expect(try joinSecrets.localAccountKey(joinAccount)?.provenance == .joined)
+            #expect(await joined.engine.session?.joinCheckpointKey == joinedPublicKey.hex)
+            try await joined.engine.closeForTest()
+            await joined.probe.stop()
+
+            joinSecrets.refusesRead = refuseSessionRead
+            let relaunchedJoined = await TestDevice.make(
+                transport: joinServer, baseURL: Self.base, secret: "x", secrets: joinSecrets,
+                directory: joinDir, cloud: InMemorySecretStore(), keyWait: 0.1
+            )
+            let sawJoinedSignInAgain = Flag()
+            let joinedWatcher = Task {
+                for await event in relaunchedJoined.engine.events() {
+                    if case .account(.signInAgain) = event { sawJoinedSignInAgain.set() }
+                }
+            }
+            defer { joinedWatcher.cancel() }
+
+            await relaunchedJoined.engine.boot()
+            #expect(await relaunchedJoined.engine.sessionItemUnreadable == true)
+            #expect(await relaunchedJoined.engine.token == nil)
+
+            await #expect(throws: MessagesError.notSignedIn) {
+                try await relaunchedJoined.engine.deleteAccount()
+            }
+            await #expect(throws: MessagesError.notSignedIn) {
+                _ = try await relaunchedJoined.engine.checkHandle("ana")
+            }
+            _ = try await within("joined send while .session unreadable") {
+                await relaunchedJoined.send("hello", in: ID16.random().uuidString)
+            }
+
+            #expect(await relaunchedJoined.engine.session?.invalid == false)
+            #expect(await relaunchedJoined.engine.endNotice == nil)
+            #expect(!sawJoinedSignInAgain.isSet)
+            if case .settingUp(let shown) = await relaunchedJoined.engine.accountState {
+                #expect(shown.id == joinAccount.uuidString)
+            } else {
+                Issue.record("expected .settingUp on joined phone with unreadable .session")
+            }
+            #expect(try joinSecrets.localAccountKey(joinAccount)?.provenance == .joined)
+            #expect(try joinSecrets.localAccountKey(joinAccount)?.key.publicKey == joinedPublicKey)
+            #expect(await relaunchedJoined.engine.session?.joinRevoked == nil)
+            #expect(await relaunchedJoined.engine.session?.joinCheckpointKey == joinedPublicKey.hex)
+
+            joinSecrets.refusesRead = nil
+            await relaunchedJoined.engine.setActive(true)
+            try await eventually("joined phone ready after .session read succeeds") {
+                await relaunchedJoined.probe.account.isReady
+            }
+            #expect(await relaunchedJoined.engine.holdsJoinedKey() == true)
+            #expect(await relaunchedJoined.engine.session?.invalid == false)
+            #expect(!sawJoinedSignInAgain.isSet)
+
+            try await relaunchedJoined.engine.closeForTest()
+            await relaunchedJoined.probe.stop()
+            try await owner.engine.closeForTest()
+            await owner.probe.stop()
+        }
     }
 
     /// F4 (design §7, r1-12, feedback c): with an older check credential present, a `.keepCheck`
@@ -2858,5 +2996,806 @@ import Testing
             try await recovered2.engine.closeForTest()
             await recovered2.probe.stop()
         }
+    }
+
+    // MARK: Review round 1 lifecycle and revocation fixes (C1, C3/A3, C4, C6/A5, A7)
+
+    /// C1 (F1/F5): a held Delete Account success released after stream-driven `account_deleted`
+    /// failed to unlink `messages.sqlite` must preserve `localErased = false` on the pending-delete
+    /// record, keep store open and another account's sign-in blocked while the DB survives, and
+    /// let the next start finish erasing the folder before another account adopts it.
+    @Test(.timeLimit(.minutes(2)))
+    func aLateDeleteAccountSuccessNeverClearsAnIncompleteDatabaseErase() async throws {
+        let phaseServer = FakeServer()
+        let directory = FileManager.default.temporaryDirectory.appending(path: "plain-c1-late-delete-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let secrets = InMemorySecretStore()
+        let cloud = InMemorySecretStore()
+        let phone = await TestDevice.make(
+            transport: phaseServer, baseURL: Self.base, secret: "x", secrets: secrets,
+            directory: directory, cloud: cloud, keyWait: 0.1
+        )
+        try await phone.signUp(name: "ana", handle: "ana")
+        try await eventually("stream connected and quiet") {
+            let connected = await phone.probe.connection == .connected
+            let syncs = await phone.engine.accountDataSyncs == 0
+            let history = await phone.engine.historyReading == false
+            let settings = await phone.engine.settingsSyncing == false
+            let profile = await phone.engine.profileSyncing == false
+            let unreadDone = await phone.engine.photoCheckAt != nil
+            return connected && syncs && history && settings && profile && unreadDone
+        }
+        let accountA = try #require(ID16(uuidString: await phone.accountID))
+        let storeFile = directory.appending(path: "messages.sqlite")
+        let pendingDeletesFile = directory.appending(path: "pending-deletes.json")
+        #expect(FileManager.default.fileExists(atPath: storeFile.path))
+
+        await phaseServer.holdAnswers("/v1/account/delete")
+        let deleteA = Task { try await phone.engine.deleteAccount() }
+
+        do {
+            try await eventually("A's deleteAccount answer held") {
+                await phaseServer.answersWaiting("/v1/account/delete") == 1
+            }
+            // Stream reports `account_deleted` while removing `messages.sqlite` fails.
+            await phone.engine.setStoreFileRemoveFails(true)
+            await phaseServer.endStreams(with: "revoked")
+            try await eventually("stream-driven deletion leaves localErased false") {
+                let signedOut = await phone.engine.accountState == .signedOut
+                let sessionCleared = await phone.engine.session == nil
+                let debt = (try? await phone.engine.readPendingDeletes())?[accountA]
+                return signedOut && sessionCleared
+                    && debt == AccountLifecycle.PendingDelete(scope: .wholeVault, localErased: false, secretsDeleted: true)
+            }
+            #expect(FileManager.default.fileExists(atPath: storeFile.path))
+            #expect(FileManager.default.fileExists(atPath: pendingDeletesFile.path))
+        } catch {
+            await phaseServer.releaseAnswers("/v1/account/delete")
+            deleteA.cancel()
+            await phone.probe.stop()
+            throw error
+        }
+
+        // Release the stale HTTP 200 answer from `deleteAccount()`: it must never overwrite
+        // `localErased = false` with `true` or drop the pending-delete record.
+        await phaseServer.releaseAnswers("/v1/account/delete")
+        try await within("late deleteAccount finishes without clearing localErased") {
+            try await deleteA.value
+        }
+
+        #expect(
+            try await phone.engine.readPendingDeletes()[accountA]
+                == AccountLifecycle.PendingDelete(scope: .wholeVault, localErased: false, secretsDeleted: true)
+        )
+        #expect(FileManager.default.fileExists(atPath: storeFile.path))
+        #expect(FileManager.default.fileExists(atPath: pendingDeletesFile.path))
+        #expect(await phone.engine.accountState == .signedOut)
+
+        // While the old database remains unremoved, neither store open nor another account's
+        // sign-in may open A's surviving database.
+        await #expect(throws: MessagesError.server(code: "keychain")) {
+            _ = try await phone.engine.openStore()
+        }
+        await #expect(throws: MessagesError.server(code: "keychain")) {
+            try await phone.engine.signInForDevelopment(name: "ben")
+        }
+        #expect(await phone.engine.session == nil)
+        #expect(await phone.engine.store == nil)
+        #expect(FileManager.default.fileExists(atPath: storeFile.path))
+        try await phone.engine.closeForTest()
+        await phone.probe.stop()
+
+        // Next start (with file removal working) finishes the erase, then B signs in cleanly.
+        let restarted = await TestDevice.make(
+            transport: phaseServer, baseURL: Self.base, secret: "x", secrets: secrets,
+            directory: directory, cloud: cloud, keyWait: 0.1
+        )
+        await restarted.engine.boot()
+        await restarted.engine.checkEndedAccount()
+        #expect(!FileManager.default.fileExists(atPath: storeFile.path))
+        #expect(!FileManager.default.fileExists(atPath: pendingDeletesFile.path))
+        #expect(try await restarted.engine.readPendingDeletes().isEmpty)
+        #expect(await restarted.engine.accountState == .signedOut)
+
+        try await within("ben signs up after erase finishes") {
+            try await restarted.signUp(name: "ben", handle: "ben")
+        }
+        #expect(await restarted.engine.accountState.isReady)
+        #expect(await restarted.engine.session?.accountID != accountA.uuidString)
+
+        try await restarted.engine.closeForTest()
+        await restarted.probe.stop()
+    }
+
+    /// C3 / A3 (hole 3): on an inactive engine with no stream, a drain bare 401 followed by HTTP
+    /// 503, HTTP 429 (with `retry_after_s`), or a malformed / missing-state / unknown-state 200
+    /// status body keeps the revocation obligation and retries `/v1/account/status` by itself with
+    /// backoff until a conclusive answer arrives.
+    @Test(.timeLimit(.minutes(2)))
+    func aBare401FromADrainWithNoStreamRetriesOn503429AndMalformedStatus() async throws {
+        // 1. HTTP 503 then conclusive `device_removed`.
+        do {
+            let phaseServer = FakeServer()
+            let sleeps = Sleeps()
+            let fastSleep: @Sendable (TimeInterval) async -> Void = { seconds in
+                sleeps.record(seconds)
+                await Task.yield()
+            }
+            let phone = await TestDevice.make(
+                transport: phaseServer, baseURL: Self.base, secret: "x", sleep: fastSleep, cloud: InMemorySecretStore()
+            )
+            try await phone.signUp(name: "ana", handle: "ana")
+            let deviceID = try #require(await phone.engine.own?.device)
+            try await phone.engine.closeForTest()
+            #expect(await phone.engine.active == false)
+            #expect(await phone.engine.streamTask == nil)
+
+            await phaseServer.endSessions(of: [deviceID], except: nil, reason: "device_removed")
+            await phaseServer.refuse("GET /v1/queue", times: 1, status: 401, code: "session_invalid")
+            await phaseServer.refuse("GET /v1/account/status", times: 1, status: 503, code: "unavailable")
+            let statusBefore = await phaseServer.exact("GET /v1/account/status")
+            let queueBefore = await phaseServer.exact("GET /v1/queue")
+            let connectsBefore = await phaseServer.count("STREAM /v1/events")
+            let sleepsBefore = sleeps.all.count
+
+            _ = try await within("503: send triggering drainQueue") {
+                await phone.send("hello", in: ID16.random().uuidString)
+            }
+            try await eventually("503: session ends from self-retried status ask") {
+                let engineEnded = await phone.engine.accountState == .signInAgain
+                let probeEnded = await phone.probe.account == .signInAgain
+                return engineEnded && probeEnded
+            }
+
+            #expect(await phaseServer.exact("GET /v1/queue") - queueBefore == 1)
+            #expect(await phaseServer.exact("GET /v1/account/status") - statusBefore == 2)
+            #expect(await phaseServer.count("STREAM /v1/events") == connectsBefore)
+            #expect(await phone.engine.active == false)
+            #expect(await phone.engine.streamTask == nil)
+            #expect(await phone.engine.endNotice == .removed)
+            #expect(await phone.probe.sessionEnd == .removed)
+            #expect(await phone.engine.token == nil)
+            let recorded = Array(sleeps.all.dropFirst(sleepsBefore))
+            try #require(recorded.count == 1)
+            let lo = MessagesEngine.reconnectDelay(failures: 1, random: 0)
+            let hi = MessagesEngine.reconnectDelay(failures: 1, random: 1)
+            #expect(recorded[0] >= lo && recorded[0] <= hi)
+
+            await phone.probe.stop()
+        }
+
+        // 2. HTTP 429 with `retry_after_s: 17` respects backoff, then conclusive `device_removed`.
+        do {
+            let phaseServer = FakeServer()
+            let sleeps = Sleeps()
+            let fastSleep: @Sendable (TimeInterval) async -> Void = { seconds in
+                sleeps.record(seconds)
+                await Task.yield()
+            }
+            let phone = await TestDevice.make(
+                transport: phaseServer, baseURL: Self.base, secret: "x", sleep: fastSleep, cloud: InMemorySecretStore()
+            )
+            try await phone.signUp(name: "ana", handle: "ana")
+            let deviceID = try #require(await phone.engine.own?.device)
+            try await phone.engine.closeForTest()
+
+            await phaseServer.endSessions(of: [deviceID], except: nil, reason: "device_removed")
+            await phaseServer.refuse("GET /v1/queue", times: 1, status: 401, code: "session_invalid")
+            await phaseServer.refuse("GET /v1/account/status", times: 1, status: 429, code: "rate_limited", retryAfter: 17)
+            let statusBefore = await phaseServer.exact("GET /v1/account/status")
+            let queueBefore = await phaseServer.exact("GET /v1/queue")
+            let connectsBefore = await phaseServer.count("STREAM /v1/events")
+            let sleepsBefore = sleeps.all.count
+
+            _ = try await within("429: send triggering drainQueue") {
+                await phone.send("hello", in: ID16.random().uuidString)
+            }
+            try await eventually("429: session ends from self-retried status ask") {
+                let engineEnded = await phone.engine.accountState == .signInAgain
+                let probeEnded = await phone.probe.account == .signInAgain
+                return engineEnded && probeEnded
+            }
+
+            #expect(await phaseServer.exact("GET /v1/queue") - queueBefore == 1)
+            #expect(await phaseServer.exact("GET /v1/account/status") - statusBefore == 2)
+            #expect(await phaseServer.count("STREAM /v1/events") == connectsBefore)
+            #expect(await phone.engine.endNotice == .removed)
+            #expect(await phone.probe.sessionEnd == .removed)
+            let recorded = Array(sleeps.all.dropFirst(sleepsBefore))
+            try #require(recorded.count == 1)
+            #expect(recorded[0] >= 17, "429 retry must respect retry_after_s")
+
+            await phone.probe.stop()
+        }
+
+        // 3. Malformed JSON body, empty object, and unknown state each keep retrying with growing
+        // backoff until a conclusive `device_removed` arrives.
+        do {
+            let phaseServer = FakeServer()
+            let sleeps = Sleeps()
+            let fastSleep: @Sendable (TimeInterval) async -> Void = { seconds in
+                sleeps.record(seconds)
+                await Task.yield()
+            }
+            let phone = await TestDevice.make(
+                transport: phaseServer, baseURL: Self.base, secret: "x", sleep: fastSleep, cloud: InMemorySecretStore()
+            )
+            try await phone.signUp(name: "ana", handle: "ana")
+            let deviceID = try #require(await phone.engine.own?.device)
+            try await phone.engine.closeForTest()
+
+            await phaseServer.hold("GET /v1/account/status")
+            await phaseServer.refuse("GET /v1/queue", times: 1, status: 401, code: "session_invalid")
+            await phaseServer.garble("GET /v1/account/status", times: 1)
+            let statusBefore = await phaseServer.exact("GET /v1/account/status")
+            let queueBefore = await phaseServer.exact("GET /v1/queue")
+            let connectsBefore = await phaseServer.count("STREAM /v1/events")
+            let sleepsBefore = sleeps.all.count
+
+            let sendTask = Task { await phone.send("hello", in: ID16.random().uuidString) }
+            do {
+                // Attempt 1: malformed JSON ("not json").
+                try await eventually("malformed status ask 1 held") {
+                    await phaseServer.waitingCount("GET /v1/account/status") == 1
+                }
+                await phaseServer.releaseNext("GET /v1/account/status")
+                try await eventually("self-retry 1 parked after malformed body") {
+                    let waiting = await phaseServer.waitingCount("GET /v1/account/status") == 1
+                    let slept = sleeps.all.count - sleepsBefore == 1
+                    return waiting && slept
+                }
+                #expect(await phone.engine.accountState.isReady)
+                #expect(await phone.engine.session?.invalid == false)
+                #expect(await phone.engine.endNotice == nil)
+                let sleep1 = sleeps.all[sleepsBefore]
+                #expect(
+                    sleep1 >= MessagesEngine.reconnectDelay(failures: 1, random: 0)
+                        && sleep1 <= MessagesEngine.reconnectDelay(failures: 1, random: 1)
+                )
+
+                // Attempt 2: missing state (`{}`).
+                await phaseServer.answerStatus("{}")
+                await phaseServer.releaseNext("GET /v1/account/status")
+                try await eventually("self-retry 2 parked after missing state") {
+                    let waiting = await phaseServer.waitingCount("GET /v1/account/status") == 1
+                    let slept = sleeps.all.count - sleepsBefore == 2
+                    return waiting && slept
+                }
+                #expect(await phone.engine.accountState.isReady)
+                #expect(await phone.engine.endNotice == nil)
+                let sleep2 = sleeps.all[sleepsBefore + 1]
+                #expect(
+                    sleep2 >= MessagesEngine.reconnectDelay(failures: 2, random: 0)
+                        && sleep2 <= MessagesEngine.reconnectDelay(failures: 2, random: 1)
+                )
+
+                // Attempt 3: unknown state (`{"state":"unknown"}`).
+                await phaseServer.answerStatus("{\"state\":\"unknown\"}")
+                await phaseServer.releaseNext("GET /v1/account/status")
+                try await eventually("self-retry 3 parked after unknown state") {
+                    let waiting = await phaseServer.waitingCount("GET /v1/account/status") == 1
+                    let slept = sleeps.all.count - sleepsBefore == 3
+                    return waiting && slept
+                }
+                #expect(await phone.engine.accountState.isReady)
+                #expect(await phone.engine.endNotice == nil)
+                let sleep3 = sleeps.all[sleepsBefore + 2]
+                #expect(
+                    sleep3 >= MessagesEngine.reconnectDelay(failures: 3, random: 0)
+                        && sleep3 <= MessagesEngine.reconnectDelay(failures: 3, random: 1)
+                )
+
+                // Attempt 4: conclusive `device_removed` ends the session.
+                await phaseServer.endSessions(of: [deviceID], except: nil, reason: "device_removed")
+                await phaseServer.release("GET /v1/account/status")
+                try await eventually("session ends after conclusive status on attempt 4") {
+                    let engineEnded = await phone.engine.accountState == .signInAgain
+                    let probeEnded = await phone.probe.account == .signInAgain
+                    return engineEnded && probeEnded
+                }
+            } catch {
+                await phaseServer.release("GET /v1/account/status")
+                sendTask.cancel()
+                await phone.probe.stop()
+                throw error
+            }
+
+            _ = try await within("send task settles") { await sendTask.value }
+            #expect(await phaseServer.exact("GET /v1/queue") - queueBefore == 1)
+            #expect(await phaseServer.exact("GET /v1/account/status") - statusBefore == 4)
+            #expect(await phaseServer.count("STREAM /v1/events") == connectsBefore)
+            #expect(await phone.engine.active == false)
+            #expect(await phone.engine.streamTask == nil)
+            #expect(await phone.engine.endNotice == .removed)
+            #expect(await phone.probe.sessionEnd == .removed)
+            #expect(await phone.engine.token == nil)
+
+            await phone.probe.stop()
+        }
+    }
+
+    /// C4 (hole 1): a scan-joined phone whose best-effort `POST /v1/queue/ack` is the first and
+    /// only request to receive `device_removed` immediately revokes its joined key, drops its join
+    /// checkpoint, and ends the session, so a subsequent same-account sign-in never reuses the
+    /// joined key.
+    @Test(.timeLimit(.minutes(2)))
+    func aJoinedPhoneReceivingDeviceRemovedOnQueueAckRevokesItsKey() async throws {
+        let phaseServer = FakeServer()
+        let directory = FileManager.default.temporaryDirectory.appending(path: "plain-c4-ack-revoked-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let (owner, joined, account) = try await joinedPhoneByScan(directory: directory, on: phaseServer)
+        let joinedDevice = try #require(await joined.engine.own?.device)
+        let joinedPublicKey = try #require(try joined.secrets.localAccountKey(account)?.key.publicKey)
+        #expect(try joined.secrets.localAccountKey(account)?.provenance == .joined)
+        #expect(await joined.engine.session?.joinCheckpointKey == joinedPublicKey.hex)
+        #expect(await joined.engine.session?.joinCheckpointVersion != nil)
+        try await joined.engine.closeForTest()
+
+        // Peer queues one DM row to `joinedDevice` while `joined` has no stream running.
+        let ben = await TestDevice.make(
+            transport: phaseServer, baseURL: Self.base, secret: "x", cloud: InMemorySecretStore()
+        )
+        try await ben.signUp(name: "ben", handle: "ben")
+        try await ben.engine.closeForTest()
+        _ = try await ben.engine.openConversation(withAccount: account.uuidString)
+
+        await phaseServer.hold("POST /v1/queue/ack")
+        let queueBefore = await phaseServer.exact("GET /v1/queue")
+        let ackBefore = await phaseServer.exact("POST /v1/queue/ack")
+        let drainTask = Task { await joined.engine.drainQueue() }
+        let statusAtRemoval: Int
+
+        do {
+            try await eventually("queue ack held after committing row") {
+                await phaseServer.waitingCount("POST /v1/queue/ack") == 1
+            }
+            statusAtRemoval = await phaseServer.exact("GET /v1/account/status")
+            await phaseServer.endSessions(of: [joinedDevice], except: nil, reason: "device_removed")
+        } catch {
+            await phaseServer.release("POST /v1/queue/ack")
+            drainTask.cancel()
+            await ben.probe.stop()
+            await joined.probe.stop()
+            try await owner.engine.closeForTest()
+            await owner.probe.stop()
+            throw error
+        }
+
+        await phaseServer.release("POST /v1/queue/ack")
+        let drained = try await within("drainQueue finishes after ack device_removed") {
+            await drainTask.value
+        }
+
+        #expect(!drained)
+        #expect(await phaseServer.exact("GET /v1/queue") - queueBefore == 1)
+        #expect(await phaseServer.exact("POST /v1/queue/ack") - ackBefore == 1)
+        #expect(await phaseServer.exact("GET /v1/account/status") == statusAtRemoval)
+        #expect(await joined.engine.accountState == .signInAgain)
+        #expect(await joined.engine.endNotice == .removed)
+        #expect(await joined.engine.token == nil)
+        #expect(try joined.secrets.read(.localAccountKey(account)) == nil)
+        #expect(await joined.engine.session?.joinCheckpointVersion == nil)
+        #expect(await joined.engine.session?.joinCheckpointHash == nil)
+        #expect(await joined.engine.session?.joinCheckpointKey == nil)
+        #expect(await joined.engine.session?.joinRevoked == joinedPublicKey.hex)
+        #expect(await joined.engine.holdsJoinedKey() == false)
+        #expect(await joined.engine.ownAccountKey(account) == nil)
+
+        // Same-account sign-in must not enroll with or reuse the revoked joined key.
+        let enrollsBefore = await phaseServer.exact("POST /v1/devices")
+        try await within("same-account sign-in after ack revocation") {
+            try await joined.engine.signInForDevelopment(name: "ana")
+        }
+        try await eventually("same-account sign-in asks for key") {
+            await joined.probe.setupStep == .keyMissing
+        }
+        #expect(await phaseServer.exact("POST /v1/devices") == enrollsBefore)
+        #expect(await !joined.engine.accountState.isReady)
+        #expect(await joined.engine.holdsJoinedKey() == false)
+        #expect(await joined.engine.session?.joinRevoked == joinedPublicKey.hex)
+
+        try await joined.engine.closeForTest()
+        await joined.probe.stop()
+        await ben.probe.stop()
+        try await owner.engine.closeForTest()
+        await owner.probe.stop()
+    }
+
+    /// C6 / A5: an ordinary account switch A -> B when `messages.sqlite` removal fails must abort
+    /// adoption, persist the folder-erase obligation across restart, block store open and B's
+    /// adoption while the failure holds, and let B adopt into a clean folder once removal works.
+    @Test(.timeLimit(.minutes(2)))
+    func anAccountSwitchWithFailedStoreRemovalNeverAdoptsIntoOldDatabase() async throws {
+        let phaseServer = FakeServer()
+        let directory = FileManager.default.temporaryDirectory.appending(path: "plain-c6-switch-remove-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let secrets = InMemorySecretStore()
+        let cloud = InMemorySecretStore()
+        let phone = await TestDevice.make(
+            transport: phaseServer, baseURL: Self.base, secret: "x", secrets: secrets,
+            directory: directory, cloud: cloud, keyWait: 0.1
+        )
+        try await phone.signUp(name: "ana", handle: "ana")
+        let accountA = try #require(ID16(uuidString: await phone.accountID))
+
+        let cora = await TestDevice.make(
+            transport: phaseServer, baseURL: Self.base, secret: "x", cloud: InMemorySecretStore()
+        )
+        try await cora.signUp(name: "cora", handle: "cora")
+        try await cora.engine.closeForTest()
+        _ = try await phone.engine.openConversation(withAccount: await cora.accountID)
+
+        let storeFile = directory.appending(path: "messages.sqlite")
+        let pendingEraseFile = directory.appending(path: "pending-folder-erase")
+        #expect(FileManager.default.fileExists(atPath: storeFile.path))
+        try await phone.engine.closeForTest()
+
+        // Sign in as B -> switch confirmation pending for A.
+        await #expect(throws: MessagesError.differentAccount) {
+            try await phone.engine.signInForDevelopment(name: "ben")
+        }
+        #expect(await phone.engine.pendingSwitch != nil)
+        #expect(await phone.engine.session?.accountID == accountA.uuidString)
+
+        // Confirm switch while `messages.sqlite` cannot be removed: adoption must abort.
+        await phone.engine.setStoreFileRemoveFails(true)
+        await #expect(throws: MessagesError.server(code: "keychain")) {
+            try await phone.engine.confirmAccountSwitch()
+        }
+        #expect(await phone.engine.session == nil)
+        #expect(await phone.engine.store == nil)
+        #expect(await phone.engine.accountState == .signedOut)
+        #expect(await phone.engine.hasPendingFolderErase() == true)
+        #expect(FileManager.default.fileExists(atPath: storeFile.path))
+        #expect(FileManager.default.fileExists(atPath: pendingEraseFile.path))
+
+        await #expect(throws: MessagesError.server(code: "keychain")) {
+            _ = try await phone.engine.openStore()
+        }
+        await #expect(throws: MessagesError.server(code: "keychain")) {
+            try await phone.engine.signInForDevelopment(name: "ben")
+        }
+        #expect(await phone.engine.session == nil)
+        #expect(await phone.engine.store == nil)
+        try await phone.engine.closeForTest()
+        await phone.probe.stop()
+
+        // Across a restart with file removal still failing, the folder-erase obligation still
+        // blocks store open and B's adoption.
+        let blocked = await TestDevice.make(
+            transport: phaseServer, baseURL: Self.base, secret: "x", secrets: secrets,
+            directory: directory, cloud: cloud, keyWait: 0.1
+        )
+        await blocked.engine.setStoreFileRemoveFails(true)
+        await blocked.engine.boot()
+        await blocked.engine.checkEndedAccount()
+        #expect(await blocked.engine.accountState == .signedOut)
+        #expect(await blocked.engine.hasPendingFolderErase() == true)
+        #expect(FileManager.default.fileExists(atPath: storeFile.path))
+        #expect(FileManager.default.fileExists(atPath: pendingEraseFile.path))
+        await #expect(throws: MessagesError.server(code: "keychain")) {
+            _ = try await blocked.engine.openStore()
+        }
+        await #expect(throws: MessagesError.server(code: "keychain")) {
+            try await blocked.engine.signInForDevelopment(name: "ben")
+        }
+        #expect(await blocked.engine.session == nil)
+        try await blocked.engine.closeForTest()
+        await blocked.probe.stop()
+
+        // Once the removal failure clears, B adopts into a freshly cleared folder with none of A's rows.
+        let recovered = await TestDevice.make(
+            transport: phaseServer, baseURL: Self.base, secret: "x", secrets: secrets,
+            directory: directory, cloud: cloud, keyWait: 0.1
+        )
+        await recovered.engine.boot()
+        try await within("ben adopts into cleared folder") {
+            try await recovered.signUp(name: "ben", handle: "ben")
+        }
+        let accountB = try #require(ID16(uuidString: await recovered.accountID))
+        #expect(accountB != accountA)
+        #expect(await recovered.engine.accountState.isReady)
+        #expect(await recovered.engine.hasPendingFolderErase() == false)
+        #expect(!FileManager.default.fileExists(atPath: pendingEraseFile.path))
+
+        let storeB = try #require(await recovered.engine.store)
+        let dbAccountID = try await storeB.read { db in
+            try String.fetchOne(db, sql: "SELECT account_id FROM account WHERE id = 1")
+        }
+        let dbConversations = try await storeB.read { db in
+            try db.int("SELECT COUNT(*) FROM conversation") ?? -1
+        }
+        #expect(dbAccountID == accountB.uuidString)
+        #expect(dbConversations == 0, "B's clean database must not contain A's conversations")
+
+        try await recovered.engine.closeForTest()
+        await recovered.probe.stop()
+        await cora.probe.stop()
+    }
+
+    /// C6 / A5 (defense in depth): even without a pending-folder-erase marker, `openStore` and
+    /// `enroll` independently reject a `messages.sqlite` whose `account` row belongs to another
+    /// account without upserting over it.
+    @Test(.timeLimit(.minutes(2)))
+    func openStoreAndEnrollmentRejectDatabaseBelongingToAnotherAccount() async throws {
+        let phaseServer = FakeServer()
+        let directory = FileManager.default.temporaryDirectory.appending(path: "plain-c6-mismatch-store-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let phoneA = await TestDevice.make(
+            transport: phaseServer, baseURL: Self.base, secret: "x",
+            directory: directory, cloud: InMemorySecretStore(), keyWait: 0.1
+        )
+        try await phoneA.signUp(name: "ana", handle: "ana")
+        let accountA = try #require(ID16(uuidString: await phoneA.accountID))
+
+        let cora = await TestDevice.make(
+            transport: phaseServer, baseURL: Self.base, secret: "x", cloud: InMemorySecretStore()
+        )
+        try await cora.signUp(name: "cora", handle: "cora")
+        try await cora.engine.closeForTest()
+        _ = try await phoneA.engine.openConversation(withAccount: await cora.accountID)
+        try await phoneA.engine.closeForTest()
+        await phoneA.probe.stop()
+
+        // Leave A's `messages.sqlite` in place while removing `session.json` (no pending-folder-erase marker).
+        try FileManager.default.removeItem(at: directory.appending(path: "session.json"))
+        #expect(FileManager.default.fileExists(atPath: directory.appending(path: "messages.sqlite").path))
+
+        let phoneB = await TestDevice.make(
+            transport: phaseServer, baseURL: Self.base, secret: "x",
+            directory: directory, cloud: InMemorySecretStore(), keyWait: 0.1
+        )
+        await phoneB.engine.boot()
+        try await within("ben signs in before handle") {
+            try await phoneB.engine.signInForDevelopment(name: "ben")
+        }
+        let accountB = try #require(ID16(uuidString: await phoneB.accountID))
+        #expect(accountB != accountA)
+
+        // Both explicit and implicit `openStore` reject A's database.
+        await #expect(throws: MessagesError.server(code: "store_account_mismatch")) {
+            _ = try await phoneB.engine.openStore(expectedAccount: accountB)
+        }
+        await #expect(throws: MessagesError.server(code: "store_account_mismatch")) {
+            _ = try await phoneB.engine.openStore()
+        }
+
+        // Setting handle triggers enrollment, which must refuse A's database rather than upserting over it.
+        try await within("ben sets handle against foreign store") {
+            try await phoneB.engine.setHandle("ben")
+        }
+        await phoneB.engine.setActive(false)
+        #expect(await phoneB.engine.store == nil)
+        #expect(await phoneB.engine.session?.enrolled == false)
+        #expect(await !phoneB.engine.accountState.isReady)
+
+        await #expect(throws: MessagesError.server(code: "store_account_mismatch")) {
+            try await phoneB.engine.enroll(replaceKey: false)
+        }
+        #expect(await phoneB.engine.store == nil)
+        #expect(await phoneB.engine.session?.enrolled == false)
+
+        try await phoneB.engine.closeForTest()
+        await phoneB.probe.stop()
+        await cora.probe.stop()
+
+        // Directly inspect `messages.sqlite`: A's account row and conversation are untouched.
+        let inspect = try MessagesStore.open(directory: directory)
+        defer { inspect.close() }
+        #expect(try inspect.storedAccountID() == accountA.uuidString)
+        let conversations = try await inspect.read { db in try db.int("SELECT COUNT(*) FROM conversation") ?? 0 }
+        #expect(conversations == 1)
+    }
+
+    /// A7: a sign-in answer for A held while the user signs out is stale when released: A is not
+    /// adopted, local state stays signed out, and the orphaned server token is signed out (or kept
+    /// as a pending sign-out when the server is unreachable).
+    @Test(.timeLimit(.minutes(2)))
+    func aHeldSignInAnswerReleasedAfterSignOutIsNotAdopted() async throws {
+        // 1. Server reachable: stale sign-in returns without effect and signs out the orphan token.
+        do {
+            let phaseServer = FakeServer()
+            let directory = FileManager.default.temporaryDirectory.appending(path: "plain-a7-stale-signin-\(UUID().uuidString)")
+            defer { try? FileManager.default.removeItem(at: directory) }
+
+            let secrets = InMemorySecretStore()
+            let cloud = InMemorySecretStore()
+            let phone = await TestDevice.make(
+                transport: phaseServer, baseURL: Self.base, secret: "x", secrets: secrets,
+                directory: directory, cloud: cloud, keyWait: 0.1
+            )
+            try await phone.signUp(name: "ana", handle: "ana")
+            try await phone.engine.closeForTest()
+
+            await phaseServer.holdAnswers("/v1/auth/dev")
+            let signInA = Task { try await phone.engine.signInForDevelopment(name: "ana") }
+
+            do {
+                try await eventually("sign-in answer for A held") {
+                    await phaseServer.answersWaiting("/v1/auth/dev") == 1
+                }
+                try await within("sign out A while sign-in answer is held") {
+                    try await phone.engine.signOut()
+                    await phone.engine.leavingTask?.value
+                }
+                #expect(await phone.engine.accountState == .signedOut)
+                #expect(await phone.engine.session == nil)
+            } catch {
+                await phaseServer.releaseAnswers("/v1/auth/dev")
+                signInA.cancel()
+                await phone.probe.stop()
+                throw error
+            }
+
+            let signOutsBefore = await phaseServer.exact("POST /v1/auth/sign-out")
+            await phaseServer.releaseAnswers("/v1/auth/dev")
+            try await within("stale sign-in returns without adopting A") {
+                try await signInA.value
+            }
+
+            #expect(await phone.engine.accountState == .signedOut)
+            #expect(await phone.engine.session == nil)
+            #expect(await phone.engine.token == nil)
+            #expect(await phone.engine.store == nil)
+            #expect(!FileManager.default.fileExists(atPath: directory.appending(path: "session.json").path))
+            #expect(try secrets.read(.session) == nil)
+            #expect(await phaseServer.exact("POST /v1/auth/sign-out") - signOutsBefore == 1)
+
+            try await phone.engine.closeForTest()
+            await phone.probe.stop()
+        }
+
+        // 2. Server unreachable during orphan sign-out: the orphan token is kept pending and signed
+        // out on the next retry pass.
+        do {
+            let phaseServer = FakeServer()
+            let secrets = InMemorySecretStore()
+            let phone = await TestDevice.make(
+                transport: phaseServer, baseURL: Self.base, secret: "x", secrets: secrets,
+                cloud: InMemorySecretStore(), keyWait: 0.1
+            )
+            try await phone.signUp(name: "ana", handle: "ana")
+            try await phone.engine.closeForTest()
+
+            await phaseServer.holdAnswers("/v1/auth/dev")
+            let signInA = Task { try await phone.engine.signInForDevelopment(name: "ana") }
+
+            do {
+                try await eventually("offline orphan: sign-in answer held") {
+                    await phaseServer.answersWaiting("/v1/auth/dev") == 1
+                }
+                try await within("offline orphan: sign out A") {
+                    try await phone.engine.signOut()
+                    await phone.engine.leavingTask?.value
+                }
+            } catch {
+                await phaseServer.releaseAnswers("/v1/auth/dev")
+                signInA.cancel()
+                await phone.probe.stop()
+                throw error
+            }
+
+            await phaseServer.fail("/v1/auth/sign-out", times: 1)
+            await phaseServer.releaseAnswers("/v1/auth/dev")
+            try await within("offline orphan: stale sign-in keeps pending sign-out") {
+                try await signInA.value
+            }
+            #expect(await phone.engine.accountState == .signedOut)
+            #expect(await phone.engine.session == nil)
+            #expect(try secrets.read(.session) == nil)
+            #expect(try !secrets.signOutTokenIDs().isEmpty)
+
+            let signOutsBefore = await phaseServer.exact("POST /v1/auth/sign-out")
+            try await within("retryPendingSignOut finishes orphaned token") {
+                await phone.engine.retryPendingSignOut()
+            }
+            #expect(await phaseServer.exact("POST /v1/auth/sign-out") - signOutsBefore == 1)
+            #expect(try secrets.signOutTokenIDs().isEmpty)
+
+            try await phone.engine.closeForTest()
+            await phone.probe.stop()
+        }
+    }
+
+    /// A7: a switch confirmation for B waiting to enter the lifecycle gate while an intervening
+    /// account C is adopted must validate its originating session key inside the gate, leave C's
+    /// session, store, files, and keys untouched, and sign out B's orphaned server token.
+    @Test(.timeLimit(.minutes(2)))
+    func aSwitchConfirmationWaitingForTheGateNeverErasesAnInterveningAccount() async throws {
+        let phaseServer = FakeServer()
+        let directory = FileManager.default.temporaryDirectory.appending(path: "plain-a7-switch-gate-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let secrets = InMemorySecretStore()
+        let cloud = InMemorySecretStore()
+        let phone = await TestDevice.make(
+            transport: phaseServer, baseURL: Self.base, secret: "x", secrets: secrets,
+            directory: directory, cloud: cloud, keyWait: 0.1
+        )
+        try await phone.signUp(name: "ana", handle: "ana")
+        let accountA = try #require(ID16(uuidString: await phone.accountID))
+        try await phone.engine.closeForTest()
+
+        // Initiate switch A -> B, binding `pendingSwitch` to A's `SessionKey`.
+        await #expect(throws: MessagesError.differentAccount) {
+            try await phone.engine.signInForDevelopment(name: "ben")
+        }
+        #expect(await phone.engine.pendingSwitch != nil)
+
+        // Hold the lifecycle gate so `confirmAccountSwitch()` for B queues at the gate.
+        let acquired = await phone.engine.enterLifecycleGate()
+        try #require(acquired)
+        var gateHeld = true
+        let gateID = phone.engine.lifecycleGateID
+        let confirmB = Task { try await phone.engine.confirmAccountSwitch() }
+
+        let accountC: ID16
+        let tokenC: String
+        let tokenCRaw: Data
+        let deviceKeyC: Bytes32
+        let accountKeyC: Bytes32
+        let signOutsBefore: Int
+
+        do {
+            try await eventually("B's switch confirmation waiting at lifecycle gate") {
+                await phone.engine.lifecycleGateWaiters.count == 1
+            }
+
+            // Adopt intervening account C while holding the gate re-entrantly.
+            try await LifecycleGateContext.$heldEngines.withValue([gateID]) {
+                await #expect(throws: MessagesError.differentAccount) {
+                    try await phone.engine.signInForDevelopment(name: "cora")
+                }
+                try await within("adopt intervening account C") {
+                    try await phone.engine.confirmAccountSwitch()
+                    try await phone.engine.setHandle("cora")
+                }
+            }
+            try await eventually("intervening account C ready") {
+                await phone.probe.account.isReady
+            }
+            accountC = try #require(ID16(uuidString: await phone.accountID))
+            #expect(accountC != accountA)
+            tokenC = try #require(await phone.engine.token)
+            tokenCRaw = try #require(try secrets.read(.session))
+            deviceKeyC = try #require(try secrets.deviceKey()?.publicKey)
+            accountKeyC = try #require(try cloud.accountKey(accountC)?.publicKey)
+            signOutsBefore = await phaseServer.exact("POST /v1/auth/sign-out")
+        } catch {
+            if gateHeld {
+                gateHeld = false
+                await phone.engine.leaveLifecycleGate()
+            }
+            confirmB.cancel()
+            await phone.probe.stop()
+            throw error
+        }
+
+        // Release the gate: B's queued confirmation must see the superseded session key, return
+        // without erasing C, and sign out B's orphaned server token.
+        gateHeld = false
+        await phone.engine.leaveLifecycleGate()
+        try await within("stale switch confirmation returns without effect") {
+            try await confirmB.value
+        }
+
+        #expect(await phone.engine.accountState.isReady)
+        #expect(await phone.engine.session?.accountID == accountC.uuidString)
+        #expect(await phone.engine.token == tokenC)
+        #expect(await phone.engine.store != nil)
+        #expect(await phone.engine.endNotice == nil)
+        #expect(FileManager.default.fileExists(atPath: directory.appending(path: "session.json").path))
+        #expect(FileManager.default.fileExists(atPath: directory.appending(path: "messages.sqlite").path))
+        #expect(try secrets.read(.session) == tokenCRaw)
+        #expect(try secrets.deviceKey()?.publicKey == deviceKeyC)
+        #expect(try cloud.accountKey(accountC)?.publicKey == accountKeyC)
+        #expect(await phaseServer.exact("POST /v1/auth/sign-out") - signOutsBefore == 1)
+
+        try await phone.engine.closeForTest()
+        await phone.probe.stop()
     }
 }

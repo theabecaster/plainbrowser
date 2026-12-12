@@ -67,6 +67,7 @@ extension MessagesEngine {
             }
             s.joins.availabilityAsk += 1
             let ask = s.joins.availabilityAsk
+            let key = s.key
             do {
                 let status: Wire.JoinStatus = try await api.call("GET", "/v1/account/joins/status", token: token)
                 guard s.live, s.token == token, s.joins.availabilityAsk == ask else { return }
@@ -77,6 +78,7 @@ extension MessagesEngine {
                 }
             } catch {
                 // An older server (404) or no answer: nothing is offered that may not work.
+                handleBestEffortSessionError(error, session: key, token: token)
                 guard s.live, s.token == token, s.joins.availabilityAsk == ask else { return }
                 if (error as? APIError)?.status == 404 || (error as? APIError)?.status == 403 { setJoinAvailability(.none) }
             }
@@ -140,7 +142,10 @@ extension MessagesEngine {
             setJoinCode(.idle)
             guard let token else { return }
             for join in ended {
-                try? await api.run("DELETE", "/v1/account/joins/\(Base64URL.encode(join.code.join.bytes))?reason=cancelled", token: token)
+                let path = "/v1/account/joins/\(Base64URL.encode(join.code.join.bytes))?reason=cancelled"
+                await bestEffortAuthed(token: token) { token in
+                    try await self.api.run("DELETE", path, token: token)
+                }
             }
         }
     }
@@ -151,7 +156,8 @@ extension MessagesEngine {
         // meanwhile.
         var registerAfterMs: UInt64 = 0
         while joinCurrent(run) {
-            guard let token, let session, let account = ID16(uuidString: session.accountID) else { return }
+            guard let s = scope, let token = s.token, let session = s.stored, let account = ID16(uuidString: session.accountID) else { return }
+            let key = s.key
             if session.enrolled {
                 setJoinCode(.idle)
                 return
@@ -188,10 +194,10 @@ extension MessagesEngine {
                         setJoinCode(.tooManyCodes(retryAfter: wait))
                         registerAfterMs = nowMs + UInt64(wait * 1000)
                         continue
-                    case .http(401, _, _, _):
-                        // The sign-in ended (Start Fresh elsewhere, an expiry): the account says
-                        // "Sign in again", and the code with its secret goes.
-                        handleSessionError(error, token: token)
+                    case .http(401, _, _, _), .http(_, "session_invalid", _, _), .http(_, "account_banned", _, _), .http(_, "upgrade_required", _, _):
+                        // The sign-in ended (Start Fresh elsewhere, an expiry, a ban): the account
+                        // updates its state, and the code with its secret goes.
+                        handleBestEffortSessionError(error, session: key, token: token)
                         joins.active = []
                         setJoinCode(.idle)
                         return
@@ -234,9 +240,9 @@ extension MessagesEngine {
                 guard joinCurrent(run) else { return }
                 switch error {
                 case .transport: setJoinCode(.offline)
-                case .http(401, _, _, _):
-                    // The sign-in ended: the account says "Sign in again", and the code goes.
-                    handleSessionError(error, token: token)
+                case .http(401, _, _, _), .http(_, "session_invalid", _, _), .http(_, "account_banned", _, _), .http(_, "upgrade_required", _, _):
+                    // The sign-in ended: the account updates its state, and the code goes.
+                    handleBestEffortSessionError(error, session: key, token: token)
                     joins.active = []
                     setJoinCode(.idle)
                     return
@@ -250,6 +256,7 @@ extension MessagesEngine {
 
     /// Registers a new code: the device key the code names is the one this phone enrolls with.
     private func registerJoinCode(account: ID16, token: String, run: Int) async throws(APIError) {
+        let key = scope?.key
         // An enrollment under way picks the device key; the code names the one it kept.
         while let running = enrollTask { _ = try? await running.value; if enrollTask == running { break } }
         // That enrollment may have set the phone up (a key from iCloud Keychain): its device key
@@ -273,7 +280,13 @@ extension MessagesEngine {
         )
         // Cancelled or signed out while it was registered: the server's join goes too.
         guard joinCurrent(run) else {
-            try? await api.run("DELETE", "/v1/account/joins/\(Base64URL.encode(code.join.bytes))?reason=cancelled", token: token)
+            if let key {
+                do {
+                    try await api.run("DELETE", "/v1/account/joins/\(Base64URL.encode(code.join.bytes))?reason=cancelled", token: token)
+                } catch {
+                    handleBestEffortSessionError(error, session: key, token: token)
+                }
+            }
             return
         }
         let life = UInt64(Self.joinLifeSeconds(started.expiresInS)) * 1000
@@ -307,6 +320,7 @@ extension MessagesEngine {
     /// against could not be read (no answer, a limit, the server down); nothing is dropped.
     private func finishJoin(_ join: ActiveJoin, answer: Wire.JoinBlob, account: ID16, token: String, run: Int) async -> Bool? {
         guard let s = scope else { return true }
+        let key = s.key
         let joinPath = "/v1/account/joins/\(Base64URL.encode(join.code.join.bytes))"
         do {
             // Outstanding forget notes for this account must clear before a scan is accepted (design §14 [r11, r23]).
@@ -349,7 +363,19 @@ extension MessagesEngine {
         } catch let error as APIError where error.isUnknownOutcome || error.status == 429 || (error.status ?? 0) >= 500 {
             return nil
         } catch {
-            try? await api.run("DELETE", joinPath + "?reason=failed", token: token)
+            if handleBestEffortSessionError(error, session: key, token: token),
+               !s.live || s.token != token || s.stored?.invalid == true || s.stored?.banned == true || updateRequired
+            {
+                if s.live {
+                    s.joins.active = []
+                    setJoinCode(.idle)
+                }
+                return true
+            }
+            let failedPath = joinPath + "?reason=failed"
+            await bestEffortAuthed(token: token) { token in
+                try await self.api.run("DELETE", failedPath, token: token)
+            }
             Signposts.signposter.emitEvent(Signposts.joinFailed)
             return false
         }
@@ -449,10 +475,11 @@ extension MessagesEngine {
     /// A device that can scan says so once per launch (wire §4D), so `can_join` becomes ready.
     func reportJoinCapable() async {
         guard let s = scope, !s.joins.reportedCapable, let token = s.token, s.stored?.enrolled == true else { return }
-        do {
-            try await api.run("PUT", "/v1/devices/me/joins", token: token)
-            if s.live, s.token == token { s.joins.reportedCapable = true }
-        } catch {}
+        if await bestEffortAuthed(token: token, { token in
+            try await self.api.run("PUT", "/v1/devices/me/joins", token: token)
+        }) != nil, s.live, s.token == token {
+            s.joins.reportedCapable = true
+        }
     }
 
     /// The account's codes on screen elsewhere, for a device that opens Plain after the event or
@@ -476,8 +503,9 @@ extension MessagesEngine {
             // Lifetimes count from when the read went out: the server counted them at some
             // moment after that, so a slow answer never makes a code look longer-lived.
             let sent = nowMs
-            guard let live: Wire.JoinLive = try? await api.call("GET", "/v1/account/joins/live", token: token),
-                  s.live, s.token == token
+            guard let live: Wire.JoinLive = await bestEffortAuthed(token: token, { token in
+                try await self.api.call("GET", "/v1/account/joins/live", token: token)
+            }), s.live, s.token == token
             else { return }
             // A newer read is on its way (a reconnect, the screen opening): its answer decides.
             guard s.joins.liveReads == read else { return }
@@ -548,7 +576,8 @@ extension MessagesEngine {
 
     private func performInspectJoin(text: String) async throws(JoinRefusal) -> JoinRequest {
         guard let code = DeviceJoin.Code(text: text) else { throw .failed }
-        guard let token, let session, let account = ID16(uuidString: session.accountID) else { throw .signedOut }
+        guard let s = scope, let token = s.token, let session = s.stored, let account = ID16(uuidString: session.accountID) else { throw .signedOut }
+        let key = s.key
         guard code.account == account else { throw .otherAccount }
         guard session.enrolled, store != nil else { throw .notSetUp }
         let id = Base64URL.encode(code.join.bytes)
@@ -556,6 +585,7 @@ extension MessagesEngine {
         do {
             info = try await api.call("GET", "/v1/account/joins/\(id)", token: token)
         } catch {
+            handleBestEffortSessionError(error, session: key, token: token)
             switch error {
             case .transport: throw .offline
             case .http(404, _, _, _): throw .expired
@@ -605,12 +635,14 @@ extension MessagesEngine {
         // "used" or "gone" then means it took the key, and the wait below says how it went.
         let sentBefore = s.joins.sentAnswers.contains(request.joinID)
         s.joins.sentAnswers.insert(request.joinID)
+        let sessionKey = s.key
         do {
             try await api.run(
                 "PUT", "/v1/account/joins/\(request.joinID)", token: token,
                 body: Wire.JoinPut(enc: sealed.enc.raw, blob: sealed.blob)
             )
         } catch {
+            handleBestEffortSessionError(error, session: sessionKey, token: token)
             // Refused for sure, this send went nowhere: only an earlier send with no answer still
             // counts as one that may have (review final23: a 429, then the code expired, waited
             // two minutes for "may still be setting up" instead of saying it expired).
@@ -627,6 +659,7 @@ extension MessagesEngine {
         // Wait until the new device's key is in the account's list (it enrolled), or it says it
         // failed or gave up.
         let deadline = nowMs + UInt64(FixedChoices.messagesJoinAllowWait * 1000)
+        let devicesPath = "/v1/accounts/\(account.uuidString)/devices"
         while nowMs < deadline {
             guard s.live, !Task.isCancelled else { return .notFinished }
             if let reason = s.joins.answered[request.joinID] {
@@ -634,7 +667,9 @@ extension MessagesEngine {
                 if reason == "cancelled" { return .stopped }
             }
             // In only when a list signed by the account key holds the new device.
-            if let current: Wire.DevicesResponse = try? await api.call("GET", "/v1/accounts/\(account.uuidString)/devices", token: token),
+            if let current: Wire.DevicesResponse = await bestEffortAuthed(token: token, { token in
+                try await self.api.call("GET", devicesPath, token: token)
+            }),
                let head = try? current.list?.parsed(), head.isSignedByOwnKey, head.list.accountKey == accountPublic,
                head.list.devices.contains(where: { $0.deviceKey == code.deviceKey })
             {
@@ -1067,7 +1102,10 @@ extension MessagesEngine {
         } else { false }
         let legacy = (try? config.secrets.read(.accountKey(account))).flatMap { $0 }.flatMap { try? AccountKey(seed: $0) }
         guard missing || legacy?.publicKey == replaced else { return }
-        guard let current: Wire.DevicesResponse = try? await api.call("GET", "/v1/accounts/\(account.uuidString)/devices", token: token),
+        let devicesPath = "/v1/accounts/\(account.uuidString)/devices"
+        guard let current: Wire.DevicesResponse = await bestEffortAuthed(token: token, { token in
+            try await self.api.call("GET", devicesPath, token: token)
+        }),
               let head = try? current.list?.parsed(), head.isSignedByOwnKey, head.list.accountKey == local.key.publicKey,
               s.live, s.token == token,
               let again = try? config.secrets.localAccountKey(account), again.key == local.key

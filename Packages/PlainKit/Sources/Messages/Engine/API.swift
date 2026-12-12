@@ -6,6 +6,9 @@ import MessagesCore
 enum APIError: Error, Sendable {
     /// No answer: no network, a timeout, a dropped connection. Nothing is known about the effect.
     case transport
+    /// No session token in memory (signed out, or Keychain `.session` was unreadable). Never a
+    /// server refusal and never treated as `session_invalid` by session-end or revocation logic.
+    case noLocalToken
     case http(status: Int, code: String, body: Data, retryAfter: TimeInterval?)
 
     var code: String? { if case .http(_, let code, _, _) = self { code } else { nil } }
@@ -21,6 +24,7 @@ enum APIError: Error, Sendable {
     var isUnknownOutcome: Bool {
         switch self {
         case .transport: true
+        case .noLocalToken: false
         case .http(let status, _, _, _): status >= 500
         }
     }
@@ -29,6 +33,7 @@ enum APIError: Error, Sendable {
     var public_: MessagesError {
         switch self {
         case .transport: return .offline
+        case .noLocalToken: return .notSignedIn
         case .http(let status, let code, _, let retryAfter):
             switch code {
             case "session_invalid": return .notSignedIn

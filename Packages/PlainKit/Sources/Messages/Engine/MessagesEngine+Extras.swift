@@ -570,9 +570,15 @@ extension MessagesEngine {
     /// bubble, and returns the attachment ref's JSON members for the body. Nil: the card goes
     /// without its picture.
     func uploadCardImage(_ jpeg: Data, conversation: ID16, messageID: Int64) async -> Data? {
-        guard let s = scope, let startStore = s.store, let size = Self.pixelSize(jpeg),
-              let up = try? await uploadSealed(jpeg, conversation: conversation, kind: .cardImage, replying: true)
-        else { return nil }
+        guard let s = scope, let startStore = s.store, let token = s.token, let size = Self.pixelSize(jpeg) else { return nil }
+        let key = s.key
+        let up: Uploaded
+        do {
+            up = try await uploadSealed(jpeg, conversation: conversation, kind: .cardImage, replying: true)
+        } catch {
+            handleBestEffortSessionError(error, session: key, token: token)
+            return nil
+        }
         guard s.live, let writeStore = s.store, startStore.sameLease(writeStore) else { return nil }
         let file = saveCardImage(jpeg, id: up.id)
         let now = nowMs
@@ -656,7 +662,7 @@ extension MessagesEngine {
     /// DM request this account was asked in is accepted first (`reserveAttachment`). A profile
     /// photo is not a reply and never accepts.
     func uploadSealed(_ plain: Data, conversation: ID16, kind: Wire.AttachmentReserveRequest.Kind, replying: Bool = false) async throws -> Uploaded {
-        guard let token else { throw APIError.transport }
+        guard let token else { throw APIError.noLocalToken }
         let key = Crypto.random32()
         let sealed = try AttachmentCipher.seal(plain, key: key)
         let hash = Crypto.sha256(sealed)
@@ -775,6 +781,7 @@ extension MessagesEngine {
             emit(.messagesChanged(conversationID: conversation.uuidString))
             return pending.id
         }
+        let key = s.key
         do {
             let answer: Wire.AttachmentDownloadResponse = try await api.call("GET", "/v1/attachments/\(pending.id)", token: token)
             guard let url = URL(string: answer.url) else { throw APIError.transport }
@@ -804,6 +811,7 @@ extension MessagesEngine {
             // The stand-in stays and the row keeps waiting: the next run tries again
             // (`resumeCardImages`).
         } catch {
+            if handleBestEffortSessionError(error, session: key, token: token) { return nil }
             await record(state: 3, file: nil)
         }
         guard s.live else { return nil }

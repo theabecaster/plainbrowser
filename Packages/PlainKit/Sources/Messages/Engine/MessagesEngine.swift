@@ -144,6 +144,7 @@ actor MessagesEngine: MessagesBackend {
         let kind: String
         switch error {
         case APIError.transport: kind = "no answer"
+        case APIError.noLocalToken: kind = "no local token"
         case APIError.http(let status, let code, _, _):
             kind = "http \(status) \(publicCode(code))"
         default:
@@ -922,6 +923,11 @@ actor MessagesEngine: MessagesBackend {
     /// Last known pending-delete records, kept synced with disk so `accountState` and boot never
     /// surface "Sign in again" for a deleted account whose stale `session.json` failed to unlink.
     var cachedPendingDeletes: [ID16: AccountLifecycle.PendingDelete] = [:]
+    /// Outstanding non-delete folder erase obligation when there is no folder (tests, C6/A5).
+    var memoryPendingFolderErase = false
+    /// Last known non-delete folder erase obligation, kept synced with disk so `accountState` and
+    /// boot never surface an interrupted switch or erase as live or "Sign in again".
+    var cachedPendingFolderErase = false
     /// True when the Keychain `.session` read threw rather than returning absent (F2).
     /// While true, the session's standing is unknown (not ended) and `.sessionItem` is reported
     /// unreadable to `AccountLifecycle`.
@@ -1013,8 +1019,15 @@ actor MessagesEngine: MessagesBackend {
             if let s = scope { yield &s.prekeyUpkeep } else { var scratch = false; yield &scratch }
         }
     }
-    /// "Sign in again" that reached another account: held until the person confirms (M10).
-    var pendingSwitch: (signedIn: AuthWire.SignedIn, method: SignInMethod)?
+    /// "Sign in again" that reached another account: held until the person confirms (M10),
+    /// bound to the `SessionKey` that initiated the sign-in (A7).
+    struct PendingSwitch: Sendable {
+        let signedIn: AuthWire.SignedIn
+        let method: SignInMethod
+        let suggestedName: String?
+        let originKey: SessionKey
+    }
+    var pendingSwitch: PendingSwitch?
     var signupTicket: String?
     var passkeyPurposes: [String: AuthPurpose] = [:]
     var staged: [String: StagedCheck] {
@@ -1228,6 +1241,7 @@ actor MessagesEngine: MessagesBackend {
         guard booted else { return .loading }
         if updateRequired { return .updateRequired }
         guard let session else { return .signedOut }
+        if cachedPendingFolderErase { return .signedOut }
         if let account = ID16(uuidString: session.accountID), cachedPendingDeletes[account] != nil {
             return .signedOut
         }
@@ -1372,10 +1386,11 @@ actor MessagesEngine: MessagesBackend {
             }
         }
         cachedPendingDeletes = (try? readPendingDeletes()) ?? [:]
+        cachedPendingFolderErase = (try? readPendingFolderErase()) ?? true
         let data = sessionURL.flatMap { try? Data(contentsOf: $0) } ?? memorySession
         current.stored = data.flatMap { try? JSONDecoder().decode(StoredSession.self, from: $0) }
         let pendingDelete = current.stored.flatMap { ID16(uuidString: $0.accountID) }.map { cachedPendingDeletes[$0] != nil } ?? false
-        endNotice = pendingDelete ? nil : current.stored?.ended
+        endNotice = (pendingDelete || cachedPendingFolderErase) ? nil : current.stored?.ended
         await reconcileSessionItem(duringBoot: true)
     }
 
@@ -1405,9 +1420,11 @@ actor MessagesEngine: MessagesBackend {
         // A joined key noted to go (a sign-out the app stopped in, or one that met a locked
         // phone) goes now.
         forgetNotedJoinedKeys()
-        // A session whose account is already a pending deletion awaits folder erase: never treat
-        // it as live or "Sign in again" (design §13 [r30, r31]).
-        if let stored = current.stored, let account = ID16(uuidString: stored.accountID), cachedPendingDeletes[account] != nil {
+        // A session whose account is already a pending deletion or whose folder erase is still
+        // owed awaits clearance: never treat it as live or "Sign in again" (design §13 [r30, r31], C6/A5).
+        if cachedPendingFolderErase
+            || (current.stored.flatMap { ID16(uuidString: $0.accountID) }.map { cachedPendingDeletes[$0] != nil } == true)
+        {
             sessionItemUnreadable = false
             do { try Self.$bound.withValue(current.key) { try sweepTokens() } } catch { Self.logFailure("messages.resetProof", error) }
             return
@@ -1488,17 +1505,27 @@ actor MessagesEngine: MessagesBackend {
         }
         var opened: MessagesStore?
         do {
-            let raw = try openStore()
+            let raw = try openStore(expectedAccount: account)
             opened = raw
             current.provisionalStores.append(raw)
-            let hash = try await raw.read { db in try Data.fetchOne(db, sql: "SELECT device_key_hash FROM account WHERE id = 1") }
+            let row = try await raw.read { db in
+                try Row.fetchOne(db, sql: "SELECT account_id, device_key_hash FROM account WHERE id = 1")
+                    .map { (accountID: $0["account_id"] as String?, keyHash: $0["device_key_hash"] as Data?) }
+            }
             guard current.key == bootKey, current.live else { return }
             if current.store != nil {
                 current.provisionalStores.removeAll { $0 === raw }
                 raw.close()
                 return
             }
-            guard hash == Crypto.sha256(key.publicKey.raw).raw else {
+            if let existingAccount = row?.accountID, existingAccount != account.uuidString {
+                Self.log.error("store belongs to another account; refusing open")
+                current.provisionalStores.removeAll { $0 === raw }
+                raw.close()
+                current.stored?.enrolled = false
+                return
+            }
+            guard row?.keyHash == Crypto.sha256(key.publicKey.raw).raw else {
                 Self.log.error("store does not match the device key; enrolling again")
                 await rejectMismatchedStore(expected: bootKey)
                 return
@@ -1536,14 +1563,33 @@ actor MessagesEngine: MessagesBackend {
         }
     }
 
-    func openStore() throws -> MessagesStore {
-        // Refuse to open any store in this folder while a deleted account's local erase is still
-        // owed (design §7 F5, §13 [r31]).
+    func openStore(expectedAccount: ID16? = nil) throws -> MessagesStore {
+        // Refuse to open any store in this folder while an account's local erase is still owed
+        // (design §7 F5, §13 [r31], C6/A5).
         if hasPendingFolderErase() {
             throw MessagesError.server(code: "keychain")
         }
-        if let directory = config.directory { return try MessagesStore.open(directory: directory) }
-        return try MessagesStore.inMemory()
+        let opened: MessagesStore
+        if let directory = config.directory {
+            opened = try MessagesStore.open(directory: directory)
+        } else {
+            opened = try MessagesStore.inMemory()
+        }
+        // Independently reject a database whose `account` row belongs to another account (C6/A5).
+        if let expected = expectedAccount ?? current.stored.flatMap({ ID16(uuidString: $0.accountID) }) {
+            let existing: String?
+            do {
+                existing = try opened.storedAccountID()
+            } catch {
+                opened.close()
+                throw error
+            }
+            if let existing, existing != expected.uuidString {
+                opened.close()
+                throw MessagesError.server(code: "store_account_mismatch")
+            }
+        }
+        return opened
     }
 
     @discardableResult
@@ -1696,8 +1742,10 @@ actor MessagesEngine: MessagesBackend {
             return
         }
         // Only "this build is too old" holds whatever session the call carried.
-        guard let s = scope else { return }
-        if let used, used != s.token { return }
+        // Without a token in memory (signed out, already ended, or `.session` unreadable at boot),
+        // no authenticated request for this session could have received a server refusal (A4).
+        guard let s = scope, let currentToken = s.token else { return }
+        if let used, used != currentToken { return }
         switch code {
         case "session_invalid":
             guard s.stored != nil, s.stored?.invalid != true else { return }
@@ -1871,13 +1919,49 @@ actor MessagesEngine: MessagesBackend {
 
     /// Runs one authorized call; a session-wide failure changes the account state.
     func authed<T: Sendable>(_ body: @Sendable (String) async throws(APIError) -> T) async throws(APIError) -> T {
-        guard let s = scope, let token = s.token else { throw .http(status: 401, code: "session_invalid", body: Data(), retryAfter: nil) }
+        guard let s = scope, let token = s.token else { throw .noLocalToken }
         do { return try await body(token) } catch {
             // An answer for a session this device no longer holds says nothing about the
             // current one: it is reported as no answer.
             guard s.live, s.token == token else { throw .transport }
             handleSessionError(error, token: token)
             throw error
+        }
+    }
+
+    /// Hands only session-ending / account-wide `APIError` refusals (`session_invalid`, 401,
+    /// `account_banned`, `upgrade_required`) from a best-effort authenticated call to
+    /// `handleSessionError`, bound to the session that sent the request. All other errors are
+    /// ignored (hole 1, C4).
+    @discardableResult
+    func handleBestEffortSessionError(_ error: any Error, session key: SessionKey, token used: String) -> Bool {
+        guard let apiError = error as? APIError else { return false }
+        let isSessionFailure = apiError.status == 401
+            || apiError.code == "session_invalid"
+            || apiError.code == "account_banned"
+            || apiError.code == "upgrade_required"
+        guard isSessionFailure else { return false }
+        Self.$bound.withValue(key) {
+            handleSessionError(apiError, token: used)
+        }
+        return true
+    }
+
+    /// Runs one best-effort authenticated call bound to the current live session: returns nil on
+    /// any error while still routing `session_invalid` / 401 / `account_banned` / `upgrade_required`
+    /// answers to `handleSessionError` for the session that sent the request (hole 1, C4).
+    @discardableResult
+    func bestEffortAuthed<T: Sendable>(
+        token explicitToken: String? = nil,
+        _ body: @Sendable (String) async throws -> T
+    ) async -> T? {
+        guard let s = scope, let used = explicitToken ?? s.token else { return nil }
+        let key = s.key
+        do {
+            return try await body(used)
+        } catch {
+            handleBestEffortSessionError(error, session: key, token: used)
+            return nil
         }
     }
 

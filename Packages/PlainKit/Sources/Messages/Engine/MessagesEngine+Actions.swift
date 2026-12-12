@@ -1027,7 +1027,10 @@ extension MessagesEngine {
 
     private func sendVisible(_ conversation: ID16) async -> Bool {
         guard active, let token, connection == .connected else { return false }
-        try? await api.run("POST", "/v1/conversations/\(conversation.uuidString)/visible", token: token)
+        let path = "/v1/conversations/\(conversation.uuidString)/visible"
+        await bestEffortAuthed(token: token) { token in
+            try await self.api.run("POST", path, token: token)
+        }
         return true
     }
 

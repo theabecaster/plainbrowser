@@ -163,10 +163,12 @@ extension MessagesEngine {
         }
         guard s.live, startStore.sameLease(s.store), s.token == startToken else { return }
         if sent == 1 { return }
+        let sessionKey = s.key
         var uploaded: Uploaded?
         do {
             uploaded = try await uploadSealed(photo.jpeg, conversation: conversation, kind: .image)
         } catch {
+            handleBestEffortSessionError(error, session: sessionKey, token: startToken)
             // A request not yet accepted (`request_pending`), the day's quota, no network: the
             // name goes now and the photo at the next try (`checkProfilePhotos`).
             Self.logFailure("messages.profilePhotoUpload", error)
@@ -321,6 +323,7 @@ extension MessagesEngine {
     /// newer profile that came meanwhile wins: this one is then dropped.
     func fetchProfilePhoto(_ id: Int64) async {
         guard let s = scope, let startStore = s.store, let token = s.token else { return }
+        let sessionKey = s.key
         let now = nowMs
         struct Stored: Sendable {
             let server: ID16, key: Data, digest: Bytes32, size: Int, expires: UInt64, mime: String
@@ -495,6 +498,9 @@ extension MessagesEngine {
         } catch let error as APIError where error.isUnknownOutcome {
             // Tried again at the next check.
             Self.logFailure("messages.profilePhotoFetch", error)
+        } catch let error as APIError where error.status == 401 || error.code == "session_invalid" || error.code == "account_banned" || error.code == "upgrade_required" {
+            handleBestEffortSessionError(error, session: sessionKey, token: token)
+            Self.logFailure("messages.profilePhotoFetchRefused", error)
         } catch let error as APIError where error.status == 410 || error.status == 404 {
             await mark(4)
         } catch let error as APIError where error.status == 403 && isGroup {

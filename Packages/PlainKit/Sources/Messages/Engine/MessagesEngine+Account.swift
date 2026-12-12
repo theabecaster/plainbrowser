@@ -11,7 +11,13 @@ extension MessagesEngine {
 
     func appleNonce(purpose: AuthPurpose) async throws -> String {
         try await withSession {
-            let used = purpose == .signIn ? nil : token
+            let used: String?
+            if purpose == .signIn {
+                used = nil
+            } else {
+                guard let token else { throw MessagesError.notSignedIn }
+                used = token
+            }
             do {
                 let answer: AuthWire.Nonce = try await api.call(
                     "POST", "/v1/auth/apple/nonce", token: used, body: AuthWire.Purpose(purpose: purpose.rawValue)
@@ -23,15 +29,19 @@ extension MessagesEngine {
 
     func signInWithApple(identityToken: String, authorizationCode: String, nonce: String, inviteCode: String?, name: String?) async throws {
         await boot()
+        await reconcileSessionItem()
         try await withReplacingSession {
-            try await performSignInWithApple(
-                identityToken: identityToken, authorizationCode: authorizationCode, nonce: nonce, inviteCode: inviteCode, name: name
+            let initiatingKey = Self.bound ?? current.key
+            return try await performSignInWithApple(
+                identityToken: identityToken, authorizationCode: authorizationCode, nonce: nonce, inviteCode: inviteCode, name: name,
+                initiatingKey: initiatingKey
             )
         }
     }
 
     private func performSignInWithApple(
-        identityToken: String, authorizationCode: String, nonce: String, inviteCode: String?, name: String?
+        identityToken: String, authorizationCode: String, nonce: String, inviteCode: String?, name: String?,
+        initiatingKey: SessionKey
     ) async throws -> SessionKey {
         do {
             // A sign-up that already has its ticket only needs the code (auth §6.3).
@@ -39,8 +49,8 @@ extension MessagesEngine {
                 let signedIn: AuthWire.SignedIn = try await api.call(
                     "POST", "/v1/auth/signup", token: nil, body: AuthWire.Signup(signup_ticket: ticket, invite_code: inviteCode)
                 )
-                signupTicket = nil
-                return try await adopt(signedIn, method: .apple, suggestedName: name)
+                if current.key == initiatingKey, current.live { signupTicket = nil }
+                return try await adopt(signedIn, method: .apple, suggestedName: name, expectedKey: initiatingKey)
             }
             let signedIn: AuthWire.SignedIn = try await api.call(
                 "POST", "/v1/auth/apple", token: nil,
@@ -51,16 +61,18 @@ extension MessagesEngine {
                     allow_create: session == nil
                 )
             )
-            return try await adopt(signedIn, method: .apple, suggestedName: name)
+            return try await adopt(signedIn, method: .apple, suggestedName: name, expectedKey: initiatingKey)
         } catch let error as APIError {
             if error.code == "invite_required", case .http(_, _, let body, _) = error,
                let ticket = (try? JSONDecoder().decode(AuthWire.Ticket.self, from: body))?.signup_ticket
             {
+                guard current.key == initiatingKey, current.live else { return current.key }
                 signupTicket = ticket
                 if let inviteCode {
                     // The code came with the first call: redeem at once.
                     return try await performSignInWithApple(
-                        identityToken: identityToken, authorizationCode: authorizationCode, nonce: nonce, inviteCode: inviteCode, name: name
+                        identityToken: identityToken, authorizationCode: authorizationCode, nonce: nonce, inviteCode: inviteCode, name: name,
+                        initiatingKey: initiatingKey
                     )
                 }
             }
@@ -97,13 +109,15 @@ extension MessagesEngine {
 
     func emailSignInFinish(email: String, code: String) async throws {
         await boot()
+        await reconcileSessionItem()
         try await withReplacingSession {
+            let initiatingKey = Self.bound ?? current.key
             do {
                 let signedIn: AuthWire.SignedIn = try await api.call(
                     "POST", "/v1/auth/email/finish", token: nil,
                     body: AuthWire.EmailFinish(email: email, code: code, purpose: nil, allow_create: session == nil ? nil : false)
                 )
-                return try await adopt(signedIn, method: .email)
+                return try await adopt(signedIn, method: .email, expectedKey: initiatingKey)
             } catch { throw surfaced(error) }
         }
     }
@@ -145,22 +159,31 @@ extension MessagesEngine {
 
     func signInForDevelopment(name: String) async throws {
         await boot()
+        await reconcileSessionItem()
         try await withReplacingSession {
+            let initiatingKey = Self.bound ?? current.key
             guard config.server == .dev, let secret = config.devAuthSecret, !secret.isEmpty else { throw MessagesError.notAllowed }
             do {
                 let signedIn: AuthWire.SignedIn = try await api.call(
                     "POST", "/v1/auth/dev", token: nil, body: AuthWire.Dev(secret: secret, name: name)
                 )
-                return try await adopt(signedIn, method: .development)
+                return try await adopt(signedIn, method: .development, expectedKey: initiatingKey)
             } catch { throw surfaced(error) }
         }
     }
 
     func passkeySignInBegin(purpose: AuthPurpose) async throws -> PasskeyChallenge {
         try await withSession {
+            let used: String?
+            if purpose == .signIn {
+                used = nil
+            } else {
+                guard let token else { throw MessagesError.notSignedIn }
+                used = token
+            }
             do {
                 let answer: AuthWire.PasskeyBegin = try await api.call(
-                    "POST", "/v1/auth/passkey/sign-in/begin", token: purpose == .signIn ? nil : token,
+                    "POST", "/v1/auth/passkey/sign-in/begin", token: used,
                     body: AuthWire.Purpose(purpose: purpose.rawValue)
                 )
                 passkeyPurposes[answer.challenge_id] = purpose
@@ -168,7 +191,7 @@ extension MessagesEngine {
                     challengeID: answer.challenge_id, challenge: answer.challenge.data, rpID: answer.rp_id,
                     allowCredentials: (answer.allow_credentials ?? []).map(\.data)
                 )
-            } catch { throw surfaced(error) }
+            } catch { throw surfaced(error, token: used) }
         }
     }
 
@@ -187,11 +210,12 @@ extension MessagesEngine {
             let used = purpose == .reauth ? token : nil
             do {
                 if purpose == .reauth {
+                    guard let used else { throw MessagesError.notSignedIn }
                     try await api.run("POST", "/v1/auth/passkey/sign-in/finish", token: used, body: body)
                     return startKey
                 } else {
                     let signedIn: AuthWire.SignedIn = try await api.call("POST", "/v1/auth/passkey/sign-in/finish", token: nil, body: body)
-                    return try await adopt(signedIn, method: .passkey)
+                    return try await adopt(signedIn, method: .passkey, expectedKey: startKey)
                 }
             } catch { throw surfaced(error, token: used) }
         }
@@ -215,6 +239,7 @@ extension MessagesEngine {
 
     func passkeyRegisterFinish(challengeID: String, credentialID: Data, clientDataJSON: Data, attestationObject: Data) async throws {
         try await withReplacingSession {
+            let initiatingKey = Self.bound ?? current.key
             do {
                 let signedIn: AuthWire.SignedIn = try await api.call(
                     "POST", "/v1/auth/passkey/register/finish", token: nil,
@@ -223,7 +248,7 @@ extension MessagesEngine {
                         attestation_object: Wire.B64(attestationObject)
                     )
                 )
-                return try await adopt(signedIn, method: .passkey)
+                return try await adopt(signedIn, method: .passkey, expectedKey: initiatingKey)
             } catch { throw surfaced(error) }
         }
     }
@@ -233,9 +258,13 @@ extension MessagesEngine {
     /// data is erased (`confirmAccountSwitch`, review M10). `suggestedName` (Apple's) becomes a
     /// new account's profile name, kept with the session so nothing can lose it; it never
     /// replaces a profile the account has (protocol §9A, `kept`).
+    /// `expectedKey` is the `SessionKey` captured before the sign-in request or switch
+    /// confirmation: if `current` changed before entering the lifecycle gate, the adoption is
+    /// stale, returns without effect, and disposes of the orphaned server token (A7).
     @discardableResult
     private func adopt(
-        _ signedIn: AuthWire.SignedIn, method: SignInMethod, suggestedName: String? = nil, switchConfirmed: Bool = false
+        _ signedIn: AuthWire.SignedIn, method: SignInMethod, suggestedName: String? = nil, switchConfirmed: Bool = false,
+        expectedKey: SessionKey
     ) async throws -> SessionKey {
         guard let raw = Base64URL.decode(signedIn.session_token), let tokenID = AccountLifecycle.tokenID(of: raw) else {
             throw MessagesError.server(code: "bad_token")
@@ -246,15 +275,22 @@ extension MessagesEngine {
         let acquired = await enterLifecycleGate()
         var held = LifecycleGateContext.heldEngines
         held.insert(lifecycleGateID)
-        let adoptedKey: SessionKey = try await MessagesEngine.$bound.withValue(nil) {
+        let adoptedKey: SessionKey? = try await MessagesEngine.$bound.withValue(nil) {
             try await LifecycleGateContext.$heldEngines.withValue(held) {
                 defer { if acquired { self.leaveLifecycleGate() } }
+                guard self.current.key == expectedKey, self.current.live else {
+                    if self.pendingSwitch?.originKey == expectedKey { self.pendingSwitch = nil }
+                    return nil
+                }
                 let storedAccount = self.current.stored.flatMap { ID16(uuidString: $0.accountID) }
                 let pendingDeletes = (try? self.readPendingDeletes()) ?? self.cachedPendingDeletes
+                let pendingFolderErase = (try? self.readPendingFolderErase()) ?? self.cachedPendingFolderErase
                 let storedIsPendingDelete = storedAccount.map { pendingDeletes[$0] != nil } ?? false
-                let switching = !storedIsPendingDelete && (self.current.stored.map { $0.accountID != accountID } ?? false)
+                let switching = !storedIsPendingDelete && !pendingFolderErase && (self.current.stored.map { $0.accountID != accountID } ?? false)
                 if switching, !switchConfirmed {
-                    self.pendingSwitch = (signedIn, method)
+                    self.pendingSwitch = PendingSwitch(
+                        signedIn: signedIn, method: method, suggestedName: suggestedName, originKey: expectedKey
+                    )
                     throw MessagesError.differentAccount
                 }
                 // A joined key an earlier sign-out or removal here could not delete goes before a new
@@ -268,16 +304,21 @@ extension MessagesEngine {
                     ? .confirmSwitch(to: account, tokenID: tokenID)
                     : .signIn(account: account, tokenID: tokenID)
                 let adoption = LifecycleAdoption(signedIn: signedIn, raw: raw, method: method, suggestedName: suggestedName)
-                let driver = LifecycleDriver(engine: self, adoption: adoption)
+                let driver = LifecycleDriver(engine: self, adoption: adoption, expectedKey: expectedKey)
                 do {
                     try await AccountLifecycle.run(event, on: driver)
                 } catch let error as MessagesError {
+                    if error == .server(code: "superseded") { return nil }
                     throw error
                 } catch {
                     throw MessagesError.server(code: "keychain")
                 }
                 return driver.replacedKey() ?? self.current.key
             }
+        }
+        guard let adoptedKey else {
+            await disposeOrphanedSignInToken(raw: raw, id: tokenID, encoded: signedIn.session_token)
+            return self.current.key
         }
         await Self.$bound.withValue(adoptedKey) {
             // Same-account hand-over: wait for any write the retired session submitted to finish
@@ -342,8 +383,21 @@ extension MessagesEngine {
     /// Messages data for the old account is erased first.
     func confirmAccountSwitch() async throws {
         try await withReplacingSession {
-            guard let pending = pendingSwitch else { throw MessagesError.notSignedIn }
-            return try await adopt(pending.signedIn, method: pending.method, switchConfirmed: true)
+            let initiatingKey = Self.bound ?? current.key
+            guard let pending = pendingSwitch else {
+                throw MessagesError.notSignedIn
+            }
+            guard pending.originKey == initiatingKey else {
+                if pending.originKey != current.key {
+                    pendingSwitch = nil
+                    await disposeOrphanedSignInToken(encoded: pending.signedIn.session_token)
+                }
+                return current.key
+            }
+            return try await adopt(
+                pending.signedIn, method: pending.method, suggestedName: pending.suggestedName,
+                switchConfirmed: true, expectedKey: pending.originKey
+            )
         }
     }
 
@@ -351,8 +405,30 @@ extension MessagesEngine {
     func cancelAccountSwitch() async {
         await withSession(orElse: ()) {
             guard let pending = pendingSwitch else { return }
+            let key = Self.bound ?? current.key
+            guard pending.originKey == key || pending.originKey != current.key else { return }
             pendingSwitch = nil
-            try? await api.run("POST", "/v1/auth/sign-out", token: pending.signedIn.session_token, body: MessagesAPI.Empty())
+            await disposeOrphanedSignInToken(encoded: pending.signedIn.session_token)
+        }
+    }
+
+    /// Signs out an unadopted server session token (from a stale sign-in or cancelled switch),
+    /// keeping it as a pending sign-out if the server cannot be reached so the next start signs
+    /// it out (A7).
+    private func disposeOrphanedSignInToken(raw: Data? = nil, id: ID16? = nil, encoded: String) async {
+        do {
+            try await api.run("POST", "/v1/auth/sign-out", token: encoded, body: MessagesAPI.Empty())
+        } catch {
+            guard error.status != 401 else { return }
+            let tokenRaw = raw ?? Base64URL.decode(encoded)
+            guard let tokenRaw, let tokenID = id ?? AccountLifecycle.tokenID(of: tokenRaw) else { return }
+            await withLifecycleGateSync {
+                do {
+                    _ = try self.keepPendingSignOut(tokenRaw, id: tokenID)
+                } catch {
+                    Self.logFailure("messages.pendingSignOut", error)
+                }
+            }
         }
     }
 
@@ -927,7 +1003,7 @@ extension MessagesEngine {
             rawOpened = nil
             store = existing
         } else {
-            let raw = try openStore()
+            let raw = try openStore(expectedAccount: account)
             rawOpened = raw
             s.provisionalStores.append(raw)
             store = SessionStore(base: raw)
@@ -944,6 +1020,13 @@ extension MessagesEngine {
         let joinedKey = local.map { $0.provenance == .joined && $0.key == accountKey } ?? false
         do {
             try await store.write { db in
+                // Independently reject a database whose `account` row belongs to another account
+                // before writing anything or upserting over it (C6/A5).
+                if let existingAccount = try String.fetchOne(db, sql: "SELECT account_id FROM account WHERE id = 1"),
+                   existingAccount != account.uuidString
+                {
+                    throw MessagesError.server(code: "store_account_mismatch")
+                }
                 let contact = try db.contactID(account, nowMs: now)
                 try db.execute(
                     sql: """
@@ -2307,9 +2390,18 @@ extension MessagesEngine {
         }
     }
 
-    /// True while a deleted account still owes local file erasure in Messages' folder (or when
-    /// `pending-deletes.json` cannot be read), so `openStore()` and enrollment refuse (design §13 [r31]).
+    /// True while a deleted account or an incomplete non-delete folder erase still owes local file
+    /// erasure in Messages' folder (or when either marker cannot be read), so `openStore()` and
+    /// enrollment refuse (design §13 [r31], C6/A5).
     func hasPendingFolderErase() -> Bool {
+        let pendingFolderErase: Bool
+        do {
+            pendingFolderErase = try readPendingFolderErase()
+            cachedPendingFolderErase = pendingFolderErase
+        } catch {
+            return true
+        }
+        if pendingFolderErase { return true }
         let pendingDeletes: [ID16: AccountLifecycle.PendingDelete]
         do {
             pendingDeletes = try readPendingDeletes()
@@ -2320,6 +2412,7 @@ extension MessagesEngine {
         let state = AccountLifecycle.State(
             session: storedSessionSnapshot(),
             pendingDeletes: pendingDeletes,
+            pendingFolderErase: pendingFolderErase,
             localFiles: localFilesState()
         )
         return AccountLifecycle.hasPendingFolderErase(in: state)
@@ -2389,6 +2482,15 @@ extension MessagesEngine {
             unreadable.insert(.pendingDeletes)
         }
 
+        let pendingFolderErase: Bool
+        do {
+            pendingFolderErase = try readPendingFolderErase()
+            cachedPendingFolderErase = pendingFolderErase
+        } catch {
+            pendingFolderErase = false
+            unreadable.insert(.pendingFolderErase)
+        }
+
         return AccountLifecycle.State(
             session: storedSession,
             sessionItemTokenID: sessionItemID,
@@ -2398,6 +2500,7 @@ extension MessagesEngine {
             pendingItems: pendingItems,
             liveTokens: liveTokens,
             pendingDeletes: pendingDeletes,
+            pendingFolderErase: pendingFolderErase,
             localFiles: localFilesState(),
             unreadable: unreadable,
             sessionEpoch: lifecycleGeneration,
@@ -2543,12 +2646,31 @@ extension MessagesEngine {
             var deletes = try readPendingDeletes()
             if var existing = deletes[account] {
                 if scope == .wholeVault { existing.scope = .wholeVault }
-                existing.localErased = localErased ? true : (expectedEpoch != nil ? false : existing.localErased)
+                // Never upgrade an existing `localErased == false` to true via `.recordPendingDelete`
+                // (C1): only verified absence (`.confirmLocalErased` / `.erase`) may complete it.
+                if !localErased || expectedEpoch != nil {
+                    existing.localErased = false
+                }
                 deletes[account] = existing
             } else {
+                let verifiedLocalErased: Bool
+                if localErased, expectedEpoch == nil {
+                    let checkState = AccountLifecycle.State(
+                        session: storedSessionSnapshot(),
+                        pendingDeletes: deletes,
+                        localFiles: localFilesState()
+                    )
+                    verifiedLocalErased = AccountLifecycle.isLocallyErased(
+                        for: account,
+                        record: AccountLifecycle.PendingDelete(scope: scope, localErased: false, secretsDeleted: false),
+                        in: checkState
+                    )
+                } else {
+                    verifiedLocalErased = false
+                }
                 deletes[account] = AccountLifecycle.PendingDelete(
                     scope: scope,
-                    localErased: localErased,
+                    localErased: verifiedLocalErased,
                     secretsDeleted: false
                 )
             }
@@ -2684,15 +2806,28 @@ extension MessagesEngine {
 
         case .erase(let deleteAccountKey, let expected, let checkSessionItem, let pendingDeleteAccounts):
             try revalidateErase(expected, deleteAccountKey: deleteAccountKey, checkSessionItem: checkSessionItem)
+            // Persist an outstanding folder-erase obligation before relinquishing ownership so a
+            // crash or file-removal failure during an account switch or erase blocks subsequent
+            // store opening and adoption until clearance is verified (C6/A5).
+            if pendingDeleteAccounts.isEmpty, current.stored != nil || localFilesState().anyPresent {
+                if checkSessionItem {
+                    try savePendingFolderErase(true)
+                } else {
+                    try? savePendingFolderErase(true)
+                }
+            }
             // Only an account-deletion erase carries a session-end notice (e.g. `.accountDeleted`),
             // and never when finishing an interrupted deletion on restart (`allowEraseNotice == false`).
             let notice = (deleteAccountKey && driver.allowEraseNotice()) ? driver.eraseNotice : nil
             let (erasedKey, filesRemoved) = performEraseLocal(deleteAccountKey: deleteAccountKey, notice: notice)
             driver.setReplacedKey(erasedKey)
-            if !pendingDeleteAccounts.isEmpty {
-                guard filesRemoved, !localFilesState().anyPresent else {
-                    throw CocoaError(.fileWriteUnknown)
+            guard filesRemoved, !localFilesState().anyPresent else {
+                if pendingDeleteAccounts.isEmpty {
+                    try? savePendingFolderErase(true)
                 }
+                throw CocoaError(.fileWriteUnknown)
+            }
+            if !pendingDeleteAccounts.isEmpty {
                 var deletes = try readPendingDeletes()
                 var changed = false
                 for account in pendingDeleteAccounts {
@@ -2706,6 +2841,9 @@ extension MessagesEngine {
                     changed = true
                 }
                 if changed { try savePendingDeletes(deletes) }
+            }
+            if cachedPendingFolderErase || ((try? readPendingFolderErase()) ?? true) {
+                try savePendingFolderErase(false)
             }
 
         case .deleteEverything(let account, let scope):
@@ -2962,6 +3100,43 @@ extension MessagesEngine {
     }
 
     private var pendingDeletesURL: URL? { config.directory?.appending(path: "pending-deletes.json") }
+    private var pendingFolderEraseURL: URL? { config.directory?.appending(path: "pending-folder-erase") }
+
+    func readPendingFolderErase() throws -> Bool {
+        guard let url = pendingFolderEraseURL else { return memoryPendingFolderErase }
+        do {
+            _ = try Data(contentsOf: url)
+            return true
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+            return false
+        }
+    }
+
+    private func savePendingFolderErase(_ owed: Bool) throws {
+        guard let url = pendingFolderEraseURL, let directory = config.directory else {
+            memoryPendingFolderErase = owed
+            cachedPendingFolderErase = owed
+            return
+        }
+        if !owed {
+            do {
+                try FileManager.default.removeItem(at: url)
+            } catch let error as CocoaError where error.code == .fileNoSuchFile {
+                cachedPendingFolderErase = false
+                return
+            }
+            cachedPendingFolderErase = false
+            return
+        }
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try Data([1]).write(to: url, options: [.atomic])
+        cachedPendingFolderErase = true
+        #if os(iOS)
+        try? FileManager.default.setAttributes(
+            [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication], ofItemAtPath: url.path
+        )
+        #endif
+    }
 
     func readPendingDeletes() throws -> [ID16: AccountLifecycle.PendingDelete] {
         guard let url = pendingDeletesURL else { return memoryPendingDeletes }
@@ -3228,15 +3403,30 @@ extension MessagesEngine {
         do {
             let status: AuthWire.Status = try await api.call("GET", "/v1/account/status", token: token)
             guard s.live, s.token == token else { return .stale }
+            let clearedByLiveStream = s.revocation == .none
+            if ask <= s.statusApplied {
+                s.revocation = .none
+                if s.stored == nil || s.stored?.invalid == true || s.stored?.banned == true || updateRequired {
+                    return .ended
+                }
+                return .supersededActive
+            }
+            // Validate `state` before applying status: a 200 with a missing or unknown state is
+            // inconclusive and keeps the revocation obligation retrying with backoff (C3/A3).
+            guard status.state == "active" || status.state == "banned" else {
+                if clearedByLiveStream { return .supersededActive }
+                let failures = priorFailures + 1
+                s.revocation = .owed(failures: failures, trigger)
+                scheduleRevocationRetry(failures: failures, trigger: trigger)
+                return .unreachable
+            }
             let applied = await applyStatus(status, ask: ask)
             guard s.live, s.token == token else { return .stale }
             if applied {
                 s.revocation = .none
                 if status.state == "banned" { return .ended }
-                if status.state == "active" {
-                    return (s.stored?.banned == true || s.stored?.invalid == true || updateRequired) ? .ended : .confirmedActive
-                }
-                return .unreachable
+                if s.stored?.banned == true || s.stored?.invalid == true || updateRequired { return .ended }
+                return clearedByLiveStream ? .supersededActive : .confirmedActive
             } else {
                 s.revocation = .none
                 if s.stored == nil || s.stored?.invalid == true || s.stored?.banned == true || updateRequired {
@@ -3246,6 +3436,7 @@ extension MessagesEngine {
             }
         } catch {
             let stillLive = s.live && s.token == token
+            let clearedByLiveStream = stillLive && s.revocation == .none
             // The refusal answered the status call itself: never ask for the rule again (review 130-3).
             handleSessionError(error, token: token, asksRule: false)
             guard stillLive else { return .stale }
@@ -3253,10 +3444,32 @@ extension MessagesEngine {
                 if s.live { s.revocation = .none }
                 return .ended
             }
-            if case .transport = error {
+            if ask <= s.statusApplied || clearedByLiveStream {
+                s.revocation = .none
+                return .supersededActive
+            }
+            let inconclusive: Bool
+            let retryAfter: TimeInterval?
+            switch error {
+            case .transport:
+                inconclusive = true
+                retryAfter = nil
+            case .http(let status, let code, _, let wait):
+                if status >= 500 || status == 429 || (status == 0 && code == "decode") {
+                    inconclusive = true
+                    retryAfter = status == 429 ? wait : nil
+                } else {
+                    inconclusive = false
+                    retryAfter = nil
+                }
+            case .noLocalToken:
+                inconclusive = false
+                retryAfter = nil
+            }
+            if inconclusive {
                 let failures = priorFailures + 1
                 s.revocation = .owed(failures: failures, trigger)
-                scheduleRevocationRetry(failures: failures, trigger: trigger)
+                scheduleRevocationRetry(failures: failures, trigger: trigger, retryAfter: retryAfter)
             } else {
                 s.revocation = .none
             }
@@ -3264,12 +3477,16 @@ extension MessagesEngine {
         }
     }
 
-    /// Schedules one session-owned retry after a transport failure on `/v1/account/status`,
-    /// whether or not a stream runs (design §6, hole 3).
-    private func scheduleRevocationRetry(failures: Int, trigger: AccountSession.Trigger) {
+    /// Schedules one session-owned retry after an inconclusive `/v1/account/status` response
+    /// (transport failure, 5xx, 429, malformed body, or missing/unknown state), whether or not a
+    /// stream runs (design §6, hole 3, C3/A3).
+    private func scheduleRevocationRetry(
+        failures: Int, trigger: AccountSession.Trigger, retryAfter: TimeInterval? = nil
+    ) {
         guard let s = scope, s.live, s.revocationRetry == nil else { return }
         let key = s.key
-        let delay = Self.reconnectDelay(failures: failures, random: config.random())
+        let backoff = Self.reconnectDelay(failures: failures, random: config.random())
+        let delay = retryAfter.map { max(backoff, $0) } ?? backoff
         let sleep = config.sleep
         s.revocationRetry = Self.$bound.withValue(key) {
             LifecycleGateContext.$heldEngines.withValue([]) {
@@ -3303,6 +3520,7 @@ extension MessagesEngine {
     /// lifted ban resumes Messages. Says whether it applied.
     @discardableResult
     func applyStatus(_ status: AuthWire.Status, ask: Int) async -> Bool {
+        guard status.state == "active" || status.state == "banned" else { return false }
         guard let s = scope, ask > s.statusApplied else { return false }
         s.statusApplied = ask
         s.revocation = .none

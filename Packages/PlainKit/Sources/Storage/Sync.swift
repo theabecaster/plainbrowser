@@ -443,10 +443,13 @@ extension AppDatabase {
                     try db.execute(
                         sql: "INSERT OR IGNORE INTO \(Schema.syncOutbox) (kind, key, changedAt) VALUES (?, ?, ?)",
                         arguments: [device.kind.rawValue, device.key, Date()])
+                    try Self.addSyncStateNames([replaced], to: SyncSchema.retiredDeviceIDsKey, in: db)
                 }
             }
-            // Its own record is never another device here.
+            // Its own record is never another device here, nor pending deletion.
             try db.execute(sql: "DELETE FROM \(Schema.syncDevice) WHERE id = ?", arguments: [id])
+            try Self.removeSyncStateName(id, from: SyncSchema.retiredDeviceIDsKey, in: db)
+            try Self.removeSyncStateName(id, from: SyncSchema.expiringDevicesKey, in: db)
             return (id, replaced)
         }
     }
@@ -486,6 +489,80 @@ extension AppDatabase {
             try Date.fetchOne(
                 db, sql: "SELECT modifiedAt FROM \(Schema.syncRecord) WHERE kind = ? AND key = '' AND systemFields IS NOT NULL",
                 arguments: [SyncKind.device.rawValue])
+        }
+    }
+
+    /// Drops cached `syncDevice` rows once per database so no entry from an earlier build remains.
+    /// Rows stored by earlier builds carry the sender's own clock; dead entries leave the menu at
+    /// once, and live devices return on their next send.
+    public func adoptServerDeviceTimes() async throws {
+        try await writer.write { db in
+            let done = try Data.fetchOne(
+                db, sql: "SELECT value FROM \(Schema.syncState) WHERE key = ?",
+                arguments: [SyncSchema.deviceTimesFromServerKey]
+            ) != nil
+            guard !done else { return }
+            try db.execute(sql: "DELETE FROM \(Schema.syncDevice)")
+            try db.execute(
+                sql: "INSERT OR REPLACE INTO \(Schema.syncState) (key, value) VALUES (?, ?)",
+                arguments: [SyncSchema.deviceTimesFromServerKey, Data([1])])
+        }
+    }
+
+    /// Device record names whose delete in iCloud has not been acknowledged yet: `retired` are
+    /// this phone's own earlier names, and `expiring` are other devices past their lifetime.
+    public func pendingDeviceDeletes() async throws -> (retired: [String], expiring: [String]) {
+        try await writer.read { db in
+            (
+                retired: try Self.syncStateNames(SyncSchema.retiredDeviceIDsKey, in: db),
+                expiring: try Self.syncStateNames(SyncSchema.expiringDevicesKey, in: db)
+            )
+        }
+    }
+
+    /// Records that a Device record delete was acknowledged by iCloud, clearing `name` from both
+    /// pending delete sets.
+    public func deviceDeleteDone(_ name: String) async throws {
+        try await writer.write { db in
+            try Self.removeSyncStateName(name, from: SyncSchema.retiredDeviceIDsKey, in: db)
+            try Self.removeSyncStateName(name, from: SyncSchema.expiringDevicesKey, in: db)
+        }
+    }
+
+    /// Cancels a pending expiry delete for another device that sent again, leaving retired own
+    /// device names untouched.
+    public func cancelExpiry(_ name: String) async throws {
+        try await writer.write { db in
+            try Self.removeSyncStateName(name, from: SyncSchema.expiringDevicesKey, in: db)
+        }
+    }
+
+    private static func syncStateNames(_ key: String, in db: Database) throws -> [String] {
+        guard let data = try Data.fetchOne(
+            db, sql: "SELECT value FROM \(Schema.syncState) WHERE key = ?", arguments: [key])
+        else { return [] }
+        return (try? JSONDecoder().decode([String].self, from: data)) ?? []
+    }
+
+    private static func addSyncStateNames(_ names: [String], to key: String, in db: Database) throws {
+        guard !names.isEmpty else { return }
+        let updated = Set(try syncStateNames(key, in: db)).union(names).sorted()
+        try db.execute(
+            sql: "INSERT OR REPLACE INTO \(Schema.syncState) (key, value) VALUES (?, ?)",
+            arguments: [key, try JSONEncoder().encode(updated)])
+    }
+
+    private static func removeSyncStateName(_ name: String, from key: String, in db: Database) throws {
+        var names = try syncStateNames(key, in: db)
+        let before = names.count
+        names.removeAll { $0 == name }
+        guard names.count != before else { return }
+        if names.isEmpty {
+            try db.execute(sql: "DELETE FROM \(Schema.syncState) WHERE key = ?", arguments: [key])
+        } else {
+            try db.execute(
+                sql: "INSERT OR REPLACE INTO \(Schema.syncState) (key, value) VALUES (?, ?)",
+                arguments: [key, try JSONEncoder().encode(names)])
         }
     }
 
@@ -1157,6 +1234,7 @@ extension AppDatabase {
             for id in expired {
                 try db.execute(sql: "DELETE FROM \(Schema.syncDevice) WHERE id = ?", arguments: [id])
             }
+            try Self.addSyncStateNames(expired, to: SyncSchema.expiringDevicesKey, in: db)
             return expired
         }
     }

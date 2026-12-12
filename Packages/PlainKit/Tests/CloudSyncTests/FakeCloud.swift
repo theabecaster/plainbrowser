@@ -220,6 +220,8 @@ final class FakeInstallID: SyncInstallIDStore {
         var value: String?
         var failsRead = false
         var failsWrite = false
+        var reads = 0
+        var writes: [String] = []
     }
     private let state = Mutex(State())
 
@@ -233,8 +235,14 @@ final class FakeInstallID: SyncInstallIDStore {
         set { state.withLock { $0.failsWrite = newValue } }
     }
 
+    var reads: Int { state.withLock { $0.reads } }
+    var writes: [String] { state.withLock { $0.writes } }
+
     func read() throws -> String? {
-        let (value, failed) = state.withLock { ($0.value, $0.failsRead) }
+        let (value, failed) = state.withLock { state -> (String?, Bool) in
+            state.reads += 1
+            return (state.value, state.failsRead)
+        }
         if failed { throw Failure() }
         return value
     }
@@ -243,6 +251,7 @@ final class FakeInstallID: SyncInstallIDStore {
         let failed = state.withLock { state -> Bool in
             if state.failsWrite { return true }
             state.value = id
+            state.writes.append(id)
             return false
         }
         if failed { throw Failure() }
@@ -254,6 +263,7 @@ final class FakeClock: Sendable {
     private let date = Mutex(Date())
     var now: Date { date.withLock { $0 } }
     func advance(_ seconds: TimeInterval) { date.withLock { $0 = $0.addingTimeInterval(seconds) } }
+    func set(_ newDate: Date) { date.withLock { $0 = newDate } }
 }
 
 /// One simulated device: its database, coordinator and engine stand-in.

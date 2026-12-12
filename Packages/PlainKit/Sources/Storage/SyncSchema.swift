@@ -50,8 +50,16 @@ enum SyncSchema {
     /// Every iCloud account this device synced with (main database), so a database that starts
     /// syncing late knows whether its data predates the current account.
     static let accountsSeenKey = "accountsSeen"
+    /// This phone's own earlier Device record names waiting to be deleted in iCloud.
+    static let retiredDeviceIDsKey = "retiredDeviceIDs"
+    /// Other devices' Device record names whose expiry delete is waiting to reach iCloud.
+    static let expiringDevicesKey = "expiringDevices"
+    /// Set once cached `syncDevice` rows from pre-fix builds (sender-local timestamps) were dropped.
+    static let deviceTimesFromServerKey = "deviceTimesFromServer"
     /// What `stopSyncTracking` keeps: about this device and its data, not the account's state.
-    static let keptKeys = [deviceIDKey, deviceIDBoundKey, accountKey, eligibleSinceKey, accountsSeenKey]
+    static let keptKeys = [
+        deviceIDKey, deviceIDBoundKey, accountKey, eligibleSinceKey, accountsSeenKey, deviceTimesFromServerKey,
+    ]
     /// A fingerprint of the iCloud account last synced (kept across sign-outs), so a different
     /// account never receives this device's existing data.
     static let accountKey = "account"

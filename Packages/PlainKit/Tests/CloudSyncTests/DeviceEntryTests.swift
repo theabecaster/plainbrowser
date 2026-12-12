@@ -102,9 +102,10 @@ import Testing
     }
 
     @Test func preFixRecordNames() {
-        #expect(OtherDevice.isPreFixDeviceRecordName(UUID().uuidString))
+        #expect(OtherDevice.isPreFixDeviceRecordName("A1B2C3D4-E5F6-4789-ABCD-EF0123456789"))
         #expect(OtherDevice.isPreFixDeviceRecordName("not-a-uuid"))
         #expect(OtherDevice.isPreFixDeviceRecordName(""))
+        #expect(!OtherDevice.isPreFixDeviceRecordName("a1b2c3d4-e5f6-4789-abcd-ef0123456789"))
         #expect(!OtherDevice.isPreFixDeviceRecordName(UUID().uuidString.lowercased()))
     }
 
@@ -169,9 +170,8 @@ import Testing
         let clock = FakeClock()
         let b = try FakeDevice("B", server: server, now: { clock.now })
         await b.start()
-        func entry(_ name: String, age: TimeInterval, kept: Bool) -> CKRecord {
-            let recordName = kept ? UUID().uuidString.lowercased() : UUID().uuidString
-            let record = CKRecord(recordType: SyncRecordType.device, recordID: CKRecord.ID(recordName: recordName, zoneID: SyncZone.plain))
+        func entry(_ name: String, id: String, age: TimeInterval) -> CKRecord {
+            let record = CKRecord(recordType: SyncRecordType.device, recordID: CKRecord.ID(recordName: id, zoneID: SyncZone.plain))
             record["modifiedAt"] = clock.now.addingTimeInterval(-age) as NSDate
             record["kind"] = "phone"
             record.encryptedValues["name"] = name
@@ -179,10 +179,10 @@ import Testing
             return record
         }
         let day: TimeInterval = 24 * 3600
-        let deletedInstall = entry("old build, deleted", age: 3 * day, kept: false)
-        let oldBuild = entry("old build, in use", age: 1 * day, kept: false)
-        let idle = entry("idle a week", age: 7 * day, kept: true)
-        let gone = entry("gone", age: 15 * day, kept: true)
+        let deletedInstall = entry("old build, deleted", id: "B1B2C3D4-E5F6-4789-ABCD-EF0123456789", age: 3 * day)
+        let oldBuild = entry("old build, in use", id: "C1B2C3D4-E5F6-4789-ABCD-EF0123456789", age: 1 * day)
+        let idle = entry("idle a week", id: UUID().uuidString.lowercased(), age: 7 * day)
+        let gone = entry("gone", id: UUID().uuidString.lowercased(), age: 15 * day)
         await b.coordinator.fetched(modifications: [deletedInstall, oldBuild, idle, gone], deletions: [])
         await b.endFetch()
 
@@ -208,7 +208,7 @@ import Testing
         let clock = FakeClock()
         let b = try FakeDevice("B", server: server, now: { clock.now })
         await b.start()
-        let id = CKRecord.ID(recordName: UUID().uuidString, zoneID: SyncZone.plain)
+        let id = CKRecord.ID(recordName: "D1B2C3D4-E5F6-4789-ABCD-EF0123456789", zoneID: SyncZone.plain)
         func send(age: TimeInterval) -> CKRecord {
             let record = CKRecord(recordType: SyncRecordType.device, recordID: id)
             record["modifiedAt"] = clock.now.addingTimeInterval(-age) as NSDate
@@ -291,6 +291,8 @@ import Testing
             }
         }
         #expect(try await b.database.otherDevices(now: clock.now).map(\.id) == ["one-day"])
+        // Mark the one-time pre-fix cache drop done so these rows stay to test legacy lifetimes.
+        try await b.database.setSyncState(SyncSchema.deviceTimesFromServerKey, Data([1]))
         await b.start()
         await b.endFetch()
         #expect(b.transport.pendingDeletes.map(\.recordName) == ["fifteen-days"])
@@ -342,7 +344,7 @@ import Testing
         let day: TimeInterval = 24 * 3600
         let record = CKRecord(
             recordType: SyncRecordType.device,
-            recordID: CKRecord.ID(recordName: UUID().uuidString, zoneID: SyncZone.plain))
+            recordID: CKRecord.ID(recordName: "E1B2C3D4-E5F6-4789-ABCD-EF0123456789", zoneID: SyncZone.plain))
         record["modifiedAt"] = clock.now.addingTimeInterval(-day) as NSDate
         record["kind"] = "phone"
         record.encryptedValues["name"] = "Old Phone"
@@ -413,7 +415,7 @@ import Testing
         let keychain = FakeInstallID()
         keychain.failsRead = true
         let a = try FakeDevice("A", server: server, installID: keychain)
-        let existingID = UUID().uuidString
+        let existingID = "F1B2C3D4-E5F6-4789-ABCD-EF0123456789"
         try await a.database.setSyncState(SyncSchema.deviceIDKey, Data(existingID.utf8))
         try await a.database.insertTestTab(url: url("a"), title: "A")
         await a.start()
@@ -488,6 +490,176 @@ import Testing
         await b.coordinator.noteServerTime(clock.now)
         await b.endFetch()
         #expect(b.transport.pendingDeletes == [record.recordID])
+    }
+
+    @Test func anUpgradeThatFetchesItsOldRecordBeforeDeletingItNeverListsIt() async throws {
+        let clock = FakeClock()
+        let database = try AppDatabase.inMemory()
+        let oldID = "A1B2C3D4-E5F6-4789-ABCD-EF0123456789"
+        let oldRecordID = CKRecord.ID(recordName: oldID, zoneID: SyncZone.plain)
+        try await database.insertTestTab(url: url("page"), title: "Page")
+        try await database.startSyncTracking(account: "account-1", now: clock.now)
+        try await database.setSyncState(AppDatabase.syncAccountsSeenKey, try JSONEncoder().encode(["account-1"]))
+        try await database.setSyncState(SyncSchema.deviceIDKey, Data(oldID.utf8))
+        let payload = try #require(try await database.syncPayload(for: SyncEntity(.device, ""), now: clock.now))
+        let oldRecord = SyncRecordCodec.record(
+            for: payload, id: oldRecordID, type: SyncRecordType.device, modifiedAt: clock.now, systemFields: nil,
+            device: SyncDeviceInfo(name: "A", kind: .phone))
+        server.save(oldRecord, from: "A")
+        _ = try await database.syncRecordName(for: SyncEntity(.device, ""), creating: true, proposed: oldID)
+        try await database.saveSyncSystemFields(
+            SyncRecordCodec.encodeSystemFields(oldRecord), recordName: oldID, hash: payload.fingerprint, modifiedAt: clock.now)
+        try await database.markSyncSent(SyncEntity(.device, ""), revision: nil)
+
+        // Relaunch with an unseen fetch view so the uppercase record arrives before its delete goes.
+        let keychain = FakeInstallID()
+        let updated = try FakeDevice("A", server: server, installID: keychain, database: database, fetchesAll: true, now: { clock.now })
+        await updated.start()
+        let keptID = try #require(try keychain.read())
+        #expect(!OtherDevice.isPreFixDeviceRecordName(keptID))
+
+        await updated.fetch(from: server)
+        await updated.endFetch()
+        #expect(try await updated.database.otherDevices(now: clock.now).isEmpty)
+        #expect(updated.transport.pendingDeletes.contains(oldRecordID))
+
+        await updated.send(to: server)
+        #expect(deviceRecords.map(\.recordID.recordName) == [keptID])
+        #expect(updated.transport.pendingDeletes.isEmpty)
+    }
+
+    @Test func anExpiryInterruptedBeforeItsDeleteIsSentIsRetriedAtTheNextStart() async throws {
+        let clock = FakeClock()
+        let b = try FakeDevice("B", server: server, now: { clock.now })
+        await b.start()
+        let id = CKRecord.ID(recordName: UUID().uuidString.lowercased(), zoneID: SyncZone.plain)
+        let stale = CKRecord(recordType: SyncRecordType.device, recordID: id)
+        stale["modifiedAt"] = clock.now.addingTimeInterval(-15 * 24 * 3600) as NSDate
+        stale["kind"] = "phone"
+        stale.encryptedValues["name"] = "Gone"
+        stale.encryptedValues["tabs"] = try JSONEncoder().encode([
+            DeviceTab(url: url("gone"), title: "Gone", profileID: Profile.defaultID, lastActiveAt: clock.now),
+        ])
+        await b.coordinator.fetched(modifications: [stale], deletions: [])
+        await b.endFetch()
+        #expect(b.transport.pendingDeletes == [id])
+
+        // App terminated before the engine persisted or sent the delete: a fresh transport on the
+        // same database queues it again on start.
+        let relaunched = try FakeDevice("B", server: server, database: b.database, now: { clock.now })
+        await relaunched.start()
+        #expect(relaunched.transport.pendingDeletes.contains(id))
+
+        await relaunched.coordinator.sent(saved: [], failedSaves: [], deleted: [id], failedDeletes: [])
+        let afterAck = try FakeDevice("B", server: server, database: b.database, now: { clock.now })
+        await afterAck.start()
+        #expect(afterAck.transport.pendingDeletes.isEmpty)
+    }
+
+    @Test func twoStartsAtOnceSettleOnOneID() async throws {
+        let keychain = FakeInstallID()
+        let device = try FakeDevice("A", server: server, installID: keychain)
+        await device.coordinator.attach(device.transport)
+        async let a: Void = device.coordinator.start(account: "account-1")
+        async let b: Void = device.coordinator.start(account: "account-1")
+        _ = await (a, b)
+
+        #expect(keychain.reads == 1)
+        let kept = try #require(try keychain.read())
+        #expect(try await device.database.syncDeviceID() == kept)
+        #expect(try await device.database.syncState(SyncSchema.deviceIDBoundKey) != nil)
+        #expect(keychain.writes == [kept])
+
+        await device.send(to: server)
+        #expect(deviceRecords.map(\.recordID.recordName) == [kept])
+    }
+
+    @Test func cachedTimesFromAnEarlierBuildAreDroppedOnce() async throws {
+        let clock = FakeClock()
+        let b = try FakeDevice("B", server: server, now: { clock.now })
+        let tabs = try JSONEncoder().encode([DeviceTab(url: url("old"), title: "Old", profileID: Profile.defaultID, lastActiveAt: clock.now)])
+        try await b.database.writer.write { db in
+            try db.execute(
+                sql: "INSERT INTO syncDevice (id, name, kind, updatedAt, tabs) VALUES (?, 'Old Phone', 'phone', ?, ?)",
+                arguments: ["A2B2C3D4-E5F6-4789-ABCD-EF0123456789", clock.now.addingTimeInterval(-20 * 24 * 3600), tabs])
+        }
+
+        await b.start()
+        let remaining = try await b.database.writer.read { db in
+            try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM syncDevice")
+        }
+        #expect(remaining == 0)
+        await b.endFetch()
+        #expect(b.transport.pendingDeletes.isEmpty)
+
+        // The flag ran once: a later row survives another launch, and the flag also survives stop.
+        let keptRow = UUID().uuidString.lowercased()
+        try await b.database.writer.write { db in
+            try db.execute(
+                sql: "INSERT INTO syncDevice (id, name, kind, updatedAt, tabs) VALUES (?, 'Phone', 'phone', ?, ?)",
+                arguments: [keptRow, clock.now.addingTimeInterval(-24 * 3600), tabs])
+        }
+        let relaunched = try FakeDevice("B", server: server, database: b.database, now: { clock.now })
+        await relaunched.start()
+        #expect(try await relaunched.database.otherDevices(now: clock.now).map(\.id) == [keptRow])
+
+        await relaunched.coordinator.stop()
+        let afterStopRow = UUID().uuidString.lowercased()
+        try await relaunched.database.writer.write { db in
+            try db.execute(
+                sql: "INSERT INTO syncDevice (id, name, kind, updatedAt, tabs) VALUES (?, 'Phone', 'phone', ?, ?)",
+                arguments: [afterStopRow, clock.now.addingTimeInterval(-24 * 3600), tabs])
+        }
+        await relaunched.start()
+        #expect(try await relaunched.database.otherDevices(now: clock.now).map(\.id) == [afterStopRow])
+    }
+
+    @Test func aClockSetBackStillRefreshesDaily() async throws {
+        let clock = FakeClock()
+        let realTime = clock.now
+        let a = try FakeDevice("A", server: server, installID: FakeInstallID(), now: { clock.now })
+        await a.start()
+        try await a.database.insertTestTab(url: url("page"), title: "Page")
+
+        clock.advance(20 * 24 * 3600)
+        await a.sync(server)
+        let id = try #require(deviceRecords.first?.recordID)
+        #expect(a.transport.pendingSaves.isEmpty)
+
+        clock.set(realTime)
+        clock.advance(25 * 3600)
+        await a.coordinator.willEnterBackground()
+        #expect(a.transport.pendingSaves.contains(id))
+    }
+
+    @Test func aConflictWhoseServerFieldsCannotBeStoredIsNotRetriedAtOnce() async throws {
+        let keychain = FakeInstallID()
+        let first = try FakeDevice("A", server: server, installID: keychain)
+        await first.start()
+        try await first.database.insertTestTab(url: url("before"), title: "Before")
+        await first.sync(server)
+        let earlier = try #require(deviceRecords.first)
+
+        let again = try FakeDevice("A again", server: server, installID: keychain)
+        await again.start()
+        try await again.database.insertTestTab(url: url("after"), title: "After")
+        await again.coordinator.pushOutbox(deviceNow: true)
+        let id = CKRecord.ID(recordName: try #require(try keychain.read()), zoneID: SyncZone.plain)
+        let record = try #require(await again.coordinator.record(for: id))
+        again.transport.removePending(saves: [id])
+
+        try await again.database.writer.write { db in
+            try db.execute(sql: """
+                CREATE TRIGGER fail_syncRecord_update BEFORE UPDATE ON syncRecord
+                BEGIN SELECT RAISE(ABORT, 'disk error'); END
+                """)
+        }
+
+        let error = CKError(.serverRecordChanged, userInfo: [CKRecordChangedErrorServerRecordKey: earlier])
+        await again.coordinator.sent(saved: [], failedSaves: [(record, error)], deleted: [], failedDeletes: [])
+
+        #expect(!again.transport.pendingSaves.contains(record.recordID))
+        #expect(try await again.database.pendingSyncChange(SyncEntity(.device, "")) != nil)
     }
 
     @Test func modelNames() {

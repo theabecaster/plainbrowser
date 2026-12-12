@@ -1226,16 +1226,22 @@ extension AppDatabase {
     }
 
     /// Deletes local `syncDevice` rows older than `FixedChoices.otherDeviceLifetime` before the
-    /// last confirmed server time so dead entries stop taking space locally. Local only: never
-    /// touches iCloud, and prunes nothing before a server time is recorded.
+    /// last confirmed server time, or dated more than `FixedChoices.otherDeviceClockMargin` past
+    /// the later of that server time and this phone's clock, so dead or misdated entries stop
+    /// taking space locally. Cached rows from shipped builds carry the sender's own clock, so a
+    /// row dated past the later of the confirmed server time and this phone's clock, plus the
+    /// margin, cannot be a server time; a live device re-sends within a day
+    /// (`FixedChoices.otherDeviceRefreshInterval`) and returns with a server date. Local only:
+    /// never touches iCloud, and prunes nothing before a server time is recorded.
     @discardableResult
-    public func pruneOtherDevices() async throws -> Int {
+    public func pruneOtherDevices(now: Date = Date()) async throws -> Int {
         try await writer.write { db in
             guard let serverTime = try Self.storedServerTime(in: db) else { return 0 }
-            let cutoff = serverTime.addingTimeInterval(-FixedChoices.otherDeviceLifetime)
+            let oldest = serverTime.addingTimeInterval(-FixedChoices.otherDeviceLifetime)
+            let newest = max(serverTime, now).addingTimeInterval(FixedChoices.otherDeviceClockMargin)
             try db.execute(
-                sql: "DELETE FROM \(Schema.syncDevice) WHERE updatedAt < ?",
-                arguments: [cutoff]
+                sql: "DELETE FROM \(Schema.syncDevice) WHERE updatedAt < ? OR updatedAt > ?",
+                arguments: [oldest, newest]
             )
             return db.changesCount
         }

@@ -25,7 +25,8 @@ import Testing
     private final class Signal: Sendable {
         private struct State {
             var fired = false
-            var waiters: [CheckedContinuation<Void, Never>] = []
+            var nextID: UInt64 = 0
+            var waiters: [UInt64: CheckedContinuation<Void, Never>] = [:]
         }
         private let state = Mutex(State())
 
@@ -33,20 +34,29 @@ import Testing
             let waiters = state.withLock { state -> [CheckedContinuation<Void, Never>] in
                 guard !state.fired else { return [] }
                 state.fired = true
-                defer { state.waiters = [] }
-                return state.waiters
+                defer { state.waiters = [:] }
+                return Array(state.waiters.values)
             }
             for waiter in waiters { waiter.resume() }
         }
 
         func wait() async {
-            await withCheckedContinuation { continuation in
-                let resumeNow = state.withLock { state -> Bool in
-                    if state.fired { return true }
-                    state.waiters.append(continuation)
-                    return false
+            let id = state.withLock { state -> UInt64 in
+                state.nextID &+= 1
+                return state.nextID
+            }
+            await withTaskCancellationHandler {
+                await withCheckedContinuation { continuation in
+                    let resumeNow = state.withLock { state -> Bool in
+                        if state.fired || Task.isCancelled { return true }
+                        state.waiters[id] = continuation
+                        return false
+                    }
+                    if resumeNow { continuation.resume() }
                 }
-                if resumeNow { continuation.resume() }
+            } onCancel: {
+                let waiter = state.withLock { $0.waiters.removeValue(forKey: id) }
+                waiter?.resume()
             }
         }
     }
@@ -708,6 +718,7 @@ import Testing
 
         let enteredRetry = Signal()
         let allowRetry = Signal()
+        defer { allowRetry.fire() }
         await b.coordinator.setRetryWait {
             enteredRetry.fire()
             await allowRetry.wait()
@@ -717,7 +728,25 @@ import Testing
         let task = Task {
             await coordinator.fetched(modifications: [record], deletions: [])
         }
-        await enteredRetry.wait()
+        let entered = await withTaskGroup(of: Bool.self) { group in
+            group.addTask {
+                await enteredRetry.wait()
+                return !Task.isCancelled
+            }
+            group.addTask {
+                try? await Task.sleep(for: .seconds(10))
+                return false
+            }
+            let first = await group.next() ?? false
+            group.cancelAll()
+            return first
+        }
+        guard entered else {
+            Issue.record("retry never started")
+            allowRetry.fire()
+            task.cancel()
+            return
+        }
         await b.coordinator.stop()
         try await b.database.writer.write { db in
             try db.execute(sql: "DROP TRIGGER fail_syncDevice_insert")
@@ -840,8 +869,115 @@ import Testing
         #expect(try await again.database.pendingSyncChange(SyncEntity(.device, "")) != nil)
     }
 
+    @Test func ownRecordFetchedBeforeStartIsNeverListed() async throws {
+        let clock = FakeClock()
+        let keychain = FakeInstallID()
+        let b = try FakeDevice("B", server: server, installID: keychain, now: { clock.now })
+        await b.start()
+        let id = try #require(try keychain.read())
+        await b.coordinator.stop()
+
+        let again = try FakeDevice("B again", server: server, installID: keychain, fetchesAll: true, now: { clock.now })
+        let record = CKRecord(
+            recordType: SyncRecordType.device,
+            recordID: CKRecord.ID(recordName: id, zoneID: SyncZone.plain))
+        record["modifiedAt"] = clock.now as NSDate
+        record["kind"] = "phone"
+        record.encryptedValues["name"] = "B"
+        record.encryptedValues["tabs"] = try JSONEncoder().encode([
+            DeviceTab(url: url("b"), title: "B", profileID: Profile.defaultID, lastActiveAt: clock.now),
+        ])
+
+        await again.coordinator.fetched(modifications: [record], deletions: [])
+        await again.start()
+
+        let devices = try await again.database.otherDevices(now: clock.now)
+        #expect(!devices.contains { $0.id == id })
+        let rows = try await again.database.writer.read { db in
+            try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM syncDevice WHERE id = ?", arguments: [id])
+        }
+        #expect(rows == 0)
+    }
+
+    @Test func ownRecordDeletedBeforeStartIsSentAgain() async throws {
+        let clock = FakeClock()
+        let keychain = FakeInstallID()
+        let b = try FakeDevice("B", server: server, installID: keychain, now: { clock.now })
+        await b.start()
+        try await b.database.insertTestTab(url: url("page"), title: "Page")
+        await b.sync(server)
+        let id = try #require(deviceRecords.first?.recordID)
+        server.delete(id, from: "elsewhere")
+        #expect(deviceRecords.isEmpty)
+
+        let relaunched = try FakeDevice("B", server: server, installID: keychain, database: b.database, now: { clock.now })
+        await relaunched.coordinator.fetched(modifications: [], deletions: [(id, SyncRecordType.device)])
+        await relaunched.start()
+        await relaunched.transport.send(relaunched.coordinator, to: server, as: relaunched.name)
+
+        #expect(deviceRecords.map(\.recordID) == [id])
+        #expect(deviceRecords.first?.encryptedValues["tabs"] != nil)
+    }
+
+    @Test func aFutureDatedCachedRowIsPrunedOnceServerTimeIsKnown() async throws {
+        let clock = FakeClock()
+        let b = try FakeDevice("B", server: server, now: { clock.now })
+        await b.start()
+        let id = "A1B2C3D4-E5F6-4789-ABCD-EF0123456789"
+        let tabs = try JSONEncoder().encode([
+            DeviceTab(url: url("future"), title: "Future", profileID: Profile.defaultID, lastActiveAt: clock.now),
+        ])
+        try await b.database.writer.write { db in
+            try db.execute(
+                sql: "INSERT INTO syncDevice (id, name, kind, updatedAt, tabs) VALUES (?, 'iPhone', 'phone', ?, ?)",
+                arguments: [id, clock.now.addingTimeInterval(30 * 24 * 3600), tabs])
+        }
+
+        await b.coordinator.noteServerTime(clock.now)
+        await b.coordinator.willFetch()
+        await b.endFetch()
+
+        let rows = try await b.database.writer.read { db in
+            try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM syncDevice WHERE id = ?", arguments: [id])
+        }
+        #expect(rows == 0)
+        #expect(try await b.database.otherDevices(now: clock.now).isEmpty)
+        #expect(b.transport.pendingDeletes.isEmpty)
+    }
+
+    @Test func aLiveDeviceNewerThanThisPhonesLastSaveIsKept() async throws {
+        let clock = FakeClock()
+        let day: TimeInterval = 24 * 3600
+        let b = try FakeDevice("B", server: server, now: { clock.now })
+        await b.start()
+        await b.coordinator.noteServerTime(clock.now)
+
+        clock.advance(7 * day)
+        let id = CKRecord.ID(recordName: UUID().uuidString.lowercased(), zoneID: SyncZone.plain)
+        let modifiedAt = clock.now.addingTimeInterval(-day)
+        let record = CKRecord(recordType: SyncRecordType.device, recordID: id)
+        record["modifiedAt"] = modifiedAt as NSDate
+        record["kind"] = "phone"
+        record.encryptedValues["name"] = "A"
+        record.encryptedValues["tabs"] = try JSONEncoder().encode([
+            DeviceTab(url: url("a"), title: "A", profileID: Profile.defaultID, lastActiveAt: modifiedAt),
+        ])
+
+        await b.coordinator.willFetch()
+        await b.coordinator.fetched(modifications: [record], deletions: [])
+        await b.endFetch()
+
+        let rows = try await b.database.writer.read { db in
+            try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM syncDevice WHERE id = ?", arguments: [id.recordName])
+        }
+        #expect(rows == 1)
+        #expect(try await b.database.otherDevices(now: clock.now).map(\.name) == ["A"])
+    }
+
     @Test func modelNames() {
+        #expect(DeviceModelName.name(forIdentifier: "iPhone12,1") == "iPhone 11")
         #expect(DeviceModelName.name(forIdentifier: "iPhone18,1") == "iPhone 17 Pro")
+        #expect(DeviceModelName.name(forIdentifier: "iPhone19,2") == "iPhone 18 Pro")
         #expect(DeviceModelName.name(forIdentifier: "iPad16,2") == "iPad mini")
         #expect(DeviceModelName.name(forIdentifier: "iPhone99,9") == nil)
         #expect(DeviceModelName.current(fallback: "iPhone").isEmpty == false)

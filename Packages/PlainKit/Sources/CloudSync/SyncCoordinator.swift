@@ -102,6 +102,9 @@ public actor SyncCoordinator {
     private var stopGeneration: UInt64 = 0
     /// This phone's own earlier Device record names waiting to be deleted in iCloud.
     private var retiredDeviceIDs: Set<String> = []
+    /// Device record names whose deletion arrived before this phone knew its own id, checked once
+    /// `deviceID` is set so an early deletion of this phone's own record is sent again.
+    private var earlyDeviceDeletions: Set<String> = []
     /// Wait between `applyRetrying` attempts; overridden in tests for deterministic timing.
     private var retryWait: @Sendable () async -> Void = { try? await Task.sleep(for: .milliseconds(200)) }
 
@@ -195,6 +198,20 @@ public actor SyncCoordinator {
         deviceID = id
         serverTime = resetting ? nil : storedServerTime
         retiredDeviceIDs = Set(retired)
+        // Reconcile any Device fetches or deletions that arrived before this phone knew its own id.
+        let earlyDeletions = earlyDeviceDeletions
+        earlyDeviceDeletions = []
+        for name in [id] + retired {
+            await applyRetrying(generation: generation) { try await self.main.removeOtherDevice(id: name) }
+            guard generation == stopGeneration else { return }
+        }
+        var ownDeviceDeleted = false
+        if earlyDeletions.contains(id) {
+            if await applyRetrying(generation: generation, { try await self.main.resendOwnDevice(recordName: id, at: self.now()) }) {
+                ownDeviceDeleted = true
+            }
+            guard generation == stopGeneration else { return }
+        }
         if !retired.isEmpty {
             let ids = retired.map { CKRecord.ID(recordName: $0, zoneID: SyncZone.plain) }
             transport?.removePending(saves: ids)
@@ -229,7 +246,7 @@ public actor SyncCoordinator {
         guard generation == stopGeneration else { return }
         await refreshDeviceIfDue()
         guard generation == stopGeneration else { return }
-        await pushOutbox()
+        await pushOutbox(deviceNow: ownDeviceDeleted)
     }
 
     /// Starts `database` for the current account, once per launch; nil when it can't be told or
@@ -290,6 +307,7 @@ public actor SyncCoordinator {
         deviceRefreshDue = false
         plainZoneFetched = false
         retiredDeviceIDs = []
+        earlyDeviceDeletions = []
         for (_, database) in await databases() {
             do { try await database.stopSyncTracking() } catch { WriteFailures.note("sync.stopTracking", error) }
         }
@@ -438,7 +456,7 @@ public actor SyncCoordinator {
         let generation = stopGeneration
         let pruned: Int
         do {
-            pruned = try await main.pruneOtherDevices()
+            pruned = try await main.pruneOtherDevices(now: now())
         } catch {
             WriteFailures.note("sync.pruneOtherDevices", error)
             return
@@ -680,6 +698,7 @@ public actor SyncCoordinator {
                     ownDeviceDeleted = true
                 }
             case SyncRecordType.device:
+                if deviceID == nil { earlyDeviceDeletions.insert(id.recordName) }
                 if await applyRetrying(generation: fetchGeneration, { try await self.main.removeOtherDevice(id: id.recordName) }) {
                     devicesChanged = true
                 }

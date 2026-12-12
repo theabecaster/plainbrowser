@@ -350,8 +350,16 @@ final class SwipeBackTests: XCTestCase {
 
     private func waitForList(_ app: XCUIApplication) -> Bool {
         let list = app.descendants(matching: .any).matching(identifier: "messages.list")
+        // The leaving conversation is asked where it is, never whether it is hittable: mid-pop its
+        // activation point can be invalid, and XCUITest then fails the test outright ("Failed to
+        // determine hittability", new-device-journey check-11, 2026-12-11).
+        let window = app.windows.firstMatch.frame
         return waitUntil(timeout: 4) { list.allElementsBoundByIndex.contains { $0.isHittable } }
-            && waitUntil(timeout: 3) { !app.descendants(matching: .any).matching(identifier: "chat.conversation").allElementsBoundByIndex.contains { $0.isHittable } }
+            && waitUntil(timeout: 3) {
+                !app.descendants(matching: .any).matching(identifier: "chat.conversation").allElementsBoundByIndex.contains {
+                    $0.exists && $0.frame.intersects(window) && $0.frame.minX < window.maxX - 1
+                }
+            }
     }
 
     /// From the leading edge of the screen that goes back across most of its width. `surface` is

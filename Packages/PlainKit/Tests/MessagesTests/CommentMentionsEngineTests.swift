@@ -1928,6 +1928,31 @@ import Testing
         await stop([ana, ben.device])
     }
 
+    /// Codex code round 40, item 1: a late card's pass reopened the take-back and its unsend
+    /// failed, then an older pass, which had read the cards before the late one arrived, marked
+    /// it done in the store. The late card stays owed in memory, and a run takes it back.
+    @Test func test52g5_c40_1_anOlderPassMarkingDoneLeavesTheLateCardOwed() async throws {
+        let (ana, friends, _, id) = try await delivered()
+        let ben = friends[0]
+        try await eventually("the card left ana's outbox") { await ana.probe.unsent == 0 }
+        try await ana.failWrites(.insert, on: "outbox")
+        #expect(await ana.engine.deleteComment(id, host: Self.host, tappedAt: tapped(clock.now)) == .deleted)
+        #expect(await unsendsDone(ana, id) == 0)
+        // The late card's pass: it reopens the take-back, and its unsend fails.
+        await ana.engine.takeBackLateMentionCards()
+        // The older pass, which read the cards first, marks the take-back done after it.
+        let store = try #require(await ana.engine.store)
+        let key = id.uuidString.lowercased()
+        try await store.write { db in try db.execute(sql: "UPDATE comment_retraction SET unsends_done = 1 WHERE comment_id = ?", arguments: [key]) }
+        #expect(await ana.engine.commentLateTakeBackOwed, "owed in memory whatever the store says")
+        #expect(await mentionCards(ben.device, in: ben.dm).count == 1)
+        try await ana.healWrites(.insert, on: "outbox")
+        await ana.engine.commentMentionsUpkeep()
+        try await eventually("ben's card is taken back") { await unsentCount(ben.device, in: ben.dm) == 1 }
+        #expect(await !ana.engine.commentLateTakeBackOwed)
+        await stop([ana, ben.device])
+    }
+
     /// Ends a test that armed the upkeep: Ana stops first, so the wait it ends runs nothing.
     private func finish(_ ticker: Ticker, _ devices: [TestDevice]) async {
         await stop(devices)

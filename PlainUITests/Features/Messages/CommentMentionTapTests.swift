@@ -21,7 +21,8 @@ final class CommentMentionTapTests: XCTestCase {
     }
 
     /// - Parameter tintHold: seconds the opened-at comment keeps its tint (long, for still shots).
-    private func launch(thread: String, later: Bool = false, tintHold: String = "30") -> XCUIApplication {
+    /// - Parameter restoreFails: the saved tabs' first read fails (`-PlainTestTabSessionReadFails`).
+    private func launch(thread: String, later: Bool = false, tintHold: String = "30", restoreFails: Bool = false) -> XCUIApplication {
         let app = XCUIApplication.introSeen()
         app.launchArguments += [
             "-PlainTestComments", thread, "-PlainTestCommentsHost", "nytimes.com", "-PlainTestCommentsTintHold", tintHold,
@@ -29,6 +30,7 @@ final class CommentMentionTapTests: XCTestCase {
             "-PlainTestCommentMentionTap", "nytimes.com/\(Self.comment)", "http://" + server.address("/long"),
         ]
         if later { app.launchArguments.append("-PlainTestCommentMentionTapLater") }
+        if restoreFails { app.launchArguments.append("-PlainTestTabSessionReadFails") }
         app.launch()
         return app
     }
@@ -76,6 +78,20 @@ final class CommentMentionTapTests: XCTestCase {
     }
 
     // MARK: Cold start
+
+    /// Independent round 36, item 1, and Codex round 40, item 2: on a cold start whose saved
+    /// tabs could not be read, the tap still opens the comment (the window is ready once the
+    /// restore has ended, with the tabs or without). A route waiting for tabs that never come
+    /// opens nothing, and this fails.
+    func testAColdTapWithAFailedRestoreStillOpensTheComment() {
+        let app = launch(thread: "shared", restoreFails: true)
+        XCTAssertTrue(sheet(app).waitFor(timeout: 30), "the thread opens though the saved tabs could not be read")
+        XCTAssertTrue(sharedComment(app).waitFor(timeout: 30), "at the comment")
+        waitForStillScreen()
+        attachEveryScreen("cold-restore-failed")
+        closeSheet(app)
+        expectPage(app)
+    }
 
     /// Rows 30, 31, 34: the tap launched Plain. The route waits for the window and the saved
     /// tabs, then the page opens in a regular tab with the thread over it at the comment. The

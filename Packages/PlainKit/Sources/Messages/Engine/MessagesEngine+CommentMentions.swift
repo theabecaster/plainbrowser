@@ -965,9 +965,11 @@ extension MessagesEngine {
             }
             reopened = reopened || stored != nil
             let done = await takeBackMentionCards(key, id: id, session: session)
-            // Neither reopened nor done: the store says nothing is owed, so the engine keeps
-            // it in memory until a run finishes it (a relaunch's connect runs this again).
-            if stored == nil, !done { owed = true }
+            // Not done: owed in memory too, whatever the store says. An older pass that read
+            // the cards before this one's arrived may still mark the take-back done in the
+            // store after this reopen (Codex code round 40, item 1); the engine keeps it until
+            // a run finishes it (a relaunch's connect runs this again).
+            if !done { owed = true }
             guard isCurrent(session) else { return }
         }
         commentLateTakeBackOwed = owed

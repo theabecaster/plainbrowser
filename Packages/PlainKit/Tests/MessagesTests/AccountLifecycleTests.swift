@@ -1624,4 +1624,65 @@ import Testing
         try await phone.engine.closeForTest()
         await phone.probe.stop()
     }
+
+    /// Removing a scan-joined device while `drainQueue`'s `GET /v1/queue` gets a bare 401
+    /// `session_invalid`: `drainQueue` resolves the reason via `/v1/account/status` first so
+    /// `endNotice` is `.removed` and the joined key and checkpoint clean-up both run.
+    @Test func drainQueueBare401AfterDeviceRemovalCleansUpAndSetsRemovedNotice() async throws {
+        let server = self.server
+        let (owner, joined, account) = try await joinedPhoneByScan()
+        let joinedDevice = try #require(await joined.engine.own?.device)
+        #expect(try joined.secrets.localAccountKey(account)?.provenance == .joined)
+        #expect(await joined.engine.session?.joinCheckpointVersion != nil)
+        #expect(await joined.engine.session?.joinCheckpointHash != nil)
+        #expect(await joined.engine.session?.joinCheckpointKey != nil)
+
+        try await eventually("stream connected and quiet") {
+            let connected = await joined.probe.connection == .connected
+            let syncs = await joined.engine.accountDataSyncs == 0
+            let history = await joined.engine.historyReading == false
+            let settings = await joined.engine.settingsSyncing == false
+            let profile = await joined.engine.profileSyncing == false
+            let unreadDone = await joined.engine.photoCheckAt != nil
+            return connected && syncs && history && settings && profile && unreadDone
+        }
+        let queueBefore = await server.exact("GET /v1/queue")
+        await server.hold("GET /v1/queue")
+        await server.endStreams(with: "rollover")
+        try await eventually("queue drain held") {
+            let waiting = await server.waitingCount("GET /v1/queue") > 0
+            let sent = await server.exact("GET /v1/queue") > queueBefore
+            return waiting && sent
+        }
+        let stream = try #require(await joined.engine.streamTask)
+
+        await server.endSessions(of: [joinedDevice], except: nil, reason: "device_removed")
+        await server.refuse("GET /v1/queue", times: 1, status: 401, code: "session_invalid")
+        #expect(await joined.engine.token != nil)
+        #expect(await joined.engine.accountState.isReady)
+        let statusBefore = await server.exact("GET /v1/account/status")
+        let connectsBefore = await server.count("STREAM /v1/events")
+
+        await server.release("GET /v1/queue")
+        try await awaitTask("stream to end after queue bare 401", stream)
+        #expect(await joined.engine.accountState == .signInAgain)
+        try await eventually("joined heard session end") { await joined.probe.account.isReady == false }
+
+        #expect(await joined.probe.account == .signInAgain)
+        #expect(await joined.engine.endNotice == .removed)
+        #expect(await joined.probe.sessionEnd == .removed)
+        #expect(await joined.engine.token == nil)
+        #expect(await joined.engine.streamTask == nil)
+        #expect(await joined.probe.connection == .offline)
+        #expect(try joined.secrets.read(.localAccountKey(account)) == nil)
+        #expect(await joined.engine.session?.joinCheckpointVersion == nil)
+        #expect(await joined.engine.session?.joinCheckpointHash == nil)
+        #expect(await joined.engine.session?.joinCheckpointKey == nil)
+        #expect(await server.exact("GET /v1/account/status") - statusBefore == 1)
+        #expect(await server.exact("GET /v1/queue") - queueBefore == 1)
+        #expect(await server.count("STREAM /v1/events") == connectsBefore)
+
+        await joined.probe.stop()
+        await owner.probe.stop()
+    }
 }

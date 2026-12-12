@@ -103,41 +103,29 @@ extension MessagesEngine {
                     var body = Data()
                     for try await chunk in chunks { body.append(chunk) }
                     let error = MessagesAPI.error(status: response.statusCode, data: body, response: response)
-                    if response.statusCode == 401, error.code == "session_invalid", Self.endReason(error) == nil {
-                        // A bare 401 has no reason; ask status first because clean-up and the
-                        // notice depend on it.
+                    if let outcome = await resolveBareSessionInvalid(error, token: token) {
                         statusChecked = true
                         if !Task.isCancelled {
-                            let outcome: StreamRevokedOutcome = self.token == token
-                                ? await streamRevoked(token: token)
-                                : .stale
-                            if !Task.isCancelled {
-                                switch outcome {
-                                case .ended:
-                                    end = .revoked
-                                case .active:
-                                    if self.token == token, session != nil, session?.invalid != true, session?.banned != true, !updateRequired {
-                                        handleSessionError(error, token: token)
+                            switch outcome {
+                            case .ended, .active:
+                                end = .revoked
+                            case .unreachable:
+                                end = .dropped
+                            case .stale:
+                                // A new session took over while this run waited (e.g. a
+                                // same-account sign-in whose `startLoops` saw this task still
+                                // set): release only our own handle without calling `ended()`
+                                // and start loops for the current session if it is ready.
+                                if streamRun == run {
+                                    streamTask = nil
+                                    if active, !updateRequired, let session, !session.invalid, !session.banned,
+                                       self.token != nil, session.handle != nil, session.enrolled, store != nil
+                                    {
+                                        startLoops()
                                     }
-                                    end = .revoked
-                                case .unreachable:
-                                    end = .dropped
-                                case .stale:
-                                    // A new session took over while this run waited (e.g. a
-                                    // same-account sign-in whose `startLoops` saw this task still
-                                    // set): release only our own handle without calling `ended()`
-                                    // and start loops for the current session if it is ready.
-                                    if streamRun == run {
-                                        streamTask = nil
-                                        if active, !updateRequired, let session, !session.invalid, !session.banned,
-                                           self.token != nil, session.handle != nil, session.enrolled, store != nil
-                                        {
-                                            startLoops()
-                                        }
-                                        if streamTask == nil { setConnection(.offline) }
-                                    }
-                                    return
+                                    if streamTask == nil { setConnection(.offline) }
                                 }
+                                return
                             }
                         }
                     } else {
@@ -238,6 +226,22 @@ extension MessagesEngine {
         await store.attempt("messages.resetQueueCursor") { db -> Void in try db.execute(sql: "UPDATE account SET queue_committed = 0, queue_acked = 0 WHERE id = 1") }
     }
 
+    /// A bare 401 `session_invalid` has no reason; asks `/v1/account/status` first because
+    /// clean-up and the notice depend on it, and falls back to `handleSessionError` only when
+    /// status explicitly answers active. Returns nil for any other error.
+    func resolveBareSessionInvalid(_ error: APIError, token: String) async -> StreamRevokedOutcome? {
+        guard error.status == 401, error.code == "session_invalid", Self.endReason(error) == nil else { return nil }
+        guard !Task.isCancelled else { return .unreachable }
+        let outcome: StreamRevokedOutcome = self.token == token
+            ? await streamRevoked(token: token)
+            : .stale
+        guard !Task.isCancelled else { return .unreachable }
+        if outcome == .active, self.token == token, session != nil, session?.invalid != true, session?.banned != true, !updateRequired {
+            handleSessionError(error, token: token)
+        }
+        return outcome
+    }
+
     /// Pages the queue to its head. False when the server could not be reached.
     func drainQueue() async -> Bool {
         guard let token, let startStore = store else { return false }
@@ -250,6 +254,7 @@ extension MessagesEngine {
             do {
                 page = try await api.call("GET", "/v1/queue?after=\(cursor)&limit=\(FixedChoices.messagesQueuePage)", token: token)
             } catch {
+                if await resolveBareSessionInvalid(error, token: token) != nil { return false }
                 handleSessionError(error, token: token)
                 // An ack_ahead for an older session never resets another account's cursor.
                 if error.code == "ack_ahead", currentBatchEpoch == epoch, self.token == token, self.store === startStore { await resetQueueCursor() }

@@ -76,10 +76,10 @@ struct BarMotionCheckTests {
         BarMotionCheck().judge(frames)
     }
 
-    /// The bar moving 22 pt a frame (0.1 of progress), drawn a frame behind its model, with a
-    /// missed tick (three ticks) before each frame in `late` and the frame after drawn on its own
-    /// model: the catch-up a stall makes, the step over the stall's span. `jump`: the model of the
-    /// frame after the first late one set that much further (a bar that skips).
+    /// The bar moving 22 pt a frame (0.1 of progress), drawn on its model, with a missed tick
+    /// (three ticks) before each frame in `late` holding the frame before's model until the frame
+    /// after catches up: the catch-up a stall makes, the step over the stall's span. `jump`: the
+    /// model of the frame after the first late one set that much further (a bar that skips).
     private static func catchUps(late: [Int], count: Int = 20, jump: CGFloat = 0) -> [BarMotionCheck.Sample] {
         var frames: [BarMotionCheck.Sample] = []
         var ticks = 0.0, extra: CGFloat = 0
@@ -88,8 +88,7 @@ struct BarMotionCheckTests {
             ticks += late.contains(k) ? 3 : (k == 0 ? 0 : 1)
             if let first = late.first, k == first + 1 { extra += jump }
             models.append(22 * CGFloat(k) + extra)
-            let catchUp = late.contains(k - 1)
-            let drawn = k == 0 ? models[0] : (catchUp ? models[k] : models[k - 1])
+            let drawn = k > 0 && late.contains(k) ? models[k - 1] : models[k]
             frames.append(frame(ticks, 0.1 * Double(k), drawn: drawn, model: models[k]))
         }
         return frames
@@ -160,5 +159,83 @@ struct BarMotionCheckTests {
         for k in 6...25 { frames.append(Self.frame(Double(k), 0.4, drawn: 88, model: 88, sets: [])) }
         let result = Self.judged(frames)
         #expect(result.steps.contains { $0.hasPrefix("frame 3: drawn") }, "\(result.steps)")
+    }
+
+    /// A turn back through an earlier position (`[10, 20, 10]`): drawing `10` is assigned the
+    /// earliest matching set place at or after the frame before, so the next frame drawing `20`
+    /// (set between the two `10`s) passes instead of failing as out of order.
+    @Test func aTurnBackToAnEarlierPlacePasses() {
+        let turn = [Self.frame(0, 0, drawn: 0, model: 0), Self.frame(1, 0.1, drawn: 0, model: 10),
+                    Self.frame(2, 0.1, drawn: 10, model: 10, sets: [20, 10]),
+                    Self.frame(3, 0, drawn: 20, model: 0), Self.frame(4, 0, drawn: 0, model: 0)]
+        let turnResult = Self.judged(turn)
+        #expect(turnResult.steps.isEmpty, "\(turnResult.steps)")
+
+        let across = [Self.frame(0, 0, drawn: 0, model: 0), Self.frame(1, 0.1, drawn: 0, model: 10, sets: [10]),
+                      Self.frame(2, 0.2, drawn: 10, model: 10, sets: [20, 10]),
+                      Self.frame(3, 0.1, drawn: 20, model: 10, sets: []),
+                      Self.frame(4, 0.1, drawn: 10, model: 10, sets: [])]
+        let acrossResult = Self.judged(across)
+        #expect(acrossResult.steps.isEmpty, "\(acrossResult.steps)")
+    }
+
+    /// A bar that holds a frame and then jumps two steps fails on the held frame, whether it holds
+    /// an intermediate set place or the last sample's model.
+    @Test func aHeldFrameThenAJumpFails() {
+        let progress = [0.0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6]
+        let models: [CGFloat] = [0, 10, 20, 30, 40, 50, 60]
+        let heldIntermediate = zip(progress.indices, zip(progress, models)).map { index, pair in
+            let (p, m) = pair
+            let drawn: [CGFloat] = [0, 5, 5, 25, 25, 45, 45]
+            return Self.frame(Double(index), p, drawn: drawn[index], model: m, sets: index == 0 ? [m] : [m - 5, m])
+        }
+        let intermediateResult = Self.judged(heldIntermediate)
+        #expect(intermediateResult.steps.contains { $0.hasPrefix("frame 2: drawn") && $0.contains("held a frame") },
+                "\(intermediateResult.steps)")
+
+        let heldModel = zip(progress.indices, zip(progress, models)).map { index, pair in
+            let (p, m) = pair
+            let drawn: [CGFloat] = [0, 10, 10, 30, 30, 50, 50]
+            return Self.frame(Double(index), p, drawn: drawn[index], model: m)
+        }
+        let modelResult = Self.judged(heldModel)
+        #expect(modelResult.steps.contains { $0.hasPrefix("frame 2: drawn") && $0.contains("held a frame") },
+                "\(modelResult.steps)")
+    }
+
+    /// The bar at rest (model unchanged, a hold of the finger) drawn on the same place for several
+    /// frames passes.
+    @Test func aHoldWithoutMotionPasses() {
+        let rest = (0..<6).map { Self.frame(Double($0), 0.5, drawn: 40, model: 40, sets: $0 == 0 ? [40] : []) }
+        let restResult = Self.judged(rest)
+        #expect(restResult.steps.isEmpty, "\(restResult.steps)")
+
+        let heldAfterMove = [Self.frame(0, 0, drawn: 0, model: 0), Self.frame(1, 0.1, drawn: 0, model: 10),
+                             Self.frame(2, 0.2, drawn: 10, model: 20), Self.frame(3, 0.2, drawn: 20, model: 20, sets: []),
+                             Self.frame(4, 0.2, drawn: 20, model: 20, sets: []), Self.frame(5, 0.2, drawn: 20, model: 20, sets: [])]
+        let heldResult = Self.judged(heldAfterMove)
+        #expect(heldResult.steps.isEmpty, "\(heldResult.steps)")
+    }
+
+    /// After a one-step reveal, a glass drawn off screen above the window or still hidden below its
+    /// resting place fails.
+    @Test func aRevealOffScreenFails() {
+        let screen = CGRect(x: 0, y: 0, width: 402, height: 874)
+        let resting = CGRect(x: 62, y: 780, width: 190, height: 48)
+        let above = CGRect(x: 62, y: -100, width: 190, height: 48)
+        let hidden = CGRect(x: 62, y: 840, width: 190, height: 48)
+        #expect(!BarMotionCheck.shownAfterReveal(above, resting: resting, screen: screen))
+        #expect(!BarMotionCheck.shownAfterReveal(hidden, resting: resting, screen: screen))
+    }
+
+    /// After a one-step reveal, a glass drawn at its resting place or lifted inside the window
+    /// passes.
+    @Test func aRevealOnScreenPasses() {
+        let screen = CGRect(x: 0, y: 0, width: 402, height: 874)
+        let resting = CGRect(x: 62, y: 780, width: 190, height: 48)
+        let atRest = CGRect(x: 62, y: 780, width: 190, height: 48)
+        let lifted = CGRect(x: 62, y: 300, width: 190, height: 48)
+        #expect(BarMotionCheck.shownAfterReveal(atRest, resting: resting, screen: screen))
+        #expect(BarMotionCheck.shownAfterReveal(lifted, resting: resting, screen: screen))
     }
 }

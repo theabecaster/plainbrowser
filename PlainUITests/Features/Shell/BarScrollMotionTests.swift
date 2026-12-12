@@ -92,6 +92,7 @@ final class BarScrollMotionTests: XCTestCase {
         // sampled fail. A morph that starts before the reveal is drawn shows the glass off its
         // resting rect in the reveal's own frame, and a frame that followed the one before it on
         // time is always judged.
+        let screen = app.windows.firstMatch.frame
         var judged = false
         for attempt in 1...4 where !judged {
             if attempt > 1 {
@@ -156,13 +157,14 @@ final class BarScrollMotionTests: XCTestCase {
             // The frame after draws as set too. Opening the field holds the main thread (80 to 293
             // ms in 8 runs of 8), so the frame after is late, and the search sheet's morph has moved
             // the glass by then: a morph place set in the hold is among the probe's set-events, so
-            // it is read, not guessed. A glass still drawn hidden (below its resting place) fails.
-            // What the screen shows inside that hold is not seen: the probe runs on the main thread.
-            // So a glass kept hidden through the hold and shown just before the next sample passes,
-            // and that is intended (the lead's ruling of 2026-12-11). The test proves three things:
-            // the reveal's frame sets the glass at rest, it draws as set, and the first frame after
-            // the hold no longer draws the glass hidden. A time bound would flake (the hold reached
-            // 293 ms); the hold itself is a perf item, not this test's.
+            // it is read, not guessed. A glass still drawn hidden (below its resting place) or off
+            // screen fails. What the screen shows inside that hold is not seen: the probe runs on
+            // the main thread. So a glass kept hidden through the hold and shown just before the
+            // next sample passes, and that is intended (the lead's ruling of 2026-12-11). The test
+            // proves three things: the reveal's frame sets the glass at rest, it draws as set, and
+            // the first frame after the hold draws the glass shown on screen (not hidden or off
+            // screen). A time bound would flake (the hold reached 293 ms); the hold itself is a
+            // perf item, not this test's.
             guard first + 1 < reveal.count else {
                 summaries.append(String(format: "one-step reveal, try %d: no frame after the reveal's, tried again", attempt))
                 if attempt == 4 { XCTFail("one-step reveal: no frame after the reveal's in 4 tries") }
@@ -170,12 +172,16 @@ final class BarScrollMotionTests: XCTestCase {
             }
             let next = reveal[first + 1]
             let nextAsSet = !failing.contains(revealIndex + 1)
-            // Hidden is below the resting glass: the hidden bar sinks under the screen's edge, and
-            // the morph only lifts the glass toward the field. A glass drawn lower than its rest
-            // (by more than the drawing's 1.5 pt) is still hidden, wherever exactly it sits.
+            // Hidden is below the resting glass, and the morph only lifts the glass toward the
+            // field inside the window (`BarMotionCheck.shownAfterReveal`): a glass drawn lower than
+            // its rest (by more than 1.5 pt) is still hidden, and one outside the window is off
+            // screen.
+            let shown = BarMotionCheck.shownAfterReveal(next.drawn, resting: resting, screen: screen)
             let stillHidden = next.drawn.minY > resting.minY + 1.5
+            let offScreen = !shown && !stillHidden
+            let reason = stillHidden ? " (still hidden)" : (offScreen ? " (off screen)" : "")
             judged = true
-            XCTAssertTrue(nextAsSet && !stillHidden, "one-step reveal, the frame after: \(drawn(next))\(stillHidden ? " (still hidden)" : "")")
+            XCTAssertTrue(nextAsSet && shown, "one-step reveal, the frame after: \(drawn(next))\(reason)")
             // The glass as set in that frame (the probe's drawn rect is a frame behind, and the
             // next frames are the field opening).
             summaries.append(String(format: "one-step reveal, try %d: from %.2f to 0 in one frame; glass set %.1f,%.1f %.1fx%.1f in the first frame at rest (the morph %@)",

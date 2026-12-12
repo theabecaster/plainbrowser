@@ -152,19 +152,39 @@ struct BarMotionCheck {
         drawnAsSet(frames).failing
     }
 
+    /// Whether the glass drawn after a one-step reveal is shown on screen: not still hidden below
+    /// its resting place (the hidden bar sinks under the screen's edge, and the morph only lifts
+    /// the glass toward the field), and inside the screen with 1.5 pt slack on every edge (so a
+    /// glass drawn off screen above the window fails too).
+    static func shownAfterReveal(_ drawn: CGRect, resting: CGRect, screen: CGRect) -> Bool {
+        !drawn.isEmpty
+            && drawn.minY <= resting.minY + 1.5
+            && drawn.minX >= screen.minX - 1.5 && drawn.maxX <= screen.maxX + 1.5
+            && drawn.minY >= screen.minY - 1.5 && drawn.maxY <= screen.maxY + 1.5
+    }
+
     /// Drawn as set: each frame's drawn glass is within 1.5 pt of a place the bar set for it
     /// lately: this frame's model or the last frame's (the model may move after the frame's sample,
     /// before its commit), or any place the probe saw the bar set since the sample before last
     /// (`Sample.sets`). Around a missed tick a commit can carry a place set between two samples
     /// (touches held up by the stall arrive together): the probe noted it as set, so it is read,
     /// not guessed. A place set longer ago (a stale model replayed, a frame of lag) is in none of
-    /// these and fails. And in the order set: a frame never draws a place the bar set before the
-    /// one the frame before drew (the screen shows the newest commit; a place already replaced
-    /// on screen, drawn again, is a stutter). A sample's model is the last place set before it.
-    /// Returns the frames that fail (described, and their indices), and the frames drawn on a
-    /// set place no sample showed as a model.
+    /// these and fails. And in the order set: a frame is assigned the earliest matching place at or
+    /// after the one the frame before drew (so on a turn back through an earlier position, such as
+    /// `[10, 20, 10]`, drawing `10` takes the earlier `10` and the next frame drawing `20` passes),
+    /// and if every match was set before the one the frame before drew it fails (a place already
+    /// replaced on screen, drawn again, is a stutter). And no held frame while moving: the screen
+    /// shows the newest commit each frame; a place already on screen shown again while the bar
+    /// moved is a dropped frame, then the next frame jumps two steps. So drawing the same set place
+    /// as the frame before fails when the model moved more than 1.5 pt on this frame and on the one
+    /// before it (the first frame after rest legitimately still shows the resting commit a frame
+    /// behind) and no tick was missed (at most 1.5 ticks); a frame on the same place while the
+    /// model did not move (rest, a hold of the finger) still passes. A sample's model is the last
+    /// place set before it. Returns the frames that fail (described, and their indices), and the
+    /// frames drawn on a set place no sample showed as a model.
     private func drawnAsSet(_ frames: [Sample]) -> (steps: [String], unsampled: Set<Int>, failing: Set<Int>) {
         var steps: [String] = [], unsampled: Set<Int> = [], failing: Set<Int> = []
+        let tick = Self.tick(frames)
         // Every place set, in order; `ends[i]`: how many were set up to sample `i`.
         var places: [CGRect] = [], ends: [Int] = []
         for s in frames {
@@ -183,14 +203,22 @@ struct BarMotionCheck {
             let describe = String(format: "drawn %.1f,%.1f %.1fx%.1f, set %.1f,%.1f %.1fx%.1f",
                                   s.drawn.minX, s.drawn.minY, s.drawn.width, s.drawn.height,
                                   s.model.minX, s.model.minY, s.model.width, s.model.height)
-            guard let place = candidates.max() else {
+            if candidates.isEmpty {
                 failing.insert(index)
                 steps.append("frame \(index): \(describe)")
                 continue
             }
-            if place < lastDrawn {
+            guard let place = candidates.filter({ $0 >= lastDrawn }).min() else {
                 failing.insert(index)
                 steps.append("frame \(index): \(describe), a place set before the one the frame before drew")
+                continue
+            }
+            if index > 1, place >= 0, place == lastDrawn,
+               Self.distance(s.model, previous.model) > 1.5,
+               Self.distance(previous.model, frames[index - 2].model) > 1.5,
+               s.time - previous.time <= 1.5 * tick {
+                failing.insert(index)
+                steps.append("frame \(index): \(describe), held a frame: the same place drawn again while the bar moved")
                 continue
             }
             lastDrawn = place

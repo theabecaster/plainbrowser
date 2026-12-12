@@ -108,9 +108,13 @@ public final class ContentBlocker {
     private var editsBeforeLoad: [(inout Set<String>) -> Void] = []
     /// Open Anyway edits made before the stored set loaded, replayed on top of it the same way.
     private var openedEditsBeforeLoad: [(inout Set<String>) -> Void] = []
-    /// The stored choices' read at launch: a failed read leaves them unread (blocking stays on
-    /// where a stored choice would turn it off) and goes again until it works (`LaunchRead`).
+    /// The stored choices' reads at launch, one per set, so one set's failure never holds the
+    /// other back: a failed read leaves its set unread (blocking stays on where a stored choice
+    /// would turn it off) and goes again until it works (`LaunchRead`).
     private let allowListRead: LaunchRead
+    private let openedRead: LaunchRead
+    /// The stored Open Anyway set is in (`openedEditsBeforeLoad` replayed on it).
+    private var openedLoaded = false
     private var prepareTask: Task<PrepareReport, Never>?
     private var allowListTask: Task<Void, Never>?
     private var saveTask: Task<Void, Never>?
@@ -145,6 +149,7 @@ public final class ContentBlocker {
         readRetryDelay: Duration = FixedChoices.storeReadRetryDelay
     ) {
         self.allowListRead = LaunchRead("contentBlocking.allowList", retryDelay: readRetryDelay)
+        self.openedRead = LaunchRead("contentBlocking.openedPages", retryDelay: readRetryDelay)
         self.allowListStore = allowListStore
         self.store = store ?? .default()
         self.resourceDirectory = resourceDirectory
@@ -503,7 +508,7 @@ public final class ContentBlocker {
             let edit: (inout Set<String>) -> Void = { Self.applyChoice(!opened, site: site, to: &$0) }
             edit(&openedSites)
             privateOpened.rebase(openedSites)
-            if allowListLoaded {
+            if openedLoaded {
                 persistOpenedSites()
             } else {
                 openedEditsBeforeLoad.append(edit)
@@ -583,13 +588,8 @@ public final class ContentBlocker {
         privateAllowed.removeAll()
         openedSites = []
         privateOpened.removeAll()
-        if allowListLoaded {
-            persistOpenedSites()
-            persistAllowList()
-        } else {
-            openedEditsBeforeLoad.append { $0 = [] }
-            editsBeforeLoad.append { $0 = [] }
-        }
+        if openedLoaded { persistOpenedSites() } else { openedEditsBeforeLoad.append { $0 = [] } }
+        if allowListLoaded { persistAllowList() } else { editsBeforeLoad.append { $0 = [] } }
         // Cookie Banner Blocking is back on every site too (its choices went with the clear): the
         // cookie lists return to pages that had them left out, as the blocking lists do.
         for case let controller as WKUserContentController in controllers.keyEnumerator().allObjects {
@@ -627,31 +627,42 @@ public final class ContentBlocker {
     }
 
     private func loadAllowList() async {
-        await allowListRead.run { [weak self] in try await self?.readAllowList() }
+        async let allowed: Void = allowListRead.run { [weak self] in try await self?.readAllowedSites() }
+        async let opened: Void = openedRead.run { [weak self] in try await self?.readOpenedSites() }
+        _ = await (allowed, opened)
     }
 
-    /// Tests: a stored-choices read that failed has gone again.
-    public func allowListReadFinished() async { await allowListRead.finished() }
+    /// Tests: stored-choices reads that failed have gone again.
+    public func allowListReadFinished() async {
+        await allowListRead.finished()
+        await openedRead.finished()
+    }
 
-    /// Both stored sets, or neither: a failed read throws before anything is taken, and the
-    /// edits made meanwhile wait (`LaunchRead`). A save before the read would write over the
-    /// stored choices with this launch's alone.
-    private func readAllowList() async throws {
+    /// The stored allow-list, with the edits made meanwhile on top. A failed read throws before
+    /// anything is taken, and nothing is saved over the stored list until it is in.
+    private func readAllowedSites() async throws {
         let allowed = try await allowListStore.loadAllowedSites()
-        let opened = try await allowListStore.loadOpenedPages()
         guard !allowListLoaded else { return }
         allowedSites = allowed
-        openedSites = opened
-        // Choices made before the load (a page blocked before prepare, a clear) stay on top.
         for edit in editsBeforeLoad { edit(&allowedSites) }
-        for edit in openedEditsBeforeLoad { edit(&openedSites) }
-        let hadEdits = !editsBeforeLoad.isEmpty, hadOpenedEdits = !openedEditsBeforeLoad.isEmpty
+        let hadEdits = !editsBeforeLoad.isEmpty
         editsBeforeLoad = []
-        openedEditsBeforeLoad = []
         allowListLoaded = true
         if hadEdits { persistAllowList() }
-        if hadOpenedEdits { persistOpenedSites() }
         privateAllowed.rebase(allowedSites)
+        syncAllControllers()
+    }
+
+    /// The stored Open Anyway set, the same way (`readAllowedSites`).
+    private func readOpenedSites() async throws {
+        let opened = try await allowListStore.loadOpenedPages()
+        guard !openedLoaded else { return }
+        openedSites = opened
+        for edit in openedEditsBeforeLoad { edit(&openedSites) }
+        let hadEdits = !openedEditsBeforeLoad.isEmpty
+        openedEditsBeforeLoad = []
+        openedLoaded = true
+        if hadEdits { persistOpenedSites() }
         privateOpened.rebase(openedSites)
         syncAllControllers()
     }

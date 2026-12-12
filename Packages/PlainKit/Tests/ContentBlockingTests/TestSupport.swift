@@ -31,25 +31,31 @@ actor MemoryAllowListStore: SiteAllowListStore {
 actor UnreadableAllowListStore: SiteAllowListStore {
     private(set) var sites: Set<String>
     private(set) var openedPages: Set<String>
-    private var failing = true
+    private var failsAllowed: Bool
+    private var failsOpened: Bool
     struct ReadFailed: Error {}
 
-    init(sites: Set<String>, openedPages: Set<String>) {
+    init(sites: Set<String>, openedPages: Set<String>, failsAllowed: Bool = true, failsOpened: Bool = true) {
         self.sites = sites
         self.openedPages = openedPages
+        self.failsAllowed = failsAllowed
+        self.failsOpened = failsOpened
     }
 
-    func heal() { failing = false }
+    func heal() {
+        failsAllowed = false
+        failsOpened = false
+    }
 
     func loadAllowedSites() async throws -> Set<String> {
-        if failing { throw ReadFailed() }
+        if failsAllowed { throw ReadFailed() }
         return sites
     }
 
     func saveAllowedSites(_ sites: Set<String>) async throws { self.sites = sites }
 
     func loadOpenedPages() async throws -> Set<String> {
-        if failing { throw ReadFailed() }
+        if failsOpened { throw ReadFailed() }
         return openedPages
     }
 

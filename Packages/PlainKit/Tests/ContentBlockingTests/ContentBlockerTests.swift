@@ -184,6 +184,22 @@ import WebKit
         #expect(await allowList.openedPages == ["opened.example", "other.example"])
     }
 
+    /// The two stored sets are read apart: an Open Anyway set that cannot be read holds back
+    /// neither the allow-list's choices nor their saves.
+    @Test func anUnreadableOpenAnywaySetLeavesTheAllowListWorking() async throws {
+        let (store, url) = try makeTemporaryStore()
+        defer { removeStore(at: url) }
+        let allowList = UnreadableAllowListStore(sites: ["kept.example"], openedPages: ["opened.example"], failsAllowed: false)
+        let blocker = ContentBlocker(allowListStore: allowList, store: store, readRetryDelay: .seconds(600))
+        await blocker.waitForPendingSaves()
+        #expect(!blocker.isBlockingEnabled(for: URL(string: "https://kept.example/")), "the allow-list is read")
+        blocker.setBlockingEnabled(false, forHost: "new.example")
+        await blocker.waitForPendingSaves()
+        #expect(await allowList.sites == ["kept.example", "new.example"], "a new choice is saved")
+        #expect(!blocker.isPageOpenedAnyway(URL(string: "https://opened.example/")), "the Open Anyway set is not read yet")
+        #expect(await allowList.openedPages == ["opened.example"], "nothing saved over it")
+    }
+
     /// A list whose file does not match the manifest's hash is skipped, not compiled.
     @Test func rejectsAListWithAWrongHash() async throws {
         let (store, url) = try makeTemporaryStore()

@@ -95,13 +95,16 @@ extension MessagesEngine {
         Task { [weak self] in
             try? await Task.sleep(for: .seconds(delay))
             guard let self else { return }
-            await self.inSession(key) { await self.runScheduledHistoryFlush() }
+            await self.runScheduledHistoryFlush(for: key)
         }
     }
 
-    private func runScheduledHistoryFlush() async {
-        historyFlushScheduled = false
-        await flushHistory()
+    /// Clears `historyFlushScheduled` before `inSession` admission so a refused flush
+    /// (such as during a remembered Sign Out's quarantine) never suppresses later ones.
+    private func runScheduledHistoryFlush(for key: SessionKey) async {
+        guard current.key == key, current.live else { return }
+        current.historyFlushScheduled = false
+        await inSession(key) { await self.flushHistory() }
     }
 
     /// Sends what waits in `history_out` and `history_forget`. A failure leaves them for the next

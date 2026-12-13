@@ -367,7 +367,6 @@ extension MessagesEngine {
         }
         guard row.expires > now else { return await mark(4) }
         var isGroup = false
-        let sessionKey = s.key
         // However a group photo's fetch ends (shown or not, thrown or not), the App Group then
         // holds exactly the avatars the store names now: a copy made a moment before the chat
         // was deleted, or for a photo no longer wanted, does not stay. Forced: the snapshot's

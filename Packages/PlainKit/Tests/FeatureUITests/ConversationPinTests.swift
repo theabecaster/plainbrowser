@@ -2214,6 +2214,89 @@ import UIKit
         } ?? false }
         #expect(shows(screen, last.id), "\(describe(screen))")
     }
+
+    /// One message over `FixedChoices.messagesMeasureWindow`, at the newest: an arrival measures
+    /// off the main thread, shows above the composer, keeps the place on `.newest`, and shifts
+    /// the first visible message row by only the arriving row's height (lead ruling, 2026-12-13).
+    @Test func anArrivalInAChatJustOverTheMeasureWindowMeasuresOffTheMainThread() async throws {
+        let messages = history(FixedChoices.messagesMeasureWindow + 1)
+        let screen = try await open(messages)
+        let controller = screen.controller
+        try await settle(screen) {
+            !$0.controller.measureInFlight && $0.controller.indexByMessage[messages[0].id] != nil
+        }
+        let top = screen.list.contentOffset.y
+        let firstIndex = try #require(controller.rows.indices.first {
+            controller.rows[$0].id.part == .message && (controller.layout.frame(at: $0)?.maxY ?? 0) > top
+        })
+        let firstVisible = (
+            id: controller.rows[firstIndex].id,
+            onScreen: try #require(controller.layout.frame(at: firstIndex)).minY - top
+        )
+        let onBefore = controller.onMainMeasuresForTests
+        let offBefore = controller.offMainMeasuresForTests
+
+        let sender = messages.last?.sender == sam ? ivy : sam
+        let theirs = ChatMessage(
+            id: MessagesFixtureModel.id(70_095), sender: sender, isOwn: false, text: "Coffee after?",
+            date: try #require(messages.last?.date).addingTimeInterval(90)
+        )
+        screen.model.replaceHistory(Array(messages.dropFirst()) + [theirs], in: conversation)
+        try await settle(screen) {
+            $0.controller.rows.last?.id.message == theirs.id && !$0.controller.measureInFlight
+        }
+        #expect(controller.offMainMeasuresForTests == offBefore + 1, "arrival over the measure window did not measure off the main thread")
+        #expect(controller.onMainMeasuresForTests == onBefore, "arrival over the measure window measured on the main thread")
+        #expect(controller.lastContinuation > .zero, "off-main measure continuation did not run")
+        #expect(shows(screen, theirs.id), "the arrival did not show: \(describe(screen))")
+        #expect(controller.followsNewest, "the place did not stay .newest")
+        #expect(abs(screen.distanceFromEnd) < 0.5, "not at the newest message: \(describe(screen))")
+        let theirsIndex = try #require(controller.indexByMessage[theirs.id])
+        let theirsHeight = try #require(controller.layout.frame(at: theirsIndex)?.height)
+        let shift = try moved(screen, firstVisible)
+        #expect(abs(shift + theirsHeight) < 0.5, "the first visible message row jumped by \(shift + theirsHeight) pt: \(describe(screen))")
+    }
+
+    /// Companion to `anArrivalInAChatJustOverTheMeasureWindowMeasuresOffTheMainThread`: a chat of
+    /// exactly `FixedChoices.messagesMeasureWindow` messages measures an arrival on the main
+    /// thread, shows the row, stays on `.newest`, and does not jump.
+    @Test func anArrivalInAChatAtTheMeasureWindowMeasuresOnTheMainThread() async throws {
+        let messages = history(FixedChoices.messagesMeasureWindow)
+        let screen = try await open(messages)
+        let controller = screen.controller
+        try await settle(screen) {
+            !$0.controller.measureInFlight && $0.controller.indexByMessage[messages[0].id] != nil
+        }
+        let top = screen.list.contentOffset.y
+        let firstIndex = try #require(controller.rows.indices.first {
+            controller.rows[$0].id.part == .message && (controller.layout.frame(at: $0)?.maxY ?? 0) > top
+        })
+        let firstVisible = (
+            id: controller.rows[firstIndex].id,
+            onScreen: try #require(controller.layout.frame(at: firstIndex)).minY - top
+        )
+        let onBefore = controller.onMainMeasuresForTests
+        let offBefore = controller.offMainMeasuresForTests
+
+        let sender = messages.last?.sender == sam ? ivy : sam
+        let theirs = ChatMessage(
+            id: MessagesFixtureModel.id(70_096), sender: sender, isOwn: false, text: "Coffee after?",
+            date: try #require(messages.last?.date).addingTimeInterval(90)
+        )
+        screen.model.replaceHistory(Array(messages.dropFirst()) + [theirs], in: conversation)
+        try await settle(screen) {
+            $0.controller.rows.last?.id.message == theirs.id && !$0.controller.measureInFlight
+        }
+        #expect(controller.onMainMeasuresForTests == onBefore + 1, "arrival at the measure window did not measure on the main thread")
+        #expect(controller.offMainMeasuresForTests == offBefore, "arrival at the measure window measured off the main thread")
+        #expect(shows(screen, theirs.id), "the arrival did not show: \(describe(screen))")
+        #expect(controller.followsNewest, "the place did not stay .newest")
+        #expect(abs(screen.distanceFromEnd) < 0.5, "not at the newest message: \(describe(screen))")
+        let theirsIndex = try #require(controller.indexByMessage[theirs.id])
+        let theirsHeight = try #require(controller.layout.frame(at: theirsIndex)?.height)
+        let shift = try moved(screen, firstVisible)
+        #expect(abs(shift + theirsHeight) < 0.5, "the first visible message row jumped by \(shift + theirsHeight) pt: \(describe(screen))")
+    }
 }
 
 @MainActor

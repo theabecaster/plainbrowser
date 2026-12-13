@@ -834,6 +834,11 @@ public final class MessagesThread {
     /// off-screen one asked for the cut). By id, in the store's order: a sender's clock can tie
     /// or run backwards (Codex review on 72a3e659d), so no date decides which is older.
     @ObservationIgnored private var leases: [UUID: [String]] = [:]
+    /// Counts `loadEarlier()` calls (before the read starts and once it lands), and the count at
+    /// which each lease was last set: a page read by `loadEarlier` stays protected until every
+    /// lease that existed when it was read has been set again after it (`cutToLeases`).
+    @ObservationIgnored private var earlierLoads = 0
+    @ObservationIgnored private var leaseLoadCounts: [UUID: Int] = [:]
     /// Leases ended: a late word from a screen that closed never makes one again.
     @ObservationIgnored private var endedLeases: Set<UUID> = []
     /// Anchors that gave way since the thread was made: the window reached its cap
@@ -846,6 +851,7 @@ public final class MessagesThread {
     public func setLease(_ lease: UUID, anchors: [String]) {
         guard !endedLeases.contains(lease) else { return }
         if leases[lease] != anchors { leases[lease] = anchors }
+        leaseLoadCounts[lease] = earlierLoads
     }
 
     /// The screen closed: its pages are let go unless another screen shows them. Safe to call
@@ -853,6 +859,7 @@ public final class MessagesThread {
     public func endLease(_ lease: UUID) {
         guard !endedLeases.contains(lease) else { return }
         endedLeases.insert(lease)
+        leaseLoadCounts.removeValue(forKey: lease)
         guard leases.removeValue(forKey: lease) != nil else { return }
         cutToLeases()
     }
@@ -861,12 +868,15 @@ public final class MessagesThread {
     var leaseAnchorsForTests: [UUID: [String]] { leases }
 
     /// Reads one more page of older messages, up to the cap. Returns when they are in `messages`.
+    /// The loaded page is protected from another screen's cut until every lease that existed when
+    /// it was read has been set again after it (`cutToLeases`).
     public func loadEarlier() async {
         guard hasEarlier, limit < capacity else { return }
         limit = min(capacity, limit + Self.pageSize)
+        earlierLoads += 1
         // A read of the smaller window still on its way never shows: it would take the rows asked for.
         lastVoidRead = generation
-        await load()
+        if await load() { earlierLoads += 1 }
     }
 
     /// Back at the newest message after reading far up: the earlier pages are let go, so each
@@ -879,10 +889,13 @@ public final class MessagesThread {
     /// photo changes is one item, joins and key changes are none), so the read that follows holds
     /// every row kept; it can only add, above them, a notice the cut left out.
     /// `lease`: the screen at its newest message. Its anchor goes to the newest page, and the
-    /// window is cut to what every screen still shows: nothing, while another shows older pages.
+    /// window is cut to what every screen still shows: nothing, while another shows older pages or
+    /// was last set before the latest `loadEarlier` (the cut is skipped and happens at a later
+    /// `dropEarlier`).
     public func dropEarlier(lease: UUID) {
         guard !endedLeases.contains(lease) else { return }
         leases[lease] = []
+        leaseLoadCounts[lease] = earlierLoads
         cutToLeases()
     }
 
@@ -901,9 +914,12 @@ public final class MessagesThread {
 
     /// Cuts the window back to its newest page when no screen shows anything older: every
     /// anchor is in that page (found by id, from the end: the main actor walks a page, not the
-    /// window). An anchor not in the window at all holds it too, until a read places it.
+    /// window), and every open lease was set after the latest `loadEarlier` (so another screen's
+    /// cut cannot drop a page before the requester measures it and sets its new lease). An anchor
+    /// not in the window at all holds it too, until a read places it.
     private func cutToLeases() {
         guard limit > Self.pageSize else { return }
+        guard leases.keys.allSatisfy({ (leaseLoadCounts[$0] ?? 0) >= earlierLoads }) else { return }
         let anchors = leases.values.joined()
         guard !anchors.isEmpty else { return dropEarlier() }
         let window = storedMessages

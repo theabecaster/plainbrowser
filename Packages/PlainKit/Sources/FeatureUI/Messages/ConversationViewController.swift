@@ -226,6 +226,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         case newest
         /// A message centered (a quote's original), or a grid's top under the header.
         case message(UUID, top: Bool)
+        /// Back inside the content bounds after a still finger held the history past an end.
+        case inBounds
     }
     private var place = Place.newest(shown: nil)
     /// The person holds the history (`Hold`).
@@ -306,6 +308,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     /// main thread instead of on it).
     private(set) var lastShownAt: ContinuousClock.Instant?
     var measureWindowForTests: Int?
+    /// Tests: how many measures ran on the main thread vs off it (`measure`).
+    private(set) var onMainMeasuresForTests = 0
+    private(set) var offMainMeasuresForTests = 0
     /// Tests: called after each set of rows shows.
     var onRowsShownForTests: ((ConversationViewController) -> Void)?
     /// Tests: where the last animated scroll of this screen was sent (a package test has no display
@@ -343,6 +348,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     /// message has landed and the move has ended. Hide covers them too (`revoke`), so they never
     /// bring back what was just covered.
     var rowsAfterMenu: [ChatRowLayout]?
+    /// How many messages `rowsAfterMenu` holds (`worksHere`).
+    private var rowsAfterMenuMessages = 0
     /// Which press holds the rows: a menu opened before the last one's drop ended keeps its hold.
     private var menuHold = 0
     /// The hold's signposts (`messages.menu.lift`, `messages.menu.drop`).
@@ -461,8 +468,11 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     var hiddenHeader: HiddenVisit.HeaderAction = .none
     /// Counts the covers' moves, so each move's end touches only its own rows.
     var coverMoveCount = 0
-    /// Moves of this history under way (`apply`, settle).
+    /// Moves of this history's hidden covers under way (`apply`, settle).
     var coverMovesRunning = 0
+    /// Read-receipt face moves under way (`ConversationViewController+Seen`), counted apart from
+    /// hidden cover moves so arrivals during a face glide stay on the normal off-main plan path.
+    var seenMovesRunning = 0
     var sceneObservers: [any NSObjectProtocol] = []
 
     var summary: ChatSummary? { model.summary(conversationID) }
@@ -670,6 +680,15 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         releaseRows(heldBy: menuHold)
         isInNavigation = false
         updateVisibility()
+        // Off screen, no finger still holds the history and no frozen row stays off its place
+        // even if the screen was already hidden before disappearing.
+        fingerOn = false
+        if hold != nil {
+            dropHold()
+            place = isNearEnd ? .newest(shown: nil) : .reading
+        } else {
+            thawRowMotion()
+        }
         saveDraftNow()
         if isMovingFromParent || isBeingDismissed || navigationController?.isBeingDismissed == true { endLease() }
     }
@@ -706,6 +725,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         model.setVisible(visible, conversation: conversationID)
         // Off screen, a scroll is over (UIKit may never report its end). Back on screen, one whose
         // end UIKit never reported is over too. Where it rests decides the place.
+        if !visible { fingerOn = false }
         if hold != nil, !visible || (!collectionView.isDragging && !collectionView.isDecelerating && !fingerOn) {
             dropHold()
             place = isNearEnd ? .newest(shown: nil) : .reading
@@ -968,8 +988,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     /// worked out off the main thread with the measure (lead, 2026-12-11, class A: back at the
     /// newest message after reading 3,000 up, the cut to one page planned against the 3,000 rows
     /// and freed their layouts here).
-    private func worksHere(_ newCount: Int) -> Bool {
-        newCount <= measureWindow && rows.count <= measureWindow && (rowsAfterMenu?.count ?? 0) <= measureWindow
+    private func worksHere(_ newMessages: Int) -> Bool {
+        newMessages <= measureWindow && indexByMessage.count <= measureWindow && rowsAfterMenuMessages <= measureWindow
     }
 
     /// The one place a history-sized value this screen holds is replaced (rows, messages, the
@@ -996,6 +1016,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         let window = measureWindow
         let expanded = expandedStacks, editsShown = editsShown
         if !hasShownFirstRows || worksHere(messages.count) {
+            #if DEBUG
+            onMainMeasuresForTests += 1
+            #endif
             let recent = Array(messages.suffix(window))
             let timeline = ChatTimeline(messages: recent, isGroup: group, now: now, retrying: retrying, failedAgain: failedAgain, acceptName: acceptName)
             apply(ChatMeasurer.measure(
@@ -1017,6 +1040,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             return
         }
         measureInFlight = true
+        #if DEBUG
+        offMainMeasuresForTests += 1
+        #endif
         coveredUnderWay = []
         let epoch = layoutEpoch, inputs = inputsVersion
         let cache = measureCache
@@ -1057,7 +1083,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                 #endif
                 // The last measure's cache, as long as the history, is freed off the main thread too.
                 Self.swap(&self.measureCache, cache)
-                if plan.basis != self.rowsVersion, !self.worksHere(plan.rows.count) {
+                if plan.basis != self.rowsVersion, !self.worksHere(plan.indexByMessage.count) {
                     // Other rows showed since this plan was made against those before them: it is
                     // made again with a measure from the cache just kept, off the main thread, never
                     // here, where it would walk the history (Codex review on d01f5bc30).
@@ -1103,10 +1129,10 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     /// plan is worked out on the main thread.
     /// - Parameter expanded: the piles of photos measured open (none known: rows a menu held).
     private func apply(_ new: [ChatRowLayout], expanded: Set<UUID> = []) {
-        #if DEBUG
-        if !worksHere(new.count) { longPlansMadeHereForTests += 1 }
-        #endif
         var plan = ChatRowsPlan.make(old: rows, new: new, basis: rowsVersion)
+        #if DEBUG
+        if !worksHere(plan.indexByMessage.count) { longPlansMadeHereForTests += 1 }
+        #endif
         plan.expanded = expanded
         apply(plan)
     }
@@ -1120,7 +1146,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         var plan = plan
         if plan.basis != rowsVersion {
             #if DEBUG
-            if !worksHere(plan.rows.count) { longPlansMadeHereForTests += 1 }
+            if !worksHere(plan.indexByMessage.count) { longPlansMadeHereForTests += 1 }
             #endif
             let expanded = plan.expanded
             plan = ChatRowsPlan.make(old: rows, new: plan.rows, basis: rowsVersion)
@@ -1163,6 +1189,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             // The rows held before these, as long as the history, are let go off the main thread
             // (Codex review on aa347c39c: each arrival under an open menu freed them here).
             Self.swap(&rowsAfterMenu, new)
+            rowsAfterMenuMessages = plan.indexByMessage.count
             // The loaded window let go of a message on screen (it slid as messages came in, with
             // the person at the top of what is loaded): its row must go, since nothing tells the
             // screen any more whether it was hidden since. The menu closes, and the rows show.
@@ -1170,7 +1197,10 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             if menuHoldsRows, onScreen.contains(where: { plan.indexByMessage[$0] == nil }) { collectionView.contextMenuInteraction?.dismissMenu() }
             return
         }
-        if rowsAfterMenu != nil { Self.swap(&rowsAfterMenu, nil) }
+        if rowsAfterMenu != nil {
+            Self.swap(&rowsAfterMenu, nil)
+            rowsAfterMenuMessages = 0
+        }
         let old = rows
         // Covers that move with this layout (Hide, Show): only a change in place animates them.
         let moves = coverMoves
@@ -1200,7 +1230,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         // everything up: the owner's "weird scroll up"). Also when a message arrives in the same
         // change: the new one waits below, under the jump button.
         var pinned: (id: ChatTimeline.RowID, offset: CGFloat)?
-        if let id = hiddenAnchor, hasShownFirstRows, let index = indexByMessage[id], old.indices.contains(index),
+        if let id = hiddenAnchor, plan.freshOwn == nil, hasShownFirstRows, let index = indexByMessage[id], old.indices.contains(index),
            let frame = layout.frame(at: index) {
             // Where the eye sees it: mid-way through another row's move the drawn place is not
             // the model's yet.
@@ -1358,12 +1388,16 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                 // The faces' copies start where the faces were, before the rows move.
                 let glide = seenMoved ? startSeenGlide(from: facesBefore, shift: 0) : nil
                 let reveals = moves.values.contains(false), covers = moves.values.contains(true)
+                let coverMove = !rowsMoving.isEmpty || reveals || covers
                 let interval = reveals || covers
                     ? Signposts.signposter.beginInterval(reveals ? Signposts.messagesHiddenRevealMove : Signposts.messagesHiddenCoverMove)
                     : nil
                 // While a cover moves, any other change of these rows (a file's state, a photo's
                 // size coming in) joins the move from where it is drawn instead of snapping it.
-                coverMovesRunning += 1
+                // A read face's glide is not a cover move: counting it apart keeps arrivals during
+                // it on the off-main plan path instead of walking the whole history here.
+                if coverMove { coverMovesRunning += 1 }
+                if glide != nil { seenMovesRunning += 1 }
                 // A Core Animation spring: the render server draws every frame of it at the
                 // screen's rate. UIKit's own stepping of a SwiftUI animation ran at 60 Hz on a
                 // 120 Hz screen (docs/research/tab-gallery-feel.md, docs/research/hidden-rework.md).
@@ -1379,14 +1413,21 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                     if glide != nil { self.collectionView.layoutIfNeeded() }
                     glide?.land()
                 } completion: {
-                    self.coverMovesRunning -= 1
-                    // Rows that came or went during the move come now (a menu still up keeps them).
-                    // Measured again from the history as it is now, not the rows held back then.
-                    if self.coverMovesRunning == 0, !self.menuHoldsRows, self.rowsAfterMenu != nil {
-                        Self.swap(&self.rowsAfterMenu, nil)
-                        self.measure(self.shownMessages(), width: self.columnWidth)
+                    if coverMove {
+                        self.coverMovesRunning -= 1
+                        // Rows that came or went during the move come now (a menu still up keeps them).
+                        // Measured again from the history as it is now, not the rows held back then.
+                        if self.coverMovesRunning == 0, !self.menuHoldsRows, self.rowsAfterMenu != nil {
+                            Self.swap(&self.rowsAfterMenu, nil)
+                            self.rowsAfterMenuMessages = 0
+                            self.measure(self.shownMessages(), width: self.columnWidth)
+                        }
                     }
-                    glide?.finish()
+                    if let glide {
+                        self.seenMovesRunning -= 1
+                        glide.finish()
+                        if self.activeSeenGlide === glide { self.activeSeenGlide = nil }
+                    }
                     // This move's rows, on screen or scrolled off meanwhile (a reused one has
                     // left it); any other held cover takes its place at once.
                     for cell in rowsMoving where cell.moveID == move { cell.endCoverTransition() }
@@ -1457,6 +1498,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                 // A face that moved with the new rows (someone wrote, so their face left the
                 // message it stood under) leaves from where it was on screen.
                 let glide = isGroup ? startSeenGlide(from: facesBefore, shift: shift) : nil
+                if glide != nil { seenMovesRunning += 1 }
                 // No bounce: nothing threw the new message (docs/ui-motion.md §3). A Core Animation
                 // spring (`Motion.content`'s curve): a finger that comes down stops the rows where
                 // they are drawn (`freezeRowMotion`). Stepped by UIKit as a SwiftUI animation, a
@@ -1473,7 +1515,11 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                     }
                     glide?.land()
                 } completion: {
-                    glide?.finish()
+                    if let glide {
+                        self.seenMovesRunning -= 1
+                        glide.finish()
+                        if self.activeSeenGlide === glide { self.activeSeenGlide = nil }
+                    }
                     if let interval { Signposts.signposter.endInterval(Signposts.messagesTypingBubble, interval) }
                     guard handoff, move == self.typingMoves else { return }
                     self.typingView.isHidden = true
@@ -1482,7 +1528,12 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             } else {
                 restoreAnchor()
                 if isGroup, let glide = startSeenGlide(from: facesBefore, shift: 0, rebase: true) {
-                    Motion.animate(Motion.content) { glide.land() } completion: { glide.finish() }
+                    seenMovesRunning += 1
+                    Motion.animate(Motion.content) { glide.land() } completion: {
+                        self.seenMovesRunning -= 1
+                        glide.finish()
+                        if self.activeSeenGlide === glide { self.activeSeenGlide = nil }
+                    }
                 }
                 updateJump()
                 if handoff {
@@ -1491,6 +1542,10 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                 }
             }
         } else {
+            // A read-receipt glide still flying over the old frames finishes now so its copies do
+            // not land on shifted rows after the reload.
+            activeSeenGlide?.finish()
+            activeSeenGlide = nil
             setRowsLayout()
             collectionView.reloadData()
             collectionView.layoutIfNeeded()
@@ -1676,8 +1731,10 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                 Signposts.signposter.endInterval(Signposts.messagesTypingBubble, interval)
                 return
             }
-            // A Jump to Latest still moving ends here, at the newest message.
+            // A Jump to Latest still moving ends here, at the newest message. A corrective glide
+            // back inside bounds pauses across the footer's removal and resumes against the new end.
             let jumpCut = self.cutGlideToNewest()
+            let pausedInBounds = self.glide == .inBounds ? self.pauseGlide() : nil
             let follows = self.mayMove && self.followsNewest
             // The offset moves inside the shorter content before the content shrinks. Left past
             // the end, the scroll view brings it back itself, in its own animation and on top
@@ -1688,6 +1745,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             if target != before { self.collectionView.setContentOffset(CGPoint(x: 0, y: target), animated: false) }
             self.layout.footer = 0
             self.collectionView.layoutIfNeeded()
+            if pausedInBounds != nil { self.startGlide(.inBounds) }
             if jumpCut { self.runWaiting() }
             self.endSendIntervalIfShown()
             let shift = self.collectionView.contentOffset.y - before
@@ -1858,12 +1916,14 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         return frozen(cell, at: indexPath)
     }
 
-    /// A row stopped mid-glide under a still finger shows where it stopped in whichever cell
-    /// shows it now: a change of rows under the hold reloads them into other cells, and a reused
-    /// cell starts in its place (Codex review on 72a3e659d: the rows jumped under the finger).
+    /// A row stopped mid-glide under a finger shows where it stopped in whichever cell shows it
+    /// now: a change of rows under the hold reloads them into other cells, and a reused cell
+    /// starts in its place (Codex review on 72a3e659d: the rows jumped under the finger). Once the
+    /// hold ends, any reused cell that left the screen while frozen returns to `.identity`.
     private func frozen(_ cell: UICollectionViewCell, at indexPath: IndexPath) -> UICollectionViewCell {
-        guard !frozenRows.isEmpty, rows.indices.contains(indexPath.item) else { return cell }
-        cell.transform = frozenRows[rows[indexPath.item].id] ?? .identity
+        guard rows.indices.contains(indexPath.item) else { return cell }
+        let target = frozenRows[rows[indexPath.item].id] ?? .identity
+        if cell.transform != target { cell.transform = target }
         return cell
     }
 
@@ -2153,9 +2213,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
 
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
         tapback?.dismiss(animated: true)
-        // The finger moves the history now: rows a still finger stopped glide on to their places
-        // (all together, with the history the finger carries).
-        thawRowMotion()
+        // Rows a still finger froze stay frozen while any finger is on the history; they thaw once
+        // the hold ends (`release` / `dropHold`), never under the dragging finger.
         if var held = hold {
             // The finger catches its own throw (UIKit's drag without the watch's touch first, as
             // the status bar's or a test's): that throw is over, and where it was caught decides
@@ -2228,8 +2287,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     /// history (an arrival's rise, the room the typing bubble takes or gives back) stop where the
     /// eye sees them, and glide the rest of the way when the hold ends: the screen moves nothing
     /// under a finger, the rows' own motion included (Codex review on 120de01ff: they went on
-    /// under a still finger). Only a still finger stops them: once it moves (UIKit's drag), they
-    /// go on, so no row is left out of line through a drag.
+    /// under a still finger). They stay frozen through a drag until the hold ends (`release` /
+    /// `dropHold`), so starting to drag never springs rows under the finger.
     /// By row, not by cell: cells are reused (`frozen(_:at:)`).
     private var frozenRows: [ChatTimeline.RowID: CGAffineTransform] = [:]
     private var typingFrozen = false
@@ -2274,7 +2333,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         let typing = typingFrozen
         typingFrozen = false
         let cells = collectionView.visibleCells.filter { cell in
-            collectionView.indexPath(for: cell).map { rows.indices.contains($0.item) && ids[rows[$0.item].id] != nil } ?? false
+            !cell.transform.isIdentity
+                || (collectionView.indexPath(for: cell).map { rows.indices.contains($0.item) && ids[rows[$0.item].id] != nil } ?? false)
         }
         Motion.animate(spring: Motion.contentSpring) {
             for cell in cells { cell.transform = .identity }
@@ -2305,12 +2365,11 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         }
         if followsNewest, abs(collectionView.contentOffset.y - followOffset()) > 0.5 { return startGlide(.newest) }
         // Under a still finger the history kept its place even where the content shrank below it
-        // (Codex review on 565049aa6); UIKit springs back only from a drag, so this does.
+        // (Codex review on 565049aa6); UIKit springs back only from a drag, so this does, through
+        // the screen's own glide so scroll ownership stays held while it runs.
         let limit = max(0, layout.contentHeight - collectionView.bounds.height)
         let offset = collectionView.contentOffset.y
-        if offset > limit + 0.5 || offset < -0.5 {
-            collectionView.setContentOffset(CGPoint(x: 0, y: min(limit, max(0, offset))), animated: true)
-        }
+        if offset > limit + 0.5 || offset < -0.5 { return startGlide(.inBounds) }
         updateJump()
         endSendIntervalIfShown()
         runWaiting()
@@ -2527,6 +2586,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             // A grid's top under the header; a quote's original centered, as far as the history
             // allows.
             return min(limit, max(0, top ? frame.minY - Spacing.s : (frame.midY - height / 2).rounded()))
+        case .inBounds:
+            let limit = max(0, layout.contentHeight - collectionView.bounds.height)
+            return min(limit, max(0, collectionView.contentOffset.y))
         }
     }
 
@@ -2763,9 +2825,11 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     /// (`release`).
     private func followSend(_ id: UUID) {
         sendIntervalMessage = id
-        // A quote still looked for further back gives way to the send.
+        // A quote still looked for further back, and any pending hide/show anchor, give way to the
+        // send: the user's own message wins as the one kept in sight.
         intents += 1
         pending = nil
+        hiddenAnchor = nil
         if var held = hold {
             held.drag.sent = id
             hold = held
@@ -3321,12 +3385,14 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             reconcileLandedCells()
             return
         }
+        let heldMessages = rowsAfterMenuMessages
         rowsAfterMenu = nil
+        rowsAfterMenuMessages = 0
         // A long history's rows (held, or shown now) are measured again off the main thread, from
         // the cache, against the rows shown now: a plan for the held ones made here would walk the
         // history on the main thread, and a measure under way would find its own out of date and
         // make it again (Codex review on d01f5bc30).
-        if !worksHere(held.count) {
+        if !worksHere(heldMessages) {
             Self.retire(held)
             measure(shownMessages(), width: columnWidth)
         } else {

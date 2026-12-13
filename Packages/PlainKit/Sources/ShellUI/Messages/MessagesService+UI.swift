@@ -198,20 +198,23 @@ final class MessagesServiceModel: MessagesUIModel {
     /// The conversations on screen: their threads are never let go here.
     @ObservationIgnored private var visible: Set<UUID> = []
 
-    /// How many screens show each conversation now (two windows may show one): the earlier pages
-    /// are let go only while one does (`dropEarlier`).
+    /// How many screens show each conversation now (two windows may show one): the service hears
+    /// visible on the first and invisible (and stopped typing) only when the last leaves.
     @ObservationIgnored private(set) var screensShowing: [UUID: Int] = [:]
 
     func setVisible(_ visible: Bool, conversation: UUID) {
-        let screens = max(0, (screensShowing[conversation] ?? 0) + (visible ? 1 : -1))
+        let before = screensShowing[conversation] ?? 0
+        let screens = max(0, before + (visible ? 1 : -1))
         screensShowing[conversation] = screens == 0 ? nil : screens
         if screens > 0 { self.visible.insert(conversation) } else { self.visible.remove(conversation) }
-        service.setVisible(visible, conversationID: Self.string(conversation))
-        // Off screen, nothing is being written here (the engine ends it too).
-        if !visible { service.setTyping(false, conversationID: Self.string(conversation)) }
-        if visible {
+        if visible, before == 0 {
+            service.setVisible(true, conversationID: Self.string(conversation))
             service.markRead(Self.string(conversation))
             loadMembers(of: conversation)
+        } else if !visible, before > 0, screens == 0 {
+            service.setVisible(false, conversationID: Self.string(conversation))
+            // Off screen, nothing is being written here (the engine ends it too).
+            service.setTyping(false, conversationID: Self.string(conversation))
         }
     }
 

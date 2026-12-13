@@ -165,6 +165,7 @@ extension ConversationViewController {
         for leave in leaves { leave.copy.removeFromSuperview() }
         moves = []
         leaves = []
+        arrivals = [:]
         if let interval { Signposts.signposter.endInterval(Signposts.messagesSeenMove, interval) }
         interval = nil
     }

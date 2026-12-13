@@ -63,20 +63,23 @@ extension ConversationViewController {
     /// What is open of `ids`, and what shows of them on screen, goes now: their reply or edit,
     /// their menu, a viewer, Quick Look or a post opened from them, and their rows (covered
     /// before their covered layout is measured, which can take a moment in a long chat).
-    /// `quoting`: more messages whose quotes cover (what the visit showed, loaded or not).
+    /// `quoting`: more messages whose quotes cover (what the visit showed, loaded or not); their
+    /// composer reply/edit context, menu, and open viewer/post are revoked too so an unloaded
+    /// message shown in the visit cannot outlive it, while row covering acts on `ids` alone.
     func revoke(_ ids: Set<UUID>, quoting: Set<UUID> = [], animated: Bool) {
         guard !ids.isEmpty || !quoting.isEmpty else { return }
         // A measure under way made with them uncovered never shows.
         coveredWhileMeasuring(ids, quoting: quoting)
-        if let id = replyingTo?.id ?? editingMessage?.id, ids.contains(id) { cancelContext() }
+        let revoked = ids.union(quoting)
+        if let id = replyingTo?.id ?? editingMessage?.id, revoked.contains(id) { cancelContext() }
         // The menu of a covered message, or of a reply quoting one (its preview shows the quote).
-        if let menuMessage, ids.contains(menuMessage) || menuQuotes(ids.union(quoting), menuMessage) {
+        if let menuMessage, revoked.contains(menuMessage) || menuQuotes(revoked, menuMessage) {
             collectionView.contextMenuInteraction?.dismissMenu()
         }
         // Under Reduce Motion a crossfade of the history may still be drawing the picture from
         // before: it goes now, so no frame of a shown message outlives its cover.
         collectionView.layer.removeAnimation(forKey: kCATransition)
-        let closing = openedHidden.intersection(ids)
+        let closing = openedHidden.intersection(revoked)
         if !closing.isEmpty {
             if let viewer = presentedViewController as? MediaViewerController {
                 viewer.closeNow()
@@ -96,7 +99,7 @@ extension ConversationViewController {
                 rows[index] = rows[index].coveredInPlace()
                 if animated { coverMoves[bubble.message.id] = true }
                 changed.append(index)
-            } else if let quote = bubble.message.quote, ids.contains(quote.messageID) || quoting.contains(quote.messageID),
+            } else if let quote = bubble.message.quote, revoked.contains(quote.messageID),
                       !HiddenMessages.isCoveredQuote(quote) {
                 rows[index] = rows[index].quoteCoveredInPlace()
                 changed.append(index)
@@ -111,7 +114,7 @@ extension ConversationViewController {
                 guard case .bubble(_, let bubble) = held[index].row else { continue }
                 if ids.contains(bubble.message.id), held[index].cover == nil {
                     held[index] = held[index].coveredInPlace()
-                } else if let quote = bubble.message.quote, ids.contains(quote.messageID) || quoting.contains(quote.messageID),
+                } else if let quote = bubble.message.quote, revoked.contains(quote.messageID),
                           !HiddenMessages.isCoveredQuote(quote) {
                     held[index] = held[index].quoteCoveredInPlace()
                 }

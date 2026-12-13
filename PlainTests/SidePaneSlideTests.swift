@@ -1,21 +1,30 @@
-#if canImport(UIKit)
 import BrowserCore
 @testable import FeatureUI
 import Foundation
+@testable import Plain
 @testable import ShellUI
 @testable import Storage
-import Testing
 import UIKit
 import WebEngine
+import XCTest
 
 /// A late frame (a main-thread stall) must never make the side pane's slide catch up by the wall
 /// clock (seen on the Duo's inner screen under load: the pane held at 946, then jumped to 836).
 /// The slide shows every part of itself without jumping or stepping backward.
 /// The page's edge and the bar stay joined to the pane on every frame, the stalled one too (one clock for all three).
-@Suite(.serialized) @MainActor struct SidePaneSlideTests {
-    @Test func openSlideNeverJumpsAfterALateFrame() async throws {
+/// Hosted in the app because the slide's `SpringDriver` needs a window scene to get frames.
+@MainActor
+final class SidePaneSlideTests: XCTestCase {
+    override func setUp() async throws {
+        guard TestIsolation.isActive else {
+            XCTFail("the host app is not isolated; Smoke.xctestplan must pass -PlainInMemoryStore")
+            throw XCTSkip("not isolated")
+        }
+    }
+
+    func testOpenSlideNeverJumpsAfterALateFrame() async throws {
         let browser = try Self.makeBrowser()
-        let window = Self.makeWindow(frame: CGRect(x: 0, y: 0, width: 951, height: 669))
+        let window = try Self.makeWindow(frame: CGRect(x: 0, y: 0, width: 951, height: 669))
         browser.traitOverrides.horizontalSizeClass = .regular
         browser.traitOverrides.verticalSizeClass = .regular
         window.rootViewController = browser
@@ -30,22 +39,22 @@ import WebEngine
         browser.updateTraitsIfNeeded()
         browser.updateDuoLayout()
         browser.view.layoutIfNeeded()
-        #expect(browser.duo.layout?.sidePaneAvailable == true)
+        XCTAssertEqual(browser.duo.layout?.sidePaneAvailable, true)
 
         await waitFrames(5)
-        #expect(!browser.sidePaneUI.isRequested)
+        XCTAssertFalse(browser.sidePaneUI.isRequested)
         let probe = await runSlide(browser) {
             _ = browser.openSidePane(.history, cause: .user)
         }
-        #expect(browser.sidePaneUI.isRequested)
-        #expect(!browser.sidePaneUI.isAnimating)
+        XCTAssertTrue(browser.sidePaneUI.isRequested)
+        XCTAssertFalse(browser.sidePaneUI.isAnimating)
         Self.check(probe.samples, opening: true, name: "open")
         Self.checkJoined(probe.frames, name: "open")
     }
 
-    @Test func closeSlideNeverJumpsAfterALateFrame() async throws {
+    func testCloseSlideNeverJumpsAfterALateFrame() async throws {
         let browser = try Self.makeBrowser()
-        let window = Self.makeWindow(frame: CGRect(x: 0, y: 0, width: 951, height: 669))
+        let window = try Self.makeWindow(frame: CGRect(x: 0, y: 0, width: 951, height: 669))
         browser.traitOverrides.horizontalSizeClass = .regular
         browser.traitOverrides.verticalSizeClass = .regular
         window.rootViewController = browser
@@ -60,20 +69,23 @@ import WebEngine
         browser.updateTraitsIfNeeded()
         browser.updateDuoLayout()
         browser.view.layoutIfNeeded()
-        #expect(browser.duo.layout?.sidePaneAvailable == true)
+        XCTAssertEqual(browser.duo.layout?.sidePaneAvailable, true)
 
         _ = browser.makeSidePaneIfNeeded()
         browser.setSidePane(open: true, section: .history, flicked: false, animated: false, cause: .user)
         browser.view.layoutIfNeeded()
         await waitFrames(5)
-        let paneView = try #require(browser.sidePaneUI.controller?.view)
-        try #require(!paneView.isHidden)
+        let paneView = try XCTUnwrap(browser.sidePaneUI.controller?.view)
+        guard !paneView.isHidden else {
+            XCTFail("expected side pane view to be visible")
+            throw XCTSkip("side pane view is hidden")
+        }
 
         let probe = await runSlide(browser) {
             _ = browser.closeSidePane(animated: true, cause: .user)
         }
-        #expect(!browser.sidePaneUI.isRequested)
-        #expect(!browser.sidePaneUI.isAnimating)
+        XCTAssertFalse(browser.sidePaneUI.isRequested)
+        XCTAssertFalse(browser.sidePaneUI.isAnimating)
         Self.check(probe.samples, opening: false, name: "close")
         Self.checkJoined(probe.frames, name: "close")
     }
@@ -181,22 +193,24 @@ import WebEngine
     }
 
     private static func check(_ samples: [CGFloat], opening: Bool, name: String) {
-        #expect(samples.count >= 8, "\(name): frames sampled (\(samples.count))")
+        XCTAssertGreaterThanOrEqual(samples.count, 8, "\(name): frames sampled (\(samples.count))")
         guard samples.count >= 2, let first = samples.first, let last = samples.last else { return }
 
         let travel = abs(first - last)
-        #expect(travel > 100, "\(name): travel (\(travel)) from \(first) to \(last)")
+        XCTAssertGreaterThan(travel, 100, "\(name): travel (\(travel)) from \(first) to \(last)")
 
         for index in 1..<samples.count {
             let a = samples[index - 1]
             let b = samples[index]
             let step = opening ? a - b : b - a
-            #expect(
-                step >= -0.5,
+            XCTAssertGreaterThanOrEqual(
+                step,
+                -0.5,
                 "\(name): frame \(index) never steps backward (a=\(a), b=\(b), step=\(step), travel=\(travel))"
             )
-            #expect(
-                step <= 0.3 * travel,
+            XCTAssertLessThanOrEqual(
+                step,
+                0.3 * travel,
                 "\(name): frame \(index) no frame covers more than 30% of the travel (a=\(a), b=\(b), step=\(step), travel=\(travel))"
             )
         }
@@ -205,12 +219,14 @@ import WebEngine
     private static func checkJoined(_ frames: [Frame], name: String) {
         for (index, frame) in frames.enumerated() {
             let gap = min(frame.pane, frame.windowEnd) - frame.pageEnd
-            #expect(
-                gap <= 0.5,
+            XCTAssertLessThanOrEqual(
+                gap,
+                0.5,
                 "\(name): frame \(index) page edge stays joined to pane (pane=\(frame.pane), windowEnd=\(frame.windowEnd), pageEnd=\(frame.pageEnd), gap=\(gap))"
             )
-            #expect(
-                frame.laneEnd <= min(frame.pane, frame.windowEnd) + 0.5,
+            XCTAssertLessThanOrEqual(
+                frame.laneEnd,
+                min(frame.pane, frame.windowEnd) + 0.5,
                 "\(name): frame \(index) bar lane never runs over pane (laneEnd=\(frame.laneEnd), pane=\(frame.pane), windowEnd=\(frame.windowEnd))"
             )
         }
@@ -233,13 +249,14 @@ import WebEngine
         return browser
     }
 
-    private static func makeWindow(frame: CGRect) -> BrowserWindow {
-        if let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first {
-            let window = BrowserWindow(windowScene: scene)
-            window.frame = frame
-            return window
-        }
-        return BrowserWindow(frame: frame)
+    private static func makeWindow(frame: CGRect) throws -> BrowserWindow {
+        let scene = try XCTUnwrap(
+            UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first,
+            "expected a connected UIWindowScene"
+        )
+        let window = BrowserWindow(windowScene: scene)
+        window.frame = frame
+        window.windowLevel = .normal + 1
+        return window
     }
 }
-#endif

@@ -37,7 +37,7 @@ final class ChatComposerView: UIView, UITextViewDelegate {
     static let fieldRadius: CGFloat = sendDiameter / 2 + sendInset
     /// One-line field height, concentric with Send so top, bottom and trailing insets match.
     static let fieldMinHeight: CGFloat = sendDiameter + 2 * sendInset
-    /// Equal vertical text inset so a single default-size line sits centred in `fieldMinHeight`.
+    /// Equal top and bottom text inset; with `fieldMinHeight` it keeps one default-size line visually centred.
     static let textVerticalInset: CGFloat = 9.5
 
     /// Return on the on-screen keyboard makes a new line, as in Messages; Return on a hardware
@@ -319,10 +319,10 @@ final class ChatComposerView: UIView, UITextViewDelegate {
     /// The field takes the height of its text, up to the line limit; past it, it scrolls.
     func fitText() {
         let font = textView.font ?? .preferredFont(forTextStyle: .body)
-        let limit = ceil(font.lineHeight * CGFloat(FixedChoices.messagesComposerMaxLines)) + 18
+        let limit = ceil(font.lineHeight * CGFloat(FixedChoices.messagesComposerMaxLines)) + 2 * Self.textVerticalInset
         let width = textView.bounds.width > 0 ? textView.bounds.width : bounds.width - 80
         let fitted = ceil(textView.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height)
-        let oneLine = max(ceil(font.lineHeight) + 18, Self.fieldMinHeight)
+        let oneLine = max(ceil(font.lineHeight) + 2 * Self.textVerticalInset, Self.fieldMinHeight)
         let height = min(max(fitted, oneLine), limit)
         textView.isScrollEnabled = fitted > limit
         guard textHeight.constant != height else { return }

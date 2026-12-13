@@ -455,7 +455,6 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
             pickCount.heightAnchor.constraint(equalToConstant: ShareChoices.countSide),
             pickCount.widthAnchor.constraint(greaterThanOrEqualToConstant: ShareChoices.countSide),
         ])
-        footRows.append(noteHeight)
         sizeFootRows()
         noteLine.text = Self.noteCut
         noteLine.font = .preferredFont(forTextStyle: .footnote)
@@ -530,9 +529,11 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
 
     private func sizeFootRows() {
         let metrics = UIFontMetrics(forTextStyle: .body)
-        let row = ceil(metrics.scaledValue(for: ShareChoices.noteMinHeight, compatibleWith: traitCollection))
+        let row = ceil(metrics.scaledValue(for: Metrics.tapTarget, compatibleWith: traitCollection))
         for constraint in footRows where constraint.constant != row { constraint.constant = row }
-        plateSide.constant = row - 2 * ShareChoices.plateInset
+        let noteHeightValue = ceil(metrics.scaledValue(for: ShareChoices.noteMinHeight, compatibleWith: traitCollection))
+        if noteHeight.constant != noteHeightValue { noteHeight.constant = noteHeightValue }
+        plateSide.constant = noteHeightValue - 2 * ShareChoices.plateInset
         noteRow.layer.cornerRadius = plateSide.constant / 2 + ShareChoices.plateInset
     }
 

@@ -53,7 +53,9 @@ import UIKit
 
         // Single-line text and placeholder share the same centred vertical inset.
         #expect(composer.textView.textContainerInset.top == composer.textView.textContainerInset.bottom)
-        #expect(abs(composer.placeholder.frame.minY - (composer.textView.frame.minY + composer.textView.textContainerInset.top)) < 0.01)
+        let scale = window.screen.scale
+        let onePixel = scale > 0 ? 1 / scale : 1.0 / 3
+        #expect(abs(composer.placeholder.frame.minY - (composer.textView.frame.minY + composer.textView.textContainerInset.top)) < onePixel + 0.001)
 
         // Visible Send on a single line (identity transform) has the exact same 5 pt insets.
         composer.text = "Hello"

@@ -1960,9 +1960,10 @@ extension MessagesEngine {
             if let joinedKey, let unsaved = driver.signOutUnsaved(), let held {
                 joined = JoinedLeftovers(left: unsaved, token: held, key: joinedKey)
             }
+            let sentJoined = joined
             leavingTask = MessagesEngine.$bound.withValue(nil) {
                 LifecycleGateContext.$heldEngines.withValue([]) {
-                    Task { await self.retryPendingSignOut(removing: removal, sending: joined) }
+                    Task { await self.retryPendingSignOut(removing: removal, sending: sentJoined) }
                 }
             }
             return erasedKey

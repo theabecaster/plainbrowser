@@ -181,8 +181,9 @@ extension MessagesEngine {
             // rather than silently dropping unsynced history (round 6, Q3).
             if !broken.isEmpty { Self.log.error("history: \(broken.count) records could not be sealed") }
             if !uploadedIDs.isEmpty {
+                let sentIDs = uploadedIDs
                 guard await writeStore.attempt("messages.historySent", { db -> Void in
-                    for id in uploadedIDs { try db.execute(sql: "DELETE FROM history_out WHERE record_id = ?", arguments: [id]) }
+                    for id in sentIDs { try db.execute(sql: "DELETE FROM history_out WHERE record_id = ?", arguments: [id]) }
                 }) != nil else {
                     retryHistoryAfterWriteFailure(flush: true)
                     return

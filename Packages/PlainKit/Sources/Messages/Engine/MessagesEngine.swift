@@ -136,6 +136,29 @@ enum ProfilePending: String, Codable, Sendable {
 actor MessagesEngine: MessagesBackend {
     static let log = Logger(subsystem: "dev.abrahamgonzalez.plainbrowser", category: "messages")
 
+    private final class DroppedHistoryRowLogBox: Sendable {
+        let hook = Mutex<(@Sendable (String) -> Void)?>(nil)
+    }
+
+    private static let droppedHistoryRowLogBox = DroppedHistoryRowLogBox()
+
+    /// Test seam: receives the exact line logged when `accountDataLeftovers()` drops an unsendable
+    /// `history_out` row (`parse`, `seal`, or `idMismatch`). Nil in production. // test seam
+    nonisolated static var droppedHistoryRowLog: (@Sendable (String) -> Void)? {
+        get { droppedHistoryRowLogBox.hook.withLock { $0 } }
+        set { droppedHistoryRowLogBox.hook.withLock { $0 = newValue } }
+    }
+
+    /// Logs one line for a deterministically unsendable `history_out` row dropped during Sign Out,
+    /// containing only the hex record id and public reason (`parse`, `seal`, or `idMismatch`) and no
+    /// row content (round 14, B4).
+    nonisolated static func logDroppedHistoryOutRow(recordID: Data, reason: String) {
+        let recordIDHex = Hex.encode(recordID)
+        let line = "messages.signOut dropped unsendable history_out row id=\(recordIDHex) reason=\(reason)"
+        log.error("messages.signOut dropped unsendable history_out row id=\(recordIDHex, privacy: .public) reason=\(reason, privacy: .public)")
+        droppedHistoryRowLog?(line)
+    }
+
     /// Logs a failure at `site` (a constant such as "messages.prekeyUpkeep") with only its kind and
     /// code in public: a database error's text can carry a row's content, so its description is
     /// private. A database error goes through `WriteFailures`, the one point for failed writes.
@@ -1066,16 +1089,21 @@ actor MessagesEngine: MessagesBackend {
     /// whether a booted session is an interrupted Sign Out: store open and resume wait until the
     /// pending sign-out state can be read (round 12, A8).
     var pendingSignOutsUnreadable = false
-    /// True when an explicit Sign Out could not finish yet (boot ownership or pending-sign-out
-    /// reconciliation unresolved, or an unreadable `history_out` row in leftovers): remembered
-    /// durably in `pending-signout-intent` so Sign Out shows the pending/in-progress face
-    /// (`.loading`) and completes automatically once foreground/launch retry resolves the reads
-    /// (round 6, Q2/Q3).
-    var cachedPendingSignOutIntent = false
+    /// Owner `(accountID, tokenID)` of a remembered explicit Sign Out intent that could not finish
+    /// yet (boot ownership or pending-sign-out reconciliation unresolved, or a `history_out` read
+    /// failure): stored durably in `pending-signout-intent` and cleared only after durable removal
+    /// succeeds (round 6, Q2/Q3; round 14, B1).
+    var cachedPendingSignOutIntent: PendingSignOutIntent? = nil
     /// In-memory mirror of `pending-signout-intent` when there is no folder (tests).
-    var memoryPendingSignOutIntent = false
-    /// True when reading `pending-signout-intent` failed at boot: fail closed in `.loading` and
-    /// retry in `reconcileSessionItem()`.
+    var memoryPendingSignOutIntent: PendingSignOutIntent? = nil
+    /// True when a durable removal of `pending-signout-intent` failed and must be retried on the
+    /// next activation or launch reconcile without acting on the stale marker for any session (B1).
+    var pendingSignOutIntentClearOwed = false
+    /// Monotonic counter incremented whenever `clearPendingSignOutIntent()` runs, so a suspended
+    /// Sign Out attempt never re-arms an intent that was cleared meanwhile (round 14, B2).
+    var pendingSignOutIntentClears: UInt64 = 0
+    /// True when reading or decoding `pending-signout-intent` failed at boot: fail closed in
+    /// `.loading` and retry in `reconcileSessionItem()`.
     var pendingSignOutIntentUnreadable = false
     /// In-flight completion task for a remembered Sign Out intent so concurrent retries share one
     /// pass without re-entering `reconcileSessionItem()`.
@@ -1575,7 +1603,7 @@ actor MessagesEngine: MessagesBackend {
         if updateRequired { return .updateRequired }
         if sessionFileUnreadable || pendingDeletesUnreadable || pendingFolderEraseUnreadable
             || localFilesUnreadable || pendingSignOutsUnreadable || pendingSignOutIntentUnreadable
-            || cachedPendingSignOutIntent
+            || pendingSignOutIntentMatchesCurrent
         {
             return .loading
         }
@@ -1829,11 +1857,15 @@ actor MessagesEngine: MessagesBackend {
             cachedPendingFolderErase = false
             pendingFolderEraseUnreadable = true
         }
-        do {
-            cachedPendingSignOutIntent = try readPendingSignOutIntent()
+        switch readPendingSignOutIntentThreeWay() {
+        case .present(let intent):
+            cachedPendingSignOutIntent = intent
             pendingSignOutIntentUnreadable = false
-        } catch {
-            cachedPendingSignOutIntent = false
+        case .absent:
+            cachedPendingSignOutIntent = nil
+            pendingSignOutIntentUnreadable = false
+        case .unreadable:
+            cachedPendingSignOutIntent = nil
             pendingSignOutIntentUnreadable = true
         }
         switch readSessionFile() {
@@ -1869,7 +1901,7 @@ actor MessagesEngine: MessagesBackend {
         endNotice = (
             pendingDelete || cachedPendingFolderErase || sessionFileUnreadable
                 || pendingDeletesUnreadable || pendingFolderEraseUnreadable || localFilesUnreadable
-                || pendingSignOutIntentUnreadable || cachedPendingSignOutIntent
+                || pendingSignOutIntentUnreadable || pendingSignOutIntentMatchesCurrent
         ) ? nil : current.stored?.ended
         if let hook = bootBeforeStoreOpenHookForTest { await hook() }
         await reconcileSessionItem(duringBoot: true)
@@ -1886,10 +1918,16 @@ actor MessagesEngine: MessagesBackend {
         if let running = reconcileTask {
             await running.value
         }
+        if !duringBoot, !hasUnresolvedSignOutState,
+           pendingSignOutIntentClearOwed || (cachedPendingSignOutIntent != nil && !pendingSignOutIntentMatchesCurrent)
+        {
+            _ = clearPendingSignOutIntent()
+            return
+        }
         guard duringBoot || sessionFileUnreadable || sessionItemUnreadable || deviceKeyUnreadable
             || storeOpenUnreadable || pendingDeletesUnreadable || pendingFolderEraseUnreadable
             || localFilesUnreadable || pendingSignOutsUnreadable || pendingSignOutIntentUnreadable
-            || (cachedPendingSignOutIntent && pendingSignOutIntentTask == nil)
+            || (pendingSignOutIntentMatchesCurrent && pendingSignOutIntentTask == nil)
         else { return }
         let task = MessagesEngine.$bound.withValue(nil) {
             LifecycleGateContext.$heldEngines.withValue([]) {
@@ -1899,7 +1937,7 @@ actor MessagesEngine: MessagesBackend {
         reconcileTask = task
         await task.value
         if reconcileTask == task { reconcileTask = nil }
-        if cachedPendingSignOutIntent, pendingSignOutIntentTask == nil, !hasUnresolvedSignOutState, current.stored != nil {
+        if pendingSignOutIntentMatchesCurrent, pendingSignOutIntentTask == nil, !hasUnresolvedSignOutState, current.stored != nil {
             await finishPendingSignOutIntent()
         }
     }
@@ -1979,10 +2017,14 @@ actor MessagesEngine: MessagesBackend {
         }
         if pendingSignOutIntentUnreadable {
             guard !duringBoot else { return }
-            do {
-                cachedPendingSignOutIntent = try readPendingSignOutIntent()
+            switch readPendingSignOutIntentThreeWay() {
+            case .present(let intent):
+                cachedPendingSignOutIntent = intent
                 pendingSignOutIntentUnreadable = false
-            } catch {
+            case .absent:
+                cachedPendingSignOutIntent = nil
+                pendingSignOutIntentUnreadable = false
+            case .unreadable:
                 return
             }
         }
@@ -1991,7 +2033,7 @@ actor MessagesEngine: MessagesBackend {
                 if let record = cachedPendingDeletes[$0] { return !(record.scope == .accountOnly && record.localErased) }
                 return false
             } ?? false
-            endNotice = (pendingDelete || cachedPendingFolderErase) ? nil : stored.ended
+            endNotice = (pendingDelete || cachedPendingFolderErase || pendingSignOutIntentMatchesCurrent) ? nil : stored.ended
         }
         // A joined key noted to go (a sign-out the app stopped in, or one that met a locked
         // phone) goes now.
@@ -2008,6 +2050,11 @@ actor MessagesEngine: MessagesBackend {
             deviceKeyUnreadable = false
             storeOpenUnreadable = false
             pendingSignOutsUnreadable = false
+            if pendingSignOutIntentClearOwed
+                || (cachedPendingSignOutIntent != nil && !pendingSignOutIntentMatchesCurrent)
+            {
+                _ = clearPendingSignOutIntent()
+            }
             do { try Self.$bound.withValue(current.key) { try sweepTokens() } } catch { Self.logFailure("messages.resetProof", error) }
             if wasUnreadable, current.key == startKey, current.live {
                 Self.$bound.withValue(current.key) { emitAccount() }
@@ -2030,8 +2077,8 @@ actor MessagesEngine: MessagesBackend {
             deviceKeyUnreadable = false
             storeOpenUnreadable = false
             pendingSignOutsUnreadable = false
-            if cachedPendingSignOutIntent {
-                clearPendingSignOutIntent()
+            if cachedPendingSignOutIntent != nil || pendingSignOutIntentClearOwed {
+                _ = clearPendingSignOutIntent()
             }
             if wasUnreadable, current.key == startKey, current.live {
                 Self.$bound.withValue(current.key) { emitAccount() }
@@ -2049,22 +2096,42 @@ actor MessagesEngine: MessagesBackend {
             let signingOut: Bool
             if let id = raw.flatMap(PendingSignOuts.id(of:)) {
                 let listedResult = Result { try readPendingSignOutIDs() }
-                let itemsResult = Result { try config.secrets.signOutTokenIDs() }
+                let itemsRead = config.secrets.readSignOutTokenIDsThreeWay()
                 let listedMatch = (try? listedResult.get())?.contains(id) == true
-                let itemsMatch = (try? itemsResult.get())?.contains(id) == true
+                let itemsMatch: Bool
+                if case .present(let ids) = itemsRead {
+                    itemsMatch = ids.contains(id)
+                } else {
+                    itemsMatch = false
+                }
                 if listedMatch || itemsMatch {
                     pendingSignOutsUnreadable = false
                     signingOut = true
                 } else if case .failure = listedResult {
                     pendingSignOutsUnreadable = true
                     return
-                } else if case .failure = itemsResult {
+                } else if case .unreadable = itemsRead {
                     pendingSignOutsUnreadable = true
                     return
                 } else {
                     pendingSignOutsUnreadable = false
                     signingOut = false
                 }
+            } else if pendingSignOutsUnreadable {
+                let listedOK = (try? readPendingSignOutIDs()) != nil
+                let itemsOK: Bool
+                switch config.secrets.readSignOutTokenIDsThreeWay() {
+                case .present, .absent:
+                    itemsOK = true
+                case .unreadable:
+                    itemsOK = false
+                }
+                guard listedOK && itemsOK else {
+                    pendingSignOutsUnreadable = true
+                    return
+                }
+                pendingSignOutsUnreadable = false
+                signingOut = false
             } else {
                 pendingSignOutsUnreadable = false
                 signingOut = false
@@ -2097,6 +2164,13 @@ actor MessagesEngine: MessagesBackend {
                 }
                 current.stored?.invalid = true
             }
+            // Remove any stale Sign Out intent belonging to another account or retired session (or
+            // an earlier failed removal) with no other action on the current session (round 14, B1).
+            if pendingSignOutIntentClearOwed
+                || (cachedPendingSignOutIntent != nil && !pendingSignOutIntentMatchesCurrent)
+            {
+                _ = clearPendingSignOutIntent()
+            }
             // The ask was on screen when Plain last ran: it is there again at once.
             if current.stored?.enrolled != true, current.stored?.keyAsked == true { current.setupStep = .keyMissing }
             if current.stored?.enrolled == true, current.store == nil {
@@ -2110,7 +2184,7 @@ actor MessagesEngine: MessagesBackend {
                     }
                 }
             }
-            if wasUnreadable, !cachedPendingSignOutIntent, current.key == startKey, current.live {
+            if wasUnreadable, !pendingSignOutIntentMatchesCurrent, current.key == startKey, current.live {
                 await Self.$bound.withValue(current.key) {
                     emitProfile()
                     emitAccount()
@@ -2279,7 +2353,9 @@ actor MessagesEngine: MessagesBackend {
         await boot()
         active = value
         if value {
-            if wasBooted || hasUnresolvedSignOutState || cachedPendingSignOutIntent { await reconcileSessionItem() }
+            if wasBooted || hasUnresolvedSignOutState || cachedPendingSignOutIntent != nil || pendingSignOutIntentClearOwed {
+                await reconcileSessionItem()
+            }
             // A sign-out the server never heard of, then the start's owed clean-up and ended-token
             // status checks (review M15, N15, auth §7.8), run in order so the pending retry and
             // status checks never race on the same token.
@@ -2342,7 +2418,7 @@ actor MessagesEngine: MessagesBackend {
     func resume() async {
         guard let s = scope, active, !updateRequired, !deviceKeyUnreadable, !storeOpenUnreadable,
               !pendingDeletesUnreadable, !pendingFolderEraseUnreadable, !localFilesUnreadable,
-              !pendingSignOutsUnreadable, !pendingSignOutIntentUnreadable, !cachedPendingSignOutIntent,
+              !pendingSignOutsUnreadable, !pendingSignOutIntentUnreadable, !pendingSignOutIntentMatchesCurrent,
               let session = s.stored, !session.invalid, !session.banned, let token = s.token, session.handle != nil
         else { return }
         if !session.enrolled || s.store == nil {

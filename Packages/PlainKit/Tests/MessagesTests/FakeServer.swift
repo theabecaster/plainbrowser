@@ -241,6 +241,8 @@ actor FakeServer: MessagesTransport {
     /// A refusal's `retry_after_s`, by the refusal's key (any number, as a server could send).
     var refusalWaits: [String: Double] = [:]
     private(set) var requests: [String] = []
+    /// Bearer tokens carried on `POST /v1/auth/sign-out`, in order.
+    private(set) var signOutTokens: [String] = []
     private var requestsBy: [String: [String]] = [:]
     private(set) var streamConnects = 0
     private(set) var acceptedBundles = 0
@@ -684,6 +686,11 @@ actor FakeServer: MessagesTransport {
         let path = request.url?.path ?? ""
         let method = request.httpMethod ?? "GET"
         requests.append("\(method) \(path)")
+        if method == "POST", path == "/v1/auth/sign-out",
+           let header = request.value(forHTTPHeaderField: "Authorization"), header.hasPrefix("Bearer ")
+        {
+            signOutTokens.append(String(header.dropFirst(7)))
+        }
         if let raw = rawAnswers[path] {
             return (raw, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: nil)!)
         }

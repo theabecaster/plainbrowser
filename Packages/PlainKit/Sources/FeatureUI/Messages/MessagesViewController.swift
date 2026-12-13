@@ -13,6 +13,23 @@ nonisolated public struct MessagesPost: Hashable, Sendable {
     public var card: PostCard
 }
 
+/// Opening a link or post card after a wait (Info closing, a gallery gate read, paging earlier
+/// messages): the shell captures the window's side-pane intent ticket synchronously at the tap
+/// and returns this opener, so a newer pane choice wins (`BrowserCore.IntentGate`).
+@MainActor
+public struct MessagesLateOpener: Sendable {
+    public var openLink: @MainActor (URL) -> Void
+    public var openPost: @MainActor (MessagesPost) -> Void
+
+    public init(
+        openLink: @escaping @MainActor (URL) -> Void,
+        openPost: @escaping @MainActor (MessagesPost) -> Void
+    ) {
+        self.openLink = openLink
+        self.openPost = openPost
+    }
+}
+
 /// Messages: the conversation list, with conversations pushed from it (edge-swipe back). The
 /// shell shows it as a full-screen paper surface on phones and as the side pane's section on
 /// wide screens (`messages-placement.md`), and runs the post zoom through the `post…` methods.
@@ -34,6 +51,9 @@ public final class MessagesViewController: UIViewController, ConversationHost, C
     public var onCoveredAgain: ((UUID, Set<UUID>) -> Void)?
     /// A link in a message, or "Open on <platform>".
     public var onOpenLink: ((URL) -> Void)?
+    /// Called synchronously at a deferred open's tap (a link or card in Info's gallery) to
+    /// capture the window's side-pane intent ticket before any wait or sheet dismissal.
+    public var takeLateOpener: (@MainActor () -> MessagesLateOpener)?
     /// Add Friends (the Passport's flow), from the header, the empty list, New Message and Add
     /// People. Nil: the empty list has no button.
     public var onAddFriend: (() -> Void)?
@@ -310,6 +330,13 @@ public final class MessagesViewController: UIViewController, ConversationHost, C
         onOpenLink?(url)
     }
 
+    func makeLateOpener() -> MessagesLateOpener {
+        takeLateOpener?() ?? MessagesLateOpener(
+            openLink: { [weak self] url in self?.onOpenLink?(url) },
+            openPost: { [weak self] post in self?.onOpenPost?(post) }
+        )
+    }
+
     func conversationShowInfo(_ conversation: ConversationViewController) { showInfo() }
 
     func conversation(_ conversation: ConversationViewController, menuItemsFor message: ChatMessage) -> [UIMenuElement] {
@@ -499,7 +526,14 @@ final class ChatGalleryBridge: ChatGalleryHost {
         }
     }
 
-    func galleryOpen(_ link: ChatGalleryLink, item: ChatGalleryCoverQuery, stillThere: @escaping @MainActor () async -> Bool) {
+    func galleryTakeOpener() -> MessagesLateOpener {
+        messages?.makeLateOpener() ?? MessagesLateOpener(openLink: { _ in }, openPost: { _ in })
+    }
+
+    func galleryOpen(
+        _ link: ChatGalleryLink, item: ChatGalleryCoverQuery, opener: MessagesLateOpener,
+        stillThere: @escaping @MainActor () async -> Bool
+    ) {
         let conversation = conversation
         messages?.dismiss(animated: true) {
             guard let conversation else { return }
@@ -515,7 +549,7 @@ final class ChatGalleryBridge: ChatGalleryHost {
                     conversation.noteGalleryItems([])
                     return
                 }
-                conversation.open(fromGallery: link, message: item.message, finally: { conversation.noteGalleryItems([]) })
+                conversation.open(fromGallery: link, message: item.message, opener: opener, finally: { conversation.noteGalleryItems([]) })
             }
         }
     }

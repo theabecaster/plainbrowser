@@ -827,6 +827,153 @@ import UIKit
         #expect(model.galleryItemReads == reads + 2, "the stale answer was read again")
     }
 
+    /// Captures a link or card's late opener synchronously at `tapped(_:)`, before `gate(id)`
+    /// finishes its read, and routes the open after Info closes through that opener rather than
+    /// the plain `onOpenLink` / `onOpenPost` callbacks (side-pane intent gate).
+    @MainActor final class OpenerLog {
+        var takenCount = 0
+        var plainLinks: [URL] = []
+        var plainPosts: [MessagesPost] = []
+        var lateLinks: [URL] = []
+        var latePosts: [MessagesPost] = []
+        var onLateLink: (@MainActor () -> Void)?
+        var onLatePost: (@MainActor () -> Void)?
+    }
+
+    @MainActor @Test func linkTapTakesOpenerBeforeGateReadAndOpensThroughIt() async throws {
+        let model = MessagesFixtureModel(.gallery)
+        let chat = MessagesFixtureModel.GalleryConversation.crew
+        let address = "https://alltrails.com/trail/tam"
+        let cardMessage = MessagesFixtureModel.id(3204)
+        let host = StubHost()
+        host.hidesMedia = false
+        let (controller, window) = try await openInfo(model, chat, host: host)
+        defer {
+            model.holdsGalleryReads = false
+            window.isHidden = true
+        }
+        controller.pickForTest(.links)
+        try await until(controller, "the chat's link and card are listed", each: { controller.view.layoutIfNeeded() }) {
+            controller.selectedTab == .links && !controller.readingForTest
+                && controller.listedForTest.contains { $0.link?.url.absoluteString == address }
+                && controller.listedForTest.contains { $0.message == cardMessage && $0.link?.isCard == true }
+        }
+        let linkItem = try #require(controller.listedForTest.first { $0.link?.url.absoluteString == address })
+        let cardItem = try #require(controller.listedForTest.first { $0.message == cardMessage && $0.link?.isCard == true })
+        let other = try #require(controller.listedForTest.first { $0.id != linkItem.id && $0.id != cardItem.id && !$0.isPinned })
+
+        // Hold gallery reads and publish a change so `gate(id)` must await a store read.
+        model.holdsGalleryReads = true
+        model.setGalleryPinned(true, item: other, in: chat)
+        #expect(host.openerTakenCount == 0)
+
+        controller.tapForTest(linkItem.id)
+        // Taken synchronously during `tapped(_:)`, before the held gate read completes.
+        #expect(host.openerTakenCount == 1, "opener is captured at the tap, before the gate read finishes")
+        #expect(controller.heldForTest == 1, "tap is held at the gate while the read waits")
+        #expect(host.opened == nil, "galleryOpen waits until the gate read completes")
+
+        model.holdsGalleryReads = false
+        try await until(controller, "the tap opens the link") { host.opened != nil }
+        #expect(host.openerTakenCount == 1, "no second opener is captured after the gate read")
+        let openedLink = try #require(host.opened)
+        #expect(openedLink.link.url.absoluteString == address)
+        openedLink.opener.openLink(openedLink.link.url)
+        #expect(host.openedViaOpenerLinks.map(\.absoluteString) == [address])
+
+        // Same synchronous pre-gate capture for a post card tap.
+        host.opened = nil
+        try await until(controller, "the pin refresh settles") { !controller.readingForTest }
+        model.holdsGalleryReads = true
+        model.setGalleryPinned(false, item: other, in: chat)
+        controller.tapForTest(cardItem.id)
+        #expect(host.openerTakenCount == 2, "card tap captures its opener before the gate read finishes")
+        #expect(host.opened == nil)
+        model.holdsGalleryReads = false
+        try await until(controller, "the tap opens the card") { host.opened != nil }
+        #expect(host.openerTakenCount == 2)
+        #expect(host.opened?.link.isCard == true)
+        window.isHidden = true
+
+        // End-to-end through `MessagesViewController` + `ChatGalleryBridge` + `ConversationViewController`:
+        // the link and post opens after Info closes go through `takeLateOpener`, never `onOpenLink`/`onOpenPost`.
+        let model2 = MessagesFixtureModel(.gallery)
+        defer { model2.holdsGalleryReads = false }
+        await model2.picturesWritten()
+        let log = OpenerLog()
+        let messages = MessagesViewController(model: model2, style: .pane)
+        messages.onOpenLink = { log.plainLinks.append($0) }
+        messages.onOpenPost = { log.plainPosts.append($0) }
+        messages.takeLateOpener = {
+            log.takenCount += 1
+            return MessagesLateOpener(
+                openLink: { url in
+                    log.lateLinks.append(url)
+                    log.onLateLink?()
+                },
+                openPost: { post in
+                    log.latePosts.append(post)
+                    log.onLatePost?()
+                }
+            )
+        }
+        let messagesWindow = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+        messagesWindow.rootViewController = messages
+        messagesWindow.makeKeyAndVisible()
+        defer { messagesWindow.isHidden = true }
+
+        let conversation = ConversationViewController(conversation: chat, model: model2, host: messages)
+        conversation.loadViewIfNeeded()
+        conversation.view.frame = messagesWindow.bounds
+        conversation.view.layoutIfNeeded()
+        let bridge = ChatGalleryBridge(messages: messages, conversation: conversation)
+
+        let linkInfo = ChatInfoViewController(state: ChatInfoState(model: model2, conversation: chat), host: bridge, onFold: nil)
+        messages.present(linkInfo, animated: false)
+        linkInfo.pickForTest(.links)
+        try await until(linkInfo, "link is listed in presented Info", each: { linkInfo.view.layoutIfNeeded() }) {
+            linkInfo.selectedTab == .links && !linkInfo.readingForTest
+                && linkInfo.listedForTest.contains { $0.link?.url.absoluteString == address }
+        }
+        let linkItem2 = try #require(linkInfo.listedForTest.first { $0.link?.url.absoluteString == address })
+        let other2 = try #require(linkInfo.listedForTest.first { $0.id != linkItem2.id && $0.message != cardMessage && !$0.isPinned })
+        model2.holdsGalleryReads = true
+        model2.setGalleryPinned(true, item: other2, in: chat)
+        linkInfo.tapForTest(linkItem2.id)
+        #expect(log.takenCount == 1, "MessagesViewController.takeLateOpener is called during tap before gate read completes")
+        #expect(log.lateLinks.isEmpty && log.plainLinks.isEmpty)
+        try await bounded("gallery link opens through late opener after Info closes") { done in
+            log.onLateLink = { done() }
+            model2.holdsGalleryReads = false
+        }
+        log.onLateLink = nil
+        #expect(log.takenCount == 1)
+        #expect(log.lateLinks.map(\.absoluteString) == [address])
+        #expect(log.plainLinks.isEmpty, "link open must go through the captured opener, not plain onOpenLink")
+
+        let cardInfo = ChatInfoViewController(state: ChatInfoState(model: model2, conversation: chat), host: bridge, onFold: nil)
+        messages.present(cardInfo, animated: false)
+        cardInfo.pickForTest(.links)
+        try await until(cardInfo, "card is listed in presented Info", each: { cardInfo.view.layoutIfNeeded() }) {
+            cardInfo.selectedTab == .links && !cardInfo.readingForTest
+                && cardInfo.listedForTest.contains { $0.message == cardMessage && $0.link?.isCard == true }
+        }
+        let cardItem2 = try #require(cardInfo.listedForTest.first { $0.message == cardMessage && $0.link?.isCard == true })
+        model2.holdsGalleryReads = true
+        model2.setGalleryPinned(false, item: other2, in: chat)
+        cardInfo.tapForTest(cardItem2.id)
+        #expect(log.takenCount == 2, "card tap calls takeLateOpener during tap before gate read completes")
+        #expect(log.latePosts.isEmpty && log.plainPosts.isEmpty)
+        try await bounded("gallery post opens through late opener after Info closes") { done in
+            log.onLatePost = { done() }
+            model2.holdsGalleryReads = false
+        }
+        log.onLatePost = nil
+        #expect(log.takenCount == 2)
+        #expect(log.latePosts.map(\.card.url) == [MessagesFixtureModel.cards[1].url])
+        #expect(log.plainPosts.isEmpty, "post open must go through the captured opener, not plain onOpenPost")
+    }
+
     /// Share open for one address closes when an edit takes that address out, though its message
     /// stays listed with another (independent review 10: what is open follows its item, not its
     /// message).
@@ -1279,10 +1426,23 @@ import UIKit
         var noteFilter: ChatGalleryNoteFilter?
         func galleryNoteFilter() -> ChatGalleryNoteFilter? { noteFilter }
         func galleryShowInChat(_ item: ChatGalleryCoverQuery) {}
-        /// The last link opened, with its check that the item is still there.
-        var opened: (link: ChatGalleryLink, stillThere: @MainActor () async -> Bool)?
-        func galleryOpen(_ link: ChatGalleryLink, item: ChatGalleryCoverQuery, stillThere: @escaping @MainActor () async -> Bool) {
-            opened = (link, stillThere)
+        var openerTakenCount = 0
+        var openedViaOpenerLinks: [URL] = []
+        var openedViaOpenerPosts: [MessagesPost] = []
+        func galleryTakeOpener() -> MessagesLateOpener {
+            openerTakenCount += 1
+            return MessagesLateOpener(
+                openLink: { [weak self] url in self?.openedViaOpenerLinks.append(url) },
+                openPost: { [weak self] post in self?.openedViaOpenerPosts.append(post) }
+            )
+        }
+        /// The last link opened, with the opener captured at the tap and its check that the item is still there.
+        var opened: (link: ChatGalleryLink, opener: MessagesLateOpener, stillThere: @MainActor () async -> Bool)?
+        func galleryOpen(
+            _ link: ChatGalleryLink, item: ChatGalleryCoverQuery, opener: MessagesLateOpener,
+            stillThere: @escaping @MainActor () async -> Bool
+        ) {
+            opened = (link, opener, stillThere)
         }
     }
     #endif

@@ -31,11 +31,18 @@ protocol ChatGalleryHost: AnyObject {
     /// visit as gone (`galleryNote([])`) once the chat has it, not before: an item shown only in
     /// the gallery keeps its grant until the chat has paged it in.
     func galleryShowInChat(_ item: ChatGalleryCoverQuery)
+    /// Captures a late opener synchronously at the person's tap on a gallery link or card,
+    /// before the gate may await a store read or Info closes.
+    func galleryTakeOpener() -> MessagesLateOpener
     /// Info closes and the chat opens the address as a tap in its bubble does: a post card's
-    /// Post View, any other link in a tab; nothing when the item covered meanwhile, or is no
-    /// longer there (`stillThere`: unsent, deleted or edited out while Info closed, independent
-    /// review 9). The gallery's items leave the visit after, as for Show in Chat.
-    func galleryOpen(_ link: ChatGalleryLink, item: ChatGalleryCoverQuery, stillThere: @escaping @MainActor () async -> Bool)
+    /// Post View, any other link in a tab, through `opener` captured at the tap; nothing when the
+    /// item covered meanwhile, or is no longer there (`stillThere`: unsent, deleted or edited out
+    /// while Info closed, independent review 9). The gallery's items leave the visit after, as for
+    /// Show in Chat.
+    func galleryOpen(
+        _ link: ChatGalleryLink, item: ChatGalleryCoverQuery, opener: MessagesLateOpener,
+        stillThere: @escaping @MainActor () async -> Bool
+    )
     /// Which items `galleryNote` needs, worked out off the main thread: nil, every one. A
     /// requirement, so a call through `any ChatGalleryHost` reaches the host's own (review code-12).
     func galleryNoteFilter() -> ChatGalleryNoteFilter?
@@ -1673,13 +1680,16 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
 
     /// A tap on an item's tile or row, through the gate (which refuses an item no longer listed).
     private func tapped(_ id: String) {
+        // Captured synchronously at the person's tap, before `gate(id)` may await a store read,
+        // so the shell takes its side-pane ticket at the touch, not after Info closes.
+        let opener = !closed && byID[id]?.link != nil ? host?.galleryTakeOpener() : nil
         gate(id) { controller, item in
             guard let indexPath = controller.dataSource.indexPath(for: .gallery(id)) else { return }
-            controller.open(item, at: indexPath)
+            controller.open(item, at: indexPath, opener: opener)
         }
     }
 
-    private func open(_ item: ChatGalleryItem, at indexPath: IndexPath) {
+    private func open(_ item: ChatGalleryItem, at indexPath: IndexPath, opener: MessagesLateOpener? = nil) {
         switch item.content {
         case .media(let media):
             switch media.state {
@@ -1699,11 +1709,12 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
                 Haptic.nothingThere.play(in: view)
             }
         case .link(let link):
+            guard let opener else { return }
             Signposts.signposter.emitEvent(Signposts.messagesGalleryOpenItem, "\(link.isCard ? "post" : "link")")
             handingOff = true
             // The item read again (its message alone, off the main thread) once Info has closed.
             let model = model, conversation = conversation, id = item.id
-            host?.galleryOpen(link, item: liveQuery(item), stillThere: { await Self.itemNow(id, in: conversation, model: model) != nil })
+            host?.galleryOpen(link, item: liveQuery(item), opener: opener, stillThere: { await Self.itemNow(id, in: conversation, model: model) != nil })
         case .file(let file):
             switch file.state {
             case .ready:

@@ -1307,18 +1307,18 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     }
 
     /// An address from the gallery, as its tap in the bubble opens it: a post card's Post View out
-    /// of its card (on screen first), any other link in a tab.
-    func open(fromGallery link: ChatGalleryLink, message id: UUID, finally: (() -> Void)? = nil) {
+    /// of its card (on screen first), any other link in a tab, through `opener` captured at the tap.
+    func open(fromGallery link: ChatGalleryLink, message id: UUID, opener: MessagesLateOpener, finally: (() -> Void)? = nil) {
         guard link.isCard else {
-            host?.conversation(self, openLink: link.url)
+            opener.openLink(link.url)
             finally?()
             return
         }
         reveal(fromGallery: id, flash: false, then: { [weak self] in
             // Covered while earlier pages came in (a Hide, the visit's end): nothing opens.
-            guard let self, let message = self.message(id), !self.hiddenState.isCovered(message) else { return }
+            guard let self, let message = self.message(id), !self.hiddenState.isCovered(message), let card = message.card else { return }
             self.noteOpened(message)
-            self.host?.conversation(self, openPost: message)
+            opener.openPost(MessagesPost(conversation: self.conversationID, message: message.id, card: card))
         }, finally: finally)
     }
 

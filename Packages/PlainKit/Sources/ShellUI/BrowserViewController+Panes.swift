@@ -193,6 +193,13 @@ extension BrowserViewController {
         )
     }
 
+    /// `layoutInput()` with `sidePaneOpen` replaced, to ask what the layout would be open or closed.
+    func layoutInput(sidePaneOpen: Bool) -> DuoLayoutInput {
+        var input = layoutInput()
+        input.sidePaneOpen = sidePaneOpen
+        return input
+    }
+
     /// Decides the layout for the view's current geometry and applies what changed: the sidebar,
     /// which panes show and how wide, and the chrome's lane. Called before every layout pass.
     /// The store's panes changed since the last layout pass in what the layout reads (their
@@ -202,7 +209,29 @@ extension BrowserViewController {
     }
 
     func updateDuoLayout() {
+        applyDuoLayout(noteSizes: true)
+    }
+
+    /// Widens the pages under the opaque pane before a close slide starts, without moving the
+    /// sidebar or bar, so the growing page commits at the start and never lags the sliding pane.
+    func widenPanesForSidePaneClose() -> Bool {
+        guard let layout = duo.layout, layout.sidePaneDockWidth > 0, !layout.sidePaneCoversSecondPane else { return false }
+        let bleed = pageSideBleed(chromeOnTop: layout.chromeOnTop)
+        let wideTrailing = (layout.sidebarOnRight ? -layout.sidebarDockWidth : 0) + bleed.trailing
+        guard duo.panesTrailing.constant != wideTrailing else { return false }
+        notePaneSizes()
+        UIView.performWithoutAnimation {
+            duo.panesTrailing.constant = wideTrailing
+            view.layoutIfNeeded()
+        }
+        return true
+    }
+
+    func applyDuoLayout(noteSizes: Bool) {
         guard view.bounds.width > 0 else { return }
+        if sidePaneUI.slideLanes != nil, view.bounds.size != sidePaneUI.slideBoundsSize {
+            settleSidePane()
+        }
         restoreSidebarStateIfNeeded()
         restoreSidePaneIfNeeded()
         duo.statusCorner = readStatusCorner()
@@ -211,13 +240,25 @@ extension BrowserViewController {
         let layout = DuoLayout(input)
         let previous = duo.layout
         // Before anything is applied: the pages still have the layout the reader sees.
-        notePaneSizes(layout)
+        if noteSizes { notePaneSizes(layout) }
         // The row's place follows the status zone even when nothing else in the layout changed.
         applyTopBarPlacement(layout.chromeOnTop ? makeTopGeometry(stripHeight: layout.stripHeight) : nil, layout: layout)
+        // A slide that just ended or settled deferred the lane and (on open) the page's trailing
+        // edge while `duo.layout` already matched the rest: apply both even when `layout == previous`.
+        let flushSlide = sidePaneUI.slideDeferredLayout
+            && sidePaneUI.slideLanes == nil && sidePaneUI.heldPanesTrailing == nil
+        if flushSlide {
+            sidePaneUI.slideDeferredLayout = false
+            if sidePaneUI.divider?.isActive != true {
+                duo.laneLeading.constant = layout.chromeLane.lowerBound
+                duo.laneWidth.constant = layout.chromeLane.upperBound - layout.chromeLane.lowerBound
+                if layout == previous { placeStrip(layout) }
+            }
+        }
         applySidePaneLayout(layout)
         // The pages' reach past the safe area follows the bar's mode, which may change without
         // the layout changing.
-        applyPaneEdges(layout, force: false)
+        applyPaneEdges(layout, force: flushSlide && sidePaneUI.divider?.isActive != true)
         let shown = layout.splitShown ? [0, 1] : [session.tabs.focusedPane]
         guard layout != previous || shown != panes.shown else { return }
         duo.layout = layout
@@ -237,8 +278,13 @@ extension BrowserViewController {
         // A layout from another moment ends a tab list still on its way out.
         if !duo.isChangingTabListPresence { removeLeavingTabLists() }
         applyStripLayout(layout)
-        duo.laneLeading.constant = layout.chromeLane.lowerBound
-        duo.laneWidth.constant = layout.chromeLane.upperBound - layout.chromeLane.lowerBound
+        // While a side-pane slide runs, it drives the chrome lane on every frame.
+        if sidePaneUI.slideLanes == nil {
+            duo.laneLeading.constant = layout.chromeLane.lowerBound
+            duo.laneWidth.constant = layout.chromeLane.upperBound - layout.chromeLane.lowerBound
+        } else {
+            sidePaneUI.slideDeferredLayout = true
+        }
         placeStrip(layout)
         applySidebarLayout(layout)
 
@@ -276,8 +322,14 @@ extension BrowserViewController {
         guard force || bleed != duo.pageBleed else { return }
         duo.pageBleed = bleed
         duo.panesLeading.constant = (layout.sidebarOnRight ? 0 : layout.sidebarDockWidth) - bleed.leading
-        duo.panesTrailing.constant = (layout.sidebarOnRight ? -layout.sidebarDockWidth : 0) - layout.sidePaneDockWidth
-            + bleed.trailing
+        // An opening slide keeps the page wide under the pane until the rest.
+        if let held = sidePaneUI.heldPanesTrailing {
+            duo.panesTrailing.constant = held
+            sidePaneUI.slideDeferredLayout = true
+        } else {
+            duo.panesTrailing.constant = (layout.sidebarOnRight ? -layout.sidebarDockWidth : 0) - layout.sidePaneDockWidth
+                + bleed.trailing
+        }
     }
 
     /// Tells the pool that the panes are about to get other sizes, before any web view has one:

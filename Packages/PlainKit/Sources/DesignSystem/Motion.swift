@@ -138,7 +138,11 @@ public enum Motion {
     /// The sidebar springing to Hidden, Rail or Expanded (M3): the tab switch's spring, with bounce
     /// only when a flick released it.
     public static func sidebarSettle(flicked: Bool) -> Animation {
-        .spring(duration: 0.35, bounce: flicked ? 0.12 : 0)
+        .spring(sidebarSettleSpring(flicked: flicked))
+    }
+    /// The sidebar and side pane's settle as a `Spring`, for frame-driven and Core Animation springs.
+    public static func sidebarSettleSpring(flicked: Bool) -> Spring {
+        Spring(duration: 0.35, bounce: flicked ? 0.12 : 0)
     }
     /// The sidebar's edge under the finger: tracks 1:1 and hands its velocity to the settle.
     public static let sidebarTrack = Animation.interactiveSpring

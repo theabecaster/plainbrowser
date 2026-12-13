@@ -748,8 +748,16 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
 
     override public func viewWillLayoutSubviews() {
         super.viewWillLayoutSubviews()
-        // Every Duo state comes from the bounds, size classes and the fold's regions here.
-        updateDuoLayout()
+        // The pane's slide moves only the pane and the bar's lane on its frames, so the root's
+        // Duo pass is not run per frame. A window that changes size mid-slide settles first so
+        // the new size gets the state's layout at once.
+        if sidePaneUI.slideLanes != nil, view.bounds.size != sidePaneUI.slideBoundsSize {
+            settleSidePane()
+        }
+        if sidePaneUI.slideLanes == nil {
+            // Every Duo state comes from the bounds, size classes and the fold's regions here.
+            updateDuoLayout()
+        }
         // The open sheet's field, before the pass that places it.
         let fieldTop = searchFieldTop
         if pillOpenTop.constant != fieldTop { pillOpenTop.constant = fieldTop }

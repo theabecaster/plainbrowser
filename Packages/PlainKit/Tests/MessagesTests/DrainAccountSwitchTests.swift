@@ -1490,7 +1490,7 @@ import UniformTypeIdentifiers
             kind: .video, file: videoURL, mimeType: "video/mp4", width: 1280, height: 720, durationMs: 5_000, isPrepared: true
         )
         let sending = Task {
-            await ana.engine.send(
+            await ana.engine.sendOutcome(
                 OutgoingMessage(text: "undo me", attachments: [video]), id: clientID, sentAt: Date(), conversationID: conversation
             )
         }
@@ -1502,8 +1502,8 @@ import UniformTypeIdentifiers
 
         await gate.release()
         await ana.engine.setStagingHook(nil)
-        let stored = try await within("cancelled video send finishes") { await sending.value }
-        #expect(stored == true)
+        let outcome = try await within("cancelled video send finishes") { await sending.value }
+        #expect(outcome == .cancelled)
 
         let store = try #require(await ana.engine.store)
         let client = try #require(ID16(uuidString: clientID))

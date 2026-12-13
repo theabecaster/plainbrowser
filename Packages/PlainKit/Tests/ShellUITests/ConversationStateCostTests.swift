@@ -1,4 +1,6 @@
 #if canImport(UIKit)
+import BrowserCore
+import CoreFoundation
 import Foundation
 @testable import FeatureUI
 @testable import Messages
@@ -78,6 +80,7 @@ import UIKit
     private static let floorMs = 1.0
 
     private static func median(_ values: [Double]) -> Double { values.isEmpty ? .nan : values.sorted()[values.count / 2] }
+    private static func medianInt(_ values: [Int]) -> Int { values.isEmpty ? 0 : values.sorted()[values.count / 2] }
 
     private static func durationMs(_ duration: Duration) -> Double {
         Double(duration.components.attoseconds) / 1e15 + Double(duration.components.seconds) * 1000
@@ -245,18 +248,8 @@ import UIKit
         withExtendedLifetime(screens) {}
     }
 
-    /// The user's own message sent, at 60 and 3,000 loaded: the main thread's cost follows the
-    /// send, not the history (Codex review on 72a3e659d: the bubble copied the window and the
-    /// adapter walked it, on the main thread), and how soon the bubble shows, the tap to its row
-    /// (`sendMs`'s moment), is printed for the old-against-new pair (lead, 2026-12-11: at 3,000
-    /// no later than before by more than a frame, at 60 the same). A second window holds the
-    /// history loaded: the send takes this one to its newest message, which alone would let the
-    /// earlier pages go.
-    @Test(.timeLimit(.minutes(5))) func aSendShows() async throws {
-        let screens = [60: try await open(size: 60, state: .twoScreens), 3000: try await open(size: 3000, state: .twoScreens)]
-        let big = try #require(screens[3000])
-        let history = big.model.messages(in: big.chat)
-        struct SendParts {
+    private struct SendRun {
+        struct Parts {
             var model: [Double] = []
             var apply: [Double] = []
             var continuation: [Double] = []
@@ -275,8 +268,45 @@ import UIKit
             var optimisticOff = 0
             var optimisticHopMs: [Double] = []
             var loadHopMs: [Double] = []
+            var sync: [Double] = []
+            var toBubble: [Double] = []
+            var toQuiet: [Double] = []
+            var offMain: [Int] = []
+            var offMainTotal = 0
+            var offMainFromMain: [Int] = []
+            var offMainFromMainTotal = 0
+            var retireTotal = 0
+            var swapTotal = 0
+            var passCounts: [Int] = []
+            var heaviestPass: [Double] = []
+            var passSums: [Double] = []
         }
-        var costs: [Int: [Double]] = [:], waits: [Int: [Double]] = [:], walks: [Double] = [], parts: [Int: SendParts] = [:]
+
+        var costs: [Int: [Double]] = [:]
+        var waits: [Int: [Double]] = [:]
+        var walks: [Double] = []
+        var parts: [Int: Parts] = [:]
+    }
+
+    private func measureSends(state: SideState, recordWalks: Bool) async throws -> SendRun {
+        let screens = [60: try await open(size: 60, state: state), 3000: try await open(size: 3000, state: state)]
+        if state == .plain {
+            // Hold the loaded pages without a second screen so every send at 3,000 stays at 3,000
+            // instead of dropping earlier pages on the first send.
+            for screen in screens.values {
+                if let first = screen.controller.rows.first?.id.message {
+                    screen.model.setLease(in: screen.chat, screen: UUID(), anchors: [first])
+                }
+            }
+        }
+        let history: [ChatMessage]
+        if recordWalks {
+            let big = try #require(screens[3000])
+            history = big.model.messages(in: big.chat)
+        } else {
+            history = []
+        }
+        var run = SendRun()
         for step in 0..<Self.repeats {
             for size in step.isMultiple(of: 2) ? Self.sizes : Self.sizes.reversed() {
                 let screen = try #require(screens[size])
@@ -284,25 +314,52 @@ import UIKit
                 let thread = screen.model.service.thread(for: Self.chatID)
                 let text = "On my way \(step)"
                 var shown: ContinuousClock.Instant?
+                var shownCPU: Double?
                 // The newest rows only: a walk of 3,000 here would count.
                 controller.onRowsShownForTests = { controller in
                     guard shown == nil else { return }
                     let there = controller.rows.suffix(4).contains { row in
                         if case .bubble(_, let bubble) = row.row { bubble.message.text == text } else { false }
                     }
-                    if there { shown = .now }
+                    if there {
+                        shown = .now
+                        shownCPU = Self.cpu()
+                    }
                 }
+                defer { controller.onRowsShownForTests = nil }
                 controller.composer.text = text
                 screen.model.resetReadsForTests()
                 thread.resetStatsForTests()
+                ReleaseOffMainStats.reset()
+                let loopPasses = MainRunLoopPasses()
+                loopPasses.install()
+                defer { loopPasses.removeIfInstalled() }
                 let start = Self.cpu(), tapped = ContinuousClock.now
+                loopPasses.begin(at: start)
                 controller.composer.send()
+                let afterSync = Self.cpu()
                 try await until("the bubble") { shown != nil }
+                let atBubble = max(afterSync, shownCPU ?? Self.cpu())
                 try await quiet(screen)
-                costs[size, default: []].append(Self.cpu() - start)
+                let end = Self.cpu()
+                loopPasses.stop(at: end)
+                let frees = ReleaseOffMainStats.snapshot
+                run.costs[size, default: []].append(end - start)
                 let wait = (shown ?? tapped) - tapped
-                waits[size, default: []].append(Self.durationMs(wait))
-                var record = parts[size, default: SendParts()]
+                run.waits[size, default: []].append(Self.durationMs(wait))
+                var record = run.parts[size, default: SendRun.Parts()]
+                record.sync.append(afterSync - start)
+                record.toBubble.append(atBubble - afterSync)
+                record.toQuiet.append(max(0, end - atBubble))
+                record.offMain.append(frees.total)
+                record.offMainTotal += frees.total
+                record.offMainFromMain.append(frees.fromMain)
+                record.offMainFromMainTotal += frees.fromMain
+                record.retireTotal += frees.retire
+                record.swapTotal += frees.swap
+                record.passCounts.append(loopPasses.passes.count)
+                record.heaviestPass.append(loopPasses.passes.max() ?? 0)
+                record.passSums.append(loopPasses.passes.reduce(0, +))
                 record.model.append(Self.durationMs(controller.lastModelChange))
                 record.apply.append(Self.durationMs(controller.lastApply))
                 record.continuation.append(Self.durationMs(controller.lastContinuation))
@@ -323,20 +380,116 @@ import UIKit
                 record.optimisticOff += stats.optimisticOff
                 record.optimisticHopMs.append(stats.optimisticHopMs)
                 record.loadHopMs.append(stats.loadHopMs)
-                parts[size] = record
-                controller.onRowsShownForTests = nil
+                run.parts[size] = record
             }
-            walks.append(Self.walk(history))
+            if recordWalks { run.walks.append(Self.walk(history)) }
         }
+        withExtendedLifetime(screens) {}
+        return run
+    }
+
+    private static func printSendDiagnostics(state: SideState, run: SendRun) {
+        for size in Self.sizes {
+            let p = run.parts[size] ?? SendRun.Parts()
+            print(
+                "COST state.send.segments n=\(size) state=\(state.rawValue)"
+                    + " cpu=\(String(format: "%.2f", Self.median(run.costs[size] ?? [])))"
+                    + " sync=\(String(format: "%.2f", Self.median(p.sync)))"
+                    + " toBubble=\(String(format: "%.2f", Self.median(p.toBubble)))"
+                    + " toQuiet=\(String(format: "%.2f", Self.median(p.toQuiet)))"
+            )
+            print(
+                "COST state.send.frees n=\(size) state=\(state.rawValue)"
+                    + " offMain=\(p.offMainTotal)"
+                    + " offMainMedian=\(Self.medianInt(p.offMain))"
+                    + " fromMain=\(p.offMainFromMainTotal)"
+                    + " fromMainMedian=\(Self.medianInt(p.offMainFromMain))"
+                    + " retire=\(p.retireTotal)"
+                    + " swap=\(p.swapTotal)"
+            )
+            print(
+                "COST state.send.passes n=\(size) state=\(state.rawValue)"
+                    + " count=\(Self.medianInt(p.passCounts))"
+                    + " heaviest=\(String(format: "%.2f", Self.median(p.heaviestPass)))"
+                    + " sum=\(String(format: "%.2f", Self.median(p.passSums)))"
+            )
+        }
+    }
+
+    @inline(never)
+    private func profiledSend(_ screen: Screen, step: Int) async throws -> Double {
+        let controller = screen.controller
+        let text = "On my way \(step)"
+        var shown = false
+        // The newest rows only: a walk of 3,000 here would count.
+        controller.onRowsShownForTests = { controller in
+            guard !shown else { return }
+            let there = controller.rows.suffix(4).contains { row in
+                if case .bubble(_, let bubble) = row.row { bubble.message.text == text } else { false }
+            }
+            if there { shown = true }
+        }
+        defer { controller.onRowsShownForTests = nil }
+        controller.composer.text = text
+        let start = Self.cpu()
+        controller.composer.send()
+        try await until("the bubble") { shown }
+        try await quiet(screen)
+        return Self.cpu() - start
+    }
+
+    /// The user's own message sent, at 60 and 3,000 loaded: the main thread's cost follows the
+    /// send, not the history (Codex review on 72a3e659d: the bubble copied the window and the
+    /// adapter walked it, on the main thread), and how soon the bubble shows, the tap to its row
+    /// (`sendMs`'s moment), is printed for the old-against-new pair (lead, 2026-12-11: at 3,000
+    /// no later than before by more than a frame, at 60 the same). A second window holds the
+    /// history loaded: the send takes this one to its newest message, which alone would let the
+    /// earlier pages go.
+    @Test(.timeLimit(.minutes(5))) func aSendShows() async throws {
+        let env = ProcessInfo.processInfo.environment
+        if let rawSize = env["PLAIN_SEND_PROFILE_SIZE"], let size = Int(rawSize) {
+            let sends = env["PLAIN_SEND_PROFILE_SENDS"].flatMap(Int.init) ?? 40
+            let marker = env["PLAIN_SEND_PROFILE_MARKER"].flatMap { $0.isEmpty ? nil : $0 }
+            let screen = try await open(size: size, state: .twoScreens)
+            var wroteDone = false
+            if let marker {
+                #expect(
+                    FileManager.default.createFile(atPath: marker, contents: Data()),
+                    "failed to create profile marker at \(marker)"
+                )
+            }
+            defer {
+                if let marker, !wroteDone {
+                    _ = FileManager.default.createFile(atPath: "\(marker).done", contents: Data())
+                }
+            }
+            try await Task.sleep(for: .seconds(3))
+            var costs: [Double] = []
+            costs.reserveCapacity(max(0, sends))
+            for step in 0..<sends {
+                costs.append(try await profiledSend(screen, step: step))
+            }
+            if let marker {
+                wroteDone = true
+                #expect(
+                    FileManager.default.createFile(atPath: "\(marker).done", contents: Data()),
+                    "failed to create profile done marker at \(marker).done"
+                )
+            }
+            print("COST state.send.profile n=\(size) sends=\(sends) cpu=\(String(format: "%.2f", Self.median(costs)))")
+            withExtendedLifetime(screen) {}
+            return
+        }
+        let twoScreens = try await measureSends(state: .twoScreens, recordWalks: true)
         for size in Self.sizes {
             print(
-                "COST state.send.tapToBubble n=\(size) ms=\(String(format: "%.2f", Self.median(waits[size] ?? [])))"
-                    + " all=[\(Self.ms(waits[size] ?? []))] cpu=\(String(format: "%.2f", Self.median(costs[size] ?? [])))"
+                "COST state.send.tapToBubble n=\(size) ms=\(String(format: "%.2f", Self.median(twoScreens.waits[size] ?? [])))"
+                    + " all=[\(Self.ms(twoScreens.waits[size] ?? []))] cpu=\(String(format: "%.2f", Self.median(twoScreens.costs[size] ?? [])))"
             )
-            let p = parts[size] ?? SendParts()
+            let p = twoScreens.parts[size] ?? SendRun.Parts()
             print(
                 "COST state.send.parts n=\(size)"
-                    + " cpu=\(String(format: "%.2f", Self.median(costs[size] ?? [])))"
+                    + " cpu=\(String(format: "%.2f", Self.median(twoScreens.costs[size] ?? [])))"
                     + " model=\(String(format: "%.2f", Self.median(p.model)))"
                     + " apply=\(String(format: "%.2f", Self.median(p.apply)))"
                     + " return=\(String(format: "%.2f", Self.median(p.continuation)))"
@@ -357,8 +510,13 @@ import UIKit
                     + " itemMs=\(String(format: "%.2f", Self.median(p.itemMs)))"
             )
         }
-        Self.expectFlat("a send", key: "state.send.cpu", small: costs[60] ?? [], large: costs[3000] ?? [], walks: walks)
-        withExtendedLifetime(screens) {}
+        Self.printSendDiagnostics(state: .twoScreens, run: twoScreens)
+        let plain = try await measureSends(state: .plain, recordWalks: false)
+        Self.printSendDiagnostics(state: .plain, run: plain)
+        Self.expectFlat(
+            "a send", key: "state.send.cpu", small: twoScreens.costs[60] ?? [],
+            large: twoScreens.costs[3000] ?? [], walks: twoScreens.walks
+        )
     }
 
     /// Back at the newest message after reading up: the earlier pages are let go. What that
@@ -381,6 +539,69 @@ import UIKit
             }
         }
         Self.expectFlat("the earlier pages let go", key: "state.cut.cpu", small: cuts[120] ?? [], large: cuts[3000] ?? [], walks: walks)
+    }
+}
+
+/// Records the main thread's CPU time for each run-loop pass while installed during one send.
+private final class MainRunLoopPasses {
+    private var observer: CFRunLoopObserver?
+    private var passStart: Double?
+    private(set) var passes: [Double] = []
+
+    private static func threadCPU() -> Double {
+        Double(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)) / 1e6
+    }
+
+    func install() {
+        precondition(observer == nil)
+        passes.removeAll(keepingCapacity: true)
+        passStart = nil
+        let activities = CFRunLoopActivity.beforeWaiting.rawValue | CFRunLoopActivity.afterWaiting.rawValue
+        // Order after Core Animation's transaction commit (2_000_000) so `.beforeWaiting` layout
+        // and commit work counts inside the pass rather than between passes.
+        let created: CFRunLoopObserver? = CFRunLoopObserverCreateWithHandler(
+            kCFAllocatorDefault,
+            activities,
+            true,
+            Int(Int32.max)
+        ) { [weak self] _, activity in
+            guard let self else { return }
+            if activity.contains(.beforeWaiting) {
+                if let began = self.passStart {
+                    self.passes.append(max(0, Self.threadCPU() - began))
+                    self.passStart = nil
+                }
+            } else if activity.contains(.afterWaiting) {
+                self.passStart = Self.threadCPU()
+            }
+        }
+        if let created {
+            observer = created
+            CFRunLoopAddObserver(CFRunLoopGetMain(), created, .commonModes)
+        }
+    }
+
+    func begin(at initialCPU: Double) {
+        passStart = initialCPU
+    }
+
+    func stop(at finalCPU: Double) {
+        removeIfInstalled()
+        if let began = passStart {
+            passes.append(max(0, finalCPU - began))
+            passStart = nil
+        }
+    }
+
+    func removeIfInstalled() {
+        if let created = observer {
+            CFRunLoopRemoveObserver(CFRunLoopGetMain(), created, .commonModes)
+            observer = nil
+        }
+    }
+
+    deinit {
+        removeIfInstalled()
     }
 }
 

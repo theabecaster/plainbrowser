@@ -999,6 +999,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     /// measure's cache, rows held under a menu): the old one is let go off the main thread, so
     /// freeing thousands of rows or messages never costs a frame, wherever the change comes from.
     private static func swap<T: Sendable>(_ slot: inout T, _ new: T) {
+        #if DEBUG
+        ReleaseOffMainStats.recordSwap()
+        #endif
         let old = slot
         slot = new
         retire(old)
@@ -1139,7 +1142,12 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     /// A long history let go of: its last reference goes on a background thread, so freeing
     /// thousands of rows or messages never costs the main thread a frame. It is held a moment, so
     /// the caller's own reference (still in use) goes first.
-    nonisolated static func retire<T: Sendable>(_ value: T) { releaseOffMain(value) }
+    nonisolated static func retire<T: Sendable>(_ value: T) {
+        #if DEBUG
+        ReleaseOffMainStats.recordRetire()
+        #endif
+        releaseOffMain(value)
+    }
 
     /// Shows rows measured here and now (a short history, the first rows, rows a menu held): the
     /// plan is worked out on the main thread.

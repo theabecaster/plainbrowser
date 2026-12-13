@@ -63,4 +63,40 @@ import Testing
 
         #expect(draft.outgoing(title: "Trip", isGroup: false) == nil)
     }
+
+    @Test func editThenRevertIsNotAnEdit() {
+        var draft = GroupNameDraft()
+        draft.follow("Trip")
+        draft.edit("Rome")
+        draft.edit("Trip")
+        draft.follow("Lisbon trip")
+
+        #expect(draft.text == "Lisbon trip")
+        #expect(draft.outgoing(title: "Lisbon trip", isGroup: true) == nil)
+    }
+
+    @Test func sentThenRemoteRenameIsNotOverwritten() {
+        var draft = GroupNameDraft()
+        draft.follow("Trip")
+        draft.edit("Rome")
+
+        #expect(draft.outgoing(title: "Trip", isGroup: true) == "Rome")
+        draft.follow("Rome")
+        draft.refocus()
+        draft.follow("Lisbon trip")
+
+        #expect(draft.text == "Lisbon trip")
+        #expect(draft.outgoing(title: "Lisbon trip", isGroup: true) == nil)
+    }
+
+    @Test func failedRenameIsSendableAfterRefocus() {
+        var draft = GroupNameDraft()
+        draft.follow("Trip")
+        draft.edit("Rome")
+
+        #expect(draft.outgoing(title: "Trip", isGroup: true) == "Rome")
+        draft.refocus()
+
+        #expect(draft.outgoing(title: "Trip", isGroup: true) == "Rome")
+    }
 }

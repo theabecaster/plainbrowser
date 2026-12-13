@@ -82,7 +82,9 @@ Feedback from testing the app, newest first. Each item stays here until it ships
     to shown at 3,000 within one frame (16.7 ms) of 60.
 
 - **Duo outer screen: a send tap after a keyboard drag did nothing, once (chat-send-scroll
-  matrix, 2026-12-13, not reproduced):** `ChatSendScrollTests/
+  matrix, 2026-12-13, not reproduced; for ci-green, not lane code per the lead):** Probable cause:
+  the simulator's hardware-keyboard setting (`ConnectHardwareKeyboard`) hides the software
+  keyboard after launch. ci-green will turn it off on `plain-*` simulators only. `ChatSendScrollTests/
   testAKeyboardDragWithAnArrivalUnderTheFingerThenASendShows`, row duo-outer, at eb4c72c16. After
   the keyboard drag and release, the test tapped the field and typed, and the send tap was
   synthesized. Yet the text stayed in the field with the send arrow showing, and no keyboard was

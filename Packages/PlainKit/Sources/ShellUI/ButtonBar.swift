@@ -564,20 +564,14 @@ final class BarButton: MenuReportingButton {
     /// Guards against re-entrant runs when `configurationUpdateHandler` is applied synchronously.
     private var isApplyingConfigurationHandler = false
 
-    /// Runs `configurationUpdateHandler` now so `configuration` reflects `isActive` and
-    /// `isPrivate` immediately: UIKit's base `updateConfiguration()` does not invoke
-    /// `configurationUpdateHandler`, and `setNeedsUpdateConfiguration()` defers until the next
-    /// update pass.
+    /// Runs `configurationUpdateHandler` synchronously when `isActive` or `isPrivate` changes so
+    /// `configuration` updates immediately rather than waiting for UIKit's next update pass (where
+    /// UIKit invokes `configurationUpdateHandler` once after `updateConfiguration()`).
     func applyConfigurationHandler() {
         guard !isApplyingConfigurationHandler, let handler = configurationUpdateHandler else { return }
         isApplyingConfigurationHandler = true
         defer { isApplyingConfigurationHandler = false }
         handler(self)
-    }
-
-    override func updateConfiguration() {
-        super.updateConfiguration()
-        applyConfigurationHandler()
     }
 
     /// A button whose hold opens a menu (Back with history, Forward, Tabs, New Tab) has no

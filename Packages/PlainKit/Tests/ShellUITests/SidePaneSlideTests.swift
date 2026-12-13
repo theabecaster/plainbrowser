@@ -11,6 +11,7 @@ import WebEngine
 /// A late frame (a main-thread stall) must never make the side pane's slide catch up by the wall
 /// clock (seen on the Duo's inner screen under load: the pane held at 946, then jumped to 836).
 /// The slide shows every part of itself without jumping or stepping backward.
+/// The page's edge and the bar stay joined to the pane on every frame, the stalled one too (one clock for all three).
 @Suite(.serialized) @MainActor struct SidePaneSlideTests {
     @Test func openSlideNeverJumpsAfterALateFrame() async throws {
         let browser = try Self.makeBrowser()
@@ -31,13 +32,15 @@ import WebEngine
         browser.view.layoutIfNeeded()
         #expect(browser.duo.layout?.sidePaneAvailable == true)
 
+        await waitFrames(5)
         #expect(!browser.sidePaneUI.isRequested)
-        let samples = await runSlide(browser) {
+        let probe = await runSlide(browser) {
             _ = browser.openSidePane(.history, cause: .user)
         }
         #expect(browser.sidePaneUI.isRequested)
         #expect(!browser.sidePaneUI.isAnimating)
-        Self.check(samples, opening: true, name: "open")
+        Self.check(probe.samples, opening: true, name: "open")
+        Self.checkJoined(probe.frames, name: "open")
     }
 
     @Test func closeSlideNeverJumpsAfterALateFrame() async throws {
@@ -59,31 +62,39 @@ import WebEngine
         browser.view.layoutIfNeeded()
         #expect(browser.duo.layout?.sidePaneAvailable == true)
 
-        _ = browser.openSidePane(.history, cause: .user)
-        browser.settleSidePane()
+        browser.setSidePane(open: true, section: .history, flicked: false, animated: false, cause: .user)
         browser.view.layoutIfNeeded()
+        await waitFrames(5)
         let paneView = try #require(browser.sidePaneUI.controller?.view)
         try #require(!paneView.isHidden)
 
-        let samples = await runSlide(browser) {
+        let probe = await runSlide(browser) {
             _ = browser.closeSidePane(animated: true, cause: .user)
         }
         #expect(!browser.sidePaneUI.isRequested)
         #expect(!browser.sidePaneUI.isAnimating)
-        Self.check(samples, opening: false, name: "close")
+        Self.check(probe.samples, opening: false, name: "close")
+        Self.checkJoined(probe.frames, name: "close")
     }
 
     // MARK: Probe & checks
 
-    /// Records the side pane's leading x on each display frame and stalls the main thread once
-    /// mid-slide to simulate a late frame.
+    private struct Frame {
+        let pane: CGFloat
+        let pageEnd: CGFloat
+        let laneEnd: CGFloat
+    }
+
+    /// Records the side pane's leading x, the page's trailing edge, and the bar's lane end on
+    /// each display frame and stalls the main thread once mid-slide to simulate a late frame.
     @MainActor
     private final class PaneProbe: NSObject {
         private let browser: BrowserViewController
         private var link: CADisplayLink?
         private var movingTicks = 0
         private var stalled = false
-        private(set) var samples: [CGFloat] = []
+        private(set) var frames: [Frame] = []
+        var samples: [CGFloat] { frames.map(\.pane) }
 
         init(browser: BrowserViewController) {
             self.browser = browser
@@ -104,8 +115,13 @@ import WebEngine
         @objc private func tick(_ link: CADisplayLink) {
             guard let view = browser.sidePaneUI.controller?.view, !view.isHidden else { return }
             let x = (view.layer.presentation() ?? view.layer).frame.minX
-            samples.append(x)
-            if let first = samples.first, abs(x - first) > 0.5 {
+            let layer = browser.panes.view.layer
+            let shown = layer.presentation() ?? layer
+            let root = browser.view.layer.presentation() ?? browser.view.layer
+            let pageEnd = shown.convert(shown.bounds, to: root).maxX
+            let laneEnd = browser.duo.chromeLane.layoutFrame.maxX
+            frames.append(Frame(pane: x, pageEnd: pageEnd, laneEnd: laneEnd))
+            if let first = frames.first?.pane, abs(x - first) > 0.5 {
                 movingTicks += 1
                 if movingTicks == 2, !stalled {
                     stalled = true
@@ -116,7 +132,27 @@ import WebEngine
         }
     }
 
-    private func runSlide(_ browser: BrowserViewController, action: @MainActor () -> Void) async -> [CGFloat] {
+    @MainActor
+    private final class FrameCounter: NSObject {
+        private(set) var ticks = 0
+
+        @objc func tick(_ link: CADisplayLink) {
+            ticks += 1
+        }
+    }
+
+    private func waitFrames(_ count: Int) async {
+        let counter = FrameCounter()
+        let link = CADisplayLink(target: counter, selector: #selector(FrameCounter.tick(_:)))
+        link.add(to: .main, forMode: .common)
+        defer { link.invalidate() }
+        let deadline = CACurrentMediaTime() + 2.0
+        while counter.ticks < count, CACurrentMediaTime() < deadline {
+            await Task.yield()
+        }
+    }
+
+    private func runSlide(_ browser: BrowserViewController, action: @MainActor () -> Void) async -> PaneProbe {
         let probe = PaneProbe(browser: browser)
         probe.start()
         defer { probe.stop() }
@@ -127,18 +163,18 @@ import WebEngine
         while CACurrentMediaTime() < deadline {
             if !browser.sidePaneUI.isAnimating {
                 if let settled = settledCount {
-                    if probe.samples.count >= settled + 3 {
+                    if probe.frames.count >= settled + 3 {
                         break
                     }
                 } else {
-                    settledCount = probe.samples.count
+                    settledCount = probe.frames.count
                 }
             } else {
                 settledCount = nil
             }
             await Task.yield()
         }
-        return probe.samples
+        return probe
     }
 
     private static func check(_ samples: [CGFloat], opening: Bool, name: String) {
@@ -159,6 +195,20 @@ import WebEngine
             #expect(
                 step <= 0.3 * travel,
                 "\(name): frame \(index) no frame covers more than 30% of the travel (a=\(a), b=\(b), step=\(step), travel=\(travel))"
+            )
+        }
+    }
+
+    private static func checkJoined(_ frames: [Frame], name: String) {
+        for (index, frame) in frames.enumerated() {
+            let gap = frame.pane - frame.pageEnd
+            #expect(
+                gap <= 0.5,
+                "\(name): frame \(index) page edge stays joined to pane (pane=\(frame.pane), pageEnd=\(frame.pageEnd), gap=\(gap))"
+            )
+            #expect(
+                frame.laneEnd <= frame.pane + 0.5,
+                "\(name): frame \(index) bar lane never runs over pane (laneEnd=\(frame.laneEnd), pane=\(frame.pane))"
             )
         }
     }

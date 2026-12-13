@@ -643,9 +643,11 @@ import Testing
         ))
         #expect(store.waitingCount == 3)
 
+        let accountID = w.me.id
+        let deviceID = w.me.device
         let seen = Seen()
         let imported = try await within("import rejects missing and mismatched provenance") {
-            await store.importAll(generation: 3, accountID: w.me.id, deviceID: w.me.device, nowMs: Self.now) {
+            await store.importAll(generation: 3, accountID: accountID, deviceID: deviceID, nowMs: Self.now) {
                 await seen.add($0)
                 return true
             }

@@ -407,10 +407,17 @@ public final class MessagesService {
 
     /// Stores a send. One that could not be stored shows "Not Delivered" and keeps what it
     /// carries, so Retry stores it again (it never sits on "Sending" with nothing behind it).
+    /// A send cancelled during staging removes its optimistic bubble cleanly.
     private func save(_ message: OutgoingMessage, id: String, sentAt: Date, in conversationID: String) {
         Task {
-            guard await !backend.send(message, id: id, sentAt: sentAt, conversationID: conversationID) else { return }
-            threads[conversationID]?.thread?.markUnsaved(id, message: message, sentAt: sentAt)
+            switch await backend.sendOutcome(message, id: id, sentAt: sentAt, conversationID: conversationID) {
+            case .stored:
+                break
+            case .cancelled:
+                threads[conversationID]?.thread?.dropOptimistic(id)
+            case .failed:
+                threads[conversationID]?.thread?.markUnsaved(id, message: message, sentAt: sentAt)
+            }
         }
     }
 
@@ -441,6 +448,7 @@ public final class MessagesService {
     /// Throws `.tooLate` after 2 minutes (`MessagesRules.unsendWindowMs`).
     public func unsend(_ message: MessageItem) async throws {
         try await backend.unsend(messageID: message.id, conversationID: message.conversationID)
+        threads[message.conversationID]?.thread?.dropOptimisticIfPending(message.id)
     }
 
     /// Sets this account's reaction on a message; nil removes it. One reaction per person.
@@ -453,6 +461,7 @@ public final class MessagesService {
         if let thread = threads[message.conversationID]?.thread, thread.takeUnsaved(message.id) != nil {
             return thread.dropOptimistic(message.id)
         }
+        threads[message.conversationID]?.thread?.dropOptimisticIfPending(message.id)
         Task { await backend.deleteLocally(messageID: message.id, conversationID: message.conversationID) }
     }
 
@@ -688,8 +697,8 @@ public final class MessagesThread {
 
     /// A send the store did not take: its bubble says "Not Delivered", and Retry stores it again.
     func markUnsaved(_ id: String, message: OutgoingMessage, sentAt: Date) {
-        unsaved[id] = (message, sentAt)
         guard let i = optimistic.firstIndex(where: { $0.id == id }) else { return }
+        unsaved[id] = (message, sentAt)
         optimistic[i].delivery = .failed
         if let j = messages.firstIndex(where: { $0.id == id }) { messages[j].delivery = .failed }
     }
@@ -704,8 +713,14 @@ public final class MessagesThread {
     }
 
     func dropOptimistic(_ id: String) {
+        unsaved.removeValue(forKey: id)
         optimistic.removeAll { $0.id == id }
         messages.removeAll { $0.id == id }
+    }
+
+    func dropOptimisticIfPending(_ id: String) {
+        guard optimistic.contains(where: { $0.id == id }) else { return }
+        dropOptimistic(id)
     }
 
     /// A reply's quote before the store has it: hidden as its marked target is, so covering the

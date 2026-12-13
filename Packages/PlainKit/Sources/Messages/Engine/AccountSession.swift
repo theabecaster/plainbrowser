@@ -86,12 +86,28 @@ struct SessionStore: Sendable {
     }
 }
 
+/// Synchronized cancellation state shared between `AccountSession.pendingAdmissions` on the
+/// engine actor and an admission write closure queued on SQLite's writer queue.
+final class AdmissionCancellation: Sendable {
+    private let cancelled = Mutex(false)
+
+    var isCancelled: Bool { cancelled.withLock { $0 } }
+
+    func cancel() { cancelled.withLock { $0 = true } }
+}
+
 /// A media send staging its picked files before its database rows exist, so Undo Send and Delete
 /// can cancel it and the commit clears the draft only if it still matches what was there at send start.
 struct PendingAdmission: Sendable {
     var conversation: ID16
-    var cancelled = false
+    let cancellation: AdmissionCancellation
     var draftRevision: Int64?
+
+    init(conversation: ID16, cancellation: AdmissionCancellation = AdmissionCancellation(), draftRevision: Int64?) {
+        self.conversation = conversation
+        self.cancellation = cancellation
+        self.draftRevision = draftRevision
+    }
 }
 
 /// All per-account state of `MessagesEngine`, replaced as a whole on sign-in, erase, session end
@@ -389,6 +405,7 @@ final class AccountSession {
         uploadTasks = [:]
         for entry in loadTasks.values { entry.task.cancel() }
         loadTasks = [:]
+        for admission in pendingAdmissions.values { admission.cancellation.cancel() }
         pendingAdmissions = [:]
         transferShown = [:]
         for task in listHistoryFetches.values { task.cancel() }

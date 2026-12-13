@@ -42,6 +42,13 @@ enum MessagesBackendEvent: Sendable {
     case joinedKey(Bool)
 }
 
+/// Outcome of storing an outgoing message in the backend.
+enum SendStoreOutcome: Equatable, Sendable {
+    case stored
+    case cancelled
+    case failed
+}
+
 /// What became of an inline reply typed on a notification, judged inside one live session.
 enum NotificationReplyOutcome: Equatable, Sendable {
     case sent
@@ -176,6 +183,9 @@ protocol MessagesBackend: Sendable {
     /// message could not be stored (it is not in the outbox).
     @discardableResult
     func send(_ message: OutgoingMessage, id: String, sentAt: Date, conversationID: String) async -> Bool
+    /// Stores a send and distinguishes cancellation during staging from a store failure.
+    @discardableResult
+    func sendOutcome(_ message: OutgoingMessage, id: String, sentAt: Date, conversationID: String) async -> SendStoreOutcome
     /// Sends what the outbox holds now, with Plain in the background (an inline reply): true once
     /// no own message is left on its way, false at the end of `seconds`.
     func sendDueNow(within seconds: TimeInterval) async -> Bool
@@ -220,4 +230,11 @@ protocol MessagesBackend: Sendable {
     /// True when this device's store took the change: until then a hide is not proof of anything.
     @discardableResult func setHidesMedia(_ on: Bool, conversationID: String) async -> Bool
     @discardableResult func setHidden(_ hidden: Bool, messageID: String, conversationID: String) async -> Bool
+}
+
+extension MessagesBackend {
+    @discardableResult
+    func sendOutcome(_ message: OutgoingMessage, id: String, sentAt: Date, conversationID: String) async -> SendStoreOutcome {
+        await send(message, id: id, sentAt: sentAt, conversationID: conversationID) ? .stored : .failed
+    }
 }

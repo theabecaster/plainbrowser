@@ -23,7 +23,7 @@ extension MessagesEngine {
     }
 
     /// Per-session staging folder (`scratch/staging-<generation>`), created lazily on first media
-    /// send and removed when the session retires.
+    /// operation and removed when the session retires.
     func ensureStagingFolder(for session: AccountSession, base: URL) -> URL {
         if let existing = session.stagingFolder {
             try? FileManager.default.createDirectory(at: existing, withIntermediateDirectories: true)
@@ -63,18 +63,19 @@ extension MessagesEngine {
 
     // MARK: Sending
 
-    /// Stores a message with photos and videos (one `media` message) or one file. True once the
+    /// Stores a message with photos and videos (one `media` message) or one file. `.stored` once the
     /// message, its rows and its outbox item are durable, or when this device already holds a
-    /// message with that id; false when nothing was stored (`failure` names a size refusal).
+    /// message with that id; `.cancelled` when Undo Send or Delete cancelled the send during staging
+    /// or admission; `.failed` when nothing was stored.
     /// - Parameter ranges: the caption's mentions (design §4.2), counted in `text`.
-    func storeMedia(_ message: OutgoingMessage, client: ID16, conversation: ID16, text: String, ranges: [MentionRange] = []) async -> Bool {
-        guard let s = scope, let startStore = s.store, let own = s.own, let folder = attachmentsFolder(), let senderTs = Identifiers.clientIDTimestamp(client) else { return false }
+    func storeMedia(_ message: OutgoingMessage, client: ID16, conversation: ID16, text: String, ranges: [MentionRange] = []) async -> SendStoreOutcome {
+        guard let s = scope, let startStore = s.store, let own = s.own, let folder = attachmentsFolder(), let senderTs = Identifiers.clientIDTimestamp(client) else { return .failed }
         let attachments = message.attachments
         let isFile = attachments.first?.kind == .file
         // One file a message, or 1 to 10 photos and videos (protocol §9).
         guard isFile ? attachments.count == 1 : (1...FixedChoices.messagesMaxMediaItems).contains(attachments.count),
               isFile || attachments.allSatisfy({ $0.kind != .file })
-        else { return false }
+        else { return .failed }
         // Picked files are copied into this session's staging folder off the actor BEFORE any
         // database row exists, then moved into `Attachments/Outgoing/` inside one lease-checked
         // store write together with the message, attachment and outbox rows (design §13 [r29],
@@ -87,7 +88,7 @@ extension MessagesEngine {
         // A file or video over the server's size never starts (a photo is made small enough).
         let limit = FixedChoices.messagesVideoMaxBytes
         if zip(attachments, copies).contains(where: { a, c in a.kind != .photo && a.isPrepared || a.kind == .file ? AttachmentCipher.sealedLength(plaintextLength: c.size) > limit : false }) {
-            return false
+            return .failed
         }
         // Read the draft's save time at send start so a draft typed while the copy runs is kept.
         let draftRevision: Int64?
@@ -99,11 +100,18 @@ extension MessagesEngine {
                 )
             }
         } catch {
-            return false
+            return .failed
         }
-        guard s.live, startStore.sameLease(s.store) else { return false }
-        s.pendingAdmissions[client] = PendingAdmission(conversation: conversation, cancelled: false, draftRevision: draftRevision)
-        defer { s.pendingAdmissions.removeValue(forKey: client) }
+        guard s.live, startStore.sameLease(s.store) else { return .failed }
+        let pending = PendingAdmission(conversation: conversation, draftRevision: draftRevision)
+        let cancellation = pending.cancellation
+        s.pendingAdmissions[client] = pending
+        func clearPendingAdmission() {
+            if s.pendingAdmissions[client]?.cancellation === cancellation {
+                s.pendingAdmissions.removeValue(forKey: client)
+            }
+        }
+        defer { clearPendingAdmission() }
         let staging = ensureStagingFolder(for: s, base: startStore.directory ?? scratchFolder)
         let sources = attachments.map(\.file)
         let hook = stagingHook
@@ -124,28 +132,29 @@ extension MessagesEngine {
         }
         guard copied else {
             removeStaged()
-            return false
+            return .failed
         }
         guard s.live, let writeStore = s.store, startStore.sameLease(writeStore) else {
             removeStaged()
-            return false
+            return .failed
         }
-        let cancelledBeforeWrite = s.pendingAdmissions[client]?.cancelled == true
-        if cancelledBeforeWrite {
+        if cancellation.isCancelled {
+            clearPendingAdmission()
             removeStaged()
             emit(.messagesChanged(conversationID: conversation.uuidString))
-            return true
+            return .cancelled
         }
         let now = nowMs
         let title = isFile ? MediaPreparer.fileName(attachments[0].name ?? attachments[0].file.lastPathComponent)
             : Self.mediaTitle(videos: attachments.filter { $0.kind == .video }.count, total: attachments.count)
-        let expectedDraft = s.pendingAdmissions[client]?.draftRevision
+        let expectedDraft = draftRevision
         enum Stored: Sendable { case unknownConversation, exists, cancelled, new(Int64) }
-        // Not stored: false, and the composer keeps the picks.
+        // Not stored: `.failed`, and the composer keeps the picks.
+        admissionWriteSubmittedForTest?()
         let stored: Stored
         do {
             stored = try await writeStore.write { db -> Stored in
-                if cancelledBeforeWrite { return .cancelled }
+                if cancellation.isCancelled { return .cancelled }
                 guard let conversationRow = try db.conversationRowID(conversation) else { return .unknownConversation }
                 let me = try db.contactID(own.account, nowMs: now)
                 try Self.replyAccepts(conversationRow: conversationRow, in: db)
@@ -156,6 +165,7 @@ extension MessagesEngine {
                 if let target = message.replyTo, let ref = try Self.replyRef(target, conversationRow: conversationRow, in: db) { reply = ref }
                 var moved: [URL] = []
                 do {
+                    try FileManager.default.createDirectory(at: outgoing, withIntermediateDirectories: true)
                     for copy in copies {
                         let src = staging.appending(path: copy.name)
                         let dst = outgoing.appending(path: copy.name)
@@ -215,22 +225,27 @@ extension MessagesEngine {
         } catch {
             if !(error is StoreRetired) { Self.logFailure("messages.storeMedia", error) }
             removeStaged()
-            return false
+            return .failed
         }
         switch stored {
         case .unknownConversation:
             removeStaged()
-            return false
+            return .failed
         case .exists:
             removeStaged()
-            return true
+            return .stored
         case .cancelled:
+            clearPendingAdmission()
             removeStaged()
-            emit(.messagesChanged(conversationID: conversation.uuidString))
-            return true
+            if s.live { emit(.messagesChanged(conversationID: conversation.uuidString)) }
+            return .cancelled
         case .new(let messageRow):
-            if s.pendingAdmissions[client]?.cancelled == true {
-                // Undo Send or Delete arrived while the admission write ran: remove what it inserted.
+            // Leave pending admission atomically right after commit, before any post-commit
+            // suspension, so later Undo Send / Delete take the normal committed-message path.
+            clearPendingAdmission()
+            if cancellation.isCancelled {
+                // Undo Send or Delete arrived after the DB closure checked cancellation and before
+                // this continuation resumed: remove what it inserted.
                 if s.live, let cancelStore = s.store, startStore.sameLease(cancelStore) {
                     await cancelStore.attempt("messages.cancelAdmittedMedia") { db -> Void in
                         let conv = try db.int("SELECT conversation_id FROM message WHERE id = ? AND client_id = ?", [messageRow, client.bytes])
@@ -240,18 +255,19 @@ extension MessagesEngine {
                     }
                     await sweepAttachmentFiles()
                     await publishAll()
-                    emit(.messagesChanged(conversationID: conversation.uuidString))
+                    if s.live { emit(.messagesChanged(conversationID: conversation.uuidString)) }
                 }
-                return true
+                return .cancelled
             }
-            guard s.live else { return false }
-            await publishAll()
-            emit(.messagesChanged(conversationID: conversation.uuidString))
+            guard s.live else { return .failed }
             emitTransfer(conversation: conversation.uuidString, message: client.uuidString, 0)
+            await publishAll()
+            guard s.live else { return .failed }
+            emit(.messagesChanged(conversationID: conversation.uuidString))
             await sendProfileIfNeeded(conversation, withMessage: true)
             await publishUnsent()
             kickTransfers()
-            return true
+            return .stored
         }
     }
 
@@ -603,48 +619,64 @@ extension MessagesEngine {
         let rowID = item.id
         let now = nowMs
         let original = item.fileName
+        let staging = ensureStagingFolder(for: s, base: startStore.directory ?? scratchFolder)
         if !item.prepared {
             let source = folder.appending(path: item.fileName)
             let outgoing = folder.appending(path: "Outgoing")
             let kind = item.kind
             let prepared: MediaPreparer.Prepared
             do {
+                // Detached preparation writes only into this session's staging folder (design §5, C5/A6).
                 prepared = try await Task.detached(priority: .utility) {
-                    kind == .video ? try await MediaPreparer.prepareVideo(source, into: outgoing) : try MediaPreparer.preparePhoto(source, into: outgoing)
+                    kind == .video ? try await MediaPreparer.prepareVideo(source, into: staging) : try MediaPreparer.preparePhoto(source, into: staging)
                 }.value
             } catch MediaPreparer.Failure.tooLarge {
                 throw UploadError.final("too_large")
             } catch is CancellationError {
                 throw CancellationError()
             } catch {
+                guard s.live else { throw CancellationError() }
                 throw UploadError.final("unreadable")
             }
-            guard s.live, let writeStore = s.store, startStore.sameLease(writeStore) else {
-                try? FileManager.default.removeItem(at: prepared.file)
+            let stagedFile = prepared.file
+            guard !Task.isCancelled, s.live, let writeStore = s.store, startStore.sameLease(writeStore) else {
+                try? FileManager.default.removeItem(at: stagedFile)
                 throw CancellationError()
             }
-            let name = "Outgoing/" + prepared.file.lastPathComponent
-            // Not stored: the prepared copy goes and the item tries again on its ladder.
+            let fileName = stagedFile.lastPathComponent
+            let name = "Outgoing/" + fileName
+            // Move into `Attachments/Outgoing` and update the row inside one lease-checked write;
+            // retired work never touches `Attachments` and cleans up only its own staging file.
             let written = await writeStore.attempt("messages.preparedMedia") { db -> Bool in
                 // By its file name too: a row number can be taken again after a delete.
                 guard try db.int("SELECT 1 FROM attachment WHERE id = ? AND file_name = ? AND state IN (10, 11)", [rowID, original]) != nil else { return false }
-                try db.execute(
-                    sql: """
-                        UPDATE attachment SET prepared = 1, file_name = ?, mime = ?, width = ?, height = ?, duration_ms = ?, thumb = coalesce(?, thumb),
-                          byte_size = ?, updated_at = ? WHERE id = ?
-                        """,
-                    arguments: [
-                        name, prepared.mimeType, prepared.width, prepared.height, prepared.durationMs.map(Int64.init), prepared.thumb, prepared.byteSize,
-                        Int64(now), rowID,
-                    ]
-                )
+                try FileManager.default.createDirectory(at: outgoing, withIntermediateDirectories: true)
+                let destination = outgoing.appending(path: fileName)
+                try FileManager.default.moveItem(at: stagedFile, to: destination)
+                do {
+                    try db.execute(
+                        sql: """
+                            UPDATE attachment SET prepared = 1, file_name = ?, mime = ?, width = ?, height = ?, duration_ms = ?, thumb = coalesce(?, thumb),
+                              byte_size = ?, updated_at = ? WHERE id = ?
+                            """,
+                        arguments: [
+                            name, prepared.mimeType, prepared.width, prepared.height, prepared.durationMs.map(Int64.init), prepared.thumb, prepared.byteSize,
+                            Int64(now), rowID,
+                        ]
+                    )
+                } catch {
+                    try? FileManager.default.removeItem(at: destination)
+                    throw error
+                }
                 return true
             }
             guard written == true else {
-                try? FileManager.default.removeItem(at: prepared.file)
+                try? FileManager.default.removeItem(at: stagedFile)
                 throw CancellationError()
             }
-            try? FileManager.default.removeItem(at: source)
+            if s.live, startStore.sameLease(s.store) {
+                try? FileManager.default.removeItem(at: source)
+            }
             item = UploadItem(
                 id: item.id, position: item.position, kind: item.kind, state: item.state, fileName: name, mime: prepared.mimeType,
                 width: Int64(prepared.width), height: Int64(prepared.height), durationMs: prepared.durationMs.map(Int64.init), title: item.title,
@@ -657,12 +689,13 @@ extension MessagesEngine {
         // Sealed under a fresh key each try: a key is never reused (protocol §9).
         let key = Crypto.random32()
         let plain = folder.appending(path: item.fileName)
-        let sealedFile = transfersFolder().appending(path: MediaPreparer.name("sealed"))
+        let sealedFile = staging.appending(path: MediaPreparer.name("sealed"))
         defer { try? FileManager.default.removeItem(at: sealedFile) }
         let sealed: (size: Int, sha256: Bytes32)
         do {
             sealed = try await Task.detached(priority: .utility) { try AttachmentCipher.sealFile(from: plain, to: sealedFile, key: key) }.value
         } catch {
+            guard s.live else { throw CancellationError() }
             throw UploadError.final("unreadable")
         }
         guard s.live, let markStore = s.store, startStore.sameLease(markStore) else { throw CancellationError() }
@@ -1172,31 +1205,51 @@ extension MessagesEngine {
         guard s.live, let load = load ?? nil, let client = ID16(blob: load.client), let sha256 = Bytes32(load.sha256) else { return }
         let messageID = client.uuidString
         let conversation = load.conversation
+        let staging = ensureStagingFolder(for: s, base: startStore.directory ?? scratchFolder)
         emit(.messagesChanged(conversationID: conversation))
-        func finish(state: StoredAttachmentState, file: String? = nil, retryAt: UInt64? = nil) async {
+        func finish(state: StoredAttachmentState, stagedFile: URL? = nil, file: String? = nil, retryAt: UInt64? = nil) async {
+            func removeStaged() {
+                if let stagedFile { try? FileManager.default.removeItem(at: stagedFile) }
+            }
             guard s.live, let writeStore = s.store, startStore.sameLease(writeStore) else {
-                if let file { try? FileManager.default.removeItem(at: folder.appending(path: file)) }
+                removeStaged()
                 return
             }
             let stamp = nowMs
-            // Not stored: tried again after a rest, with the file kept; still not stored, the
-            // claim goes back so a later pass loads it again (or, failing that too, the next
-            // launch does, `recoverTransfers`), and the file goes.
+            // Not stored: tried again after a rest, with the staged file kept; still not stored,
+            // the claim goes back so a later pass loads it again (or, failing that too, the next
+            // launch does, `recoverTransfers`), and the staged file goes.
             var installed: Bool?
             for attempt in 1 ... 3 {
                 guard s.live, let attemptStore = s.store, startStore.sameLease(attemptStore) else {
-                    if let file { try? FileManager.default.removeItem(at: folder.appending(path: file)) }
+                    removeStaged()
                     return
                 }
                 installed = await attemptStore.attempt("messages.installLoad") { db -> Bool in
                     guard try db.int("SELECT 1 FROM attachment WHERE id = ? AND state = 1 AND server_id = ?", [row, load.serverID]) != nil else { return false }
-                    try db.execute(
-                        sql: """
-                            UPDATE attachment SET state = ?, file_name = ?, attempts = attempts + ?, next_attempt_at = ?, updated_at = ?,
-                              key = CASE WHEN ? = 4 THEN NULL ELSE key END WHERE id = ?
-                            """,
-                        arguments: [state.rawValue, file, retryAt == nil ? 0 : 1, Int64(retryAt ?? 0), Int64(stamp), state.rawValue, row]
-                    )
+                    var movedDestination: URL?
+                    if let stagedFile, let file {
+                        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                        let destination = folder.appending(path: file)
+                        try FileManager.default.moveItem(at: stagedFile, to: destination)
+                        movedDestination = destination
+                    }
+                    do {
+                        try db.execute(
+                            sql: """
+                                UPDATE attachment SET state = ?, file_name = ?, attempts = attempts + ?, next_attempt_at = ?, updated_at = ?,
+                                  key = CASE WHEN ? = 4 THEN NULL ELSE key END WHERE id = ?
+                                """,
+                            arguments: [state.rawValue, file, retryAt == nil ? 0 : 1, Int64(retryAt ?? 0), Int64(stamp), state.rawValue, row]
+                        )
+                    } catch {
+                        if let destination = movedDestination, let stagedFile {
+                            if (try? FileManager.default.moveItem(at: destination, to: stagedFile)) == nil {
+                                try? FileManager.default.removeItem(at: destination)
+                            }
+                        }
+                        throw error
+                    }
                     return true
                 }
                 if installed != nil || attempt == 3 { break }
@@ -1208,8 +1261,8 @@ extension MessagesEngine {
                 }
                 if released != nil { wakeTransfers(at: nowMs + UInt64(FixedChoices.messagesWriteRetryDelay * 1000)) }
             }
-            // Unsent or deleted while it came: the opened file is not kept a moment longer.
-            if installed != true, let file { try? FileManager.default.removeItem(at: folder.appending(path: file)) }
+            // Unsent or deleted while it came, or failed to install: clean up only the staging file.
+            if installed != true { removeStaged() }
             guard s.live else { return }
             emitTransfer(conversation: conversation, message: messageID, nil)
             emit(.messagesChanged(conversationID: conversation))
@@ -1219,8 +1272,11 @@ extension MessagesEngine {
         guard UInt64(max(0, load.expiresAt)) > now + 3_600_000 || load.expiresAt == 0 else { return await finish(state: .expired) }
         let limit = load.kind == StoredAttachmentKind.photo.rawValue ? FixedChoices.messagesPhotoMaxBytes : FixedChoices.messagesVideoMaxBytes
         guard load.size > 0, load.size <= Int64(limit) else { return await finish(state: .failed) }
-        let sealedFile = transfersFolder().appending(path: MediaPreparer.name("sealed"))
+        let sealedFile = staging.appending(path: MediaPreparer.name("sealed"))
         defer { try? FileManager.default.removeItem(at: sealedFile) }
+        let afterDecrypt = decryptAfterFinishForTest
+        var decryptStarted = false
+        defer { if decryptStarted { afterDecrypt?() } }
         do {
             let answer: Wire.AttachmentDownloadResponse = try await api.call("GET", "/v1/attachments/\(load.serverID)", token: token)
             guard s.live else { return }
@@ -1240,21 +1296,28 @@ extension MessagesEngine {
             }
             let ext = Self.fileExtension(mime: load.mime, kind: load.kind)
             let name = MediaPreparer.name(ext)
-            let destination = folder.appending(path: name)
+            // Detached decryption writes only into this session's staging folder (design §5, C5/A6).
+            let staged = staging.appending(path: name)
             let key = load.key, size = Int(load.size), kind = load.kind
+            let beforeCreate = decryptBeforeCreateHook
+            decryptStarted = true
             try await Task.detached(priority: .utility) {
-                try AttachmentCipher.openFile(from: sealedFile, to: destination, key: key, expectedSize: size, expectedSHA256: sha256)
+                try AttachmentCipher.openFile(
+                    from: sealedFile, to: staged, key: key, expectedSize: size, expectedSHA256: sha256,
+                    beforeCreateDestination: beforeCreate
+                )
                 // Never trusted as a picture until ImageIO reads its size.
-                if kind == StoredAttachmentKind.photo.rawValue, !Self.isImage(destination) {
-                    try? FileManager.default.removeItem(at: destination)
+                if kind == StoredAttachmentKind.photo.rawValue, !Self.isImage(staged) {
+                    try? FileManager.default.removeItem(at: staged)
                     throw AttachmentError.badChunk
                 }
             }.value
-            guard s.live else {
-                try? FileManager.default.removeItem(at: destination)
+            guard !Task.isCancelled, s.live else {
+                try? FileManager.default.removeItem(at: staged)
+                if Task.isCancelled { throw CancellationError() }
                 return
             }
-            await finish(state: .stored, file: name)
+            await finish(state: .stored, stagedFile: staged, file: name)
         } catch let error as APIError where error.isUnknownOutcome || {
             if case .http(let status, _, _, _) = error { return status >= 500 || status == 429 }
             return false
@@ -1273,6 +1336,7 @@ extension MessagesEngine {
                 }
                 return
             }
+            guard s.live else { return }
             await failLoad(row, load.attempts, auto: load.auto, finish: finish)
         }
     }
@@ -1280,11 +1344,11 @@ extension MessagesEngine {
     /// The network: the row goes back to `remote` and, if it loads by itself, tries again on the
     /// ladder; a tap asks again at any time.
     private func failLoad(
-        _ row: Int64, _ attempts: Int64, auto: Bool, finish: (StoredAttachmentState, String?, UInt64?) async -> Void
+        _ row: Int64, _ attempts: Int64, auto: Bool, finish: (StoredAttachmentState, URL?, String?, UInt64?) async -> Void
     ) async {
         let ladder = FixedChoices.messagesTransferRetries
         let next = auto && Int(attempts) < ladder.count ? nowMs + UInt64(ladder[Int(attempts)] * 1000) : nil
-        await finish(.remote, nil, next)
+        await finish(.remote, nil, nil, next)
         // Past its ladder it waits for a tap ("Tap to load"), never retrying by itself again.
         if next == nil, auto {
             await store?.attempt("messages.loadGiveUp") { db -> Void in try db.execute(sql: "UPDATE attachment SET auto = 0 WHERE id = ? AND state = 0", arguments: [row]) }

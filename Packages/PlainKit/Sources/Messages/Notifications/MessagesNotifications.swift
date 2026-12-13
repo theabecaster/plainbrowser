@@ -500,11 +500,12 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
         }
 
         init(
-            category: String, conversation: String? = nil, thread: String = "", action: String, text: String? = nil,
+            category: String, conversation: String? = nil, originAccount: String? = nil, thread: String = "", action: String, text: String? = nil,
             isAccountUpdate: Bool = false
         ) {
             self.category = category
             self.conversation = conversation
+            self.originAccount = originAccount
             self.thread = thread
             self.action = action
             self.text = text

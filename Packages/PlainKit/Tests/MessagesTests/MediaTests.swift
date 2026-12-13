@@ -359,4 +359,493 @@ import UniformTypeIdentifiers
         }
         #expect(!FileManager.default.fileExists(atPath: opened.path))
     }
+
+    // MARK: Review round 1 media and staging fixes (C2/A1, A2, C5/A6)
+
+    private actor StageGate {
+        private var continuation: CheckedContinuation<Void, Never>?
+        private var released = false
+        private(set) var isHeld = false
+
+        func hold() async {
+            if released { return }
+            isHeld = true
+            await withCheckedContinuation { continuation = $0 }
+        }
+
+        func release() {
+            released = true
+            continuation?.resume()
+            continuation = nil
+            isHeld = false
+        }
+    }
+
+    private actor PublishGate {
+        private var armed = true
+        private var released = false
+        private var continuation: CheckedContinuation<Void, Never>?
+        private(set) var isHeld = false
+
+        func pass(_ stage: PublishStage) async -> Bool {
+            guard stage == .beforeRead, armed else { return true }
+            armed = false
+            if released { return true }
+            isHeld = true
+            await withCheckedContinuation { continuation = $0 }
+            return true
+        }
+
+        func release() {
+            released = true
+            continuation?.resume()
+            continuation = nil
+            isHeld = false
+        }
+    }
+
+    private final class BlockingGate: @unchecked Sendable {
+        private let semaphore = DispatchSemaphore(value: 0)
+
+        func wait(seconds: Double = 30) {
+            _ = semaphore.wait(timeout: .now() + seconds)
+        }
+
+        func signal() {
+            semaphore.signal()
+        }
+    }
+
+    /// C2 / A1: cancelling a media send while its admission DB write is queued behind another
+    /// writer is observed inside the DB closure via the synchronized cancellation flag, so
+    /// nothing is moved into `Attachments/Outgoing`, nothing is stored, and no upload starts.
+    @Test(.timeLimit(.minutes(2)))
+    func cancelWhileMediaAdmissionWriteIsQueuedStoresNothingAndStartsNoUpload() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "plain-c2-queued-cancel-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let server = FakeServer()
+        let picks = Picks()
+
+        let ana = await TestDevice.make(
+            transport: server, baseURL: Pair.base, secret: "x", directory: directory, cloud: InMemorySecretStore()
+        )
+        let ben = await TestDevice.make(
+            transport: server, baseURL: Pair.base, secret: "x", cloud: InMemorySecretStore()
+        )
+        try await ana.signUp(name: "ana", handle: "ana")
+        try await ben.signUp(name: "ben", handle: "ben")
+        await ana.engine.setActive(true)
+        await ben.engine.setActive(true)
+        try await eventually("both connected") {
+            let a = await ana.probe.connection, b = await ben.probe.connection
+            return a == .connected && b == .connected
+        }
+        let friend = try await ana.engine.lookUp(handle: "ben")
+        let dm = try await ana.engine.openConversation(withAccount: friend.id)
+        _ = await ana.send("hi", in: dm)
+        try await eventually("Ben has intro message") { await ben.texts(in: dm).contains("hi") }
+        try await ana.engine.closeForTest()
+        try await ben.engine.closeForTest()
+
+        let stageGate = StageGate()
+        let writeSubmitted = Flag()
+        await ana.engine.setStagingHook { await stageGate.hold() }
+        await ana.engine.setAdmissionWriteSubmittedForTest { writeSubmitted.set() }
+
+        let id = Identifiers.makeClientID(nowMs: await ana.engine.nowMs).uuidString
+        let clientID = try #require(ID16(uuidString: id))
+        let photo = OutgoingAttachment(kind: .photo, file: picks.photo())
+        let attachmentsBefore = await server.count("/v1/attachments")
+        let bundlesBefore = await server.count("POST /v1/bundles")
+        let sendTask = Task {
+            await ana.engine.sendOutcome(
+                OutgoingMessage(text: "queued-cancel", attachments: [photo]),
+                id: id, sentAt: Date(), conversationID: dm
+            )
+        }
+
+        let store = try #require(await ana.engine.store)
+        let writerEntered = Flag()
+        let writerRelease = BlockingGate()
+        var holdWriter: Task<Void, Never>?
+
+        do {
+            try await eventually("staging copy finished and held") { await stageGate.isHeld }
+            holdWriter = Task.detached {
+                _ = try? await store.write { _ in
+                    writerEntered.set()
+                    writerRelease.wait()
+                }
+            }
+            try await eventually("SQLite writer queue held") { writerEntered.isSet }
+            await stageGate.release()
+            try await eventually("admission write queued behind held writer") { writeSubmitted.isSet }
+            try await within("unsend while admission write is queued") {
+                try await ana.engine.unsend(messageID: id, conversationID: dm)
+            }
+        } catch {
+            await stageGate.release()
+            writerRelease.signal()
+            await holdWriter?.value
+            await ana.engine.setStagingHook(nil)
+            await ana.engine.setAdmissionWriteSubmittedForTest(nil)
+            sendTask.cancel()
+            await ana.probe.stop()
+            await ben.probe.stop()
+            throw error
+        }
+
+        writerRelease.signal()
+        await holdWriter?.value
+        let outcome = try await within("queued media send settles as cancelled") { await sendTask.value }
+        await ana.engine.setStagingHook(nil)
+        await ana.engine.setAdmissionWriteSubmittedForTest(nil)
+
+        #expect(outcome == .cancelled)
+        #expect(await ana.engine.pendingAdmissionCount == 0)
+        #expect(await ana.engine.uploadTasks.isEmpty)
+        #expect(await item(id, on: ana, in: dm) == nil)
+        let messageRows = try await store.read { db in
+            try db.int("SELECT count(*) FROM message WHERE client_id = ?", [clientID.bytes]) ?? -1
+        }
+        let attachmentRows = try await store.read { db in
+            try db.int("SELECT count(*) FROM attachment") ?? -1
+        }
+        let outboxRows = try await store.read { db in
+            try db.int("SELECT count(*) FROM outbox WHERE client_id = ?", [clientID.bytes]) ?? -1
+        }
+        #expect(messageRows == 0)
+        #expect(attachmentRows == 0)
+        #expect(outboxRows == 0)
+        let outgoingDir = directory.appending(path: "Attachments/Outgoing")
+        let outgoingFiles = (try? FileManager.default.contentsOfDirectory(atPath: outgoingDir.path)) ?? []
+        #expect(outgoingFiles.isEmpty)
+        let scratchDir = directory.appending(path: "scratch")
+        for stagingName in (try? FileManager.default.contentsOfDirectory(atPath: scratchDir.path)) ?? [] where stagingName.hasPrefix("staging-") {
+            let stagedFiles = (try? FileManager.default.contentsOfDirectory(atPath: scratchDir.appending(path: stagingName).path)) ?? []
+            #expect(stagedFiles.isEmpty)
+        }
+        #expect(await server.count("/v1/attachments") == attachmentsBefore)
+        #expect(await server.count("POST /v1/bundles") == bundlesBefore)
+
+        try await ana.engine.closeForTest()
+        await ana.probe.stop()
+        await ben.probe.stop()
+    }
+
+    /// C2 / A1: right after the admission DB write commits and before `publishAll()` suspends,
+    /// `pendingAdmissions` is cleared atomically so Undo Send during a held post-commit publish
+    /// runs the normal committed-message undo path and no upload starts when publish resumes.
+    @Test(.timeLimit(.minutes(2)))
+    func cancelDuringHeldPostCommitPublishUsesNormalUndoPathAndStartsNoUpload() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "plain-c2-publish-cancel-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let server = FakeServer()
+        let picks = Picks()
+
+        let ana = await TestDevice.make(
+            transport: server, baseURL: Pair.base, secret: "x", directory: directory, cloud: InMemorySecretStore()
+        )
+        let ben = await TestDevice.make(
+            transport: server, baseURL: Pair.base, secret: "x", cloud: InMemorySecretStore()
+        )
+        try await ana.signUp(name: "ana", handle: "ana")
+        try await ben.signUp(name: "ben", handle: "ben")
+        await ana.engine.setActive(true)
+        await ben.engine.setActive(true)
+        try await eventually("both connected") {
+            let a = await ana.probe.connection, b = await ben.probe.connection
+            return a == .connected && b == .connected
+        }
+        let friend = try await ana.engine.lookUp(handle: "ben")
+        let dm = try await ana.engine.openConversation(withAccount: friend.id)
+        _ = await ana.send("hi", in: dm)
+        try await eventually("Ben has intro message") { await ben.texts(in: dm).contains("hi") }
+        try await ana.engine.closeForTest()
+        try await ben.engine.closeForTest()
+        try await eventually("publish pump idle") { await ana.engine.publishPump == nil }
+
+        let publishGate = PublishGate()
+        await ana.engine.setPublishHook { await publishGate.pass($0) }
+
+        let id = Identifiers.makeClientID(nowMs: await ana.engine.nowMs).uuidString
+        let clientID = try #require(ID16(uuidString: id))
+        let photo = OutgoingAttachment(kind: .photo, file: picks.photo())
+        let attachmentsBefore = await server.count("/v1/attachments")
+        let bundlesBefore = await server.count("POST /v1/bundles")
+        let store = try #require(await ana.engine.store)
+
+        let sendTask = Task {
+            await ana.engine.sendOutcome(
+                OutgoingMessage(text: "publish-cancel", attachments: [photo]),
+                id: id, sentAt: Date(), conversationID: dm
+            )
+        }
+        var unsendTask: Task<Void, any Error>?
+
+        do {
+            try await eventually("post-commit publishAll held") { await publishGate.isHeld }
+            #expect(await ana.engine.pendingAdmissionCount == 0, "pendingAdmissions must clear atomically before post-commit publishAll")
+            let committedBeforeUndo = try await store.read { db in
+                try db.int("SELECT count(*) FROM message WHERE client_id = ?", [clientID.bytes]) ?? 0
+            }
+            #expect(committedBeforeUndo == 1)
+
+            // Undo Send during the held publish must take the normal durable-message DB path.
+            unsendTask = Task {
+                try await ana.engine.unsend(messageID: id, conversationID: dm)
+            }
+            try await eventually("normal undo path deleted committed message, attachment and outbox rows") {
+                let counts = try? await store.read { db -> (Int64, Int64, Int64) in
+                    let m = try db.int("SELECT count(*) FROM message WHERE client_id = ?", [clientID.bytes]) ?? -1
+                    let o = try db.int("SELECT count(*) FROM outbox WHERE client_id = ?", [clientID.bytes]) ?? -1
+                    let a = try db.int("SELECT count(*) FROM attachment") ?? -1
+                    return (m, o, a)
+                }
+                return counts.map { $0.0 == 0 && $0.1 == 0 && $0.2 == 0 } ?? false
+            }
+        } catch {
+            await publishGate.release()
+            await ana.engine.setPublishHook(nil)
+            unsendTask?.cancel()
+            sendTask.cancel()
+            await ana.probe.stop()
+            await ben.probe.stop()
+            throw error
+        }
+
+        await publishGate.release()
+        if let unsendTask {
+            try await within("unsend finishes after publish released") { try await unsendTask.value }
+        }
+        _ = try await within("send finishes after publish released") { await sendTask.value }
+        await ana.engine.setPublishHook(nil)
+        try await eventually("transfer pass checked store after kickTransfers") {
+            let recovered = await ana.engine.transfersRecovered
+            let pumpIdle = await ana.engine.publishPump == nil
+            return recovered && pumpIdle
+        }
+        await store.barrier()
+
+        #expect(await ana.engine.uploadTasks.isEmpty)
+        #expect(await ana.engine.pendingAdmissionCount == 0)
+        #expect(await item(id, on: ana, in: dm) == nil)
+        #expect(await server.count("/v1/attachments") == attachmentsBefore)
+        #expect(await server.count("POST /v1/bundles") == bundlesBefore)
+        let outgoingFiles = (try? FileManager.default.contentsOfDirectory(atPath: directory.appending(path: "Attachments/Outgoing").path)) ?? []
+        #expect(outgoingFiles.isEmpty)
+
+        try await ana.engine.closeForTest()
+        await ana.probe.stop()
+        await ben.probe.stop()
+    }
+
+    /// A2: cancelling a staged media send (Undo Send, local Delete, or engine-side cancellation)
+    /// returns an explicit `.cancelled` outcome to `MessagesService` and removes the optimistic
+    /// bubble so it never lingers across thread reloads.
+    @MainActor @Test(.timeLimit(.minutes(2)))
+    func cancellingStagedMediaSendRemovesOptimisticBubbleAfterReload() async throws {
+        let pair = try await Pair.make()
+        let picks = Picks()
+        try await introduce(pair)
+        let store = try #require(await pair.ana.engine.store)
+        let service = MessagesService(backend: pair.ana.engine)
+        try await eventually("service ready") { await MainActor.run { service.account.isReady } }
+        let thread = service.thread(for: pair.conversation)
+        try await eventually("thread loaded") { await MainActor.run { thread.isLoaded } }
+
+        let attachmentsBefore = await pair.server.count("/v1/attachments")
+
+        // 1. Undo Send via MessagesService while staging is held.
+        do {
+            let gate = StageGate()
+            await pair.ana.engine.setStagingHook { await gate.hold() }
+            let id = service.send(
+                OutgoingMessage(text: "staged-unsend", attachments: [OutgoingAttachment(kind: .photo, file: picks.photo())]),
+                in: pair.conversation
+            )
+            do {
+                try await eventually("staging held for service unsend") { await gate.isHeld }
+                let bubble = try #require(thread.message(id))
+                try await within("service unsend during staging") {
+                    try await service.unsend(bubble)
+                }
+            } catch {
+                await gate.release()
+                await pair.ana.engine.setStagingHook(nil)
+                await pair.stop()
+                throw error
+            }
+            await gate.release()
+            await pair.ana.engine.setStagingHook(nil)
+            try await eventually("staged unsend admission cleared") { await pair.ana.engine.pendingAdmissionCount == 0 }
+            try await within("reload after service unsend") { _ = await thread.refresh() }
+            #expect(thread.message(id) == nil)
+            let clientID = try #require(ID16(uuidString: id))
+            let rows = try await store.read { db in try db.int("SELECT count(*) FROM message WHERE client_id = ?", [clientID.bytes]) ?? -1 }
+            #expect(rows == 0)
+        }
+
+        // 2. Local Delete via MessagesService while staging is held.
+        do {
+            let gate = StageGate()
+            await pair.ana.engine.setStagingHook { await gate.hold() }
+            let id = service.send(
+                OutgoingMessage(text: "staged-delete", attachments: [OutgoingAttachment(kind: .photo, file: picks.photo())]),
+                in: pair.conversation
+            )
+            do {
+                try await eventually("staging held for service deleteLocally") { await gate.isHeld }
+                let bubble = try #require(thread.message(id))
+                service.deleteLocally(bubble)
+                try await eventually("optimistic bubble dropped on local delete") {
+                    await MainActor.run { thread.message(id) == nil }
+                }
+                try await eventually("local delete reached pending admission") {
+                    await pair.ana.engine.cancelledPendingAdmissionCount == 1
+                }
+            } catch {
+                await gate.release()
+                await pair.ana.engine.setStagingHook(nil)
+                await pair.stop()
+                throw error
+            }
+            await gate.release()
+            await pair.ana.engine.setStagingHook(nil)
+            try await eventually("staged local delete admission cleared") { await pair.ana.engine.pendingAdmissionCount == 0 }
+            try await within("reload after service deleteLocally") { _ = await thread.refresh() }
+            #expect(thread.message(id) == nil)
+            let clientID = try #require(ID16(uuidString: id))
+            let rows = try await store.read { db in try db.int("SELECT count(*) FROM message WHERE client_id = ?", [clientID.bytes]) ?? -1 }
+            #expect(rows == 0)
+        }
+
+        // 3. Direct engine cancel during staging: `MessagesService.save` receives `.cancelled` and drops the optimistic bubble.
+        do {
+            let gate = StageGate()
+            await pair.ana.engine.setStagingHook { await gate.hold() }
+            let id = service.send(
+                OutgoingMessage(text: "staged-engine-cancel", attachments: [OutgoingAttachment(kind: .photo, file: picks.photo())]),
+                in: pair.conversation
+            )
+            do {
+                try await eventually("staging held for engine cancel") { await gate.isHeld }
+                #expect(thread.message(id) != nil)
+                try await within("engine unsend during staging") {
+                    try await pair.ana.engine.unsend(messageID: id, conversationID: pair.conversation)
+                }
+            } catch {
+                await gate.release()
+                await pair.ana.engine.setStagingHook(nil)
+                await pair.stop()
+                throw error
+            }
+            await gate.release()
+            await pair.ana.engine.setStagingHook(nil)
+            try await eventually("save drops optimistic bubble on cancelled outcome") {
+                await MainActor.run { thread.message(id) == nil }
+            }
+            try await within("reload after engine cancel") { _ = await thread.refresh() }
+            #expect(thread.message(id) == nil)
+            let clientID = try #require(ID16(uuidString: id))
+            let rows = try await store.read { db in try db.int("SELECT count(*) FROM message WHERE client_id = ?", [clientID.bytes]) ?? -1 }
+            #expect(rows == 0)
+        }
+
+        #expect(await pair.server.count("/v1/attachments") == attachmentsBefore)
+        await pair.stop()
+    }
+
+    /// C5 / A6 (hole 6, design §5): replacing session A with B while A's detached download
+    /// decryption is paused after hashing its encrypted source and before creating its
+    /// destination never writes any file of A's into B's `Attachments` directory.
+    @Test(.timeLimit(.minutes(2)))
+    func replacingSessionDuringDecryptionWritesNothingIntoSuccessorsAttachments() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "plain-c5-decrypt-replace-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let server = FakeServer()
+        let picks = Picks()
+
+        let sender = await TestDevice.make(
+            transport: server, baseURL: Pair.base, secret: "x", cloud: InMemorySecretStore()
+        )
+        let phone = await TestDevice.make(
+            transport: server, baseURL: Pair.base, secret: "x", directory: directory, cloud: InMemorySecretStore()
+        )
+        try await sender.signUp(name: "cora", handle: "cora")
+        try await phone.signUp(name: "ana", handle: "ana")
+        await sender.engine.setActive(true)
+        await phone.engine.setActive(true)
+        try await eventually("both connected") {
+            let s = await sender.probe.connection, p = await phone.probe.connection
+            return s == .connected && p == .connected
+        }
+
+        let ana = try await sender.engine.lookUp(handle: "ana")
+        let dm = try await sender.engine.openConversation(withAccount: ana.id)
+        _ = await sender.send("hi", in: dm)
+        try await eventually("Ana received intro") { await phone.texts(in: dm).contains("hi") }
+
+        let decryptEntered = Flag()
+        let decryptFinished = Flag()
+        let decryptRelease = BlockingGate()
+        await phone.engine.setDecryptBeforeCreateHook {
+            decryptEntered.set()
+            decryptRelease.wait()
+        }
+        await phone.engine.setDecryptAfterFinishForTest {
+            decryptFinished.set()
+        }
+
+        _ = await send([OutgoingAttachment(kind: .photo, file: picks.photo())], from: sender, in: dm)
+
+        let attachmentsB: URL
+        do {
+            try await eventually("A's decryption paused before creating destination") { decryptEntered.isSet }
+
+            // Replace A with B on the same folder while A's detached `openFile` holds the open
+            // encrypted source and is poised right before creating its destination file.
+            try await within("sign out A during decryption") {
+                try await phone.engine.signOut()
+                await phone.engine.leavingTask?.value
+            }
+            try await eventually("A signed out") { await phone.probe.account == .signedOut }
+
+            await phone.engine.setDecryptBeforeCreateHook(nil)
+            await phone.engine.setDecryptAfterFinishForTest(nil)
+
+            try await within("sign up B in the same directory") {
+                try await phone.signUp(name: "ben", handle: "ben")
+            }
+            attachmentsB = try #require(await phone.engine.attachmentsFolder())
+            #expect(FileManager.default.fileExists(atPath: attachmentsB.path))
+        } catch {
+            decryptRelease.signal()
+            await phone.engine.setDecryptBeforeCreateHook(nil)
+            await phone.engine.setDecryptAfterFinishForTest(nil)
+            await sender.engine.setActive(false)
+            await phone.engine.setActive(false)
+            await sender.probe.stop()
+            await phone.probe.stop()
+            throw error
+        }
+
+        // Release A's detached decryption now that B owns `Attachments/`.
+        decryptRelease.signal()
+        try await eventually("A's detached decryption finished") { decryptFinished.isSet }
+
+        let topEntries = try FileManager.default.contentsOfDirectory(atPath: attachmentsB.path)
+            .filter { $0 != "Outgoing" }
+        let outgoingEntries = try FileManager.default.contentsOfDirectory(atPath: attachmentsB.appending(path: "Outgoing").path)
+        #expect(topEntries.isEmpty, "A's decrypted file must never appear in B's Attachments: \(topEntries)")
+        #expect(outgoingEntries.isEmpty, "B's Attachments/Outgoing must remain empty: \(outgoingEntries)")
+        let storeB = try #require(await phone.engine.store)
+        let attachmentRowsB = try await storeB.read { db in try db.int("SELECT count(*) FROM attachment") ?? -1 }
+        #expect(attachmentRowsB == 0)
+
+        try await phone.engine.closeForTest()
+        await sender.engine.setActive(false)
+        await sender.probe.stop()
+        await phone.probe.stop()
+    }
 }

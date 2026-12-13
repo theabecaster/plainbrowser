@@ -254,19 +254,25 @@ extension MessagesEngine {
 
     @discardableResult
     func send(_ message: OutgoingMessage, id: String, sentAt: Date, conversationID: String) async -> Bool {
+        await sendOutcome(message, id: id, sentAt: sentAt, conversationID: conversationID) == .stored
+    }
+
+    @discardableResult
+    func sendOutcome(_ message: OutgoingMessage, id: String, sentAt: Date, conversationID: String) async -> SendStoreOutcome {
         await boot()
-        return await withSession(orElse: false) {
+        return await withSession(orElse: .failed) {
             // A reply to a conversation this device has not read from its queue yet (a push showed
             // its first message while Plain was closed): the queue first, then once more. Whether it
             // was here is read before the first try: the stream may store it just after that try, so
             // a look afterwards would find it and give up.
-            guard let conversation = ID16(uuidString: conversationID) else { return false }
+            guard let conversation = ID16(uuidString: conversationID) else { return .failed }
             typingEndedBySend(conversation)
             let known = (try? await self.store?.read { db in try db.conversationRowID(conversation) != nil }) ?? false
-            if await store(message, id: id, conversationID: conversationID) { return true }
-            guard token != nil, !known else { return false }
+            let first = await storeOutcome(message, id: id, conversationID: conversationID)
+            if first != .failed { return first }
+            guard token != nil, !known else { return .failed }
             _ = await drainQueue()
-            return await store(message, id: id, conversationID: conversationID)
+            return await storeOutcome(message, id: id, conversationID: conversationID)
         }
     }
 
@@ -288,11 +294,22 @@ extension MessagesEngine {
         _ message: OutgoingMessage, id: String, conversationID: String, sealed: Data? = nil, answered: Bool = false,
         uploaded: HandoffRecord.Picture? = nil, fromShare: Bool = false
     ) async -> Bool {
+        await storeOutcome(
+            message, id: id, conversationID: conversationID, sealed: sealed, answered: answered,
+            uploaded: uploaded, fromShare: fromShare
+        ) == .stored
+    }
+
+    @discardableResult
+    func storeOutcome(
+        _ message: OutgoingMessage, id: String, conversationID: String, sealed: Data? = nil, answered: Bool = false,
+        uploaded: HandoffRecord.Picture? = nil, fromShare: Bool = false
+    ) async -> SendStoreOutcome {
         // A notification's reply can be the first thing a background launch does.
         await boot()
         guard let s = scope, let startStore = s.store, let own = s.own, let client = ID16(uuidString: id), let conversation = ID16(uuidString: conversationID),
               let senderTs = Identifiers.clientIDTimestamp(client)
-        else { return false }
+        else { return .failed }
         let now = nowMs
         let limit = MessagesRules.maxTextScalars
         let message = Self.linkAsTextUnlessHTTPS(message)
@@ -310,7 +327,7 @@ extension MessagesEngine {
         if !message.attachments.isEmpty {
             return await storeMedia(message, client: client, conversation: conversation, text: text, ranges: mentioned.ranges)
         }
-        guard !text.isEmpty || message.card != nil else { return false }
+        guard !text.isEmpty || message.card != nil else { return .failed }
 
         var card: BodyEncoder.Card?
         var extras: Data?
@@ -354,7 +371,7 @@ extension MessagesEngine {
         }
 
         enum Stored { case unknownConversation, exists, new(conversationRow: Int64, messageID: Int64, reply: (ID16, ID16)?) }
-        guard s.live, let writeStore = s.store, startStore.sameLease(writeStore) else { return false }
+        guard s.live, let writeStore = s.store, startStore.sameLease(writeStore) else { return .failed }
         // The bubble and its outbox row commit together, so a quit can neither lose the send nor
         // leave a bubble that never goes.
         // Not stored: false, and the caller keeps the words (the composer, a notification's
@@ -419,11 +436,11 @@ extension MessagesEngine {
             }
             return .new(conversationRow: conversationRow, messageID: messageID, reply: replyTarget)
         }
-        guard let stored else { return false }
+        guard let stored else { return .failed }
         guard case .new(_, let messageID, let reply) = stored else {
-            guard case .exists = stored else { return false }
+            guard case .exists = stored else { return .failed }
             if keptPicture != nil { emit(.messagesChanged(conversationID: conversationID)) }
-            return true
+            return .stored
         }
         await publishAll()
         emit(.messagesChanged(conversationID: conversationID))
@@ -431,7 +448,7 @@ extension MessagesEngine {
         if hasPicture, var withPicture = card, let jpeg = message.cardImage {
             // Encrypted and uploaded; then the stored body gains the picture's ref and goes.
             let ref = await uploadCardImage(jpeg, conversation: conversation, messageID: messageID)
-            guard s.live, let refStore = s.store, startStore.sameLease(refStore) else { return false }
+            guard s.live, let refStore = s.store, startStore.sameLease(refStore) else { return .failed }
             withPicture.imageRef = ref
             let final = content(withPicture, reply: reply)
             let after = nowMs
@@ -459,7 +476,7 @@ extension MessagesEngine {
         await sendProfileIfNeeded(conversation, withMessage: true)
         await publishUnsent()
         wakeOutbox()
-        return true
+        return .stored
     }
 
     /// Replying in a DM request accepts it (api §8), as the server does with the reply's bundle:
@@ -624,8 +641,8 @@ extension MessagesEngine {
 
     private func performUnsend(messageID: String, conversationID: String) async throws {
         guard let s = scope, let store = s.store, let own = s.own, let conversation = ID16(uuidString: conversationID) else { throw MessagesError.notSignedIn }
-        if let pendingClient = ID16(uuidString: messageID), s.pendingAdmissions[pendingClient]?.conversation == conversation {
-            s.pendingAdmissions[pendingClient]?.cancelled = true
+        if let pendingClient = ID16(uuidString: messageID), let pending = s.pendingAdmissions[pendingClient], pending.conversation == conversation {
+            pending.cancellation.cancel()
             emit(.messagesChanged(conversationID: conversationID))
             return
         }
@@ -672,6 +689,7 @@ extension MessagesEngine {
             return nil
         }
         if let outcome { throw outcome }
+        emitTransfer(conversation: conversationID, message: messageID, nil)
         await cancelOrphanedUploads()
         await sweepAttachmentFiles()
         await publishAll()
@@ -727,8 +745,8 @@ extension MessagesEngine {
     func deleteLocally(messageID: String, conversationID: String) async {
         await withSession(orElse: ()) {
             guard let s = scope, let store = s.store, let conversation = ID16(uuidString: conversationID) else { return }
-            if let pendingClient = ID16(uuidString: messageID), s.pendingAdmissions[pendingClient]?.conversation == conversation {
-                s.pendingAdmissions[pendingClient]?.cancelled = true
+            if let pendingClient = ID16(uuidString: messageID), let pending = s.pendingAdmissions[pendingClient], pending.conversation == conversation {
+                pending.cancellation.cancel()
                 emit(.messagesChanged(conversationID: conversationID))
                 return
             }
@@ -749,6 +767,7 @@ extension MessagesEngine {
                 return true
             }
             guard deleted == true else { return }
+            emitTransfer(conversation: conversationID, message: messageID, nil)
             Task { await self.flushHistory() }
             await cancelOrphanedUploads()
             await sweepAttachmentFiles()

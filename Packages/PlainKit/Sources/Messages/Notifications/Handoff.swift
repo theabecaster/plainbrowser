@@ -59,6 +59,11 @@ public struct HandoffRecord: Equatable, Sendable {
     /// `Messages/session`'s generation when the record was written: the app imports only records
     /// of the current one (S11.6).
     public var generation: UInt64
+    /// Originating account and device from `Messages/session` when the record was written
+    /// (design §13 [r25]). Nil when reading an older record without provenance; those are treated
+    /// as unknown provenance and rejected at import.
+    public var accountID: ID16?
+    public var deviceID: ID16?
     public var conversationID: ID16
     public var content: Content
     public var createdAt: UInt64
@@ -106,9 +111,14 @@ public struct HandoffRecord: Equatable, Sendable {
         enum CodingKeys: String, CodingKey { case seq, acceptedAt = "accepted_at" }
     }
 
-    public init(clientID: ID16, generation: UInt64, conversationID: ID16, content: Content, createdAt: UInt64) {
+    public init(
+        clientID: ID16, generation: UInt64, accountID: ID16? = nil, deviceID: ID16? = nil,
+        conversationID: ID16, content: Content, createdAt: UInt64
+    ) {
         self.clientID = clientID
         self.generation = generation
+        self.accountID = accountID
+        self.deviceID = deviceID
         self.conversationID = conversationID
         self.content = content
         self.createdAt = createdAt
@@ -117,6 +127,8 @@ public struct HandoffRecord: Equatable, Sendable {
     private struct File: Codable {
         var v: UInt64
         var generation: UInt64?
+        var account_id: String?
+        var device_id: String?
         var client_id: String?
         var conversation_id: String?
         var url: String?
@@ -159,7 +171,8 @@ public struct HandoffRecord: Equatable, Sendable {
 
     var json: Data {
         let f = File(
-            v: Self.version, generation: generation, client_id: clientID.uuidString, conversation_id: conversationID.uuidString,
+            v: Self.version, generation: generation, account_id: accountID?.uuidString, device_id: deviceID?.uuidString,
+            client_id: clientID.uuidString, conversation_id: conversationID.uuidString,
             url: content.url?.absoluteString, title: content.title, text: content.text, created_at: createdAt,
             card: content.card.map(Card.init)
         )
@@ -172,10 +185,17 @@ public struct HandoffRecord: Equatable, Sendable {
         guard let f = try? JSONDecoder().decode(File.self, from: data), f.v == version, let generation = f.generation,
               let client = f.client_id.flatMap(ID16.init(uuidString:)), let conversation = f.conversation_id.flatMap(ID16.init(uuidString:))
         else { return nil }
+        // Old-format records without `account_id`/`device_id` parse with unknown (nil) provenance
+        // and are rejected on import; malformed values also read as unknown provenance.
+        let account = f.account_id.flatMap(ID16.init(uuidString:))
+        let device = f.device_id.flatMap(ID16.init(uuidString:))
         var content = Content(url: f.url.flatMap(URL.init(string:)), title: f.title, text: f.text)
         guard !content.isEmpty else { return nil }
         if content.url != nil { content.card = f.card?.card }
-        return HandoffRecord(clientID: client, generation: generation, conversationID: conversation, content: content, createdAt: f.created_at)
+        return HandoffRecord(
+            clientID: client, generation: generation, accountID: account, deviceID: device,
+            conversationID: conversation, content: content, createdAt: f.created_at
+        )
     }
 }
 
@@ -276,12 +296,15 @@ public struct HandoffStore: Sendable {
 
     /// Imports every record whose lock can be taken (S6.21). `commit` puts one record in the
     /// outbox and returns true once that is durable; only then is the record deleted. Records of
-    /// another generation are deleted unread; a record that does not parse or is over 30 days old
-    /// is deleted. Old `.tmp-`
+    /// another generation, account or device — or older records with missing provenance — are
+    /// deleted unread; a record that does not parse or is over 30 days old is deleted. Old `.tmp-`
     /// folders go too; Save for Later's old records are not this import's (`savedPrefix`).
     /// Returns the number imported.
     @discardableResult
-    public func importAll(generation: UInt64, nowMs: UInt64, commit: @Sendable (HandoffRecord) async -> Bool) async -> Int {
+    public func importAll(
+        generation: UInt64, accountID: ID16, deviceID: ID16, nowMs: UInt64,
+        commit: @Sendable (HandoffRecord) async -> Bool
+    ) async -> Int {
         let fm = FileManager.default
         guard let names = try? fm.contentsOfDirectory(atPath: directory.path) else { return 0 }
         var imported = 0
@@ -297,7 +320,10 @@ public struct HandoffStore: Sendable {
             guard let lock = Lock(folder.appending(path: Self.lockName)) else { continue }
             defer { lock.release() }
             guard let data = try? Data(contentsOf: folder.appending(path: Self.recordName)), var record = HandoffRecord.parse(data),
-                  record.clientID.uuidString == name, record.generation == generation,
+                  record.clientID.uuidString == name,
+                  record.generation == generation,
+                  record.accountID == accountID,
+                  record.deviceID == deviceID,
                   nowMs < record.createdAt + Self.recordLifeMs
             else {
                 try? fm.removeItem(at: folder)
@@ -765,7 +791,9 @@ public struct ShareSession: Sendable {
         // A session the server ended or banned since sends nothing either.
         var endedReason = ShareFailure.signedOut
         func current() -> MessagesSessionFile? {
-            guard let session = MessagesSessionFile.read(environment.files.session), session.signedIn else { return nil }
+            guard let session = MessagesSessionFile.read(environment.files.session), session.signedIn,
+                  session.accountID != nil, session.deviceID != nil
+            else { return nil }
             if let ended = ended(session) {
                 endedReason = ended == .banned ? .banned : .signedOut
                 return nil
@@ -804,8 +832,9 @@ public struct ShareSession: Sendable {
             } else {
                 do {
                     record = try open(HandoffRecord(
-                        clientID: Identifiers.makeClientID(nowMs: now), generation: session.generation, conversationID: target.id,
-                        content: content, createdAt: now
+                        clientID: Identifiers.makeClientID(nowMs: now), generation: session.generation,
+                        accountID: session.accountID, deviceID: session.deviceID,
+                        conversationID: target.id, content: content, createdAt: now
                     ))
                 } catch {
                     result.failed.append(.init(target: target, reason: .notSaved))
@@ -908,7 +937,8 @@ public protocol HandoffOutbox: Sendable {
     /// bytes, never a fresh seal, until the server's answer is known. `sent`: that answer, when
     /// the extension had it.
     func enqueueHandoff(
-        clientID: String, message: OutgoingMessage, conversationID: String, createdAt: Date, generation: UInt64,
+        clientID: String, message: OutgoingMessage, conversationID: String, createdAt: Date,
+        generation: UInt64, accountID: String?, deviceID: String?,
         sealed: Data?, sent: HandoffRecord.Sent?
     ) async -> Bool
 
@@ -918,7 +948,8 @@ public protocol HandoffOutbox: Sendable {
     /// nil means the sealed card has no picture, and the bubble shows none either. Without
     /// `sealed` nothing was sealed and the outbox uploads `message.cardImage` itself.
     func enqueueHandoff(
-        clientID: String, message: OutgoingMessage, conversationID: String, createdAt: Date, generation: UInt64,
+        clientID: String, message: OutgoingMessage, conversationID: String, createdAt: Date,
+        generation: UInt64, accountID: String?, deviceID: String?,
         sealed: Data?, sent: HandoffRecord.Sent?, picture: HandoffRecord.Picture?
     ) async -> Bool
 }
@@ -926,22 +957,24 @@ public protocol HandoffOutbox: Sendable {
 extension HandoffOutbox {
     /// An outbox that keeps no pictures of its own (the fixtures' stand-in, tests).
     func enqueueHandoff(
-        clientID: String, message: OutgoingMessage, conversationID: String, createdAt: Date, generation: UInt64,
+        clientID: String, message: OutgoingMessage, conversationID: String, createdAt: Date,
+        generation: UInt64, accountID: String?, deviceID: String?,
         sealed: Data?, sent: HandoffRecord.Sent?, picture: HandoffRecord.Picture?
     ) async -> Bool {
         await enqueueHandoff(
             clientID: clientID, message: message, conversationID: conversationID, createdAt: createdAt,
-            generation: generation, sealed: sealed, sent: sent
+            generation: generation, accountID: accountID, deviceID: deviceID, sealed: sealed, sent: sent
         )
     }
 
     /// A record the extension never sealed.
     func enqueueHandoff(
-        clientID: String, message: OutgoingMessage, conversationID: String, createdAt: Date, generation: UInt64
+        clientID: String, message: OutgoingMessage, conversationID: String, createdAt: Date,
+        generation: UInt64, accountID: String?, deviceID: String?
     ) async -> Bool {
         await enqueueHandoff(
             clientID: clientID, message: message, conversationID: conversationID, createdAt: createdAt,
-            generation: generation, sealed: nil, sent: nil
+            generation: generation, accountID: accountID, deviceID: deviceID, sealed: nil, sent: nil
         )
     }
 }
@@ -952,10 +985,14 @@ struct ServiceHandoffOutbox: HandoffOutbox {
     let service: MessagesService
 
     func enqueueHandoff(
-        clientID: String, message: OutgoingMessage, conversationID: String, createdAt: Date, generation: UInt64,
+        clientID: String, message: OutgoingMessage, conversationID: String, createdAt: Date,
+        generation: UInt64, accountID: String?, deviceID: String?,
         sealed: Data?, sent: HandoffRecord.Sent?
     ) async -> Bool {
         await MainActor.run {
+            guard let accountID, let deviceID, !deviceID.isEmpty,
+                  service.account.account?.id == accountID
+            else { return false }
             // A conversation this device does not list (yet): keep the record.
             guard service.conversations.contains(where: { $0.id == conversationID }) else { return false }
             // The extension saw it accepted: it is sent, and a second send would be a duplicate.
@@ -973,14 +1010,18 @@ extension MessagesService {
     public func importHandoff(
         environment: MessagesSharedEnvironment, outbox: (any HandoffOutbox)? = nil, cards: CardBuilder? = nil
     ) async -> Int {
-        guard case .ready = account, let session = MessagesSessionFile.read(environment.files.session), session.signedIn else { return 0 }
+        guard case .ready = account,
+              let session = MessagesSessionFile.read(environment.files.session), session.signedIn,
+              let accountID = session.accountID, let deviceID = session.deviceID
+        else { return 0 }
         // The engine imports under the record's own id, durably; the fixtures have no outbox.
         let outbox: any HandoffOutbox = outbox ?? (backend as? any HandoffOutbox) ?? ServiceHandoffOutbox(service: self)
         // The made-up world (`-PlainMessagesFixtures`, UI tests) asks no site: a shared link goes
         // with what the sharing app gave.
         let builder = cards ?? (Self.wantsFixtures ? nil : CardBuilder())
         return await HandoffStore(files: environment.files).importAll(
-            generation: session.generation, nowMs: UInt64(max(0, Date().timeIntervalSince1970 * 1000))
+            generation: session.generation, accountID: accountID, deviceID: deviceID,
+            nowMs: UInt64(max(0, Date().timeIntervalSince1970 * 1000))
         ) { record in await Self.enqueue(record, into: outbox, builder: builder) }
     }
 
@@ -992,6 +1033,7 @@ extension MessagesService {
     /// end in time, an older record) gets its card built here, on the sender's phone, as a
     /// pasted link's is; the outbox seals it once.
     nonisolated static func enqueue(_ record: HandoffRecord, into outbox: any HandoffOutbox, builder: CardBuilder?) async -> Bool {
+        guard let accountID = record.accountID?.uuidString, let deviceID = record.deviceID?.uuidString else { return false }
         var content = record.content
         if record.bundle == nil, content.card == nil, let shared = await shareCard(content, builder: builder) {
             content.card = shared.card
@@ -1000,7 +1042,8 @@ extension MessagesService {
         return await outbox.enqueueHandoff(
             clientID: record.clientID.uuidString, message: content.message,
             conversationID: record.conversationID.uuidString, createdAt: Date(timeIntervalSince1970: Double(record.createdAt) / 1000),
-            generation: record.generation, sealed: record.bundle, sent: record.sent, picture: record.bundle == nil ? nil : record.pictureRef
+            generation: record.generation, accountID: accountID, deviceID: deviceID,
+            sealed: record.bundle, sent: record.sent, picture: record.bundle == nil ? nil : record.pictureRef
         )
     }
 

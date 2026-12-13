@@ -571,10 +571,16 @@ import Testing
         let store = HandoffStore(files: w.files)
         // The sharing app's preview picture travels beside the record, never in its JSON.
         let content = HandoffRecord.Content(url: URL(string: "https://example.com/a?b=1"), title: "A page", text: "look", picture: Data([0xFF, 0xD8, 0xFF]))
-        let record = HandoffRecord(clientID: Identifiers.makeClientID(nowMs: Self.now), generation: 3, conversationID: w.dm, content: content, createdAt: Self.now)
+        let record = HandoffRecord(
+            clientID: Identifiers.makeClientID(nowMs: Self.now), generation: 3, accountID: w.me.id, deviceID: w.me.device,
+            conversationID: w.dm, content: content, createdAt: Self.now
+        )
         #expect(!String(decoding: record.json, as: UTF8.self).contains("picture"))
         try store.publish(record)
-        try store.publish(HandoffRecord(clientID: .random(), generation: 2, conversationID: w.dm, content: content, createdAt: Self.now))
+        try store.publish(HandoffRecord(
+            clientID: .random(), generation: 2, accountID: w.me.id, deviceID: w.me.device,
+            conversationID: w.dm, content: content, createdAt: Self.now
+        ))
         // A shipped build's Save for Later record (signed out): the app's share-saves import owns it.
         let saved = store.directory.appending(path: "saved-1", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: saved, withIntermediateDirectories: true)
@@ -586,23 +592,67 @@ import Testing
         // A record another process holds is left alone.
         let held = try #require(HandoffStore.Lock(store.directory.appending(path: record.clientID.uuidString).appending(path: "lock")))
         let seen = Seen()
-        #expect(await store.importAll(generation: 3, nowMs: Self.now) { await seen.add($0); return true } == 0)
+        #expect(await store.importAll(generation: 3, accountID: w.me.id, deviceID: w.me.device, nowMs: Self.now) { await seen.add($0); return true } == 0)
         held.release()
         // (The other generation's record was deleted unread in that pass.)
         #expect(store.waitingCount == 1)
 
         // A commit that fails keeps the record; the next pass imports it, once.
-        #expect(await store.importAll(generation: 3, nowMs: Self.now) { _ in false } == 0)
-        #expect(await store.importAll(generation: 3, nowMs: Self.now) { await seen.add($0); return true } == 1)
-        #expect(await store.importAll(generation: 3, nowMs: Self.now) { await seen.add($0); return true } == 0)
+        #expect(await store.importAll(generation: 3, accountID: w.me.id, deviceID: w.me.device, nowMs: Self.now) { _ in false } == 0)
+        #expect(await store.importAll(generation: 3, accountID: w.me.id, deviceID: w.me.device, nowMs: Self.now) { await seen.add($0); return true } == 1)
+        #expect(await store.importAll(generation: 3, accountID: w.me.id, deviceID: w.me.device, nowMs: Self.now) { await seen.add($0); return true } == 0)
         #expect(await seen.records == [record] && store.waitingCount == 0)
 
         // A record over 30 days old is dropped, not sent.
-        try store.publish(HandoffRecord(clientID: .random(), generation: 3, conversationID: w.dm, content: content, createdAt: Self.now))
-        #expect(await store.importAll(generation: 3, nowMs: Self.now + 31 * MessagesRules.dayMs) { await seen.add($0); return true } == 0)
+        try store.publish(HandoffRecord(
+            clientID: .random(), generation: 3, accountID: w.me.id, deviceID: w.me.device,
+            conversationID: w.dm, content: content, createdAt: Self.now
+        ))
+        #expect(await store.importAll(generation: 3, accountID: w.me.id, deviceID: w.me.device, nowMs: Self.now + 31 * MessagesRules.dayMs) { await seen.add($0); return true } == 0)
         #expect(store.waitingCount == 0)
         // The Save for Later record is never this import's, however old: the reading list takes it.
         #expect(FileManager.default.fileExists(atPath: saved.appending(path: "record.json").path))
+    }
+
+    /// C7 (design §13 [r25]): old-format records without `account_id`/`device_id` parse as unknown
+    /// provenance and are rejected, as are records whose account or device differs at the same generation.
+    @Test(.timeLimit(.minutes(2)))
+    func handoffImportRejectsUnknownOrMismatchedProvenance() async throws {
+        let w = try World()
+        let store = HandoffStore(files: w.files)
+        let legacyID = Identifiers.makeClientID(nowMs: Self.now)
+        let legacyJSON = Data(
+            #"{"client_id":"\#(legacyID.uuidString)","conversation_id":"\#(w.dm.uuidString)","created_at":\#(Self.now),"generation":3,"text":"old","v":1}"#.utf8
+        )
+        let parsedLegacy = try #require(HandoffRecord.parse(legacyJSON))
+        #expect(parsedLegacy.accountID == nil && parsedLegacy.deviceID == nil && parsedLegacy.generation == 3)
+
+        let legacyDir = store.directory.appending(path: legacyID.uuidString, directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: legacyDir, withIntermediateDirectories: true)
+        try legacyJSON.write(to: legacyDir.appending(path: HandoffStore.recordName))
+        try Data().write(to: legacyDir.appending(path: HandoffStore.lockName))
+
+        let content = HandoffRecord.Content(url: nil, text: "foreign")
+        try store.publish(HandoffRecord(
+            clientID: .random(), generation: 3, accountID: w.ana.id, deviceID: w.me.device,
+            conversationID: w.dm, content: content, createdAt: Self.now
+        ))
+        try store.publish(HandoffRecord(
+            clientID: .random(), generation: 3, accountID: w.me.id, deviceID: w.ana.device,
+            conversationID: w.dm, content: content, createdAt: Self.now
+        ))
+        #expect(store.waitingCount == 3)
+
+        let seen = Seen()
+        let imported = try await within("import rejects missing and mismatched provenance") {
+            await store.importAll(generation: 3, accountID: w.me.id, deviceID: w.me.device, nowMs: Self.now) {
+                await seen.add($0)
+                return true
+            }
+        }
+        #expect(imported == 0)
+        #expect(await seen.records.isEmpty)
+        #expect(store.waitingCount == 0)
     }
 
     @Test func shareSessionWritesOneRecordPerRecipientAndStopsWhenSignedOut() async throws {

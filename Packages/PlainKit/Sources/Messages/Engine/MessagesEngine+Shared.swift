@@ -292,43 +292,54 @@ extension MessagesEngine: HandoffOutbox {
     /// server answers once (protocol §14 "Handoff records" rules 3 and 4). A record the extension
     /// saw accepted also carries the server's answer, and the message is sent from the start.
     nonisolated func enqueueHandoff(
-        clientID: String, message: OutgoingMessage, conversationID: String, createdAt: Date, generation: UInt64,
+        clientID: String, message: OutgoingMessage, conversationID: String, createdAt: Date,
+        generation: UInt64, accountID: String?, deviceID: String?,
         sealed: Data?, sent: HandoffRecord.Sent?
     ) async -> Bool {
         await importHandoff(
-            clientID: clientID, message: message, conversationID: conversationID, generation: generation,
+            clientID: clientID, message: message, conversationID: conversationID,
+            generation: generation, accountID: accountID, deviceID: deviceID,
             sealed: sealed, sent: sent, picture: nil
         )
     }
 
     nonisolated func enqueueHandoff(
-        clientID: String, message: OutgoingMessage, conversationID: String, createdAt: Date, generation: UInt64,
+        clientID: String, message: OutgoingMessage, conversationID: String, createdAt: Date,
+        generation: UInt64, accountID: String?, deviceID: String?,
         sealed: Data?, sent: HandoffRecord.Sent?, picture: HandoffRecord.Picture?
     ) async -> Bool {
         await importHandoff(
-            clientID: clientID, message: message, conversationID: conversationID, generation: generation,
+            clientID: clientID, message: message, conversationID: conversationID,
+            generation: generation, accountID: accountID, deviceID: deviceID,
             sealed: sealed, sent: sent, picture: picture
         )
     }
 
     private func importHandoff(
-        clientID: String, message: OutgoingMessage, conversationID: String, generation: UInt64,
+        clientID: String, message: OutgoingMessage, conversationID: String,
+        generation: UInt64, accountID: String?, deviceID: String?,
         sealed: Data?, sent: HandoffRecord.Sent?, picture: HandoffRecord.Picture?
     ) async -> Bool {
         await boot()
         return await withSession(orElse: false) {
             await performImportHandoff(
-                clientID: clientID, message: message, conversationID: conversationID, generation: generation,
+                clientID: clientID, message: message, conversationID: conversationID,
+                generation: generation, accountID: accountID, deviceID: deviceID,
                 sealed: sealed, sent: sent, picture: picture
             )
         }
     }
 
     private func performImportHandoff(
-        clientID: String, message: OutgoingMessage, conversationID: String, generation: UInt64,
+        clientID: String, message: OutgoingMessage, conversationID: String,
+        generation: UInt64, accountID: String?, deviceID: String?,
         sealed: Data?, sent: HandoffRecord.Sent?, picture: HandoffRecord.Picture?
     ) async -> Bool {
-        guard let s = scope, s.sharedGeneration == generation else { return false }
+        guard let s = scope, let own = s.own, s.sharedGeneration == generation,
+              let originAccount = accountID.flatMap(ID16.init(uuidString:)),
+              let originDevice = deviceID.flatMap(ID16.init(uuidString:)),
+              originAccount == own.account, originDevice == own.device
+        else { return false }
         guard let client = ID16(uuidString: clientID), let conversation = ID16(uuidString: conversationID) else { return false }
         // Only a bundle that is this record's own, from this device, whole: any other is left out
         // and the outbox seals afresh under the same id (`id_reused` then says it had gone).

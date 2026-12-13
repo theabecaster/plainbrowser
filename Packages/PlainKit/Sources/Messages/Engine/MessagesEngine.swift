@@ -547,6 +547,8 @@ actor MessagesEngine: MessagesBackend {
             if let s = scope { yield &s.transfersRecovered } else { var scratch = false; yield &scratch }
         }
     }
+    var pendingAdmissionCount: Int { scope?.pendingAdmissions.count ?? 0 }
+    var cancelledPendingAdmissionCount: Int { scope?.pendingAdmissions.values.filter { $0.cancellation.isCancelled }.count ?? 0 }
     /// An in-memory store's files (tests, previews): a folder of this engine's own, removed with it.
     nonisolated let scratchFolder = FileManager.default.temporaryDirectory.appending(path: "plain-messages-\(UUID().uuidString)")
 
@@ -727,6 +729,15 @@ actor MessagesEngine: MessagesBackend {
     /// Tests only: called in `storeMedia` during the detached staging copy, before the admission write.
     var stagingHook: (@Sendable () async -> Void)?
     func setStagingHook(_ hook: (@Sendable () async -> Void)?) { stagingHook = hook }
+    /// Tests only: called in `storeMedia` synchronously right before submitting its admission DB write.
+    var admissionWriteSubmittedForTest: (@Sendable () -> Void)?
+    func setAdmissionWriteSubmittedForTest(_ hook: (@Sendable () -> Void)?) { admissionWriteSubmittedForTest = hook }
+    /// Tests only: called inside `AttachmentCipher.openFile` after hashing the source and before creating its destination.
+    var decryptBeforeCreateHook: (@Sendable () -> Void)?
+    func setDecryptBeforeCreateHook(_ hook: (@Sendable () -> Void)?) { decryptBeforeCreateHook = hook }
+    /// Tests only: called when a download that reached decryption finishes (after post-decryption handling).
+    var decryptAfterFinishForTest: (@Sendable () -> Void)?
+    func setDecryptAfterFinishForTest(_ hook: (@Sendable () -> Void)?) { decryptAfterFinishForTest = hook }
     /// Tests only: called after an upload progress callback finishes its `inSession` check.
     var uploadProgressHandledForTest: (@Sendable (Double) async -> Void)?
     func setUploadProgressHandledForTest(_ hook: (@Sendable (Double) async -> Void)?) { uploadProgressHandledForTest = hook }

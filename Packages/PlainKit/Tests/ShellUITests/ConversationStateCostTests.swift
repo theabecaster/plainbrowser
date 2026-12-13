@@ -78,6 +78,9 @@ import UIKit
     static let flatFactor = 2.0
     /// Below this, a median at 60 counts as this much: noise is not a factor of nothing.
     private static let floorMs = 1.0
+    /// Most a sent message's tap-to-bubble median at 3,000 loaded messages may exceed 60 loaded:
+    /// one frame at 60 Hz (lead, 2026-12-13).
+    static let sendShowFrameBudgetMs = 16.7
 
     private static func median(_ values: [Double]) -> Double { values.isEmpty ? .nan : values.sorted()[values.count / 2] }
     private static func medianInt(_ values: [Int]) -> Int { values.isEmpty ? 0 : values.sorted()[values.count / 2] }
@@ -434,12 +437,19 @@ import UIKit
     /// no later than before by more than a frame, at 60 the same). A second window holds the
     /// history loaded: the send takes this one to its newest message, which alone would let the
     /// earlier pages go.
+    /// In a long chat, waiting on the whole loaded window's off-main measure delays the sent
+    /// bubble past a frame after tapping Send instead of appearing as fast as in a 60-message
+    /// chat (lead, 2026-12-13).
     @Test(.timeLimit(.minutes(5))) func aSendShows() async throws {
         let twoScreens = try await measureSends(state: .twoScreens, recordWalks: true)
+        var waitMedians: [Int: Double] = [:]
         for size in Self.sizes {
+            let waits = twoScreens.waits[size] ?? []
+            let waitMedian = Self.median(waits)
+            waitMedians[size] = waitMedian
             print(
-                "COST state.send.tapToBubble n=\(size) ms=\(String(format: "%.2f", Self.median(twoScreens.waits[size] ?? [])))"
-                    + " all=[\(Self.ms(twoScreens.waits[size] ?? []))] cpu=\(String(format: "%.2f", Self.median(twoScreens.costs[size] ?? [])))"
+                "COST state.send.tapToBubble n=\(size) ms=\(String(format: "%.2f", waitMedian))"
+                    + " all=[\(Self.ms(waits))] cpu=\(String(format: "%.2f", Self.median(twoScreens.costs[size] ?? [])))"
             )
             let p = twoScreens.parts[size] ?? SendRun.Parts()
             print(
@@ -471,6 +481,14 @@ import UIKit
         Self.expectFlat(
             "a send", key: "state.send.cpu", small: twoScreens.costs[60] ?? [],
             large: twoScreens.costs[3000] ?? [], walks: twoScreens.walks
+        )
+        let smallWaits = twoScreens.waits[60] ?? []
+        let largeWaits = twoScreens.waits[3000] ?? []
+        let smallWaitMedian = waitMedians[60] ?? Self.median(smallWaits)
+        let largeWaitMedian = waitMedians[3000] ?? Self.median(largeWaits)
+        #expect(
+            largeWaitMedian <= smallWaitMedian + Self.sendShowFrameBudgetMs,
+            "a send's tap-to-bubble wait: median \(String(format: "%.2f", largeWaitMedian)) ms at 3,000 messages against \(String(format: "%.2f", smallWaitMedian)) ms at 60, more than \(String(format: "%.1f", Self.sendShowFrameBudgetMs)) ms slower (samples 60: [\(Self.ms(smallWaits))], 3000: [\(Self.ms(largeWaits))])"
         )
     }
 

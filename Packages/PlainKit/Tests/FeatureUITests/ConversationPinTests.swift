@@ -2529,6 +2529,101 @@ import UIKit
         #expect(abs(screen.distanceFromEnd) < 0.5, "not at the newest message: \(describe(screen))")
         #expect(!controller.sendSignpostOpen, "messages.send is still open")
     }
+
+    /// Tapping Send in a chat (short or 3,000 messages long) leaves the person's own bubble
+    /// missing until the whole loaded window finishes measuring off the main thread instead of
+    /// showing at once above the composer (lead, 2026-12-13).
+    @Test(.timeLimit(.minutes(1)), arguments: [60, 3000])
+    func aSentMessageShowsBeforeTheWindowsMeasureEnds(count: Int) async throws {
+        let messages = history(count)
+        let screen = try await open(messages)
+        let controller = screen.controller
+        try await settle(screen) {
+            !$0.controller.measureInFlight && $0.controller.indexByMessage[messages[0].id] != nil
+        }
+        try #require(controller.followsNewest, "n=\(count): did not open following the newest message: \(describe(screen))")
+        let earlierRowIDs = controller.rows.map(\.id)
+
+        // Hold every off-main measure until the end of the test.
+        let gate = MeasureGate()
+        controller.measureBarrierForTests = { await gate.hold() }
+        defer {
+            gate.release()
+            controller.measureBarrierForTests = nil
+        }
+
+        let sentID = try #require(send(screen, "On my way now"))
+        for _ in 0..<5 {
+            await Task.yield()
+            controller.view.layoutIfNeeded()
+        }
+
+        let sentBubbleRowsBeforeGate = controller.rows.filter { $0.row.messageID == sentID }
+        #expect(
+            sentBubbleRowsBeforeGate.count == 1,
+            "n=\(count): sent message did not show a bubble row before the off-main window measure ended (found \(sentBubbleRowsBeforeGate.count), measureInFlight=\(controller.measureInFlight))"
+        )
+        #expect(
+            shows(screen, sentID),
+            "n=\(count): sent message did not show above the composer before the off-main measure ended: \(describe(screen))"
+        )
+        if let index = controller.indexByMessage[sentID], let frame = controller.layout.frame(at: index) {
+            let rowInView = screen.list.convert(frame, to: controller.view)
+            #expect(
+                rowInView.maxY <= controller.composer.frame.minY + 0.5,
+                "n=\(count): sent bubble bottom \(rowInView.maxY) sat below composer top \(controller.composer.frame.minY): \(describe(screen))"
+            )
+        }
+
+        gate.release()
+        controller.measureBarrierForTests = nil
+        try await settle(screen) {
+            !$0.controller.measureInFlight
+                && !$0.controller.measureQueuedForTests
+                && $0.controller.rows.last?.row.messageID == sentID
+        }
+
+        let sentMessageRows = controller.rows.filter { $0.id.message == sentID && $0.id.part == .message }
+        #expect(
+            sentMessageRows.count == 1,
+            "n=\(count): expected 1 message row for the sent message after the window measure settled, found \(sentMessageRows.count)"
+        )
+        let sentBubbleRows = controller.rows.filter { $0.row.messageID == sentID }
+        #expect(
+            sentBubbleRows.count == 1,
+            "n=\(count): expected 1 bubble row for the sent message after the window measure settled, found \(sentBubbleRows.count)"
+        )
+        #expect(
+            Set(controller.rows.map(\.id)).count == controller.rows.count,
+            "n=\(count): duplicate row ids after the window measure settled"
+        )
+        let lastBubbleID = controller.rows.last { $0.row.isBubble }?.row.messageID
+        #expect(
+            lastBubbleID == sentID,
+            "n=\(count): sent message is not the last bubble after the window measure settled"
+        )
+        #expect(
+            controller.followsNewest,
+            "n=\(count): view stopped following the newest message after the window measure settled: \(describe(screen))"
+        )
+        #expect(
+            shows(screen, sentID),
+            "n=\(count): sent message is not above the composer after the window measure settled: \(describe(screen))"
+        )
+        #expect(
+            abs(screen.distanceFromEnd) < 0.5,
+            "n=\(count): view is not at the newest message after the window measure settled: \(describe(screen))"
+        )
+        let actualEarlierIDs = Array(controller.rows.prefix(earlierRowIDs.count).map(\.id))
+        #expect(
+            actualEarlierIDs == earlierRowIDs,
+            "n=\(count): earlier rows changed or reordered after the window measure settled"
+        )
+        #expect(
+            controller.rows.dropFirst(earlierRowIDs.count).allSatisfy { $0.id.message == sentID },
+            "n=\(count): unexpected trailing rows after the window measure settled"
+        )
+    }
 }
 
 @MainActor

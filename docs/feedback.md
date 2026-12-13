@@ -4,6 +4,17 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **Engine: a new tab's address does not load on the warm web view (lead, fix-mention-link-blank-tab,
+  2026-12-13):** `newTab(url:)` makes a saved tab whose address is only the restore's fallback.
+  The new tab takes the warm web view, which has loaded an empty page and so reports
+  `about:blank`. `WebViewPool.apply` loads the fallback only when `webView.url == nil`, so it skips
+  the load and the tab stays white. This was the cause of two TestFlight bugs: a chat's link
+  (89fd7c240, 2026-12-09) and a comment mention or link from Messages (owner, 2026-12-13: "the new
+  tab just stays white"). Each was fixed at its caller with `tab.load(url)` before `show`. Proposed
+  fix: in `apply`, treat a web view whose only page is the warm-up page (`about:blank`, no
+  back/forward item) as having no address, so every `newTab(url:)` caller loads. Kept out of the
+  hotfix: it changes every restore, so it needs the perf A/B and the restore tests.
+
 - **Site Comments: empty-page paging budget stops before a visible page (lead, comment-mentions
   review round 55, 2026-12-12):** Automatic top-level paging stops after its page budget when the
   first seven pages contain only blocked authors and a later page holds a visible comment, so the

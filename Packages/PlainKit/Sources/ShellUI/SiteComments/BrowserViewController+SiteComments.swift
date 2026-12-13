@@ -215,6 +215,10 @@ extension BrowserViewController {
             } else {
                 tab = previous.map { self.session.tabs.newTab(url: url, opener: $0) } ?? self.session.tabs.newTab(url: url)
             }
+            // Loading before it shows: a tab that only carries its address takes the warm web
+            // view, whose empty page counts as an address, and stays blank (owner, TestFlight
+            // 2026-12-13).
+            tab.load(url)
             self.show(tab)
             self.siteCommentsUI.mentionOpen = mention?.signpost
             self.showSiteComments(host: host, openAt: comment)

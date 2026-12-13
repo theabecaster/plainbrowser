@@ -109,17 +109,99 @@ type countdownRow struct {
 	EndsAt       time.Time
 	State        string
 	ExpiresAt    time.Time
+	PublishedE   *int64
+	PublishedZ   *int16
+	PublishedW   *int64
 }
 
 func lockCountdown(ctx context.Context, tx pgx.Tx, key string) (*countdownRow, error) {
 	r := countdownRow{Key: key}
-	err := tx.QueryRow(ctx, `SELECT conversation_id, sender, seq, at, extensions, ends_at, state, expires_at
+	err := tx.QueryRow(ctx, `SELECT conversation_id, sender, seq, at, extensions, ends_at, state, expires_at,
+		published_e, published_z, published_w
 		FROM countdowns WHERE key = $1 FOR UPDATE`, key).
-		Scan(&r.Conversation, &r.Sender, &r.Seq, &r.At, &r.Extensions, &r.EndsAt, &r.State, &r.ExpiresAt)
+		Scan(&r.Conversation, &r.Sender, &r.Seq, &r.At, &r.Extensions, &r.EndsAt, &r.State, &r.ExpiresAt,
+			&r.PublishedE, &r.PublishedZ, &r.PublishedW)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
 	return &r, err
+}
+
+// countdownStamp is a published content state (e, z) and its monotonic stamp w
+// (§13.4, §13.5 The publisher).
+type countdownStamp struct {
+	End  time.Time
+	Zero bool
+	W    int64
+}
+
+// publishStampInTx allocates or reuses the countdown's monotonic stamp w while
+// row is locked FOR UPDATE (§13.4, §13.5 The publisher). When reuseCurrent is
+// true (push-to-start), an already-published (e, z, w) is returned as is so
+// starts carry the current published content and retries reuse the stamp; on
+// the first publish it allocates for (row.EndsAt, false). Otherwise, if (e, z)
+// equals the published (e, z), published_w is reused; if content changed,
+// w = max(now in whole seconds, published_w + 1) and (e, z, w) is stored.
+func publishStampInTx(ctx context.Context, tx pgx.Tx, row *countdownRow, end time.Time, zero bool, now time.Time, reuseCurrent bool) (countdownStamp, error) {
+	have := row.PublishedE != nil && row.PublishedZ != nil && row.PublishedW != nil
+	if reuseCurrent {
+		if have {
+			return countdownStamp{
+				End:  time.Unix(*row.PublishedE, 0).UTC(),
+				Zero: *row.PublishedZ != 0,
+				W:    *row.PublishedW,
+			}, nil
+		}
+		end = row.EndsAt
+		zero = false
+	}
+	e := end.Unix()
+	var z int16
+	if zero {
+		z = 1
+	}
+	if have && *row.PublishedE == e && *row.PublishedZ == z {
+		return countdownStamp{End: time.Unix(e, 0).UTC(), Zero: zero, W: *row.PublishedW}, nil
+	}
+	w := now.Unix()
+	if row.PublishedW != nil && *row.PublishedW >= w {
+		w = *row.PublishedW + 1
+	}
+	if _, err := tx.Exec(ctx, `UPDATE countdowns SET published_e = $2, published_z = $3, published_w = $4 WHERE key = $1`,
+		row.Key, e, z, w); err != nil {
+		return countdownStamp{}, err
+	}
+	row.PublishedE = &e
+	row.PublishedZ = &z
+	row.PublishedW = &w
+	return countdownStamp{End: time.Unix(e, 0).UTC(), Zero: zero, W: w}, nil
+}
+
+// publishCountdownStamp runs publishStampInTx in a transaction that locks
+// key's countdowns row. When key is nil or the row is already gone (as in a
+// channel purge after account deletion), it falls back to now.Unix() and
+// returns found = false.
+func (s *Service) publishCountdownStamp(ctx context.Context, key *string, end time.Time, zero bool, now time.Time, reuseCurrent bool) (countdownStamp, bool, error) {
+	if key == nil {
+		return countdownStamp{End: end, Zero: zero, W: now.Unix()}, false, nil
+	}
+	var st countdownStamp
+	var found bool
+	err := db.Tx(ctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
+		st, found = countdownStamp{}, false
+		row, err := lockCountdown(ctx, tx, *key)
+		if err != nil {
+			return err
+		}
+		if row == nil {
+			st = countdownStamp{End: end, Zero: zero, W: now.Unix()}
+			return nil
+		}
+		found = true
+		st, err = publishStampInTx(ctx, tx, row, end, zero, now, reuseCurrent)
+		return err
+	})
+	return st, found, err
 }
 
 // countUsage adds n to one of the day's cost counters.
@@ -229,7 +311,7 @@ func (s *Service) applyCountdown(ctx context.Context, tx pgx.Tx, c *conversation
 	// Fan-out (§5.3): the devices the bundle itself was addressed to, of
 	// accounts that would get a push for a normal message now (accepted, not
 	// muted, not blocked, not banned), never the sender's own, with a
-	// push-to-start token, each under its hourly cap.
+	// push-to-start token and account tag, each under its hourly cap.
 	var candidates []ids.ID
 	for _, e := range b.Envelopes {
 		acct := owner[e.Device]
@@ -242,7 +324,9 @@ func (s *Service) applyCountdown(ctx context.Context, tx pgx.Tx, c *conversation
 	if len(candidates) > 0 {
 		rows, err := tx.Query(ctx, `SELECT d.device_id FROM devices d JOIN accounts a ON a.id = d.account_id
 			WHERE d.device_id = ANY($1) AND d.in_list AND d.signed_out_at IS NULL AND a.banned_at IS NULL
-			  AND d.activity_token IS NOT NULL AND d.push_environment IS NOT NULL
+			  AND d.activity_token IS NOT NULL AND d.activity_token <> ''
+			  AND d.activity_tag IS NOT NULL AND d.activity_tag <> ''
+			  AND d.push_environment IS NOT NULL
 			  AND EXISTS (SELECT 1 FROM conversation_members m WHERE m.conversation_id = $4 AND m.account_id = d.account_id AND m.state = 'accepted')
 			  AND (SELECT count(*) FROM countdown_device_starts t WHERE t.device_id = d.device_id AND t.at > $2) < $3
 			ORDER BY d.device_id`, candidates, now.Add(-time.Hour), countdowns.DeviceStartsPerHour, c.ID)
@@ -829,28 +913,48 @@ func (s *Service) runCountdownStart(ctx context.Context, j countdownJob) error {
 			}
 		}
 	}
-	// The pushes, 8 at a time, each target claimed first.
+	// The pushes, 8 at a time, each target claimed atomically with a full
+	// re-check of eligibility, device status, token, tag and environment.
 	var mu sync.Mutex
 	var wg sync.WaitGroup
 	sem := make(chan struct{}, 8)
 	pushes := 0
+	var stamp countdownStamp
+	haveStamp := false
 	for _, t := range send {
-		tag, err := s.Pool.Exec(ctx, `UPDATE countdown_targets SET outcome = 'sending' WHERE key = $1 AND device_id = $2
-			AND sent_at IS NULL AND (outcome IS NULL OR outcome = 'retry')`, key, t.device)
+		claimed, ok, err := s.claimCountdownTarget(ctx, key, t, s.now())
 		if err != nil {
+			mu.Lock()
 			errs = errors.Join(errs, err)
+			mu.Unlock()
 			continue
 		}
-		if tag.RowsAffected() != 1 {
-			continue // another worker has it
+		if !ok {
+			continue // another worker has it, or re-check rejected it
+		}
+		if !haveStamp {
+			var found bool
+			stamp, found, err = s.publishCountdownStamp(ctx, &key, end, false, s.now(), true)
+			if err != nil {
+				err2 := setOutcome(claimed.device, "retry", false)
+				mu.Lock()
+				errs = errors.Join(errs, err, err2)
+				retry = true
+				mu.Unlock()
+				continue
+			}
+			if !found {
+				continue // countdown row was deleted
+			}
+			haveStamp = true
 		}
 		wg.Add(1)
 		sem <- struct{}{}
-		go func(t startTarget) {
+		go func(t startTarget, st countdownStamp) {
 			defer wg.Done()
 			defer func() { <-sem }()
 			n := apns.Notification{Token: t.token, Topic: s.PushTopic + ".push-type.liveactivity", PushType: "liveactivity", Priority: 10,
-				Expiration: end, Payload: countdowns.StartPayload(now, key, t.tag, end, channels[t.env])}
+				Expiration: st.End, Payload: countdowns.StartPayload(key, t.tag, st.End, st.Zero, st.W, channels[t.env])}
 			res, sendErr := s.Push.Send(ctx, apns.Environment(t.env), n)
 			var err error
 			ctx := context.WithoutCancel(ctx)
@@ -888,7 +992,7 @@ func (s *Service) runCountdownStart(ctx context.Context, j countdownJob) error {
 			}
 			errs = errors.Join(errs, err)
 			mu.Unlock()
-		}(t)
+		}(claimed, stamp)
 	}
 	wg.Wait()
 	errs = errors.Join(errs, s.countPushes(ctx, j.Key, "start_pushes", pushes))
@@ -900,6 +1004,56 @@ func (s *Service) runCountdownStart(ctx context.Context, j countdownJob) error {
 		retry = false // no start worth sending is left
 	}
 	return s.finishCountdownJob(ctx, j, "sent", retry, due)
+}
+
+// claimCountdownTarget atomically claims one pending start target for sending
+// after re-checking eligibility (running countdown, accepted non-muted member,
+// not blocked either way, not banned, device in_list and signed in) and that
+// activity_token, activity_tag and push_environment still match expected. On
+// failure it records 'ineligible', 'no_token' or 'no_tag' and returns ok false.
+func (s *Service) claimCountdownTarget(ctx context.Context, key string, expected startTarget, now time.Time) (startTarget, bool, error) {
+	var outcome, tok, tag, env string
+	err := s.Pool.QueryRow(ctx, `UPDATE countdown_targets t
+		SET outcome = CASE
+			WHEN NOT (
+				c.state = 'running'
+				AND d.device_id IS NOT NULL AND coalesce(d.in_list, false) AND d.signed_out_at IS NULL
+				AND a.id IS NOT NULL AND a.banned_at IS NULL
+				AND NOT `+blockedBetweenSQL("d.account_id", "c.sender")+`
+				AND EXISTS (
+					SELECT 1 FROM conversation_members m
+					WHERE m.conversation_id = c.conversation_id
+					  AND m.account_id = d.account_id
+					  AND m.state = 'accepted'
+					  AND (m.muted_until IS NULL OR m.muted_until <= $3)
+				)
+			) THEN 'ineligible'
+			WHEN d.activity_token IS NULL OR d.activity_token = ''
+				OR d.push_environment IS NULL OR d.push_environment NOT IN ('sandbox', 'production')
+			THEN 'no_token'
+			WHEN d.activity_tag IS NULL OR d.activity_tag = ''
+			THEN 'no_tag'
+			WHEN d.activity_token <> $4 OR d.activity_tag <> $5 OR d.push_environment <> $6
+			THEN 'ineligible'
+			ELSE 'sending'
+		END
+		FROM countdowns c
+		LEFT JOIN devices d ON d.device_id = $2
+		LEFT JOIN accounts a ON a.id = d.account_id
+		WHERE t.key = $1 AND t.device_id = $2 AND c.key = t.key
+		  AND t.sent_at IS NULL AND (t.outcome IS NULL OR t.outcome = 'retry')
+		RETURNING t.outcome, coalesce(d.activity_token, ''), coalesce(d.activity_tag, ''), coalesce(d.push_environment, '')`,
+		key, expected.device, now.UnixMilli(), expected.token, expected.tag, expected.env).Scan(&outcome, &tok, &tag, &env)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return startTarget{}, false, nil
+	}
+	if err != nil {
+		return startTarget{}, false, err
+	}
+	if outcome != "sending" {
+		return startTarget{}, false, nil
+	}
+	return startTarget{device: expected.device, token: tok, tag: tag, env: env}, true, nil
 }
 
 type channelRow struct {
@@ -945,7 +1099,11 @@ func (s *Service) runCountdownChannel(ctx context.Context, j countdownJob) error
 				done = "superseded"
 				return nil
 			}
-			payload = countdowns.UpdatePayload(now, row.EndsAt, false)
+			st, err := publishStampInTx(ctx, tx, row, row.EndsAt, false, now, false)
+			if err != nil {
+				return err
+			}
+			payload = countdowns.UpdatePayload(st.End, st.Zero, st.W)
 		case "zero":
 			switch {
 			case row.State == "ended":
@@ -961,14 +1119,22 @@ func (s *Service) runCountdownChannel(ctx context.Context, j countdownJob) error
 					return err
 				}
 			}
-			payload = countdowns.UpdatePayload(now, row.EndsAt, true)
+			st, err := publishStampInTx(ctx, tx, row, row.EndsAt, true, now, false)
+			if err != nil {
+				return err
+			}
+			payload = countdowns.UpdatePayload(st.End, st.Zero, st.W)
 		case "end":
 			if row.State == "running" && zeroReached {
 				if _, err := tx.Exec(ctx, `UPDATE countdowns SET state = 'ended' WHERE key = $1`, key); err != nil {
 					return err
 				}
 			}
-			payload = countdowns.EndPayload(now, row.EndsAt, zeroReached)
+			st, err := publishStampInTx(ctx, tx, row, row.EndsAt, zeroReached, now, false)
+			if err != nil {
+				return err
+			}
+			payload = countdowns.EndPayload(now, st.End, st.Zero, st.W)
 		}
 		return nil
 	})
@@ -1039,11 +1205,12 @@ func (s *Service) runCountdownChannel(ctx context.Context, j countdownJob) error
 func (s *Service) runCountdownPurge(ctx context.Context, j countdownJob) error {
 	now := s.now()
 	var c channelRow
+	var key *string
 	var channel *string
 	var ended *time.Time
 	var expires time.Time
-	err := s.Pool.QueryRow(ctx, `SELECT id, environment, channel_id, ended_at, expires_at FROM countdown_channels WHERE id = $1`, *j.Channel).
-		Scan(&c.id, &c.env, &channel, &ended, &expires)
+	err := s.Pool.QueryRow(ctx, `SELECT id, key, environment, channel_id, ended_at, expires_at FROM countdown_channels WHERE id = $1`, *j.Channel).
+		Scan(&c.id, &key, &c.env, &channel, &ended, &expires)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil // the job went with the row
 	}
@@ -1062,8 +1229,12 @@ func (s *Service) runCountdownPurge(ctx context.Context, j countdownJob) error {
 		if !expires.After(now) {
 			expires = now.Add(time.Hour)
 		}
+		st, _, err := s.publishCountdownStamp(ctx, key, now, false, now, false)
+		if err != nil {
+			return err
+		}
 		res, err := bc.Broadcast(ctx, apns.Environment(c.env), s.PushTopic,
-			apns.Broadcast{Channel: c.channel, Priority: 10, Expiration: expires, Payload: countdowns.EndPayload(now, now, false)})
+			apns.Broadcast{Channel: c.channel, Priority: 10, Expiration: expires, Payload: countdowns.EndPayload(now, st.End, st.Zero, st.W)})
 		if err == nil {
 			if err := s.countPushes(ctx, nil, "channel_pushes", 1); err != nil {
 				return err

@@ -150,8 +150,10 @@ install secret failing closed), **`null`** clears it (Live Activities turned off
 removal, the restore step, an APNs 410 on either token, or another device row taking over the push
 token or activity token. An APNs 410 (or `BadDeviceToken`, `DeviceTokenNotForTopic`) on a
 push-to-start clears only `activity_token` and `activity_tag`, and only if the stored token is still
-the one that failed. A target with an `activity_token` and no `activity_tag` is skipped with outcome
-`no_tag` and gets no push. The app sends both at every `pushToStartTokenUpdates` yield, at sign-in
+the one that failed. A device with an `activity_token` and no `activity_tag` is not picked as a
+target at bundle accept (it gets the normal message push and spends no start quota); if its tag is
+cleared before the start runs, the send-time guard skips it with outcome `no_tag` and sends no push.
+The app sends both at every `pushToStartTokenUpdates` yield, at sign-in
 and at device registration (omitting both if the per-install secret cannot be read, leaving stored
 values untouched); Sign Out erases the install secret so a new sign-in registers a new tag.
 
@@ -446,10 +448,10 @@ recipients while 8,000 channels are live (Apple allows 10,000 per environment).
 
 **Fan-out.** The push-to-start goes to every device the bundle itself was addressed to, of an
 account other than the sender's, whose account would get a push for a `normal` message now
-(accepted, not muted, not blocked either way, not banned), that has an `activity_token`. For those
-devices the message's own push is **passive** (list only, no sound, §13); everyone else gets the
-message's push as usual. No recipient device with a token: the countdown is recorded (for its
-changes and quotas) and nothing is sent.
+(accepted, not muted, not blocked either way, not banned), that has both an `activity_token` and an
+`activity_tag`. For those devices the message's own push is **passive** (list only, no sound, §13);
+everyone else gets the message's push as usual. No qualifying recipient device: the countdown is
+recorded (for its changes and quotas) and nothing is sent.
 
 ### Locks and the accepting transaction
 
@@ -1074,17 +1076,20 @@ alerts; 0 otherwise), `apns-topic` (the environment's bundle id).
 
 **Countdown pushes** (tier B, §5 "Countdowns"; Apple pages read 2026-12-09, cited in
 `server/internal/countdowns` and `server/internal/apns`). Nothing in them is user content: `c` is
-the countdown key, `a` the recipient account's opaque `activity_tag`, `o` the origin (`"p"` for
+the countdown key, `a` the recipient device's opaque `activity_tag`, `o` the origin (`"p"` for
 pushed), `e` the end (server Unix seconds), `z` zero reached (`0` or `1`, always present), and `w`
-the publish stamp in whole Unix seconds (`w == aps.timestamp` on every push).
+the monotonic publish stamp in whole Unix seconds (`w == aps.timestamp` on every push). One stamp
+names one published `(e, z)` content, kept on the `countdowns` row (`published_e`, `published_z`,
+`published_w`): re-publishing the same `(e, z)` (including retries and starts) reuses `published_w`,
+and publishing a different `(e, z)` takes `max(now in whole seconds, published_w + 1)`.
 
 | Push | Where | Headers | `aps` |
 |---|---|---|---|
-| Push-to-start, one per target device | `/3/device/<activity_token>` on the device's environment | `apns-push-type: liveactivity`, `apns-topic: <bundle id>.push-type.liveactivity`, `apns-priority: 10`, `apns-expiration`: the end (an offline phone never starts one that is over) | `timestamp` (`w`, now), `event: "start"`, `content-state` `{"e": <end, Unix s>, "z": 0, "w": <now, Unix s>}`, `stale-date` (the end), `attributes-type: "CountdownActivityAttributes"`, `attributes` `{"c": <key>, "a": <activity_tag>, "o": "p"}`, `alert` `{"title": {"loc-key": "COUNTDOWN"}, "body": {"loc-key": "COUNTDOWN"}}` (no `sound`), `input-push-channel`: the channel |
+| Push-to-start, one per target device | `/3/device/<activity_token>` on the device's environment | `apns-push-type: liveactivity`, `apns-topic: <bundle id>.push-type.liveactivity`, `apns-priority: 10`, `apns-expiration`: the end (an offline phone never starts one that is over) | `timestamp` (`w`), `event: "start"`, `content-state` `{"e": <end, Unix s>, "z": 0|1, "w": <w>}` (the current published content, allocated on first publish), `stale-date` (the end), `attributes-type: "CountdownActivityAttributes"`, `attributes` `{"c": <key>, "a": <activity_tag>, "o": "p"}`, `alert` `{"title": {"loc-key": "COUNTDOWN"}, "body": {"loc-key": "COUNTDOWN"}}` (no `sound`), `input-push-channel`: the channel |
 | Channel create, once per countdown and environment used | `POST /1/apps/<bundle id>/channels` on `api-manage-broadcast[.sandbox].push.apple.com` (2196 production, 2195 sandbox) | provider token | body `{"message-storage-policy": 1, "push-type": "LiveActivity"}`; 201 with `apns-channel-id` |
-| +5 Min | `POST /4/broadcasts/apps/<bundle id>` on the device push host (UNVERIFIED host, see `apns.go`) | `apns-channel-id`, `apns-push-type: liveactivity`, `apns-priority: 10`, `apns-expiration`: the start + 8 h | `timestamp` (`w`, now), `event: "update"`, `content-state` `{"e": <new end>, "z": 0, "w": <now>}`, `stale-date` |
-| Zero | same, at the end (moved by each +5; dropped at cancel, replacement, unsend, account deletion) | same | `timestamp` (`w`, now), `event: "update"`, `content-state` `{"e": <end>, "z": 1, "w": <now>}` (drawn "Now") |
-| End | same, 15 min after zero, or at once after a cancel, replacement or unsend | same | `timestamp` (`w`, now), `event: "end"`, `content-state` `{"e": <end>, "z": 0|1, "w": <now>}` (`"z": 1` when zero was reached, `0` otherwise), `dismissal-date`: now |
+| +5 Min | `POST /4/broadcasts/apps/<bundle id>` on the device push host (UNVERIFIED host, see `apns.go`) | `apns-channel-id`, `apns-push-type: liveactivity`, `apns-priority: 10`, `apns-expiration`: the start + 8 h | `timestamp` (`w`), `event: "update"`, `content-state` `{"e": <new end>, "z": 0, "w": <w>}`, `stale-date` |
+| Zero | same, at the end (moved by each +5; dropped at cancel, replacement, unsend, account deletion) | same | `timestamp` (`w`), `event: "update"`, `content-state` `{"e": <end>, "z": 1, "w": <w>}` (drawn "Now") |
+| End | same, 15 min after zero, or at once after a cancel, replacement or unsend | same | `timestamp` (`w`), `event: "end"`, `content-state` `{"e": <end>, "z": 0|1, "w": <w>}` (`"z": 1` when zero was reached, `0` otherwise), `dismissal-date`: now |
 | Channel delete | `DELETE /1/apps/<bundle id>/channels` with `apns-channel-id` | provider token | 204. At the start + 8 h (the sweep), or at once after the end when the sender's account is deleted |
 | Channel list | `GET /1/apps/<bundle id>/all-channels` | provider token | every 6 h (`countdown_reconcile`): a channel APNs holds that the database does not know is deleted (a crash between its creation and its row). Assumes no other server uses this bundle id |
 

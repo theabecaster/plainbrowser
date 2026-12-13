@@ -261,20 +261,24 @@ type channelAPS struct {
 
 // StartPayload is the push-to-start [PUSH]: event "start", "attributes-type",
 // "attributes" ({"c": key, "a": tag, "o": "p"}), "content-state"
-// ({"e": end, "z": 0, "w": now}), "stale-date" (the end), a required "alert"
+// ({"e": end, "z": 0|1, "w": w}), "stale-date" (the end), a required "alert"
 // (loc-key, no "sound" key, so no sound is asked for; whether iOS then plays
 // its default is device check C3), and "input-push-channel" (iOS 18) so later
 // updates come on the channel.
 //
-// Per docs/research/chat-timer-plan.md §13.4 (lines 1069-1077) and §13.5
-// (lines 1209-1215, 1236-1240), w is the publisher's publish time in whole
-// Unix seconds and aps.timestamp equals w in every push.
-func StartPayload(now time.Time, key, tag string, end time.Time, channel string) []byte {
-	ts := now.Unix()
+// Per docs/research/chat-timer-plan.md §13.4 and §13.5 (The publisher), w is
+// the monotonic content stamp owned by the publisher (one stamp per published
+// (e, z), max(now, last + 1) when content changes, reused on retries and
+// starts) and aps.timestamp equals w in every push.
+func StartPayload(key, tag string, end time.Time, zero bool, w int64, channel string) []byte {
+	s := state{E: end.Unix(), W: w}
+	if zero {
+		s.Z = 1
+	}
 	b, _ := json.Marshal(struct {
 		APS startAPS `json:"aps"`
 	}{startAPS{
-		Timestamp: ts, Event: "start", ContentState: state{E: end.Unix(), Z: 0, W: ts}, StaleDate: end.Unix(),
+		Timestamp: w, Event: "start", ContentState: s, StaleDate: end.Unix(),
 		AttributesType: AttributesType, Attributes: startAttributes{C: key, A: tag, O: OriginPushed},
 		Alert:   alert{Title: locKey{AlertLocKey}, Body: locKey{AlertLocKey}},
 		Channel: channel,
@@ -283,35 +287,34 @@ func StartPayload(now time.Time, key, tag string, end time.Time, channel string)
 }
 
 // UpdatePayload is a channel update [PUSH]: event "update", "content-state"
-// {"e": end, "z": 0|1, "w": now}, "stale-date" the end. No alert (§5.3).
-// Per docs/research/chat-timer-plan.md §13.4 (lines 1069-1077) and §13.5
-// (lines 1209-1215, 1236-1240), w and aps.timestamp are both now.Unix().
-func UpdatePayload(now, end time.Time, zero bool) []byte {
-	ts := now.Unix()
-	s := state{E: end.Unix(), W: ts}
+// {"e": end, "z": 0|1, "w": w}, "stale-date" the end. No alert (§5.3).
+// Per docs/research/chat-timer-plan.md §13.4 and §13.5, w is the publisher's
+// monotonic content stamp and aps.timestamp equals w.
+func UpdatePayload(end time.Time, zero bool, w int64) []byte {
+	s := state{E: end.Unix(), W: w}
 	if zero {
 		s.Z = 1
 	}
 	b, _ := json.Marshal(struct {
 		APS channelAPS `json:"aps"`
-	}{channelAPS{Timestamp: ts, Event: "update", ContentState: s, StaleDate: end.Unix()}})
+	}{channelAPS{Timestamp: w, Event: "update", ContentState: s, StaleDate: end.Unix()}})
 	return b
 }
 
 // EndPayload is a channel end [PUSH]: event "end" with the final content
-// state ({"e": end, "z": 0|1, "w": now}) and a "dismissal-date" of now,
+// state ({"e": end, "z": 0|1, "w": w}) and a "dismissal-date" of now,
 // which removes it from the Lock Screen at once ("provide a date ... that's
-// in the past"). No alert. Per docs/research/chat-timer-plan.md §13.4
-// (lines 1069-1077) and §13.5 (lines 1209-1215, 1236-1240), w and
-// aps.timestamp are both now.Unix().
-func EndPayload(now, end time.Time, zero bool) []byte {
-	ts := now.Unix()
-	s := state{E: end.Unix(), W: ts}
+// in the past"). No alert. Per docs/research/chat-timer-plan.md §13.4 and
+// §13.5, w is the publisher's monotonic content stamp and aps.timestamp
+// equals w.
+func EndPayload(now, end time.Time, zero bool, w int64) []byte {
+	dismissal := now.Unix()
+	s := state{E: end.Unix(), W: w}
 	if zero {
 		s.Z = 1
 	}
 	b, _ := json.Marshal(struct {
 		APS channelAPS `json:"aps"`
-	}{channelAPS{Timestamp: ts, Event: "end", ContentState: s, Dismissal: &ts}})
+	}{channelAPS{Timestamp: w, Event: "end", ContentState: s, Dismissal: &dismissal}})
 	return b
 }

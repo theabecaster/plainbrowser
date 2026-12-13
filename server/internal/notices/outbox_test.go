@@ -255,3 +255,53 @@ func TestAReopeningAfterAPreviousBuildsBanIsCancelled(t *testing.T) {
 		}
 	}
 }
+
+// A moderation-notice APNs 410 clears activity_token, activity_token_at and
+// activity_tag alongside the alert push token, guarded by WHERE push_token = $2
+// so a concurrently refreshed token (and its activity fields) is kept.
+func TestOutboxTokenGoneClearsActivityFields(t *testing.T) {
+	e := newEnv(t)
+	ana := e.user("ana")
+	ben := e.user("ben")
+	now := e.clock.Now()
+	const (
+		anaActTok = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+		anaActTag = "anaTag_0123456789abcdef"
+		benActTok = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+		benActTag = "benTag_0123456789abcdef"
+		benNewTok = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+	)
+	e.exec(`UPDATE devices SET activity_token = $2, activity_token_at = $3, activity_tag = $4 WHERE device_id = $1`,
+		ana.device, anaActTok, now, anaActTag)
+	e.exec(`UPDATE devices SET activity_token = $2, activity_token_at = $3, activity_tag = $4 WHERE device_id = $1`,
+		ben.device, benActTok, now, benActTag)
+
+	e.push.SetRespond(func(i int, env apns.Environment, n apns.Notification) (apns.Result, error) {
+		return apns.Result{Status: 410, Reason: "Unregistered"}, nil
+	})
+	e.mustOps("ban", "@ana", "--rule", "3", "--reason", "account")
+	e.clock.Advance(10 * time.Minute)
+	e.runJob("mod_notices")
+
+	if got := e.count(`SELECT count(*) FROM devices WHERE device_id = $1
+		AND push_token IS NULL AND push_environment IS NULL AND push_secret IS NULL AND NOT push_filtering
+		AND activity_token IS NULL AND activity_token_at IS NULL AND activity_tag IS NULL`, ana.device); got != 1 {
+		t.Fatalf("ana device after 410: expected all push and activity fields cleared, matched %d rows", got)
+	}
+
+	// Guard check: if the device's push_token changed before the 410 cleanup
+	// runs, neither push_token nor the activity fields are cleared.
+	e.push.SetRespond(func(i int, env apns.Environment, n apns.Notification) (apns.Result, error) {
+		e.exec(`UPDATE devices SET push_token = $2 WHERE device_id = $1`, ben.device, benNewTok)
+		return apns.Result{Status: 410, Reason: "Unregistered"}, nil
+	})
+	e.mustOps("ban", "@ben", "--rule", "3", "--reason", "account")
+	e.clock.Advance(10 * time.Minute)
+	e.runJob("mod_notices")
+
+	if got := e.count(`SELECT count(*) FROM devices WHERE device_id = $1
+		AND push_token = $2 AND activity_token = $3 AND activity_token_at IS NOT NULL AND activity_tag = $4`,
+		ben.device, benNewTok, benActTok, benActTag); got != 1 {
+		t.Fatalf("ben device after guarded 410: expected refreshed token and activity fields kept, matched %d rows", got)
+	}
+}

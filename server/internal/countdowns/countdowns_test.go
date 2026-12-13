@@ -73,6 +73,9 @@ func TestMemberShapes(t *testing.T) {
 func TestPayloads(t *testing.T) {
 	now := time.Unix(1796400000, 0)
 	end := now.Add(20 * time.Minute)
+	w := now.Unix()
+	bumpedW := now.Unix() + 1
+	reusedW := now.Unix() - 5
 	const (
 		key     = "2IjN394M6ZDurAcUIrF4gA"
 		tag     = "acctTag_0123456789abcd"
@@ -83,40 +86,56 @@ func TestPayloads(t *testing.T) {
 		got       []byte
 		want      string
 		wantZ     float64
+		wantW     float64
 		wantStart bool
 	}{
 		{
 			name: "start",
-			got:  StartPayload(now, key, tag, end, channel),
+			got:  StartPayload(key, tag, end, false, w, channel),
 			want: `{"aps":{"timestamp":1796400000,"event":"start","content-state":{"e":1796401200,"z":0,"w":1796400000},"stale-date":1796401200,` +
 				`"attributes-type":"CountdownActivityAttributes","attributes":{"c":"2IjN394M6ZDurAcUIrF4gA","a":"acctTag_0123456789abcd","o":"p"},` +
 				`"alert":{"title":{"loc-key":"COUNTDOWN"},"body":{"loc-key":"COUNTDOWN"}},"input-push-channel":"dHN0LXNyY2gtY2hubA=="}}`,
 			wantZ:     0,
+			wantW:     float64(w),
+			wantStart: true,
+		},
+		{
+			name: "start_after_update_zero",
+			got:  StartPayload(key, tag, end, true, bumpedW, channel),
+			want: `{"aps":{"timestamp":1796400001,"event":"start","content-state":{"e":1796401200,"z":1,"w":1796400001},"stale-date":1796401200,` +
+				`"attributes-type":"CountdownActivityAttributes","attributes":{"c":"2IjN394M6ZDurAcUIrF4gA","a":"acctTag_0123456789abcd","o":"p"},` +
+				`"alert":{"title":{"loc-key":"COUNTDOWN"},"body":{"loc-key":"COUNTDOWN"}},"input-push-channel":"dHN0LXNyY2gtY2hubA=="}}`,
+			wantZ:     1,
+			wantW:     float64(bumpedW),
 			wantStart: true,
 		},
 		{
 			name:  "update_running",
-			got:   UpdatePayload(now, end, false),
+			got:   UpdatePayload(end, false, w),
 			want:  `{"aps":{"timestamp":1796400000,"event":"update","content-state":{"e":1796401200,"z":0,"w":1796400000},"stale-date":1796401200}}`,
 			wantZ: 0,
+			wantW: float64(w),
 		},
 		{
 			name:  "update_zero",
-			got:   UpdatePayload(now, end, true),
-			want:  `{"aps":{"timestamp":1796400000,"event":"update","content-state":{"e":1796401200,"z":1,"w":1796400000},"stale-date":1796401200}}`,
+			got:   UpdatePayload(end, true, bumpedW),
+			want:  `{"aps":{"timestamp":1796400001,"event":"update","content-state":{"e":1796401200,"z":1,"w":1796400001},"stale-date":1796401200}}`,
 			wantZ: 1,
+			wantW: float64(bumpedW),
 		},
 		{
 			name:  "end_cancelled",
-			got:   EndPayload(now, end, false),
-			want:  `{"aps":{"timestamp":1796400000,"event":"end","content-state":{"e":1796401200,"z":0,"w":1796400000},"dismissal-date":1796400000}}`,
+			got:   EndPayload(now, end, false, bumpedW),
+			want:  `{"aps":{"timestamp":1796400001,"event":"end","content-state":{"e":1796401200,"z":0,"w":1796400001},"dismissal-date":1796400000}}`,
 			wantZ: 0,
+			wantW: float64(bumpedW),
 		},
 		{
-			name:  "end_zero",
-			got:   EndPayload(now, end, true),
-			want:  `{"aps":{"timestamp":1796400000,"event":"end","content-state":{"e":1796401200,"z":1,"w":1796400000},"dismissal-date":1796400000}}`,
+			name:  "end_zero_reused_stamp",
+			got:   EndPayload(now, end, true, reusedW),
+			want:  `{"aps":{"timestamp":1796399995,"event":"end","content-state":{"e":1796401200,"z":1,"w":1796399995},"dismissal-date":1796400000}}`,
 			wantZ: 1,
+			wantW: float64(reusedW),
 		},
 	}
 	for _, tc := range cases {
@@ -142,8 +161,8 @@ func TestPayloads(t *testing.T) {
 			if z, ok := cs["z"].(float64); !ok || z != tc.wantZ {
 				t.Fatalf("z = %#v, want %v", cs["z"], tc.wantZ)
 			}
-			if w, ok := cs["w"].(float64); !ok || w != aps["timestamp"].(float64) {
-				t.Fatalf("w = %#v, timestamp = %#v", cs["w"], aps["timestamp"])
+			if gotW, ok := cs["w"].(float64); !ok || gotW != tc.wantW || gotW != aps["timestamp"].(float64) {
+				t.Fatalf("w = %#v, timestamp = %#v, want %v", cs["w"], aps["timestamp"], tc.wantW)
 			}
 			if tc.wantStart {
 				attrs := aps["attributes"].(map[string]any)

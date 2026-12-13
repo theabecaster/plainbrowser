@@ -429,7 +429,7 @@ launch.
   bubble shows "Ended" once its end passes (a cancel stored as plain text in the gap cannot be
   recovered).
   Migrations `0039_countdowns.sql` (0039, the next free number after messages' 0038_comment_mentions) and `0040_countdown_activity_tag.sql`: `devices.activity_token`, `activity_token_at`, `activity_tag`, and a `countdowns` table (id, conversation,
-  sender account, ends_at, channel id, state, expires).
+  sender account, ends_at, channel id, state, expires, plus `published_e`, `published_z`, `published_w`).
 - **Capability.** Broadcast push notifications are enabled for the App ID on
   developer.apple.com (not in Xcode); channels are managed on `api-manage-broadcast.push.apple.com`
   (sandbox: `…sandbox…`) with the same provider token [CHAN].
@@ -460,7 +460,8 @@ launch.
   below Apple's 10,000 per environment. Undo Send of a countdown carries `{"key", "unsend": true}`.
 - **Fan-out.** Every device the bundle itself was addressed to (so never someone it excluded or
   who joined after) whose account would get a push for a `normal` message now (accepted, not
-  muted, not blocked), except every device of the sender's account, with an `activity_token`. The server
+  muted, not blocked), except every device of the sender's account, with both an `activity_token`
+  and an `activity_tag`. The server
   creates one broadcast channel for the countdown **per push environment** among its targets
   (sandbox, production; §13.5) with `message-storage-policy` 1 (the most recent
   message kept for offline devices, up to 8 h; [CHAN]), sends each device a push-to-start with
@@ -1204,7 +1205,7 @@ equals the fold at every `seq`.
   before `at`; at most 2 running per sender; no new channel above 8,000 live ones. **Admission is atomic across chats:** row 1 reads and counts these inside the bundle's transaction after taking, last and in this order, a transaction advisory lock on the sender and one on each candidate device in ascending id (locks nothing else takes), so two starts in different chats that share a sender or a device are counted one after the other and never both pass on the same free place. The channel limit is counted under one more such lock, per push environment, taken after those: it counts the pool's channels that are not yet deleted (free, leased, released, deleting, a creation in flight) plus every unpaid create debt.
 - **Qualifying devices**: every device the bundle itself was addressed to (never one it excluded or
   that joined later), whose account would get a push for a `normal` message now (accepted, not
-  muted, not blocked either way, not banned), never a device of the sender's account, whose latest registration lists `features` `countdown1`, with an activity token in the device's push environment, and with fewer than 2 countdowns started
+  muted, not blocked either way, not banned), never a device of the sender's account, whose latest registration lists `features` `countdown1`, with an `activity_token` and `activity_tag` in the device's push environment, and with fewer than 2 countdowns started
   there that are still running (not cancelled, replaced or unsent) and before their settle (L2). Their copy of the message's push is decided by their start's outcome (publisher step 3: passive when the start was accepted or is unknown, normal otherwise), so each gets one alert; every other device gets the message's push as today.
 - **Pushes**: every one carries `aps.timestamp` = the stamp `w` of the content it carries and `"w"`
   in that content (§13.4). **Every content, start, update and end alike, is `{"e", "z", "w"}`**:

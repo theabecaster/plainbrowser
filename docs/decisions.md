@@ -15462,6 +15462,18 @@ edge-case table with its three review rounds: docs/research/chat-timer-plan.md.
     omits both `activity_token` and `activity_tag` from `PUT /v1/devices/me/push` (leaving stored
     server values untouched, never sending `null`/`.clear`), starts no Live Activity card, arms no
     reminder, and never crashes.
+- **Countdown push stamps (2026-12-13).**
+  - **Chosen:** one monotonic stamp `w` per published `(e, z)` content, `w = max(now in whole
+    seconds, last + 1)` whenever `(e, z)` changes, kept on the `countdowns` row (`published_e`,
+    `published_z`, `published_w`, added in unreleased migration `0040_countdown_activity_tag.sql`,
+    all `NULL` until first publish). Every publish (start, update, zero, end, and purge) allocates
+    or reuses `w` through one helper inside a transaction locking the `countdowns` row
+    (`SELECT ... FOR UPDATE`); starts carry the current published `(e, z, w)` (allocating it on
+    first publish), and retries of the same `(e, z)` reuse `published_w`. Every push sets
+    `aps.timestamp == w == content-state.w` (while `end` keeps `dismissal-date` at `now`).
+  - **Reason:** deriving `w` directly from `now.Unix()` broke §13.4's one-stamp-one-content
+    invariant when two distinct contents were published within the same second, and caused retries
+    to mint new stamps for unchanged content.
 
 ## Share sheet: a card sized to its content (owner, 2026-12-09, share-sheet-design)
 

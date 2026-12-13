@@ -230,7 +230,7 @@ func TestCountdownFanOut(t *testing.T) {
 		n.Priority != 10 || !n.Expiration.Equal(end) || n.CollapseID != "" {
 		t.Fatalf("headers %+v", n)
 	}
-	want := string(countdowns.StartPayload(e.clock.Now(), key, activityTag(0x20), end, ch))
+	want := string(countdowns.StartPayload(key, activityTag(0x20), end, false, e.clock.Now().Unix(), ch))
 	if string(n.Payload) != want {
 		t.Fatalf("payload\n%s\n%s", n.Payload, want)
 	}
@@ -280,7 +280,7 @@ func TestCountdownZeroFollowsChanges(t *testing.T) {
 	e.cdRun()
 	bc := e.chanOps("broadcast")
 	if len(bc) != 1 || bc[0].Channel != ch || bc[0].B.Priority != 10 || !bc[0].B.Expiration.Equal(start.Add(8*time.Hour)) ||
-		string(bc[0].B.Payload) != string(countdowns.UpdatePayload(e.clock.Now(), end, false)) {
+		string(bc[0].B.Payload) != string(countdowns.UpdatePayload(end, false, e.clock.Now().Unix())) {
 		t.Fatalf("update %+v %s", bc, bc[0].B.Payload)
 	}
 	// The old zero passes quietly.
@@ -292,7 +292,7 @@ func TestCountdownZeroFollowsChanges(t *testing.T) {
 	e.clock.Set(end)
 	e.cdRun()
 	bc = e.chanOps("broadcast")
-	if len(bc) != 2 || string(bc[1].B.Payload) != string(countdowns.UpdatePayload(end, end, true)) {
+	if len(bc) != 2 || string(bc[1].B.Payload) != string(countdowns.UpdatePayload(end, true, end.Unix())) {
 		t.Fatalf("zero: %d %s", len(bc), bc[len(bc)-1].B.Payload)
 	}
 	if aps := apsOf(t, bc[1].B.Payload); aps["content-state"].(map[string]any)["z"] != float64(1) {
@@ -305,7 +305,7 @@ func TestCountdownZeroFollowsChanges(t *testing.T) {
 	e.clock.Set(end.Add(countdowns.Settle))
 	e.cdRun()
 	bc = e.chanOps("broadcast")
-	if len(bc) != 3 || string(bc[2].B.Payload) != string(countdowns.EndPayload(e.clock.Now(), end, true)) {
+	if len(bc) != 3 || string(bc[2].B.Payload) != string(countdowns.EndPayload(e.clock.Now(), end, true, end.Unix())) {
 		t.Fatalf("end: %d %s", len(bc), bc[len(bc)-1].B.Payload)
 	}
 	if aps := apsOf(t, bc[2].B.Payload); aps["event"] != "end" || aps["dismissal-date"] != float64(e.clock.Now().Unix()) {
@@ -782,6 +782,7 @@ func TestCountdownStoredFieldsInventory(t *testing.T) {
 		"countdown_usage.channel_calls", "countdown_usage.skipped",
 		"countdowns.key", "countdowns.conversation_id", "countdowns.sender", "countdowns.seq", "countdowns.at", "countdowns.duration_s",
 		"countdowns.extensions", "countdowns.ends_at", "countdowns.state", "countdowns.pushes", "countdowns.expires_at",
+		"countdowns.published_e", "countdowns.published_z", "countdowns.published_w",
 		"devices.activity_token", "devices.activity_token_at", "devices.activity_tag",
 		"sent_bundles.countdown",
 	}

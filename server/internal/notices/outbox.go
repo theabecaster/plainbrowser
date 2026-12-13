@@ -275,9 +275,11 @@ func (s *Service) sendStep(ctx context.Context, o outRow, mark bool) error {
 		return err
 	})
 	// A token APNs called gone is forgotten after the commit, only if it is
-	// still the one used (no device lock while the decision is held).
+	// still the one used (no device lock while the decision is held). The
+	// activity token and tag follow the push token's environment, so they go too.
 	for _, g := range tokensGone {
-		if _, err := s.Pool.Exec(ctx, `UPDATE devices SET push_token = NULL, push_environment = NULL, push_secret = NULL, push_filtering = false
+		if _, err := s.Pool.Exec(ctx, `UPDATE devices SET push_token = NULL, push_environment = NULL, push_secret = NULL, push_filtering = false,
+			activity_token = NULL, activity_token_at = NULL, activity_tag = NULL
 			WHERE device_id = $1 AND push_token = $2`, g.device, g.token); err != nil {
 			s.Log.Error("mod notices", slog.String("kind", "token_gone"))
 		}

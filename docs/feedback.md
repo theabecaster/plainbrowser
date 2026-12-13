@@ -26,6 +26,12 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   the countdown plan (§13.9, "Follow-up: option B"): the server sends the zero reminder as a push,
   the notification extension drops it unless this account still answered In or Late, and residual
   R1 closes.
+- **Countdowns push (L2.5) review notes, 2026-12-13:** Codex round 1 flagged a rolling-deploy
+  overlap where an old server build claims countdown jobs or clears push tokens without clearing
+  `activity_tag`. Not fixed now: production stands at migration 0038 (`origin/server-prod`
+  f42fad961, checked against its migrations folder), and that build has no countdown code or
+  `activity_token` column, so no old countdown worker exists; the first deploy of `0039` + `0040` ships both together. Revisit only if
+  a build with `0039` but not `0040` ever reaches production.
 
 - **Site Comments: empty-page paging budget stops before a visible page (lead, comment-mentions
   review round 55, 2026-12-12):** Automatic top-level paging stops after its page budget when the

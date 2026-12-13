@@ -351,6 +351,73 @@ func (e *cdEnv) sendCountdownBundle(conv ids.ID, memHash [32]byte, sender *cdUse
 	return key, e.call("POST", "/v1/bundles", sender.token, body)
 }
 
+// sendCountdownChangeBundle posts a valid countdown_change message bundle
+// addressed to sender and recipients.
+func (e *cdEnv) sendCountdownChangeBundle(conv ids.ID, memHash [32]byte, sender *cdUser, recipients []*cdUser, change map[string]any) cdResp {
+	e.t.Helper()
+	clientID := ids.NewV7(e.clock.Now())
+	var encKey [32]byte
+	encKey[0] = 9
+	ct := make([]byte, 272)
+	envs := make([]protocol.Envelope, 0, 1+len(recipients))
+	envs = append(envs, protocol.Envelope{
+		Device: sender.device, Prekey: sender.prekey,
+		Class: protocol.ClassSelf, Notify: protocol.NotifyNone, Enc: encKey, CT: ct,
+	})
+	for _, r := range recipients {
+		envs = append(envs, protocol.Envelope{
+			Device: r.device, Prekey: r.prekey,
+			Class: protocol.ClassMessage, Notify: protocol.NotifyNormal, Enc: encKey, CT: ct,
+		})
+	}
+	pb := protocol.Bundle{
+		ClientID:          clientID,
+		Conversation:      conv,
+		MembershipVersion: 1,
+		MembershipHash:    memHash,
+		Envelopes:         envs,
+	}
+	if !pb.Canonical() {
+		e.t.Fatal("non-canonical test bundle")
+	}
+	bh := pb.Hash()
+	wireEnvs := make([]map[string]any, len(pb.Envelopes))
+	for i, env := range pb.Envelopes {
+		cls, ntf := "message", "normal"
+		if env.Class == protocol.ClassSelf {
+			cls, ntf = "self", "none"
+		}
+		wireEnvs[i] = map[string]any{
+			"device_id": env.Device,
+			"prekey_id": cdEnc.EncodeToString(env.Prekey[:]),
+			"class":     cls,
+			"notify":    ntf,
+			"enc":       cdEnc.EncodeToString(env.Enc[:]),
+			"ct":        cdEnc.EncodeToString(env.CT),
+		}
+	}
+	body := map[string]any{
+		"client_id":          clientID,
+		"conversation_id":    conv,
+		"membership_version": 1,
+		"membership_hash":    cdEnc.EncodeToString(memHash[:]),
+		"excluded":           []ids.ID{},
+		"hash":               cdEnc.EncodeToString(bh[:]),
+		"envelopes":          wireEnvs,
+		"countdown_change":   change,
+	}
+	return e.call("POST", "/v1/bundles", sender.token, body)
+}
+
+func cdAPS(t *testing.T, payload []byte) map[string]any {
+	t.Helper()
+	var top map[string]any
+	if err := json.Unmarshal(payload, &top); err != nil {
+		t.Fatal(err)
+	}
+	return top["aps"].(map[string]any)
+}
+
 func TestPutPushActivityTagTriStateAndValidation(t *testing.T) {
 	e := newCDEnv(t)
 	u := e.user("alice")
@@ -594,7 +661,10 @@ func TestActivityTagClearPaths(t *testing.T) {
 func TestCountdownStartNoTagOutcomeAndPayload(t *testing.T) {
 	ctx := context.Background()
 
-	t.Run("mixed_tagged_and_untagged", func(t *testing.T) {
+	// F1: a device with activity_token but no activity_tag is NOT picked as a
+	// target at bundle accept: it uses no start quota and gets the normal
+	// (non-passive) message push.
+	t.Run("untagged_at_accept_not_targeted_normal_push_no_quota", func(t *testing.T) {
 		e := newCDEnv(t)
 		alice, bob, carol := e.user("alice"), e.user("bob"), e.user("carol")
 		bobTok := strings.Repeat("88", 32)
@@ -612,11 +682,52 @@ func TestCountdownStartNoTagOutcomeAndPayload(t *testing.T) {
 		if r.Status != http.StatusOK || r.Body["countdown"] != "accepted" {
 			t.Fatalf("bundle: %d %s", r.Status, r.Raw)
 		}
+		if n := e.count(`SELECT count(*) FROM countdown_targets WHERE key = $1 AND device_id = $2`, key, carol.device); n != 0 {
+			t.Fatalf("untagged carol became a target: %d", n)
+		}
+		if n := e.count(`SELECT count(*) FROM countdown_targets WHERE key = $1 AND device_id = $2`, key, bob.device); n != 1 {
+			t.Fatalf("tagged bob missing from targets: %d", n)
+		}
+		if n := e.count(`SELECT count(*) FROM countdown_device_starts WHERE device_id = $1`, carol.device); n != 0 {
+			t.Fatalf("untagged carol consumed start quota: %d", n)
+		}
+		if n := e.count(`SELECT count(*) FROM countdown_device_starts WHERE device_id = $1`, bob.device); n != 1 {
+			t.Fatalf("bob start quota count = %d, want 1", n)
+		}
+
+		// Alert message pushes: Carol gets the normal active push (with sound);
+		// Bob gets passive (his push-to-start carries the one alert).
+		if n, err := e.app.Devs.PushOnce(ctx); err != nil || n != 2 {
+			t.Fatalf("PushOnce: n=%d err=%v", n, err)
+		}
+		var bobAlert, carolAlert *apnstest.Sent
+		for i := range e.push.Sent() {
+			s := e.push.Sent()[i]
+			if s.N.PushType != "alert" {
+				continue
+			}
+			switch s.N.Token {
+			case bob.pushToken:
+				bobAlert = &s
+			case carol.pushToken:
+				carolAlert = &s
+			}
+		}
+		if bobAlert == nil || carolAlert == nil {
+			t.Fatalf("missing alert pushes: bob=%v carol=%v", bobAlert != nil, carolAlert != nil)
+		}
+		bobAPS := cdAPS(t, bobAlert.N.Payload)
+		if bobAPS["interruption-level"] != "passive" || bobAPS["sound"] != nil {
+			t.Fatalf("bob message push not passive: %s", bobAlert.N.Payload)
+		}
+		carolAPS := cdAPS(t, carolAlert.N.Payload)
+		if carolAPS["interruption-level"] != "active" || carolAPS["sound"] != "default" {
+			t.Fatalf("untagged carol message push not normal active: %s", carolAlert.N.Payload)
+		}
+		e.push.Reset()
+
 		if n, err := e.app.Devs.CountdownOnce(ctx); err != nil || n != 1 {
 			t.Fatalf("CountdownOnce: n=%d err=%v", n, err)
-		}
-		if out := e.str(`SELECT outcome FROM countdown_targets WHERE key = $1 AND device_id = $2`, key, carol.device); out != "no_tag" {
-			t.Fatalf("carol outcome = %s, want no_tag", out)
 		}
 		if out := e.str(`SELECT outcome FROM countdown_targets WHERE key = $1 AND device_id = $2`, key, bob.device); out != "sent" {
 			t.Fatalf("bob outcome = %s, want sent", out)
@@ -625,11 +736,7 @@ func TestCountdownStartNoTagOutcomeAndPayload(t *testing.T) {
 		if len(sent) != 1 || sent[0].N.Token != bobTok {
 			t.Fatalf("sent = %d pushes, want 1 to bob", len(sent))
 		}
-		var top map[string]any
-		if err := json.Unmarshal(sent[0].N.Payload, &top); err != nil {
-			t.Fatal(err)
-		}
-		aps := top["aps"].(map[string]any)
+		aps := cdAPS(t, sent[0].N.Payload)
 		attrs := aps["attributes"].(map[string]any)
 		if len(attrs) != 3 || attrs["c"] != key || attrs["a"] != bobTag || attrs["o"] != countdowns.OriginPushed {
 			t.Fatalf("attributes = %#v", attrs)
@@ -640,7 +747,7 @@ func TestCountdownStartNoTagOutcomeAndPayload(t *testing.T) {
 		}
 	})
 
-	t.Run("only_untagged_sends_nothing_and_creates_no_channel", func(t *testing.T) {
+	t.Run("only_untagged_at_accept_no_targets_no_jobs_normal_push", func(t *testing.T) {
 		e := newCDEnv(t)
 		alice, carol := e.user("alice"), e.user("carol")
 		if r := e.putPush(carol, "production", map[string]any{"activity_token": strings.Repeat("aa", 32)}); r.Status != http.StatusNoContent {
@@ -650,6 +757,50 @@ func TestCountdownStartNoTagOutcomeAndPayload(t *testing.T) {
 		key, r := e.sendCountdownBundle(conv, memHash, alice, []*cdUser{carol}, 600)
 		if r.Status != http.StatusOK || r.Body["countdown"] != "accepted" {
 			t.Fatalf("bundle: %d %s", r.Status, r.Raw)
+		}
+		if n := e.count(`SELECT count(*) FROM countdown_targets WHERE key = $1`, key); n != 0 {
+			t.Fatalf("targets = %d, want 0", n)
+		}
+		if n := e.count(`SELECT count(*) FROM countdown_device_starts WHERE device_id = $1`, carol.device); n != 0 {
+			t.Fatalf("quota rows = %d, want 0", n)
+		}
+		if n := e.count(`SELECT count(*) FROM countdown_jobs WHERE key = $1`, key); n != 0 {
+			t.Fatalf("jobs = %d, want 0", n)
+		}
+		if n, err := e.app.Devs.CountdownOnce(ctx); err != nil || n != 0 {
+			t.Fatalf("CountdownOnce: n=%d err=%v, want 0", n, err)
+		}
+		if len(e.push.Ops()) != 0 {
+			t.Fatalf("expected 0 channel ops, got %d", len(e.push.Ops()))
+		}
+		if n, err := e.app.Devs.PushOnce(ctx); err != nil || n != 1 {
+			t.Fatalf("PushOnce: n=%d err=%v, want 1", n, err)
+		}
+		sent := e.push.Sent()
+		if len(sent) != 1 || sent[0].N.Token != carol.pushToken {
+			t.Fatalf("sent = %d, want 1 alert push to carol", len(sent))
+		}
+		carolAPS := cdAPS(t, sent[0].N.Payload)
+		if carolAPS["interruption-level"] != "active" || carolAPS["sound"] != "default" {
+			t.Fatalf("carol alert push not normal active: %s", sent[0].N.Payload)
+		}
+	})
+
+	// Defence-in-depth: if activity_tag is cleared after bundle accept and
+	// before runCountdownStart runs, the send-time no_tag guard still catches it.
+	t.Run("tag_cleared_after_accept_hits_no_tag_guard", func(t *testing.T) {
+		e := newCDEnv(t)
+		alice, carol := e.user("alice"), e.user("carol")
+		if r := e.putPush(carol, "production", map[string]any{"activity_token": strings.Repeat("aa", 32), "activity_tag": "carolTag_0123456789"}); r.Status != http.StatusNoContent {
+			t.Fatalf("put carol: %d", r.Status)
+		}
+		conv, memHash := e.createGroup(alice, carol)
+		key, r := e.sendCountdownBundle(conv, memHash, alice, []*cdUser{carol}, 600)
+		if r.Status != http.StatusOK || r.Body["countdown"] != "accepted" {
+			t.Fatalf("bundle: %d %s", r.Status, r.Raw)
+		}
+		if r := e.putPush(carol, "production", map[string]any{"activity_tag": nil}); r.Status != http.StatusNoContent {
+			t.Fatalf("clear carol tag: %d", r.Status)
 		}
 		if n, err := e.app.Devs.CountdownOnce(ctx); err != nil || n != 1 {
 			t.Fatalf("CountdownOnce: n=%d err=%v", n, err)
@@ -704,7 +855,11 @@ func TestCountdownStartLeftMemberIneligibleAndNotTargeted(t *testing.T) {
 		}
 	})
 
-	// (b) Left before the bundle -> never a target in countdown_targets and no APNs request.
+	// (b) Left before the bundle -> addressing the former member fails the
+	// bundle at the HTTP boundary (409 devices_changed), and the accepted
+	// bundle for remaining members never targets Carol. Direct candidate-level
+	// verification of applyCountdown's m.state = 'accepted' predicate lives in
+	// TestApplyCountdownExcludesNonAcceptedAndFormerMembers.
 	t.Run("left_before_bundle_never_targeted", func(t *testing.T) {
 		e := newCDEnv(t)
 		alice, bob, carol := e.user("alice"), e.user("bob"), e.user("carol")
@@ -716,11 +871,22 @@ func TestCountdownStartLeftMemberIneligibleAndNotTargeted(t *testing.T) {
 		if r := e.putPush(carol, "production", map[string]any{"activity_token": carolTok, "activity_tag": "carolTag"}); r.Status != http.StatusNoContent {
 			t.Fatalf("put carol: %d", r.Status)
 		}
-		// Carol left before Alice sends the countdown bundle (only Alice and Bob remain in conversation_members).
-		conv, memHash := e.createGroup(alice, bob)
+		// Carol was a member when addressed, then left before accept.
+		conv, memHash := e.createGroup(alice, bob, carol)
+		e.exec(`DELETE FROM conversation_members WHERE conversation_id = $1 AND account_id = $2`, conv, carol.id)
 		e.exec(`INSERT INTO former_members (conversation_id, account_id, through_version, removed_at) VALUES ($1, $2, 1, $3)`,
 			conv, carol.id, e.clock.Now().Add(-time.Minute))
 
+		// Addressing former member Carol is rejected at accept.
+		staleKey, staleResp := e.sendCountdownBundle(conv, memHash, alice, []*cdUser{bob, carol}, 600)
+		if staleResp.Status != http.StatusConflict {
+			t.Fatalf("stale bundle addressing former member: got %d (%s), want 409", staleResp.Status, staleResp.Raw)
+		}
+		if n := e.count(`SELECT count(*) FROM countdown_targets WHERE key = $1`, staleKey); n != 0 {
+			t.Fatalf("rejected bundle created targets: %d", n)
+		}
+
+		// Re-addressed to current members only: accepted, Bob only.
 		key, r := e.sendCountdownBundle(conv, memHash, alice, []*cdUser{bob}, 600)
 		if r.Status != http.StatusOK || r.Body["countdown"] != "accepted" {
 			t.Fatalf("bundle: %d %s", r.Status, r.Raw)
@@ -812,4 +978,422 @@ func TestCountdownStartPerDeviceTagsForOneAccount(t *testing.T) {
 			t.Fatalf("server logs contain %q", secret)
 		}
 	}
+}
+
+// F3: runCountdownStart re-checks membership, device status, activity_token,
+// activity_tag and push_environment inside the per-target claim statement.
+// A leave, token takeover, token rotation or sign-out between the initial read
+// and the claim yields no APNs push-to-start request.
+func TestCountdownStartClaimRechecksEligibilityAndToken(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("leave_between_read_and_claim", func(t *testing.T) {
+		e := newCDEnv(t)
+		alice, bob := e.user("alice"), e.user("bob")
+		bobTok := strings.Repeat("31", 32)
+		if r := e.putPush(bob, "production", map[string]any{"activity_token": bobTok, "activity_tag": "bobTag_leave"}); r.Status != http.StatusNoContent {
+			t.Fatalf("put bob: %d", r.Status)
+		}
+		conv, memHash := e.createGroup(alice, bob)
+		key, r := e.sendCountdownBundle(conv, memHash, alice, []*cdUser{bob}, 600)
+		if r.Status != http.StatusOK || r.Body["countdown"] != "accepted" {
+			t.Fatalf("bundle: %d %s", r.Status, r.Raw)
+		}
+		hooked := false
+		e.push.SetChannelRespond(func(i int, op apnstest.ChannelOp) (apns.Result, error) {
+			if op.Kind == "create" {
+				hooked = true
+				e.exec(`DELETE FROM conversation_members WHERE conversation_id = $1 AND account_id = $2`, conv, bob.id)
+				e.exec(`INSERT INTO former_members (conversation_id, account_id, through_version, removed_at) VALUES ($1, $2, 2, $3)`,
+					conv, bob.id, e.clock.Now())
+				return apns.Result{Status: 201}, nil
+			}
+			return apns.Result{Status: 200}, nil
+		})
+		if n, err := e.app.Devs.CountdownOnce(ctx); err != nil || n != 1 {
+			t.Fatalf("CountdownOnce: n=%d err=%v", n, err)
+		}
+		if !hooked {
+			t.Fatal("channel create hook did not run")
+		}
+		if len(e.push.Sent()) != 0 {
+			t.Fatalf("expected 0 APNs pushes after leave before claim, got %d", len(e.push.Sent()))
+		}
+		if out := e.str(`SELECT outcome FROM countdown_targets WHERE key = $1 AND device_id = $2`, key, bob.device); out != "ineligible" {
+			t.Fatalf("outcome = %s, want ineligible", out)
+		}
+	})
+
+	t.Run("token_takeover_between_read_and_claim", func(t *testing.T) {
+		e := newCDEnv(t)
+		alice, bob, carol := e.user("alice"), e.user("bob"), e.user("carol")
+		sharedTok := strings.Repeat("32", 32)
+		if r := e.putPush(bob, "production", map[string]any{"activity_token": sharedTok, "activity_tag": "bobTag_takeover"}); r.Status != http.StatusNoContent {
+			t.Fatalf("put bob: %d", r.Status)
+		}
+		conv, memHash := e.createGroup(alice, bob)
+		key, r := e.sendCountdownBundle(conv, memHash, alice, []*cdUser{bob}, 600)
+		if r.Status != http.StatusOK || r.Body["countdown"] != "accepted" {
+			t.Fatalf("bundle: %d %s", r.Status, r.Raw)
+		}
+		hooked := false
+		e.push.SetChannelRespond(func(i int, op apnstest.ChannelOp) (apns.Result, error) {
+			if op.Kind == "create" {
+				hooked = true
+				// Carol registers Bob's activity_token on her own device (token takeover).
+				if resp := e.putPush(carol, "production", map[string]any{"activity_token": sharedTok, "activity_tag": "carolTag_takeover"}); resp.Status != http.StatusNoContent {
+					t.Errorf("carol takeover putPush: %d %s", resp.Status, resp.Raw)
+				}
+				return apns.Result{Status: 201}, nil
+			}
+			return apns.Result{Status: 200}, nil
+		})
+		if n, err := e.app.Devs.CountdownOnce(ctx); err != nil || n != 1 {
+			t.Fatalf("CountdownOnce: n=%d err=%v", n, err)
+		}
+		if !hooked {
+			t.Fatal("channel create hook did not run")
+		}
+		if len(e.push.Sent()) != 0 {
+			t.Fatalf("expected 0 APNs pushes after token takeover before claim, got %d", len(e.push.Sent()))
+		}
+		if out := e.str(`SELECT outcome FROM countdown_targets WHERE key = $1 AND device_id = $2`, key, bob.device); out != "no_token" {
+			t.Fatalf("outcome = %s, want no_token", out)
+		}
+	})
+
+	t.Run("token_rotated_between_read_and_claim", func(t *testing.T) {
+		e := newCDEnv(t)
+		alice, bob := e.user("alice"), e.user("bob")
+		tok1 := strings.Repeat("33", 32)
+		tok2 := strings.Repeat("34", 32)
+		if r := e.putPush(bob, "production", map[string]any{"activity_token": tok1, "activity_tag": "bobTag_1"}); r.Status != http.StatusNoContent {
+			t.Fatalf("put bob: %d", r.Status)
+		}
+		conv, memHash := e.createGroup(alice, bob)
+		key, r := e.sendCountdownBundle(conv, memHash, alice, []*cdUser{bob}, 600)
+		if r.Status != http.StatusOK || r.Body["countdown"] != "accepted" {
+			t.Fatalf("bundle: %d %s", r.Status, r.Raw)
+		}
+		e.push.SetChannelRespond(func(i int, op apnstest.ChannelOp) (apns.Result, error) {
+			if op.Kind == "create" {
+				if resp := e.putPush(bob, "production", map[string]any{"activity_token": tok2, "activity_tag": "bobTag_2"}); resp.Status != http.StatusNoContent {
+					t.Errorf("bob rotate putPush: %d %s", resp.Status, resp.Raw)
+				}
+				return apns.Result{Status: 201}, nil
+			}
+			return apns.Result{Status: 200}, nil
+		})
+		if n, err := e.app.Devs.CountdownOnce(ctx); err != nil || n != 1 {
+			t.Fatalf("CountdownOnce: n=%d err=%v", n, err)
+		}
+		if len(e.push.Sent()) != 0 {
+			t.Fatalf("expected 0 APNs pushes after token rotation before claim, got %d", len(e.push.Sent()))
+		}
+		if out := e.str(`SELECT outcome FROM countdown_targets WHERE key = $1 AND device_id = $2`, key, bob.device); out != "ineligible" {
+			t.Fatalf("outcome = %s, want ineligible", out)
+		}
+	})
+
+	t.Run("sign_out_between_read_and_claim", func(t *testing.T) {
+		e := newCDEnv(t)
+		alice, bob := e.user("alice"), e.user("bob")
+		if r := e.putPush(bob, "production", map[string]any{"activity_token": strings.Repeat("35", 32), "activity_tag": "bobTag_signout"}); r.Status != http.StatusNoContent {
+			t.Fatalf("put bob: %d", r.Status)
+		}
+		conv, memHash := e.createGroup(alice, bob)
+		key, r := e.sendCountdownBundle(conv, memHash, alice, []*cdUser{bob}, 600)
+		if r.Status != http.StatusOK || r.Body["countdown"] != "accepted" {
+			t.Fatalf("bundle: %d %s", r.Status, r.Raw)
+		}
+		e.push.SetChannelRespond(func(i int, op apnstest.ChannelOp) (apns.Result, error) {
+			if op.Kind == "create" {
+				e.exec(`UPDATE devices SET signed_out_at = $2 WHERE device_id = $1`, bob.device, e.clock.Now())
+				return apns.Result{Status: 201}, nil
+			}
+			return apns.Result{Status: 200}, nil
+		})
+		if n, err := e.app.Devs.CountdownOnce(ctx); err != nil || n != 1 {
+			t.Fatalf("CountdownOnce: n=%d err=%v", n, err)
+		}
+		if len(e.push.Sent()) != 0 {
+			t.Fatalf("expected 0 APNs pushes after sign-out before claim, got %d", len(e.push.Sent()))
+		}
+		if out := e.str(`SELECT outcome FROM countdown_targets WHERE key = $1 AND device_id = $2`, key, bob.device); out != "ineligible" {
+			t.Fatalf("outcome = %s, want ineligible", out)
+		}
+	})
+}
+
+// F4: monotonic publish stamps (§13.4, §13.5 The publisher): one stamp per
+// published (e, z), max(now, published_w + 1) when content changes, reused on
+// retries and starts, and used by the purge path too.
+func TestCountdownPublishStamps(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("same_second_different_contents_strictly_increasing_w", func(t *testing.T) {
+		e := newCDEnv(t)
+		alice, bob := e.user("alice"), e.user("bob")
+		if r := e.putPush(bob, "production", map[string]any{"activity_token": strings.Repeat("41", 32), "activity_tag": "bobTag_stamps"}); r.Status != http.StatusNoContent {
+			t.Fatalf("put bob: %d", r.Status)
+		}
+		conv, memHash := e.createGroup(alice, bob)
+		base := e.clock.Now().Unix()
+
+		key, r := e.sendCountdownBundle(conv, memHash, alice, []*cdUser{bob}, 600)
+		if r.Status != http.StatusOK || r.Body["countdown"] != "accepted" {
+			t.Fatalf("start bundle: %d %s", r.Status, r.Raw)
+		}
+		if n, err := e.app.Devs.CountdownOnce(ctx); err != nil || n != 1 {
+			t.Fatalf("CountdownOnce start: n=%d err=%v", n, err)
+		}
+		startAPS := cdAPS(t, e.push.Sent()[0].N.Payload)
+		w0 := int64(startAPS["timestamp"].(float64))
+		cs0 := startAPS["content-state"].(map[string]any)
+		if w0 != base || int64(cs0["w"].(float64)) != w0 || int64(cs0["e"].(float64)) != base+600 {
+			t.Fatalf("start stamp: ts=%d cs=%#v want w=%d e=%d", w0, cs0, base, base+600)
+		}
+
+		// Two +5 extensions published in the exact same clock second (no clock advance).
+		r1 := e.sendCountdownChangeBundle(conv, memHash, alice, []*cdUser{bob}, map[string]any{"key": key, "add_s": 300})
+		if r1.Status != http.StatusOK || r1.Body["countdown"] != "accepted" {
+			t.Fatalf("extend 1: %d %s", r1.Status, r1.Raw)
+		}
+		if n, err := e.app.Devs.CountdownOnce(ctx); err != nil || n != 1 {
+			t.Fatalf("CountdownOnce update 1: n=%d err=%v", n, err)
+		}
+		r2 := e.sendCountdownChangeBundle(conv, memHash, alice, []*cdUser{bob}, map[string]any{"key": key, "add_s": 300})
+		if r2.Status != http.StatusOK || r2.Body["countdown"] != "accepted" {
+			t.Fatalf("extend 2: %d %s", r2.Status, r2.Raw)
+		}
+		if n, err := e.app.Devs.CountdownOnce(ctx); err != nil || n != 1 {
+			t.Fatalf("CountdownOnce update 2: n=%d err=%v", n, err)
+		}
+
+		var broadcasts []apnstest.ChannelOp
+		for _, op := range e.push.Ops() {
+			if op.Kind == "broadcast" {
+				broadcasts = append(broadcasts, op)
+			}
+		}
+		if len(broadcasts) != 2 {
+			t.Fatalf("broadcasts = %d, want 2", len(broadcasts))
+		}
+		aps1 := cdAPS(t, broadcasts[0].B.Payload)
+		aps2 := cdAPS(t, broadcasts[1].B.Payload)
+		w1 := int64(aps1["timestamp"].(float64))
+		w2 := int64(aps2["timestamp"].(float64))
+		cs1 := aps1["content-state"].(map[string]any)
+		cs2 := aps2["content-state"].(map[string]any)
+		if w1 != w0+1 || int64(cs1["w"].(float64)) != w1 || int64(cs1["e"].(float64)) != base+900 {
+			t.Fatalf("update 1: ts=%d cs=%#v want w=%d e=%d", w1, cs1, w0+1, base+900)
+		}
+		if w2 != w1+1 || int64(cs2["w"].(float64)) != w2 || int64(cs2["e"].(float64)) != base+1200 {
+			t.Fatalf("update 2: ts=%d cs=%#v want w=%d e=%d", w2, cs2, w1+1, base+1200)
+		}
+		if !(w0 < w1 && w1 < w2) {
+			t.Fatalf("stamps not strictly increasing: %d, %d, %d", w0, w1, w2)
+		}
+	})
+
+	t.Run("retry_same_content_reuses_w", func(t *testing.T) {
+		e := newCDEnv(t)
+		alice, bob := e.user("alice"), e.user("bob")
+		if r := e.putPush(bob, "production", map[string]any{"activity_token": strings.Repeat("42", 32), "activity_tag": "bobTag_retry"}); r.Status != http.StatusNoContent {
+			t.Fatalf("put bob: %d", r.Status)
+		}
+		conv, memHash := e.createGroup(alice, bob)
+		base := e.clock.Now().Unix()
+
+		// First start attempt fails retryably at base; retry at base+10s must reuse w=base.
+		e.push.SetRespond(func(i int, env apns.Environment, n apns.Notification) (apns.Result, error) {
+			if i == 1 {
+				return apns.Result{Status: 500, Reason: "InternalServerError"}, nil
+			}
+			return apns.Result{Status: 200}, nil
+		})
+		key, r := e.sendCountdownBundle(conv, memHash, alice, []*cdUser{bob}, 600)
+		if r.Status != http.StatusOK || r.Body["countdown"] != "accepted" {
+			t.Fatalf("start bundle: %d %s", r.Status, r.Raw)
+		}
+		if n, err := e.app.Devs.CountdownOnce(ctx); err != nil || n != 1 {
+			t.Fatalf("CountdownOnce start 1: n=%d err=%v", n, err)
+		}
+		e.clock.Advance(10 * time.Second)
+		if n, err := e.app.Devs.CountdownOnce(ctx); err != nil || n != 1 {
+			t.Fatalf("CountdownOnce start retry: n=%d err=%v", n, err)
+		}
+		sent := e.push.Sent()
+		if len(sent) != 2 {
+			t.Fatalf("start pushes = %d, want 2", len(sent))
+		}
+		s1, s2 := cdAPS(t, sent[0].N.Payload), cdAPS(t, sent[1].N.Payload)
+		if int64(s1["timestamp"].(float64)) != base || int64(s2["timestamp"].(float64)) != base ||
+			string(sent[0].N.Payload) != string(sent[1].N.Payload) {
+			t.Fatalf("start retry did not reuse stamp: first=%s retry=%s", sent[0].N.Payload, sent[1].N.Payload)
+		}
+
+		// First update broadcast fails retryably at base+10s; retry at base+20s must reuse w=base+10.
+		updateAt := e.clock.Now().Unix()
+		broadcastAttempts := 0
+		e.push.SetChannelRespond(func(i int, op apnstest.ChannelOp) (apns.Result, error) {
+			if op.Kind == "broadcast" {
+				broadcastAttempts++
+				if broadcastAttempts == 1 {
+					return apns.Result{Status: 500, Reason: "InternalServerError"}, nil
+				}
+				return apns.Result{Status: 200}, nil
+			}
+			return apns.Result{Status: 201}, nil
+		})
+		if resp := e.sendCountdownChangeBundle(conv, memHash, alice, []*cdUser{bob}, map[string]any{"key": key, "add_s": 300}); resp.Status != http.StatusOK || resp.Body["countdown"] != "accepted" {
+			t.Fatalf("extend: %d %s", resp.Status, resp.Raw)
+		}
+		if n, err := e.app.Devs.CountdownOnce(ctx); err != nil || n != 1 {
+			t.Fatalf("CountdownOnce update 1: n=%d err=%v", n, err)
+		}
+		e.clock.Advance(10 * time.Second)
+		if n, err := e.app.Devs.CountdownOnce(ctx); err != nil || n != 1 {
+			t.Fatalf("CountdownOnce update retry: n=%d err=%v", n, err)
+		}
+		var bcs []apnstest.ChannelOp
+		for _, op := range e.push.Ops() {
+			if op.Kind == "broadcast" {
+				bcs = append(bcs, op)
+			}
+		}
+		if len(bcs) != 2 {
+			t.Fatalf("broadcasts = %d, want 2", len(bcs))
+		}
+		b1, b2 := cdAPS(t, bcs[0].B.Payload), cdAPS(t, bcs[1].B.Payload)
+		if int64(b1["timestamp"].(float64)) != updateAt || int64(b2["timestamp"].(float64)) != updateAt ||
+			string(bcs[0].B.Payload) != string(bcs[1].B.Payload) {
+			t.Fatalf("update retry did not reuse stamp: first=%s retry=%s", bcs[0].B.Payload, bcs[1].B.Payload)
+		}
+	})
+
+	t.Run("start_after_update_carries_update_e_z_w", func(t *testing.T) {
+		e := newCDEnv(t)
+		alice, bob, carol, dave := e.user("alice"), e.user("bob"), e.user("carol"), e.user("dave")
+		bobTok := strings.Repeat("43", 32)
+		carolTok := strings.Repeat("44", 32)
+		daveTok := strings.Repeat("45", 32)
+		if r := e.putPush(bob, "production", map[string]any{"activity_token": bobTok, "activity_tag": "bobTag_u"}); r.Status != http.StatusNoContent {
+			t.Fatalf("put bob: %d", r.Status)
+		}
+		if r := e.putPush(carol, "production", map[string]any{"activity_token": carolTok, "activity_tag": "carolTag_u"}); r.Status != http.StatusNoContent {
+			t.Fatalf("put carol: %d", r.Status)
+		}
+		if r := e.putPush(dave, "production", map[string]any{"activity_token": daveTok, "activity_tag": "daveTag_u"}); r.Status != http.StatusNoContent {
+			t.Fatalf("put dave: %d", r.Status)
+		}
+		conv, memHash := e.createGroup(alice, bob, carol, dave)
+		base := e.clock.Now().Unix()
+		key, r := e.sendCountdownBundle(conv, memHash, alice, []*cdUser{bob, carol, dave}, 600)
+		if r.Status != http.StatusOK || r.Body["countdown"] != "accepted" {
+			t.Fatalf("start bundle: %d %s", r.Status, r.Raw)
+		}
+		// Hold Carol and Dave so Bob's start completes first and creates the channel.
+		e.exec(`UPDATE countdown_targets SET outcome = 'hold' WHERE key = $1 AND device_id IN ($2, $3)`, key, carol.device, dave.device)
+		if n, err := e.app.Devs.CountdownOnce(ctx); err != nil || n != 1 {
+			t.Fatalf("CountdownOnce initial start: n=%d err=%v", n, err)
+		}
+		// Publish an update (+5) in the same second -> published (e=base+900, z=0, w=base+1).
+		if resp := e.sendCountdownChangeBundle(conv, memHash, alice, []*cdUser{bob, carol, dave}, map[string]any{"key": key, "add_s": 300}); resp.Status != http.StatusOK || resp.Body["countdown"] != "accepted" {
+			t.Fatalf("extend: %d %s", resp.Status, resp.Raw)
+		}
+		if n, err := e.app.Devs.CountdownOnce(ctx); err != nil || n != 1 {
+			t.Fatalf("CountdownOnce update: n=%d err=%v", n, err)
+		}
+		e.push.Reset()
+
+		// Advance clock well past the update's stamp and run a start for Carol:
+		// Carol must carry the update's exact (e=base+900, z=0, w=base+1).
+		e.clock.Advance(30 * time.Second)
+		e.exec(`UPDATE countdown_targets SET outcome = 'retry' WHERE key = $1 AND device_id = $2`, key, carol.device)
+		e.exec(`INSERT INTO countdown_jobs (key, kind, due_at, expires_at) VALUES ($1, 'start', $2, $3)`,
+			key, e.clock.Now(), e.clock.Now().Add(time.Hour))
+		if n, err := e.app.Devs.CountdownOnce(ctx); err != nil || n != 1 {
+			t.Fatalf("CountdownOnce carol start: n=%d err=%v", n, err)
+		}
+		sent := e.push.Sent()
+		if len(sent) != 1 || sent[0].N.Token != carolTok {
+			t.Fatalf("carol start pushes = %d, want 1", len(sent))
+		}
+		caps := cdAPS(t, sent[0].N.Payload)
+		ccs := caps["content-state"].(map[string]any)
+		wantE := base + 900
+		wantW := base + 1
+		if int64(caps["timestamp"].(float64)) != wantW || int64(ccs["w"].(float64)) != wantW ||
+			int64(ccs["e"].(float64)) != wantE || int64(ccs["z"].(float64)) != 0 {
+			t.Fatalf("carol start after update: ts=%v cs=%#v want (e=%d, z=0, w=%d)", caps["timestamp"], ccs, wantE, wantW)
+		}
+
+		// Also verify z=1 is carried from published content when a start runs.
+		e.push.Reset()
+		e.clock.Advance(30 * time.Second)
+		wantWZ := wantW + 1
+		e.exec(`UPDATE countdowns SET published_z = 1, published_w = $2 WHERE key = $1`, key, wantWZ)
+		e.exec(`UPDATE countdown_targets SET outcome = 'retry' WHERE key = $1 AND device_id = $2`, key, dave.device)
+		e.exec(`INSERT INTO countdown_jobs (key, kind, due_at, expires_at) VALUES ($1, 'start', $2, $3)`,
+			key, e.clock.Now(), e.clock.Now().Add(time.Hour))
+		if n, err := e.app.Devs.CountdownOnce(ctx); err != nil || n != 1 {
+			t.Fatalf("CountdownOnce dave start: n=%d err=%v", n, err)
+		}
+		sent = e.push.Sent()
+		if len(sent) != 1 || sent[0].N.Token != daveTok {
+			t.Fatalf("dave start pushes = %d, want 1", len(sent))
+		}
+		daps := cdAPS(t, sent[0].N.Payload)
+		dcs := daps["content-state"].(map[string]any)
+		if int64(daps["timestamp"].(float64)) != wantWZ || int64(dcs["w"].(float64)) != wantWZ ||
+			int64(dcs["e"].(float64)) != wantE || int64(dcs["z"].(float64)) != 1 {
+			t.Fatalf("dave start after z=1 publish: ts=%v cs=%#v want (e=%d, z=1, w=%d)", daps["timestamp"], dcs, wantE, wantWZ)
+		}
+	})
+
+	t.Run("purge_uses_publish_stamp_helper", func(t *testing.T) {
+		e := newCDEnv(t)
+		alice, bob := e.user("alice"), e.user("bob")
+		if r := e.putPush(bob, "production", map[string]any{"activity_token": strings.Repeat("46", 32), "activity_tag": "bobTag_purge"}); r.Status != http.StatusNoContent {
+			t.Fatalf("put bob: %d", r.Status)
+		}
+		conv, memHash := e.createGroup(alice, bob)
+		base := e.clock.Now().Unix()
+		key, r := e.sendCountdownBundle(conv, memHash, alice, []*cdUser{bob}, 600)
+		if r.Status != http.StatusOK || r.Body["countdown"] != "accepted" {
+			t.Fatalf("start bundle: %d %s", r.Status, r.Raw)
+		}
+		if n, err := e.app.Devs.CountdownOnce(ctx); err != nil || n != 1 {
+			t.Fatalf("CountdownOnce start: n=%d err=%v", n, err)
+		}
+		// Queue a purge job in the exact same second while the channel still
+		// points at the countdown row: the helper must bump w to base+1.
+		var chanID int64
+		if err := e.app.Pool.QueryRow(ctx, `SELECT id FROM countdown_channels WHERE key = $1`, key).Scan(&chanID); err != nil {
+			t.Fatal(err)
+		}
+		e.exec(`INSERT INTO countdown_jobs (channel, kind, due_at, expires_at) VALUES ($1, 'purge', $2, $3)`,
+			chanID, e.clock.Now(), e.clock.Now().Add(time.Hour))
+		e.push.Reset()
+		if n, err := e.app.Devs.CountdownOnce(ctx); err != nil || n != 1 {
+			t.Fatalf("CountdownOnce purge: n=%d err=%v", n, err)
+		}
+		var bcs []apnstest.ChannelOp
+		for _, op := range e.push.Ops() {
+			if op.Kind == "broadcast" {
+				bcs = append(bcs, op)
+			}
+		}
+		if len(bcs) != 1 {
+			t.Fatalf("purge broadcasts = %d, want 1", len(bcs))
+		}
+		paps := cdAPS(t, bcs[0].B.Payload)
+		pcs := paps["content-state"].(map[string]any)
+		if paps["event"] != "end" || int64(paps["timestamp"].(float64)) != base+1 ||
+			int64(pcs["w"].(float64)) != base+1 || int64(pcs["e"].(float64)) != base ||
+			int64(paps["dismissal-date"].(float64)) != base {
+			t.Fatalf("purge payload: %s", bcs[0].B.Payload)
+		}
+	})
 }

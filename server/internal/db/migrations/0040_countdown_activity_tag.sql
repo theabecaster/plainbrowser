@@ -1,8 +1,8 @@
--- Countdowns, push-to-start account tag (docs/research/chat-timer-plan.md §5.3, §13.3, §13.5).
+-- Countdowns, push-to-start account tag and publisher stamps (docs/research/chat-timer-plan.md §5.3, §13.3, §13.4, §13.5).
 --
 -- NUMBER 0040, the next free number after 0039_countdowns.
 --
--- Additive only: the old build never reads or writes this column.
+-- Additive only: the old build never reads or writes these columns.
 
 SET LOCAL lock_timeout = '3s';
 
@@ -11,3 +11,10 @@ SET LOCAL lock_timeout = '3s';
 -- goes (sign-out, removal, DELETE push, an APNs 410 on either token, an environment change that
 -- clears activity_token, or token takeover by another device).
 ALTER TABLE devices ADD COLUMN activity_tag text;
+
+-- The last published content state (e, z) and its monotonic stamp w (§13.4, §13.5 The publisher).
+-- All three are NULL until the first publish. Re-publishing the same (e, z) reuses published_w;
+-- publishing a different (e, z) takes max(now, published_w + 1).
+ALTER TABLE countdowns ADD COLUMN published_e bigint;
+ALTER TABLE countdowns ADD COLUMN published_z smallint;
+ALTER TABLE countdowns ADD COLUMN published_w bigint;

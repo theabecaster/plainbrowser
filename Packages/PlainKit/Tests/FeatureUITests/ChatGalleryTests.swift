@@ -2071,6 +2071,17 @@ import UIKit
     @MainActor @Test func aLinkCoveredBeforeInfoHearsStartsNoDecode() async throws {
         let model = MessagesFixtureModel(.gallery)
         let chat = MessagesFixtureModel.GalleryConversation.crew
+        // Keep pictured links below the initial viewport and prefetch range so none starts
+        // decoding while uncovered before `host.covered` is set.
+        var history = model.messages(in: chat)
+        for index in 0..<30 {
+            history.append(ChatMessage(
+                id: UUID(), sender: model.me, isOwn: true,
+                text: "https://example.com/plain/\(index)",
+                date: model.now.addingTimeInterval(-300 + Double(index))
+            ))
+        }
+        model.replaceHistory(history, in: chat)
         let host = StubHost()
         host.hidesMedia = false
         try await withOpenInfo(model, chat, host: host) { controller, _ in
@@ -2090,10 +2101,12 @@ import UIKit
             let list = controller.collectionView!
             controller.view.layoutIfNeeded()
             list.layoutIfNeeded()
-            let scrollY = min(max(0, list.contentSize.height - list.bounds.height), list.contentOffset.y + list.bounds.height * 0.6)
-            list.contentOffset.y = scrollY
-            controller.view.layoutIfNeeded()
-            list.layoutIfNeeded()
+            if let firstPictured = links.filter({ $0.link?.thumb != nil || $0.link?.imageFile != nil }).max(by: { $0.date < $1.date }) {
+                for _ in 0..<4 {
+                    if controller.scrollToItemForTest(firstPictured.id) { break }
+                }
+                controller.scrollToItemForTest(firstPictured.id)
+            }
             #expect(controller.linkDecodesStartedForTest == beforeCover && controller.linkDecodes == 0, "covered in live visit: no decode starts")
             // Cover all pictured links (leaving plain links so scroll does not collapse) and tell Info,
             // then uncover: the uncovered visible links ask for their pictures.

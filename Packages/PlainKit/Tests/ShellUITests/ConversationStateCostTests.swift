@@ -72,9 +72,11 @@ import UIKit
     /// up to 2.1x within one size (the suites at 931a2b80c on the local slot beside other lanes'
     /// builds: a send 14.6 to 31.0 ms, an arrival with every side state 8.5 to 16.2), but the
     /// medians of seven at 3,000 against 60 stayed within 0.87x to 1.29x in all nine cases, over
-    /// two runs (931a2b80c, 7443e3576). Twice leaves 1.55 times that. One history walk on the main thread, building 3,000 messages' rows
-    /// (`walk`, 12 to 16 ms), is past the bound wherever the change at 60 costs less than the walk
-    /// (every arrival and the cut; not the send, 16.6 ms): each case prints `walk` and `teeth`.
+    /// two runs (931a2b80c, 7443e3576). Twice leaves 1.55 times that. One history walk on the main
+    /// thread, building 3,000 messages' rows (`walk`, 12 to 16 ms), is past the bound wherever the
+    /// change at 60 costs less than the walk — every arrival, the cut, and the send too, because
+    /// the send's window counts only the sending screen (the second window's share is measured by
+    /// `aMessageComingIn(.twoScreens)`): each case prints `walk` and `teeth`.
     static let flatFactor = 2.0
     /// Below this, a median at 60 counts as this much: noise is not a factor of nothing.
     private static let floorMs = 1.0
@@ -198,8 +200,7 @@ import UIKit
         controllers.allSatisfy { !$0.measureInFlight && !$0.measureQueuedForTests }
     }
 
-    private func quiet(_ screen: Screen) async throws {
-        let controllers = [screen.controller] + screen.others.map(\.0)
+    private func waitForMeasures(_ controllers: [ConversationViewController]) async {
         if !Self.isQuiet(controllers) {
             let waiter = EventWaiter()
             for controller in controllers {
@@ -212,9 +213,20 @@ import UIKit
             }
             #expect(settled, "the screen's measures ending did not happen")
         }
+    }
+
+    private func quiet(_ screen: Screen, others: Bool = true) async throws {
+        let controllers = others ? [screen.controller] + screen.others.map(\.0) : [screen.controller]
+        await waitForMeasures(controllers)
         // What follows the rows on the main thread (a read the change set off, a free) has no
         // event: the pause lets it run. No check here depends on time; the CPU it takes counts.
         try await Task.sleep(for: .milliseconds(30))
+    }
+
+    private func quietOthers(_ screen: Screen) async throws {
+        let controllers = screen.others.map(\.0)
+        guard !controllers.isEmpty else { return }
+        await waitForMeasures(controllers)
     }
 
     // MARK: The screen
@@ -451,7 +463,7 @@ import UIKit
                     controller.onRowsShownForTests = nil
                 }
                 let atBubble = max(afterSync, shownCPU ?? Self.cpu())
-                try await quiet(screen)
+                try await quiet(screen, others: false)
                 let end = Self.cpu()
                 loopPasses.stop(at: end)
                 let frees = ReleaseOffMainStats.snapshot
@@ -492,6 +504,7 @@ import UIKit
                 record.optimisticHopMs.append(stats.optimisticHopMs)
                 record.loadHopMs.append(stats.loadHopMs)
                 run.parts[size] = record
+                try await quietOthers(screen)
             }
             if recordWalks { run.walks.append(Self.walk(history)) }
         }

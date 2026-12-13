@@ -1111,24 +1111,29 @@ final class SidePaneDividerHandle: UIView {
 }
 
 #if DEBUG
-// MARK: - Measuring the drag (Debug builds, `-PlainMeasureDivider`)
+// MARK: - Measuring the drag and slide (Debug builds, `-PlainMeasureDivider`)
 
-/// Frame times while the divider moves, and the main thread's work per frame, logged as
-/// `[plain-measure]` lines for the perf proof (docs/research/resizable-pane.md, "Measured").
+/// Frame times while the divider or side pane moves, and the main thread's work per frame, logged
+/// as `[plain-measure]` lines for the perf proof (docs/research/resizable-pane.md, "Measured").
 /// `-PlainDividerLive` instead resizes the page's web view every frame, the way this avoids.
 @MainActor
 final class SidePaneDividerMeter {
-    static let isOn = ProcessInfo.processInfo.arguments.contains("-PlainMeasureDivider")
+    private static let isOnByArgument = ProcessInfo.processInfo.arguments.contains("-PlainMeasureDivider")
+    static var isOnForTests = false
+    static var isOn: Bool { isOnByArgument || isOnForTests }
     static let resizesLive = ProcessInfo.processInfo.arguments.contains("-PlainDividerLive")
+    private(set) static var lastReport: (workP95Ms: Double, workMaxMs: Double, frames: Int)?
     private static let logger = Logger(subsystem: Signposts.subsystem, category: "measure")
+    let name: String
     private var link: CADisplayLink?
     private var last: CFTimeInterval = 0
     private var intervals: [CFTimeInterval] = []
     private var work: [CFTimeInterval] = []
     private var nominal: CFTimeInterval = 1 / 120
 
-    init?(view: UIView) {
+    init?(view: UIView, name: String = "divider") {
         guard Self.isOn else { return nil }
+        self.name = name
         let link = CADisplayLink(target: Proxy(self), selector: #selector(Proxy.tick(_:)))
         link.preferredFrameRateRange = SpringDriver.frameRateRange
         link.add(to: .main, forMode: .common)
@@ -1143,6 +1148,11 @@ final class SidePaneDividerMeter {
 
     func record(work seconds: CFTimeInterval) { work.append(seconds) }
 
+    func cancel() {
+        link?.invalidate()
+        link = nil
+    }
+
     func report() {
         link?.invalidate()
         link = nil
@@ -1153,8 +1163,9 @@ final class SidePaneDividerMeter {
         let p95 = sortedWork.isEmpty ? 0 : sortedWork[min(sortedWork.count - 1, Int(Double(sortedWork.count) * 0.95))] * 1000
         let maxWork = (sortedWork.last ?? 0) * 1000
         let mode = Self.resizesLive ? "live" : "frozen"
+        Self.lastReport = (workP95Ms: p95, workMaxMs: maxWork, frames: intervals.count)
         Self.logger.notice("""
-            [plain-measure] divider \(mode, privacy: .public) frames \(self.intervals.count) long \(long) \
+            [plain-measure] \(self.name, privacy: .public) \(mode, privacy: .public) frames \(self.intervals.count) long \(long) \
             maxFrameMs \(String(format: "%.1f", maxFrame), privacy: .public) \
             workP95Ms \(String(format: "%.2f", p95), privacy: .public) workMaxMs \(String(format: "%.2f", maxWork), privacy: .public) \
             nominalMs \(String(format: "%.1f", self.nominal * 1000), privacy: .public)

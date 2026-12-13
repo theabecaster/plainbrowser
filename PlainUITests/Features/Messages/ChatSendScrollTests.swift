@@ -397,17 +397,23 @@ final class ChatSendScrollTests: XCTestCase {
         return nil
     }
 
-    /// Gives the composer field keyboard focus, retrying up to four coordinate taps. On a wide
+    /// Gives the composer field keyboard focus, retrying up to four taps. On a wide
     /// window the start page's search sheet holds the keyboard and taps over the side pane do not
     /// reach the field, so after a missed first tap the test closes it as `KeyboardReturnTests`
-    /// does (`SearchSheet.swift:628`, an app bug queued separately).
+    /// does (`SearchSheet.swift:628`, an app bug queued separately). It alternates coordinate and
+    /// element taps because each lands on one of the two inner-screen setups (resizable window,
+    /// real inner screen).
     private func focus(
         _ field: XCUIElement, in app: XCUIApplication,
         file: StaticString = #filePath, line: UInt = #line
     ) {
         if (field.value(forKey: "hasKeyboardFocus") as? Bool) == true { return }
         for attempt in 0..<4 {
-            tap(field, in: app)
+            if attempt.isMultiple(of: 2) {
+                tap(field, in: app)
+            } else {
+                field.tap()
+            }
             let deadline = Date().addingTimeInterval(1.5)
             while Date() < deadline {
                 if (field.value(forKey: "hasKeyboardFocus") as? Bool) == true { return }

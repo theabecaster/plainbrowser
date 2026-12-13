@@ -2017,9 +2017,10 @@ struct AddressPillCollapseTests {
             let lastQueryPx: Int
             let checked: Int
             let missing: [String]
+            let maxMissingRun: Int
             var present: Int { checked - missing.count }
             var presentFraction: Double { checked > 0 ? Double(present) / Double(checked) : 0 }
-            var passes: Bool { checked >= 20 && presentFraction >= 0.8 }
+            var passes: Bool { checked >= 20 && presentFraction >= 0.8 && maxMissingRun <= 1 }
         }
         func lastInkedColumn(_ image: UIImage) -> Int? {
             let pixels = Self.gray(image)
@@ -2085,6 +2086,8 @@ struct AddressPillCollapseTests {
             let bandPx = max(1, Int((2 * scale).rounded()))
             var checked = 0
             var missing: [String] = []
+            var missingRun = 0
+            var maxMissingRun = 0
             var x = firstQueryPx
             while x <= lastQueryPx {
                 let xEnd = min(lastQueryPx + 1, x + bandPx)
@@ -2102,16 +2105,67 @@ struct AddressPillCollapseTests {
                     if gotInk < required {
                         missing.append(String(format: "x %.1f..%.1f: got %.3f < %.3f (ref %.3f, alpha %.2f)",
                                               CGFloat(x) / scale, CGFloat(xEnd) / scale, gotInk, required, refInk, fallbackAlpha))
+                        missingRun += 1
+                        maxMissingRun = max(maxMissingRun, missingRun)
+                    } else {
+                        missingRun = 0
                     }
                 }
                 x = xEnd
             }
-            return QueryBands(firstQueryPx: firstQueryPx, lastQueryPx: lastQueryPx, checked: checked, missing: missing)
+            return QueryBands(firstQueryPx: firstQueryPx, lastQueryPx: lastQueryPx, checked: checked, missing: missing, maxMissingRun: maxMissingRun)
         }
         let bands = try checkQuery(in: frame, validatePlacement: true)
         try #require(bands.checked >= 20, "at \(e): too few inked 2-pt query bands checked (\(bands.checked))")
         #expect(bands.passes,
-                "at \(e): Hebrew query missing ink in \(bands.missing.count) of \(bands.checked) 2-pt bands (\(Int((bands.presentFraction * 100).rounded()))% present): \(bands.missing.prefix(5))")
+                "at \(e): Hebrew query missing ink in \(bands.missing.count) of \(bands.checked) 2-pt bands (\(Int((bands.presentFraction * 100).rounded()))% present, max missing run \(bands.maxMissingRun)): \(bands.missing.prefix(5))")
+        // Shared-failure mutation: clearing a single interior word (or ~10% interior run when
+        // there are no spaces) of the production query's attributes before building the reference
+        // and rendering the frame must fail the consecutive missing-band run bound.
+        let shortWordBands: QueryBands = try {
+            let querySlice = (wideText.string as NSString).substring(with: NSRange(location: prefixLength, length: hostLength))
+            var wordRanges: [NSRange] = []
+            var wordStart: String.Index?
+            for idx in querySlice.indices {
+                if querySlice[idx].isWhitespace {
+                    if let start = wordStart {
+                        wordRanges.append(NSRange(start..<idx, in: querySlice))
+                        wordStart = nil
+                    }
+                } else if wordStart == nil {
+                    wordStart = idx
+                }
+            }
+            if let start = wordStart {
+                wordRanges.append(NSRange(start..<querySlice.endIndex, in: querySlice))
+            }
+            let localRange: NSRange
+            if wordRanges.count >= 3 {
+                localRange = wordRanges[wordRanges.count / 2]
+            } else {
+                let count = querySlice.count
+                let runLen = min(max(2, Int((Double(count) * 0.1).rounded())), max(1, count - 2))
+                let startOffset = min(max(1, Int((Double(count) * 0.45).rounded())), max(1, count - runLen - 1))
+                let start = querySlice.index(querySlice.startIndex, offsetBy: startOffset)
+                let end = querySlice.index(start, offsetBy: runLen)
+                localRange = NSRange(start..<end, in: querySlice)
+            }
+            let shortRange = NSRange(location: prefixLength + localRange.location, length: localRange.length)
+            let mutatedText = NSMutableAttributedString(attributedString: wideText)
+            mutatedText.addAttribute(.foregroundColor, value: UIColor.clear, range: shortRange)
+            wide.attributedText = mutatedText
+            wide.setNeedsDisplay()
+            wide.layer.displayIfNeeded()
+            defer {
+                wide.attributedText = wideText
+                wide.setNeedsDisplay()
+                wide.layer.displayIfNeeded()
+            }
+            let shortWordFrame = renderer.render(scale: scale)
+            return try checkQuery(in: shortWordFrame)
+        }()
+        #expect(!shortWordBands.passes,
+                "at \(e): column-band check passed a frame whose production query had an interior word cleared (\(shortWordBands.present) of \(shortWordBands.checked) bands present, max missing run \(shortWordBands.maxMissingRun))")
         // Shared-failure mutation: clearing the interior third of the production query's attributes
         // before building the reference and rendering the frame must fail the check.
         let transparentBands: QueryBands = try {

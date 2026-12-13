@@ -302,9 +302,13 @@ import UIKit
         #expect(model.summary(chat)?.hidesMedia == true)
         let host = StubHost()
         let controller = ChatInfoViewController(state: ChatInfoState(model: model, conversation: chat), host: host, onFold: nil)
-        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+        let window = makeWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
         window.rootViewController = controller
         window.makeKeyAndVisible()
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
         // The first page read and told to the visit: what follows checks what came of it, not a
         // pause (review code-10).
         try await until(controller, "the first page is read and noted", each: { controller.view.layoutIfNeeded() }) {
@@ -341,7 +345,6 @@ import UIKit
         host.shownByShowAll = []
         host.changed?()
         #expect(controller.listedMedia == itsItems)
-        window.isHidden = true
     }
 
     /// Info asks its host which items the visit needs and tells it only those: the host's own
@@ -359,13 +362,16 @@ import UIKit
         let filter = ChatGalleryNoteFilter(hidesMedia: false, known: [known])
         host.noteFilter = filter
         let (controller, window) = try await openInfo(model, chat, host: host)
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
         try await until(controller, "the visit is told") { !host.noted.isEmpty }
         let marks = model.summary(chat)?.hiddenMessageIDs ?? []
         // Loaded items the default would tell and the filter leaves out.
         try #require(!messages.subtracting(marks).subtracting([known]).isEmpty)
         #expect(host.noted.allSatisfy(filter.keeps), "only what the filter keeps")
         #expect(host.noted.contains { $0.message == known }, "the known one is told")
-        window.isHidden = true
     }
 
     struct TimedOut: Error { let what: String }
@@ -443,6 +449,15 @@ import UIKit
         required init?(coder: NSCoder) { fatalError() }
     }
 
+    @MainActor private func makeWindow(frame: CGRect) -> UIWindow {
+        if let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first {
+            let window = UIWindow(windowScene: scene)
+            window.frame = frame
+            return window
+        }
+        return UIWindow(frame: frame)
+    }
+
     /// Info over a window, its first page read, with nothing covered. The made-up store's
     /// pictures and files are written first: written later, they change the chat mid-test (a
     /// read again, an action held), which is not what the test is about (tier1-m: the first
@@ -452,11 +467,17 @@ import UIKit
         let controller = ChatInfoViewController(state: ChatInfoState(model: model, conversation: chat), host: host, onFold: nil)
         controller.shareSheetForTest = { ShareStandIn(item: $0) }
         controller.quickLookForTest = { QuickLookStandIn(url: $0) }
-        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+        let window = makeWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
         window.rootViewController = controller
         window.makeKeyAndVisible()
-        try await until(controller, "the first page is listed", each: { controller.view.layoutIfNeeded() }) {
-            !controller.listedForTest.isEmpty && !controller.readingForTest
+        do {
+            try await until(controller, "the first page is listed", each: { controller.view.layoutIfNeeded() }) {
+                !controller.listedForTest.isEmpty && !controller.readingForTest
+            }
+        } catch {
+            window.isHidden = true
+            window.rootViewController = nil
+            throw error
         }
         return (controller, window)
     }
@@ -494,7 +515,10 @@ import UIKit
         let host = StubHost()
         host.hidesMedia = false
         let (controller, window) = try await openInfo(model, chat, host: host)
-        defer { window.isHidden = true }
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
         let photo = try #require(controller.listedForTest.first { $0.media?.state == .ready && $0.media?.file != nil })
         var item = photo
         var saved: Bool?
@@ -547,7 +571,10 @@ import UIKit
         let host = StubHost()
         host.hidesMedia = false
         let (controller, window) = try await openInfo(model, chat, host: host)
-        defer { window.isHidden = true }
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
         let photos = controller.listedForTest.filter { $0.media?.state == .ready && $0.media?.file != nil }
         let first = try #require(photos.first)
         let second = try #require(photos.first { $0.message != first.message })
@@ -574,7 +601,10 @@ import UIKit
         let host = StubHost()
         host.hidesMedia = false
         let (controller, window) = try await openInfo(model, chat, host: host)
-        defer { window.isHidden = true }
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
         var unsent = Set<UUID>()
         // What each action was issued on, and the item's state then.
         let saves = SaveLog()
@@ -681,7 +711,10 @@ import UIKit
         let host = StubHost()
         host.hidesMedia = false
         let (controller, window) = try await openInfo(model, chat, host: host)
-        defer { window.isHidden = true }
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
         let openItem = try #require(controller.listedForTest.first {
             $0.media?.kind == .photo && $0.media?.state == .ready && $0.media?.file != nil && controller.cellForTest($0.id) != nil
         })
@@ -748,7 +781,10 @@ import UIKit
         let host = StubHost()
         host.hidesMedia = false
         let (controller, window) = try await openInfo(model, chat, host: host)
-        defer { window.isHidden = true }
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
         let remotePhoto = try #require(controller.listedForTest.first {
             $0.message == targetMessage && $0.media?.kind == .photo && $0.media?.state == .remote
         })
@@ -776,7 +812,10 @@ import UIKit
         let host = StubHost()
         host.hidesMedia = false
         let (controller, window) = try await openInfo(model, chat, host: host)
-        defer { window.isHidden = true }
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
         let firstPhoto = try #require(controller.listedForTest.first {
             $0.isPinned && $0.media?.state == .ready && $0.media?.file != nil
         })
@@ -829,6 +868,10 @@ import UIKit
             let host = StubHost()
             host.hidesMedia = false
             let (controller, window) = try await openInfo(model, chat, host: host)
+            defer {
+                window.isHidden = true
+                window.rootViewController = nil
+            }
             let media = controller.listedForTest.filter { $0.media != nil }
             // Save needs the photo here (its file), as the menu offers it only then.
             let item = try #require(media.first { $0.media?.state == .ready && $0.media?.file != nil })
@@ -889,7 +932,6 @@ import UIKit
                 #expect((model.galleryPins[chat]?.contains(item.id) ?? false) == !itemGoes, "\(what)")
             }
             controller.presentedViewController?.dismiss(animated: false)
-            window.isHidden = true
         }
     }
 
@@ -902,7 +944,10 @@ import UIKit
         let host = StubHost()
         host.hidesMedia = false
         let (controller, window) = try await openInfo(model, chat, host: host)
-        defer { window.isHidden = true }
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
         // The Links tab (an address is always here to share), one listed but not on screen.
         controller.pickForTest(.links)
         try await until(controller, "the Links tab is listed", each: { controller.view.layoutIfNeeded() }) {
@@ -928,7 +973,10 @@ import UIKit
         let host = StubHost()
         host.hidesMedia = false
         let (controller, window) = try await openInfo(model, chat, host: host)
-        defer { window.isHidden = true }
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
         controller.pickForTest(.links)
         let address = "https://alltrails.com/trail/tam"
         try await until(controller, "the chat's own link is listed", each: { controller.view.layoutIfNeeded() }) {
@@ -953,7 +1001,10 @@ import UIKit
         let host = StubHost()
         host.hidesMedia = false
         let (controller, window) = try await openInfo(model, chat, host: host)
-        defer { window.isHidden = true }
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
         controller.pickForTest(.links)
         let address = "https://alltrails.com/trail/tam"
         try await until(controller, "the chat's own link is listed", each: { controller.view.layoutIfNeeded() }) {
@@ -1010,6 +1061,7 @@ import UIKit
         defer {
             model.holdsGalleryReads = false
             window.isHidden = true
+            window.rootViewController = nil
         }
         controller.pickForTest(.links)
         try await until(controller, "the chat's link and card are listed", each: { controller.view.layoutIfNeeded() }) {
@@ -1053,6 +1105,7 @@ import UIKit
         #expect(host.openerTakenCount == 2)
         #expect(host.opened?.link.isCard == true)
         window.isHidden = true
+        window.rootViewController = nil
 
         // End-to-end through `MessagesViewController` + `ChatGalleryBridge` + `ConversationViewController`:
         // the link and post opens after Info closes go through `takeLateOpener`, never `onOpenLink`/`onOpenPost`.
@@ -1076,10 +1129,13 @@ import UIKit
                 }
             )
         }
-        let messagesWindow = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+        let messagesWindow = makeWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
         messagesWindow.rootViewController = messages
         messagesWindow.makeKeyAndVisible()
-        defer { messagesWindow.isHidden = true }
+        defer {
+            messagesWindow.isHidden = true
+            messagesWindow.rootViewController = nil
+        }
 
         let conversation = ConversationViewController(conversation: chat, model: model2, host: messages)
         conversation.loadViewIfNeeded()
@@ -1142,7 +1198,10 @@ import UIKit
         let host = StubHost()
         host.hidesMedia = false
         let (controller, window) = try await openInfo(model, chat, host: host)
-        defer { window.isHidden = true }
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
         let first = "https://alltrails.com/trail/tam", second = "https://example.org/route"
         controller.pickForTest(.links)
         try await until(controller, "the chat's own link is listed", each: { controller.view.layoutIfNeeded() }) {
@@ -1190,7 +1249,10 @@ import UIKit
         let host = StubHost()
         host.hidesMedia = false
         let (controller, window) = try await openInfo(model, chat, host: host)
-        defer { window.isHidden = true }
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
         let item = try #require(controller.listedForTest.first { $0.media?.state == .ready && $0.media?.file != nil })
         let other = try #require(controller.listedForTest.first { $0.message != item.message })
         controller.tapForTest(item.id)
@@ -1227,7 +1289,10 @@ import UIKit
         let host = StubHost()
         host.hidesMedia = false
         let (controller, window) = try await openInfo(model, chat, host: host)
-        defer { window.isHidden = true }
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
         controller.holdsLinkDecodesForTest = true
         controller.pickForTest(.links)
         try await until(controller, "the links are listed", each: { controller.view.layoutIfNeeded() }) {
@@ -1285,7 +1350,10 @@ import UIKit
         let host = StubHost()
         host.hidesMedia = false
         let (controller, window) = try await openInfo(model, chat, host: host)
-        defer { window.isHidden = true }
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
         if tab != .media { controller.pickForTest(tab) }
         try await until(controller, "the tab's first page", each: { controller.view.layoutIfNeeded() }) {
             controller.selectedTab == tab && !controller.listedForTest.isEmpty && !controller.readingForTest
@@ -1350,7 +1418,10 @@ import UIKit
         model.replaceHistory(history, in: chat)
 
         let (controller, window) = try await openInfo(model, chat, host: host)
-        defer { window.isHidden = true }
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
         controller.measuresLayoutForTest = true
 
         // Load most pages (~2,040+ items), leaving the tail pages so the first measured round
@@ -1583,6 +1654,7 @@ import UIKit
         defer {
             model.holdsGalleryReads = false
             window.isHidden = true
+            window.rootViewController = nil
         }
         var pages = 0
         while !controller.tabAtEndForTest {
@@ -1753,7 +1825,10 @@ import UIKit
         let host = StubHost()
         host.hidesMedia = false
         let (controller, window) = try await openInfo(model, chat, host: host)
-        defer { window.isHidden = true }
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
         try #require(!controller.tabAtEndForTest)
         let before = controller.listedForTest.count
         model.holdsGalleryReads = true
@@ -1783,7 +1858,10 @@ import UIKit
         let host = StubHost()
         host.hidesMedia = false
         let (controller, window) = try await openInfo(model, chat, host: host)
-        defer { window.isHidden = true }
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
         // Decodes wait before they begin, so they are under way when the links are covered.
         controller.holdsLinkDecodesForTest = true
         controller.pickForTest(.links)
@@ -1814,7 +1892,10 @@ import UIKit
         let host = StubHost()
         host.hidesMedia = false
         let (controller, window) = try await openInfo(model, chat, host: host)
-        defer { window.isHidden = true }
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
         controller.holdsLinkDecodesForTest = true
         controller.pickForTest(.links)
         try await until(controller, "the links are listed", each: { controller.view.layoutIfNeeded() }) {
@@ -1856,7 +1937,10 @@ import UIKit
         let host = StubHost()
         host.hidesMedia = false
         let (controller, window) = try await openInfo(model, chat, host: host)
-        defer { window.isHidden = true }
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
         controller.view.layoutIfNeeded()
         let item = try #require(controller.listedForTest.first {
             $0.media?.state == .ready && $0.media?.file != nil && controller.cellForTest($0.id) != nil
@@ -1883,6 +1967,7 @@ import UIKit
         defer {
             model.holdsGalleryReads = false
             window.isHidden = true
+            window.rootViewController = nil
         }
         let photos = controller.listedForTest.filter { $0.media?.state == .ready && $0.media?.file != nil }
         let kept = try #require(photos.first)
@@ -1911,7 +1996,10 @@ import UIKit
         let host = StubHost()
         host.hidesMedia = false
         let (controller, window) = try await openInfo(model, chat, host: host)
-        defer { window.isHidden = true }
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
         let photo = try #require(controller.listedForTest.first { $0.media?.state == .ready && $0.media?.file != nil })
         controller.shareForTest(photo.id)
         try await until(controller, "Share opens (\(controller.shareOutcomeForTest))") {
@@ -1933,6 +2021,7 @@ import UIKit
         defer {
             model.holdsGalleryReads = false
             window.isHidden = true
+            window.rootViewController = nil
         }
         controller.view.layoutIfNeeded()
         let visible = controller.listedForTest.filter {
@@ -1960,7 +2049,10 @@ import UIKit
         let host = StubHost()
         host.hidesMedia = false
         let (controller, window) = try await openInfo(model, chat, host: host)
-        defer { window.isHidden = true }
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
         let photo = try #require(controller.listedForTest.first { $0.media?.state == .ready && $0.media?.file != nil })
         controller.tapForTest(photo.id)
         try await until(controller, "the viewer opens") {
@@ -1986,7 +2078,10 @@ import UIKit
         let host = StubHost()
         host.hidesMedia = false
         let (controller, window) = try await openInfo(model, chat, host: host)
-        defer { window.isHidden = true }
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
         controller.holdsLinkDecodesForTest = true
         controller.pickForTest(.links)
         try await until(controller, "the links are listed", each: { controller.view.layoutIfNeeded() }) {

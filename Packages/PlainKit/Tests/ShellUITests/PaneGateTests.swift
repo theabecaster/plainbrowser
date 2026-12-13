@@ -2158,19 +2158,83 @@ import WebEngine
         #expect(!browser.sidePaneUI.takesOver)
         #expect(!browser.sidePaneUI.widthChoice.takesOver)
 
-        browser.sidePaneUI.set(requested: true, section: .messages, takesOver: true, cause: .user)
-        #expect(browser.sidePaneUI.takesOver)
-        let postOpener = takeLateOpener()
-        let postURL = URL(string: "https://example.com/gallery-current-post")!
-        postOpener.openPost(Self.sendPost(url: postURL, in: model))
-        await appOpener.waitForRequestCount(1)
-        appOpener.answerNext(false)
-        await Self.waitUntil { !browser.messagesUI.isOfferingCardToApp }
+        // Wide pane POST open: late opener with a current ticket must leave the pane and post
+        // viewer in the same state as a person's own `.user` card tap (`controller.onOpenPost`)
+        // from the same Full Width state.
+        struct PostPaneResult: Equatable {
+            let isRequested: Bool
+            let section: SidePaneSection
+            let takesOver: Bool
+            let widthChoiceTakesOver: Bool
+            let isShowingPostViewer: Bool
+            let viewerURL: URL?
+        }
+        func openWidePost(url: URL, expectedRequestCount: Int, viaLateOpener: Bool) async throws -> PostPaneResult {
+            let wide = try Self.makeBrowser()
+            let wideWindow = Self.makeWindow(frame: CGRect(x: 0, y: 0, width: 951, height: 669))
+            wide.traitOverrides.horizontalSizeClass = .regular
+            wide.traitOverrides.verticalSizeClass = .regular
+            wideWindow.rootViewController = wide
+            wideWindow.isHidden = false
+            defer {
+                wide.sidePaneUI.divider?.cancel(relayout: false)
+                wide.dismissPostViewer()
+                wide.dropWarmPostViewerPage("test")
+                wideWindow.isHidden = true
+                wideWindow.rootViewController = nil
+            }
 
-        #expect(browser.isShowingPostViewer)
-        #expect(browser.messagesUI.viewer.content?.url == postURL)
-        #expect(!browser.sidePaneUI.takesOver)
-        #expect(!browser.sidePaneUI.widthChoice.takesOver)
+            let tab = wide.session.tabs.newTab(url: URL(string: "https://example.com/initial")!)
+            wide.show(tab)
+            wide.updateDuoLayout()
+            wide.sidePaneUI.set(requested: true, section: .messages, restWidth: .narrow, takesOver: true, cause: .user)
+            wide.updateDuoLayout()
+            wide.view.layoutIfNeeded()
+            wide.messagesFollowLayout()
+            #expect(wide.isMessagesInPane)
+            #expect(wide.sidePaneUI.takesOver)
+            #expect(wide.sidePaneUI.widthChoice.takesOver)
+
+            let paneController = try #require(wide.makeMessagesController(style: .pane))
+            let post = Self.sendPost(url: url, in: model)
+            if viaLateOpener {
+                let take = try #require(paneController.takeLateOpener)
+                let postOpener = take()
+                postOpener.openPost(post)
+            } else {
+                let onOpenPost = try #require(paneController.onOpenPost)
+                onOpenPost(post)
+            }
+            await appOpener.waitForRequestCount(expectedRequestCount)
+            appOpener.answerNext(false)
+            await Self.waitUntil { !wide.messagesUI.isOfferingCardToApp }
+
+            return PostPaneResult(
+                isRequested: wide.sidePaneUI.isRequested,
+                section: wide.sidePaneUI.section,
+                takesOver: wide.sidePaneUI.takesOver,
+                widthChoiceTakesOver: wide.sidePaneUI.widthChoice.takesOver,
+                isShowingPostViewer: wide.isShowingPostViewer,
+                viewerURL: wide.messagesUI.viewer.content?.url
+            )
+        }
+
+        let postURL = URL(string: "https://example.com/gallery-current-post")!
+        let userPostState = try await openWidePost(url: postURL, expectedRequestCount: 1, viaLateOpener: false)
+        let latePostState = try await openWidePost(url: postURL, expectedRequestCount: 2, viaLateOpener: true)
+
+        #expect(userPostState.isShowingPostViewer)
+        #expect(userPostState.viewerURL == postURL)
+        #expect(userPostState.isRequested)
+        #expect(userPostState.section == .messages)
+        #expect(!userPostState.widthChoiceTakesOver)
+
+        #expect(latePostState.isRequested == userPostState.isRequested)
+        #expect(latePostState.section == userPostState.section)
+        #expect(latePostState.takesOver == userPostState.takesOver)
+        #expect(latePostState.widthChoiceTakesOver == userPostState.widthChoiceTakesOver)
+        #expect(latePostState.isShowingPostViewer == userPostState.isShowingPostViewer)
+        #expect(latePostState.viewerURL == userPostState.viewerURL)
 
         // Narrow phone surface: no newer request, so openLink opens the tab and closes Messages as today.
         let phone = try Self.makeBrowser()

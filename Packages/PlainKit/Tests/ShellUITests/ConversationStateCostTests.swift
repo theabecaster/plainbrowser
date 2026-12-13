@@ -293,6 +293,13 @@ import UIKit
         controller.scrollViewDidEndDragging(list, willDecelerate: false)
     }
 
+    private static func hasArrived(_ id: UUID, in controller: ConversationViewController) -> Bool {
+        // The newest held rows only: this check runs on the main thread, and a walk of 3,000
+        // held rows on each look would count as the screen's (the suites at 17d85fdce: 22 ms
+        // at 3,000 under an open menu, with the screen's own clocks near zero).
+        controller.indexByMessage[id] != nil || controller.rowsAfterMenu?.suffix(4).contains { $0.id.message == id } == true
+    }
+
     /// One message comes in; the main thread's CPU until it is handled (its row, or under an
     /// open menu its rows held) and the screen is quiet.
     private func arrival(_ screen: Screen, state: SideState, step: Int) async throws -> Double {
@@ -304,12 +311,18 @@ import UIKit
         let id = try #require(await screen.backend.receiveForTests(.text("Coffee after? \(step)"), in: Self.chatID))
         let arrived = try #require(UUID(uuidString: id))
         let controller = screen.controller
-        try await until("the arrival") {
-            // The newest held rows only: this poll runs on the main thread, and a walk of 3,000
-            // held rows on each look would count as the screen's (the suites at 17d85fdce: 22 ms
-            // at 3,000 under an open menu, with the screen's own clocks near zero).
-            controller.indexByMessage[arrived] != nil || controller.rowsAfterMenu?.suffix(4).contains { $0.id.message == arrived } == true
+        // The poll's own wake-ups grew with the arrival's wall time and counted as the screen's
+        // cost (Time Profiler, menuOpen, 2026-12-13), so the wait is by events.
+        if !Self.hasArrived(arrived, in: controller) {
+            let waiter = EventWaiter()
+            controller.onRowsShownForTests = { controller in
+                if Self.hasArrived(arrived, in: controller) { waiter.signal() }
+            }
+            _ = await waiter.wait {
+                controller.onRowsShownForTests = nil
+            }
         }
+        #expect(Self.hasArrived(arrived, in: controller), "the arrival did not happen")
         try await quiet(screen)
         // The quiet moment is no main-thread work; what ran in it, counts.
         return Self.cpu() - start

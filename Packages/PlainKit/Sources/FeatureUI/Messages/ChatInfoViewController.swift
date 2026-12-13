@@ -1878,9 +1878,6 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         if let steps {
             var baseToApply: NSDiffableDataSourceSnapshot<Section, Item>?
             var sectionSteps: [(section: Section, items: [Item])] = []
-            var trailingSections = Set<Section>()
-            var visibleSections = Set<Section>()
-            var endOnScreen = false
             measurePhase(.steps) {
                 let hasInteriorInsertion = steps.contains {
                     if case .insertSection(_, before: let anchor) = $0 { anchor != nil } else { false }
@@ -1916,15 +1913,16 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
                     previousSnapshot = nil
                     // Only the sections that changed or appended at the end, each diffed alone.
                     var trailing: [Section] = []
+                    var trailingSet = Set<Section>()
                     var trailingItems: [Section: [Item]] = [:]
                     var existingSteps: [(section: Section, items: [Item])] = []
                     for step in steps {
                         switch step {
                         case .insertSection(let section, before: _):
                             trailing.append(section)
-                            trailingSections.insert(section)
+                            trailingSet.insert(section)
                         case .setItems(let section, let items):
-                            if trailingSections.contains(section) {
+                            if trailingSet.contains(section) {
                                 trailingItems[section] = items
                             } else {
                                 existingSteps.append((section, items))
@@ -1932,23 +1930,6 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
                         }
                     }
                     sectionSteps = existingSteps + trailing.map { ($0, trailingItems[$0] ?? []) }
-                    if animated, !sectionSteps.isEmpty {
-                        for indexPath in collectionView.indexPathsForVisibleItems {
-                            if let section = dataSource.sectionIdentifier(for: indexPath.section) {
-                                visibleSections.insert(section)
-                            }
-                        }
-                        for indexPath in collectionView.indexPathsForVisibleSupplementaryElements(
-                            ofKind: UICollectionView.elementKindSectionHeader
-                        ) {
-                            if let section = dataSource.sectionIdentifier(for: indexPath.section) {
-                                visibleSections.insert(section)
-                            }
-                        }
-                        let sectionCount = dataSource.numberOfSections(in: collectionView)
-                        let lastSection = sectionCount > 0 ? dataSource.sectionIdentifier(for: sectionCount - 1) : nil
-                        endOnScreen = lastSection.map(visibleSections.contains) ?? false
-                    }
                 }
             }
             if let base = baseToApply {
@@ -1960,24 +1941,17 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
                     Self.releaseLater(base)
                 }
             } else {
-                func onScreen(_ section: Section) -> Bool {
-                    trailingSections.contains(section) ? endOnScreen : visibleSections.contains(section)
-                }
                 for (index, step) in sectionSteps.enumerated() {
                     let items = measurePhase(.steps) {
                         var snapshot = NSDiffableDataSourceSectionSnapshot<Item>()
                         snapshot.append(step.items)
                         return snapshot
                     }
-                    let animateSection = animated && onScreen(step.section)
-                    #if DEBUG
-                    sectionAppliesForTest.append((step.section, animateSection))
-                    #endif
                     measurePhase(.apply) {
                         if index == sectionSteps.count - 1 {
-                            dataSource.apply(items, to: step.section, animatingDifferences: animateSection) { [weak self] in self?.listApplied() }
+                            dataSource.apply(items, to: step.section, animatingDifferences: animated) { [weak self] in self?.listApplied() }
                         } else {
-                            dataSource.apply(items, to: step.section, animatingDifferences: animateSection)
+                            dataSource.apply(items, to: step.section, animatingDifferences: animated)
                         }
                     }
                 }
@@ -3721,9 +3695,6 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     /// Of each apply, the list's own part (the sections or the snapshot handed to the list), and
     /// whether it went section by section.
     private(set) var listAppliesForTest: [(cost: Duration, bySection: Bool)] = []
-    /// Per-section applies in `applyPlan(_:key:animated:openDeferred:)`: the section and whether
-    /// UIKit animated its diff.
-    private(set) var sectionAppliesForTest: [(Section, Bool)] = []
     /// Wall time from scheduling a deferred viewer open at the end of an apply to when
     /// `openDeferredIfReady()` runs on the next main-queue turn.
     private(set) var deferredOpenLagForTest: Duration?

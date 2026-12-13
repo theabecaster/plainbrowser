@@ -111,7 +111,11 @@ func TestDeleteAccount(t *testing.T) {
 }
 
 func mint(e *env, inviter *ids.ID) ([]byte, string, error) {
-	return auth.MintInvite(context.Background(), e.app.Pool, inviter, e.clock.Now())
+	id, code, err := auth.MintInvite(context.Background(), e.app.Pool, inviter, e.clock.Now())
+	if err == nil && code != "" {
+		e.secret(code)
+	}
+	return id, code, err
 }
 
 // D2: delete racing sign-ins and session use: no session survives.

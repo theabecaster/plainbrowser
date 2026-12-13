@@ -1,4 +1,5 @@
 #if os(iOS)
+import BrowserCore
 import Foundation
 @testable import Messages
 import MessagesCore
@@ -46,6 +47,79 @@ import UserNotifications
         let dismissed = try Self.response(category: NotificationChoices.requestCategory, action: UNNotificationDismissActionIdentifier, conversation: "c1")
         #expect(await Self.didReceive(delegate, dismissed) == [true])
         #expect(requests == 1)
+    }
+
+    @Test func aTapOnACommentMentionForwardsTapAndSceneID() async {
+        var opened: [String] = []
+        var mentions: [(tap: CommentMentionTap, sceneID: String?)] = []
+        let delegate = MessagesNotifications(
+            service: .preview(), secrets: nil, environment: nil, outbox: nil, registerForRemote: {}, keepAlive: { {} },
+            open: { opened.append($0) }, openCommentMention: { tap, sceneID in mentions.append((tap, sceneID)) }
+        )
+        let tap = CommentMentionTap(
+            accountID: "00000000-0000-7000-8000-000000000001", conversationID: "c1", messageID: "m1",
+            host: "nytimes.com", comment: UUID(uuidString: "00000000-0000-7000-8000-0000000000cc")!
+        )
+        await delegate.respond(to: .init(
+            category: NotificationChoices.commentMentionCategory, conversation: "c1", thread: "t1",
+            action: UNNotificationDefaultActionIdentifier, text: nil, commentMention: tap, sceneID: "scene-2"
+        ))
+        await delegate.respond(to: .init(
+            category: NotificationChoices.commentMentionCategory, conversation: "c1", thread: "t1",
+            action: UNNotificationDefaultActionIdentifier, text: nil, commentMention: tap
+        ))
+        #expect(opened.isEmpty)
+        #expect(mentions.count == 2)
+        #expect(mentions.first?.tap.host == "nytimes.com" && mentions.first?.tap.comment == tap.comment)
+        #expect(mentions.first?.sceneID == "scene-2")
+        #expect(mentions.last?.sceneID == nil)
+    }
+
+    @Test func prepareOpenCapturesTicketBeforeAsyncResolutionAndPrepareOpenRequestsRunsForRequests() async throws {
+        var gate = IntentGate()
+        var capturedTicket: IntentGate.Ticket?
+        var events: [String] = []
+        let delegate = MessagesNotifications(
+            service: .preview(), secrets: nil, environment: nil, outbox: nil, registerForRemote: {}, keepAlive: { {} },
+            open: { _ in events.append("fallbackOpen") },
+            openRequests: { events.append("fallbackRequests") },
+            prepareOpen: {
+                let ticket = gate.ticket()
+                capturedTicket = ticket
+                events.append("prepareOpen")
+                return { id in events.append("deliver:\(id)") }
+            },
+            prepareOpenRequests: {
+                let ticket = gate.ticket()
+                capturedTicket = ticket
+                events.append("prepareRequests")
+                return { events.append("deliverRequests") }
+            }
+        )
+
+        // Generic notification without a direct conversation ID awaits `service.conversationID(forPushThread:)`:
+        // `prepareOpen` must capture the ticket synchronously before that suspension (F1).
+        let generic = try Self.genericResponse(category: NotificationChoices.category, action: UNNotificationDefaultActionIdentifier, thread: "push-ref")
+        let task = Task { await delegate.respond(to: MessagesNotifications.ReceivedResponse(generic)) }
+        await Task.yield()
+        #expect(capturedTicket != nil)
+        #expect(events == ["prepareOpen"])
+        // A newer user pane change while resolution awaits invalidates the captured ticket.
+        gate.request()
+        await task.value
+        #expect(capturedTicket.map { !gate.isCurrent($0) } == true)
+
+        // Direct message notification: `prepareOpen` runs and hands off to its returned closure.
+        events.removeAll()
+        let direct = try Self.response(category: NotificationChoices.category, action: UNNotificationDefaultActionIdentifier, conversation: "c1")
+        await delegate.respond(to: MessagesNotifications.ReceivedResponse(direct))
+        #expect(events == ["prepareOpen", "deliver:c1"])
+
+        // Request notification: `prepareOpenRequests` runs and hands off to its returned closure.
+        events.removeAll()
+        let req = try Self.response(category: NotificationChoices.requestCategory, action: UNNotificationDefaultActionIdentifier, conversation: "c1")
+        await delegate.respond(to: MessagesNotifications.ReceivedResponse(req))
+        #expect(events == ["prepareRequests", "deliverRequests"])
     }
 
     @Test func aColdLaunchTapStartsMessagesAndCompletesOnceOnTheMainThread() async throws {
@@ -219,6 +293,21 @@ import UserNotifications
 
     private static func response(category: String, action: String, conversation: String) throws -> UNNotificationResponse {
         let notification = try notification(category: category, conversation: conversation)
+        let factory = NSSelectorFromString("responseWithNotification:actionIdentifier:")
+        let made = (UNNotificationResponse.self as AnyObject).responds(to: factory)
+            ? (UNNotificationResponse.self as AnyObject).perform(factory, with: notification, with: action)?.takeUnretainedValue() : nil
+        return try #require(made as? UNNotificationResponse, "UNNotificationResponse has no +responseWithNotification:actionIdentifier: on this iOS")
+    }
+
+    private static func genericResponse(category: String, action: String, thread: String) throws -> UNNotificationResponse {
+        let content = UNMutableNotificationContent()
+        content.categoryIdentifier = category
+        content.threadIdentifier = thread
+        let request = UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)
+        let noteFactory = NSSelectorFromString("notificationWithRequest:date:")
+        let madeNote = (UNNotification.self as AnyObject).responds(to: noteFactory)
+            ? (UNNotification.self as AnyObject).perform(noteFactory, with: request, with: Date())?.takeUnretainedValue() : nil
+        let notification = try #require(madeNote as? UNNotification, "UNNotification has no +notificationWithRequest:date: on this iOS")
         let factory = NSSelectorFromString("responseWithNotification:actionIdentifier:")
         let made = (UNNotificationResponse.self as AnyObject).responds(to: factory)
             ? (UNNotificationResponse.self as AnyObject).perform(factory, with: notification, with: action)?.takeUnretainedValue() : nil

@@ -42,6 +42,7 @@ final class HomeScreenTests: XCTestCase {
     }
 
     func testAPageCanBeAddedToTheHomeScreen() throws {
+        try XCTSkipIf(isDuoDevice, "Duo simulator Home press does not reach the Home Screen")
         let app = try launch()
         app.submit(server.address("/a"))
         app.waitForPage("Page A")

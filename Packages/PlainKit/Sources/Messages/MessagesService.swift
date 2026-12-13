@@ -36,6 +36,9 @@ public final class MessagesService {
     /// The rule the ban names (docs/messages-moderation.md §7.4), when `account` is `.banned`
     /// and the server said which.
     public private(set) var bannedRule: Int?
+    /// The session's account id, nil signed out; kept while banned, when `account` names none
+    /// (Remove My Name works for a banned account, comment mentions design §1.4).
+    public private(set) var sessionAccountID: String?
 
     /// How this device signed in; nil signed out.
     public private(set) var signInMethod: SignInMethod?
@@ -55,9 +58,56 @@ public final class MessagesService {
     /// Who is typing now, by conversation id, the first to start first. A conversation nobody
     /// types in has no entry. Never stored, and gone with the connection.
     public private(set) var typing: [String: [Friend]] = [:]
+    /// Comments whose Delete Messages is still repeating for want of a definite answer (comment
+    /// mentions, design §2.2 step 5): an open or reopened thread keeps them hidden.
+    public internal(set) var commentsDeleting: Set<UUID> = []
+    /// How many pending Deletes were refused in the end so far: an open thread follows it and
+    /// reads the new refusals (`readCommentDeleteRefusals`).
+    public internal(set) var commentDeleteRefusalCount = 0
+    /// The refusals some open thread has not read yet, oldest first, each with its place in the
+    /// count. Every open thread reads each one; none takes one from another.
+    @ObservationIgnored var commentDeleteRefusals: [(count: Int, comment: UUID)] = []
+    /// Each open thread's reader, and the count it has read up to.
+    @ObservationIgnored var commentDeleteRefusalReaders: [UUID: Int] = [:]
+    /// How many Deletes the server confirmed so far: an open thread follows it and reads the new
+    /// confirmations (`readCommentDeleteConfirmations`; Codex round 49, item 2).
+    public internal(set) var commentDeleteConfirmCount = 0
+    /// The confirmations some open thread has not read yet, oldest first, each with its place in
+    /// the count. Every open thread reads each one; none takes one from another.
+    @ObservationIgnored var commentDeleteConfirms: [(count: Int, comment: UUID)] = []
+    /// Each open thread's confirmation reader, and the count it has read up to.
+    @ObservationIgnored var commentDeleteConfirmReaders: [UUID: Int] = [:]
+    /// How many pending Deletes Clear History discarded so far: open sheets follow it and read the
+    /// cancelled ids (`readCommentDeleteCancellations`; Codex round 53, item 3).
+    public internal(set) var commentDeleteCancelCount = 0
+    /// The cancellations some open thread has not read yet, oldest first, each with its place in
+    /// the count.
+    @ObservationIgnored var commentDeleteCancels: [(count: Int, comment: UUID)] = []
+    /// Each open thread's cancellation reader, and the count it has read up to.
+    @ObservationIgnored var commentDeleteCancelReaders: [UUID: Int] = [:]
+    /// How many Remove My Name calls succeeded so far: an open comment sheet follows it and reads
+    /// the new removals (`readCommentNameRemovals`; independent round 45, item 2).
+    public internal(set) var commentNameRemovalCount = 0
+    /// The removals some open comment sheet has not read yet, oldest first, each with its place
+    /// in the count.
+    @ObservationIgnored var commentNameRemovals: [(count: Int, removal: CommentNameRemoval)] = []
+    /// Each open comment sheet's removal reader, and the count it has read up to.
+    @ObservationIgnored var commentNameRemovalReaders: [UUID: Int] = [:]
+    /// Use Another Device (key-recovery-design §4): whether a scan can work for this phone, the
+    /// code screen's state, and the codes the account's other devices show now.
+    public private(set) var joinAvailability: JoinAvailability = .none
+    public private(set) var joinCode: JoinCodeState = .idle
+    public private(set) var pendingJoins: [PendingJoin] = []
+    /// Why setup is not moving, for the card's line; nil while it moves.
+    public private(set) var setupProblem: SetupProblem?
+    /// This device holds the account key a scan brought: Sign Out says it forgets it.
+    public private(set) var holdsJoinedKey = false
 
     @ObservationIgnored let backend: any MessagesBackend
     @ObservationIgnored private var threads: [String: WeakThread] = [:]
+    /// How many times each conversation's messages changed (`messagesCommitted` and
+    /// `messagesChanged`), by lowercase id.
+    @ObservationIgnored private var messageChanges: [String: Int] = [:]
     /// Lists received so far: a hide set ahead ends only with a list received after it (`settle`).
     @ObservationIgnored private var listGeneration = 0
     /// The change that set each value ahead ("media:" or "mark:" and the id): only it ends it.
@@ -79,7 +129,7 @@ public final class MessagesService {
 
     isolated deinit { pump?.cancel() }
 
-    private func apply(_ event: MessagesBackendEvent) {
+    func apply(_ event: MessagesBackendEvent) {
         switch event {
         case .account(let state):
             if account != state { account = state }
@@ -102,6 +152,8 @@ public final class MessagesService {
             if blockedAccountIDs != ids { blockedAccountIDs = ids }
         case .bannedRule(let rule):
             if bannedRule != rule { bannedRule = rule }
+        case .sessionAccountID(let id):
+            if sessionAccountID != id { sessionAccountID = id }
         case .signInMethod(let method):
             if signInMethod != method { signInMethod = method }
         case .profile(let value):
@@ -118,15 +170,45 @@ public final class MessagesService {
             if setupStep != step { setupStep = step }
         case .sessionEnd(let end):
             if sessionEnd != end { sessionEnd = end }
+        case .messagesCommitted(let ids):
+            // Mark the committed batch before the network acknowledgement returns (Codex round 46,
+            // item 1); the thread reload still waits for `.messagesChanged`.
+            for id in ids { messageChanges[id.lowercased(), default: 0] += 1 }
         case .messagesChanged(let id):
+            messageChanges[id.lowercased(), default: 0] += 1
             threads[id]?.thread?.reload()
         case .transfer(_, let message, let fraction):
             if transfers[message] != fraction { transfers[message] = fraction }
         case .typing(let id, let people):
             let value = people.isEmpty ? nil : people
             if typing[id] != value { typing[id] = value }
+        case .commentsDeleting(let ids):
+            if commentsDeleting != ids { commentsDeleting = ids }
+        case .commentDeleteRefused(let id):
+            commentDeleteRefused(id)
+        case .commentDeleteConfirmed(let id):
+            commentDeleteConfirmed(id)
+        case .commentDeletesCancelled(let ids):
+            commentDeletesCancelled(ids)
+        case .commentNameRemoved(let commentID, let accountID):
+            commentNameRemoved(commentID, accountID: accountID)
+        case .joinAvailability(let value):
+            if joinAvailability != value { joinAvailability = value }
+        case .joinCode(let value):
+            if joinCode != value { joinCode = value }
+        case .pendingJoins(let list):
+            if pendingJoins != list { pendingJoins = list }
+        case .setupProblem(let value):
+            if setupProblem != value { setupProblem = value }
+        case .joinedKey(let value):
+            if holdsJoinedKey != value { holdsJoinedKey = value }
         }
     }
+
+    /// How many times this conversation's messages have changed so far (an unsend, a delete, an
+    /// arrival). A mention row's tap looks its card up at one count and opens the page only at
+    /// the same count (design §3 step 3, "again in the opening turn").
+    public func messageChangeCount(for conversationID: String) -> Int { messageChanges[conversationID.lowercased()] ?? 0 }
 
     // MARK: Lifecycle
 
@@ -158,6 +240,14 @@ public final class MessagesService {
         try await backend.authorizedData(for: request)
     }
 
+    /// Sends `request` with any session's token, bound or not and banned too (the account's own
+    /// Notices, docs/messages-api.md §12b). Throws `.notSignedIn` with no session, a transport's
+    /// `URLError` as it is (no connection or a timeout: the caller tells them apart), `.offline`
+    /// for any other transport failure; a 401 ends the session as for Messages' own calls.
+    public nonisolated func accountData(for request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        try await backend.accountData(for: request)
+    }
+
     // MARK: Account
 
     /// The nonce for `ASAuthorizationAppleIDRequest.nonce` (docs/messages-auth.md §4.2). Hash it
@@ -185,7 +275,7 @@ public final class MessagesService {
 
     /// Signs out and removes Messages' data and keys from this device. Offline, the data goes at
     /// once and the server is told when Plain next can reach it (review M15).
-    public func signOut() async { await backend.signOut() }
+    public func signOut() async throws { try await backend.signOut() }
 
     /// Sets Messages up again on this iPhone with a new account key, after the person chose to
     /// (`setupStep == .keyMissing`). Throws `.reauthRequired` when the sign-in is not fresh:
@@ -194,6 +284,21 @@ public final class MessagesService {
 
     /// Try Again: setup runs once more.
     public func retrySetup() { Task { await backend.retrySetup() } }
+
+    // MARK: Use Another Device (key-recovery-design §4)
+
+    /// Asks whether a scan can work for this phone (the card's Use Another Device).
+    public func refreshJoinAvailability() { Task { await backend.refreshJoinAvailability() } }
+    /// The code screen opened (`isPad`: the code names the device's kind for the other screen).
+    public func startJoinCode(isPad: Bool) { Task { await backend.startJoinCode(isPad: isPad) } }
+    /// The code screen closed: its codes end, and the other devices' rows go.
+    public func stopJoinCode() { Task { await backend.stopJoinCode() } }
+    /// The codes the account's other devices show now (a device opening Plain after the event).
+    public func refreshLiveJoins() { Task { await backend.refreshLiveJoins() } }
+    /// A scanned join code: what to ask, or why not.
+    public func inspectJoin(text: String) async throws(JoinRefusal) -> JoinRequest { try await backend.inspectJoin(text: text) }
+    /// Allow, after Face ID or the passcode: sends the sealed key and waits for the new device.
+    public func allowJoin(_ request: JoinRequest) async throws(JoinRefusal) -> JoinOutcome { try await backend.allowJoin(request) }
 
     /// The session-ended line was read.
     public func clearSessionEnd() {
@@ -1077,3 +1182,7 @@ public final class MessagesThread {
         return true
     }
 }
+
+/// Notices' live transport (docs/messages-api.md §12b): Messages' session, any of the
+/// account's. In this file: a `Sendable` conformance must sit beside the class.
+extension MessagesService: NoticesTransport {}

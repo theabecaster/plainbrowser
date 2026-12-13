@@ -83,6 +83,7 @@ extension WebViewPool {
         Signposts.signposter.emitEvent(Signposts.postViewShow, "\(link.platform.rawValue, privacy: .public) \(coversPage ? "over" : "new", privacy: .public)")
         framePost(FramedPost(link: link), in: tab)
         tab.postFrame?.coversPage = coversPage
+        TestIsolation.note("postView")
         // A change of what the page area shows, in place: a crossfade from the page the link was
         // on (ui-motion §4.2), never a cut.
         if let surface = tab.postFrame?.surface, surface.window != nil {

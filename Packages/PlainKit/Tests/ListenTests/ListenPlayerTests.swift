@@ -54,6 +54,10 @@ import Testing
 
     final class Counter { var value = 0 }
 
+    /// The players' own center for a page's sound: a post here never pauses another test's player
+    /// or reaches a soundtrack.
+    let notices = NotificationCenter()
+
     init() {
         defaults = UserDefaults(suiteName: "ListenPlayerTests.\(UUID().uuidString)")!
     }
@@ -62,7 +66,7 @@ import Testing
         let speech = speech, session = session, nowPlaying = nowPlaying
         return ListenPlayer(makeParts: {
             ListenPlayer.Parts(speech: speech, session: session, nowPlaying: nowPlaying, pickVoice: { language in "voice.\(language ?? "none")" })
-        }, defaults: defaults)
+        }, defaults: defaults, notices: notices)
     }
 
     static let article = ListenPlayer.Text(title: "Night Trains", text: "They are back.\n\nTickets sell out. Fast.", language: "en-GB")
@@ -82,7 +86,7 @@ import Testing
         let player = ListenPlayer(makeParts: {
             made.value += 1
             return ListenPlayer.Parts(speech: FakeSpeech(), session: FakeSession(), nowPlaying: FakeNowPlaying(), pickVoice: { _ in nil })
-        }, defaults: defaults)
+        }, defaults: defaults, notices: notices)
         #expect(made.value == 0 && player.face == .off)
         player.toggle(from: "test")
         player.stop()
@@ -181,7 +185,7 @@ import Testing
         let player = player()
         player.start(page, pageLanguage: nil) { Self.article }
         await settle(player)
-        NotificationCenter.default.post(name: PageAudio.began, object: nil)
+        notices.post(name: PageAudio.began, object: nil)
         await settle(player)
         #expect(player.face == .paused)
         player.stop()
@@ -231,7 +235,7 @@ import Testing
         let player = player()
         player.start(page, pageLanguage: nil) { Self.article }
         await settle(player)
-        NotificationCenter.default.post(name: PageAudio.began, object: nil)
+        notices.post(name: PageAudio.began, object: nil)
         await settle(player)
         #expect(nowPlaying.released == 1)
         player.stop()
@@ -245,7 +249,7 @@ import Testing
         await settle(player)
         player.stop()
         // The page starts playing before the queued deactivation runs.
-        NotificationCenter.default.post(name: PageAudio.began, object: nil)
+        notices.post(name: PageAudio.began, object: nil)
         await settle(player)
         #expect(session.calls == ["activate", "deactivate revoked"], "the queued call holds a revoked claim")
     }
@@ -290,7 +294,7 @@ import Testing
                 speech: first, session: session, nowPlaying: nowPlaying, pickVoice: { _ in nil },
                 remakeSpeech: { let fresh = FakeSpeech(); made.append(fresh); return fresh }
             )
-        }, defaults: defaults)
+        }, defaults: defaults, notices: notices)
         player.start(page, pageLanguage: nil) { Self.article }
         await settle(player)
         session.handler?(.reset)

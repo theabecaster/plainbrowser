@@ -136,7 +136,7 @@ func TestOutboxRetries(t *testing.T) {
 // pace and caps, and the digest lists every waiting one; each by decision
 // id, kind, age and handle, never the appeal's text or who reported.
 func TestAppealsInOperatorMail(t *testing.T) {
-	e := newEnvMode(t, "all", func(c *config.Config) { c.ReportAlertEmail = "ops@example.org" })
+	e := newEnvWith(t, func(c *config.Config) { c.ReportAlertEmail = "ops@example.org" })
 	ana, ben := e.user("ana"), e.user("ben")
 	c := e.post(ana, "public words")
 	e.report(ben, c)
@@ -200,7 +200,7 @@ func (s *sendsWith) Send(ctx context.Context, m mail.Message) error {
 // way, the hold is upheld (the comment removed) and its removal appealed.
 // That new appeal was in no mail: the next alert names it.
 func TestAnAppealMadeWhileItsAlertIsSentIsAlertedNext(t *testing.T) {
-	e := newEnvMode(t, "all", func(c *config.Config) { c.ReportAlertEmail = "ops@example.org" })
+	e := newEnvWith(t, func(c *config.Config) { c.ReportAlertEmail = "ops@example.org" })
 	ana := e.user("ana")
 	c := e.post(ana, "public words")
 	e.mustOps("comments", "hold", c.String(), "--account", "@ana")

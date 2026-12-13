@@ -323,8 +323,8 @@ func modNoticesAt(t *testing.T, ms []db.Migration) int {
 }
 
 // prodVersion is the migration production stands at (docs/messages-prod-deploy.md §9):
-// server-prod = d3d25e5e3 (2026-12-11). Move it, and productionSums, after each promotion.
-const prodVersion = 32
+// server-prod = d555a500a (2026-12-12). Move it, and productionSums, after each promotion.
+const prodVersion = 36
 
 // The promotion's dry run (docs/messages-prod-deploy.md §9): from production's schema state
 // (migrations 1 to 15, the same files, checksums enforced), every later migration applies; the
@@ -499,6 +499,49 @@ func TestUpgradeFromProduction(t *testing.T) {
 	if _, err := pool.Exec(ctx, `DELETE FROM accounts WHERE id = $1`, other); err != nil {
 		t.Fatalf("the old build's delete with group_declines rows: %v", err)
 	}
+	// 0036 during the overlap (a new device's journey): the old build's enrollment insert leaves
+	// supports_joins at its default, and a Start Fresh notice or a join of an account never holds
+	// the old build's delete (no foreign keys; the new build's delete removes them).
+	third := [16]byte{0xAC, 3}
+	if _, err := pool.Exec(ctx, `INSERT INTO accounts (id, created_at, state, webauthn_user_id) VALUES ($1, now(), 'pending_handle', $2)`,
+		third, append(make([]byte, 15), 3)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO devices (device_id, account_id, device_key, added_in) VALUES ($1, $2, $3, 1)`,
+		[16]byte{0xDE, 3}, third, make([]byte, 32)); err != nil {
+		t.Fatalf("the old build's enrollment insert: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO start_fresh_mail (account_id, started_at) VALUES ($1, now())`, third); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO device_joins (join_id, account_id, session_id, kind, commit, created_at, expires_at)
+		VALUES ($1, $2, $2, 1, $3, now(), now() + interval '10 minutes')`, make([]byte, 16), third, make([]byte, 32)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `DELETE FROM devices WHERE account_id = $1`, third); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `DELETE FROM accounts WHERE id = $1`, third); err != nil {
+		t.Fatalf("the old build's delete with a notice and a join: %v", err)
+	}
+	// 0037 during the overlap (reset-extra): production's build writes ended sessions and retired
+	// keys without the new columns (auth/session.go, devices/devices.go at d555a500a); they take
+	// their defaults, so its sessions never count as bound and its Start Freshes never as the
+	// extra one.
+	fourth := [16]byte{0xAC, 4}
+	if _, err := pool.Exec(ctx, `INSERT INTO ended_sessions (token_hash, reason, ended_at, account_id) VALUES ($1, 'device_replaced', now(), $2)`,
+		[]byte{0xE0, 4}, fourth); err != nil {
+		t.Fatalf("the old build's ended session after 0037: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO retired_account_keys (account_key, account_id, retired_at) VALUES ($1, $2, now())`,
+		make([]byte, 32), fourth); err != nil {
+		t.Fatalf("the old build's retired key after 0037: %v", err)
+	}
+	var bound, extra bool
+	if err := pool.QueryRow(ctx, `SELECT (SELECT bound FROM ended_sessions WHERE token_hash = $1), (SELECT extra FROM retired_account_keys WHERE account_id = $2)`,
+		[]byte{0xE0, 4}, fourth).Scan(&bound, &extra); err != nil || bound || extra {
+		t.Fatalf("0037's defaults for the old build's rows: bound %v extra %v: %v", bound, extra, err)
+	}
 }
 
 // checkModNoticesBackfill is TestUpgradeFromProduction's check of 0032's
@@ -532,7 +575,7 @@ func checkModNoticesBackfill(t *testing.T, pool *pgxpool.Pool, banned, author, h
 	}
 }
 
-// productionSums are the checksums of migrations 1 to 32 as production applied them
+// productionSums are the checksums of migrations 1 to 36 as production applied them
 // (server-prod = d3d25e5e3). The dry run above builds production's state from this tree's files;
 // this pins those files to what production ran, so an edited applied migration (which
 // production would refuse at start) fails here first.
@@ -569,6 +612,10 @@ var productionSums = map[int]string{
 	30: "c8e65d77e8df0d30c0915560632943ba34817d9ac954f528403af6687f83720f",
 	31: "552adc825c452d7369525bfd588831cac77e822ca1d5694e139f4a9c9c1ec1e2",
 	32: "af5c87a907ee56fa7706129f7744c1490a6581b08281f2f6c8b06dbbc2e51659",
+	33: "d77fcd4b959a2e963a1a83bce2df506e5340ec017efec527544cabb626aa40d2",
+	34: "a9f68f30bb506f97460c13abda3d4eefdcc5697a2aedc478c94a18aaac121a86",
+	35: "3897c52c2eb66dde40c334e6308762455f437396e1e7bc22c711aaa730b825d4",
+	36: "cb9779d4d13016f3da8f147c7648cda357dbd5af978dee3cbdcbc085823e71aa",
 }
 
 func TestProductionMigrationsUnchanged(t *testing.T) {

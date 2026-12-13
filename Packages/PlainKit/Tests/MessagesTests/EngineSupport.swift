@@ -1,4 +1,5 @@
 import BrowserCore
+import Darwin
 import Foundation
 import PlainSQLite
 @testable import Messages
@@ -27,6 +28,11 @@ actor Probe {
     private(set) var typingEvents: [String] = []
     /// The profile as it stood when the account first showed as ready.
     private(set) var profileWhenReady: MessagesProfile?
+    /// Use Another Device (key-recovery-design §4).
+    private(set) var joinAvailability = JoinAvailability.none
+    private(set) var joinCode = JoinCodeState.idle
+    private(set) var joinCodes: [JoinCodeState] = []
+    private(set) var pendingJoins: [PendingJoin] = []
     private var task: Task<Void, Never>?
 
     func attach(_ engine: MessagesEngine) {
@@ -59,6 +65,11 @@ actor Probe {
         case .typing(let id, let people):
             typing[id] = people.isEmpty ? nil : people.map(\.handle)
             typingEvents.append(people.map(\.handle).joined(separator: ","))
+        case .joinAvailability(let v): joinAvailability = v
+        case .joinCode(let v):
+            joinCode = v
+            joinCodes.append(v)
+        case .pendingJoins(let v): pendingJoins = v
         default: break
         }
     }
@@ -102,11 +113,11 @@ extension MessagesEngine {
         try await eventually("the loops' own work to end") { await self.loopsWorkEnded }
     }
 
-    /// No history read or upload, account-data sync (settings, profile, history), profile sync or
-    /// snapshot write under way.
+    /// No history read or upload, account-data sync (settings, profile, history), profile sync,
+    /// connect work (unread counts, receipts) or snapshot write under way.
     var loopsWorkEnded: Bool {
         !historyReading && !historyFlushing && !historyFlushScheduled && !profileSyncing && !settingsSyncing && !snapshotWriting
-            && accountDataSyncs == 0
+            && accountDataSyncs == 0 && connectWorks == 0
     }
 }
 
@@ -128,7 +139,7 @@ struct TestDevice: Sendable {
         transport: any MessagesTransport, baseURL: URL, secret: String?, secrets: InMemorySecretStore = InMemorySecretStore(),
         directory: URL? = nil, sleep: (@Sendable (TimeInterval) async -> Void)? = nil, now: (@Sendable () -> UInt64)? = nil,
         shared: MessagesSharedFiles? = nil, cloud: InMemorySecretStore? = nil, keyWait: TimeInterval = 0.4,
-        enrollRetry: TimeInterval? = nil
+        enrollRetry: TimeInterval? = nil, bootHold: (@Sendable () async -> Void)? = nil
     ) async -> TestDevice {
         // With `cloud`, the account key lives in a store the person's devices share (iCloud
         // Keychain); everything else stays in `secrets`.
@@ -148,6 +159,8 @@ struct TestDevice: Sendable {
         if let sleep { config.sleep = sleep }
         if let now { config.now = now }
         let engine = MessagesEngine(config)
+        // Before anything boots it: the store of an enrolled phone opens only once this returns.
+        if let bootHold { await engine.setBootHold(bootHold) }
         let probe = Probe()
         await probe.attach(engine)
         return TestDevice(engine: engine, probe: probe, secrets: secrets)
@@ -213,6 +226,19 @@ extension MessageItem {
     var keyChange: MessageItem.KeyChange? { if case .notice(.keyChanged(let change)) = content { change } else { nil } }
 }
 
+/// iCloud Keychain held several account keys where a test reads the one it expects.
+struct SeveralAccountKeys: Error { let count: Int }
+
+extension SecretStore {
+    /// The account key iCloud Keychain holds (tests): nil when none, an error when several, so a
+    /// test that reads "the" key never picks one of many by chance.
+    func accountKey(_ account: ID16) throws -> AccountKey? {
+        let keys = try accountKeys(account)
+        guard keys.count <= 1 else { throw SeveralAccountKeys(count: keys.count) }
+        return keys.first
+    }
+}
+
 /// A device's Keychain under iCloud Keychain: the account key, the one item that syncs, is in
 /// `cloud`, which the person's devices share; the rest is this device's own.
 final class SyncedSecretStore: SecretStore, @unchecked Sendable {
@@ -229,6 +255,11 @@ final class SyncedSecretStore: SecretStore, @unchecked Sendable {
     func write(_ item: SecretItem, _ value: Data) throws { try store(item).write(item, value) }
     func delete(_ item: SecretItem) throws { try store(item).delete(item) }
     func prekeyIDs() throws -> [ID16] { try local.prekeyIDs() }
+    func syncedAccountKeyIDs(_ account: ID16) throws -> [Bytes32] { try cloud.syncedAccountKeyIDs(account) }
+    func localAccountKeyAccounts() throws -> [ID16] { try local.localAccountKeyAccounts() }
+    func keptAccountKeyIDs(_ account: ID16) throws -> [Bytes32] { try local.keptAccountKeyIDs(account) }
+    func resetProofNames() throws -> [ResetProofName] { try local.resetProofNames() }
+    func signOutTokenIDs() throws -> [ID16] { try local.signOutTokenIDs() }
     func deleteDeviceItems() throws { try local.deleteDeviceItems() }
 }
 
@@ -326,4 +357,30 @@ struct Pair {
         await ana.probe.stop()
         await ben.probe.stop()
     }
+}
+
+/// The paths of this process's open file descriptors (descriptors without a path are omitted unless `missing` is set).
+nonisolated func openFilePaths(missing: String? = nil) -> [String] {
+    let limit = getdtablesize()
+    guard limit > 0 else { return [] }
+    var paths: [String] = []
+    var buffer = [CChar](repeating: 0, count: Int(MAXPATHLEN))
+
+    for fd in Int32(0)..<limit {
+        guard fcntl(fd, F_GETFD) != -1 else { continue }
+        let path: String? = buffer.withUnsafeMutableBufferPointer { ptr in
+            guard let base = ptr.baseAddress else { return nil }
+            base[0] = 0
+            guard fcntl(fd, F_GETPATH, base) != -1, base[0] != 0 else { return nil }
+            base[ptr.count - 1] = 0
+            return String(cString: base)
+        }
+        if let path {
+            paths.append(path)
+        } else if let missing {
+            paths.append(missing)
+        }
+    }
+
+    return paths
 }

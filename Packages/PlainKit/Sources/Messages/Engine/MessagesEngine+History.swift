@@ -92,8 +92,10 @@ extension MessagesEngine {
         historyFlushScheduled = true
         let delay = config.historyUploadDelay
         Task {
-            try? await Task.sleep(for: .seconds(delay))
-            await self.runScheduledHistoryFlush()
+            await MessagesEngine.$batchEpoch.withValue(nil) {
+                try? await Task.sleep(for: .seconds(delay))
+                await self.runScheduledHistoryFlush()
+            }
         }
     }
 
@@ -122,7 +124,9 @@ extension MessagesEngine {
         repeat {
             historyFlushAgain = false
             historyFlushPasses &+= 1
-            await HistoryPass.$flushing.withValue(true) { await flushHistoryOnce() }
+            await MessagesEngine.$batchEpoch.withValue(nil) {
+                await HistoryPass.$flushing.withValue(true) { await flushHistoryOnce() }
+            }
             let pass = historyFlushPasses
             let ended = historyFlushWaiters.filter { $0.pass <= pass }
             historyFlushWaiters.removeAll { $0.pass <= pass }
@@ -410,6 +414,10 @@ extension MessagesEngine {
             return true
         }
         guard deleted else { return false }
+        // Publish the invalidation immediately after the deletion commits, before post-commit
+        // cleanup or `publishHistory` runs (Codex round 48, item 1).
+        emit(.messagesCommitted(conversationIDs: [d.conversation.uuidString]))
+        if let hook = applyAfterCommit { await hook() }
         Task { await self.flushHistory() }
         await cancelOrphanedUploads()
         await sweepAttachmentFiles()
@@ -502,37 +510,45 @@ extension MessagesEngine {
 
     /// Reads the log from this device's cursor to its head and applies what is new. Runs after
     /// every queue catch-up and on the stream's `history` event. Like `flushHistory`, it returns
-    /// once a pass that began after the call has ended.
-    func readHistory() async {
+    /// once a pass that began after the call has ended: true when that pass read the log to its
+    /// head (a mention row's tap waits for it, design §3 step 2).
+    @discardableResult
+    func readHistory() async -> Bool {
         if historyReading {
             historyReadAgain = true
-            if HistoryPass.reading { return }
+            if HistoryPass.reading { return false }
             let pass = historyReadPasses &+ 1
-            await withCheckedContinuation { historyReadWaiters.append((pass: pass, done: $0)) }
-            return
+            return await withCheckedContinuation { historyReadWaiters.append((pass: pass, done: $0)) }
         }
         historyReading = true
+        var complete = false
         repeat {
             historyReadAgain = false
             historyReadPasses &+= 1
-            await HistoryPass.$reading.withValue(true) { await readHistoryOnce() }
+            complete = await MessagesEngine.$batchEpoch.withValue(nil) {
+                await HistoryPass.$reading.withValue(true) { await readHistoryOnce() }
+            }
             let pass = historyReadPasses
             let ended = historyReadWaiters.filter { $0.pass <= pass }
             historyReadWaiters.removeAll { $0.pass <= pass }
-            for waiter in ended { waiter.done.resume() }
+            for waiter in ended { waiter.done.resume(returning: complete) }
         } while historyReadAgain
         historyReading = false
+        return complete
     }
 
-    private func readHistoryOnce() async {
-        guard let store, let keys = accountDataKeys() else { return }
+    /// True when the pass read the log to its head.
+    private func readHistoryOnce() async -> Bool {
+        guard let store, let keys = accountDataKeys() else { return false }
         historyRefreshed = []
         await expireParkedEffects()
         var touched = Set<ID16>()
         // A pass stops at a record whose outcome is unknown (no answer); what it applied so far
         // is counted either way.
-        if await readHistoryPages(keys, store: store, touched: &touched) { await rescanDeletions(keys, touched: &touched) }
+        let complete = await readHistoryPages(keys, store: store, touched: &touched)
+        if complete { await rescanDeletions(keys, touched: &touched) }
         await recountRestored(touched)
+        return complete
     }
 
     /// The parked records first, then the log from the cursor to its head. False when it stopped
@@ -637,9 +653,11 @@ extension MessagesEngine {
     /// A history write failed: the flush or read that stopped goes again after a rest
     /// (`messagesWriteRetryDelay`), not at once, and not only at the next start.
     private func retryHistoryAfterWriteFailure(flush: Bool) {
-        Task { [weak self, sleep = config.sleep] in
-            await sleep(FixedChoices.messagesWriteRetryDelay)
-            if flush { await self?.flushHistory() } else { await self?.readHistory() }
+        MessagesEngine.$batchEpoch.withValue(nil) {
+            _ = Task { [weak self, sleep = config.sleep] in
+                await sleep(FixedChoices.messagesWriteRetryDelay)
+                if flush { await self?.flushHistory() } else { await self?.readHistory() }
+            }
         }
     }
 
@@ -650,6 +668,9 @@ extension MessagesEngine {
 
     private func publishHistory(_ touched: Set<ID16>) async {
         guard !touched.isEmpty else { return }
+        // A mention card of a comment deleted within its window that arrives only through the
+        // history log is taken back now, as one from the queue is (design §2.2 step 5).
+        await takeBackLateMentionCards()
         await publishAll()
         for c in touched { emit(.messagesChanged(conversationID: c.uuidString)) }
     }
@@ -851,6 +872,12 @@ extension MessagesEngine {
                 arguments: [conversationID, author, u.client.bytes]
             ).map { ParkedEffect(id: $0["id"], bytes: $0["effect"], seq: UInt64($0["seq"] as Int64)) }
             return (true, [], parked)
+        }
+        if outcome.changed {
+            // Publish the invalidation immediately after the unsend commits, before parked
+            // effects or `publishHistory` run (Codex round 48, item 1).
+            emit(.messagesCommitted(conversationIDs: [u.conversation.uuidString]))
+            if let hook = applyAfterCommit { await hook() }
         }
         if !outcome.parked.isEmpty { await applyParked(outcome.parked, conversation: u.conversation) }
         if !outcome.forget.isEmpty { Task { await self.flushHistory() } }

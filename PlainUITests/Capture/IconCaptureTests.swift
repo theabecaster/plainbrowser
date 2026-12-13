@@ -23,6 +23,7 @@ final class IconCaptureTests: XCTestCase {
         #elseif !DEBUG
         throw XCTSkip("the real-icon hook is Debug only")
         #else
+        try XCTSkipIf(isDuoDevice, "Duo simulator Home press does not reach the Home Screen")
         // A new simulator's Home Screen icons are on Automatic, so they follow the system's
         // appearance; a simulator set to Tinted or Clear would not show the dark rendition.
         continueAfterFailure = true

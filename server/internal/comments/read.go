@@ -34,6 +34,9 @@ type Comment struct {
 	LikeCount     int     `json:"like_count"`
 	ReplyCount    int     `json:"reply_count"`
 	State         string  `json:"state"`
+	// Mentions is set, an empty list included, only with the feature on
+	// (mentions.go).
+	Mentions *[]Mention `json:"mentions,omitempty"`
 
 	created time.Time // the stored time, for the cursor
 }
@@ -174,7 +177,11 @@ func (s *Service) HandleRead(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	list, next := page(list, pageSize)
+	if err := s.attachMentions(ctx, s.Pool, list...); err != nil {
+		return err
+	}
 	out := map[string]any{"mode": mode, "comments": list}
+	s.markMentions(out)
 	if next != nil {
 		out["next"] = *next
 	}
@@ -252,6 +259,9 @@ func (s *Service) HandleReplies(w http.ResponseWriter, r *http.Request) error {
 		return httpx.ErrNotFound // the parent is not readable
 	}
 	list, next := page(list[1:], replyPageSize)
+	if err := s.attachMentions(ctx, s.Pool, list...); err != nil {
+		return err
+	}
 	out := map[string]any{"replies": list}
 	if next != nil {
 		out["next"] = *next
@@ -293,6 +303,9 @@ func (s *Service) HandleGet(w http.ResponseWriter, r *http.Request) error {
 	if list == nil {
 		list = []*Comment{}
 	}
+	if err := s.attachMentions(ctx, s.Pool, list...); err != nil {
+		return err
+	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"comments": list})
 	return nil
 }
@@ -323,17 +336,20 @@ func (s *Service) HandleOne(w http.ResponseWriter, r *http.Request) error {
 	if len(list) == 0 || list[0].ParentID != nil {
 		return httpx.ErrNotFound
 	}
+	if err := s.attachMentions(ctx, s.Pool, list...); err != nil {
+		return err
+	}
 	root := list[0]
 	if root.ID == req.ID {
 		if root.State != "visible" {
 			return httpx.ErrNotFound
 		}
-		httpx.WriteJSON(w, http.StatusOK, map[string]any{"comment": root})
+		httpx.WriteJSON(w, http.StatusOK, s.markMentions(map[string]any{"comment": root}))
 		return nil
 	}
 	if len(list) != 2 {
 		return httpx.ErrNotFound
 	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"comment": list[1], "parent": root})
+	httpx.WriteJSON(w, http.StatusOK, s.markMentions(map[string]any{"comment": list[1], "parent": root}))
 	return nil
 }

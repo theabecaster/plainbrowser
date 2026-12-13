@@ -365,8 +365,10 @@ struct AddFriendsView: View {
         Section {
             VStack(alignment: .leading, spacing: Spacing.xs) {
                 Text(MessagesWording.setupTitle(setup)).foregroundStyle(Style.ink)
-                Text(MessagesWording.setupDetail(setup)).font(.footnote).foregroundStyle(Style.inkSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                if let detail = MessagesWording.setupDetail(setup) {
+                    Text(detail).font(.footnote).foregroundStyle(Style.inkSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
             .padding(.vertical, Spacing.xs)
             .accessibilityElement(children: .combine)
@@ -394,8 +396,11 @@ struct AddFriendsView: View {
             if let conversation { return coordinator.open(conversation: conversation) }
             // A changed identity is the conversation's to accept: never through an add.
             guard let check, check.state != .identityChanged else { return }
+            let deliver = coordinator.prepareConversationDelivery()
             Task {
-                if let conversation = try? await coordinator.service.add(check, n: nil) { coordinator.open(conversation: conversation) }
+                if let conversation = try? await coordinator.service.add(check, n: nil) {
+                    coordinator.open(conversation: conversation, deliver: deliver)
+                }
             }
         case .unblock:
             Task {

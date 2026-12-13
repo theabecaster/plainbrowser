@@ -77,6 +77,8 @@ enum BodyEncoder {
         var durationMs: UInt64?
         /// The picture's attachment ref, as the JSON object of protocol §9 ("Attachment ref").
         var imageRef: Data?
+        /// A mention card (comment mentions, design §2.1): `mention` with its `page`, when kept.
+        var mention: CardMention?
     }
 
     private static func cardMembers(_ card: Card) -> [String: Any] {
@@ -93,6 +95,11 @@ enum BodyEncoder {
         if let video = card.video { o["video"] = video }
         if let d = card.durationMs { o["duration_ms"] = NSNumber(value: d) }
         if let ref = card.imageRef, let image = try? JSONSerialization.jsonObject(with: ref) { o["image"] = image }
+        if let mention = card.mention {
+            var m: [String: Any] = [:]
+            if let page = mention.page { m["page"] = page }
+            o[CardMention.member] = m
+        }
         return o
     }
 

@@ -348,7 +348,8 @@ final class FakeActivityKit: ActivityKitLike, HasFakeCallQueue, @unchecked Senda
                 let card = makeCard(
                     id: id, key: request.key, accountTag: request.accountTag, isPushed: false,
                     content: CountdownCardContent(endServerMs: request.endServerMs, zero: false, stamp: request.initialStamp),
-                    appliedStamp: Int64(clamping: wallNow / 1_000), staleWallMs: request.staleWallMs, wallNow: wallNow
+                    appliedStamp: Int64(clamping: wallNow / 1_000), staleWallMs: request.staleWallMs, wallNow: wallNow,
+                    localStartIntentID: request.startIntentID.isEmpty ? nil : request.startIntentID
                 )
                 s.cardsByID[id] = card; return card
             }
@@ -455,9 +456,13 @@ final class FakeActivityKit: ActivityKitLike, HasFakeCallQueue, @unchecked Senda
 
     private func makeCard(
         id: String, key: String, accountTag: String?, isPushed: Bool,
-        content: CountdownCardContent, appliedStamp: Int64, staleWallMs: UInt64?, wallNow: UInt64
+        content: CountdownCardContent, appliedStamp: Int64, staleWallMs: UInt64?, wallNow: UInt64,
+        localStartIntentID: String? = nil
     ) -> CountdownCardSnapshot {
-        var card = CountdownCardSnapshot(id: id, key: key, accountTag: accountTag, isPushed: isPushed, content: content, appliedStamp: appliedStamp, staleWallMs: staleWallMs)
+        var card = CountdownCardSnapshot(
+            id: id, key: key, accountTag: accountTag, isPushed: isPushed, content: content,
+            appliedStamp: appliedStamp, staleWallMs: staleWallMs, localStartIntentID: localStartIntentID
+        )
         redraw(&card, wallNow: wallNow); return card
     }
 

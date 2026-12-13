@@ -849,9 +849,11 @@ public actor CountdownEffectsRunner {
         let freshSnap = await captureSnapshot(), freshInput = freshSnap.input(for: key)
         var local = freshInput.local
         guard freshSnap.inputsByKey[key] != nil, let accountTag = freshSnap.ctx.signedInAccountTag, !accountTag.isEmpty, !local.stopMark else { return }
-        localStartInFlightKeys.insert(key); local.startIntentCardID = key
+        let startIntentID = UUID().uuidString
+        localStartInFlightKeys.insert(key); local.startIntentCardID = startIntentID
         let req = CountdownActivityStartRequest(
-            accountTag: accountTag, key: key, endServerMs: endServerMs, staleWallMs: staleWallMs, initialStamp: verificationStamp - 1
+            accountTag: accountTag, key: key, endServerMs: endServerMs, staleWallMs: staleWallMs,
+            initialStamp: verificationStamp - 1, startIntentID: local.startIntentCardID ?? startIntentID
         )
         await facts.saveLocalState(local, for: key, accountTag: freshSnap.ctx.signedInAccountTag)
 

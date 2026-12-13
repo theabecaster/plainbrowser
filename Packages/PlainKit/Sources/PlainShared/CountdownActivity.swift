@@ -4,33 +4,110 @@ import ActivityKit
 #endif
 
 // A countdown's Live Activity (docs/research/chat-timer-plan.md §5.2, §5.3, §9.1, §13.4): its
-// attributes, what a push may carry (the key and the end, never words), and the record the app
-// writes to the App Group that the view reads for the label and the buttons. The view reading the
-// App Group was verified on a device on 2026-12-09 (§9.1 P2a).
+// attributes, what a push may carry (the key, account tag, origin, and server-time end/zero/stamp,
+// never words), and the record the app writes to the App Group that the view reads for the label,
+// clock offset, and buttons. The view reading the App Group was verified on a device on 2026-12-09
+// (§9.1 P2a).
 
-#if canImport(ActivityKit) && os(iOS)
-/// The attributes. `c` is the countdown's key (`CountdownBody.key`); a push from the server
-/// carries exactly this, so the server and Apple's push service never see a label or a name.
-public struct CountdownActivityAttributes: ActivityAttributes {
+/// The attributes (§5.3, §13.4). `c` is the countdown's key (`CountdownBody.key`), `a` is the
+/// per-install `accountTag` of the account the card belongs to, and `o` is its origin (`"p"` for a
+/// server push-to-start, `"l.<id>"` for a locally started card with `<id>` the start intent Plain
+/// recorded before the request, G13). Neither the server nor Apple's push service ever sees words
+/// or names.
+public struct CountdownActivityAttributes: Codable, Hashable, Sendable {
+    /// Origin marker for a server-started pushed card (§5.3, §13.4, §13.5).
+    public static let originPushed = "p"
+    /// Origin prefix for a locally started card (`"l.<id>"`; §13.4, G13).
+    public static let originLocalPrefix = "l."
+
     public struct ContentState: Codable, Hashable, Sendable {
-        /// The end, Unix seconds on this phone's clock (the app converts server time; a push
-        /// carries the server's).
+        /// The end, Unix seconds in **server time** for every card (pushed and local; §5.3, §13.4).
+        /// Views convert to phone wall time with `CountdownActivityRecord.offset` via
+        /// `wallEnd(for:)` / `wallEndSeconds(serverEndSeconds:offsetSeconds:)`.
         public var e: Double
-        /// 1 once zero passed (tier B's update at zero; the app sets it when it runs): "Now".
+        /// `0` while running, `1` once zero passed ("Now"). Optional on decode so pre-L2 cards
+        /// without `z` still decode; Plain always writes `0` or `1` (§5.3, §13.4).
         public var z: Int?
+        /// Content stamp in whole Unix seconds (pushed: publisher's monotonic stamp equal to
+        /// `aps.timestamp`; local: verification stamp `w` or initial `w - 1`; §13.4 Stamps).
+        /// Optional on decode so pre-L2 cards without `w` still decode. The view never reads `w`.
+        public var w: Int64?
 
-        public init(e: Double, z: Int? = nil) {
+        public init(e: Double, z: Int? = nil, w: Int64? = nil) {
             self.e = e
             self.z = z
+            self.w = w
         }
 
-        public var end: Date { Date(timeIntervalSince1970: e) }
+        private enum CodingKeys: String, CodingKey {
+            case e, z, w
+        }
+
+        public init(from decoder: any Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            e = try container.decode(Double.self, forKey: .e)
+            z = try container.decodeIfPresent(Int.self, forKey: .z)
+            w = try container.decodeIfPresent(Int64.self, forKey: .w)
+        }
+
+        /// Converts server-time `e` (Unix seconds) to this phone's wall clock using the App Group
+        /// record's `offset` (server minus wall, seconds; §13.4). Absent record or offset 0 keeps
+        /// `e` as is.
+        public static func wallEndSeconds(serverEndSeconds e: Double, offsetSeconds offset: Double?) -> Double {
+            e - (offset ?? 0)
+        }
+
+        /// Wall-clock end `Date` computed from server-time `e` and `offsetSeconds` (server minus
+        /// wall, seconds; 0 when nil). Never reads `w`.
+        public func wallEnd(offsetSeconds: Double? = nil) -> Date {
+            Date(timeIntervalSince1970: Self.wallEndSeconds(serverEndSeconds: e, offsetSeconds: offsetSeconds))
+        }
+
+        /// Wall-clock end `Date` computed from server-time `e` and `record?.offset` (0 without a
+        /// record; §13.4). Never reads `w`.
+        public func wallEnd(for record: CountdownActivityRecord?) -> Date {
+            wallEnd(offsetSeconds: record?.offset)
+        }
     }
 
     public var c: String
+    /// Per-install `accountTag` of the account this card belongs to (`nil` on pre-L2 cards; §13.4).
+    public var a: String?
+    /// Card origin (`"p"` pushed, `"l.<id>"` local; `nil` on pre-L2 cards, treated as pushed; §13.4).
+    public var o: String?
 
-    public init(c: String) { self.c = c }
+    public init(c: String, a: String? = nil, o: String? = nil) {
+        self.c = c
+        self.a = a
+        self.o = o
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case c, a, o
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        c = try container.decode(String.self, forKey: .c)
+        a = try container.decodeIfPresent(String.self, forKey: .a)
+        o = try container.decodeIfPresent(String.self, forKey: .o)
+    }
+
+    /// Formats a local card's origin `"l.<startIntentID>"` (§13.4, G13).
+    public static func localOrigin(startIntentID: String) -> String {
+        originLocalPrefix + startIntentID
+    }
+
+    /// Extracts `<id>` from a local origin `"l.<id>"`, or `nil` for pushed/missing/empty origins.
+    public static func parseLocalStartIntentID(from origin: String?) -> String? {
+        guard let origin, origin.hasPrefix(originLocalPrefix) else { return nil }
+        let intentID = String(origin.dropFirst(originLocalPrefix.count))
+        return intentID.isEmpty ? nil : intentID
+    }
 }
+
+#if canImport(ActivityKit) && os(iOS)
+extension CountdownActivityAttributes: ActivityAttributes {}
 #endif
 
 /// What the app tells the Live Activity's view about one countdown (the App Group's

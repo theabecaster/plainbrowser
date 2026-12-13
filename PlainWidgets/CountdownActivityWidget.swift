@@ -25,7 +25,7 @@ struct CountdownActivityWidget: Widget {
                     CountdownTitle(record: record)
                 }
                 DynamicIslandExpandedRegion(.trailing) {
-                    CountdownTime(state: context.state).font(.title3.monospacedDigit().weight(.semibold))
+                    CountdownTime(record: record, state: context.state).font(.title3.monospacedDigit().weight(.semibold))
                 }
                 DynamicIslandExpandedRegion(.bottom) {
                     if let record, record.canAnswer, context.state.z != 1 { CountdownButtons(record: record) }
@@ -33,7 +33,7 @@ struct CountdownActivityWidget: Widget {
             } compactLeading: {
                 CountdownRing(record: record, state: context.state).frame(width: 18, height: 18)
             } compactTrailing: {
-                CountdownTime(state: context.state).font(.caption.monospacedDigit().weight(.semibold)).frame(maxWidth: 52)
+                CountdownTime(record: record, state: context.state).font(.caption.monospacedDigit().weight(.semibold)).frame(maxWidth: 52)
             } minimal: {
                 CountdownRing(record: record, state: context.state).frame(width: 18, height: 18)
             }
@@ -53,7 +53,7 @@ private struct CountdownLockView: View {
                 CountdownRing(record: record, state: state).frame(width: 40, height: 40)
                 CountdownTitle(record: record)
                 Spacer(minLength: 8)
-                CountdownTime(state: state).font(.title2.monospacedDigit().weight(.semibold))
+                CountdownTime(record: record, state: state).font(.title2.monospacedDigit().weight(.semibold))
             }
             if let record, record.canAnswer, state.z != 1 { CountdownButtons(record: record) }
         }
@@ -72,27 +72,31 @@ private struct CountdownTitle: View {
 }
 
 /// The time left, counted by the system; "Now" from zero (when Plain or the server said so, or
-/// once the end passed at a redraw).
+/// once the wall-clock end passed at a redraw). Converts server-time `e` using `record?.offset`
+/// (§13.4); never reads `w`.
 private struct CountdownTime: View {
+    let record: CountdownActivityRecord?
     let state: CountdownActivityAttributes.ContentState
 
     var body: some View {
         let now = Date()
-        if state.z == 1 || state.end <= now {
+        let end = state.wallEnd(for: record)
+        if state.z == 1 || end <= now {
             Text(String(localized: "Now"))
         } else {
-            Text(timerInterval: now...state.end, countsDown: true).multilineTextAlignment(.trailing)
+            Text(timerInterval: now...end, countsDown: true).multilineTextAlignment(.trailing)
         }
     }
 }
 
-/// The ring: the share of the span gone, drawn by the system as time passes.
+/// The ring: the share of the span gone, drawn by the system as time passes. Converts server-time
+/// `e` using `record?.offset` (§13.4); never reads `w`.
 private struct CountdownRing: View {
     let record: CountdownActivityRecord?
     let state: CountdownActivityAttributes.ContentState
 
     var body: some View {
-        let end = state.end
+        let end = state.wallEnd(for: record)
         let start = record.map { Date(timeIntervalSince1970: $0.start) } ?? end.addingTimeInterval(-600)
         if state.z == 1 || end <= Date() || start >= end {
             Circle().stroke(lineWidth: 3)

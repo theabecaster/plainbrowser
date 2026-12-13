@@ -5,13 +5,18 @@ import Messages
 import PlainShared
 
 /// `ActivityKitLike` adapter over `Activity<CountdownActivityAttributes>` in the app target
-/// (plan §3.2; §13.4). Ruling #5 (2026-12-13): `CountdownActivityAttributes` (`{"c"}`),
-/// `ContentState` (`e` in WALL Unix seconds, `z`), and the widget stay unchanged. Pushed cards
-/// carry `accountTag == nil` (handled by row 8a); locally started cards track metadata in `metaByID`.
+/// (plan §3.2; §5.3, §13.4). Uses `CountdownActivityMapping` exclusively so `accountTag`,
+/// `isPushed`, `localStartIntentID`, `endServerMs`, `zero`, and `stamp` all come directly from
+/// ActivityKit's persisted `attributes` (`c`, `a`, `o`) and `content.state` (`e`, `z`, `w`) and
+/// map identically after a relaunch.
+///
+/// `metaByID` keeps only runtime-only draw tracking (`drawn`, `drawnWallMs`, `isStaleAtDraw`),
+/// which ActivityKit does not expose and Plain intentionally forgets across relaunches (§13.4
+/// "The redraw rule": the first pass after relaunch redraws every live card once).
 actor SystemActivityKit: ActivityKitLike {
     private let clock: (any CountdownClockLike)?
     private let recordStore: (any CountdownRecordStoreLike)?
-    private var metaByID: [String: CardMeta] = [:]
+    private var metaByID: [String: CardRenderMeta] = [:]
 
     init(clock: (any CountdownClockLike)? = nil, recordStore: (any CountdownRecordStoreLike)? = nil) {
         self.clock = clock
@@ -32,18 +37,15 @@ actor SystemActivityKit: ActivityKitLike {
     }
 
     func start(_ request: CountdownActivityStartRequest) async throws -> CountdownCardSnapshot {
-        let endWallSec = Double(request.staleWallMs) / 1_000.0
-        let content = ActivityContent(
-            state: CountdownActivityAttributes.ContentState(e: endWallSec, z: nil),
-            staleDate: Date(timeIntervalSince1970: endWallSec)
-        )
-        let activity = try Activity.request(attributes: CountdownActivityAttributes(c: request.key), content: content, pushType: nil)
+        let payload = CountdownActivityMapping.startPayload(for: request)
+        let content = ActivityContent(state: payload.state, staleDate: payload.staleDate)
+        let activity = try Activity.request(attributes: payload.attributes, content: content, pushType: nil)
         let wallNow = currentWallMs()
         let drawn = await renderCurrentRecord(for: request.key, wallNowMs: wallNow, staleWallMs: request.staleWallMs)
-        let meta = CardMeta(
-            accountTag: request.accountTag, isPushed: false, endServerMs: request.endServerMs,
-            contentStamp: request.initialStamp, appliedStamp: max(Int64(clamping: wallNow / 1_000), request.initialStamp),
-            drawn: drawn, drawnWallMs: wallNow, isStaleAtDraw: wallNow >= request.staleWallMs
+        let meta = CardRenderMeta(
+            drawn: drawn,
+            drawnWallMs: wallNow,
+            isStaleAtDraw: wallNow >= request.staleWallMs
         )
         metaByID[activity.id] = meta
         return Self.buildSnapshot(for: activity, meta: meta)
@@ -59,16 +61,13 @@ actor SystemActivityKit: ActivityKitLike {
             return nil
         }
 
-        let existing = metaByID[cardID]
-        let isPushed = existing?.isPushed ?? true
-        // Model L8: never rewrite a pushed card's `e` or `z`; local cards stay in WALL Unix seconds.
+        let isPushed = CountdownActivityMapping.isPushed(origin: activity.attributes.o)
+        // Model L8 / §13.4 Writers: never rewrite a pushed card's `e`, `z`, or `w`; local cards
+        // write server-time `e`, `z` (0 or 1), and `w` from `content`.
         let state = isPushed
             ? activity.content.state
-            : CountdownActivityAttributes.ContentState(
-                e: Double(staleWallMs ?? wallMs(ofServerMs: content.endServerMs)) / 1_000.0,
-                z: content.zero ? 1 : nil
-            )
-        let staleDate = staleWallMs.map { Date(timeIntervalSince1970: Double($0) / 1_000.0) } ?? activity.content.staleDate
+            : CountdownActivityMapping.contentState(for: content)
+        let staleDate = CountdownActivityMapping.staleDate(forWallMs: staleWallMs) ?? activity.content.staleDate
         nonisolated(unsafe) let target = activity
         await target.update(
             ActivityContent(state: state, staleDate: staleDate),
@@ -81,24 +80,26 @@ actor SystemActivityKit: ActivityKitLike {
             return nil
         }
 
+        let readState = target.content.state
         let wallNow = currentWallMs()
-        let effectiveStaleMs = target.content.staleDate.map { Self.ms(from: $0.timeIntervalSince1970) } ?? staleWallMs
-        let drawn = await renderCurrentRecord(for: target.attributes.c, wallNowMs: wallNow, staleWallMs: effectiveStaleMs)
-        let previousApplied = existing?.appliedStamp ?? 0
-        var updated = existing ?? CardMeta(
-            accountTag: nil, isPushed: true, endServerMs: Self.ms(from: target.content.state.e),
-            contentStamp: previousApplied, appliedStamp: previousApplied, drawn: nil, drawnWallMs: nil, isStaleAtDraw: false
-        )
-        if timestampSeconds >= previousApplied {
-            updated.contentStamp = content.stamp
-            updated.appliedStamp = timestampSeconds
-            if !isPushed { updated.endServerMs = content.endServerMs }
-            updated.drawn = drawn
-            updated.drawnWallMs = wallNow
-            updated.isStaleAtDraw = effectiveStaleMs.map { wallNow >= $0 } ?? false
+        let effectiveStaleMs = target.content.staleDate.map {
+            CountdownActivityMapping.milliseconds(fromUnixSeconds: $0.timeIntervalSince1970)
+        } ?? staleWallMs
+        let applied: Bool
+        if isPushed {
+            applied = readState.w.map { timestampSeconds >= $0 } ?? true
+        } else {
+            applied = readState.w == content.stamp
         }
-        metaByID[cardID] = updated
-        return Self.buildSnapshot(for: target, meta: updated)
+        if applied {
+            let drawn = await renderCurrentRecord(for: target.attributes.c, wallNowMs: wallNow, staleWallMs: effectiveStaleMs)
+            metaByID[cardID] = CardRenderMeta(
+                drawn: drawn,
+                drawnWallMs: wallNow,
+                isStaleAtDraw: effectiveStaleMs.map { wallNow >= $0 } ?? false
+            )
+        }
+        return Self.buildSnapshot(for: target, meta: metaByID[cardID])
     }
 
     func end(cardID: String, timestampSeconds: Int64) async throws {
@@ -122,9 +123,9 @@ actor SystemActivityKit: ActivityKitLike {
                 })
                 for await activity in Activity<CountdownActivityAttributes>.activityUpdates {
                     Self.attachWatchers(to: activity, owner: self, registry: registry, continuation: continuation)
-                    let cardID = activity.id, key = activity.attributes.c
+                    let cardID = activity.id, attributes = activity.attributes
                     let state = activity.content.state, staleDate = activity.content.staleDate
-                    let snap = await Self.resolveSnapshot(owner: self, cardID: cardID, key: key, state: state, staleDate: staleDate)
+                    let snap = await Self.resolveSnapshot(owner: self, cardID: cardID, attributes: attributes, state: state, staleDate: staleDate)
                     continuation.yield(.started(snap))
                 }
             }
@@ -136,21 +137,16 @@ actor SystemActivityKit: ActivityKitLike {
     // MARK: Private Helpers
 
     private func snapshot(
-        forID cardID: String, key: String, state: CountdownActivityAttributes.ContentState, staleDate: Date?
+        forID cardID: String, attributes: CountdownActivityAttributes, state: CountdownActivityAttributes.ContentState, staleDate: Date?
     ) -> CountdownCardSnapshot {
         if let live = Activity<CountdownActivityAttributes>.activities.first(where: { $0.id == cardID }) {
             return Self.buildSnapshot(for: live, meta: metaByID[cardID])
         }
-        return Self.buildSnapshot(cardID: cardID, key: key, state: state, staleDate: staleDate, meta: metaByID[cardID])
+        return Self.buildSnapshot(cardID: cardID, attributes: attributes, state: state, staleDate: staleDate, meta: metaByID[cardID])
     }
 
-    private func currentWallMs() -> UInt64 { clock?.wallNowMs() ?? Self.ms(from: Date().timeIntervalSince1970) }
-
-    private func wallMs(ofServerMs serverMs: UInt64) -> UInt64 {
-        guard let offset = clock?.serverMinusWallMs() else { return serverMs }
-        let (wall, overflow) = Int64(clamping: serverMs).subtractingReportingOverflow(offset)
-        if overflow { return offset < 0 ? UInt64.max : 0 }
-        return wall > 0 ? UInt64(wall) : 0
+    private func currentWallMs() -> UInt64 {
+        clock?.wallNowMs() ?? CountdownActivityMapping.milliseconds(fromUnixSeconds: Date().timeIntervalSince1970)
     }
 
     private func renderCurrentRecord(for key: String, wallNowMs: UInt64, staleWallMs: UInt64?) async -> CountdownRecordContent? {
@@ -166,7 +162,8 @@ actor SystemActivityKit: ActivityKitLike {
         registry: WatcherRegistry,
         continuation: AsyncStream<CountdownActivityEvent>.Continuation
     ) {
-        let cardID = activity.id, key = activity.attributes.c
+        let cardID = activity.id, attributes = activity.attributes
+        let key = attributes.c
         guard registry.claim(cardID) else { return }
 
         nonisolated(unsafe) let stateTarget = activity
@@ -183,7 +180,7 @@ actor SystemActivityKit: ActivityKitLike {
         let contentTask = Task.detached(priority: .utility) { [weak owner] in
             for await content in contentTarget.contentUpdates {
                 let state = content.state, staleDate = content.staleDate
-                let snap = await Self.resolveSnapshot(owner: owner, cardID: cardID, key: key, state: state, staleDate: staleDate)
+                let snap = await Self.resolveSnapshot(owner: owner, cardID: cardID, attributes: attributes, state: state, staleDate: staleDate)
                 continuation.yield(.contentUpdated(snap))
             }
         }
@@ -191,43 +188,39 @@ actor SystemActivityKit: ActivityKitLike {
     }
 
     nonisolated private static func resolveSnapshot(
-        owner: SystemActivityKit?, cardID: String, key: String, state: CountdownActivityAttributes.ContentState, staleDate: Date?
+        owner: SystemActivityKit?, cardID: String, attributes: CountdownActivityAttributes, state: CountdownActivityAttributes.ContentState, staleDate: Date?
     ) async -> CountdownCardSnapshot {
-        if let owner { return await owner.snapshot(forID: cardID, key: key, state: state, staleDate: staleDate) }
-        return buildSnapshot(cardID: cardID, key: key, state: state, staleDate: staleDate, meta: nil)
+        if let owner { return await owner.snapshot(forID: cardID, attributes: attributes, state: state, staleDate: staleDate) }
+        return buildSnapshot(cardID: cardID, attributes: attributes, state: state, staleDate: staleDate, meta: nil)
     }
 
-    nonisolated private static func buildSnapshot(for activity: Activity<CountdownActivityAttributes>, meta: CardMeta?) -> CountdownCardSnapshot {
-        buildSnapshot(cardID: activity.id, key: activity.attributes.c, state: activity.content.state, staleDate: activity.content.staleDate, meta: meta)
+    nonisolated private static func buildSnapshot(for activity: Activity<CountdownActivityAttributes>, meta: CardRenderMeta?) -> CountdownCardSnapshot {
+        buildSnapshot(cardID: activity.id, attributes: activity.attributes, state: activity.content.state, staleDate: activity.content.staleDate, meta: meta)
     }
 
     nonisolated private static func buildSnapshot(
-        cardID: String, key: String, state: CountdownActivityAttributes.ContentState, staleDate: Date?, meta: CardMeta?
+        cardID: String, attributes: CountdownActivityAttributes, state: CountdownActivityAttributes.ContentState, staleDate: Date?, meta: CardRenderMeta?
     ) -> CountdownCardSnapshot {
-        let stamp = meta?.contentStamp ?? 0
-        return CountdownCardSnapshot(
-            id: cardID, key: key, accountTag: meta?.accountTag, isPushed: meta?.isPushed ?? true,
-            content: CountdownCardContent(endServerMs: meta?.endServerMs ?? ms(from: state.e), zero: state.z == 1, stamp: stamp),
-            appliedStamp: meta?.appliedStamp ?? stamp, staleWallMs: staleDate.map { ms(from: $0.timeIntervalSince1970) },
-            drawn: meta?.drawn, drawnWallMs: meta?.drawnWallMs, isStaleAtDraw: meta?.isStaleAtDraw ?? false
+        CountdownActivityMapping.snapshot(
+            cardID: cardID,
+            attributes: attributes,
+            state: state,
+            staleDate: staleDate,
+            drawn: meta?.drawn,
+            drawnWallMs: meta?.drawnWallMs,
+            isStaleAtDraw: meta?.isStaleAtDraw ?? false
         )
     }
 
     nonisolated private static func isLive(_ activity: Activity<CountdownActivityAttributes>) -> Bool {
         activity.activityState == .active || activity.activityState == .stale
     }
-
-    nonisolated private static func ms(from seconds: Double) -> UInt64 {
-        UInt64(max(0, (seconds * 1_000.0).rounded()))
-    }
 }
 
-nonisolated private struct CardMeta: Sendable {
-    var accountTag: String?
-    var isPushed: Bool
-    var endServerMs: UInt64
-    var contentStamp: Int64
-    var appliedStamp: Int64
+/// Runtime-only draw state tracked per live card in this process run (never persisted; ActivityKit
+/// does not report what App Group record the widget last rendered, and §13.4 redraws every live
+/// card once after a relaunch).
+nonisolated private struct CardRenderMeta: Sendable {
     var drawn: CountdownRecordContent?
     var drawnWallMs: UInt64?
     var isStaleAtDraw: Bool

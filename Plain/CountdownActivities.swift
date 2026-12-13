@@ -161,14 +161,10 @@ enum CountdownActivities {
         if !catchingUp {
             for activity in activities where !localIDs.contains(activity.id) {
                 guard let input = byKey[activity.attributes.c] else { continue }
-                // The server writes its own time, this phone writes its clock's: a skewed clock is
-                // never a conflict (R7), so the end must match neither to be one. A zero not yet
-                // pushed is no conflict either: the pass below turns the card to Now.
+                // ContentState.e is server time in Unix seconds for every card (§5.3, §13.4).
                 let pushedEnd = activity.content.state.e
                 let serverEnd = Double(input.endServerMs) / 1000
-                let wallEnd = Double(ServerTime.shared.wallTime(ofServer: input.endServerMs, wallMs: UInt64(max(0, Date().timeIntervalSince1970 * 1000)))) / 1000
-                let endDiffers = abs(pushedEnd - serverEnd) > 2 && abs(pushedEnd - wallEnd) > 2
-                if endDiffers || (activity.content.state.z == 1 && input.phase == .running) {
+                if abs(pushedEnd - serverEnd) > 2 || (activity.content.state.z == 1 && input.phase == .running) {
                     await end(activity, "conflict")
                 }
             }
@@ -203,6 +199,7 @@ enum CountdownActivities {
         unresolved = unresolved.filter { pushed.contains($0.key) && !known.contains($0.key) }
         // Words only where the Lock Screen may show them (§14.8 R17).
         let previewsAlways = await UNUserNotificationCenter.current().notificationSettings().showPreviewsSetting == .always
+        let offsetSeconds = (Double(serverNow) - Double(wall)) / 1000
         var records: [String: CountdownActivityRecord] = [:]
         for card in plan.show {
             let i = card.input
@@ -211,7 +208,8 @@ enum CountdownActivities {
                 key: i.key, conversationID: i.conversationID, messageID: i.messageID, label: words ? i.label : nil,
                 sender: words && !i.isMine ? i.senderName : nil,
                 start: Double(ServerTime.shared.wallTime(ofServer: i.startServerMs, wallMs: wall)) / 1000,
-                canAnswer: !i.isMine && i.phase == .running, answer: i.myAnswer?.rawValue
+                canAnswer: !i.isMine && i.phase == .running, answer: i.myAnswer?.rawValue,
+                offset: offsetSeconds
             )
         }
         // The records first (the cards read them when they draw), off the main thread, only when
@@ -223,18 +221,25 @@ enum CountdownActivities {
         }
         for card in plan.show {
             let i = card.input
-            let end = Double(ServerTime.shared.wallTime(ofServer: i.endServerMs, wallMs: wall)) / 1000
-            let state = CountdownActivityAttributes.ContentState(e: end, z: card.isNow ? 1 : nil)
-            let staleDate = Date(timeIntervalSince1970: end)
+            let serverEnd = Double(i.endServerMs) / 1000
+            let wallEnd = Double(ServerTime.shared.wallTime(ofServer: i.endServerMs, wallMs: wall)) / 1000
+            let state = CountdownActivityAttributes.ContentState(e: serverEnd, z: card.isNow ? 1 : 0)
+            let staleDate = Date(timeIntervalSince1970: wallEnd)
             if let activity = activities.first(where: { $0.attributes.c == i.key }) {
-                // Redrawn with the record and the end as the bubble has them (G1: the bubble wins).
+                // Redrawn with the record; pushed cards keep server-owned `e`/`z`/`w` (§13.4).
+                let nextState = localIDs.contains(activity.id) ? state : activity.content.state
                 nonisolated(unsafe) let target = activity
-                await target.update(ActivityContent(state: state, staleDate: staleDate))
+                await target.update(ActivityContent(state: nextState, staleDate: staleDate))
                 shown[i.key] = records[i.key]
             } else {
                 do {
                     let activity = try Activity.request(
-                        attributes: CountdownActivityAttributes(c: i.key), content: ActivityContent(state: state, staleDate: staleDate), pushType: nil
+                        attributes: CountdownActivityAttributes(
+                            c: i.key,
+                            o: CountdownActivityAttributes.localOrigin(startIntentID: UUID().uuidString)
+                        ),
+                        content: ActivityContent(state: state, staleDate: staleDate),
+                        pushType: nil
                     )
                     localIDs.insert(activity.id)
                     watch(activity)

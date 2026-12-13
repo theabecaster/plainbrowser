@@ -1,5 +1,6 @@
 import Foundation
 import MessagesCore
+import PlainShared
 
 // Effect port protocols for the countdown effects runner (build/l2-design-plan.md §3.1;
 // docs/research/chat-timer-plan.md §13.3, §13.4, §13.6). Pure Swift in `Messages` (compiles on
@@ -52,19 +53,120 @@ public struct CountdownActivityStartRequest: Hashable, Sendable {
     public var staleWallMs: UInt64
     /// Initial content stamp (`verificationStamp - 1` per §13.4 Stamps).
     public var initialStamp: Int64
+    /// Start intent identifier recorded in `CountdownLocalState.startIntentCardID` before the
+    /// request, carried in `attributes.o` as `"l.<id>"` (§13.4, G13).
+    public var startIntentID: String
 
     public init(
         accountTag: String,
         key: String,
         endServerMs: UInt64,
         staleWallMs: UInt64,
-        initialStamp: Int64
+        initialStamp: Int64,
+        startIntentID: String = ""
     ) {
         self.accountTag = accountTag
         self.key = key
         self.endServerMs = endServerMs
         self.staleWallMs = staleWallMs
         self.initialStamp = initialStamp
+        self.startIntentID = startIntentID
+    }
+}
+
+/// Pure bidirectional mapping between `PlainShared.CountdownActivityAttributes` / `ContentState`
+/// and `Messages` snapshot/request types (§5.3, §13.4). Shared by `SystemActivityKit` on iOS and
+/// unit-tested directly on macOS so every card maps identically before and after a relaunch.
+public enum CountdownActivityMapping {
+    /// Converts Unix seconds (`Double`) to non-negative milliseconds, clamped safely.
+    public static func milliseconds(fromUnixSeconds seconds: Double) -> UInt64 {
+        guard seconds.isFinite, seconds > 0 else { return 0 }
+        let scaled = (seconds * 1_000.0).rounded()
+        guard scaled < Double(UInt64.max) else { return UInt64.max }
+        return UInt64(scaled)
+    }
+
+    /// Converts Unix milliseconds to Unix seconds (`Double`).
+    public static func unixSeconds(fromMilliseconds ms: UInt64) -> Double {
+        Double(ms) / 1_000.0
+    }
+
+    /// True when `attributes.o` denotes a server-pushed card (`nil` or `"p"`; §13.4).
+    public static func isPushed(origin: String?) -> Bool {
+        origin == nil || origin == CountdownActivityAttributes.originPushed
+    }
+
+    /// Maps an ActivityKit card's persistent attributes, content state, and `staleDate` into a
+    /// `CountdownCardSnapshot` (§13.4). All persistent fields (`accountTag`, `isPushed`,
+    /// `localStartIntentID`, `content`, `appliedStamp`, `staleWallMs`) come solely from the card
+    /// itself; `drawn`/`drawnWallMs`/`isStaleAtDraw` are optional runtime-only draw metadata.
+    public static func snapshot(
+        cardID: String,
+        attributes: CountdownActivityAttributes,
+        state: CountdownActivityAttributes.ContentState,
+        staleDate: Date?,
+        drawn: CountdownRecordContent? = nil,
+        drawnWallMs: UInt64? = nil,
+        isStaleAtDraw: Bool = false
+    ) -> CountdownCardSnapshot {
+        let pushed = isPushed(origin: attributes.o)
+        let intentID = CountdownActivityAttributes.parseLocalStartIntentID(from: attributes.o)
+        let stamp = state.w ?? 0
+        let content = CountdownCardContent(
+            endServerMs: milliseconds(fromUnixSeconds: state.e),
+            zero: state.z == 1,
+            stamp: stamp
+        )
+        return CountdownCardSnapshot(
+            id: cardID,
+            key: attributes.c,
+            accountTag: attributes.a,
+            isPushed: pushed,
+            content: content,
+            appliedStamp: stamp,
+            staleWallMs: staleDate.map { milliseconds(fromUnixSeconds: $0.timeIntervalSince1970) },
+            drawn: drawn,
+            drawnWallMs: drawnWallMs,
+            isStaleAtDraw: isStaleAtDraw,
+            localStartIntentID: intentID
+        )
+    }
+
+    /// Maps a local start request into ActivityKit attributes (`{c, a, o: "l.<id>"}`), initial
+    /// content state (`{e: endServerMs/1000, z: 0, w: initialStamp}`), and wall-clock `staleDate`
+    /// (§13.4).
+    public static func startPayload(
+        for request: CountdownActivityStartRequest
+    ) -> (attributes: CountdownActivityAttributes, state: CountdownActivityAttributes.ContentState, staleDate: Date) {
+        let attributes = CountdownActivityAttributes(
+            c: request.key,
+            a: request.accountTag,
+            o: CountdownActivityAttributes.localOrigin(startIntentID: request.startIntentID)
+        )
+        let state = CountdownActivityAttributes.ContentState(
+            e: unixSeconds(fromMilliseconds: request.endServerMs),
+            z: 0,
+            w: request.initialStamp
+        )
+        let staleDate = Date(timeIntervalSince1970: unixSeconds(fromMilliseconds: request.staleWallMs))
+        return (attributes, state, staleDate)
+    }
+
+    /// Maps `CountdownCardContent` into ActivityKit `ContentState` (server-time `e`, `z` always
+    /// `0` or `1`, and `w = content.stamp`; §13.4).
+    public static func contentState(
+        for content: CountdownCardContent
+    ) -> CountdownActivityAttributes.ContentState {
+        CountdownActivityAttributes.ContentState(
+            e: unixSeconds(fromMilliseconds: content.endServerMs),
+            z: content.zero ? 1 : 0,
+            w: content.stamp
+        )
+    }
+
+    /// Maps wall-clock `staleWallMs` to a `Date` for `ActivityContent.staleDate`.
+    public static func staleDate(forWallMs staleWallMs: UInt64?) -> Date? {
+        staleWallMs.map { Date(timeIntervalSince1970: unixSeconds(fromMilliseconds: $0)) }
     }
 }
 

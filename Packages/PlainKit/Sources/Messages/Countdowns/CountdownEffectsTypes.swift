@@ -180,6 +180,9 @@ public struct CountdownCardSnapshot: Hashable, Sendable {
     public var key: String
     public var accountTag: String?
     public var isPushed: Bool
+    /// Start intent id parsed from a local card's `attributes.o` (`"l.<id>"`), or `nil` for pushed
+    /// cards and cards without a local origin (§13.4, G13).
+    public var localStartIntentID: String?
     public var content: CountdownCardContent
     /// Newest stamp ActivityKit applied (model `Card.stamp`).
     public var appliedStamp: Int64
@@ -202,12 +205,14 @@ public struct CountdownCardSnapshot: Hashable, Sendable {
         staleWallMs: UInt64?,
         drawn: CountdownRecordContent? = nil,
         drawnWallMs: UInt64? = nil,
-        isStaleAtDraw: Bool = false
+        isStaleAtDraw: Bool = false,
+        localStartIntentID: String? = nil
     ) {
         self.id = id
         self.key = key
         self.accountTag = accountTag
         self.isPushed = isPushed
+        self.localStartIntentID = localStartIntentID
         self.content = content
         self.appliedStamp = appliedStamp
         self.staleWallMs = staleWallMs

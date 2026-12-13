@@ -2647,8 +2647,9 @@ import Testing
 
     /// F2 (design §7, feedback b): a `.session` Keychain read that throws at boot leaves the
     /// session's standing unknown (`.settingUp`, never `.signInAgain`) without marking
-    /// `session.invalid`; once the read succeeds, the session recovers and Sign Out keeps a
-    /// pending sign-out and signs out on the server.
+    /// `session.invalid`; explicit Sign Out while `.session` is unreadable remembers the intent
+    /// durably and waits in progress (`.loading`) — including across a relaunch — and completes
+    /// automatically with a pending sign-out and server sign-out once the read recovers.
     @Test(.timeLimit(.minutes(2)))
     func anUnreadableSessionAtLaunchIsNotEnded() async throws {
         let phaseServer = FakeServer()
@@ -2662,11 +2663,17 @@ import Testing
             directory: directory, cloud: cloud, keyWait: 0.1
         )
         try await phone.signUp(name: "ana", handle: "ana")
-        let account = try #require(ID16(uuidString: await phone.accountID))
+        let accountIDString = await phone.accountID
+        let account = try #require(ID16(uuidString: accountIDString))
         let tokenRaw = try #require(try secrets.read(.session))
         let tokenID = try #require(AccountLifecycle.tokenID(of: tokenRaw))
         try await phone.engine.closeForTest()
         await phone.probe.stop()
+
+        let sessionURL = directory.appending(path: "session.json")
+        let storeURL = directory.appending(path: "messages.sqlite")
+        let intentURL = directory.appending(path: "pending-signout-intent")
+        let signOutsBefore = await phaseServer.exact("POST /v1/auth/sign-out")
 
         // Make Keychain `.session` reads throw at boot.
         let refuseSessionRead: @Sendable (SecretItem) -> Bool = { item in
@@ -2688,10 +2695,12 @@ import Testing
         defer { watcher.cancel() }
 
         await relaunched.engine.boot()
-        #expect(await relaunched.engine.sessionItemUnreadable == true)
+        let unreadableAtBoot = await relaunched.engine.sessionItemUnreadable
+        #expect(unreadableAtBoot == true)
         let bootSession = await relaunched.engine.session
         #expect(bootSession?.invalid == false)
-        #expect(await relaunched.engine.token == nil)
+        let bootToken = await relaunched.engine.token
+        #expect(bootToken == nil)
         let bootState = await relaunched.engine.accountState
         if case .settingUp(let shown) = bootState {
             #expect(shown.id == account.uuidString)
@@ -2699,12 +2708,33 @@ import Testing
             Issue.record("expected .settingUp while .session unreadable, got \(bootState)")
         }
         try await eventually("probe shows settingUp while .session unreadable") {
-            if case .settingUp = await relaunched.probe.account { true } else { false }
+            let state = await relaunched.probe.account
+            if case .settingUp = state { return true }
+            return false
         }
-        // Destructive lifecycle transitions refuse while `.session` is unreadable.
-        await #expect(throws: MessagesError.server(code: "keychain")) {
+        // Explicit Sign Out while `.session` is unreadable does not throw or erase: it remembers
+        // the Sign Out intent durably and enters the pending/in-progress face (`.loading`).
+        try await within("explicit signOut defers in progress while .session is unreadable") {
             try await relaunched.engine.signOut()
         }
+        let stateAfterSignOut = await relaunched.engine.accountState
+        #expect(stateAfterSignOut == .loading)
+        try await eventually("probe shows loading while Sign Out waits for .session") {
+            let state = await relaunched.probe.account
+            return state == .loading
+        }
+        let signOutsAfterSignOut = await phaseServer.exact("POST /v1/auth/sign-out")
+        #expect(signOutsAfterSignOut == signOutsBefore)
+        let sessionAfterSignOut = await relaunched.engine.session
+        #expect(sessionAfterSignOut?.invalid == false)
+        #expect(FileManager.default.fileExists(atPath: sessionURL.path))
+        #expect(FileManager.default.fileExists(atPath: storeURL.path))
+        #expect(FileManager.default.fileExists(atPath: intentURL.path))
+        #expect(try secrets.signOutTokenIDs().isEmpty)
+        let intentAfterSignOut = await relaunched.engine.cachedPendingSignOutIntent
+        #expect(intentAfterSignOut == true)
+        #expect(!sawSignInAgain.isSet)
+
         // Authenticated operations with no local token in memory fail locally with `.notSignedIn`
         // without ending the session or showing Sign In Again (A4).
         let deletesBefore = await phaseServer.exact("POST /v1/account/delete")
@@ -2717,65 +2747,119 @@ import Testing
         _ = try await within("send while .session unreadable does not end session") {
             await relaunched.send("hello", in: ID16.random().uuidString)
         }
-        #expect(await phaseServer.exact("POST /v1/account/delete") == deletesBefore)
-        #expect(await relaunched.engine.sessionItemUnreadable == true)
+        let deletesAfter = await phaseServer.exact("POST /v1/account/delete")
+        #expect(deletesAfter == deletesBefore)
+        let unreadableAfterAuthed = await relaunched.engine.sessionItemUnreadable
+        #expect(unreadableAfterAuthed == true)
         let afterAuthedSession = await relaunched.engine.session
         #expect(afterAuthedSession?.invalid == false)
-        #expect(await relaunched.engine.endNotice == nil)
-        if case .settingUp(let shownAfterAuthed) = await relaunched.engine.accountState {
-            #expect(shownAfterAuthed.id == account.uuidString)
-        } else {
-            Issue.record("expected .settingUp after authed calls with unreadable .session")
-        }
+        let endNoticeAfterAuthed = await relaunched.engine.endNotice
+        #expect(endNoticeAfterAuthed == nil)
+        let stateAfterAuthed = await relaunched.engine.accountState
+        #expect(stateAfterAuthed == .loading)
         #expect(!sawSignInAgain.isSet)
 
         await relaunched.engine.setActive(true)
         await relaunched.engine.checkEndedAccount()
         let afterActiveSession = await relaunched.engine.session
         #expect(afterActiveSession?.invalid == false)
-        #expect(await relaunched.engine.accountState != .signInAgain)
+        let stateAfterActive = await relaunched.engine.accountState
+        #expect(stateAfterActive == .loading)
+        #expect(stateAfterActive != .signInAgain)
         #expect(!sawSignInAgain.isSet)
 
-        // Keychain unlocks: activation reconciles `.session` and restores the live ready session.
-        secrets.refusesRead = nil
-        await relaunched.engine.setActive(true)
-        try await eventually("ready after .session read succeeds") {
-            await relaunched.probe.account.isReady
-        }
-        #expect(await relaunched.engine.sessionItemUnreadable == false)
-        let unlockedSession = await relaunched.engine.session
-        #expect(unlockedSession?.invalid == false)
-        #expect(await relaunched.engine.token == Base64URL.encode(tokenRaw))
-        #expect(!sawSignInAgain.isSet, "Sign In Again must never be shown for an unreadable .session")
+        // Relaunch while `.session` is still unreadable: the remembered Sign Out intent persists,
+        // is neither dropped nor executed early, and the UI stays in the in-progress face.
+        watcher.cancel()
+        try await relaunched.engine.closeForTest()
+        await relaunched.probe.stop()
 
-        // Sign Out keeps a pending sign-out and signs out on the server.
-        let signOutsBefore = await phaseServer.exact("POST /v1/auth/sign-out")
+        let relaunchedAgain = await TestDevice.make(
+            transport: phaseServer, baseURL: Self.base, secret: "x", secrets: secrets,
+            directory: directory, cloud: cloud, keyWait: 0.1
+        )
+        let secondWatcher = Task {
+            for await event in relaunchedAgain.engine.events() {
+                if case .account(.signInAgain) = event { sawSignInAgain.set() }
+            }
+        }
+        defer { secondWatcher.cancel() }
+
+        await relaunchedAgain.engine.boot()
+        await relaunchedAgain.engine.setActive(true)
+        let intentAfterRelaunch = await relaunchedAgain.engine.cachedPendingSignOutIntent
+        #expect(intentAfterRelaunch == true)
+        #expect(FileManager.default.fileExists(atPath: intentURL.path))
+        #expect(FileManager.default.fileExists(atPath: sessionURL.path))
+        #expect(FileManager.default.fileExists(atPath: storeURL.path))
+        let unreadableAfterRelaunch = await relaunchedAgain.engine.sessionItemUnreadable
+        #expect(unreadableAfterRelaunch == true)
+        let signOutsAfterRelaunch = await phaseServer.exact("POST /v1/auth/sign-out")
+        #expect(signOutsAfterRelaunch == signOutsBefore)
+        #expect(try secrets.signOutTokenIDs().isEmpty)
+        let stateAfterRelaunch = await relaunchedAgain.engine.accountState
+        #expect(stateAfterRelaunch == .loading)
+        try await eventually("probe still shows loading after relaunch while .session unreadable") {
+            let state = await relaunchedAgain.probe.account
+            return state == .loading
+        }
+        let sessionAfterRelaunch = await relaunchedAgain.engine.session
+        #expect(sessionAfterRelaunch?.invalid == false)
+        #expect(!sawSignInAgain.isSet)
+
+        // Keychain unlocks: foreground activation resolves `.session` and completes the remembered
+        // Sign Out automatically, keeping the pending sign-out token until the server confirms.
         await phaseServer.hold("POST /v1/auth/sign-out")
+        secrets.refusesRead = nil
         do {
-            try await within("sign out keeps pending sign-out") {
-                try await relaunched.engine.signOut()
+            try await within("setActive completes deferred Sign Out locally") {
+                await relaunchedAgain.engine.setActive(true)
             }
             try await eventually("server sign-out held") {
-                await phaseServer.waitingCount("POST /v1/auth/sign-out") == 1
+                let waiting = await phaseServer.waitingCount("POST /v1/auth/sign-out")
+                return waiting == 1
             }
             #expect(try secrets.read(.signOutToken(tokenID)) == tokenRaw, "Sign Out must keep a pending sign-out token")
         } catch {
             await phaseServer.release("POST /v1/auth/sign-out")
-            await relaunched.probe.stop()
+            await relaunchedAgain.probe.stop()
             throw error
         }
 
         await phaseServer.release("POST /v1/auth/sign-out")
         try await within("leavingTask finishes server sign-out") {
-            await relaunched.engine.leavingTask?.value
+            let task = await relaunchedAgain.engine.leavingTask
+            await task?.value
         }
-        #expect(await phaseServer.exact("POST /v1/auth/sign-out") - signOutsBefore == 1)
+        try await eventually("remembered Sign Out finishes on engine and probe") {
+            let signOuts = await phaseServer.exact("POST /v1/auth/sign-out")
+            let engineState = await relaunchedAgain.engine.accountState
+            let probeState = await relaunchedAgain.probe.account
+            let intentStillRemembered = await relaunchedAgain.engine.cachedPendingSignOutIntent
+            let pendingToken = try? secrets.read(.signOutToken(tokenID))
+            return signOuts - signOutsBefore == 1
+                && pendingToken == nil
+                && engineState == .signedOut
+                && probeState == .signedOut
+                && !intentStillRemembered
+        }
+        let finalSignOuts = await phaseServer.exact("POST /v1/auth/sign-out")
+        #expect(finalSignOuts - signOutsBefore == 1)
         #expect(try secrets.read(.signOutToken(tokenID)) == nil)
-        #expect(await relaunched.engine.accountState == .signedOut)
-        #expect(!sawSignInAgain.isSet)
+        let finalEngineState = await relaunchedAgain.engine.accountState
+        #expect(finalEngineState == .signedOut)
+        let finalProbeState = await relaunchedAgain.probe.account
+        #expect(finalProbeState == .signedOut)
+        let finalIntent = await relaunchedAgain.engine.cachedPendingSignOutIntent
+        #expect(finalIntent == false)
+        #expect(!FileManager.default.fileExists(atPath: intentURL.path))
+        #expect(!FileManager.default.fileExists(atPath: sessionURL.path))
+        #expect(!FileManager.default.fileExists(atPath: storeURL.path))
+        #expect(!sawSignInAgain.isSet, "Sign In Again must never be shown for an unreadable .session")
 
-        try await relaunched.engine.closeForTest()
-        await relaunched.probe.stop()
+        secondWatcher.cancel()
+        try await relaunchedAgain.engine.closeForTest()
+        await relaunchedAgain.probe.stop()
 
         // A scan-joined phone with `.session` unreadable: authed actions fail locally without
         // ending the session, revoking its joined key, or showing Sign In Again (A4).

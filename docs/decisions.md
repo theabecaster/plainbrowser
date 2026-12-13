@@ -16320,12 +16320,18 @@ Replaces the "whole rows only" rule on the search sheet:
 
 - **Chosen (scrolling rows):** the rows sit in a vertical `UIScrollView` (`SearchRowsScrollView`,
   `keyboardDismissMode = .none` so the rows scroll above the keyboard while the keyboard stays,
-  `delaysContentTouches = false`, cancelling touches on `SuggestionRow` controls) under the
-  fixed favorites strip and Browse for Me row, so every suggestion (up to `maxRows`) is laid out and
-  reachable. Pull-down-to-close (`.sheet` only) only begins at the top of the rows (with
-  `rowsScroll.panGestureRecognizer.require(toFail: pan)`), leaving rows fade in the scroll view's
-  content coordinates, and keystrokes reset `contentOffset` to the top without animation only when
-  the top row changes identity. Scrolling emits `Signposts.suggestionsScroll` once per drag begin.
+  `delaysContentTouches = false`, cancelling touches on `SuggestionRow` controls) filling `content`
+  from its top, with the favorites strip and Browse for Me row as the list's first items inside the
+  scroll content above `rowsStack` so they scroll with the suggestions (owner, 2026-12-13, second
+  note) and every suggestion (up to `maxRows`) is laid out and reachable. Favorites and Browse for
+  Me appear and disappear in place with `Motion.suggestionFade` (crossfading under Reduce Motion;
+  header height changes swap places on one frame without sliding). Pull-down-to-close (`.sheet`
+  only) begins from anywhere in the list (including favorites and Browse for Me) only at the top of
+  the list (with both `rowsScroll` and the favorites strip's horizontal pan requiring `pan` to fail,
+  so sideways drags still scroll favorites), leaving rows fade in the scroll view's content
+  coordinates, and keystrokes reset `contentOffset` to the top without animation only when the first
+  visible item changes identity (on a header change, only when scrolled down and the first
+  suggestion also changed). Scrolling emits `Signposts.suggestionsScroll` once per drag begin.
 - **Why:** with "whole rows only" hiding rows cut by the keyboard, the owner saw only about three
   suggestions while typing and could not reach the rest.
 - **Chosen (Messages in search):** `ControlRules.messagesInSearch` shows a 44 pt Messages button

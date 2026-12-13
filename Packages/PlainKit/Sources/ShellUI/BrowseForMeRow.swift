@@ -80,20 +80,31 @@ final class BrowseForMeRow: UIControl {
         didSet { backgroundColor = isHighlighted ? Palette.pressed : nil }
     }
 
-    /// Shows the row for `query`, or hides it in place (nil). Fades, never moves.
-    func show(_ query: String?, animated: Bool) {
-        guard query != self.query else { return }
-        let wasShown = self.query != nil
+    /// Sets the query, interactivity and accessibility state without animating alpha.
+    func setQuery(_ query: String?) {
         self.query = query
         accessibilityValue = query
         let shown = query != nil
         isUserInteractionEnabled = shown
         accessibilityElementsHidden = !shown
+    }
+
+    /// Shows the row for `query`, or hides it in place (nil). Fades, never moves.
+    func show(_ query: String?, animated: Bool) {
+        guard query != self.query else { return }
+        let wasShown = self.query != nil
+        setQuery(query)
+        let shown = query != nil
         guard shown != wasShown else { return }
         let change = { self.alpha = shown ? 1 : 0 }
         if animated, window != nil {
-            UIView.animate(withDuration: Motion.suggestionFade, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction], animations: change)
+            UIView.animate(
+                withDuration: Motion.suggestionFade, delay: 0,
+                options: [.curveLinear, .beginFromCurrentState, .allowUserInteraction],
+                animations: change
+            )
         } else {
+            layer.removeAllAnimations()
             change()
         }
     }

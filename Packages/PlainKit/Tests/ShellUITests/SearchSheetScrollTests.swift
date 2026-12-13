@@ -204,6 +204,144 @@ struct SearchSheetScrollTests {
         #expect(sheet.rowsScroll.contentOffset.y == 0, "a new first row resets the scroll to the top")
     }
 
+    /// The favorites strip lives inside the vertical scroll content above the suggestions and adds
+    /// its height to the scroll view's `contentSize`.
+    @Test func favoritesStripScrollsInsideRowsScroll() {
+        let (window, sheet) = makeSheet(cardHeight: 220)
+        defer { window.isHidden = true }
+
+        sheet.show(makeSuggestions("focus"))
+        sheet.applyPendingNow()
+        window.layoutIfNeeded()
+        let rowsOnlyHeight = sheet.rowsScroll.contentSize.height
+
+        sheet.setFavorites([FavoritePage(url: URL(string: "https://example.com")!, title: "Example")])
+        sheet.setFavoritesAllowed(true)
+        sheet.applyPendingNow()
+        window.layoutIfNeeded()
+
+        #expect(sheet.favoritesStrip.isDescendant(of: sheet.rowsScroll))
+        #expect(!sheet.favoritesStrip.isHidden)
+        #expect(sheet.favoritesStrip.alpha == 1)
+        #expect(sheet.rowsScroll.frame.minY == 0)
+        #expect(abs(sheet.rowsScroll.contentSize.height - (rowsOnlyHeight + FavoritesStrip.height)) < 0.5)
+
+        let favoritesFrame = sheet.favoritesStrip.convert(sheet.favoritesStrip.bounds, to: sheet.rowsScroll)
+        let firstRowFrame = sheet.shownRows[0].convert(sheet.shownRows[0].bounds, to: sheet.rowsScroll)
+        #expect(favoritesFrame.maxY <= firstRowFrame.minY)
+
+        sheet.show([])
+        sheet.applyPendingNow()
+        window.layoutIfNeeded()
+        #expect(abs(sheet.rowsScroll.contentSize.height - FavoritesStrip.height) < 0.5)
+    }
+
+    /// Browse for Me lives inside the scroll content above the first suggestion row, and keeps its
+    /// reserved place when the text turns into an address so suggestions do not move.
+    @Test func browseForMeScrollsInsideRowsScrollAboveSuggestions() {
+        let (window, sheet) = makeSheet(cardHeight: 220)
+        defer { window.isHidden = true }
+
+        sheet.setBrowseForMe(reserved: true, query: "swift")
+        sheet.show(makeSuggestions("swift"))
+        sheet.applyPendingNow()
+        window.layoutIfNeeded()
+
+        #expect(sheet.browseRow.isDescendant(of: sheet.rowsScroll))
+        #expect(!sheet.browseRow.isHidden)
+        #expect(sheet.browseRow.alpha == 1)
+        #expect(sheet.rowsScroll.frame.minY == 0)
+
+        let browseFrame = sheet.browseRow.convert(sheet.browseRow.bounds, to: sheet.rowsScroll)
+        let firstRowFrame = sheet.shownRows[0].convert(sheet.shownRows[0].bounds, to: sheet.rowsScroll)
+        #expect(browseFrame.height >= Metrics.rowHeight - 0.5)
+        #expect(browseFrame.maxY <= firstRowFrame.minY)
+
+        sheet.setBrowseForMe(reserved: true, query: nil)
+        sheet.applyPendingNow()
+        window.layoutIfNeeded()
+        let firstRowAfterAddress = sheet.shownRows[0].convert(sheet.shownRows[0].bounds, to: sheet.rowsScroll)
+        #expect(!sheet.browseRow.isHidden)
+        #expect(sheet.browseRow.alpha == 0)
+        #expect(!sheet.browseRow.isUserInteractionEnabled)
+        #expect(firstRowAfterAddress.minY == firstRowFrame.minY, "reserved place keeps suggestions still")
+    }
+
+    /// Pull-to-close from the favorites strip or Browse for Me follows the same top-of-list rule as
+    /// suggestion rows; sideways drags on the favorites strip fail pull-to-close so the strip scrolls.
+    @Test func pullDownPanOnHeaderItemsRequiresTopOfList() {
+        let pan = StubPan()
+        let (window, sheet) = makeSheet(cardHeight: 220, pan: pan)
+        defer { window.isHidden = true }
+
+        let grabberInCard = CGPoint(x: sheet.card.bounds.midX, y: SearchSheet.fieldInset / 2)
+
+        sheet.setFavorites([FavoritePage(url: URL(string: "https://example.com")!, title: "Example")])
+        sheet.setFavoritesAllowed(true)
+        sheet.show(makeSuggestions("focus"))
+        sheet.applyPendingNow()
+        window.layoutIfNeeded()
+
+        let favoritesPoint = CGPoint(x: sheet.favoritesStrip.bounds.midX, y: FavoritesStrip.height - 10)
+        pan.stubLocation = (favoritesPoint, sheet.favoritesStrip)
+        pan.stubVelocity = CGPoint(x: 0, y: 400)
+        #expect(sheet.gestureRecognizerShouldBegin(pan), "downward drag on favorites at top closes sheet")
+
+        pan.stubVelocity = CGPoint(x: 400, y: 100)
+        #expect(!sheet.gestureRecognizerShouldBegin(pan), "sideways drag on favorites must scroll strip")
+
+        sheet.rowsScroll.contentOffset = CGPoint(x: 0, y: 30)
+        pan.stubVelocity = CGPoint(x: 0, y: 400)
+        #expect(!sheet.gestureRecognizerShouldBegin(pan), "downward drag on favorites while scrolled scrolls list")
+
+        pan.stubLocation = (grabberInCard, sheet.card)
+        #expect(sheet.gestureRecognizerShouldBegin(pan), "grabber still pulls while scrolled")
+
+        sheet.rowsScroll.contentOffset = .zero
+        sheet.setFavoritesAllowed(false)
+        sheet.setBrowseForMe(reserved: true, query: "swift")
+        sheet.show(makeSuggestions("swift"))
+        sheet.applyPendingNow()
+        window.layoutIfNeeded()
+
+        let browsePoint = CGPoint(x: sheet.browseRow.bounds.midX, y: sheet.browseRow.bounds.height - 10)
+        pan.stubLocation = (browsePoint, sheet.browseRow)
+        pan.stubVelocity = CGPoint(x: 0, y: 400)
+        #expect(sheet.gestureRecognizerShouldBegin(pan), "downward drag on Browse for Me at top closes sheet")
+
+        sheet.rowsScroll.contentOffset = CGPoint(x: 0, y: 20)
+        #expect(!sheet.gestureRecognizerShouldBegin(pan), "downward drag on Browse for Me while scrolled scrolls list")
+    }
+
+    /// When the header appears or disappears, the scroll offset resets to the top only if the list
+    /// was scrolled down and the first suggestion's identity also changed.
+    @Test func headerChangeResetsScrollOnlyWhenScrolledAndFirstSuggestionChanged() {
+        let (window, sheet) = makeSheet(cardHeight: 220)
+        defer { window.isHidden = true }
+
+        sheet.setFavorites([FavoritePage(url: URL(string: "https://example.com")!, title: "Example")])
+        sheet.setFavoritesAllowed(true)
+        sheet.show(makeSuggestions("alpha"))
+        sheet.applyPendingNow()
+        window.layoutIfNeeded()
+
+        sheet.rowsScroll.contentOffset = CGPoint(x: 0, y: 80)
+
+        var sameLead = makeSuggestions("beta")
+        sameLead[0] = .search("alpha 0")
+        sheet.setFavoritesAllowed(false)
+        sheet.setBrowseForMe(reserved: true, query: "alpha")
+        sheet.show(sameLead)
+        sheet.applyPendingNow()
+        #expect(sheet.rowsScroll.contentOffset.y == 80, "header change with same first suggestion keeps offset")
+
+        sheet.setBrowseForMe(reserved: false, query: nil)
+        sheet.setFavoritesAllowed(true)
+        sheet.show(makeSuggestions("gamma"))
+        sheet.applyPendingNow()
+        #expect(sheet.rowsScroll.contentOffset.y == 0, "header change while scrolled with new first suggestion resets")
+    }
+
     /// The empty-tab Messages button sits beside the field inside the card at 44 pt, fades with
     /// the sheet's progress (never visible at 0), sits between field and Cancel in `.dropdown`,
     /// and updates its VoiceOver value with unread messages.

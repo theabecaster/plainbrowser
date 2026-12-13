@@ -65,6 +65,7 @@ final class ChatSendScrollTests: XCTestCase {
         start.press(forDuration: 0.05, thenDragTo: into, withVelocity: .slow, thenHoldForDuration: 1.8)
         pause(1)
         shot("send-drag-released", app)
+        attachState("state-released", app, field: field)
         // The row at the eye through every change of rows under the finger (the app measures it:
         // XCUITest cannot look during a gesture): it never moved (Codex rounds on the real-finger
         // test: only the next send was checked).
@@ -80,7 +81,9 @@ final class ChatSendScrollTests: XCTestCase {
         if !keyboard.exists { tap(field, in: app) }
         let text = "Sent after the drag"
         field.typeText(text)
+        attachState("state-before-send", app, field: field)
         app.buttons["chat.composer.send"].firstMatch.tap()
+        attachState("state-after-send", app, field: field)
         let bubble = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
         XCTAssertTrue(bubble.waitFor(timeout: 5), "its bubble is there")
         pause(0.8)
@@ -296,6 +299,96 @@ final class ChatSendScrollTests: XCTestCase {
     private func tap(_ field: XCUIElement, in app: XCUIApplication) {
         let frame = field.frame
         app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: frame.midX, dy: frame.midY)).tap()
+    }
+
+    /// Attaches a plain-text snapshot of the keyboard, windows, composer field, send button,
+    /// history report and any `otherElements`, `buttons` or `textViews` covering the send button's
+    /// centre. Added after one failure on the iPhone Duo outer screen (`duo-outer`, 2026-12-13):
+    /// after the drag release a `Keyboard` element still covered the composer and the send tap
+    /// left the typed text in the field unsent, so looped runs record what sits over Send.
+    /// Also prints the same lines to the test log so they land in the row's `xcodebuild.log`,
+    /// because the matrix keeps only image attachments.
+    private func attachState(_ name: String, _ app: XCUIApplication, field: XCUIElement) {
+        var lines: [String] = []
+        let keyboards = app.keyboards.allElementsBoundByIndex
+        if keyboards.isEmpty {
+            lines.append("keyboards: none")
+        } else {
+            for (index, keyboard) in keyboards.enumerated() {
+                if keyboard.exists {
+                    lines.append("keyboard[\(index)]: exists=true frame=\(keyboard.frame) hittable=\(keyboard.isHittable)")
+                } else {
+                    lines.append("keyboard[\(index)]: exists=false")
+                }
+            }
+        }
+        let windows = app.windows.allElementsBoundByIndex
+        if windows.isEmpty {
+            lines.append("windows: none")
+        } else {
+            for (index, window) in windows.enumerated() {
+                if window.exists {
+                    lines.append("window[\(index)]: frame=\(window.frame) hittable=\(window.isHittable)")
+                } else {
+                    lines.append("window[\(index)]: exists=false")
+                }
+            }
+        }
+        if field.exists {
+            let value = field.value.map { String(reflecting: $0) } ?? "nil"
+            let focus = (field.value(forKey: "hasKeyboardFocus") as? Bool).map { "\($0)" } ?? "nil"
+            lines.append("field: frame=\(field.frame) hittable=\(field.isHittable) value=\(value) hasKeyboardFocus=\(focus)")
+        } else {
+            lines.append("field: exists=false")
+        }
+        let send = app.buttons["chat.composer.send"].firstMatch
+        let sendFrame: CGRect?
+        if send.exists {
+            let frame = send.frame
+            sendFrame = frame
+            lines.append("send: exists=true frame=\(frame) hittable=\(send.isHittable) enabled=\(send.isEnabled)")
+        } else {
+            sendFrame = nil
+            lines.append("send: exists=false")
+        }
+        let history = app.descendants(matching: .any).matching(identifier: "chat.messages").firstMatch
+        if history.exists {
+            let report = history.value.map { String(reflecting: $0) } ?? "nil"
+            lines.append("history: value=\(report)")
+        } else {
+            lines.append("history: exists=false")
+        }
+        if let sendFrame {
+            let center = CGPoint(x: sendFrame.midX, y: sendFrame.midY)
+            let queries: [(String, XCUIElementQuery)] = [
+                ("otherElements", app.otherElements),
+                ("buttons", app.buttons),
+                ("textViews", app.textViews),
+            ]
+            for (kind, query) in queries {
+                var hits = 0
+                for element in query.allElementsBoundByIndex {
+                    guard element.exists else { continue }
+                    let frame = element.frame
+                    guard frame.contains(center) else { continue }
+                    lines.append("at-send[\(kind)]: id=\(String(reflecting: element.identifier)) frame=\(frame)")
+                    hits += 1
+                    if hits == 20 { break }
+                }
+                if hits == 0 {
+                    lines.append("at-send[\(kind)]: none")
+                }
+            }
+        } else {
+            lines.append("at-send: send does not exist")
+        }
+        for line in lines {
+            print("STATE \(name): \(line)")
+        }
+        let attachment = XCTAttachment(string: lines.joined(separator: "\n"))
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
     }
 
     private func shot(_ name: String, _ app: XCUIApplication) {

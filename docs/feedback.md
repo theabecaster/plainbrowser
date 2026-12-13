@@ -90,8 +90,11 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   The rerun and five more runs did not reproduce it. In each of those runs, the field had focus at
   the send and Send was hittable. The only button at Send's centre was `chat.composer.send`. The
   test now prints `STATE` lines (keyboards, windows, field focus, what covers Send) around that
-  send, so the next hit carries its evidence in the row's xcodebuild.log. A guess with no support
-  yet: UIKit's interactive keyboard dismissal stuck halfway.
+  send, so the next hit carries its evidence in the row's xcodebuild.log. A related sign: in a
+  later loop at 645402acf, one run of the same test failed before any drag. The very first tap on
+  the field after launch brought no software keyboard ("the keyboard comes up"). So the duo-outer
+  simulator sometimes shows no keyboard for a field tap, which was also the state in the send
+  no-op.
 - **UI tests: bubble queries not scoped to the history (found in chat-send-scroll, 2026-12-13,
   for ci-green):** `app.descendants(matching: .any)` with `label CONTAINS <text>` can match the
   chats list's row, which stays in the hierarchy behind the pushed conversation and shows the

@@ -325,9 +325,10 @@ final class ChatComposerView: UIView, UITextViewDelegate {
         let rawHeight = textView.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height
         let currentTop = textView.textContainerInset.top
         let currentBottom = textView.textContainerInset.bottom
-        let top = max(Self.textVerticalInset, (Self.fieldMinHeight - ceil(font.lineHeight)) / 2)
+        let top = max(Self.textVerticalInset, floor((Self.fieldMinHeight - ceil(font.lineHeight)) / 2 - 0.5) + 0.5)
         let content = ceil(rawHeight - currentTop - currentBottom)
-        let bottom = max(Self.textVerticalInset, Self.fieldMinHeight - top - content)
+        let minBottom = content < 1.5 * font.lineHeight ? 0 : Self.textVerticalInset
+        let bottom = max(minBottom, Self.fieldMinHeight - top - content)
         if currentTop != top || currentBottom != bottom {
             var insets = textView.textContainerInset
             insets.top = top

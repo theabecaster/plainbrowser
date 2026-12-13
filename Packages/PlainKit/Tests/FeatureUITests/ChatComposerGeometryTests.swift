@@ -106,5 +106,16 @@ import UIKit
         #expect(composer.field.bounds.height > 40, "second line grows the field")
         #expect(composer.textView.textContainerInset.top == singleLineTop, "first line does not move when a second line appears")
     }
+
+    @Test func singleLineEmojiKeepsFieldAtOneLineHeight() {
+        let (composer, window) = makeComposer(category: .large)
+        defer { window.isHidden = true }
+
+        composer.text = "🙂"
+        window.layoutIfNeeded()
+        window.layoutIfNeeded()
+
+        #expect(abs(composer.field.bounds.height - 40) < 0.01, "one-line emoji field stays 40 pt tall")
+    }
 }
 #endif

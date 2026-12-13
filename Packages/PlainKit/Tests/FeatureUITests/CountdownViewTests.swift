@@ -1,6 +1,7 @@
 #if os(iOS)
 import BrowserCore
 @testable import FeatureUI
+import Foundation
 import MessagesCore
 import Testing
 import UIKit
@@ -112,6 +113,174 @@ struct CountdownViewTests {
     @Test func copyDropsLine() {
         let (suffix, units) = CountdownBody.line("10 min")
         #expect(CountdownBody.display("I'm on" + suffix, line: units) == "I'm on")
+    }
+
+    /// Opening a conversation while the Messages surface is hidden (`!isShown`, off-window) must
+    /// not load the conversation view or read its messages via countdown setup.
+    @Test func hiddenOpenMakesNoCountdownMessageRead() {
+        let model = CountingCountdownModel(.countdown)
+        for conversation in [MessagesFixtureModel.Conversation.ana, MessagesFixtureModel.Conversation.gameNight] {
+            let surface = MessagesViewController(model: model, style: .fullScreen)
+            surface.isShown = false
+            surface.open(conversation, animated: false)
+            #expect(surface.openConversation == conversation)
+            #expect(model.messagesReadCounts[conversation, default: 0] == 0)
+            surface.isShown = true
+            surface.isShown = false
+            #expect(model.messagesReadCounts[conversation, default: 0] == 0)
+        }
+    }
+
+    /// The countdown ticker stays unloaded/stopped while hidden, starts lazily once the
+    /// conversation is shown in a window, and toggles without re-reading `messages(in:)`.
+    @Test func countdownTickerStartsWhenShownWithoutExtraReads() {
+        let model = CountingCountdownModel(.countdown)
+        let conversation = MessagesFixtureModel.Conversation.gameNight
+        let host = CountdownTestHost()
+        let controller = ConversationViewController(conversation: conversation, model: model, host: host)
+
+        controller.isSurfaceShown = false
+        controller.updateCountdownTicker()
+        #expect(!controller.isViewLoaded)
+        #expect(controller.countdownTicker == nil)
+        #expect(model.messagesReadCounts[conversation, default: 0] == 0)
+
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+        window.rootViewController = controller
+        window.isHidden = false
+        defer {
+            controller.isSurfaceShown = false
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+        controller.view.layoutIfNeeded()
+        #expect(controller.countdownTicker == nil)
+        let readsBeforeShow = model.messagesReadCounts[conversation, default: 0]
+
+        controller.isSurfaceShown = true
+        #expect(controller.countdownTicker != nil)
+        #expect(model.messagesReadCounts[conversation, default: 0] == readsBeforeShow)
+
+        controller.isSurfaceShown = false
+        #expect(controller.countdownTicker == nil)
+        #expect(model.messagesReadCounts[conversation, default: 0] == readsBeforeShow)
+
+        controller.isSurfaceShown = true
+        #expect(controller.countdownTicker != nil)
+        #expect(model.messagesReadCounts[conversation, default: 0] == readsBeforeShow)
+
+        controller.viewDidDisappear(false)
+        #expect(controller.countdownTicker == nil)
+        #expect(model.messagesReadCounts[conversation, default: 0] == readsBeforeShow)
+    }
+}
+
+@MainActor
+private final class CountdownTestHost: ConversationHost {
+    func conversation(_ conversation: ConversationViewController, openPost message: ChatMessage) {}
+    func conversation(_ conversation: ConversationViewController, openLink url: URL) {}
+    func conversationShowInfo(_ conversation: ConversationViewController) {}
+    func conversationGoBack(_ conversation: ConversationViewController) {}
+    func conversation(_ conversation: ConversationViewController, say text: String) {}
+    func conversationDidDeliverSend(_ conversation: ConversationViewController) {}
+    func conversation(_ conversation: ConversationViewController, menuItemsFor message: ChatMessage) -> [UIMenuElement] { [] }
+    var conversationCanCheckCode: Bool { false }
+    func conversation(_ conversation: ConversationViewController, checkCodeOf person: ChatPerson) {}
+}
+
+@MainActor
+private final class CountingCountdownModel: MessagesUIModel {
+    private let base: MessagesFixtureModel
+    private(set) var messagesReadCounts: [UUID: Int] = [:]
+
+    init(_ scenario: MessagesFixtureModel.Scenario) {
+        base = MessagesFixtureModel(scenario)
+    }
+
+    var me: ChatPerson { base.me }
+    var conversations: [ChatSummary] { base.conversations }
+    var friends: [ChatPerson] { base.friends }
+    var requested: [ChatPerson] { base.requested }
+    var requestCount: Int { base.requestCount }
+    var connection: ChatConnection { base.connection }
+    var setup: ChatSetup? { base.setup }
+    var joinAvailable: Bool { base.joinAvailable }
+    var pendingJoinIsPad: Bool? { base.pendingJoinIsPad }
+    var setupProblemIsOffline: Bool? { base.setupProblemIsOffline }
+    func refreshJoins() { base.refreshJoins() }
+    var capabilities: ChatCapabilities { base.capabilities }
+    var failure: ChatFailure? { base.failure }
+    func clearFailure() { base.clearFailure() }
+    func setVisible(_ visible: Bool, conversation: UUID) { base.setVisible(visible, conversation: conversation) }
+    func hasEarlier(in conversation: UUID) -> Bool { base.hasEarlier(in: conversation) }
+    func loadEarlier(in conversation: UUID) async { await base.loadEarlier(in: conversation) }
+
+    func messages(in conversation: UUID) -> [ChatMessage] {
+        messagesReadCounts[conversation, default: 0] += 1
+        return base.messages(in: conversation)
+    }
+
+    func members(of conversation: UUID) -> [ChatMember] { base.members(of: conversation) }
+    func draft(in conversation: UUID) -> String { base.draft(in: conversation) }
+    func draftMentions(in conversation: UUID) -> [ChatComposerMention] { base.draftMentions(in: conversation) }
+    func setDraft(_ text: String, mentions: [ChatComposerMention], in conversation: UUID) {
+        base.setDraft(text, mentions: mentions, in: conversation)
+    }
+    func setTyping(_ typing: Bool, in conversation: UUID) { base.setTyping(typing, in: conversation) }
+    @discardableResult
+    func send(text: String, mentions: [ChatComposerMention], card: PostCard?, replyingTo: UUID?, in conversation: UUID) -> UUID {
+        base.send(text: text, mentions: mentions, card: card, replyingTo: replyingTo, in: conversation)
+    }
+    @discardableResult
+    func send(text: String, mentions: [ChatComposerMention], card: PostCard?, replyingTo: UUID?, countdown: Int, in conversation: UUID) -> UUID {
+        base.send(text: text, mentions: mentions, card: card, replyingTo: replyingTo, countdown: countdown, in: conversation)
+    }
+    func canStartCountdown(in conversation: UUID) -> Bool { base.canStartCountdown(in: conversation) }
+    func answerCountdown(_ answer: CountdownAnswer?, on message: UUID, in conversation: UUID) {
+        base.answerCountdown(answer, on: message, in: conversation)
+    }
+    func changeCountdown(_ change: ChatCountdownChange, on message: UUID, in conversation: UUID) {
+        base.changeCountdown(change, on: message, in: conversation)
+    }
+    @discardableResult
+    func send(text: String, mentions: [ChatComposerMention], attachments: [ChatAttachmentDraft], replyingTo: UUID?, in conversation: UUID) -> [UUID] {
+        base.send(text: text, mentions: mentions, attachments: attachments, replyingTo: replyingTo, in: conversation)
+    }
+    func transfer(of message: UUID) -> Double? { base.transfer(of: message) }
+    func load(_ message: UUID, item index: Int, in conversation: UUID) { base.load(message, item: index, in: conversation) }
+    func retry(_ message: UUID, in conversation: UUID) { base.retry(message, in: conversation) }
+    func discard(_ message: UUID, in conversation: UUID) { base.discard(message, in: conversation) }
+    func toggleReaction(_ emoji: String, on message: UUID, in conversation: UUID) {
+        base.toggleReaction(emoji, on: message, in: conversation)
+    }
+    func edit(_ message: UUID, text: String, mentions: [ChatComposerMention], in conversation: UUID) async -> Bool {
+        await base.edit(message, text: text, mentions: mentions, in: conversation)
+    }
+    func unsend(_ message: UUID, in conversation: UUID) { base.unsend(message, in: conversation) }
+    func markRead(_ conversation: UUID) { base.markRead(conversation) }
+    func markUnread(_ conversation: UUID) { base.markUnread(conversation) }
+    func setMute(_ mute: ChatMute?, for conversation: UUID) { base.setMute(mute, for: conversation) }
+    func setPinned(_ pinned: Bool, for conversation: UUID) { base.setPinned(pinned, for: conversation) }
+    func setHidesMedia(_ on: Bool, for conversation: UUID) { base.setHidesMedia(on, for: conversation) }
+    func setHidden(_ hidden: Bool, message: UUID, in conversation: UUID) {
+        base.setHidden(hidden, message: message, in: conversation)
+    }
+    func delete(_ conversation: UUID) { base.delete(conversation) }
+    func startConversation(with people: [UUID], name: String?) async -> UUID? {
+        await base.startConversation(with: people, name: name)
+    }
+    func rename(_ conversation: UUID, to name: String) { base.rename(conversation, to: name) }
+    func setPhoto(_ jpeg: Data?, for conversation: UUID) async -> GroupPhotoResult {
+        await base.setPhoto(jpeg, for: conversation)
+    }
+    func add(_ people: [UUID], to conversation: UUID) { base.add(people, to: conversation) }
+    func remove(_ person: UUID, from conversation: UUID) { base.remove(person, from: conversation) }
+    func leave(_ conversation: UUID) { base.leave(conversation) }
+    func acceptKeyChange(of person: UUID, change: ChatKeyChange, in conversation: UUID) {
+        base.acceptKeyChange(of: person, change: change, in: conversation)
+    }
+    func card(for url: URL, textReady: @escaping @MainActor (PostCard) -> Void) async -> PostCard? {
+        await base.card(for: url, textReady: textReady)
     }
 }
 #endif

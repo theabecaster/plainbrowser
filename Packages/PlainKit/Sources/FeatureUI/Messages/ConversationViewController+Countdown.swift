@@ -135,22 +135,49 @@ extension ConversationViewController {
     /// says "Now": the visible times move on (only their text; the ring is Core Animation's). A
     /// row whose moment needs a new layout (settle) is measured again. Stops with nothing to count
     /// (ui-motion §5.6: loops only on screen).
-    func updateCountdownTicker() {
-        let now = Date()
-        // Under a web tab nothing is seen: no ticks (Neon review B #15).
-        let counting = view.window != nil && isSurfaceShown && shownMessages().contains { m in
-            guard let c = m.countdown else { return false }
-            return c.isRunning(at: now) || c.isNow(at: now)
+    func updateCountdownTicker(_ messages: [ChatMessage]? = nil) {
+        if let messages {
+            latestCountdowns = messages.compactMap(\.countdown)
         }
-        guard counting else {
-            countdownTicker?.invalidate()
-            countdownTicker = nil
+        // Not shown, or the view has not loaded or is not in a window: stop without touching
+        // `view` (which would load it) or reading messages (Neon review B #15).
+        guard isSurfaceShown, viewIfLoaded?.window != nil else {
+            stopCountdownTicker()
             return
         }
+        let now = Date()
+        let countdowns = latestCountdowns ?? shownMessages().compactMap(\.countdown)
+        let counting = countdowns.contains { $0.isRunning(at: now) || $0.isNow(at: now) }
+        guard counting else {
+            stopCountdownTicker()
+            return
+        }
+        startCountdownTicker(now: now)
+    }
+
+    /// Starts the ticker when a counting row scrolls onto screen, without re-reading the history.
+    func startCountdownTickerIfNeeded(for countdown: ChatCountdown) {
+        guard countdownTicker == nil, isSurfaceShown, viewIfLoaded?.window != nil else { return }
+        let now = Date()
+        guard countdown.isRunning(at: now) || countdown.isNow(at: now) else { return }
+        startCountdownTicker(now: now)
+    }
+
+    func stopCountdownTicker() {
+        countdownTicker?.invalidate()
+        countdownTicker = nil
+    }
+
+    private func startCountdownTicker(now: Date) {
         guard countdownTicker == nil else { return }
         // On the next whole second, so every bubble ticks together and never drifts a frame.
-        let timer = Timer(fire: Date(timeIntervalSince1970: ceil(now.timeIntervalSince1970)), interval: 1, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.tickCountdowns() }
+        let timer = Timer(fire: Date(timeIntervalSince1970: ceil(now.timeIntervalSince1970)), interval: 1, repeats: true) { [weak self] timer in
+            let alive = MainActor.assumeIsolated { () -> Bool in
+                guard let self else { return false }
+                self.tickCountdowns()
+                return true
+            }
+            if !alive { timer.invalidate() }
         }
         timer.tolerance = 0.05
         RunLoop.main.add(timer, forMode: .common)
@@ -158,6 +185,10 @@ extension ConversationViewController {
     }
 
     private func tickCountdowns() {
+        guard isSurfaceShown, viewIfLoaded?.window != nil else {
+            stopCountdownTicker()
+            return
+        }
         let now = Date()
         var remeasure = false
         let interval = Signposts.signposter.beginInterval(Signposts.messagesCountdownTick)
@@ -175,10 +206,10 @@ extension ConversationViewController {
             measure(shownMessages(), width: columnWidth)
         }
         // Nothing on screen counts: the ticker stops; a scroll or a change starts it again
-        // (`updateCountdownTicker`), never the whole history read every second (code review 22).
+        // (`startCountdownTickerIfNeeded` / `updateCountdownTicker`), never the whole history read
+        // every second (code review 22).
         if !counting {
-            countdownTicker?.invalidate()
-            countdownTicker = nil
+            stopCountdownTicker()
         }
     }
 }

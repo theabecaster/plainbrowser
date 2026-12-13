@@ -832,7 +832,7 @@ import Testing
         let engine = ben.device.engine
         let remove = Task { await engine.removeMyName(fromComment: id) }
         try await eventually("the request is on its way") { benRemote.count("remove") == 1 }
-        await engine.signOut()
+        try await engine.signOut()
         await engine.leavingTask?.value
         try await ben.device.signUp(name: "cara", handle: "cara")
         await gate.open()
@@ -875,7 +875,7 @@ import Testing
         let engine = ben.device.engine
         let read = Task { await engine.namesInComments(cursor: nil, account: ben.id) }
         try await eventually("the read is on its way") { benRemote.count("names") == 1 }
-        await engine.signOut()
+        try await engine.signOut()
         await engine.leavingTask?.value
         await gate.open()
         let result = await read.value
@@ -885,7 +885,7 @@ import Testing
 
     /// Ana signs out and Cara signs in on her phone (the same engine).
     private func switchToCara(_ d: TestDevice) async throws {
-        await d.engine.signOut()
+        try await d.engine.signOut()
         await d.engine.leavingTask?.value
         try await d.signUp(name: "cara", handle: "cara")
     }
@@ -1772,7 +1772,7 @@ import Testing
         #expect(await removedMarks(ben.device).isEmpty)
         // Ana's Delete, with Dora signed in on Ana's phone.
         let anaID = await ana.accountID
-        await ana.engine.signOut()
+        try await ana.engine.signOut()
         await ana.engine.leavingTask?.value
         try await ana.signUp(name: "dora", handle: "dora")
         #expect(await ana.engine.deleteComment(id, host: Self.host, tappedAt: tapped(clock.now), account: anaID) == .notDeleted(.notSignedIn))
@@ -1918,7 +1918,7 @@ import Testing
         let namesTask = Task { await engine.namesInComments(cursor: nil, account: benID) }
         try await eventually("GET /v1/comments/mentions in flight") { await transport.recorded.count == beforeNames + 1 }
         #expect(await transport.recorded.last?.authorization == "Bearer " + benToken)
-        await engine.signOut()
+        try await engine.signOut()
         await engine.leavingTask?.value
         try await engine.signInForDevelopment(name: "cara")
         await namesGate.open()
@@ -1926,7 +1926,7 @@ import Testing
         #expect({ if case .failure(.notSignedIn) = namesResult { true } else { false } }(), "token changed during namesInComments")
 
         // Account change while `removeMyName` is in flight: answers `.notSignedIn`.
-        await engine.signOut()
+        try await engine.signOut()
         await engine.leavingTask?.value
         await transport.setGate(nil)
         try await engine.signInForDevelopment(name: "ben")
@@ -1942,7 +1942,7 @@ import Testing
         let removeTask = Task { await engine.removeMyName(fromComment: commentID, account: benID) }
         try await eventually("DELETE mention in flight") { await transport.recorded.count == beforeRemove + 1 }
         #expect(await transport.recorded.last?.authorization == "Bearer " + secondBenToken)
-        await engine.signOut()
+        try await engine.signOut()
         await engine.leavingTask?.value
         try await engine.signInForDevelopment(name: "cara")
         await removeGate.open()
@@ -2038,7 +2038,7 @@ import Testing
         let engine = ana.engine
         await engine.setCommentDeleteAfterClaim {
             await engine.setCommentDeleteAfterClaim(nil)
-            await engine.signOut()
+            try? await engine.signOut()
             await engine.leavingTask?.value
             try? await ana.signUp(name: "cara", handle: "cara")
         }
@@ -2344,7 +2344,7 @@ import Testing
         // Sign Out: the store goes with everything in it.
         await post(ana, draft(waiting, friends)) { .failure(.offline) }
         #expect(await states(ana, waiting).count == 1)
-        await ana.engine.signOut()
+        try await ana.engine.signOut()
         #expect(await ana.engine.store == nil)
         #expect(await ana.engine.commentDeletesInFlight.isEmpty)
         #expect(await ana.engine.commentPostsInFlight.isEmpty)

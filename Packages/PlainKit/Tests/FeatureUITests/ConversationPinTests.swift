@@ -2532,7 +2532,10 @@ import UIKit
 
     /// Tapping Send in a chat (short or 3,000 messages long) leaves the person's own bubble
     /// missing until the whole loaded window finishes measuring off the main thread instead of
-    /// showing at once above the composer (lead, 2026-12-13).
+    /// showing at once above the composer (lead, 2026-12-13). If the sent row is missing from
+    /// `indexByMessage`, maps to another message, or lays out outside the visible viewport under
+    /// the composer, the person still cannot see their bubble right after tapping Send (Codex r3
+    /// on 95c03ee67).
     @Test(.timeLimit(.minutes(1)), arguments: [60, 3000])
     func aSentMessageShowsBeforeTheWindowsMeasureEnds(count: Int) async throws {
         let messages = history(count)
@@ -2563,17 +2566,39 @@ import UIKit
             sentBubbleRowsBeforeGate.count == 1,
             "n=\(count): sent message did not show a bubble row before the off-main window measure ended (found \(sentBubbleRowsBeforeGate.count), measureInFlight=\(controller.measureInFlight))"
         )
+        let sentIndexBeforeGate = try #require(
+            controller.indexByMessage[sentID],
+            "n=\(count): indexByMessage[\(sentID)] missing before the off-main window measure ended (measureInFlight=\(controller.measureInFlight))"
+        )
+        try #require(
+            controller.rows.indices.contains(sentIndexBeforeGate),
+            "n=\(count): indexByMessage[\(sentID)] (\(sentIndexBeforeGate)) out of range of rows (\(controller.rows.count))"
+        )
+        #expect(
+            controller.rows[sentIndexBeforeGate].row.messageID == sentID,
+            "n=\(count): row at indexByMessage[\(sentID)] (\(sentIndexBeforeGate)) had messageID \(String(describing: controller.rows[sentIndexBeforeGate].row.messageID))"
+        )
+        let sentFrameBeforeGate = try #require(
+            controller.layout.frame(at: sentIndexBeforeGate),
+            "n=\(count): missing layout frame for sent row \(sentIndexBeforeGate) before the off-main window measure ended"
+        )
+        let visibleBoundsBeforeGate = screen.list.bounds
+        #expect(
+            visibleBoundsBeforeGate.height > 0
+                && sentFrameBeforeGate.height > 0
+                && sentFrameBeforeGate.minY >= visibleBoundsBeforeGate.minY - 0.5
+                && sentFrameBeforeGate.maxY <= visibleBoundsBeforeGate.maxY + 0.5,
+            "n=\(count): sent row frame \(sentFrameBeforeGate) fell outside visible bounds \(visibleBoundsBeforeGate) before the off-main measure ended: \(describe(screen))"
+        )
         #expect(
             shows(screen, sentID),
             "n=\(count): sent message did not show above the composer before the off-main measure ended: \(describe(screen))"
         )
-        if let index = controller.indexByMessage[sentID], let frame = controller.layout.frame(at: index) {
-            let rowInView = screen.list.convert(frame, to: controller.view)
-            #expect(
-                rowInView.maxY <= controller.composer.frame.minY + 0.5,
-                "n=\(count): sent bubble bottom \(rowInView.maxY) sat below composer top \(controller.composer.frame.minY): \(describe(screen))"
-            )
-        }
+        let rowInView = screen.list.convert(sentFrameBeforeGate, to: controller.view)
+        #expect(
+            rowInView.minY >= screen.list.frame.minY - 0.5 && rowInView.maxY <= controller.composer.frame.minY + 0.5,
+            "n=\(count): sent bubble frame \(rowInView) did not lie between list top \(screen.list.frame.minY) and composer top \(controller.composer.frame.minY): \(describe(screen))"
+        )
 
         gate.release()
         controller.measureBarrierForTests = nil
@@ -2628,10 +2653,26 @@ import UIKit
     /// The send-tail fast path produces the exact same row ids, kinds and heights as the
     /// whole-window off-main measure that follows it, with zero offset shift when the window's
     /// measure lands — both for a send continuing the last run and for a send starting a new
-    /// day/time group past `FixedChoices.messagesTimeBreakSeconds`.
+    /// day/time group past `FixedChoices.messagesTimeBreakSeconds`. If the fast tail disagrees
+    /// with the full window on bubble status, run boundaries, or footer text, the previous
+    /// bubble's "Delivered" footer or run tail flickers and flips when the off-main measure lands
+    /// (Codex r3 on 95c03ee67).
     @Test(.timeLimit(.minutes(1)))
     func theSentMessagesFastRowsMatchTheWindowsMeasure() async throws {
-        typealias TailRow = (id: ChatTimeline.RowID, kind: String, height: CGFloat)
+        struct BubbleSnapshot {
+            let startsRun: Bool
+            let endsRun: Bool
+            let showsName: Bool
+            let showsAvatar: Bool
+            let status: ChatTimeline.Status?
+        }
+        struct TailRow {
+            let id: ChatTimeline.RowID
+            let kind: String
+            let height: CGFloat
+            let bubble: BubbleSnapshot?
+            let footerText: String?
+        }
         func kind(of row: ChatTimeline.Row) -> String {
             switch row {
             case .separator: "separator"
@@ -2645,7 +2686,25 @@ import UIKit
                 let row = controller.rows[index]
                 let frame = try #require(controller.layout.frame(at: index))
                 #expect(abs(frame.height - row.height) < 0.01, "layout frame height \(frame.height) disagreed with row height \(row.height) at \(index)")
-                return (id: row.id, kind: kind(of: row.row), height: row.height)
+                let bubble: BubbleSnapshot? = switch row.row {
+                case .bubble(_, let item):
+                    BubbleSnapshot(
+                        startsRun: item.startsRun,
+                        endsRun: item.endsRun,
+                        showsName: item.showsName,
+                        showsAvatar: item.showsAvatar,
+                        status: item.status
+                    )
+                case .separator, .notice, .keyChange:
+                    nil
+                }
+                return TailRow(
+                    id: row.id,
+                    kind: kind(of: row.row),
+                    height: row.height,
+                    bubble: bubble,
+                    footerText: row.footerText
+                )
             }
         }
 
@@ -2748,8 +2807,139 @@ import UIKit
                 #expect(fast.id == full.id, "\(label)[\(offset)]: fast id \(fast.id) != window id \(full.id)")
                 #expect(fast.kind == full.kind, "\(label)[\(offset)]: fast kind \(fast.kind) != window kind \(full.kind)")
                 #expect(fast.height == full.height, "\(label)[\(offset)]: fast height \(fast.height) != window height \(full.height)")
+                #expect(
+                    fast.bubble?.status == full.bubble?.status,
+                    "\(label)[\(offset)]: fast bubble status \(String(describing: fast.bubble?.status)) != window bubble status \(String(describing: full.bubble?.status))"
+                )
+                #expect(
+                    fast.bubble?.startsRun == full.bubble?.startsRun,
+                    "\(label)[\(offset)]: fast startsRun \(String(describing: fast.bubble?.startsRun)) != window startsRun \(String(describing: full.bubble?.startsRun))"
+                )
+                #expect(
+                    fast.bubble?.endsRun == full.bubble?.endsRun,
+                    "\(label)[\(offset)]: fast endsRun \(String(describing: fast.bubble?.endsRun)) != window endsRun \(String(describing: full.bubble?.endsRun))"
+                )
+                #expect(
+                    fast.bubble?.showsName == full.bubble?.showsName,
+                    "\(label)[\(offset)]: fast showsName \(String(describing: fast.bubble?.showsName)) != window showsName \(String(describing: full.bubble?.showsName))"
+                )
+                #expect(
+                    fast.bubble?.showsAvatar == full.bubble?.showsAvatar,
+                    "\(label)[\(offset)]: fast showsAvatar \(String(describing: fast.bubble?.showsAvatar)) != window showsAvatar \(String(describing: full.bubble?.showsAvatar))"
+                )
+                #expect(
+                    fast.footerText == full.footerText,
+                    "\(label)[\(offset)]: fast footerText \(String(describing: fast.footerText)) != window footerText \(String(describing: full.footerText))"
+                )
             }
         }
+    }
+
+    /// Sending a message while an earlier edit's off-main measure is still in flight shows the
+    /// new bubble beside the edited message's stale pre-edit text until the replacement measure
+    /// lands (Codex r3 on 95c03ee67).
+    @Test(.timeLimit(.minutes(1)))
+    func aSendDuringAnEarlierChangesMeasureNeverShowsTheOldRow() async throws {
+        let messages = history(60)
+        let editedID = messages[55].id
+        let oldText = messages[55].text
+        let newText = "Edited message 55 before the send"
+        try #require(oldText != newText)
+
+        let screen = try await open(messages)
+        let controller = screen.controller
+        try await settle(screen) {
+            !$0.controller.measureInFlight && $0.controller.indexByMessage[messages[0].id] != nil
+        }
+        try #require(controller.followsNewest, "did not open following the newest message: \(describe(screen))")
+        func bubbleTexts(for id: UUID) -> [String] {
+            controller.rows.compactMap { row in
+                guard case .bubble(_, let bubble) = row.row, bubble.message.id == id else { return nil }
+                return bubble.message.text
+            }
+        }
+        try #require(bubbleTexts(for: editedID) == [oldText], "message 55 did not open with its original text")
+
+        // Hold every off-main measure until after the send is checked under the gate.
+        let gate = MeasureGate()
+        controller.measureBarrierForTests = { await gate.hold() }
+        defer {
+            gate.release()
+            controller.measureBarrierForTests = nil
+        }
+
+        let edited = await screen.model.edit(editedID, text: newText, in: conversation)
+        try #require(edited, "fixture model did not apply the edit to message 55")
+        await gate.untilReached()
+        try #require(controller.measureInFlight, "the edit's off-main measure is not held at the gate")
+        try #require(bubbleTexts(for: editedID) == [oldText], "message 55 changed before the edit's measure was released")
+
+        let sentID = try #require(send(screen, "Heading over now"))
+        for _ in 0..<50 {
+            if controller.measuredMessages.last?.id == sentID { break }
+            await Task.yield()
+        }
+        for _ in 0..<5 {
+            await Task.yield()
+            controller.view.layoutIfNeeded()
+        }
+        try #require(
+            controller.measuredMessages.last?.id == sentID,
+            "the send did not reach measure while the edit's gate was held"
+        )
+        try #require(controller.measureInFlight, "the edit's off-main measure should still be held at the gate")
+
+        let sentPresentBeforeGate = controller.indexByMessage[sentID] != nil
+            || controller.rows.contains { $0.id.message == sentID || $0.row.messageID == sentID }
+        let editedTextsBeforeGate = bubbleTexts(for: editedID)
+        try #require(
+            editedTextsBeforeGate.count == 1,
+            "expected 1 bubble row for message 55 while the gate is held, found \(editedTextsBeforeGate.count)"
+        )
+        if sentPresentBeforeGate {
+            #expect(
+                editedTextsBeforeGate == [newText],
+                "the send fast path showed the new send beside message 55's stale text (\(editedTextsBeforeGate[0])) while the edit's measure was still held"
+            )
+        } else {
+            #expect(
+                editedTextsBeforeGate == [oldText],
+                "without the fast path, message 55's row should stay unchanged until the edit's measure lands, got \(editedTextsBeforeGate[0])"
+            )
+        }
+
+        gate.release()
+        controller.measureBarrierForTests = nil
+        try await settle(screen) {
+            !$0.controller.measureInFlight
+                && !$0.controller.measureQueuedForTests
+                && $0.controller.rows.last?.row.messageID == sentID
+        }
+
+        #expect(
+            bubbleTexts(for: editedID) == [newText],
+            "message 55 did not show its new text after settling: \(bubbleTexts(for: editedID))"
+        )
+        let lastBubbleID = controller.rows.last { $0.row.isBubble }?.row.messageID
+        #expect(lastBubbleID == sentID, "sent message is not the last bubble after settling")
+        let expectedMessageIDs = screen.model.messages(in: conversation).map(\.id)
+        #expect(
+            expectedMessageIDs == messages.map(\.id) + [sentID],
+            "model history did not hold the 60 original messages plus the sent message"
+        )
+        let messageRows = controller.rows.filter { $0.id.part == .message }
+        #expect(
+            messageRows.map(\.id.message) == expectedMessageIDs,
+            "expected exactly one message row per message after settling (\(expectedMessageIDs.count)), found \(messageRows.count)"
+        )
+        #expect(
+            Set(controller.rows.map(\.id)).count == controller.rows.count,
+            "duplicate row ids after settling"
+        )
+        #expect(
+            controller.indexByMessage.count == expectedMessageIDs.count,
+            "indexByMessage count \(controller.indexByMessage.count) disagreed with message count \(expectedMessageIDs.count)"
+        )
     }
 }
 

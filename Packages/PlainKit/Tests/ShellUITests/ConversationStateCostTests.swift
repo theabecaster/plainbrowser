@@ -332,13 +332,27 @@ import UIKit
                 // The newest rows only: a walk of 3,000 here would count.
                 controller.onRowsShownForTests = { controller in
                     guard shown == nil else { return }
-                    let there = controller.rows.suffix(4).contains { row in
-                        if case .bubble(_, let bubble) = row.row { bubble.message.text == text } else { false }
-                    }
-                    if there {
-                        shown = .now
-                        shownCPU = Self.cpu()
-                    }
+                    guard let id = controller.rows.suffix(4).last(where: { row in
+                        if case .bubble(_, let bubble) = row.row { bubble.message.isOwn && bubble.message.text == text } else { false }
+                    })?.row.messageID,
+                          let index = controller.indexByMessage[id],
+                          controller.rows.indices.contains(index),
+                          controller.rows[index].row.messageID == id,
+                          let frame = controller.layout.frame(at: index),
+                          frame.height > 0
+                    else { return }
+                    let list = controller.collectionView
+                    let visible = list.bounds
+                    guard visible.height > 0,
+                          frame.minY >= visible.minY - 0.5,
+                          frame.maxY <= visible.maxY + 0.5
+                    else { return }
+                    let rowInView = list.convert(frame, to: controller.view)
+                    guard rowInView.minY >= list.frame.minY - 0.5,
+                          rowInView.maxY <= controller.composer.frame.minY + 0.5
+                    else { return }
+                    shown = .now
+                    shownCPU = Self.cpu()
                 }
                 defer { controller.onRowsShownForTests = nil }
                 controller.composer.text = text
@@ -439,7 +453,10 @@ import UIKit
     /// earlier pages go.
     /// In a long chat, waiting on the whole loaded window's off-main measure delays the sent
     /// bubble past a frame after tapping Send instead of appearing as fast as in a 60-message
-    /// chat (lead, 2026-12-13).
+    /// chat (lead, 2026-12-13). If the sent row sits only in the data source without an
+    /// `indexByMessage` entry or a layout frame inside the visible bounds above the composer, the
+    /// person still sees no bubble after tapping Send even though tap-to-bubble timing would
+    /// falsely look fast (Codex r3 on 95c03ee67).
     @Test(.timeLimit(.minutes(5))) func aSendShows() async throws {
         let twoScreens = try await measureSends(state: .twoScreens, recordWalks: true)
         var waitMedians: [Int: Double] = [:]

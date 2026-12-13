@@ -75,7 +75,7 @@ extension MessagesEngine {
     /// detached task that calls this: that task does not carry the round's mark, so it would
     /// wait for a round that cannot start until the one awaiting it ends.
     func publishAll() async {
-        guard let s = scope else { return }
+        guard !signOutQuarantined, let s = scope else { return }
         let key = s.key
         s.publishRequested &+= 1
         let mine = s.publishRequested
@@ -109,9 +109,9 @@ extension MessagesEngine {
 
     /// One round of `publishAll`: one read transaction, then its lists.
     private func publishOnce() async {
-        guard let s = scope, let startStore = s.store, let own = s.own else { return }
+        guard !signOutQuarantined, let s = scope, let startStore = s.store, let own = s.own else { return }
         if let hook = publishHook, await hook(.beforeRead) == false { return }
-        guard s.live, let readStore = s.store, startStore.sameLease(readStore) else { return }
+        guard s.live, !signOutQuarantined, let readStore = s.store, startStore.sameLease(readStore) else { return }
         let me = own.account.uuidString
         let attachments = attachmentsFolder()
         struct Lists: Sendable {
@@ -344,7 +344,7 @@ extension MessagesEngine {
         // rows go, a push the extension starts reads that already (Codex code round 6).
         await writeTrustSnapshotIfNeeded()
         // Signed out meanwhile: nothing of that account goes out.
-        guard s.live, startStore.sameLease(s.store) else { return }
+        guard s.live, !signOutQuarantined, startStore.sameLease(s.store) else { return }
         emit(.conversations(lists.conversations))
         emit(.requests(lists.requests))
         emit(.friends(lists.friends))

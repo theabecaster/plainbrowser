@@ -84,6 +84,9 @@ enum NotificationReplyOutcome: Equatable, Sendable {
 protocol MessagesBackend: Sendable {
     /// One stream for the service's life. The current state is replayed to it at once.
     func events() -> AsyncStream<MessagesBackendEvent>
+    /// Emits whether a remembered Sign Out intent currently quarantines the session (the UI keeps
+    /// `.loading`, while extensions, subscribers, notifications and badge treat it as signed out).
+    func signOutQuarantinedStream() -> AsyncStream<Bool>
 
     /// The app became active or inactive: the event stream is held only while active.
     func setActive(_ active: Bool) async
@@ -280,6 +283,10 @@ protocol MessagesBackend: Sendable {
 }
 
 extension MessagesBackend {
+    func signOutQuarantinedStream() -> AsyncStream<Bool> {
+        AsyncStream { $0.finish() }
+    }
+
     @discardableResult
     func sendOutcome(_ message: OutgoingMessage, id: String, sentAt: Date, conversationID: String) async -> SendStoreOutcome {
         let stored = await send(message, id: id, sentAt: sentAt, conversationID: conversationID)

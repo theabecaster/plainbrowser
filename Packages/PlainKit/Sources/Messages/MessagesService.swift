@@ -102,6 +102,9 @@ public final class MessagesService {
     public private(set) var setupProblem: SetupProblem?
     /// This device holds the account key a scan brought: Sign Out says it forgets it.
     public private(set) var holdsJoinedKey = false
+    /// True while a remembered explicit Sign Out intent quarantines the current session: the UI
+    /// shows `.loading` while Sign Out finishes, and notifications/badge treat the account as signed out.
+    public private(set) var isSignOutQuarantined = false
 
     @ObservationIgnored let backend: any MessagesBackend
     @ObservationIgnored private var threads: [String: WeakThread] = [:]
@@ -113,6 +116,7 @@ public final class MessagesService {
     /// The change that set each value ahead ("media:" or "mark:" and the id): only it ends it.
     @ObservationIgnored private var aheadTokens: [String: UUID] = [:]
     @ObservationIgnored private var pump: Task<Void, Never>?
+    @ObservationIgnored private var quarantinePump: Task<Void, Never>?
     /// When the engine was last told the person is typing, by conversation.
     @ObservationIgnored private var typingTold: [String: ContinuousClock.Instant] = [:]
 
@@ -125,9 +129,19 @@ public final class MessagesService {
                 self.apply(event)
             }
         }
+        let quarantine = backend.signOutQuarantinedStream()
+        quarantinePump = Task { [weak self] in
+            for await quarantined in quarantine {
+                guard let self else { return }
+                if self.isSignOutQuarantined != quarantined { self.isSignOutQuarantined = quarantined }
+            }
+        }
     }
 
-    isolated deinit { pump?.cancel() }
+    isolated deinit {
+        pump?.cancel()
+        quarantinePump?.cancel()
+    }
 
     func apply(_ event: MessagesBackendEvent) {
         switch event {

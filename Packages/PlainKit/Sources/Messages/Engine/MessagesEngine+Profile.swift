@@ -123,7 +123,7 @@ extension MessagesEngine {
         return MessagesProfile(name: session.profileName, photoJPEG: ownPhoto(), needsName: session.profileAsk == true)
     }
 
-    func emitProfile() { emit(.profile(currentProfile)) }
+    func emitProfile() { emit(.profile(signOutQuarantined ? MessagesProfile() : currentProfile)) }
 
     static func cleanName(_ name: String) -> String {
         String(String.UnicodeScalarView(BodyEncoder.clean(name).unicodeScalars.prefix(64)))

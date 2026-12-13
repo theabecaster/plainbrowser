@@ -234,7 +234,9 @@ extension MessagesEngine {
         _ draft: CommentMentionDraft, post: @escaping @Sendable () async -> Result<Comment, CommentsError>
     ) async -> Result<Comment, CommentsError> {
         await boot()
-        let originKey = Self.bound ?? current.key
+        guard let originKey = await withSession(orElse: nil, { Self.bound ?? self.current.key }) else {
+            return .failure(.notSignedIn)
+        }
         // Its own task: a sheet that closes (and cancels its work) never stops the post's answer
         // from deciding the cards (design §2.2, edge case 17). Bound to its originating session
         // before freezing reservations and kept through authorization, delivery, and cleanup (M2).
@@ -249,23 +251,38 @@ extension MessagesEngine {
     ) async -> Result<Comment, CommentsError> {
         await boot()
         return await Self.$bound.withValue(originKey) {
-            guard let liveScope = self.scope else { return .failure(.notSignedIn) }
-            // The account that tapped Post, checked before anything is written: from here the work
-            // is bound to its session and store, and the request is signed only as it.
-            if let account = draft.account, liveScope.stored?.accountID.lowercased() != account.lowercased() {
-                return .failure(.notSignedIn)
+            let prep: Result<(key: String, workSession: CommentWorkSession?, frozen: CommentMentionFreeze), CommentsError> =
+                await self.withSession(orElse: .failure(.notSignedIn)) {
+                    guard let liveScope = self.scope else { return .failure(.notSignedIn) }
+                    // The account that tapped Post, checked before anything is written: from here the work
+                    // is bound to its session and store, and the request is signed only as it.
+                    if let account = draft.account, liveScope.stored?.accountID.lowercased() != account.lowercased() {
+                        return .failure(.notSignedIn)
+                    }
+                    let key = Self.commentKey(draft.commentID)
+                    let workSession = self.commentWorkSession()
+                    let frozen = await self.freezeCommentMentions(draft)
+                    // The reservations commit before the post is sent; not written, the post fails with
+                    // today's line ("Couldn't post.") and Try Again freezes them again.
+                    if frozen == .failed { return .failure(.server) }
+                    if let work = self.commentMentionAfterFreeze { await work() }
+                    // Signed out, replaced (even same-store), or another account while the reservations
+                    // were written: the draft is that session's, and nothing is sent (the sheet keeps the words).
+                    guard self.scope?.key == originKey else { return .failure(.notSignedIn) }
+                    if let workSession, !self.isCurrent(workSession) { return .failure(.notSignedIn) }
+                    return .success((key, workSession, frozen))
+                }
+            let key: String
+            let workSession: CommentWorkSession?
+            let frozen: CommentMentionFreeze
+            switch prep {
+            case .success(let prepared):
+                key = prepared.key
+                workSession = prepared.workSession
+                frozen = prepared.frozen
+            case .failure(let error):
+                return .failure(error)
             }
-            let key = Self.commentKey(draft.commentID)
-            let workSession = self.commentWorkSession()
-            let frozen = await self.freezeCommentMentions(draft)
-            // The reservations commit before the post is sent; not written, the post fails with
-            // today's line ("Couldn't post.") and Try Again freezes them again.
-            if frozen == .failed { return .failure(.server) }
-            if let work = self.commentMentionAfterFreeze { await work() }
-            // Signed out, replaced (even same-store), or another account while the reservations
-            // were written: the draft is that session's, and nothing is sent (the sheet keeps the words).
-            guard self.scope?.key == originKey else { return .failure(.notSignedIn) }
-            if let workSession, !self.isCurrent(workSession) { return .failure(.notSignedIn) }
             // No rows of this comment: the post only posts, bound to the originating session key
             // even when no store exists (M2).
             guard case .frozen(let earlierUnknown) = frozen, let workSession else {
@@ -273,9 +290,9 @@ extension MessagesEngine {
             }
             self.commentPostsInFlight[key, default: 0] += 1
             let result = await Self.sending(as: workSession, sessionKey: originKey, post)
-            // Signed out, replaced (even same-store), or another account meanwhile: retired work
-            // never writes under the successor's lease or touches its in-flight count.
-            guard let activeStore = self.currentStore(for: workSession) else { return result }
+            // Signed out, replaced (even same-store), quarantined, or another account meanwhile:
+            // retired work never writes under the successor's lease or touches its in-flight count.
+            guard let activeStore = self.currentStore(for: workSession), !self.signOutQuarantined else { return result }
             self.commentPostsInFlight[key] = (self.commentPostsInFlight[key] ?? 1) - 1
             if self.commentPostsInFlight[key] == 0 { self.commentPostsInFlight[key] = nil }
             switch result {
@@ -1152,22 +1169,24 @@ extension MessagesEngine {
     /// that no Sign Out, switch, Clear or later publication overtook. Nil when none could be had;
     /// a publication follows once the upkeep reads again.
     func commentsDeletingForSubscriber() async -> Set<UUID>? {
-        for _ in 0 ..< 3 {
-            guard let store = current.store else { return [] }
-            if let known = current.commentsDeletingKnown, known.store === store.base { return known.ids }
-            let key = current.key
-            let generation = current.commentsDeletingGeneration
-            let ids = await readCommentsDeleting(store)
-            guard current.key == key, current.live, generation == current.commentsDeletingGeneration, current.store?.base === store.base else { continue }
-            guard let ids else {
-                current.commentsDeletingStale = true
-                scheduleCommentUpkeep()
-                return nil
+        await withSession(orElse: []) {
+            for _ in 0 ..< 3 {
+                guard let store = current.store else { return [] }
+                if let known = current.commentsDeletingKnown, known.store === store.base { return known.ids }
+                let key = current.key
+                let generation = current.commentsDeletingGeneration
+                let ids = await readCommentsDeleting(store)
+                guard current.key == key, current.live, !signOutQuarantined, generation == current.commentsDeletingGeneration, current.store?.base === store.base else { continue }
+                guard let ids else {
+                    current.commentsDeletingStale = true
+                    scheduleCommentUpkeep()
+                    return nil
+                }
+                current.commentsDeletingKnown = (store.base, ids)
+                return ids
             }
-            current.commentsDeletingKnown = (store.base, ids)
-            return ids
+            return nil
         }
-        return nil
     }
 
     /// The pending Deletes as stored; nil when they could not be read.
@@ -1371,61 +1390,63 @@ extension MessagesEngine {
     /// in: checked in the turn the request starts, so it is never sent as another account.
     func removeMyName(fromComment id: UUID, account: String? = nil) async -> Result<Void, CommentsError> {
         await boot()
-        // Single owner of `comments.mention.remove` across the sheet, Messages and Passport
-        // (Codex round 48, item 5).
-        let signposter = Signposts.signposter
-        let interval = signposter.beginInterval(Signposts.commentsMentionRemove, id: signposter.makeSignpostID())
-        defer { signposter.endInterval(Signposts.commentsMentionRemove, interval) }
-        guard isSignedIn(as: account) else { return .failure(.notSignedIn) }
-        guard let workSession = commentWorkSession() else {
-            // A banned account on a fresh install has no store: bind to the session token
-            // captured before the request and skip the local card mark (Codex round 45, item 2).
-            guard let s = scope, let session = s.stored, !session.invalid, let capturedToken = s.token else { return .failure(.notSignedIn) }
-            let removedAccount = (account ?? session.accountID).lowercased()
-            let result = await sendRemoveMention(id, token: capturedToken)
-            guard s.live, s.token == capturedToken else { return .failure(.notSignedIn) }
-            if case .success = result {
-                emit(.commentNameRemoved(commentID: id, accountID: removedAccount))
+        return await withSession(orElse: .failure(.notSignedIn)) {
+            // Single owner of `comments.mention.remove` across the sheet, Messages and Passport
+            // (Codex round 48, item 5).
+            let signposter = Signposts.signposter
+            let interval = signposter.beginInterval(Signposts.commentsMentionRemove, id: signposter.makeSignpostID())
+            defer { signposter.endInterval(Signposts.commentsMentionRemove, interval) }
+            guard isSignedIn(as: account) else { return .failure(.notSignedIn) }
+            guard let workSession = commentWorkSession() else {
+                // A banned account on a fresh install has no store: bind to the session token
+                // captured before the request and skip the local card mark (Codex round 45, item 2).
+                guard let s = scope, let session = s.stored, !session.invalid, let capturedToken = s.token else { return .failure(.notSignedIn) }
+                let removedAccount = (account ?? session.accountID).lowercased()
+                let result = await sendRemoveMention(id, token: capturedToken)
+                guard s.live, !signOutQuarantined, s.token == capturedToken else { return .failure(.notSignedIn) }
+                if case .success = result {
+                    emit(.commentNameRemoved(commentID: id, accountID: removedAccount))
+                }
+                return result
+            }
+            // A Clear History and Data from here on removes every mark: one begun before the
+            // answer is written leaves none (the card offers it again; a repeat is a harmless 204).
+            let removedAccount = (account ?? own?.account.uuidString ?? session?.accountID)?.lowercased()
+            let clears = commentClearGeneration
+            let result = await sendRemoveMention(id)
+            guard isCurrent(workSession), !signOutQuarantined else { return .failure(.notSignedIn) }
+            guard case .success = result else { return result }
+            // Publish the server-confirmed removal independently of the local card-mark write so open
+            // sheets always converge to plain `@handle` (Codex round 53, item 2).
+            if let removedAccount { emit(.commentNameRemoved(commentID: id, accountID: removedAccount)) }
+            if let work = commentRemovalBeforeWrite { await work() }
+            guard let writeStore = currentStore(for: workSession), !signOutQuarantined else { return .failure(.notSignedIn) }
+            let key = Self.commentKey(id)
+            let now = nowMs
+            let fence = commentClearFence
+            let written = await writeStore.attempt("messages.commentMentionRemoved") { db -> [String]? in
+                // Checked in the write itself: a Clear begun since the request leaves no mark.
+                guard fence.unchanged(since: clears) else { return nil }
+                try db.execute(
+                    sql: "INSERT OR REPLACE INTO comment_mention_removed (comment_id, removed_at) VALUES (?, ?)", arguments: [key, Int64(now)]
+                )
+                return try String.fetchAll(
+                    db,
+                    sql: "SELECT DISTINCT c.server_id FROM message m JOIN conversation c ON c.id = m.conversation_id WHERE m.card_url LIKE ?",
+                    arguments: ["%/" + key]
+                )
+            }
+            // The server removed the name, but this phone could not keep that: a failure the person
+            // can try again (the server's removal answers the same every time), never a success the
+            // card would not show.
+            guard let written else { return .failure(.server) }
+            // A Clear came first: no mark (the card offers it again; a repeat is a harmless 204).
+            guard let conversations = written else { return result }
+            if isCurrent(workSession), !signOutQuarantined {
+                for conversation in conversations { emit(.messagesChanged(conversationID: conversation)) }
             }
             return result
         }
-        // A Clear History and Data from here on removes every mark: one begun before the
-        // answer is written leaves none (the card offers it again; a repeat is a harmless 204).
-        let removedAccount = (account ?? own?.account.uuidString ?? session?.accountID)?.lowercased()
-        let clears = commentClearGeneration
-        let result = await sendRemoveMention(id)
-        guard isCurrent(workSession) else { return .failure(.notSignedIn) }
-        guard case .success = result else { return result }
-        // Publish the server-confirmed removal independently of the local card-mark write so open
-        // sheets always converge to plain `@handle` (Codex round 53, item 2).
-        if let removedAccount { emit(.commentNameRemoved(commentID: id, accountID: removedAccount)) }
-        if let work = commentRemovalBeforeWrite { await work() }
-        guard let writeStore = currentStore(for: workSession) else { return .failure(.notSignedIn) }
-        let key = Self.commentKey(id)
-        let now = nowMs
-        let fence = commentClearFence
-        let written = await writeStore.attempt("messages.commentMentionRemoved") { db -> [String]? in
-            // Checked in the write itself: a Clear begun since the request leaves no mark.
-            guard fence.unchanged(since: clears) else { return nil }
-            try db.execute(
-                sql: "INSERT OR REPLACE INTO comment_mention_removed (comment_id, removed_at) VALUES (?, ?)", arguments: [key, Int64(now)]
-            )
-            return try String.fetchAll(
-                db,
-                sql: "SELECT DISTINCT c.server_id FROM message m JOIN conversation c ON c.id = m.conversation_id WHERE m.card_url LIKE ?",
-                arguments: ["%/" + key]
-            )
-        }
-        // The server removed the name, but this phone could not keep that: a failure the person
-        // can try again (the server's removal answers the same every time), never a success the
-        // card would not show.
-        guard let written else { return .failure(.server) }
-        // A Clear came first: no mark (the card offers it again; a repeat is a harmless 204).
-        guard let conversations = written else { return result }
-        if isCurrent(workSession) {
-            for conversation in conversations { emit(.messagesChanged(conversationID: conversation)) }
-        }
-        return result
     }
 
     // MARK: Your Name in Comments (design §1.4a)
@@ -1436,18 +1457,20 @@ extension MessagesEngine {
     /// it is not given.
     func namesInComments(cursor: String?, account: String?) async -> Result<CommentNamesPage, CommentsError> {
         await boot()
-        guard isSignedIn(as: account) else { return .failure(.notSignedIn) }
-        guard let workSession = commentWorkSession() else {
-            // A banned account on a fresh install has no store: bind to the session token
-            // captured before the request (Codex round 45, item 2).
-            guard let s = scope, let session = s.stored, !session.invalid, let capturedToken = s.token else { return .failure(.notSignedIn) }
-            let result = await fetchNames(cursor: cursor, token: capturedToken)
-            guard s.live, s.token == capturedToken else { return .failure(.notSignedIn) }
+        return await withSession(orElse: .failure(.notSignedIn)) {
+            guard isSignedIn(as: account) else { return .failure(.notSignedIn) }
+            guard let workSession = commentWorkSession() else {
+                // A banned account on a fresh install has no store: bind to the session token
+                // captured before the request (Codex round 45, item 2).
+                guard let s = scope, let session = s.stored, !session.invalid, let capturedToken = s.token else { return .failure(.notSignedIn) }
+                let result = await fetchNames(cursor: cursor, token: capturedToken)
+                guard s.live, !signOutQuarantined, s.token == capturedToken else { return .failure(.notSignedIn) }
+                return result
+            }
+            let result = await fetchNames(cursor: cursor)
+            guard isCurrent(workSession), !signOutQuarantined else { return .failure(.notSignedIn) }
             return result
         }
-        let result = await fetchNames(cursor: cursor)
-        guard isCurrent(workSession) else { return .failure(.notSignedIn) }
-        return result
     }
 
     func fetchNames(cursor: String?, token used: String? = nil) async -> Result<CommentNamesPage, CommentsError> {

@@ -196,7 +196,7 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
     /// extension says it wrote a record while Plain was running. When not ready (signed out,
     /// ended, etc.), only prunes expired handoff records without importing or deleting live ones (A6).
     public func importHandoff() {
-        guard let environment, service.account != .loading else { return }
+        guard let environment, service.account != .loading, !service.isSignOutQuarantined else { return }
         if importing {
             importAgain = true
             return
@@ -265,7 +265,10 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
             followHiding()
             reconcileRequests()
         }
-        let badge = NotificationBadge.rule(account: service.account, connection: service.connection, unread: service.unreadCount)
+        let badge = NotificationBadge.rule(
+            account: service.account, connection: service.connection, unread: service.unreadCount,
+            signOutQuarantined: service.isSignOutQuarantined
+        )
         if badge == .clear {
             // No account here any more (Sign Out, Delete Account, a session ended elsewhere, a
             // ban): the next sign-in registers its token again.
@@ -293,7 +296,10 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
     /// (offline, or still on its way) re-badged the icon and left a row while Plain was away.
     /// Runs at each return to Plain. Internal for the tests.
     func clearIfSignedOut() {
-        let badge = NotificationBadge.rule(account: service.account, connection: service.connection, unread: service.unreadCount)
+        let badge = NotificationBadge.rule(
+            account: service.account, connection: service.connection, unread: service.unreadCount,
+            signOutQuarantined: service.isSignOutQuarantined
+        )
         if badge == .clear { applyBadge(.clear) }
     }
 

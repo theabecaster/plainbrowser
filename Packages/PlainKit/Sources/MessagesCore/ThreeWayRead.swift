@@ -35,17 +35,22 @@ public struct FileStat: Equatable, Sendable {
 
 /// Thread-safe fault-injection store shared by `FileRead.FaultSeam` and `SecretRead.FaultSeam`.
 private final class FaultBox<Key: Hashable>: @unchecked Sendable { // test seam
-    private let lock = NSLock()
-    /// `nil` value = fail until cleared; `Int` = fail for the next `n` accesses.
-    private var faults: [Key: Int?] = [:]
+    private struct Entry {
+        var skip: Int
+        /// `nil` = fail until cleared; `Int` = fail for the next `n` accesses after `skip`.
+        var remaining: Int?
+    }
 
-    func fail(_ key: Key, count: Int?) {
+    private let lock = NSLock()
+    private var faults: [Key: Entry] = [:]
+
+    func fail(_ key: Key, skip: Int = 0, count: Int?) {
         lock.lock()
         defer { lock.unlock() }
         if let count, count <= 0 {
             faults.removeValue(forKey: key)
         } else {
-            faults[key] = count
+            faults[key] = Entry(skip: max(0, skip), remaining: count)
         }
     }
 
@@ -64,12 +69,18 @@ private final class FaultBox<Key: Hashable>: @unchecked Sendable { // test seam
     func take(_ key: Key) -> Bool {
         lock.lock()
         defer { lock.unlock() }
-        guard let entry = faults[key] else { return false }
-        if let remaining = entry {
+        guard var entry = faults[key] else { return false }
+        if entry.skip > 0 {
+            entry.skip -= 1
+            faults[key] = entry
+            return false
+        }
+        if let remaining = entry.remaining {
             if remaining <= 1 {
                 faults.removeValue(forKey: key)
             } else {
-                faults[key] = remaining - 1
+                entry.remaining = remaining - 1
+                faults[key] = entry
             }
         }
         return true
@@ -103,6 +114,12 @@ public enum FileRead {
         /// Injects unreadable failures at `url` for the next `count` accesses (`nil` = until cleared). // test seam
         public static func fail(_ url: URL, count: Int? = nil) {
             box.fail(key(for: url), count: count)
+        }
+
+        /// Skips the next `skip` accesses at `url`, then injects unreadable failures for the following
+        /// `count` accesses (`nil` = until cleared). // test seam
+        public static func failAfter(_ url: URL, skip: Int, count: Int? = nil) {
+            box.fail(key(for: url), skip: skip, count: count)
         }
 
         /// Clears any injected fault for `url`. // test seam

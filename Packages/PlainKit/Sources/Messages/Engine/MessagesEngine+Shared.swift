@@ -14,6 +14,7 @@ extension MessagesEngine: HandoffOutbox {
     /// waits for the account (a ban can be lifted) rather than being dropped.
     func writeSessionFile(signedIn: Bool) {
         guard let s = scope, let files = config.shared else { return }
+        if signedIn, signOutQuarantined { return }
         let previous: MessagesSessionFile?
         do {
             previous = try MessagesSessionFile.readChecked(files.session)
@@ -26,6 +27,12 @@ extension MessagesEngine: HandoffOutbox {
         let same = previous.map { $0.signedIn == signedIn && $0.accountID == account && $0.deviceID == device } ?? false
         if same, previous?.ended == ended {
             s.sharedGeneration = signedIn ? previous?.generation : nil
+            if !signedIn {
+                try? FileManager.default.removeItem(at: files.trustSnapshot)
+                try? FileManager.default.removeItem(at: files.avatars)
+                snapshotInputs = nil
+                snapshotForced = false
+            }
             return
         }
         let generation = same ? previous?.generation ?? 0 : (previous?.generation ?? 0) + 1
@@ -64,7 +71,7 @@ extension MessagesEngine: HandoffOutbox {
     /// lifting). Only for a device whose file says signed in to this device; a sign-in, an
     /// enrollment and a sign-out write it themselves.
     func updateSessionFileEnded() {
-        guard let s = scope, let files = config.shared, let own = s.own, s.stored != nil,
+        guard !signOutQuarantined, let s = scope, let files = config.shared, let own = s.own, s.stored != nil,
               case .present(let previous) = MessagesSessionFile.readThreeWay(files.session), previous.signedIn,
               previous.accountID == own.account, previous.deviceID == own.device, previous.ended != sharedEnded
         else { return }
@@ -133,7 +140,7 @@ extension MessagesEngine: HandoffOutbox {
     /// write runs once that write ends, so an older read never replaces a newer one on disk
     /// (TestFlight 2612070846: the sheet said "No conversations yet" to an account with friends).
     func writeTrustSnapshotIfNeeded(force: Bool = false) async {
-        guard let s = scope else { return }
+        guard !signOutQuarantined, let s = scope else { return }
         snapshotRequestKey = s.key
         // Kept as a flag until the next write starts: clearing the inputs here was undone by a
         // write under way, which set them as it ended, so the forced write found nothing changed
@@ -168,7 +175,7 @@ extension MessagesEngine: HandoffOutbox {
     /// order of the conversations (a new message moves one up, the Share sheet lists by it) and
     /// the blocks (a block changes no trust row, yet the extensions must stop showing the person).
     private func writeTrustSnapshotOnce() async {
-        guard let s = scope, let files = config.shared, let startStore = s.store, let own = s.own, s.stored?.enrolled == true else { return }
+        guard !signOutQuarantined, let s = scope, let files = config.shared, let startStore = s.store, let own = s.own, s.stored?.enrolled == true else { return }
         struct Read: Sendable {
             var generation: Int64 = 0
             var handle = ""
@@ -258,7 +265,7 @@ extension MessagesEngine: HandoffOutbox {
         }
         // Signed out, or another sign-in, while this was read: neither avatar pruning, snapshot-key
         // creation nor publishing may run for a retired session (design §9 [r15]).
-        guard s.live, s.own?.account == own.account, s.own?.device == own.device, s.stored?.enrolled == true else { return }
+        guard s.live, !signOutQuarantined, s.own?.account == own.account, s.own?.device == own.device, s.stored?.enrolled == true else { return }
         keepExtensionAvatars(avatars)
         // The snapshot key: 32 random bytes in the shared Keychain group, made once.
         let key: Data

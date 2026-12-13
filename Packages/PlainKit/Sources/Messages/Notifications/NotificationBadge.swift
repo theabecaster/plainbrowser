@@ -26,4 +26,14 @@ public enum NotificationBadge: Equatable, Sendable {
             .leave
         }
     }
+
+    /// Quarantine-aware badge rule: while a remembered Sign Out quarantines the current session
+    /// (showing `.loading` while Sign Out finishes), treat the account as signed out and clear
+    /// the app badge and delivered rows immediately (round 15, item 2).
+    public static func rule(
+        account: MessagesAccountState, connection: MessagesConnection, unread: Int, signOutQuarantined: Bool
+    ) -> NotificationBadge {
+        if signOutQuarantined { return .clear }
+        return rule(account: account, connection: connection, unread: unread)
+    }
 }

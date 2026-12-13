@@ -814,7 +814,7 @@ public enum AccountLifecycle {
             return planSessionAdoption(state, account: account, tokenID: tokenID, eraseOldAccount: eraseOld)
 
         case .signOut:
-            let required: Set<Fact> = [.sessionFile, .sessionItem, .check, .vault]
+            let required: Set<Fact> = [.sessionFile, .sessionItem, .check, .vault, .pendingList, .pendingItems]
             guard state.unreadable.isDisjoint(with: required), !state.localFiles.anyUnreadable else {
                 return [PlannedStep(.fail(.unreadableState), onFailure: .abort)]
             }

@@ -175,8 +175,13 @@ public final class MessagesService {
             if sessionEnd != end { sessionEnd = end }
         case .messagesCommitted(let ids):
             // Mark the committed batch before the network acknowledgement returns (Codex round 46,
-            // item 1); the thread reload still waits for `.messagesChanged`.
-            for id in ids { messageChanges[id.lowercased(), default: 0] += 1 }
+            // item 1); the gallery's revision moves with it so open galleries and their gate see
+            // an unsend right away, while the thread reload still waits for `.messagesChanged`.
+            for id in ids {
+                let key = id.lowercased()
+                messageChanges[key, default: 0] += 1
+                galleryRevisions[key, default: 0] += 1
+            }
         case .messagesChanged(let id):
             messageChanges[id.lowercased(), default: 0] += 1
             threads[id]?.thread?.reload()

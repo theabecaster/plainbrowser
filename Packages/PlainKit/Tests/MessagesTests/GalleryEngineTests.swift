@@ -791,4 +791,23 @@ import Testing
         #expect(try await world.all(.links).count == 400)
         #expect(try await world.all(.files).count == 200)
     }
+
+    /// `.messagesCommitted` advances `galleryRevisions` (by lowercased conversation id) before
+    /// `.messagesChanged` arrives after the network acknowledgement, so open galleries and their
+    /// gate never trust a stale applied list after an unsend has committed.
+    @MainActor @Test func messagesCommittedBumpsGalleryRevisionsBeforeMessagesChanged() {
+        let service = MessagesService.preview()
+        let chat = ID16.random().uuidString.uppercased()
+        let key = chat.lowercased()
+        #expect(service.galleryRevisions[key] == nil)
+        #expect(service.messageChangeCount(for: chat) == 0)
+
+        service.apply(.messagesCommitted(conversationIDs: [chat]))
+        #expect(service.messageChangeCount(for: chat) == 1)
+        #expect(service.galleryRevisions[key] == 1, "galleryRevisions bumps on .messagesCommitted before .messagesChanged")
+
+        service.apply(.messagesChanged(conversationID: chat))
+        #expect(service.messageChangeCount(for: chat) == 2)
+        #expect(service.galleryRevisions[key] == 2)
+    }
 }

@@ -501,6 +501,69 @@ import Testing
         await pair.stop()
     }
 
+    /// An incoming unsend bumps `MessagesService.galleryRevisions` on `.messagesCommitted`, before
+    /// the queue acknowledgement returns and `.messagesChanged` fires, so an open gallery's gate
+    /// cannot act on the stale applied list while acknowledgement is delayed.
+    @Test func unsendCommittedBumpsGalleryRevisionBeforeMessagesChanged() async throws {
+        let pair = try await Pair.make()
+        let ack = "POST /v1/queue"
+        do {
+            let service = await MainActor.run { MessagesService(backend: pair.ben.engine) }
+            try await eventually("Ben's service is ready") { await service.account.isReady }
+            let thread = await MainActor.run { service.thread(for: pair.conversation) }
+            try await eventually("Ben's thread loaded initial empty window") { await thread.isLoaded }
+
+            let text = "https://example.com/secret"
+            let mine = await pair.ana.send(text, in: pair.conversation)
+            try await eventually("Ben received and acknowledged the message") {
+                let inThread = await MainActor.run { thread.messages.contains { $0.id == mine } }
+                let delivered = await pair.ana.item(text, in: pair.conversation)?.delivery ?? .sending
+                let queued = await pair.server.queuedEnvelopes("ben")
+                return inThread && delivered >= .delivered && queued == 0
+            }
+
+            let chatKey = pair.conversation.lowercased()
+            let (revisionBefore, changesBefore) = await MainActor.run {
+                (service.galleryRevisions[chatKey] ?? 0, service.messageChangeCount(for: pair.conversation))
+            }
+
+            // Delay Ben's queue acknowledgement so `.messagesCommitted` lands before `.messagesChanged`.
+            await pair.server.hold(ack, of: "ben")
+            try await pair.ana.engine.unsend(messageID: mine, conversationID: pair.conversation)
+            try await eventually("Ben committed the unsend while ack is held") {
+                let waitingAck = await pair.server.waitingCount(ack) > 0
+                let committed = await pair.ben.texts(in: pair.conversation) == ["<unsent>"]
+                let changes = await service.messageChangeCount(for: pair.conversation)
+                return waitingAck && committed && changes > changesBefore
+            }
+
+            let (revisionAtCommit, threadStillHasOriginal) = await MainActor.run {
+                (
+                    service.galleryRevisions[chatKey] ?? 0,
+                    thread.messages.contains { $0.id == mine && $0.content != .unsent }
+                )
+            }
+            #expect(threadStillHasOriginal, "thread reload still waits for .messagesChanged")
+            #expect(revisionAtCommit > revisionBefore, "galleryRevisions bumps on .messagesCommitted before .messagesChanged")
+
+            await pair.server.release(ack)
+            try await eventually("Ben's thread reloads and galleryRevisions advances on .messagesChanged") {
+                let (revisionAfter, isUnsent) = await MainActor.run {
+                    (
+                        service.galleryRevisions[chatKey] ?? 0,
+                        thread.messages.first { $0.id == mine }?.content == .unsent
+                    )
+                }
+                return revisionAfter > revisionAtCommit && isUnsent
+            }
+            await pair.stop()
+        } catch {
+            await pair.server.release(ack)
+            await pair.stop()
+            throw error
+        }
+    }
+
     /// Reactions: one per person, replaced and removed; drafts stay on the device.
     @Test func reactionsAndDrafts() async throws {
         let pair = try await Pair.make()

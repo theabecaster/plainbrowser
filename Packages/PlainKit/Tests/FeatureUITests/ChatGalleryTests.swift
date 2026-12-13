@@ -2540,5 +2540,189 @@ import UIKit
         }
     }
 
+    /// After an unsend while the gallery's refresh is held (`holdsGalleryReads`), outstanding
+    /// decode tickets for unconfirmed items are revoked synchronously, scrolling a removed photo
+    /// into view starts neither a decode nor an automatic download, and a held Share or Copy Link
+    /// for a removed item does not run once reads resume.
+    @MainActor @Test func anUnsendWithRefreshHeldStopsDecodesDownloadsAndActionsForRemovedItems() async throws {
+        let model = MessagesFixtureModel(.media)
+        let chat = MessagesFixtureModel.MediaConversation.photos
+        await model.picturesWritten()
+
+        var messages = model.messages(in: chat)
+        let foundFile = messages.lazy.flatMap(\.media).compactMap(\.file).first
+        let sampleFile = try #require(foundFile)
+        let foundThumb = messages.lazy.flatMap(\.media).compactMap(\.thumb).first
+        let sampleThumb = try #require(foundThumb)
+        let oldestDate = try #require(messages.map(\.date).min())
+
+        // Prepend 30 older single-photo messages so the bottom targets sit well below the initial
+        // fold and outside the prefetch window of the upper in-flight photo, while keeping all
+        // ~110 media items on page 1, plus one link message for held Copy Link.
+        var older = [ChatMessage]()
+        older.reserveCapacity(30)
+        for index in 0..<30 {
+            let id = UUID()
+            let isRemote = index == 1
+            var message = ChatMessage(
+                id: id, sender: model.me, isOwn: true, text: "",
+                date: oldestDate.addingTimeInterval(-Double(30 - index) * 60), canUnsend: true
+            )
+            message.media = [ChatMedia(
+                id: "\(id.uuidString)/0", index: 0, kind: .photo, aspect: 1,
+                thumb: sampleThumb, file: isRemote ? nil : sampleFile, state: isRemote ? .remote : .ready
+            )]
+            older.append(message)
+        }
+        let scrolledMessage = older[0].id
+        let remoteMessage = older[1].id
+        let keptMessage = older[2].id
+        let linkMessage = UUID()
+        let linkChatMessage = ChatMessage(
+            id: linkMessage, sender: model.me, isOwn: true,
+            text: "https://example.com/removed-link", date: model.now, canUnsend: true
+        )
+        messages = older + messages + [linkChatMessage]
+        model.replaceHistory(messages, in: chat)
+
+        let host = StubHost()
+        host.hidesMedia = false
+        try await withOpenInfo(model, chat, host: host) { controller, _ in
+            defer {
+                model.holdsGalleryReads = false
+                controller.holdsDecodesForTest = false
+                controller.heldDecodeMediaIDForTest = nil
+                controller.copyLinkForTestHandler = nil
+            }
+            let scrolledCandidate = controller.listedForTest.first { $0.message == scrolledMessage && $0.media?.state == .ready }
+            let scrolledPhoto = try #require(scrolledCandidate)
+            let scrolledMedia = try #require(scrolledPhoto.media)
+            let remoteCandidate = controller.listedForTest.first { $0.message == remoteMessage && $0.media?.state == .remote }
+            let remotePhoto = try #require(remoteCandidate)
+            let keptCandidate = controller.listedForTest.first { $0.message == keptMessage && $0.media?.state == .ready }
+            let keptPhoto = try #require(keptCandidate)
+            let keptMedia = try #require(keptPhoto.media)
+
+            let mediaNewestFirst = controller.listedForTest
+                .filter {
+                    $0.media?.state == .ready && $0.media?.file != nil
+                        && $0.message != scrolledMessage && $0.message != remoteMessage && $0.message != keptMessage
+                }
+                .sorted { $0.date > $1.date }
+            let queuedCandidate = mediaNewestFirst.first { item in
+                guard let media = item.media else { return false }
+                return controller.cellForTest(item.id) == nil
+                    && controller.decodesStartedForTest(media.id) == ChatInfoViewController.DecodeCountsForTest()
+                    && !controller.hasCachedPictureForTest(media)
+            }
+            let queuedPhoto = try #require(queuedCandidate, "found an undecoded photo below the initial fold")
+            let queuedMedia = try #require(queuedPhoto.media)
+
+            // Start a decode for `queuedPhoto` and hold it before decoder entry while keeping it on screen.
+            controller.heldDecodeMediaIDForTest = queuedMedia.id
+            controller.holdsDecodesForTest = true
+            #expect(controller.scrollToItemForTest(queuedPhoto.id))
+            try await until(controller, "queued photo decode is held before decoder entry") {
+                controller.decodesHeldForTest(queuedMedia.id).load > 0
+            }
+            #expect(controller.cellForTest(queuedPhoto.id) != nil, "in-flight photo remains on screen")
+            #expect(controller.decoderEntriesForTest(queuedMedia.id).load == 0)
+            #expect(controller.cellForTest(scrolledPhoto.id) == nil, "removed photo starts off screen")
+            #expect(controller.cellForTest(remotePhoto.id) == nil, "removed remote photo starts off screen")
+            #expect(controller.decodesStartedForTest(scrolledMedia.id) == ChatInfoViewController.DecodeCountsForTest())
+            #expect(!controller.hasCachedPictureForTest(scrolledMedia))
+            #expect(!model.galleryItemLoadsForTest.contains(remotePhoto.id))
+
+            // Hold the refresh and unsend all three photo messages while `queuedPhoto` is still on screen.
+            model.holdsGalleryReads = true
+            model.unsend(queuedPhoto.message, in: chat)
+            model.unsend(scrolledMessage, in: chat)
+            model.unsend(remoteMessage, in: chat)
+            try await until(controller, "gallery refresh starts and is held") {
+                controller.refreshingForTest
+            }
+
+            // (1) Releasing the held decode while the refresh is held never enters the decoder or caches a picture.
+            controller.holdsDecodesForTest = false
+            try await until(controller, "held decode ends after ticket revocation") {
+                controller.activeDecodesForTest(queuedMedia.id) == 0
+            }
+            #expect(controller.decoderEntriesForTest(queuedMedia.id).load == 0, "revoked ticket never enters load decoder")
+            #expect(controller.decoderEntriesForTest(queuedMedia.id).thumb == 0, "revoked ticket never enters thumb decoder")
+            #expect(controller.imagesDeliveredForTest(queuedMedia.id).load == 0, "revoked ticket delivers no image")
+            #expect(!controller.hasCachedPictureForTest(queuedMedia), "revoked ticket caches no image")
+
+            // (2) Scrolling the removed photos into view while the refresh is held starts no decode or auto-download.
+            #expect(!controller.mayDecodeForTest(scrolledMedia.id), "stale list refuses decode authorization")
+            let scrolledStartedBefore = controller.decodesStartedForTest(scrolledMedia.id)
+            #expect(controller.scrollToItemForTest(scrolledPhoto.id))
+            #expect(controller.scrollToItemForTest(remotePhoto.id))
+            await nextMainTurn()
+            #expect(controller.decodesStartedForTest(scrolledMedia.id) == scrolledStartedBefore, "removed photo starts no decode")
+            #expect(controller.decoderEntriesForTest(scrolledMedia.id).load == 0, "removed photo never enters decoder")
+            #expect(!controller.hasCachedPictureForTest(scrolledMedia), "removed photo is not cached")
+            #expect(!model.galleryItemLoadsForTest.contains(remotePhoto.id), "removed remote photo does not auto-download")
+
+            // (3) A held Share for the removed photo is refused and never presents.
+            var sharePresented = false
+            controller.shareSheetForTest = { _ in
+                sharePresented = true
+                return UIViewController()
+            }
+            let shareTraceBefore = controller.gateTraceForTest.count
+            controller.shareForTest(scrolledPhoto.id)
+            #expect(controller.heldForTest == 1, "Share on removed photo waits at the gate")
+
+            model.holdsGalleryReads = false
+            try await until(controller, "media refresh lands and held Share settles", each: {
+                controller.view.layoutIfNeeded()
+                controller.collectionView.layoutIfNeeded()
+            }) {
+                !controller.readingForTest && controller.heldForTest == 0
+                    && !controller.listedForTest.contains { $0.id == scrolledPhoto.id }
+            }
+            let shareTraceAfter = Array(controller.gateTraceForTest.dropFirst(shareTraceBefore))
+            #expect(shareTraceAfter.contains { $0.id == scrolledPhoto.id && !$0.ran }, "held Share is refused")
+            #expect(!sharePresented, "share sheet never opens for removed photo")
+            #expect(controller.shareOutcomeForTest.isEmpty)
+            #expect(controller.mayDecodeForTest(keptMedia.id), "still-present photo can decode once refresh lands")
+
+            // (4) A held Copy Link for a removed link is refused and never runs.
+            controller.pickForTest(.links)
+            try await until(controller, "links tab lists the target link", each: {
+                controller.view.layoutIfNeeded()
+                controller.collectionView.layoutIfNeeded()
+            }) {
+                controller.selectedTab == .links && !controller.readingForTest
+                    && controller.listedForTest.contains { $0.message == linkMessage }
+            }
+            let linkCandidate = controller.listedForTest.first { $0.message == linkMessage }
+            let removedLink = try #require(linkCandidate)
+
+            model.holdsGalleryReads = true
+            model.unsend(linkMessage, in: chat)
+            try await until(controller, "links refresh starts and is held") {
+                controller.refreshingForTest
+            }
+            var copiedURL: URL?
+            controller.copyLinkForTestHandler = { copiedURL = $0 }
+            let copyTraceBefore = controller.gateTraceForTest.count
+            controller.copyLinkForTest(removedLink.id)
+            #expect(controller.heldForTest == 1, "Copy Link on removed link waits at the gate")
+
+            model.holdsGalleryReads = false
+            try await until(controller, "links refresh lands and held Copy Link settles", each: {
+                controller.view.layoutIfNeeded()
+                controller.collectionView.layoutIfNeeded()
+            }) {
+                !controller.readingForTest && controller.heldForTest == 0
+                    && !controller.listedForTest.contains { $0.id == removedLink.id }
+            }
+            let copyTraceAfter = Array(controller.gateTraceForTest.dropFirst(copyTraceBefore))
+            #expect(copyTraceAfter.contains { $0.id == removedLink.id && !$0.ran }, "held Copy Link is refused")
+            #expect(copiedURL == nil, "Copy Link never runs for removed link")
+        }
+    }
+
     #endif
 }

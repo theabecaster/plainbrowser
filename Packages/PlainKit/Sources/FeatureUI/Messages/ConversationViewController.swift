@@ -2368,13 +2368,23 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     /// send UI test saw the sent bubble still for 150 ms at 54 pt behind the field on iPhone 18 Pro
     /// Max (2026-12-13); XCUITest's frame reads are slow snapshots, so this samples every display
     /// frame itself from the presentation layers (running animations, cell transforms and the scroll
-    /// offset as drawn). Positive `sendBelow` is how far below the text field's top the cell's
-    /// bottom was drawn at its worst frame; `sendAt` is that frame's time in ms since the send.
+    /// offset as drawn). What is seen is clipped to the history (`collectionView`'s drawn bottom)
+    /// and needs presentation opacity of at least 0.05: the entrance's first frames sit under the
+    /// field at alpha 0 by design (docs/ui-motion.md, "A new message rising from the composer"),
+    /// and frames under that opacity or clipped wholly below the history are counted in `sendHidden`
+    /// rather than `sendSeen`. Positive `sendBelow` is how far below the text field's top the cell's
+    /// visible bottom was drawn at its worst seen frame (`sendAt` ms since the send); `sendRawBelow`
+    /// and `sendRawAt` keep the unclipped worst at any opacity, and `sendTrail` holds the first 20
+    /// frames.
     private(set) var sendBelow: CGFloat = 0
     private(set) var sendAt = 0
+    private(set) var sendRawBelow: CGFloat = 0
+    private(set) var sendRawAt = 0
     private(set) var sendFrames = 0
     private(set) var sendSeen = 0
+    private(set) var sendHidden = 0
     private(set) var sendMissing = 0
+    private(set) var sendTrail: [String] = []
     private static let reportsSendRise = ProcessInfo.processInfo.arguments.contains("-PlainReportSendRise")
     private var sendWatch: CADisplayLink?
     private var sendWatchMessage: UUID?
@@ -2401,9 +2411,13 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         if sendWatch != nil { stopSendWatch(publish: true) }
         sendBelow = 0
         sendAt = 0
+        sendRawBelow = 0
+        sendRawAt = 0
         sendFrames = 0
         sendSeen = 0
+        sendHidden = 0
         sendMissing = 0
+        sendTrail = []
         sendWatchMessage = id
         sendWatchStart = .now
         let watch = CADisplayLink(target: self, selector: #selector(lookSend))
@@ -2418,14 +2432,31 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         sendFrames += 1
         if let id = sendWatchMessage, let window = viewIfLoaded?.window, let index = indexByMessage[id],
            let cell = collectionView.cellForItem(at: IndexPath(item: index, section: 0)) {
-            let cellMaxY = Self.drawnFrame(of: cell.layer, in: window, via: collectionView.layer).maxY
+            let cellFrame = Self.drawnFrame(of: cell.layer, in: window, via: collectionView.layer)
+            let historyBottom = Self.drawnFrame(of: collectionView.layer, in: window).maxY
             let fieldTop = Self.drawnFrame(of: composer.textView.layer, in: window, via: composer.layer).minY
-            let below = cellMaxY - fieldTop
-            if sendSeen == 0 || below > sendBelow {
-                sendBelow = below
-                sendAt = elapsedMs
+            let opacity = (cell.layer.presentation() ?? cell.layer).opacity
+            let visibleBottom = min(cellFrame.maxY, historyBottom)
+            let rawBelow = cellFrame.maxY - fieldTop
+            if sendSeen + sendHidden == 0 || rawBelow > sendRawBelow {
+                sendRawBelow = rawBelow
+                sendRawAt = elapsedMs
             }
-            sendSeen += 1
+            if sendTrail.count < 20 {
+                sendTrail.append(
+                    "\(elapsedMs):\(Int(cellFrame.maxY.rounded()))/\(Int(visibleBottom.rounded()))/\(Int(fieldTop.rounded()))/\(String(format: "%.2f", Double(opacity)))"
+                )
+            }
+            if opacity < 0.05 || cellFrame.minY >= historyBottom {
+                sendHidden += 1
+            } else {
+                let below = visibleBottom - fieldTop
+                if sendSeen == 0 || below > sendBelow {
+                    sendBelow = below
+                    sendAt = elapsedMs
+                }
+                sendSeen += 1
+            }
         } else {
             sendMissing += 1
         }
@@ -2442,7 +2473,13 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         sendWatchStart = nil
         guard publish, wasRunning else { return }
         let below = abs(sendBelow) < 0.05 ? 0 : Double(sendBelow)
-        publishedSendReport = "sendBelow=\(String(format: "%.1f", below)) sendAt=\(sendAt) sendFrames=\(sendFrames) sendSeen=\(sendSeen) sendMissing=\(sendMissing)"
+        let rawBelow = abs(sendRawBelow) < 0.05 ? 0 : Double(sendRawBelow)
+        let trail = sendTrail.isEmpty ? "none" : sendTrail.joined(separator: ",")
+        publishedSendReport =
+            "sendBelow=\(String(format: "%.1f", below)) sendAt=\(sendAt)"
+            + " sendRawBelow=\(String(format: "%.1f", rawBelow)) sendRawAt=\(sendRawAt)"
+            + " sendFrames=\(sendFrames) sendSeen=\(sendSeen) sendHidden=\(sendHidden) sendMissing=\(sendMissing)"
+            + " sendTrail=\(trail)"
         reportHold()
     }
 

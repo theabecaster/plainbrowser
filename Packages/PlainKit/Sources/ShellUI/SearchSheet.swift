@@ -557,6 +557,15 @@ final class SearchSheet: UIView, UIGestureRecognizerDelegate, UIScrollViewDelega
         flush()
     }
 
+    /// Applies a header change now, without waiting for a new list: for changes no list follows
+    /// (the on-device model coming or going, a profile switch).
+    func applyHeaderNow() {
+        if let flushObserver { CFRunLoopObserverInvalidate(flushObserver); self.flushObserver = nil }
+        let next = pending
+        pending = nil
+        apply(next ?? current)
+    }
+
     /// Empties the list at once (the sheet has closed and is out of sight).
     func clear() {
         if let flushObserver {

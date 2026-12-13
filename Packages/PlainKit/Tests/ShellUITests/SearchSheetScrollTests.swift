@@ -417,6 +417,45 @@ struct SearchSheetScrollTests {
         #expect(browseFrame.maxY <= firstRowFrame.minY)
     }
 
+    /// A header change no list follows (such as the on-device model going away mid-typing) applies
+    /// at once through `applyHeaderNow()`, hiding Browse for Me's place without a new `show(items:)`.
+    @Test func applyHeaderNowHidesBrowseForMeWithoutNewList() {
+        let (window, sheet) = makeSheet(cardHeight: 220)
+        defer { window.isHidden = true }
+
+        let suggestions = makeSuggestions("swift", count: 4)
+        sheet.setBrowseForMe(reserved: true, query: "swift")
+        sheet.show(suggestions)
+        sheet.applyPendingNow()
+        window.layoutIfNeeded()
+
+        let browseHeight = sheet.browseRow.bounds.height
+        let heightBefore = sheet.rowsScroll.contentSize.height
+        let firstRowBefore = sheet.shownRows[0].convert(sheet.shownRows[0].bounds, to: sheet.rowsScroll)
+        #expect(!sheet.browseRow.isHidden)
+        #expect(sheet.browseRow.alpha == 1)
+        #expect(sheet.browseRow.query == "swift")
+        #expect(sheet.browseRow.isUserInteractionEnabled)
+        #expect(browseHeight >= Metrics.rowHeight - 0.5)
+        #expect(firstRowBefore.minY >= browseHeight - 0.5)
+
+        sheet.setBrowseForMe(reserved: false, query: nil)
+        sheet.applyHeaderNow()
+        window.layoutIfNeeded()
+
+        #expect(sheet.browseRow.alpha == 0)
+        #expect(sheet.browseRow.query == nil)
+        #expect(!sheet.browseRow.isUserInteractionEnabled)
+        #expect(sheet.browseRow.accessibilityElementsHidden)
+        #expect(sheet.shownRows.count == suggestions.count)
+        for (index, row) in sheet.shownRows.enumerated() {
+            #expect(row.identity == SuggestionRow.identity(of: .suggestion(suggestions[index])))
+        }
+        let firstRowAfter = sheet.shownRows[0].convert(sheet.shownRows[0].bounds, to: sheet.rowsScroll)
+        #expect(abs(firstRowAfter.minY) < 0.5, "Browse for Me's place must collapse without waiting for a new list")
+        #expect(abs(sheet.rowsScroll.contentSize.height - (heightBefore - browseHeight)) < 0.5)
+    }
+
     /// The empty-tab Messages button sits beside the field inside the card at 44 pt, fades with
     /// the sheet's progress (never visible at 0), sits between field and Cancel in `.dropdown`,
     /// and updates its VoiceOver value with unread messages.

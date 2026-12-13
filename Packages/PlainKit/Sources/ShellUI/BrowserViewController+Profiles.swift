@@ -28,6 +28,7 @@ extension BrowserViewController {
         focusUI.content = .empty
         focusUI.contentLoaded = false
         sheet.setFavorites([])
+        if isEditingAddress { sheet.applyHeaderNow() }
         sheets.useProfile(profile, database: nil)
         updateStartScreenMessage()
         Task { [weak self, session] in

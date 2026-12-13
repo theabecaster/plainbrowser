@@ -16331,7 +16331,8 @@ Replaces the "whole rows only" rule on the search sheet:
   so sideways drags still scroll favorites), leaving rows fade in the scroll view's content
   coordinates, and `contentOffset` resets to the top only when the first suggestion's identity
   changes (without animation on keystrokes). Scrolling emits `Signposts.suggestionsScroll` once per
-  drag begin.
+  drag begin. On a keystroke the header change waits for the new list so both change in one
+  crossfade; a change no list follows (the on-device model coming or going) applies at once.
 - **Why:** with "whole rows only" hiding rows cut by the keyboard, the owner saw only about three
   suggestions while typing and could not reach the rest.
 - **Chosen (Messages in search):** `ControlRules.messagesInSearch` shows a 44 pt Messages button

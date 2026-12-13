@@ -44,7 +44,7 @@ extension BrowserViewController {
         return false
     }
 
-    /// Browse for Me's row above the field, by the rules: its place while something is typed and
+    /// Browse for Me, the first item in the suggestion list, by the rules: its place while something is typed and
     /// the model can run, the row itself while the text would search. Before typing, the focused
     /// field's own rows (the page, a copied link, recents) sit right on the field with no gap; the
     /// place opens with the first keystroke, when the list changes anyway, and then stays put
@@ -74,6 +74,7 @@ extension BrowserViewController {
         // As `queryChanged` sees it: the page's own address, untouched, is not a query.
         let text = pill.textField.text ?? ""
         updateBrowseForMe(query: text == pageAddress?.absoluteString ? "" : text)
+        sheet.applyHeaderNow()
     }
 
     /// Summarize Page, in the page menu's row with Find and Reader.

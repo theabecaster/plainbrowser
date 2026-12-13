@@ -886,9 +886,6 @@ import UIKit
         // finger: the newest message rides the composer, on purpose (UIKit's drag, which a package
         // test cannot make; `ChatSendScrollTests` covers it on a real finger).
         if held == .drag, move == .composerGrows { return }
-        let quiet = move == .typingEnds
-        if quiet { UIView.setAnimationsEnabled(false) }
-        defer { if quiet { UIView.setAnimationsEnabled(true) } }
         var messages = history(60)
         var pile: ChatMessage?
         if move == .gridReveal {
@@ -901,6 +898,7 @@ import UIKit
         let screen = try await open(messages)
         let controller = screen.controller, list = screen.list
         if move == .typingEnds {
+            controller.animationsOffForTests = true
             screen.model.setTypingForTests([sam], in: conversation)
             try await settle(screen) { $0.controller.layout.footer > 0 && abs($0.distanceFromEnd) < 0.5 }
         }
@@ -2387,9 +2385,8 @@ import UIKit
     /// offset past the shorter end until the release; a package test's drag is not UIKit's, which
     /// pulls the offset back itself, so the test holds it where nothing must move.
     @Test func theTypingBubbleLeavingUnderTheFingerMovesNothing() async throws {
-        UIView.setAnimationsEnabled(false)
-        defer { UIView.setAnimationsEnabled(true) }
         let screen = try await open(history(60))
+        screen.controller.animationsOffForTests = true
         screen.model.setTypingForTests([sam], in: conversation)
         try await settle(screen) { $0.controller.layout.footer > 0 && abs($0.distanceFromEnd) < 0.5 }
         let list = screen.list
@@ -2463,9 +2460,8 @@ import UIKit
     /// it is with the bubble; further, what is under the finger stays put (Codex review, round
     /// 11: the distance from before the bubble was used).
     @Test func aKeyboardDragAfterTheTypingBubbleCameKeepsThePlace() async throws {
-        UIView.setAnimationsEnabled(false)
-        defer { UIView.setAnimationsEnabled(true) }
         let screen = try await open(history(60))
+        screen.controller.animationsOffForTests = true
         let list = screen.list
         screen.controller.scrollViewWillBeginDragging(list)
         screen.controller.scrollViewDidScroll(list)

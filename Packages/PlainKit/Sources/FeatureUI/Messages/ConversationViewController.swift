@@ -347,6 +347,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     var layoutEpochForTests: Int { layoutEpoch }
     /// Tests: diagnostic lines recorded each time `checkFollow(_:)` counts a break.
     private(set) var followBreakLogForTests: [String] = []
+    /// Tests: typing-bubble animations on this screen run immediately without UIKit animations,
+    /// so tests never toggle process-global `UIView.setAnimationsEnabled` across `await`s.
+    var animationsOffForTests = false
     #endif
     var replyingTo: ChatMessage?
     var editingMessage: ChatMessage?
@@ -1974,7 +1977,12 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             }
         } else if typingShown {
             // Someone joined or stopped while others write: only the faces change.
-            typingView.show(people, isGroup: isGroup, fonts: fonts, animated: true)
+            #if DEBUG
+            let animated = !animationsOffForTests
+            #else
+            let animated = true
+            #endif
+            typingView.show(people, isGroup: isGroup, fonts: fonts, animated: animated)
         } else {
             showTyping(people)
         }
@@ -2017,6 +2025,21 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         endSendIntervalIfShown()
         let shift = collectionView.contentOffset.y - before
         let cells = collectionView.visibleCells
+        let interval = Signposts.signposter.beginInterval(Signposts.messagesTypingBubble, "in")
+        #if DEBUG
+        if animationsOffForTests {
+            UIView.performWithoutAnimation {
+                for cell in cells { cell.transform = .identity }
+                typingView.alpha = 1
+                typingView.transform = .identity
+                typingView.bubbleView.transform = .identity
+            }
+            Signposts.signposter.endInterval(Signposts.messagesTypingBubble, interval)
+            lastSeenDistance = distanceFromEnd
+            updateEdges()
+            return
+        }
+        #endif
         typingView.alpha = 0
         if !Motion.prefersCrossfade {
             // Everything starts where it was; the bubble starts small at the avatar's side.
@@ -2024,7 +2047,6 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             typingView.transform = CGAffineTransform(translationX: 0, y: shift)
             typingView.bubbleView.transform = typingView.foldedTransform()
         }
-        let interval = Signposts.signposter.beginInterval(Signposts.messagesTypingBubble, "in")
         Motion.animate(spring: Motion.contentSpring) {
             for cell in cells { cell.transform = .identity }
             self.typingView.alpha = 1
@@ -2046,10 +2068,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         typingShown = false
         let interval = Signposts.signposter.beginInterval(Signposts.messagesTypingBubble, "out")
         let folds = !Motion.prefersCrossfade && view.window != nil
-        UIView.animate(withDuration: view.window == nil ? 0 : Motion.stepFadeOut, delay: 0, options: [.curveLinear, .beginFromCurrentState]) {
-            self.typingView.alpha = 0
-            if folds { self.typingView.bubbleView.transform = self.typingView.foldedTransform() }
-        } completion: { _ in
+        let finish = {
             // The bubble came back meanwhile: this leave is over.
             guard move == self.typingMoves else {
                 Signposts.signposter.endInterval(Signposts.messagesTypingBubble, interval)
@@ -2093,6 +2112,18 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             self.endSendIntervalIfShown()
             let shift = self.collectionView.contentOffset.y - before
             let cells = self.collectionView.visibleCells
+            #if DEBUG
+            if self.animationsOffForTests {
+                UIView.performWithoutAnimation {
+                    for cell in cells { cell.transform = .identity }
+                }
+                Signposts.signposter.endInterval(Signposts.messagesTypingBubble, interval)
+                self.lastSeenDistance = self.distanceFromEnd
+                self.updateJump()
+                self.updateEdges()
+                return
+            }
+            #endif
             if shift != 0, !Motion.prefersCrossfade {
                 for cell in cells { cell.transform = CGAffineTransform(translationX: 0, y: shift) }
             }
@@ -2104,6 +2135,22 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             self.lastSeenDistance = self.distanceFromEnd
             self.updateJump()
             self.updateEdges()
+        }
+        #if DEBUG
+        if animationsOffForTests {
+            UIView.performWithoutAnimation {
+                self.typingView.alpha = 0
+                if folds { self.typingView.bubbleView.transform = self.typingView.foldedTransform() }
+            }
+            finish()
+            return
+        }
+        #endif
+        UIView.animate(withDuration: view.window == nil ? 0 : Motion.stepFadeOut, delay: 0, options: [.curveLinear, .beginFromCurrentState]) {
+            self.typingView.alpha = 0
+            if folds { self.typingView.bubbleView.transform = self.typingView.foldedTransform() }
+        } completion: { _ in
+            finish()
         }
     }
 

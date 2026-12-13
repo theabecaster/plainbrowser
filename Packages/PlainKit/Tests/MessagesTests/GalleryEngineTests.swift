@@ -417,6 +417,61 @@ import Testing
         #expect(pinsOnly < 14_000, "200 pins: \(pinsOnly) bytes")
     }
 
+    @Test func settingsCanSealMatchesSealSettingsBoundary() throws {
+        let keys = AccountData.Keys(AccountKey(), account: .random())
+        #expect(!AccountData.settingsCanSeal(jsonBytes: -1))
+        #expect(AccountData.settingsCanSeal(jsonBytes: 0))
+        _ = try keys.sealSettings(Data())
+        let maxJSON = 64_507
+        #expect(AccountData.settingsCanSeal(jsonBytes: maxJSON))
+        #expect(try keys.sealSettings(Data(count: maxJSON)).count <= AccountData.settingsMaxBlobBytes)
+        #expect(!AccountData.settingsCanSeal(jsonBytes: maxJSON + 1))
+        #expect(throws: AccountData.SealError.tooLarge) { _ = try keys.sealSettings(Data(count: maxJSON + 1)) }
+    }
+
+    /// `gallery_pin_at` tracks when each synced pin was pinned, removes entries on unpin, treats
+    /// missing times from older records as older than any known time, and breaks ties by record
+    /// order across synced and local-only pins.
+    @Test func galleryPinTimesOrderAcrossKindsWithUnknownOldestAndRecordOrderOnTies() async throws {
+        var world = try World()
+        try await world.setUp()
+        let m1 = try await world.message(kind: .media)
+        let m2 = try await world.message(kind: .media)
+        let m3 = try await world.message(kind: .media)
+        let m4 = try await world.message(kind: .media)
+        for m in [m1, m2, m3, m4] { try await world.attach(m.row, kind: .photo, position: 0) }
+        let kLegacy = MessagesEngine.galleryKey(message: m1.client, attachment: 0)
+        let kLocal = MessagesEngine.galleryKey(message: m2.client, attachment: 0)
+        let kTieOlder = MessagesEngine.galleryKey(message: m3.client, attachment: 0)
+        let kTieNewer = MessagesEngine.galleryKey(message: m4.client, attachment: 0)
+        let chat = world.chat.uuidString
+
+        var record: [String: Any] = [:]
+        MessagesEngine.apply(.galleryPin(chat, kLegacy, true), to: &record)
+        MessagesEngine.apply(.galleryPin(chat, kTieOlder, true, at: 2_000), to: &record)
+        MessagesEngine.apply(.galleryPin(chat, kTieNewer, true, at: 2_000), to: &record)
+        let times = MessagesEngine.galleryPinTimes(in: record)
+        #expect(times[kLegacy] == nil)
+        #expect(times[kTieOlder] == 2_000 && times[kTieNewer] == 2_000)
+
+        let synced = ((record["gallery_pins"] as? [String: Any]) ?? [:]).compactMapValues { $0 as? [String] }
+        try await world.store.write { db in
+            try db.execute(
+                sql: "INSERT INTO gallery_pin (conversation, item, pinned_order, local_only, pinned_at) VALUES (?, ?, 50, 1, 1500)",
+                arguments: [chat, kLocal]
+            )
+            _ = try MessagesEngine.applyGalleryPins(synced, times: times, in: db)
+        }
+        // Newest first: tied remote pins at 2000 in record order (kTieNewer before kTieOlder),
+        // then local-only at 1500, then legacy unknown-time pin last.
+        #expect(try await world.pinned(.media).items.map(\.key) == [kTieNewer, kTieOlder, kLocal, kLegacy])
+
+        // Unpin removes the item from `gallery_pin_at` as well.
+        MessagesEngine.apply(.galleryPin(chat, kTieOlder, false), to: &record)
+        let timesAfter = MessagesEngine.galleryPinTimes(in: record)
+        #expect(timesAfter[kTieOlder] == nil && timesAfter[kTieNewer] == 2_000)
+    }
+
     @Test func applyingTheRecordMirrorsItsPinsAndKeepsThisPhonesOwn() async throws {
         var world = try World()
         try await world.setUp()
@@ -483,7 +538,7 @@ import Testing
             (try db.engineValue("settings.pending")).flatMap { try? JSONDecoder().decode([MessagesEngine.SettingsOp].self, from: $0) } ?? []
         }
         #expect(Set(pending.compactMap { op -> String? in
-            if case .galleryPin(_, let item, false) = op { return item }
+            if case .galleryPin(_, let item, false, _) = op { return item }
             return nil
         }) == [keys[0], keys[1]])
         let left = try await world.store.read { db in try Row.fetchAll(db, sql: "SELECT item FROM gallery_pin").map { $0["item"] as String } }
@@ -516,7 +571,7 @@ import Testing
         }
         let ops = try await world.store.write { db in try MessagesEngine.gonePins(in: db) }
         #expect(Set(ops.compactMap { op -> String? in
-            if case .galleryPin(chat, let item, false) = op { return item }
+            if case .galleryPin(chat, let item, false, _) = op { return item }
             return nil
         }) == [keys[0], keys[1]])
         // Drained: nothing left to note.
@@ -545,14 +600,14 @@ import Testing
         let chat = world.chat.uuidString
         let scan = try await world.store.write { db in try MessagesEngine.scanGalleryLinks(conversationRow: nil, in: db) }
         #expect(scan.unpinned.compactMap { op -> String? in
-            if case .galleryPin(chat, let item, false) = op { return item }
+            if case .galleryPin(chat, let item, false, _) = op { return item }
             return nil
         } == [one])
         #expect(try await world.pinned(.links).items.map(\.key) == [two])
         // Noted for the account's record, as any unpin.
         let pending = try await world.store.read { db in try db.engineValue("settings.pending") }
         let ops = try JSONDecoder().decode([MessagesEngine.SettingsOp].self, from: try #require(pending))
-        #expect(ops.contains { if case .galleryPin(chat, one, false) = $0 { true } else { false } })
+        #expect(ops.contains { if case .galleryPin(chat, one, false, _) = $0 { true } else { false } })
         // Its last link edited into plain words (no "." or "://" left): it is still read again,
         // as it had links, and that pin goes too (reviews code-11, indep-8).
         try await world.store.write { db in
@@ -560,7 +615,7 @@ import Testing
         }
         let last = try await world.store.write { db in try MessagesEngine.scanGalleryLinks(conversationRow: nil, in: db) }
         #expect(last.unpinned.compactMap { op -> String? in
-            if case .galleryPin(chat, let item, false) = op { return item }
+            if case .galleryPin(chat, let item, false, _) = op { return item }
             return nil
         } == [two])
         #expect(try await world.pinned(.links).items.isEmpty)

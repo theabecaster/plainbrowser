@@ -806,6 +806,7 @@ extension MessagesEngine {
         offered = [:]
         dataKeys = nil
         lastSettings = nil
+        lastGalleryPinMs = 0
         // The own account's pin: the list this device just signed or found.
         if let pin = try? ContactTrust(firstContact: chain[0]) {
             trust[account] = pin
@@ -2690,6 +2691,7 @@ extension MessagesEngine {
         offered = [:]
         dataKeys = nil
         lastSettings = nil
+        lastGalleryPinMs = 0
         liveCodes = []
         nearbyCodes = []
         signupTicket = nil

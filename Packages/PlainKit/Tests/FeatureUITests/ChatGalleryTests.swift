@@ -50,8 +50,10 @@ import UIKit
         let b = Self.item("b", Self.photo(), date: day(2026, 12, 1), pinned: true)
         let c = Self.item("c", Self.photo(), date: day(2026, 11, 20))
         let groups = ChatGalleryRules.groups(pinned: [b], items: [a, b, c], calendar: calendar)
-        #expect(groups.map(\.0) == [.pinned, .month(.init(year: 2026, month: 12)), .month(.init(year: 2026, month: 11))])
-        #expect(groups.map { $0.1.map(\.id) } == [["b"], ["a"], ["c"]])
+        let groupKinds = groups.map(\.0)
+        #expect(groupKinds == [.pinned, .month(.init(year: 2026, month: 12)), .month(.init(year: 2026, month: 11))])
+        let groupIDs = groups.map { $0.1.map(\.id) }
+        #expect(groupIDs == [["b"], ["a"], ["c"]])
         #expect(ChatGalleryRules.groups(pinned: [], items: [], calendar: calendar).isEmpty)
     }
 
@@ -65,8 +67,10 @@ import UIKit
         let b = Self.item("b", Self.photo(), date: day(2026, 11, 20))
         let c = Self.item("c", Self.photo(), date: day(2026, 12, 9))
         let groups = ChatGalleryRules.groups(pinned: [], items: [a, b, c], calendar: calendar)
-        #expect(groups.map(\.0) == [.month(.init(year: 2026, month: 12)), .month(.init(year: 2026, month: 11))])
-        #expect(groups.map { $0.1.map(\.id) } == [["a", "c"], ["b"]])
+        let groupKinds = groups.map(\.0)
+        #expect(groupKinds == [.month(.init(year: 2026, month: 12)), .month(.init(year: 2026, month: 11))])
+        let groupIDs = groups.map { $0.1.map(\.id) }
+        #expect(groupIDs == [["a", "c"], ["b"]])
     }
 
     // MARK: What may show
@@ -84,7 +88,8 @@ import UIKit
         let mixed = ChatGalleryRules.shown(pinned: [pinnedCovered], items: [shownPhoto, coveredPhoto], hidesMedia: false) {
             covered.contains($0.id)
         }
-        #expect(mixed.pinned.isEmpty && mixed.items.map(\.id) == ["shown"] && mixed.coverRow)
+        let mixedIDs = mixed.items.map(\.id)
+        #expect(mixed.pinned.isEmpty && mixedIDs == ["shown"] && mixed.coverRow)
         let open = ChatGalleryRules.shown(pinned: [], items: [shownPhoto], hidesMedia: false) { _ in false }
         #expect(open.items.count == 1 && !open.coverRow)
         // Hide Media: Show All stays until it ran, even over an empty tab (an empty one would tell).
@@ -290,7 +295,8 @@ import UIKit
         }
         let order = ["a", "b", "late", "c", "d"].map(viewer)
         let given = ViewerDelivered(["a", "b", "c"])
-        #expect(ChatInfoViewController.after(given, in: order).map(\.media.id) == ["d"])
+        let afterIDs = ChatInfoViewController.after(given, in: order).map(\.media.id)
+        #expect(afterIDs == ["d"])
         #expect(ChatInfoViewController.after(ViewerDelivered([]), in: order).count == 5)
     }
 
@@ -324,7 +330,8 @@ import UIKit
         #expect(controller.coverListed, "Show All fills the tab")
         // The visit is told every item loaded, one per message, the chat's marks included.
         let loadedMessages = Set((await model.galleryPage(.media, in: chat, after: nil, includeHidden: true)).items.map(\.message))
-        #expect(loadedMessages.isSubset(of: Set(host.noted.map(\.message))))
+        let notedMessages = Set(host.noted.map(\.message))
+        #expect(loadedMessages.isSubset(of: notedMessages))
         // One message shown in the chat (a tap on its cover): only its items are listed, Show All
         // above them.
         let page = await model.galleryPage(.media, in: chat, after: nil, includeHidden: true)
@@ -370,8 +377,10 @@ import UIKit
         let marks = model.summary(chat)?.hiddenMessageIDs ?? []
         // Loaded items the default would tell and the filter leaves out.
         try #require(!messages.subtracting(marks).subtracting([known]).isEmpty)
-        #expect(host.noted.allSatisfy(filter.keeps), "only what the filter keeps")
-        #expect(host.noted.contains { $0.message == known }, "the known one is told")
+        let allKept = host.noted.allSatisfy(filter.keeps)
+        #expect(allKept, "only what the filter keeps")
+        let containsKnown = host.noted.contains { $0.message == known }
+        #expect(containsKnown, "the known one is told")
     }
 
     struct TimedOut: Error { let what: String }
@@ -519,7 +528,8 @@ import UIKit
             window.isHidden = true
             window.rootViewController = nil
         }
-        let photo = try #require(controller.listedForTest.first { $0.media?.state == .ready && $0.media?.file != nil })
+        let readyPhoto = controller.listedForTest.first { $0.media?.state == .ready && $0.media?.file != nil }
+        let photo = try #require(readyPhoto)
         var item = photo
         var saved: Bool?
         let photos = PhotosQuestion()
@@ -538,7 +548,8 @@ import UIKit
             try await until(controller, "Files is listed", each: { controller.view.layoutIfNeeded() }) {
                 controller.selectedTab == .files && !controller.readingForTest && controller.listedForTest.contains { $0.file != nil }
             }
-            item = try #require(controller.listedForTest.first { $0.file?.state == .ready && $0.file?.file != nil })
+            let readyFile = controller.listedForTest.first { $0.file?.state == .ready && $0.file?.file != nil }
+            item = try #require(readyFile)
             controller.tapForTest(item.id)
             try await until(controller, "Quick Look opens") { controller.presentedViewController is QuickLookStandIn }
             let preview = try #require(controller.presentedViewController as? QuickLookStandIn)
@@ -551,7 +562,8 @@ import UIKit
         }
         host.covered = [item.message]
         host.changed?()
-        #expect(!controller.listedForTest.contains { $0.message == item.message })
+        let stillListed = controller.listedForTest.contains { $0.message == item.message }
+        #expect(!stillListed)
         if opened == .saveAskingPhotos {
             // Photos says yes after the cover: the gate refuses, nothing is saved.
             photos.answer?.resume()
@@ -577,14 +589,16 @@ import UIKit
         }
         let photos = controller.listedForTest.filter { $0.media?.state == .ready && $0.media?.file != nil }
         let first = try #require(photos.first)
-        let second = try #require(photos.first { $0.message != first.message })
+        let secondPhoto = photos.first { $0.message != first.message }
+        let second = try #require(secondPhoto)
         controller.shareForTest(first.id)
         #expect(controller.shareOutcomeForTest == "presented")
         controller.shareForTest(second.id)
         #expect(controller.shareOutcomeForTest == "something else is open", "one open at a time")
         host.covered = [first.message]
         host.changed?()
-        #expect(controller.presentedViewController.map { $0.view.alpha == 0 } ?? true, "hidden in the turn the cover lands")
+        let hiddenInTurn = controller.presentedViewController.map { $0.view.alpha == 0 } ?? true
+        #expect(hiddenInTurn, "hidden in the turn the cover lands")
         try await until(controller, "Share closes") { controller.presentedViewController == nil }
     }
 
@@ -632,11 +646,13 @@ import UIKit
             if controller.leaseForTest.isOpen, let holds = controller.leaseForTest.holds {
                 switch holds {
                 case .item(let id):
-                    let item = try #require(controller.listedForTest.first { $0.id == id }, "seed \(seed) step \(step): open for an unlisted item")
+                    let listedItem = controller.listedForTest.first { $0.id == id }
+                    let item = try #require(listedItem, "seed \(seed) step \(step): open for an unlisted item")
                     #expect(!gone(item.message), "seed \(seed) step \(step): open for a gone or covered item")
                 case .viewer:
                     let held = controller.viewerForTest?.messages ?? []
-                    #expect(held.allSatisfy { !gone($0) }, "seed \(seed) step \(step): the viewer holds a gone or covered photo")
+                    let allPresent = held.allSatisfy { !gone($0) }
+                    #expect(allPresent, "seed \(seed) step \(step): the viewer holds a gone or covered photo")
                     // Its pages are the list's, as it stands (no photo gone before it opened).
                     let listedMedia = Set(controller.listedForTest.compactMap { $0.media?.id })
                     #expect(controller.viewerForTest?.mediaIDs.isSubset(of: listedMedia) ?? true, "seed \(seed) step \(step): the viewer pages to an unlisted photo")
@@ -715,18 +731,18 @@ import UIKit
             window.isHidden = true
             window.rootViewController = nil
         }
-        let openItem = try #require(controller.listedForTest.first {
+        let openCandidate = controller.listedForTest.first {
             $0.media?.kind == .photo && $0.media?.state == .ready && $0.media?.file != nil && controller.cellForTest($0.id) != nil
-        })
+        }
+        let openItem = try #require(openCandidate)
         let openMedia = try #require(openItem.media)
-        let coveredItem = try #require(
-            controller.listedForTest
-                .filter {
-                    $0.message != openItem.message && $0.media?.kind == .photo && $0.media?.state == .ready
-                        && $0.media?.file != nil && $0.media?.thumb != nil && controller.cellForTest($0.id) == nil
-                }
-                .min { $0.date < $1.date }
-        )
+        let coveredCandidate = controller.listedForTest
+            .filter {
+                $0.message != openItem.message && $0.media?.kind == .photo && $0.media?.state == .ready
+                    && $0.media?.file != nil && $0.media?.thumb != nil && controller.cellForTest($0.id) == nil
+            }
+            .min { $0.date < $1.date }
+        let coveredItem = try #require(coveredCandidate)
         let coveredMedia = try #require(coveredItem.media)
         #expect(controller.mayDecodeForTest(coveredMedia.id), "listed and shown: its picture may be made")
         let before = controller.decodesStartedForTest(coveredMedia.id)
@@ -771,8 +787,10 @@ import UIKit
         let chat = MessagesFixtureModel.MediaConversation.photos
         await model.picturesWritten()
         var messages = model.messages(in: chat)
-        let targetIndex = try #require(messages.indices.first { messages[$0].media.contains { $0.kind == .photo } })
-        let mediaIndex = try #require(messages[targetIndex].media.firstIndex { $0.kind == .photo })
+        let foundTargetIndex = messages.indices.first { messages[$0].media.contains { $0.kind == .photo } }
+        let targetIndex = try #require(foundTargetIndex)
+        let foundMediaIndex = messages[targetIndex].media.firstIndex { $0.kind == .photo }
+        let mediaIndex = try #require(foundMediaIndex)
         messages[targetIndex].media[mediaIndex].state = .remote
         messages[targetIndex].media[mediaIndex].file = nil
         let targetMessage = messages[targetIndex].id
@@ -785,9 +803,10 @@ import UIKit
             window.isHidden = true
             window.rootViewController = nil
         }
-        let remotePhoto = try #require(controller.listedForTest.first {
+        let remoteCandidate = controller.listedForTest.first {
             $0.message == targetMessage && $0.media?.kind == .photo && $0.media?.state == .remote
-        })
+        }
+        let remotePhoto = try #require(remoteCandidate)
         #expect(controller.cellForTest(remotePhoto.id) == nil, "remote photo starts below the fold")
         #expect(!model.galleryItemLoadsForTest.contains(remotePhoto.id))
 
@@ -816,9 +835,10 @@ import UIKit
             window.isHidden = true
             window.rootViewController = nil
         }
-        let firstPhoto = try #require(controller.listedForTest.first {
+        let firstPhotoCandidate = controller.listedForTest.first {
             $0.isPinned && $0.media?.state == .ready && $0.media?.file != nil
-        })
+        }
+        let firstPhoto = try #require(firstPhotoCandidate)
         controller.tapForTest(firstPhoto.id)
         try await until(controller, "the viewer opens") {
             controller.viewerForTest != nil && !controller.leaseForTest.presenting
@@ -874,8 +894,10 @@ import UIKit
             }
             let media = controller.listedForTest.filter { $0.media != nil }
             // Save needs the photo here (its file), as the menu offers it only then.
-            let item = try #require(media.first { $0.media?.state == .ready && $0.media?.file != nil })
-            let other = try #require(controller.listedForTest.first { $0.message != item.message })
+            let readyMedia = media.first { $0.media?.state == .ready && $0.media?.file != nil }
+            let item = try #require(readyMedia)
+            let otherItem = controller.listedForTest.first { $0.message != item.message }
+            let other = try #require(otherItem)
             let what = "\(action) \(phase) \(itemGoes ? "gone" : "kept")"
             // The change: the item's message unsent, or another item pinned (the item stays).
             let change = {
@@ -885,7 +907,8 @@ import UIKit
             case .settled:
                 change()
                 try await until(controller, "the change is read") { !controller.readingForTest }
-                #expect(controller.listedForTest.contains { $0.id == item.id } != itemGoes, "\(what): the list has the change")
+                let itemListed = controller.listedForTest.contains { $0.id == item.id }
+                #expect(itemListed != itemGoes, "\(what): the list has the change")
             case .changeNotTakenIn:
                 change()
                 #expect(controller.changeUnreadForTest, "\(what): Info has not taken the change in yet")
@@ -954,14 +977,16 @@ import UIKit
             controller.selectedTab == .links && !controller.readingForTest && controller.listedForTest.count > 20
                 && controller.listedForTest.allSatisfy { $0.link != nil }
         }
-        let away = try #require(controller.listedForTest.first { controller.cellForTest($0.id) == nil })
+        let offscreenItem = controller.listedForTest.first { controller.cellForTest($0.id) == nil }
+        let away = try #require(offscreenItem)
         controller.shareForTest(away.id)
         try await until(controller, "Share opens (\(controller.shareOutcomeForTest))") { controller.presentedViewController is ShareStandIn }
         let sheet = try #require(controller.presentedViewController as? ShareStandIn)
         let cell = try #require(controller.cellForTest(away.id), "brought on screen")
         let popover = try #require(sheet.popoverPresentationController)
         #expect(popover.sourceView === cell)
-        #expect(sheet.item as? URL == away.link.map { LinkTracking.cleaned($0.url, for: .sharing) })
+        let expectedURL = away.link.map { LinkTracking.cleaned($0.url, for: .sharing) }
+        #expect(sheet.item as? URL == expectedURL)
         sheet.dismiss(animated: false)
     }
 
@@ -983,7 +1008,8 @@ import UIKit
             controller.selectedTab == .links && !controller.readingForTest
                 && controller.listedForTest.contains { $0.link?.url.absoluteString == address }
         }
-        let item = try #require(controller.listedForTest.first { $0.link?.url.absoluteString == address })
+        let matchingItem = controller.listedForTest.first { $0.link?.url.absoluteString == address }
+        let item = try #require(matchingItem)
         controller.tapForTest(item.id)
         let opened = try #require(host.opened, "the tap hands the link to the chat")
         #expect(opened.link.url.absoluteString == address)
@@ -1011,7 +1037,8 @@ import UIKit
             controller.selectedTab == .links && !controller.readingForTest
                 && controller.listedForTest.contains { $0.link?.url.absoluteString == address }
         }
-        let item = try #require(controller.listedForTest.first { $0.link?.url.absoluteString == address })
+        let matchingItem = controller.listedForTest.first { $0.link?.url.absoluteString == address }
+        let item = try #require(matchingItem)
         controller.tapForTest(item.id)
         let opened = try #require(host.opened, "the tap hands the link to the chat")
         // The check's first read finds the address, then its answer is held; the edit lands
@@ -1069,9 +1096,12 @@ import UIKit
                 && controller.listedForTest.contains { $0.link?.url.absoluteString == address }
                 && controller.listedForTest.contains { $0.message == cardMessage && $0.link?.isCard == true }
         }
-        let linkItem = try #require(controller.listedForTest.first { $0.link?.url.absoluteString == address })
-        let cardItem = try #require(controller.listedForTest.first { $0.message == cardMessage && $0.link?.isCard == true })
-        let other = try #require(controller.listedForTest.first { $0.id != linkItem.id && $0.id != cardItem.id && !$0.isPinned })
+        let foundLinkItem = controller.listedForTest.first { $0.link?.url.absoluteString == address }
+        let linkItem = try #require(foundLinkItem)
+        let foundCardItem = controller.listedForTest.first { $0.message == cardMessage && $0.link?.isCard == true }
+        let cardItem = try #require(foundCardItem)
+        let foundOther = controller.listedForTest.first { $0.id != linkItem.id && $0.id != cardItem.id && !$0.isPinned }
+        let other = try #require(foundOther)
 
         // Hold gallery reads and publish a change so `gate(id)` must await a store read.
         model.holdsGalleryReads = true
@@ -1090,7 +1120,8 @@ import UIKit
         let openedLink = try #require(host.opened)
         #expect(openedLink.link.url.absoluteString == address)
         openedLink.opener.openLink(openedLink.link.url)
-        #expect(host.openedViaOpenerLinks.map(\.absoluteString) == [address])
+        let openedURLs = host.openedViaOpenerLinks.map(\.absoluteString)
+        #expect(openedURLs == [address])
 
         // Same synchronous pre-gate capture for a post card tap.
         host.opened = nil
@@ -1150,8 +1181,10 @@ import UIKit
             linkInfo.selectedTab == .links && !linkInfo.readingForTest
                 && linkInfo.listedForTest.contains { $0.link?.url.absoluteString == address }
         }
-        let linkItem2 = try #require(linkInfo.listedForTest.first { $0.link?.url.absoluteString == address })
-        let other2 = try #require(linkInfo.listedForTest.first { $0.id != linkItem2.id && $0.message != cardMessage && !$0.isPinned })
+        let foundLinkItem2 = linkInfo.listedForTest.first { $0.link?.url.absoluteString == address }
+        let linkItem2 = try #require(foundLinkItem2)
+        let foundOther2 = linkInfo.listedForTest.first { $0.id != linkItem2.id && $0.message != cardMessage && !$0.isPinned }
+        let other2 = try #require(foundOther2)
         model2.holdsGalleryReads = true
         model2.setGalleryPinned(true, item: other2, in: chat)
         linkInfo.tapForTest(linkItem2.id)
@@ -1163,7 +1196,8 @@ import UIKit
         }
         log.onLateLink = nil
         #expect(log.takenCount == 1)
-        #expect(log.lateLinks.map(\.absoluteString) == [address])
+        let lateLinkURLs = log.lateLinks.map(\.absoluteString)
+        #expect(lateLinkURLs == [address])
         #expect(log.plainLinks.isEmpty, "link open must go through the captured opener, not plain onOpenLink")
 
         let cardInfo = ChatInfoViewController(state: ChatInfoState(model: model2, conversation: chat), host: bridge, onFold: nil)
@@ -1173,7 +1207,8 @@ import UIKit
             cardInfo.selectedTab == .links && !cardInfo.readingForTest
                 && cardInfo.listedForTest.contains { $0.message == cardMessage && $0.link?.isCard == true }
         }
-        let cardItem2 = try #require(cardInfo.listedForTest.first { $0.message == cardMessage && $0.link?.isCard == true })
+        let foundCardItem2 = cardInfo.listedForTest.first { $0.message == cardMessage && $0.link?.isCard == true }
+        let cardItem2 = try #require(foundCardItem2)
         model2.holdsGalleryReads = true
         model2.setGalleryPinned(false, item: other2, in: chat)
         cardInfo.tapForTest(cardItem2.id)
@@ -1185,7 +1220,8 @@ import UIKit
         }
         log.onLatePost = nil
         #expect(log.takenCount == 2)
-        #expect(log.latePosts.map(\.card.url) == [MessagesFixtureModel.cards[1].url])
+        let latePostURLs = log.latePosts.map(\.card.url)
+        #expect(latePostURLs == [MessagesFixtureModel.cards[1].url])
         #expect(log.plainPosts.isEmpty, "post open must go through the captured opener, not plain onOpenPost")
     }
 
@@ -1208,19 +1244,23 @@ import UIKit
             controller.selectedTab == .links && !controller.readingForTest
                 && controller.listedForTest.contains { $0.link?.url.absoluteString == first }
         }
-        let message = try #require(controller.listedForTest.first { $0.link?.url.absoluteString == first }?.message)
+        let foundMessage = controller.listedForTest.first { $0.link?.url.absoluteString == first }?.message
+        let message = try #require(foundMessage)
         #expect(await model.edit(message, text: "Map \(first) and \(second)", mentions: [], in: chat))
         try await until(controller, "both addresses are listed", each: { controller.view.layoutIfNeeded() }) {
             !controller.readingForTest && controller.listedForTest.filter { $0.message == message && $0.link != nil }.count == 2
         }
-        let shared = try #require(controller.listedForTest.first { $0.link?.url.absoluteString == first })
+        let sharedItem = controller.listedForTest.first { $0.link?.url.absoluteString == first }
+        let shared = try #require(sharedItem)
         controller.shareForTest(shared.id)
         try await until(controller, "Share opens (\(controller.shareOutcomeForTest))") { controller.presentedViewController is ShareStandIn }
         #expect((controller.presentedViewController as? ShareStandIn)?.item as? URL == URL(string: first))
         #expect(await model.edit(message, text: "Map \(second)", mentions: [], in: chat))
         try await until(controller, "Share closes with its address") { controller.presentedViewController == nil }
-        #expect(controller.listedForTest.contains { $0.message == message && $0.link?.url.absoluteString == second }, "the message stays, with its other address")
-        #expect(!controller.listedForTest.contains { $0.id == shared.id })
+        let hasSecondAddress = controller.listedForTest.contains { $0.message == message && $0.link?.url.absoluteString == second }
+        #expect(hasSecondAddress, "the message stays, with its other address")
+        let stillHasShared = controller.listedForTest.contains { $0.id == shared.id }
+        #expect(!stillHasShared)
     }
 
     /// A tile scrolled away before its stand-in was decoded (the decode cancelled) asks for it
@@ -1253,8 +1293,10 @@ import UIKit
             window.isHidden = true
             window.rootViewController = nil
         }
-        let item = try #require(controller.listedForTest.first { $0.media?.state == .ready && $0.media?.file != nil })
-        let other = try #require(controller.listedForTest.first { $0.message != item.message })
+        let readyItem = controller.listedForTest.first { $0.media?.state == .ready && $0.media?.file != nil }
+        let item = try #require(readyItem)
+        let otherItem = controller.listedForTest.first { $0.message != item.message }
+        let other = try #require(otherItem)
         controller.tapForTest(item.id)
         try await until(controller, "the viewer opens") {
             controller.presentedViewController is MediaViewerController && !controller.leaseForTest.presenting
@@ -1300,13 +1342,15 @@ import UIKit
         }
         try await showPicturedLinks(controller)
         // Not one of Trail Crew's pins: the held Pin must be what would pin it.
-        let link = try #require(controller.listedForTest.first { $0.link != nil && !$0.isPinned && controller.cellForTest($0.id) != nil })
+        let visibleLink = controller.listedForTest.first { $0.link != nil && !$0.isPinned && controller.cellForTest($0.id) != nil }
+        let link = try #require(visibleLink)
         try #require(model.galleryPins[chat]?.contains(link.id) != true)
         controller.shareForTest(link.id)
         try await until(controller, "Share opens (\(controller.shareOutcomeForTest))") { controller.presentedViewController is ShareStandIn }
         // A read again held, and an action waiting at the gate for it.
         model.holdsGalleryReads = true
-        let other = try #require(controller.listedForTest.first { $0.id != link.id })
+        let otherLink = controller.listedForTest.first { $0.id != link.id }
+        let other = try #require(otherLink)
         model.setGalleryPinned(true, item: other, in: chat)
         let gateReads = controller.gateReadsEndedForTest
         try await bounded("the held Pin's item read is under way") { done in
@@ -1325,7 +1369,8 @@ import UIKit
         #expect(controller.linkDecodes == 0, "no decode left")
         #expect(controller.listedForTest.isEmpty, "the list is empty")
         #expect(controller.pageReadsForTest == 0, "no page on its way")
-        #expect(controller.gateTraceForTest.last.map { $0.id == link.id && !$0.ran } == true, "the held Pin is refused")
+        let pinRefused = controller.gateTraceForTest.last.map { $0.id == link.id && !$0.ran } == true
+        #expect(pinRefused, "the held Pin is refused")
         #expect(model.galleryPins[chat]?.contains(link.id) != true)
         #expect(host.noted.isEmpty && noted > 0, "the visit is told the gallery holds nothing")
         // The held decodes and reads let go find nothing to keep.
@@ -1412,9 +1457,11 @@ import UIKit
         let soloMessageID = UUID()
         let soloMedia = ChatMedia(id: "\(soloMessageID.uuidString)/0", index: 0, kind: .photo, aspect: 1, file: soloFile, state: .ready)
         var history = model.messages(in: chat)
-        history.append(ChatMessage(
-            id: soloMessageID, sender: model.me, isOwn: true, text: "", media: [soloMedia], date: soloDate, canUnsend: true
-        ))
+        var soloMessage = ChatMessage(
+            id: soloMessageID, sender: model.me, isOwn: true, text: "", date: soloDate, canUnsend: true
+        )
+        soloMessage.media = [soloMedia]
+        history.append(soloMessage)
         model.replaceHistory(history, in: chat)
 
         let (controller, window) = try await openInfo(model, chat, host: host)
@@ -1505,7 +1552,8 @@ import UIKit
             }
             #expect(controller.wholeListPassesForTest == passes, "unpin \(item.id): no whole-list pass on main")
         }
-        #expect(!controller.listedForTest.contains(where: \.isPinned), "pinned section is empty after last unpin")
+        let hasNoPinned = !controller.listedForTest.contains(where: \.isPinned)
+        #expect(hasNoPinned, "pinned section is empty after last unpin")
 
         // Structural round 3: first pin (pinned section empty before) through `pinForTest`, with a held Save.
         let firstPin = pinnable.first { controller.cellForTest($0.id) != nil } ?? pinnable[0]
@@ -1524,19 +1572,22 @@ import UIKit
                     && controller.pinMovesAppliedForTest > movesBefore
             }
             #expect(answer == true)
-            #expect(controller.listedForTest.contains { $0.id == firstPin.id && $0.isPinned })
+            let firstPinIsPinned = controller.listedForTest.contains { $0.id == firstPin.id && $0.isPinned }
+            #expect(firstPinIsPinned)
             #expect(controller.wholeListPassesForTest == passes, "first pin: no whole-list pass on main")
             pinnedHere.append(firstPin)
         }
 
         // Structural round 4: held media tap that opens the viewer during a landing.
         do {
-            let pinItem = try #require(pinnable.first { candidate in
+            let pinCandidate = pinnable.first { candidate in
                 !pinnedHere.contains { $0.id == candidate.id } && controller.cellForTest(candidate.id) != nil
             } ?? pinnable.first { candidate in
                 !pinnedHere.contains { $0.id == candidate.id }
-            })
-            let tapTarget = try #require(saveable.first { $0.id != pinItem.id })
+            }
+            let pinItem = try #require(pinCandidate)
+            let tapCandidate = saveable.first { $0.id != pinItem.id }
+            let tapTarget = try #require(tapCandidate)
             let movesBefore = controller.pinMovesAppliedForTest
             let passes = controller.wholeListPassesForTest
             controller.pinForTest(pinItem.id, true)
@@ -1559,7 +1610,8 @@ import UIKit
 
         // Structural round 5: an unsend that empties a month section, with a held Save.
         do {
-            try #require(controller.listedForTest.contains { $0.message == soloMessageID })
+            let hasSolo = controller.listedForTest.contains { $0.message == soloMessageID }
+            try #require(hasSolo)
             let appliesBefore = controller.readAgainAppliesForTest.count
             let passes = controller.wholeListPassesForTest
             model.unsend(soloMessageID, in: chat)
@@ -1573,7 +1625,8 @@ import UIKit
                     && controller.readAgainAppliesForTest.count > appliesBefore
             }
             #expect(answer == true)
-            #expect(!controller.listedForTest.contains { $0.message == soloMessageID })
+            let stillHasSolo = controller.listedForTest.contains { $0.message == soloMessageID }
+            #expect(!stillHasSolo)
             #expect(controller.wholeListPassesForTest == passes, "unsend emptying month: no whole-list pass on main")
         }
 
@@ -1626,7 +1679,8 @@ import UIKit
         let listApplies = Array(controller.listAppliesForTest.dropFirst(listAppliesStart))
         let bySection = listApplies.filter(\.bySection).map(\.cost)
         #expect(!bySection.isEmpty, "landings apply section by section")
-        #expect(listApplies.allSatisfy(\.bySection), "no landing fell back to a whole-list apply")
+        let allBySection = listApplies.allSatisfy(\.bySection)
+        #expect(allBySection, "no landing fell back to a whole-list apply")
         #expect(controller.wholeListPassesForTest == passesStart, "wholeListPassesForTest unchanged across all rounds")
         #expect(controller.pinMovesAppliedForTest >= initialPins.count + 2, "pin moves went through movePinned")
         #expect(holds.count >= rounds + 2)
@@ -1733,7 +1787,8 @@ import UIKit
         }) {
             controller.pageReadsForTest > 0
         }
-        let linkToPin = try #require(controller.listedForTest.first { !$0.isPinned })
+        let unpinnedLink = controller.listedForTest.first { !$0.isPinned }
+        let linkToPin = try #require(unpinnedLink)
         let passesBeforeStalePage = controller.wholeListPassesForTest
         model.setGalleryPinned(true, item: linkToPin, in: chat)
         try await until(controller, "Links observes the change while page 2 is held") {
@@ -1832,7 +1887,8 @@ import UIKit
         try #require(!controller.tabAtEndForTest)
         let before = controller.listedForTest.count
         model.holdsGalleryReads = true
-        let other = try #require(controller.listedForTest.first { !$0.isPinned })
+        let unpinnedItem = controller.listedForTest.first { !$0.isPinned }
+        let other = try #require(unpinnedItem)
         model.setGalleryPinned(true, item: other, in: chat)
         try await until(controller, "the read again starts") { controller.refreshingForTest }
         // The end on screen: its cells ask for the next page while the tab is read again.
@@ -1874,14 +1930,16 @@ import UIKit
         host.covered = Set(links.map(\.message))
         host.changed?()
         #expect(controller.linkDecodesForUnlisted == 0)
-        #expect(controller.listedForTest.allSatisfy { $0.link == nil })
+        let noLinksListed = controller.listedForTest.allSatisfy { $0.link == nil }
+        #expect(noLinksListed)
         // Every decode of what left stops with the same apply: none runs on for what is covered.
         #expect(controller.linkDecodes == 0, "nothing decodes for what is covered")
         // Let go, each ends without keeping a picture for what is covered.
         let started = controller.linkDecodesStartedForTest
         controller.holdsLinkDecodesForTest = false
         try await until(controller, "every decode came to its end") { controller.linkDecodesEndedForTest == started }
-        #expect(links.allSatisfy { !controller.hasLinkPictureForTest($0) }, "no picture kept for what is covered")
+        let noLinkPicturesKept = links.allSatisfy { !controller.hasLinkPictureForTest($0) }
+        #expect(noLinkPicturesKept, "no picture kept for what is covered")
     }
 
     /// A link that leaves (covered) and comes back before its cancelled decode ends asks for its
@@ -1926,7 +1984,8 @@ import UIKit
         let started = controller.linkDecodesStartedForTest
         controller.holdsLinkDecodesForTest = false
         try await until(controller, "every decode came to its end") { controller.linkDecodesEndedForTest == started }
-        #expect(links.contains { controller.hasLinkPictureForTest($0) }, "the pictures are there")
+        let hasLinkPicture = links.contains { controller.hasLinkPictureForTest($0) }
+        #expect(hasLinkPicture, "the pictures are there")
     }
 
     /// When UIKit refuses to present Share (`lease.open` returns false), `shareOutcomeForTest`
@@ -1942,9 +2001,10 @@ import UIKit
             window.rootViewController = nil
         }
         controller.view.layoutIfNeeded()
-        let item = try #require(controller.listedForTest.first {
+        let visibleReadyItem = controller.listedForTest.first {
             $0.media?.state == .ready && $0.media?.file != nil && controller.cellForTest($0.id) != nil
-        })
+        }
+        let item = try #require(visibleReadyItem)
         // Detach Info from the window (not a dismissal, so Info stays open and its cell stays
         // loaded): `lease.canOpen` is true, and UIKit refuses `host.present(...)` cleanly.
         window.rootViewController = nil
@@ -1971,7 +2031,8 @@ import UIKit
         }
         let photos = controller.listedForTest.filter { $0.media?.state == .ready && $0.media?.file != nil }
         let kept = try #require(photos.first)
-        let gone = try #require(photos.first { $0.message != kept.message })
+        let gonePhoto = photos.first { $0.message != kept.message }
+        let gone = try #require(gonePhoto)
         model.holdsGalleryReads = true
         model.unsend(gone.message, in: chat)
         #expect(controller.changeUnreadForTest)
@@ -2000,7 +2061,8 @@ import UIKit
             window.isHidden = true
             window.rootViewController = nil
         }
-        let photo = try #require(controller.listedForTest.first { $0.media?.state == .ready && $0.media?.file != nil })
+        let readyPhoto = controller.listedForTest.first { $0.media?.state == .ready && $0.media?.file != nil }
+        let photo = try #require(readyPhoto)
         controller.shareForTest(photo.id)
         try await until(controller, "Share opens (\(controller.shareOutcomeForTest))") {
             controller.presentedViewController is ShareStandIn && !controller.leaseForTest.presenting
@@ -2028,7 +2090,8 @@ import UIKit
             $0.media?.state == .ready && $0.media?.file != nil && !$0.isPinned && controller.cellForTest($0.id) != nil
         }
         let pinned = try #require(visible.first)
-        let gone = try #require(visible.first { $0.message != pinned.message })
+        let goneItem = visible.first { $0.message != pinned.message }
+        let gone = try #require(goneItem)
         controller.pinForTest(pinned.id, true)
         model.holdsGalleryReads = true
         model.unsend(gone.message, in: chat)
@@ -2053,7 +2116,8 @@ import UIKit
             window.isHidden = true
             window.rootViewController = nil
         }
-        let photo = try #require(controller.listedForTest.first { $0.media?.state == .ready && $0.media?.file != nil })
+        let readyPhoto = controller.listedForTest.first { $0.media?.state == .ready && $0.media?.file != nil }
+        let photo = try #require(readyPhoto)
         controller.tapForTest(photo.id)
         try await until(controller, "the viewer opens") {
             controller.presentedViewController is MediaViewerController && !controller.leaseForTest.presenting
@@ -2099,7 +2163,8 @@ import UIKit
         // Cover all pictured links (leaving plain links so scroll does not collapse) and tell Info,
         // then uncover: the uncovered visible links ask for their pictures.
         let pictured = links.filter { $0.link?.thumb != nil || $0.link?.imageFile != nil }
-        try #require(pictured.contains { controller.cellForTest($0.id) != nil })
+        let hasVisiblePictured = pictured.contains { controller.cellForTest($0.id) != nil }
+        try #require(hasVisiblePictured)
         host.covered = Set(pictured.map(\.message))
         host.changed?()
         #expect(controller.linkDecodes == 0)
@@ -2111,7 +2176,8 @@ import UIKit
         let started = controller.linkDecodesStartedForTest
         controller.holdsLinkDecodesForTest = false
         try await until(controller, "every decode came to its end") { controller.linkDecodesEndedForTest == started }
-        #expect(pictured.contains { controller.hasLinkPictureForTest($0) })
+        let picturedLoaded = pictured.contains { controller.hasLinkPictureForTest($0) }
+        #expect(picturedLoaded)
     }
 
     /// A visit: Hide Media covers what carries media and marked messages, until Show All.

@@ -376,6 +376,8 @@ actor MessagesEngine: MessagesBackend {
     // applied, and the loops that keep the settings and the history log in step.
     var dataKeys: AccountData.Keys?
     var lastSettings: [String: Any]?
+    /// Monotonic unix milliseconds for gallery pins made on this device (`nextGalleryPinMs`).
+    var lastGalleryPinMs: UInt64 = 0
     /// Settings trust entries already compared with this device's pin (`reconcileTrust`), by
     /// account, key and pinned key.
     var trustReconciled: Set<String> = []

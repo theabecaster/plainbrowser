@@ -26,8 +26,9 @@ extension MessagesEngine {
         /// A message marked hidden, or unmarked: the chat's server id, the message's client id.
         case hideMessage(String, String, Bool)
         /// An item of a chat's gallery pinned or unpinned, for the user only: the chat's server id,
-        /// the item's name (`MessagesEngine.galleryKey`). docs/research/chat-gallery-design.md §7.
-        case galleryPin(String, String, Bool)
+        /// the item's name (`MessagesEngine.galleryKey`), and when it was pinned (milliseconds
+        /// since 1970, nil when unpinning or from an older build). docs/research/chat-gallery-design.md §7.
+        case galleryPin(String, String, Bool, at: UInt64? = nil)
     }
 
     enum SettingsWire {
@@ -104,22 +105,22 @@ extension MessagesEngine {
             }
             hidden[conversation] = marks.isEmpty ? nil : marks
             record["hidden"] = hidden
-        case .galleryPin(let conversation, let item, let on):
-            var pins = (record["gallery_pins"] as? [String: Any]) ?? [:]
-            var items = (pins[conversation] as? [String]) ?? []
-            let had = items.contains(item)
-            items.removeAll { $0 == item }
+        case .galleryPin(let conversation, let item, let on, let at):
             if on {
-                // A pin again moves it to the newest; past the count or byte limit a new one stays
-                // on the phone that made it (`local_only`, `keepOverflow`).
-                guard had || (
-                    Self.galleryPinCount(pins) < FixedChoices.messagesGalleryPinsSynced
-                    && Self.galleryPinsBytes(pins, adding: item, to: conversation) <= FixedChoices.messagesGalleryPinsSyncedBytes
-                ) else { break }
-                items.append(item)
+                // A pin again moves it to the newest; past the count or record size limit a new
+                // one stays on the phone that made it (`local_only`, `keepOverflow`).
+                _ = Self.addGalleryPin(item, in: conversation, at: at, to: &record)
+            } else {
+                var pins = (record["gallery_pins"] as? [String: Any]) ?? [:]
+                var items = (pins[conversation] as? [String]) ?? []
+                items.removeAll { $0 == item }
+                pins[conversation] = items.isEmpty ? nil : items
+                record["gallery_pins"] = pins
+                var pinAt = (record["gallery_pin_at"] as? [String: Any]) ?? [:]
+                let stillPinned = pins.values.contains { ($0 as? [String])?.contains(item) == true }
+                if !stillPinned { pinAt[item] = nil }
+                record["gallery_pin_at"] = pinAt.isEmpty ? nil : pinAt
             }
-            pins[conversation] = items.isEmpty ? nil : items
-            record["gallery_pins"] = pins
         }
     }
 
@@ -128,48 +129,96 @@ extension MessagesEngine {
         hidden.values.reduce(0) { $0 + (($1 as? [String])?.count ?? 0) }
     }
 
-    /// Serialized UTF-8 bytes of a JSON string with `.withoutEscapingSlashes` (including quotes).
-    private nonisolated static func jsonStringBytes(_ string: String) -> Int {
-        var bytes = 2
-        for b in string.utf8 {
-            if b == 0x22 || b == 0x5C {
-                bytes += 2
-            } else if b < 0x20 {
-                bytes += (b == 0x08 || b == 0x09 || b == 0x0A || b == 0x0C || b == 0x0D) ? 2 : 6
-            } else {
-                bytes += 1
-            }
-        }
-        return bytes
+    /// A synced gallery pin moved to `local_only` during a write because the complete record grew
+    /// past `AccountData.settingsMaxBlobBytes`.
+    struct EvictedGalleryPin: Sendable, Equatable {
+        let conversation: String
+        let item: String
+        let at: UInt64?
     }
 
-    /// Serialized JSON bytes of `{"gallery_pins": pins}` (cheap byte sum matching `settingsData`).
-    nonisolated static func galleryPinsBytes(_ pins: [String: Any]) -> Int {
-        var bytes = 19 // {"gallery_pins":{}}
-        var chats = 0
+    /// The `gallery_pin_at` map from a settings record (item key to milliseconds since 1970).
+    /// Entries missing or invalid are omitted (treated as unknown, older than any known time).
+    nonisolated static func galleryPinTimes(in record: [String: Any]) -> [String: UInt64] {
+        let boolType = type(of: NSNumber(value: true))
+        return ((record["gallery_pin_at"] as? [String: Any]) ?? [:]).compactMapValues { raw -> UInt64? in
+            guard let number = raw as? NSNumber, type(of: number) != boolType,
+                  let value = Int64(exactly: number), value >= 0
+            else { return nil }
+            return UInt64(value)
+        }
+    }
+
+    /// Adds (or moves to newest) `item` in `record["gallery_pins"]` and writes `at` to
+    /// `record["gallery_pin_at"]` when both the synced count cap and the complete serialized
+    /// record's sealed size limit allow it. Leaves `record` unchanged and returns false otherwise.
+    @discardableResult
+    nonisolated static func addGalleryPin(_ item: String, in conversation: String, at: UInt64?, to record: inout [String: Any]) -> Bool {
+        var pins = (record["gallery_pins"] as? [String: Any]) ?? [:]
+        var items = (pins[conversation] as? [String]) ?? []
+        let had = items.contains(item)
+        guard had || galleryPinCount(pins) < FixedChoices.messagesGalleryPinsSynced else { return false }
+        items.removeAll { $0 == item }
+        items.append(item)
+        pins[conversation] = items
+        var pinAt = (record["gallery_pin_at"] as? [String: Any]) ?? [:]
+        if let at { pinAt[item] = at }
+        var candidate = record
+        candidate["gallery_pins"] = pins
+        candidate["gallery_pin_at"] = pinAt.isEmpty ? nil : pinAt
+        guard AccountData.settingsCanSeal(jsonBytes: settingsData(candidate).count) else { return false }
+        record = candidate
+        return true
+    }
+
+    /// Removes the newest synced gallery pin from `record` (by `gallery_pin_at`, unknown older
+    /// than any known time, ties by record order) so a write that grew past the sealed limit can
+    /// move it to `local_only`. Nil when `record` holds no synced gallery pins.
+    nonisolated static func evictNewestGalleryPin(from record: inout [String: Any]) -> EvictedGalleryPin? {
+        var pins = (record["gallery_pins"] as? [String: Any]) ?? [:]
+        let times = galleryPinTimes(in: record)
+        var best: (chat: String, item: String, at: UInt64?, indexInChat: Int)?
         for (chat, raw) in pins {
             guard let items = raw as? [String], !items.isEmpty else { continue }
-            if chats > 0 { bytes += 1 }
-            chats += 1
-            bytes += jsonStringBytes(chat) + 3 // :[]
             for (index, item) in items.enumerated() {
-                if index > 0 { bytes += 1 }
-                bytes += jsonStringBytes(item)
+                let candidate = (chat: chat, item: item, at: times[item], indexInChat: index)
+                if let current = best {
+                    if isNewerGalleryPin(candidate, than: current) { best = candidate }
+                } else {
+                    best = candidate
+                }
             }
         }
-        return bytes
+        guard let victim = best else { return nil }
+        var items = (pins[victim.chat] as? [String]) ?? []
+        items.remove(at: victim.indexInChat)
+        pins[victim.chat] = items.isEmpty ? nil : items
+        let hasAnyPins = pins.values.contains { ($0 as? [String])?.isEmpty == false }
+        record["gallery_pins"] = pins.isEmpty ? nil : pins
+        if hasAnyPins {
+            var pinAt = (record["gallery_pin_at"] as? [String: Any]) ?? [:]
+            let stillPinned = pins.values.contains { ($0 as? [String])?.contains(victim.item) == true }
+            if !stillPinned { pinAt[victim.item] = nil }
+            record["gallery_pin_at"] = pinAt.isEmpty ? nil : pinAt
+        } else {
+            record["gallery_pin_at"] = nil
+        }
+        return EvictedGalleryPin(conversation: victim.chat, item: victim.item, at: victim.at)
     }
 
-    /// Serialized JSON bytes of `{"gallery_pins": pins}` if `item` (not already present in
-    /// `pins[conversation]`) were added to `conversation`.
-    nonisolated static func galleryPinsBytes(_ pins: [String: Any], adding item: String, to conversation: String) -> Int {
-        let current = galleryPinsBytes(pins)
-        let existing = (pins[conversation] as? [String]) ?? []
-        if !existing.isEmpty {
-            return current + 1 + jsonStringBytes(item)
+    private nonisolated static func isNewerGalleryPin(
+        _ a: (chat: String, item: String, at: UInt64?, indexInChat: Int),
+        than b: (chat: String, item: String, at: UInt64?, indexInChat: Int)
+    ) -> Bool {
+        switch (a.at, b.at) {
+        case (.some(let ta), .some(let tb)) where ta != tb: return ta > tb
+        case (.some, .none): return true
+        case (.none, .some): return false
+        default:
+            if a.indexInChat != b.indexInChat { return a.indexInChat > b.indexInChat }
+            if a.chat != b.chat { return a.chat > b.chat }
+            return a.item > b.item
         }
-        let hasOtherChat = pins.values.contains { ($0 as? [String])?.isEmpty == false }
-        return current + (hasOtherChat ? 1 : 0) + jsonStringBytes(conversation) + 3 + jsonStringBytes(item)
     }
 
     nonisolated static func settingsJSON(_ data: Data?) -> [String: Any] {
@@ -249,8 +298,8 @@ extension MessagesEngine {
                 } else {
                     try db.execute(sql: "DELETE FROM hidden_mark WHERE conversation = ? AND message = ?", arguments: [conversation, message])
                 }
-            case .galleryPin(let conversation, let item, let on):
-                try mirrorGalleryPin(conversation, item: item, on, in: db)
+            case .galleryPin(let conversation, let item, let on, let at):
+                try mirrorGalleryPin(conversation, item: item, on, at: at, in: db)
             case .clear, .trust, .trustAuto:
                 break
             }
@@ -370,11 +419,11 @@ extension MessagesEngine {
             case .read(let record, let revision):
                 await adoptSettings(record, revision: revision)
                 return
-            case .wrote(let record, let revision):
+            case .wrote(let record, let revision, let evicted):
                 // A hide the full record could not take stays on this phone before it leaves the
                 // pending list (review round 1: the mirror would drop it). Not kept: everything
                 // stays pending and goes again (each operation is idempotent).
-                guard await keepOverflow(persisted, missingFrom: record) else { return }
+                guard await keepOverflow(persisted, missingFrom: record, evicted: evicted) else { return }
                 // Only operations that were stored count; one added for an older device's switch
                 // was not. Only what was written leaves the pending list; a change made meanwhile
                 // stays.
@@ -399,8 +448,9 @@ extension MessagesEngine {
     enum SettingsRound {
         /// Nothing to write: the record as read, to apply.
         case read([String: Any], revision: UInt64)
-        /// The operations went on top: the record as written.
-        case wrote([String: Any], revision: UInt64)
+        /// The operations went on top: the record as written, plus any synced gallery pins moved
+        /// to `local_only` so the record still seals.
+        case wrote([String: Any], revision: UInt64, evictedPins: [EvictedGalleryPin] = [])
         /// Another device wrote first: read again.
         case conflict
         /// Left alone (a newer Plain's record; one this device cannot read or that is older than
@@ -448,12 +498,32 @@ extension MessagesEngine {
             pending.append(.readReceipts(false))
         }
         guard !pending.isEmpty else { return .read(record, revision: read.revision) }
-        for op in pending { Self.apply(op, to: &record) }
         // The record's own count of writes, sealed with it: a device never goes back to a
-        // lower one.
+        // lower one. Set before applying ops so size-budgeted ops (gallery pins) measure the
+        // exact serialized record that will be sealed.
         record["gen"] = max(Self.generation(record), known) + 1
+        for op in pending { Self.apply(op, to: &record) }
+        var evicted = [EvictedGalleryPin]()
         let blob: Data
-        do { blob = try keys.sealSettings(Self.settingsData(record)) } catch {
+        do {
+            blob = try keys.sealSettings(Self.settingsData(record))
+        } catch AccountData.SealError.tooLarge {
+            var sealed: Data?
+            while let victim = Self.evictNewestGalleryPin(from: &record) {
+                evicted.append(victim)
+                let data = Self.settingsData(record)
+                if AccountData.settingsCanSeal(jsonBytes: data.count) {
+                    sealed = try? keys.sealSettings(data)
+                    break
+                }
+            }
+            guard let sealed else {
+                Self.log.error("settings too large to seal")
+                return .skipped
+            }
+            Self.log.error("settings too large to seal; moved \(evicted.count) gallery pins to local-only")
+            blob = sealed
+        } catch {
             Self.log.error("settings too large to seal")
             return .skipped
         }
@@ -461,7 +531,7 @@ extension MessagesEngine {
             let written: SettingsWire.Written = try await api.call(
                 "PUT", "/v1/account/settings", token: token, body: SettingsWire.Write(base: read.revision, blob: Wire.B64(blob))
             )
-            return .wrote(record, revision: written.revision)
+            return .wrote(record, revision: written.revision, evictedPins: evicted)
         } catch {
             return error.code == "revision_conflict" ? .conflict : .failed(error)
         }
@@ -546,7 +616,8 @@ extension MessagesEngine {
             }
             var hiddenChanged = try Self.applyHidden(hidesMedia: hidesMedia, marks: hiddenMarks, in: db)
             let galleryPins = ((record["gallery_pins"] as? [String: Any]) ?? [:]).compactMapValues { $0 as? [String] }
-            hiddenChanged.formUnion(try Self.applyGalleryPins(galleryPins, pending: pending, in: db))
+            let galleryPinTimes = Self.galleryPinTimes(in: record)
+            hiddenChanged.formUnion(try Self.applyGalleryPins(galleryPins, times: galleryPinTimes, pending: pending, in: db))
             for (c, through) in cleared {
                 guard let server = ID16(uuidString: c), let id = try db.conversationRowID(server) else { continue }
                 forget += try Self.applyClear(id, server: server, through: through, in: db)
@@ -588,7 +659,7 @@ extension MessagesEngine {
     /// was full: kept on this phone only (`local_only`), so mirroring the record never shows a
     /// message the user hid.
     /// False when they could not be kept.
-    func keepOverflow(_ ops: [SettingsOp], missingFrom record: [String: Any]) async -> Bool {
+    func keepOverflow(_ ops: [SettingsOp], missingFrom record: [String: Any], evicted: [EvictedGalleryPin] = []) async -> Bool {
         var last: [String: (conversation: String, message: String, on: Bool)] = [:]
         for op in ops {
             if case .hideMessage(let c, let m, let on) = op { last[c + "/" + m] = (c, m, on) }
@@ -598,14 +669,16 @@ extension MessagesEngine {
         // Gallery pins the same way (chat-gallery design §7.2).
         // With where each was made: several kept together keep the order they were pinned in
         // (review code-10: a dictionary's order took it).
-        var lastPins: [String: (conversation: String, item: String, on: Bool, at: Int)] = [:]
-        for (at, op) in ops.enumerated() {
-            if case .galleryPin(let c, let i, let on) = op { lastPins[c + "/" + i] = (c, i, on, at) }
+        var lastPins: [String: (conversation: String, item: String, on: Bool, at: UInt64?, index: Int)] = [:]
+        for (index, op) in ops.enumerated() {
+            if case .galleryPin(let c, let i, let on, let at) = op { lastPins[c + "/" + i] = (c, i, on, at, index) }
         }
         let pins = (record["gallery_pins"] as? [String: Any]) ?? [:]
         let missingPins = lastPins.values.filter { $0.on && !((pins[$0.conversation] as? [String])?.contains($0.item) ?? false) }
-            .sorted { $0.at < $1.at }
-        guard !missing.isEmpty || !missingPins.isEmpty else { return true }
+            .sorted { $0.index < $1.index }
+        let missingKeys = Set(missingPins.map { $0.conversation + "/" + $0.item })
+        let evictedPins = Array(evicted.filter { !missingKeys.contains($0.conversation + "/" + $0.item) }.reversed())
+        guard !missing.isEmpty || !missingPins.isEmpty || !evictedPins.isEmpty else { return true }
         guard let store else { return false }
         return await store.attempt("messages.keepOverflow") { db -> Void in
             for mark in missing {
@@ -618,7 +691,7 @@ extension MessagesEngine {
             let pending = (try db.engineValue("settings.pending")).flatMap { try? JSONDecoder().decode([SettingsOp].self, from: $0) } ?? []
             var newer = Set<String>()
             for op in pending.dropFirst(ops.count) {
-                if case .galleryPin(let c, let i, _) = op { newer.insert(c + "/" + i) }
+                if case .galleryPin(let c, let i, _, _) = op { newer.insert(c + "/" + i) }
             }
             for pin in missingPins where !newer.contains(pin.conversation + "/" + pin.item) {
                 // One this phone shows already keeps its place (the pin made it); only a new row
@@ -626,10 +699,24 @@ extension MessagesEngine {
                 let order = (try db.int("SELECT max(pinned_order) FROM gallery_pin") ?? 0) + 1
                 try db.execute(
                     sql: """
-                        INSERT INTO gallery_pin (conversation, item, pinned_order, local_only) VALUES (?, ?, ?, 1)
-                        ON CONFLICT (conversation, item) DO UPDATE SET local_only = 1
+                        INSERT INTO gallery_pin (conversation, item, pinned_order, local_only, pinned_at) VALUES (?, ?, ?, 1, ?)
+                        ON CONFLICT (conversation, item) DO UPDATE SET
+                          local_only = 1,
+                          pinned_at = coalesce(excluded.pinned_at, gallery_pin.pinned_at)
                         """,
-                    arguments: [pin.conversation, pin.item, order]
+                    arguments: [pin.conversation, pin.item, order, pin.at.flatMap(Int64.init(exactly:))]
+                )
+            }
+            for pin in evictedPins where !newer.contains(pin.conversation + "/" + pin.item) {
+                let order = (try db.int("SELECT max(pinned_order) FROM gallery_pin") ?? 0) + 1
+                try db.execute(
+                    sql: """
+                        INSERT INTO gallery_pin (conversation, item, pinned_order, local_only, pinned_at) VALUES (?, ?, ?, 1, ?)
+                        ON CONFLICT (conversation, item) DO UPDATE SET
+                          local_only = 1,
+                          pinned_at = coalesce(excluded.pinned_at, gallery_pin.pinned_at)
+                        """,
+                    arguments: [pin.conversation, pin.item, order, pin.at.flatMap(Int64.init(exactly:))]
                 )
             }
         } != nil
@@ -779,7 +866,7 @@ extension MessagesEngine.SettingsOp {
     /// The chat a hidden-messages operation is about.
     var hiddenConversation: String? {
         switch self {
-        case .hideMedia(let c, _), .hideMessage(let c, _, _), .galleryPin(let c, _, _): c
+        case .hideMedia(let c, _), .hideMessage(let c, _, _), .galleryPin(let c, _, _, _): c
         default: nil
         }
     }

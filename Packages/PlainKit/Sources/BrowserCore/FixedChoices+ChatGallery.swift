@@ -6,13 +6,6 @@ extension FixedChoices {
     /// sealed JSON, so 200 are about 10 KB of the record's 64 KiB, beside up to 500 hidden marks
     /// and the trust entries. Past it a pin stays on the phone that made it, never dropped.
     public static let messagesGalleryPinsSynced = 200
-    /// The most serialized JSON bytes the `gallery_pins` section of the account's settings record
-    /// may take. The sealed record is capped at 64 KiB (`AccountData.settingsMaxBlobBytes`,
-    /// 64,507 JSON bytes after envelope, header and 1 KiB padding) and also carries up to 500
-    /// hidden marks (~20–40 KB), trust entries and chat pins. 14,000 bytes fits 200 pins across
-    /// 20 chats (~10 KB) while keeping 200 pins spread across 200 chats or long keys from
-    /// exceeding the record limit and blocking unrelated settings sync; overflow stays local-only.
-    public static let messagesGalleryPinsSyncedBytes = 14_000
     /// A gallery tile is at most this wide: columns are the fewest that keep every tile under it,
     /// three at least (the SE: 3 of 124 pt; most phones: 4 of about 100; a 580 pt sheet: 5). From
     /// the bounds, never the device.

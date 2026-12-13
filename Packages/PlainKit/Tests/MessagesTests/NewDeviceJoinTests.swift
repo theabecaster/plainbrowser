@@ -476,30 +476,76 @@ struct NewDeviceJoinTests {
         #expect(try newCloud.accountKey(account, signing: replaced) == nil, "the retired key stays in iCloud Keychain")
     }
 
-    /// Start Fresh's answer lost, and the sign-out cannot keep its list on disk (a full disk):
-    /// the session ends without the pass that settles keys, and the key stays on this phone for
-    /// the next sign-in to the account, which sets up with it and syncs it.
+    /// Start Fresh's answer lost, and the sign-out cannot read its list on disk (a folder at
+    /// `signouts.json`): Sign Out defers with `.loading`, remembers its intent, keeps the session
+    /// and pending key intact, and sends no server sign-out. Once the blocker clears and Plain
+    /// activates, Sign Out completes with one server sign-out, the key survives, and the next
+    /// sign-in sets up with it and syncs it.
     @Test func anUnsettledKeyOutlivesASignOutThatCouldNotBeKept() async throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: "join-unkept-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: directory) }
         let server = FakeServer()
         let newCloud = InMemorySecretStore()
         let (_, new) = try await phoneWithoutTheKey(server, oldCloud: InMemorySecretStore(), newCloud: newCloud, directory: directory)
-        let account = try #require(ID16(uuidString: await new.accountID))
+        let accountIDString = await new.accountID
+        let account = try #require(ID16(uuidString: accountIDString))
         await server.loseAnswer("/v1/account/identity/replace", times: 1)
         await #expect(throws: (any Error).self) { try await new.engine.replaceAccountKey() }
         let pending = try #require(try new.secrets.read(.pendingAccountKey(account)))
-        // A folder where the list goes: writing it fails.
+        let sessionURL = directory.appending(path: "session.json")
+        // A folder where the list goes: reading it fails, so Sign Out defers before erasing.
         let blocker = directory.appending(path: "signouts.json")
         try FileManager.default.createDirectory(at: blocker, withIntermediateDirectories: true)
         try Data("x".utf8).write(to: blocker.appending(path: "x"))
         try await new.engine.signOut()
-        await new.engine.leavingTask?.value
+
+        try await eventually("probe shows loading after deferred Sign Out") {
+            let probeState = await new.probe.account
+            return probeState == .loading
+        }
+        let engineDeferred = await new.engine.accountState
+        let probeDeferred = await new.probe.account
+        let intentDeferred = await new.engine.cachedPendingSignOutIntent
+        let signOutsBefore = await server.exact("POST /v1/auth/sign-out")
+        #expect(engineDeferred == .loading)
+        #expect(probeDeferred == .loading)
+        #expect(intentDeferred != nil)
+        #expect(FileManager.default.fileExists(atPath: sessionURL.path))
+        #expect(try new.secrets.read(.pendingAccountKey(account)) == pending, "the account's only key went with the deferred sign-out")
+        #expect(signOutsBefore == 0)
+
         try FileManager.default.removeItem(at: blocker)
-        #expect(try new.secrets.read(.pendingAccountKey(account)) == pending, "the account's only key went with the sign-out")
+        await new.engine.setActive(true)
+        try await eventually("signed out after removing signouts.json blocker") {
+            let engineState = await new.engine.accountState
+            let probeState = await new.probe.account
+            return engineState == .signedOut && probeState == .signedOut
+        }
+        let leaving = await new.engine.leavingTask
+        await leaving?.value
+        let signOutTask = await new.engine.signOutTask
+        await signOutTask?.value
+        try await eventually("server sign-out completed") {
+            let signOuts = await server.exact("POST /v1/auth/sign-out")
+            let pendingIDs: [ID16]
+            do {
+                pendingIDs = try await new.engine.readPendingSignOutIDs()
+            } catch {
+                return false
+            }
+            return signOuts == 1 && pendingIDs.isEmpty
+        }
+        let signOutsAfter = await server.exact("POST /v1/auth/sign-out")
+        #expect(signOutsAfter == 1)
+        let pendingAfter = try new.secrets.read(.pendingAccountKey(account))
+        let cloudAfter = try newCloud.accountKey(account)?.signing.seed
+        #expect(pendingAfter == pending || cloudAfter == pending, "the account's only key went with the sign-out")
 
         try await new.engine.signInForDevelopment(name: "ana")
-        try await eventually("ready with the kept key") { await new.probe.account.isReady }
+        try await eventually("ready with the kept key") {
+            let ready = await new.probe.account.isReady
+            return ready
+        }
         #expect(try newCloud.accountKey(account)?.signing.seed == pending)
     }
 

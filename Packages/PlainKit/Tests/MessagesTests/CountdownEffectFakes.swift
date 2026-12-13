@@ -3,104 +3,163 @@ import Foundation
 import MessagesCore
 
 // Deterministic, controllable test fakes for the four effect ports and store-facts source
-// (build/l2-design-plan.md §3.3). Compiles and runs on macOS in `MessagesTests` with zero wall-clock
-// sleeps. Every fake exposes knobs to defer/apply/reorder calls, drop/reorder events, delay a
-// delivered list showing a ring, fail adds or starts, and simulate a process crash.
+// (plan §3.3). Compiles and runs on macOS in `MessagesTests` with zero wall-clock sleeps.
+
+private extension Array {
+    mutating func moveElement(from source: Int, to destination: Int) -> Bool {
+        guard indices.contains(source), indices.contains(destination), source != destination else { return false }
+        insert(remove(at: source), at: destination)
+        return true
+    }
+}
+
+private final class Locked<Value>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value: Value
+    init(_ value: Value) { self.value = value }
+    func withLock<R>(_ body: (inout Value) throws -> R) rethrows -> R {
+        lock.lock(); defer { lock.unlock() }
+        return try body(&value)
+    }
+}
+
+private final class OnceContinuation<T: Sendable>: @unchecked Sendable {
+    private let box: Locked<CheckedContinuation<T, any Error>?>
+    init(_ continuation: CheckedContinuation<T, any Error>) { self.box = Locked(continuation) }
+    func resume(with result: Result<T, any Error>) { box.withLock { c in defer { c = nil }; return c }?.resume(with: result) }
+}
+
+/// Shared FIFO controllable call queue for `FakeNotificationCenter` and `FakeActivityKit`:
+/// supports deferring async/sync calls, applying by index, reordering, dropping, and crash orphaning.
+final class FakeCallQueue<Call: Sendable>: @unchecked Sendable {
+    private struct Entry { var call: Call; var run: @Sendable () -> Void; var fail: (@Sendable (any Error) -> Void)? }
+    private struct State {
+        var deferCalls = false, entries: [Entry] = []
+        var waiters: [(minCount: Int, continuation: CheckedContinuation<Void, Never>)] = []
+        mutating func popReadyWaiters() -> [CheckedContinuation<Void, Never>] {
+            let ready = waiters.filter { entries.count >= $0.minCount }.map(\.continuation)
+            waiters.removeAll { entries.count >= $0.minCount }
+            return ready
+        }
+    }
+
+    private let state = Locked(State())
+    var deferCalls: Bool { get { state.withLock { $0.deferCalls } } set { state.withLock { $0.deferCalls = newValue } } }
+    var count: Int { state.withLock { $0.entries.count } }
+    var queuedCalls: [Call] { state.withLock { $0.entries.map(\.call) } }
+
+    func submit<T: Sendable>(_ call: Call, perform: @escaping @Sendable () throws -> T) async throws -> T {
+        guard deferCalls else { return try perform() }
+        return try await withCheckedThrowingContinuation { continuation in
+            let box = OnceContinuation(continuation)
+            let ready = state.withLock { s -> [CheckedContinuation<Void, Never>] in
+                s.entries.append(Entry(
+                    call: call,
+                    run: { box.resume(with: Result { try perform() }) },
+                    fail: { box.resume(with: .failure($0)) }
+                ))
+                return s.popReadyWaiters()
+            }
+            ready.forEach { $0.resume() }
+        }
+    }
+
+    func submitSync(_ call: Call, perform: @escaping @Sendable () -> Void) {
+        let ready: [CheckedContinuation<Void, Never>]? = state.withLock { s in
+            guard s.deferCalls else { return nil }
+            s.entries.append(Entry(call: call, run: perform, fail: nil))
+            return s.popReadyWaiters()
+        }
+        if let ready { ready.forEach { $0.resume() } } else { perform() }
+    }
+
+    func waitForCalls(atLeast minCount: Int = 1) async {
+        await withCheckedContinuation { continuation in
+            let immediate = state.withLock { s -> Bool in
+                if s.entries.count >= minCount { return true }
+                s.waiters.append((minCount: minCount, continuation: continuation)); return false
+            }
+            if immediate { continuation.resume() }
+        }
+    }
+
+    @discardableResult func applyNext() -> Bool { apply(at: 0) }
+    @discardableResult func apply(at index: Int) -> Bool { guard let run = pop(at: index)?.run else { return false }; run(); return true }
+    @discardableResult func applyAll() -> Int { var n = 0; while applyNext() { n += 1 }; return n }
+    @discardableResult func reorder(from source: Int, to destination: Int) -> Bool { state.withLock { $0.entries.moveElement(from: source, to: destination) } }
+    @discardableResult func drop(at index: Int, throwing error: (any Error)? = nil) -> Bool {
+        guard let entry = pop(at: index) else { return false }
+        if let error { entry.fail?(error) }; return true
+    }
+
+    /// Fails suspended continuations; `removingEntries: false` simulates process death while leaving calls in OS.
+    func failAll(removingEntries: Bool, error: any Error) {
+        let fails = state.withLock { s -> [@Sendable (any Error) -> Void] in
+            if removingEntries { defer { s.entries.removeAll() }; return s.entries.compactMap(\.fail) }
+            var list: [@Sendable (any Error) -> Void] = []
+            for i in s.entries.indices { if let fail = s.entries[i].fail { list.append(fail); s.entries[i].fail = nil } }
+            return list
+        }
+        fails.forEach { $0(error) }
+    }
+
+    private func pop(at index: Int) -> Entry? { state.withLock { $0.entries.indices.contains(index) ? $0.entries.remove(at: index) : nil } }
+}
+
+protocol HasFakeCallQueue: AnyObject {
+    associatedtype Call: Sendable
+    var calls: FakeCallQueue<Call> { get }
+}
+
+extension HasFakeCallQueue {
+    var deferCalls: Bool { get { calls.deferCalls } set { calls.deferCalls = newValue } }
+    var queuedCallCount: Int { calls.count }
+    func waitForQueuedCalls(atLeast count: Int = 1) async { await calls.waitForCalls(atLeast: count) }
+    @discardableResult func applyNextCall() -> Bool { calls.applyNext() }
+    @discardableResult func reorderCall(from source: Int, to destination: Int) -> Bool { calls.reorder(from: source, to: destination) }
+}
 
 /// Deterministic clock fake implementing `CountdownClockLike` (G2 unsampled/sampled per boot).
 final class FakeClock: CountdownClockLike, @unchecked Sendable {
-    private let lock = NSLock()
-    private var trueServerNowMs: UInt64
-    private var sampled: Bool
-    private var skewMs: Int64
-    private var highWaterMarkMs: UInt64
-    private var wallOffsetMs: Int64
-    private var boot: Int64
-    private var _badClockDetected = false
-
-    var badClockDetected: Bool {
-        lock.withLock { _badClockDetected }
-    }
-
-    init(
-        serverNowMs: UInt64 = 10_000_000,
-        wallOffsetMs: Int64 = 0,
-        sampled: Bool = true,
-        skewMs: Int64 = 0,
-        bootSession: Int64 = 1
-    ) {
-        self.trueServerNowMs = serverNowMs
-        self.sampled = sampled
-        self.skewMs = skewMs
-        self.highWaterMarkMs = sampled ? Self.shifted(serverNowMs, by: skewMs) : 0
-        self.wallOffsetMs = wallOffsetMs
-        self.boot = bootSession
-    }
-
-    var bootSession: Int64 {
-        lock.withLock { boot }
-    }
-
-    func wallNowMs() -> UInt64 {
-        lock.withLock { Self.shifted(trueServerNowMs, by: wallOffsetMs) }
-    }
-
-    func sampledServerNowMs() -> UInt64? {
-        lock.withLock {
+    private struct State {
+        var trueServerNowMs: UInt64, sampled: Bool, skewMs: Int64, highWaterMarkMs: UInt64, wallOffsetMs: Int64, boot: Int64
+        mutating func serverNow() -> UInt64? {
             guard sampled else { return nil }
-            let raw = Self.shifted(trueServerNowMs, by: skewMs)
-            let mono = max(raw, highWaterMarkMs)
-            if mono < highWaterMarkMs { _badClockDetected = true }
-            highWaterMarkMs = mono
-            return mono
+            highWaterMarkMs = max(FakeClock.shifted(trueServerNowMs, by: skewMs), highWaterMarkMs)
+            return highWaterMarkMs
         }
     }
 
+    private let state: Locked<State>
+    var badClockDetected: Bool { false }
+    var bootSession: Int64 { state.withLock { $0.boot } }
+
+    init(serverNowMs: UInt64 = 10_000_000, wallOffsetMs: Int64 = 0, sampled: Bool = true, skewMs: Int64 = 0, bootSession: Int64 = 1) {
+        self.state = Locked(State(
+            trueServerNowMs: serverNowMs, sampled: sampled, skewMs: skewMs,
+            highWaterMarkMs: sampled ? Self.shifted(serverNowMs, by: skewMs) : 0, wallOffsetMs: wallOffsetMs, boot: bootSession
+        ))
+    }
+
+    func wallNowMs() -> UInt64 { state.withLock { Self.shifted($0.trueServerNowMs, by: $0.wallOffsetMs) } }
+    func sampledServerNowMs() -> UInt64? { state.withLock { $0.serverNow() } }
     func serverMinusWallMs() -> Int64? {
-        lock.withLock {
-            guard sampled else { return nil }
-            let raw = Self.shifted(trueServerNowMs, by: skewMs)
-            let server = max(raw, highWaterMarkMs)
-            highWaterMarkMs = server
-            let wall = Self.shifted(trueServerNowMs, by: wallOffsetMs)
-            return Int64(clamping: server) &- Int64(clamping: wall)
+        state.withLock { s in
+            guard let server = s.serverNow() else { return nil }
+            return Int64(clamping: server) &- Int64(clamping: Self.shifted(s.trueServerNowMs, by: s.wallOffsetMs))
         }
     }
-
     func advanceServer(byMs delta: UInt64) {
-        lock.withLock {
-            let (next, overflow) = trueServerNowMs.addingReportingOverflow(delta)
-            trueServerNowMs = overflow ? UInt64.max : next
-        }
+        state.withLock { let (n, ov) = $0.trueServerNowMs.addingReportingOverflow(delta); $0.trueServerNowMs = ov ? .max : n }
     }
-
     func sample(skewMs newSkew: Int64 = 0) {
-        lock.withLock {
-            skewMs = newSkew
-            sampled = true
-            let raw = Self.shifted(trueServerNowMs, by: newSkew)
-            if raw > highWaterMarkMs { highWaterMarkMs = raw }
-        }
+        state.withLock { $0.skewMs = newSkew; $0.sampled = true; $0.highWaterMarkMs = max($0.highWaterMarkMs, Self.shifted($0.trueServerNowMs, by: newSkew)) }
     }
-
-    func jumpWall(byMs delta: Int64) {
-        lock.withLock { wallOffsetMs &+= delta }
-    }
-
-    func reboot() {
-        lock.withLock {
-            boot &+= 1
-            sampled = false
-            skewMs = 0
-            highWaterMarkMs = 0
-        }
-    }
+    func jumpWall(byMs delta: Int64) { state.withLock { $0.wallOffsetMs &+= delta } }
+    func reboot() { state.withLock { $0.boot &+= 1; $0.sampled = false; $0.skewMs = 0; $0.highWaterMarkMs = 0 } }
 
     private static func shifted(_ base: UInt64, by delta: Int64) -> UInt64 {
-        if delta >= 0 {
-            let (sum, overflow) = base.addingReportingOverflow(UInt64(delta))
-            return overflow ? UInt64.max : sum
-        }
+        if delta >= 0 { let (s, ov) = base.addingReportingOverflow(UInt64(delta)); return ov ? .max : s }
         let mag = UInt64(bitPattern: 0 &- delta)
         return base > mag ? base - mag : 0
     }
@@ -108,1004 +167,315 @@ final class FakeClock: CountdownClockLike, @unchecked Sendable {
 
 /// Deterministic App Group record store fake implementing `CountdownRecordStoreLike`.
 final class FakeRecordStore: CountdownRecordStoreLike, @unchecked Sendable {
-    private let lock = NSLock()
-    private var revCounter = 0
-    private var records: [String: CountdownRecordContent] = [:]
-    private var unlocked = true
-    private var _writeCount = 0
+    private struct State { var revCounter = 0, records: [String: CountdownRecordContent] = [:], unlocked = true }
+    private let state = Locked(State())
 
-    var writeCount: Int {
-        lock.withLock { _writeCount }
-    }
-
-    func readAll() async -> (revCounter: Int, records: [String: CountdownRecordContent]) {
-        lock.withLock { (revCounter, records) }
-    }
-
-    func write(revCounter newRev: Int, records newRecords: [String: CountdownRecordContent]) async {
-        lock.withLock {
-            revCounter = newRev
-            records = newRecords
-            _writeCount += 1
-        }
-    }
-
-    func isUnlocked() async -> Bool {
-        lock.withLock { unlocked }
-    }
-
-    func setUnlocked(_ value: Bool) {
-        lock.withLock { unlocked = value }
-    }
-
-    func snapshot() -> (revCounter: Int, records: [String: CountdownRecordContent]) {
-        lock.withLock { (revCounter, records) }
-    }
-
-    func record(for key: String) -> CountdownRecordContent? {
-        lock.withLock { records[key] }
-    }
-
+    func readAll() async -> (revCounter: Int, records: [String: CountdownRecordContent]) { snapshot() }
+    func write(revCounter newRev: Int, records newRecords: [String: CountdownRecordContent]) async { state.withLock { $0.revCounter = newRev; $0.records = newRecords } }
+    func isUnlocked() async -> Bool { state.withLock { $0.unlocked } }
+    func setUnlocked(_ value: Bool) { state.withLock { $0.unlocked = value } }
+    func snapshot() -> (revCounter: Int, records: [String: CountdownRecordContent]) { state.withLock { ($0.revCounter, $0.records) } }
+    func record(for key: String) -> CountdownRecordContent? { state.withLock { $0.records[key] } }
     func renderCard(for key: String, wallNowMs: UInt64, staleWallMs: UInt64?) -> CountdownRecordContent? {
-        let (rec, isUnlocked) = lock.withLock { (records[key], unlocked) }
-        return CountdownEffects.renderCard(record: rec, unlocked: isUnlocked, wallNowMs: wallNowMs, staleWallMs: staleWallMs)
+        let (rec, unlocked) = state.withLock { ($0.records[key], $0.unlocked) }
+        return CountdownEffects.renderCard(record: rec, unlocked: unlocked, wallNowMs: wallNowMs, staleWallMs: staleWallMs)
     }
 }
 
 /// Deterministic notification center fake implementing `NotificationCenterLike`.
-final class FakeNotificationCenter: NotificationCenterLike, @unchecked Sendable {
-    enum FakeError: Error, Equatable, Sendable {
-        case addFailed
-        case orphaned
+final class FakeNotificationCenter: NotificationCenterLike, HasFakeCallQueue, @unchecked Sendable {
+    enum FakeError: Error, Equatable, Sendable { case addFailed, orphaned }
+    enum QueuedCallKind: Equatable, Sendable { case add(CountdownReminderPayload), removePending([String]), removeDelivered([String]) }
+
+    private struct State {
+        var settings = CountdownNotificationSettings(authorizationAllowed: true, showPreviewsAlways: true)
+        var pendingByID: [String: CountdownRequestSnapshot] = [:]
+        var deliveredList: [CountdownDeliveredRowSnapshot] = [], hiddenRings: [CountdownDeliveredRowSnapshot] = []
+        var failNextAdd = false, delayListShowingRing = false
+        var rings = 0, firedIDs: [String] = [], droppedIDs: [String] = [], removalsSubmitted = 0
+        mutating func replaceDelivered(_ row: CountdownDeliveredRowSnapshot) {
+            deliveredList.removeAll { $0.id == row.id }; deliveredList.append(row)
+        }
     }
 
-    enum QueuedCallKind: Equatable, Sendable {
-        case add(CountdownReminderPayload)
-        case removePending([String])
-        case removeDelivered([String])
-    }
+    private let clock: FakeClock, dueWindowMs: UInt64, state = Locked(State())
+    let calls = FakeCallQueue<QueuedCallKind>()
+    init(clock: FakeClock, dueWindowMs: UInt64 = CountdownChoices.dueWindowMs) { self.clock = clock; self.dueWindowMs = dueWindowMs }
 
-    private struct QueuedCall {
-        var kind: QueuedCallKind
-        var continuation: CheckedContinuation<Void, any Error>?
-    }
+    var failNextAdd: Bool { get { state.withLock { $0.failNextAdd } } set { state.withLock { $0.failNextAdd = newValue } } }
+    var delayListShowingRing: Bool { get { state.withLock { $0.delayListShowingRing } } set { state.withLock { $0.delayListShowingRing = newValue } } }
+    var rings: Int { state.withLock { $0.rings } }
+    var firedIDs: [String] { state.withLock { $0.firedIDs } }
+    var droppedIDs: [String] { state.withLock { $0.droppedIDs } }
+    var removalsSubmitted: Int { state.withLock { $0.removalsSubmitted } }
 
-    private let clock: FakeClock
-    private let dueWindowMs: UInt64
-    private let lock = NSLock()
-
-    private var settingsState = CountdownNotificationSettings(authorizationAllowed: true, showPreviewsAlways: true)
-    private var pendingByID: [String: CountdownRequestSnapshot] = [:]
-    private var deliveredList: [CountdownDeliveredRowSnapshot] = []
-    private var hiddenRings: [CountdownDeliveredRowSnapshot] = []
-    private var pendingCalls: [QueuedCall] = []
-    private var callWaiters: [(minCount: Int, continuation: CheckedContinuation<Void, Never>)] = []
-
-    // Knobs
-    private var _deferCalls = false
-    private var _failNextAdd = false
-    private var _delayListShowingRing = false
-
-    // Counters
-    private var _rings = 0
-    private var _firedIDs: [String] = []
-    private var _droppedIDs: [String] = []
-    private var _addsSubmitted = 0
-    private var _removalsSubmitted = 0
-
-    var rings: Int { lock.withLock { _rings } }
-    var firedIDs: [String] { lock.withLock { _firedIDs } }
-    var droppedIDs: [String] { lock.withLock { _droppedIDs } }
-    var addsSubmitted: Int { lock.withLock { _addsSubmitted } }
-    var removalsSubmitted: Int { lock.withLock { _removalsSubmitted } }
-
-    init(clock: FakeClock, dueWindowMs: UInt64 = CountdownChoices.dueWindowMs) {
-        self.clock = clock
-        self.dueWindowMs = dueWindowMs
-    }
-
-    var deferCalls: Bool {
-        get { lock.withLock { _deferCalls } }
-        set { lock.withLock { _deferCalls = newValue } }
-    }
-
-    var failNextAdd: Bool {
-        get { lock.withLock { _failNextAdd } }
-        set { lock.withLock { _failNextAdd = newValue } }
-    }
-
-    /// When true, `fire(id:)` rings and removes the pending request, but withholds the delivered
-    /// row from `deliveredNotifications()` until `revealDelayedRings()` is called.
-    var delayListShowingRing: Bool {
-        get { lock.withLock { _delayListShowingRing } }
-        set { lock.withLock { _delayListShowingRing = newValue } }
-    }
-
-    var queuedCallCount: Int {
-        lock.withLock { pendingCalls.count }
-    }
-
-    func queuedCallKinds() -> [QueuedCallKind] {
-        lock.withLock { pendingCalls.map(\.kind) }
-    }
-
-    func setSettings(_ newSettings: CountdownNotificationSettings) {
-        lock.withLock { settingsState = newSettings }
-    }
-
-    // MARK: NotificationCenterLike
-
-    func settings() async -> CountdownNotificationSettings {
-        lock.withLock { settingsState }
-    }
-
-    func pendingRequests() async -> [CountdownRequestSnapshot] {
-        lock.withLock { Array(pendingByID.values).sorted { $0.id < $1.id } }
-    }
-
-    func deliveredNotifications() async -> [CountdownDeliveredRowSnapshot] {
-        lock.withLock { deliveredList }
-    }
+    func setSettings(_ newSettings: CountdownNotificationSettings) { state.withLock { $0.settings = newSettings } }
+    func settings() async -> CountdownNotificationSettings { state.withLock { $0.settings } }
+    func pendingRequests() async -> [CountdownRequestSnapshot] { pendingSnapshot() }
+    func deliveredNotifications() async -> [CountdownDeliveredRowSnapshot] { deliveredSnapshot() }
 
     func add(_ payload: CountdownReminderPayload) async throws {
-        let shouldDefer = lock.withLock { () -> Bool in
-            _addsSubmitted += 1
-            return _deferCalls
-        }
-        if !shouldDefer {
-            let error = lock.withLock { applyAddLocked(payload) }
-            if let error { throw error }
-            return
-        }
-        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
-            let ready = lock.withLock { () -> [CheckedContinuation<Void, Never>] in
-                pendingCalls.append(QueuedCall(kind: .add(payload), continuation: continuation))
-                return popReadyWaitersLocked()
+        try await calls.submit(.add(payload)) { [self] in
+            try state.withLock { s in
+                if s.failNextAdd { s.failNextAdd = false; throw FakeError.addFailed }
+                guard s.settings.authorizationAllowed else { throw FakeError.addFailed }
+                let wallNow = clock.wallNowMs()
+                let intervalMs = UInt64(max(1_000.0, (payload.intervalSeconds * 1_000.0).rounded()))
+                let (fireWall, ov) = wallNow.addingReportingOverflow(intervalMs)
+                let fireWallMs = ov ? UInt64.max : fireWall
+                let id = payload.accountTag.isEmpty ? payload.id : CountdownEffects.reminderID(accountTag: payload.accountTag, key: payload.key)
+                let tag = CountdownEffects.parseReminderID(id)?.accountTag ?? (payload.accountTag.isEmpty ? nil : payload.accountTag)
+                s.pendingByID[id] = CountdownRequestSnapshot(
+                    id: id, key: payload.key, accountTag: tag, fireWallMs: fireWallMs, endServerMs: payload.endServerMs,
+                    redacted: payload.redacted, dueOpen: fireWallMs <= wallNow || fireWallMs - wallNow <= dueWindowMs,
+                    title: payload.title, subtitle: payload.subtitle, body: payload.body
+                )
             }
-            for w in ready { w.resume() }
         }
     }
 
     func removePending(identifiers: [String]) {
         guard !identifiers.isEmpty else { return }
-        let ready = lock.withLock { () -> [CheckedContinuation<Void, Never>] in
-            _removalsSubmitted += 1
-            if _deferCalls {
-                pendingCalls.append(QueuedCall(kind: .removePending(identifiers), continuation: nil))
-                return popReadyWaitersLocked()
-            } else {
-                for id in identifiers { pendingByID.removeValue(forKey: id) }
-                return []
-            }
+        state.withLock { $0.removalsSubmitted += 1 }
+        calls.submitSync(.removePending(identifiers)) { [self] in
+            state.withLock { s in for id in identifiers { s.pendingByID.removeValue(forKey: id) } }
         }
-        for w in ready { w.resume() }
     }
 
     func removeDelivered(identifiers: [String]) {
         guard !identifiers.isEmpty else { return }
-        let ready = lock.withLock { () -> [CheckedContinuation<Void, Never>] in
-            if _deferCalls {
-                pendingCalls.append(QueuedCall(kind: .removeDelivered(identifiers), continuation: nil))
-                return popReadyWaitersLocked()
-            } else {
-                let idSet = Set(identifiers)
-                deliveredList.removeAll { idSet.contains($0.id) }
-                hiddenRings.removeAll { idSet.contains($0.id) }
-                return []
-            }
+        calls.submitSync(.removeDelivered(identifiers)) { [self] in
+            let idSet = Set(identifiers)
+            state.withLock { s in s.deliveredList.removeAll { idSet.contains($0.id) }; s.hiddenRings.removeAll { idSet.contains($0.id) } }
         }
-        for w in ready { w.resume() }
     }
 
     func inFlightNotifications() async -> [String: CountdownInFlightNotifications] {
-        lock.withLock {
-            var perKey: [String: CountdownInFlightNotifications] = [:]
-            for call in pendingCalls {
-                switch call.kind {
-                case .add(let payload):
-                    var state = perKey[payload.key] ?? CountdownInFlightNotifications()
-                    state.hasAddInFlight = true
-                    if !payload.redacted { state.hasUnredactedAddInFlight = true }
-                    state.lastCallIsRemoval = false
-                    perKey[payload.key] = state
-                case .removePending(let ids):
-                    for id in ids {
-                        guard let parsed = CountdownEffects.parseReminderID(id) else { continue }
-                        var state = perKey[parsed.key] ?? CountdownInFlightNotifications()
-                        state.hasRemovalInFlight = true
-                        state.hasUnredactedAddInFlight = false
-                        state.lastCallIsRemoval = true
-                        perKey[parsed.key] = state
-                    }
-                case .removeDelivered:
-                    break
-                }
-            }
-            return perKey
-        }
-    }
-
-    // MARK: Test Driver Knobs
-
-    func waitForQueuedCalls(atLeast count: Int = 1) async {
-        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-            let immediate = lock.withLock { () -> Bool in
-                if pendingCalls.count >= count { return true }
-                callWaiters.append((minCount: count, continuation: continuation))
-                return false
-            }
-            if immediate { continuation.resume() }
-        }
-    }
-
-    @discardableResult
-    func applyNextCall() -> Bool {
-        applyCall(at: 0)
-    }
-
-    @discardableResult
-    func applyCall(at index: Int) -> Bool {
-        enum Outcome {
-            case none
-            case resume(CheckedContinuation<Void, any Error>?, (any Error)?)
-        }
-        let outcome = lock.withLock { () -> Outcome in
-            guard index >= 0, index < pendingCalls.count else { return .none }
-            let call = pendingCalls.remove(at: index)
-            switch call.kind {
-            case .add(let payload):
-                let err = applyAddLocked(payload)
-                return .resume(call.continuation, err)
+        calls.queuedCalls.reduce(into: [:]) { perKey, call in
+            switch call {
+            case .add(let p):
+                var e = perKey[p.key, default: .init()]
+                e.hasAddInFlight = true; e.hasUnredactedAddInFlight = e.hasUnredactedAddInFlight || !p.redacted; e.lastCallIsRemoval = false
+                perKey[p.key] = e
             case .removePending(let ids):
-                for id in ids { pendingByID.removeValue(forKey: id) }
-                return .resume(call.continuation, nil)
-            case .removeDelivered(let ids):
-                let idSet = Set(ids)
-                deliveredList.removeAll { idSet.contains($0.id) }
-                hiddenRings.removeAll { idSet.contains($0.id) }
-                return .resume(call.continuation, nil)
-            }
-        }
-        switch outcome {
-        case .none:
-            return false
-        case .resume(let continuation, let error):
-            if let error {
-                continuation?.resume(throwing: error)
-            } else {
-                continuation?.resume()
-            }
-            return true
-        }
-    }
-
-    @discardableResult
-    func applyAllCalls() -> Int {
-        var count = 0
-        while applyNextCall() { count += 1 }
-        return count
-    }
-
-    @discardableResult
-    func reorderCall(from source: Int, to destination: Int) -> Bool {
-        lock.withLock {
-            guard source >= 0, source < pendingCalls.count,
-                  destination >= 0, destination < pendingCalls.count,
-                  source != destination
-            else { return false }
-            let item = pendingCalls.remove(at: source)
-            pendingCalls.insert(item, at: destination)
-            return true
-        }
-    }
-
-    @discardableResult
-    func reorderDelivered(from source: Int, to destination: Int) -> Bool {
-        lock.withLock {
-            guard source >= 0, source < deliveredList.count,
-                  destination >= 0, destination < deliveredList.count,
-                  source != destination
-            else { return false }
-            let item = deliveredList.remove(at: source)
-            deliveredList.insert(item, at: destination)
-            return true
-        }
-    }
-
-    /// Simulates iOS firing a pending request. Honors `settings.authorizationAllowed` and
-    /// `delayListShowingRing`.
-    @discardableResult
-    func fire(id: String) -> Bool {
-        lock.withLock {
-            guard let req = pendingByID.removeValue(forKey: id) else { return false }
-            _firedIDs.append(id)
-            guard settingsState.authorizationAllowed else { return true }
-            _rings += 1
-            let row = CountdownDeliveredRowSnapshot(
-                id: req.id,
-                key: req.key,
-                accountTag: req.accountTag,
-                words: req.redacted ? .redacted : .full,
-                endServerMs: req.endServerMs,
-                body: req.body
-            )
-            if _delayListShowingRing {
-                hiddenRings.append(row)
-            } else {
-                deliveredList.removeAll { $0.id == row.id }
-                deliveredList.append(row)
-            }
-            return true
-        }
-    }
-
-    @discardableResult
-    func revealDelayedRings() -> Int {
-        lock.withLock {
-            let count = hiddenRings.count
-            for row in hiddenRings {
-                deliveredList.removeAll { $0.id == row.id }
-                deliveredList.append(row)
-            }
-            hiddenRings.removeAll()
-            return count
-        }
-    }
-
-    @discardableResult
-    func revealDelayedRing(id: String) -> Bool {
-        lock.withLock {
-            guard let idx = hiddenRings.firstIndex(where: { $0.id == id }) else { return false }
-            let row = hiddenRings.remove(at: idx)
-            deliveredList.removeAll { $0.id == row.id }
-            deliveredList.append(row)
-            return true
-        }
-    }
-
-    @discardableResult
-    func dropPending(id: String) -> Bool {
-        lock.withLock {
-            guard pendingByID.removeValue(forKey: id) != nil else { return false }
-            _droppedIDs.append(id)
-            return true
-        }
-    }
-
-    func setDueOpen(id: String, _ isDue: Bool) {
-        lock.withLock { pendingByID[id]?.dueOpen = isDue }
-    }
-
-    func seedPending(_ request: CountdownRequestSnapshot) {
-        lock.withLock { pendingByID[request.id] = request }
-    }
-
-    func seedDelivered(_ row: CountdownDeliveredRowSnapshot) {
-        lock.withLock {
-            deliveredList.removeAll { $0.id == row.id }
-            deliveredList.append(row)
-        }
-    }
-
-    func pendingSnapshot() -> [CountdownRequestSnapshot] {
-        lock.withLock { Array(pendingByID.values).sorted { $0.id < $1.id } }
-    }
-
-    func deliveredSnapshot() -> [CountdownDeliveredRowSnapshot] {
-        lock.withLock { deliveredList }
-    }
-
-    func hiddenRingsSnapshot() -> [CountdownDeliveredRowSnapshot] {
-        lock.withLock { hiddenRings }
-    }
-
-    /// Simulates process death: resumes all waiting in-process continuations with `.orphaned` while
-    /// keeping the queued calls in iOS's queue so they still land after restart.
-    func orphanPendingContinuations() {
-        let toFail = lock.withLock { () -> [CheckedContinuation<Void, any Error>] in
-            var list: [CheckedContinuation<Void, any Error>] = []
-            for idx in pendingCalls.indices {
-                if let cont = pendingCalls[idx].continuation {
-                    pendingCalls[idx].continuation = nil
-                    list.append(cont)
+                for id in ids {
+                    guard let key = CountdownEffects.parseReminderID(id)?.key else { continue }
+                    var e = perKey[key, default: .init()]
+                    e.hasRemovalInFlight = true; e.hasUnredactedAddInFlight = false; e.lastCallIsRemoval = true
+                    perKey[key] = e
                 }
-            }
-            return list
-        }
-        for cont in toFail { cont.resume(throwing: FakeError.orphaned) }
-    }
-
-    // MARK: Private Helpers
-
-    private func applyAddLocked(_ payload: CountdownReminderPayload) -> (any Error)? {
-        if _failNextAdd {
-            _failNextAdd = false
-            return FakeError.addFailed
-        }
-        guard settingsState.authorizationAllowed else {
-            return FakeError.addFailed
-        }
-        let wallNow = clock.wallNowMs()
-        let intervalMs = UInt64(max(1_000.0, (payload.intervalSeconds * 1_000.0).rounded()))
-        let (fireWall, overflow) = wallNow.addingReportingOverflow(intervalMs)
-        let fireWallMs = overflow ? UInt64.max : fireWall
-        let dueOpen = fireWallMs <= wallNow || fireWallMs - wallNow <= dueWindowMs
-        let id = payload.accountTag.isEmpty
-            ? payload.id
-            : CountdownEffects.reminderID(accountTag: payload.accountTag, key: payload.key)
-        let parsed = CountdownEffects.parseReminderID(id)
-        pendingByID[id] = CountdownRequestSnapshot(
-            id: id,
-            key: payload.key,
-            accountTag: parsed?.accountTag ?? (payload.accountTag.isEmpty ? nil : payload.accountTag),
-            fireWallMs: fireWallMs,
-            endServerMs: payload.endServerMs,
-            redacted: payload.redacted,
-            dueOpen: dueOpen,
-            title: payload.title,
-            subtitle: payload.subtitle,
-            body: payload.body
-        )
-        return nil
-    }
-
-    private func popReadyWaitersLocked() -> [CheckedContinuation<Void, Never>] {
-        var ready: [CheckedContinuation<Void, Never>] = []
-        var remaining: [(minCount: Int, continuation: CheckedContinuation<Void, Never>)] = []
-        for waiter in callWaiters {
-            if pendingCalls.count >= waiter.minCount {
-                ready.append(waiter.continuation)
-            } else {
-                remaining.append(waiter)
+            case .removeDelivered: break
             }
         }
-        callWaiters = remaining
-        return ready
     }
+
+    @discardableResult func reorderDelivered(from source: Int, to destination: Int) -> Bool { state.withLock { $0.deliveredList.moveElement(from: source, to: destination) } }
+    func orphanPendingContinuations() { calls.failAll(removingEntries: false, error: FakeError.orphaned) }
+
+    @discardableResult func fire(id: String) -> Bool {
+        state.withLock { s in
+            guard let req = s.pendingByID.removeValue(forKey: id) else { return false }
+            s.firedIDs.append(id)
+            guard s.settings.authorizationAllowed else { return true }
+            s.rings += 1
+            let row = CountdownDeliveredRowSnapshot(
+                id: req.id, key: req.key, accountTag: req.accountTag,
+                words: req.redacted ? .redacted : .full, endServerMs: req.endServerMs, body: req.body
+            )
+            if s.delayListShowingRing { s.hiddenRings.append(row) } else { s.replaceDelivered(row) }
+            return true
+        }
+    }
+
+    @discardableResult func revealDelayedRings() -> Int {
+        state.withLock { s in
+            let count = s.hiddenRings.count
+            for row in s.hiddenRings { s.replaceDelivered(row) }
+            s.hiddenRings.removeAll(); return count
+        }
+    }
+
+    @discardableResult func dropPending(id: String) -> Bool {
+        state.withLock { s in
+            guard s.pendingByID.removeValue(forKey: id) != nil else { return false }
+            s.droppedIDs.append(id); return true
+        }
+    }
+
+    func setDueOpen(id: String, _ isDue: Bool) { state.withLock { $0.pendingByID[id]?.dueOpen = isDue } }
+    func pendingSnapshot() -> [CountdownRequestSnapshot] { state.withLock { $0.pendingByID.values.sorted { $0.id < $1.id } } }
+    func deliveredSnapshot() -> [CountdownDeliveredRowSnapshot] { state.withLock { $0.deliveredList } }
+    func hiddenRingsSnapshot() -> [CountdownDeliveredRowSnapshot] { state.withLock { $0.hiddenRings } }
 }
 
 /// Deterministic ActivityKit fake implementing `ActivityKitLike`.
-final class FakeActivityKit: ActivityKitLike, @unchecked Sendable {
-    enum FakeError: Error, Equatable, Sendable {
-        case startFailed
-        case updateFailed
-        case endFailed
-        case orphaned
+final class FakeActivityKit: ActivityKitLike, HasFakeCallQueue, @unchecked Sendable {
+    enum FakeError: Error, Equatable, Sendable { case startFailed, updateFailed, endFailed, orphaned }
+    enum QueuedCall: Sendable { case start, update, end }
+
+    private typealias StreamContinuation = AsyncStream<CountdownActivityEvent>.Continuation
+    private typealias Emitted = [(CountdownActivityEvent, [StreamContinuation])]
+
+    private struct State {
+        var enabled = true, cardsByID: [String: CountdownCardSnapshot] = [:], nextCardSeq = 1
+        var streams: [UUID: StreamContinuation] = [:], bufferedEvents: [CountdownActivityEvent] = []
+        var deferEvents = false, dropNextEvent = false, failNextStart = false, failNextCall = false, refuseStarts = false
     }
 
-    enum QueuedCallKind: Equatable, Sendable {
-        case start(CountdownActivityStartRequest)
-        case update(cardID: String, content: CountdownCardContent, staleWallMs: UInt64?, timestampSeconds: Int64)
-        case end(cardID: String, timestampSeconds: Int64)
-    }
+    private let clock: FakeClock, recordStore: FakeRecordStore, state = Locked(State())
+    let calls = FakeCallQueue<QueuedCall>()
+    init(clock: FakeClock, recordStore: FakeRecordStore) { self.clock = clock; self.recordStore = recordStore }
 
-    private enum ContinuationBox {
-        case start(CheckedContinuation<CountdownCardSnapshot, any Error>)
-        case update(CheckedContinuation<CountdownCardSnapshot?, any Error>)
-        case end(CheckedContinuation<Void, any Error>)
-    }
+    var deferEvents: Bool { get { state.withLock { $0.deferEvents } } set { state.withLock { $0.deferEvents = newValue } } }
+    var dropNextEvent: Bool { get { state.withLock { $0.dropNextEvent } } set { state.withLock { $0.dropNextEvent = newValue } } }
+    var failNextStart: Bool { get { state.withLock { $0.failNextStart } } set { state.withLock { $0.failNextStart = newValue } } }
+    var failNextCall: Bool { get { state.withLock { $0.failNextCall } } set { state.withLock { $0.failNextCall = newValue } } }
+    var refuseStarts: Bool { get { state.withLock { $0.refuseStarts } } set { state.withLock { $0.refuseStarts = newValue } } }
+    var bufferedEventCount: Int { state.withLock { $0.bufferedEvents.count } }
 
-    private struct QueuedCall {
-        var kind: QueuedCallKind
-        var continuation: ContinuationBox?
-    }
-
-    private let clock: FakeClock
-    private let recordStore: FakeRecordStore
-    private let lock = NSLock()
-
-    private var enabled = true
-    private var cardsByID: [String: CountdownCardSnapshot] = [:]
-    private var nextCardSeq = 1
-    private var pendingCalls: [QueuedCall] = []
-    private var callWaiters: [(minCount: Int, continuation: CheckedContinuation<Void, Never>)] = []
-    private var streamContinuations: [UUID: AsyncStream<CountdownActivityEvent>.Continuation] = [:]
-    private var bufferedEvents: [CountdownActivityEvent] = []
-
-    // Knobs
-    private var _deferCalls = false
-    private var _deferEvents = false
-    private var _dropNextEvent = false
-    private var _failNextStart = false
-    private var _failNextCall = false
-    private var _refuseStarts = false
-
-    init(clock: FakeClock, recordStore: FakeRecordStore) {
-        self.clock = clock
-        self.recordStore = recordStore
-    }
-
-    var deferCalls: Bool {
-        get { lock.withLock { _deferCalls } }
-        set { lock.withLock { _deferCalls = newValue } }
-    }
-
-    var deferEvents: Bool {
-        get { lock.withLock { _deferEvents } }
-        set { lock.withLock { _deferEvents = newValue } }
-    }
-
-    var dropNextEvent: Bool {
-        get { lock.withLock { _dropNextEvent } }
-        set { lock.withLock { _dropNextEvent = newValue } }
-    }
-
-    var failNextStart: Bool {
-        get { lock.withLock { _failNextStart } }
-        set { lock.withLock { _failNextStart = newValue } }
-    }
-
-    var failNextCall: Bool {
-        get { lock.withLock { _failNextCall } }
-        set { lock.withLock { _failNextCall = newValue } }
-    }
-
-    var refuseStarts: Bool {
-        get { lock.withLock { _refuseStarts } }
-        set { lock.withLock { _refuseStarts = newValue } }
-    }
-
-    var queuedCallCount: Int {
-        lock.withLock { pendingCalls.count }
-    }
-
-    var bufferedEventCount: Int {
-        lock.withLock { bufferedEvents.count }
-    }
-
-    func queuedCallKinds() -> [QueuedCallKind] {
-        lock.withLock { pendingCalls.map(\.kind) }
-    }
-
-    // MARK: ActivityKitLike
-
-    func areActivitiesEnabled() async -> Bool {
-        lock.withLock { enabled }
-    }
-
-    func liveActivities() async -> [CountdownCardSnapshot] {
-        lock.withLock { Array(cardsByID.values).sorted { $0.id < $1.id } }
-    }
+    func areActivitiesEnabled() async -> Bool { state.withLock { $0.enabled } }
+    func liveActivities() async -> [CountdownCardSnapshot] { liveSnapshot() }
 
     func start(_ request: CountdownActivityStartRequest) async throws -> CountdownCardSnapshot {
-        let shouldDefer = lock.withLock { _deferCalls }
-        if !shouldDefer {
-            return try lock.withLock { try applyStartLocked(request) }
-        }
-        return try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<CountdownCardSnapshot, any Error>) in
-            let ready = lock.withLock { () -> [CheckedContinuation<Void, Never>] in
-                pendingCalls.append(QueuedCall(kind: .start(request), continuation: .start(continuation)))
-                return popReadyWaitersLocked()
+        try await calls.submit(.start) { [self] in
+            try state.withLock { s in
+                if s.failNextStart { s.failNextStart = false; throw FakeError.startFailed }
+                if s.failNextCall { s.failNextCall = false; throw FakeError.startFailed }
+                guard s.enabled, !s.refuseStarts else { throw FakeError.startFailed }
+                let wallNow = clock.wallNowMs(), id = "local-\(s.nextCardSeq)"; s.nextCardSeq += 1
+                let card = makeCard(
+                    id: id, key: request.key, accountTag: request.accountTag, isPushed: false,
+                    content: CountdownCardContent(endServerMs: request.endServerMs, zero: false, stamp: request.initialStamp),
+                    appliedStamp: Int64(clamping: wallNow / 1_000), staleWallMs: request.staleWallMs, wallNow: wallNow
+                )
+                s.cardsByID[id] = card; return card
             }
-            for w in ready { w.resume() }
         }
     }
 
-    func update(
-        cardID: String,
-        content: CountdownCardContent,
-        staleWallMs: UInt64?,
-        timestampSeconds: Int64
-    ) async throws -> CountdownCardSnapshot? {
-        let shouldDefer = lock.withLock { _deferCalls }
-        if !shouldDefer {
-            return try lock.withLock {
-                try applyUpdateLocked(cardID: cardID, content: content, staleWallMs: staleWallMs, timestampSeconds: timestampSeconds)
+    func update(cardID: String, content: CountdownCardContent, staleWallMs: UInt64?, timestampSeconds: Int64) async throws -> CountdownCardSnapshot? {
+        try await calls.submit(.update) { [self] in
+            try state.withLock { s in
+                if s.failNextCall { s.failNextCall = false; throw FakeError.updateFailed }
+                guard var card = s.cardsByID[cardID] else { return nil }
+                if timestampSeconds >= card.appliedStamp {
+                    if !card.isPushed { card.content = content }
+                    card.appliedStamp = timestampSeconds
+                    if let staleWallMs { card.staleWallMs = staleWallMs }
+                    redraw(&card, wallNow: clock.wallNowMs()); s.cardsByID[cardID] = card
+                }
+                return card
             }
-        }
-        return try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<CountdownCardSnapshot?, any Error>) in
-            let ready = lock.withLock { () -> [CheckedContinuation<Void, Never>] in
-                pendingCalls.append(
-                    QueuedCall(
-                        kind: .update(cardID: cardID, content: content, staleWallMs: staleWallMs, timestampSeconds: timestampSeconds),
-                        continuation: .update(continuation)
-                    )
-                )
-                return popReadyWaitersLocked()
-            }
-            for w in ready { w.resume() }
         }
     }
 
     func end(cardID: String, timestampSeconds: Int64) async throws {
-        let shouldDefer = lock.withLock { _deferCalls }
-        if !shouldDefer {
-            try lock.withLock { try applyEndLocked(cardID: cardID, timestampSeconds: timestampSeconds) }
-            return
-        }
-        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
-            let ready = lock.withLock { () -> [CheckedContinuation<Void, Never>] in
-                pendingCalls.append(
-                    QueuedCall(
-                        kind: .end(cardID: cardID, timestampSeconds: timestampSeconds),
-                        continuation: .end(continuation)
-                    )
-                )
-                return popReadyWaitersLocked()
+        try await calls.submit(.end) { [self] in
+            try state.withLock { s in
+                if s.failNextCall { s.failNextCall = false; throw FakeError.endFailed }
+                s.cardsByID.removeValue(forKey: cardID)
             }
-            for w in ready { w.resume() }
         }
     }
 
     func events() -> AsyncStream<CountdownActivityEvent> {
-        let id = UUID()
+        let id = UUID(), state = self.state
         return AsyncStream { continuation in
-            lock.withLock { streamContinuations[id] = continuation }
-            continuation.onTermination = { [weak self] _ in
-                guard let self else { return }
-                self.lock.withLock { _ = self.streamContinuations.removeValue(forKey: id) }
-            }
+            state.withLock { $0.streams[id] = continuation }
+            continuation.onTermination = { [weak state] _ in _ = state?.withLock { $0.streams.removeValue(forKey: id) } }
         }
     }
 
-    // MARK: Test Driver Knobs
-
-    func waitForQueuedCalls(atLeast count: Int = 1) async {
-        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-            let immediate = lock.withLock { () -> Bool in
-                if pendingCalls.count >= count { return true }
-                callWaiters.append((minCount: count, continuation: continuation))
-                return false
-            }
-            if immediate { continuation.resume() }
-        }
+    @discardableResult func reorderEvent(from source: Int, to destination: Int) -> Bool { state.withLock { $0.bufferedEvents.moveElement(from: source, to: destination) } }
+    @discardableResult func dropBufferedEvent(at index: Int) -> Bool {
+        state.withLock { guard $0.bufferedEvents.indices.contains(index) else { return false }; $0.bufferedEvents.remove(at: index); return true }
     }
-
-    @discardableResult
-    func applyNextCall() -> Bool {
-        applyCall(at: 0)
-    }
-
-    @discardableResult
-    func applyCall(at index: Int) -> Bool {
-        enum Resume {
-            case none
-            case start(CheckedContinuation<CountdownCardSnapshot, any Error>?, Result<CountdownCardSnapshot, any Error>)
-            case update(CheckedContinuation<CountdownCardSnapshot?, any Error>?, Result<CountdownCardSnapshot?, any Error>)
-            case end(CheckedContinuation<Void, any Error>?, Result<Void, any Error>)
-        }
-        let resume = lock.withLock { () -> Resume in
-            guard index >= 0, index < pendingCalls.count else { return .none }
-            let call = pendingCalls.remove(at: index)
-            switch call.kind {
-            case .start(let request):
-                let result = Result<CountdownCardSnapshot, any Error> { try applyStartLocked(request) }
-                if case .start(let c)? = call.continuation { return .start(c, result) }
-                return .start(nil, result)
-            case .update(let cardID, let content, let staleWallMs, let timestampSeconds):
-                let result = Result<CountdownCardSnapshot?, any Error> {
-                    try applyUpdateLocked(cardID: cardID, content: content, staleWallMs: staleWallMs, timestampSeconds: timestampSeconds)
-                }
-                if case .update(let c)? = call.continuation { return .update(c, result) }
-                return .update(nil, result)
-            case .end(let cardID, let timestampSeconds):
-                let result = Result<Void, any Error> { try applyEndLocked(cardID: cardID, timestampSeconds: timestampSeconds) }
-                if case .end(let c)? = call.continuation { return .end(c, result) }
-                return .end(nil, result)
-            }
-        }
-        switch resume {
-        case .none:
-            return false
-        case .start(let cont, let result):
-            cont?.resume(with: result)
-            return true
-        case .update(let cont, let result):
-            cont?.resume(with: result)
-            return true
-        case .end(let cont, let result):
-            cont?.resume(with: result)
-            return true
-        }
-    }
-
-    @discardableResult
-    func applyAllCalls() -> Int {
-        var count = 0
-        while applyNextCall() { count += 1 }
-        return count
-    }
-
-    @discardableResult
-    func reorderCall(from source: Int, to destination: Int) -> Bool {
-        lock.withLock {
-            guard source >= 0, source < pendingCalls.count,
-                  destination >= 0, destination < pendingCalls.count,
-                  source != destination
-            else { return false }
-            let item = pendingCalls.remove(at: source)
-            pendingCalls.insert(item, at: destination)
-            return true
-        }
-    }
-
-    @discardableResult
-    func reorderEvent(from source: Int, to destination: Int) -> Bool {
-        lock.withLock {
-            guard source >= 0, source < bufferedEvents.count,
-                  destination >= 0, destination < bufferedEvents.count,
-                  source != destination
-            else { return false }
-            let item = bufferedEvents.remove(at: source)
-            bufferedEvents.insert(item, at: destination)
-            return true
-        }
-    }
-
-    @discardableResult
-    func dropBufferedEvent(at index: Int) -> Bool {
-        lock.withLock {
-            guard index >= 0, index < bufferedEvents.count else { return false }
-            bufferedEvents.remove(at: index)
-            return true
-        }
-    }
-
-    @discardableResult
-    func deliverNextEvent() -> Bool {
-        let (event, targets) = lock.withLock { () -> (CountdownActivityEvent?, [AsyncStream<CountdownActivityEvent>.Continuation]) in
-            guard !bufferedEvents.isEmpty else { return (nil, []) }
-            let next = bufferedEvents.removeFirst()
-            if _dropNextEvent {
-                _dropNextEvent = false
-                return (nil, [])
-            }
-            return (next, Array(streamContinuations.values))
+    @discardableResult func deliverNextEvent() -> Bool {
+        let (event, targets) = state.withLock { s -> (CountdownActivityEvent?, [StreamContinuation]) in
+            guard !s.bufferedEvents.isEmpty else { return (nil, []) }
+            let next = s.bufferedEvents.removeFirst()
+            if s.dropNextEvent { s.dropNextEvent = false; return (nil, []) }
+            return (next, Array(s.streams.values))
         }
         guard let event else { return false }
-        for cont in targets { cont.yield(event) }
-        return true
+        targets.forEach { $0.yield(event) }; return true
     }
+    @discardableResult func deliverAllEvents() -> Int { var n = 0; while bufferedEventCount > 0 { if deliverNextEvent() { n += 1 } }; return n }
 
-    @discardableResult
-    func deliverAllEvents() -> Int {
-        var count = 0
-        while lock.withLock({ !bufferedEvents.isEmpty }) {
-            if deliverNextEvent() { count += 1 }
-        }
-        return count
-    }
-
-    @discardableResult
-    func deliverPushToStart(
-        accountTag: String?,
-        key: String,
-        content: CountdownCardContent,
-        staleWallMs: UInt64?
-    ) -> CountdownCardSnapshot {
+    @discardableResult func deliverPushToStart(accountTag: String?, key: String, content: CountdownCardContent, staleWallMs: UInt64?) -> CountdownCardSnapshot {
         let wallNow = clock.wallNowMs()
-        let drawn = recordStore.renderCard(for: key, wallNowMs: wallNow, staleWallMs: staleWallMs)
-        let (card, targets) = lock.withLock { () -> (CountdownCardSnapshot, [AsyncStream<CountdownActivityEvent>.Continuation]) in
-            let id = "push-\(nextCardSeq)"
-            nextCardSeq += 1
-            let card = CountdownCardSnapshot(
-                id: id,
-                key: key,
-                accountTag: accountTag,
-                isPushed: true,
-                content: content,
-                appliedStamp: content.stamp,
-                staleWallMs: staleWallMs,
-                drawn: drawn,
-                drawnWallMs: wallNow,
-                isStaleAtDraw: staleWallMs.map { wallNow >= $0 } ?? false
-            )
-            cardsByID[id] = card
-            return (card, emitOrBufferLocked(.started(card)))
+        return withLockedEmission { s in
+            let id = "push-\(s.nextCardSeq)"; s.nextCardSeq += 1
+            let card = makeCard(id: id, key: key, accountTag: accountTag, isPushed: true, content: content, appliedStamp: content.stamp, staleWallMs: staleWallMs, wallNow: wallNow)
+            s.cardsByID[id] = card; return (card, [.started(card)])
         }
-        for cont in targets { cont.yield(.started(card)) }
-        return card
     }
 
-    func deliverChannelContent(
-        key: String,
-        content: CountdownCardContent,
-        staleWallMs: UInt64?,
-        end: Bool = false
-    ) {
+    func deliverChannelContent(key: String, content: CountdownCardContent, staleWallMs: UInt64?, end: Bool = false) {
         let wallNow = clock.wallNowMs()
-        let drawn = recordStore.renderCard(for: key, wallNowMs: wallNow, staleWallMs: staleWallMs)
-        let toYield = lock.withLock { () -> [(CountdownActivityEvent, [AsyncStream<CountdownActivityEvent>.Continuation])] in
-            var emitted: [(CountdownActivityEvent, [AsyncStream<CountdownActivityEvent>.Continuation])] = []
-            for (id, existing) in cardsByID where existing.isPushed && existing.key == key {
-                guard content.stamp >= existing.appliedStamp else { continue }
+        withLockedEmission { s in
+            var events: [CountdownActivityEvent] = []
+            for (id, existing) in s.cardsByID where existing.isPushed && existing.key == key && content.stamp >= existing.appliedStamp {
                 if end {
-                    cardsByID.removeValue(forKey: id)
-                    let event = CountdownActivityEvent.stateChanged(cardID: id, key: key, dismissedOrEnded: true)
-                    let targets = emitOrBufferLocked(event)
-                    if !targets.isEmpty { emitted.append((event, targets)) }
+                    s.cardsByID.removeValue(forKey: id)
+                    events.append(.stateChanged(cardID: id, key: key, dismissedOrEnded: true))
                 } else {
                     var updated = existing
-                    updated.content = content
-                    updated.appliedStamp = content.stamp
-                    updated.staleWallMs = staleWallMs
-                    updated.drawn = drawn
-                    updated.drawnWallMs = wallNow
-                    updated.isStaleAtDraw = staleWallMs.map { wallNow >= $0 } ?? false
-                    cardsByID[id] = updated
-                    let event = CountdownActivityEvent.contentUpdated(updated)
-                    let targets = emitOrBufferLocked(event)
-                    if !targets.isEmpty { emitted.append((event, targets)) }
+                    updated.content = content; updated.appliedStamp = content.stamp; updated.staleWallMs = staleWallMs
+                    redraw(&updated, wallNow: wallNow); s.cardsByID[id] = updated
+                    events.append(.contentUpdated(updated))
                 }
             }
-            return emitted
-        }
-        for (event, targets) in toYield {
-            for cont in targets { cont.yield(event) }
+            return ((), events)
         }
     }
 
-    @discardableResult
-    func swipe(cardID: String) -> Bool {
-        let (event, targets) = lock.withLock { () -> (CountdownActivityEvent?, [AsyncStream<CountdownActivityEvent>.Continuation]) in
-            guard let removed = cardsByID.removeValue(forKey: cardID) else { return (nil, []) }
-            let ev = CountdownActivityEvent.stateChanged(cardID: cardID, key: removed.key, dismissedOrEnded: true)
-            return (ev, emitOrBufferLocked(ev))
+    @discardableResult func swipe(cardID: String) -> Bool {
+        withLockedEmission { s in
+            guard let card = s.cardsByID.removeValue(forKey: cardID) else { return (false, []) }
+            return (true, [.stateChanged(cardID: cardID, key: card.key, dismissedOrEnded: true)])
         }
-        guard let event else { return false }
-        for cont in targets { cont.yield(event) }
-        return true
     }
 
     func setActivitiesEnabled(_ value: Bool) {
-        let toYield = lock.withLock { () -> [(CountdownActivityEvent, [AsyncStream<CountdownActivityEvent>.Continuation])] in
-            enabled = value
-            var emitted: [(CountdownActivityEvent, [AsyncStream<CountdownActivityEvent>.Continuation])] = []
-            if !value {
-                let removed = Array(cardsByID.values)
-                cardsByID.removeAll()
-                for card in removed {
-                    let ev = CountdownActivityEvent.stateChanged(cardID: card.id, key: card.key, dismissedOrEnded: true)
-                    let targets = emitOrBufferLocked(ev)
-                    if !targets.isEmpty { emitted.append((ev, targets)) }
-                }
+        withLockedEmission { s in
+            s.enabled = value
+            var events = value ? [] : s.cardsByID.values.map { CountdownActivityEvent.stateChanged(cardID: $0.id, key: $0.key, dismissedOrEnded: true) }
+            if !value { s.cardsByID.removeAll() }
+            events.append(.enablementChanged(value)); return ((), events)
+        }
+    }
+
+    func seedCard(_ card: CountdownCardSnapshot) { state.withLock { $0.cardsByID[card.id] = card } }
+    func liveSnapshot() -> [CountdownCardSnapshot] { state.withLock { $0.cardsByID.values.sorted { $0.id < $1.id } } }
+    func orphanPendingContinuations() { calls.failAll(removingEntries: false, error: FakeError.orphaned) }
+    func reboot() { state.withLock { $0.cardsByID.removeAll() }; calls.failAll(removingEntries: true, error: FakeError.orphaned) }
+
+    private func makeCard(
+        id: String, key: String, accountTag: String?, isPushed: Bool,
+        content: CountdownCardContent, appliedStamp: Int64, staleWallMs: UInt64?, wallNow: UInt64
+    ) -> CountdownCardSnapshot {
+        var card = CountdownCardSnapshot(id: id, key: key, accountTag: accountTag, isPushed: isPushed, content: content, appliedStamp: appliedStamp, staleWallMs: staleWallMs)
+        redraw(&card, wallNow: wallNow); return card
+    }
+
+    private func redraw(_ card: inout CountdownCardSnapshot, wallNow: UInt64) {
+        card.drawn = recordStore.renderCard(for: card.key, wallNowMs: wallNow, staleWallMs: card.staleWallMs)
+        card.drawnWallMs = wallNow; card.isStaleAtDraw = card.staleWallMs.map { wallNow >= $0 } ?? false
+    }
+
+    @discardableResult private func withLockedEmission<T>(_ body: (inout State) -> (T, [CountdownActivityEvent])) -> T {
+        let (value, emitted) = state.withLock { s -> (T, Emitted) in
+            let (v, events) = body(&s); var out: Emitted = []
+            for event in events {
+                if s.deferEvents { s.bufferedEvents.append(event); continue }
+                if s.dropNextEvent { s.dropNextEvent = false; continue }
+                let targets = Array(s.streams.values); if !targets.isEmpty { out.append((event, targets)) }
             }
-            let ev = CountdownActivityEvent.enablementChanged(value)
-            let targets = emitOrBufferLocked(ev)
-            if !targets.isEmpty { emitted.append((ev, targets)) }
-            return emitted
+            return (v, out)
         }
-        for (event, targets) in toYield {
-            for cont in targets { cont.yield(event) }
-        }
-    }
-
-    func seedCard(_ card: CountdownCardSnapshot) {
-        lock.withLock { cardsByID[card.id] = card }
-    }
-
-    func liveSnapshot() -> [CountdownCardSnapshot] {
-        lock.withLock { Array(cardsByID.values).sorted { $0.id < $1.id } }
-    }
-
-    func reboot() {
-        let orphaned = lock.withLock { () -> [ContinuationBox] in
-            cardsByID.removeAll()
-            let boxes = pendingCalls.compactMap(\.continuation)
-            pendingCalls.removeAll()
-            return boxes
-        }
-        for box in orphaned { Self.fail(box, with: FakeError.orphaned) }
-    }
-
-    /// Simulates process death: resumes all suspended in-process continuations with `.orphaned`
-    /// while leaving queued ActivityKit calls intact so they still land after restart.
-    func orphanPendingContinuations() {
-        let orphaned = lock.withLock { () -> [ContinuationBox] in
-            var boxes: [ContinuationBox] = []
-            for idx in pendingCalls.indices {
-                if let box = pendingCalls[idx].continuation {
-                    pendingCalls[idx].continuation = nil
-                    boxes.append(box)
-                }
-            }
-            return boxes
-        }
-        for box in orphaned { Self.fail(box, with: FakeError.orphaned) }
-    }
-
-    // MARK: Private Helpers
-
-    private func applyStartLocked(_ request: CountdownActivityStartRequest) throws -> CountdownCardSnapshot {
-        if _failNextStart {
-            _failNextStart = false
-            throw FakeError.startFailed
-        }
-        if _failNextCall {
-            _failNextCall = false
-            throw FakeError.startFailed
-        }
-        guard enabled, !_refuseStarts else {
-            throw FakeError.startFailed
-        }
-        let wallNow = clock.wallNowMs()
-        let wallSec = Int64(clamping: wallNow / 1_000)
-        let id = "local-\(nextCardSeq)"
-        nextCardSeq += 1
-        let drawn = recordStore.renderCard(for: request.key, wallNowMs: wallNow, staleWallMs: request.staleWallMs)
-        let card = CountdownCardSnapshot(
-            id: id,
-            key: request.key,
-            accountTag: request.accountTag,
-            isPushed: false,
-            content: CountdownCardContent(endServerMs: request.endServerMs, zero: false, stamp: request.initialStamp),
-            appliedStamp: wallSec,
-            staleWallMs: request.staleWallMs,
-            drawn: drawn,
-            drawnWallMs: wallNow,
-            isStaleAtDraw: wallNow >= request.staleWallMs
-        )
-        cardsByID[id] = card
-        return card
-    }
-
-    private func applyUpdateLocked(
-        cardID: String,
-        content: CountdownCardContent,
-        staleWallMs: UInt64?,
-        timestampSeconds: Int64
-    ) throws -> CountdownCardSnapshot? {
-        if _failNextCall {
-            _failNextCall = false
-            throw FakeError.updateFailed
-        }
-        guard var card = cardsByID[cardID] else { return nil }
-        if timestampSeconds >= card.appliedStamp {
-            if !card.isPushed {
-                card.content = content
-            }
-            card.appliedStamp = timestampSeconds
-            if let staleWallMs { card.staleWallMs = staleWallMs }
-            let wallNow = clock.wallNowMs()
-            card.drawn = recordStore.renderCard(for: card.key, wallNowMs: wallNow, staleWallMs: card.staleWallMs)
-            card.drawnWallMs = wallNow
-            card.isStaleAtDraw = card.staleWallMs.map { wallNow >= $0 } ?? false
-            cardsByID[cardID] = card
-        }
-        return card
-    }
-
-    private func applyEndLocked(cardID: String, timestampSeconds: Int64) throws {
-        if _failNextCall {
-            _failNextCall = false
-            throw FakeError.endFailed
-        }
-        _ = timestampSeconds
-        cardsByID.removeValue(forKey: cardID)
-    }
-
-    private func emitOrBufferLocked(_ event: CountdownActivityEvent) -> [AsyncStream<CountdownActivityEvent>.Continuation] {
-        if _deferEvents {
-            bufferedEvents.append(event)
-            return []
-        }
-        if _dropNextEvent {
-            _dropNextEvent = false
-            return []
-        }
-        return Array(streamContinuations.values)
-    }
-
-    private func popReadyWaitersLocked() -> [CheckedContinuation<Void, Never>] {
-        var ready: [CheckedContinuation<Void, Never>] = []
-        var remaining: [(minCount: Int, continuation: CheckedContinuation<Void, Never>)] = []
-        for waiter in callWaiters {
-            if pendingCalls.count >= waiter.minCount {
-                ready.append(waiter.continuation)
-            } else {
-                remaining.append(waiter)
-            }
-        }
-        callWaiters = remaining
-        return ready
-    }
-
-    private static func fail(_ box: ContinuationBox, with error: any Error) {
-        switch box {
-        case .start(let c): c.resume(throwing: error)
-        case .update(let c): c.resume(throwing: error)
-        case .end(let c): c.resume(throwing: error)
-        }
+        for (event, targets) in emitted { targets.forEach { $0.yield(event) } }
+        return value
     }
 }
 
@@ -1113,202 +483,89 @@ final class FakeActivityKit: ActivityKitLike, @unchecked Sendable {
 final class FakeFactsSource: CountdownFactsSource, @unchecked Sendable {
     typealias AnswerHandler = @Sendable (CountdownAnswer?, String, Bool, inout CountdownFactsSnapshot) -> CountdownAnswerOutcome
 
-    private let lock = NSLock()
-    private var state: CountdownFactsSnapshot
-    private var customAnswerHandler: AnswerHandler?
-    private var _recordedAnswers: [(answer: CountdownAnswer?, key: String, fromRow: Bool)] = []
-    private var _catchUpRequests = 0
-    private var _signOutCompletions: [String] = []
-
-    var recordedAnswers: [(answer: CountdownAnswer?, key: String, fromRow: Bool)] { lock.withLock { _recordedAnswers } }
-    var catchUpRequests: Int { lock.withLock { _catchUpRequests } }
-    var signOutCompletions: [String] { lock.withLock { _signOutCompletions } }
-
-    init(initial: CountdownFactsSnapshot = CountdownFactsSnapshot()) {
-        self.state = initial
+    private struct State {
+        var snapshot: CountdownFactsSnapshot, customAnswerHandler: AnswerHandler?
+        var recordedAnswers: [(answer: CountdownAnswer?, key: String, fromRow: Bool)] = []
+        var catchUpRequests = 0, signOutCompletions: [String] = []
     }
 
-    func snapshot() async -> CountdownFactsSnapshot {
-        lock.withLock { state }
-    }
+    private let state: Locked<State>
+    init(initial: CountdownFactsSnapshot = CountdownFactsSnapshot()) { self.state = Locked(State(snapshot: initial)) }
 
-    func saveLocalState(_ local: CountdownLocalState, for key: String, accountTag: String?) async {
-        _ = accountTag
-        lock.withLock { state.localByKey[key] = local }
-    }
+    var recordedAnswers: [(answer: CountdownAnswer?, key: String, fromRow: Bool)] { state.withLock { $0.recordedAnswers } }
+    var catchUpRequests: Int { state.withLock { $0.catchUpRequests } }
+    var signOutCompletions: [String] { state.withLock { $0.signOutCompletions } }
 
+    func snapshot() async -> CountdownFactsSnapshot { currentSnapshot() }
+    func saveLocalState(_ local: CountdownLocalState, for key: String, accountTag: String?) async { setLocalState(local, for: key) }
     func setSignOutOpen(for accountTag: String) async {
-        lock.withLock {
-            state.signOutOpenForAccountTag = accountTag
-            if state.signedInAccountTag == accountTag {
-                state.signedInAccountTag = nil
-            }
-        }
+        state.withLock { $0.snapshot.signOutOpenForAccountTag = accountTag; if $0.snapshot.signedInAccountTag == accountTag { $0.snapshot.signedInAccountTag = nil } }
     }
-
     func completeSignOut(for accountTag: String) async {
-        lock.withLock {
-            if state.signOutOpenForAccountTag == accountTag {
-                state.signOutOpenForAccountTag = nil
-            }
-            _signOutCompletions.append(accountTag)
-        }
+        state.withLock { if $0.snapshot.signOutOpenForAccountTag == accountTag { $0.snapshot.signOutOpenForAccountTag = nil }; $0.signOutCompletions.append(accountTag) }
     }
-
     func recordAnswer(_ answer: CountdownAnswer?, for key: String, fromRow: Bool) async -> CountdownAnswerOutcome {
-        lock.withLock {
-            _recordedAnswers.append((answer: answer, key: key, fromRow: fromRow))
-            if let handler = customAnswerHandler {
-                return handler(answer, key, fromRow, &state)
-            }
-            guard var fold = state.foldsByKey[key], fold.held, fold.state == .running,
-                  !fold.senderBlocked, fold.member, !fold.deleted, !fold.void
-            else {
-                return .ignoredNotAnswerable
-            }
-            fold.effectiveAnswer = answer
-            fold.selectionAnswer = answer
-            if answer?.asksForReminder == true {
-                fold.isSuppressed = false
-            }
-            state.foldsByKey[key] = fold
-            return .accepted
+        state.withLock { s in
+            s.recordedAnswers.append((answer, key, fromRow))
+            if let handler = s.customAnswerHandler { return handler(answer, key, fromRow, &s.snapshot) }
+            guard var fold = s.snapshot.foldsByKey[key], fold.held, fold.state == .running,
+                  !fold.senderBlocked, fold.member, !fold.deleted, !fold.void else { return .ignoredNotAnswerable }
+            fold.effectiveAnswer = answer; fold.selectionAnswer = answer
+            if answer?.asksForReminder == true { fold.isSuppressed = false }
+            s.snapshot.foldsByKey[key] = fold; return .accepted
         }
     }
+    func requestCatchUp() async { state.withLock { $0.catchUpRequests += 1 } }
 
-    func requestCatchUp() async {
-        lock.withLock { _catchUpRequests += 1 }
-    }
-
-    // MARK: Synchronous Test Helpers
-
-    func mutate(_ body: (inout CountdownFactsSnapshot) -> Void) {
-        lock.withLock { body(&state) }
-    }
-
-    func setAnswerHandler(_ handler: AnswerHandler?) {
-        lock.withLock { customAnswerHandler = handler }
-    }
-
-    func currentSnapshot() -> CountdownFactsSnapshot {
-        lock.withLock { state }
-    }
-
-    func localState(for key: String) -> CountdownLocalState {
-        lock.withLock { state.localByKey[key] ?? CountdownLocalState() }
-    }
-
-    func setFold(_ fold: CountdownFoldSnapshot) {
-        lock.withLock { state.foldsByKey[fold.key] = fold }
-    }
-
-    func removeFold(for key: String) {
-        lock.withLock { state.foldsByKey.removeValue(forKey: key) }
-    }
-
-    func setLocalState(_ local: CountdownLocalState, for key: String) {
-        lock.withLock { state.localByKey[key] = local }
-    }
-
-    func incrementDrains() {
-        lock.withLock { state.drainsCompleted += 1 }
-    }
+    func mutate(_ body: (inout CountdownFactsSnapshot) -> Void) { state.withLock { body(&$0.snapshot) } }
+    func setAnswerHandler(_ handler: AnswerHandler?) { state.withLock { $0.customAnswerHandler = handler } }
+    func currentSnapshot() -> CountdownFactsSnapshot { state.withLock { $0.snapshot } }
+    func localState(for key: String) -> CountdownLocalState { state.withLock { $0.snapshot.localByKey[key] ?? CountdownLocalState() } }
+    func setFold(_ fold: CountdownFoldSnapshot) { state.withLock { $0.snapshot.foldsByKey[fold.key] = fold } }
+    func setLocalState(_ local: CountdownLocalState, for key: String) { state.withLock { $0.snapshot.localByKey[key] = local } }
 }
 
 /// Complete deterministic test harness wiring `CountdownEffectsRunner` to all 5 fakes and
 /// supporting simulated process crash + relaunch.
 final class FakeCountdownEnvironment: @unchecked Sendable {
-    let clock: FakeClock
-    let recordStore: FakeRecordStore
-    let notifications: FakeNotificationCenter
-    let activityKit: FakeActivityKit
-    let facts: FakeFactsSource
-    let config: CountdownEffectsConfig
-
-    private let rulesLock = NSLock()
-    private var _rulesHit: [String] = []
-
+    let clock: FakeClock, recordStore: FakeRecordStore, notifications: FakeNotificationCenter
+    let activityKit: FakeActivityKit, facts: FakeFactsSource, config: CountdownEffectsConfig
+    private let rules: Locked<[String]>
+    private let makeRunner: @Sendable (CountdownEffectLock) -> CountdownEffectsRunner
     private(set) var lock: CountdownEffectLock
     private(set) var runner: CountdownEffectsRunner
 
     init(
-        accountTag: String? = "acctA",
-        serverNowMs: UInt64 = 10_000_000,
-        sampled: Bool = true,
-        config: CountdownEffectsConfig = .default,
-        lockDirectory: URL? = nil
+        accountTag: String? = "acctA", serverNowMs: UInt64 = 10_000_000, sampled: Bool = true,
+        config: CountdownEffectsConfig = .default, lockDirectory: URL? = nil
     ) {
-        let clock = FakeClock(serverNowMs: serverNowMs, sampled: sampled)
-        let recordStore = FakeRecordStore()
+        let clock = FakeClock(serverNowMs: serverNowMs, sampled: sampled), recordStore = FakeRecordStore()
         let notifications = FakeNotificationCenter(clock: clock, dueWindowMs: config.dueWindowMs)
         let activityKit = FakeActivityKit(clock: clock, recordStore: recordStore)
-        let facts = FakeFactsSource(
-            initial: CountdownFactsSnapshot(
-                signedInAccountTag: accountTag,
-                isForeground: true,
-                drainsCompleted: 1
-            )
-        )
+        let facts = FakeFactsSource(initial: CountdownFactsSnapshot(signedInAccountTag: accountTag, isForeground: true, drainsCompleted: 1))
         let effectLock = CountdownEffectLock(lockDirectory: lockDirectory)
-
-        self.clock = clock
-        self.recordStore = recordStore
-        self.notifications = notifications
-        self.activityKit = activityKit
-        self.facts = facts
-        self.config = config
-        self.lock = effectLock
-        self.runner = CountdownEffectsRunner(
-            notifications: notifications,
-            activityKit: activityKit,
-            recordStore: recordStore,
-            clock: clock,
-            lock: effectLock,
-            facts: facts,
-            config: config,
-            scheduleBoundaryTimer: false
-        )
-        // Re-bind runner with rule recorder now that `self` is fully initialized.
-        self.runner = makeRunner(lock: effectLock)
+        let rules = Locked<[String]>([])
+        let factory: @Sendable (CountdownEffectLock) -> CountdownEffectsRunner = { lock in
+            CountdownEffectsRunner(
+                notifications: notifications, activityKit: activityKit, recordStore: recordStore,
+                clock: clock, lock: lock, facts: facts, config: config, scheduleBoundaryTimer: false,
+                onRuleHit: { rule in rules.withLock { $0.append(rule) } }
+            )
+        }
+        self.clock = clock; self.recordStore = recordStore; self.notifications = notifications
+        self.activityKit = activityKit; self.facts = facts; self.config = config
+        self.rules = rules; self.lock = effectLock; self.makeRunner = factory
+        self.runner = factory(effectLock)
     }
 
-    var rulesHit: [String] {
-        rulesLock.withLock { _rulesHit }
-    }
+    var rulesHit: [String] { rules.withLock { $0 } }
+    func clearRulesHit() { rules.withLock { $0.removeAll() } }
 
-    func clearRulesHit() {
-        rulesLock.withLock { _rulesHit.removeAll() }
-    }
-
-    /// Simulates an abrupt process crash: stops the running actor (dropping all in-memory runner
-    /// state), orphans in-flight port continuations while leaving OS queues intact, replaces the
-    /// in-process lock, and returns a fresh `CountdownEffectsRunner` over the same durable state.
-    @discardableResult
-    func simulateProcessCrash(lockDirectory: URL? = nil) async -> CountdownEffectsRunner {
+    @discardableResult func simulateProcessCrash(lockDirectory: URL? = nil) async -> CountdownEffectsRunner {
         await runner.stop()
-        notifications.orphanPendingContinuations()
-        activityKit.orphanPendingContinuations()
-        let freshLock = CountdownEffectLock(lockDirectory: lockDirectory)
-        let freshRunner = makeRunner(lock: freshLock)
-        lock = freshLock
-        runner = freshRunner
-        return freshRunner
-    }
-
-    private func makeRunner(lock: CountdownEffectLock) -> CountdownEffectsRunner {
-        CountdownEffectsRunner(
-            notifications: notifications,
-            activityKit: activityKit,
-            recordStore: recordStore,
-            clock: clock,
-            lock: lock,
-            facts: facts,
-            config: config,
-            scheduleBoundaryTimer: false,
-            onRuleHit: { [weak self] rule in
-                guard let self else { return }
-                self.rulesLock.withLock { self._rulesHit.append(rule) }
-            }
-        )
+        notifications.orphanPendingContinuations(); activityKit.orphanPendingContinuations()
+        lock = CountdownEffectLock(lockDirectory: lockDirectory)
+        runner = makeRunner(lock)
+        return runner
     }
 }

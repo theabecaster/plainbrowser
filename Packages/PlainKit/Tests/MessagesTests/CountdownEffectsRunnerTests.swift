@@ -10,51 +10,32 @@ import Testing
     static let nowMs: UInt64 = 10_000_000
 
     static func sampleFold(
-        key: String = "k1",
-        conversationID: String = "c1",
-        label: String = "I'm on",
-        endServerMs: UInt64 = nowMs + 600_000,
-        answer: CountdownAnswer? = .going,
-        isHidden: Bool = false
+        key: String = "k1", conversationID: String = "c1", label: String = "I'm on",
+        endServerMs: UInt64 = nowMs + 600_000, answer: CountdownAnswer? = .going, isHidden: Bool = false
     ) -> CountdownFoldSnapshot {
         CountdownFoldSnapshot(
-            key: key,
-            conversationID: conversationID,
-            messageID: "m-" + key,
-            thread: "t1",
-            title: "Ana",
-            senderName: "Ana",
-            senderAccountID: "s1",
-            isGroup: false,
-            label: label,
-            seq: 7,
-            startServerMs: nowMs - 60_000,
-            endServerMs: endServerMs,
-            state: .running,
-            held: true,
-            void: false,
-            member: true,
-            deleted: false,
-            isMine: false,
-            provisional: false,
-            senderLeft: false,
-            goingNames: ["Leo"],
-            effectiveAnswer: answer,
-            selectionAnswer: answer,
-            isHidden: isHidden,
-            isMuted: false,
-            senderBlocked: false,
-            isSuppressed: false,
-            historyIncomplete: false
+            key: key, conversationID: conversationID, messageID: "m-" + key, thread: "t1",
+            title: "Ana", senderName: "Ana", senderAccountID: "s1", isGroup: false, label: label,
+            seq: 7, startServerMs: nowMs - 60_000, endServerMs: endServerMs, state: .running,
+            held: true, void: false, member: true, deleted: false, isMine: false, provisional: false,
+            senderLeft: false, goingNames: ["Leo"], effectiveAnswer: answer, selectionAnswer: answer,
+            isHidden: isHidden, isMuted: false, senderBlocked: false, isSuppressed: false, historyIncomplete: false
         )
+    }
+
+    static func makeEnv(
+        config: CountdownEffectsConfig = .default, fold: CountdownFoldSnapshot = sampleFold()
+    ) -> FakeCountdownEnvironment {
+        let env = FakeCountdownEnvironment(accountTag: Self.account, serverNowMs: Self.nowMs, config: config)
+        env.facts.setFold(fold)
+        return env
     }
 
     /// 1. A serial pass arms an account-tagged reminder, writes the App Group record, starts and
     /// verifies a local Live Activity, and schedules the next boundary.
     @Test func passArmsReminderAndStartsLocalCard() async throws {
-        let env = FakeCountdownEnvironment(accountTag: Self.account, serverNowMs: Self.nowMs)
         let fold = Self.sampleFold()
-        env.facts.setFold(fold)
+        let env = Self.makeEnv(fold: fold)
 
         await env.runner.runPassAndWait()
 
@@ -79,8 +60,7 @@ import Testing
     /// 2. Can't removes the pending reminder at once without the lock, ends the live card first,
     /// writes the durable stop mark, and cleans up the App Group record.
     @Test func cantRemovesAtOnceAndEndsCard() async {
-        let env = FakeCountdownEnvironment(accountTag: Self.account, serverNowMs: Self.nowMs)
-        env.facts.setFold(Self.sampleFold())
+        let env = Self.makeEnv()
         await env.runner.runPassAndWait()
         #expect(env.notifications.pendingSnapshot().count == 1)
         #expect(env.activityKit.liveSnapshot().count == 1)
@@ -101,8 +81,7 @@ import Testing
     /// 3. R5: when a local card start is in flight, Can't removes the reminder at once without the
     /// lock, queues behind the start in `waiting`, and ends the card as soon as the start finishes.
     @Test func localStartInFlightMakesCantWaitR5() async {
-        let env = FakeCountdownEnvironment(accountTag: Self.account, serverNowMs: Self.nowMs)
-        env.facts.setFold(Self.sampleFold())
+        let env = Self.makeEnv()
         env.activityKit.deferCalls = true
 
         // Start a pass: reminder arms immediately, then local card start suspends in FakeActivityKit.
@@ -142,40 +121,36 @@ import Testing
         let tempDir = FileManager.default.temporaryDirectory.appending(path: "plain-cd-lock-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: tempDir) }
         let directLock = CountdownEffectLock(lockDirectory: tempDir)
+        let directKey = CountdownEffectLock.lockKey(accountTag: Self.account, key: "k1")
         let entered = AsyncStream<Void>.makeStream()
         let release = AsyncStream<Void>.makeStream()
         let holder = Task {
-            try await directLock.withLock(accountTag: Self.account, key: "k1") {
+            try await directLock.withLock(key: directKey) {
                 entered.continuation.yield()
                 for await _ in release.stream { break }
             }
         }
         for await _ in entered.stream { break }
-        #expect(directLock.isLocked(key: CountdownEffectLock.lockKey(accountTag: Self.account, key: "k1")))
+        #expect(directLock.isLocked(key: directKey))
         await #expect(throws: CountdownEffectLock.Failure.timedOut) {
-            try await directLock.withLock(accountTag: Self.account, key: "k1", deadlineMs: 25) {}
+            try await directLock.withLock(key: directKey, deadlineMs: 25) {}
         }
         release.continuation.yield()
         release.continuation.finish()
         try await holder.value
-        #expect(!directLock.isLocked(key: CountdownEffectLock.lockKey(accountTag: Self.account, key: "k1")))
+        #expect(!directLock.isLocked(key: directKey))
 
         // Runner lock deadline path: stalled remAdd holds the lock; Can't hits 13.7.stopDeadline.
         var fastConfig = CountdownEffectsConfig.default
         fastConfig.stopFastPathDeadlineMs = 30
-        let env = FakeCountdownEnvironment(accountTag: Self.account, serverNowMs: Self.nowMs, config: fastConfig)
         let fold = Self.sampleFold()
-        env.facts.setFold(fold)
+        let env = Self.makeEnv(config: fastConfig, fold: fold)
 
         // Seed a verified live card so Can't must also end it while the lock is stalled by remAdd.
         let seededCard = CountdownCardSnapshot(
-            id: "local-seeded",
-            key: "k1",
-            accountTag: Self.account,
-            isPushed: false,
+            id: "local-seeded", key: "k1", accountTag: Self.account, isPushed: false,
             content: CountdownCardContent(endServerMs: fold.endServerMs, zero: false, stamp: 10_060),
-            appliedStamp: 10_060,
-            staleWallMs: fold.endServerMs
+            appliedStamp: 10_060, staleWallMs: fold.endServerMs
         )
         env.activityKit.seedCard(seededCard)
         env.facts.setLocalState(
@@ -211,9 +186,8 @@ import Testing
     /// 5. Process crash drops runner/lock in-memory state; relaunch recovers via `reconciled` even
     /// when iOS delays showing the ring in the delivered list.
     @Test func processCrashAndDelayedRingRecoverOnLaunch() async {
-        let env = FakeCountdownEnvironment(accountTag: Self.account, serverNowMs: Self.nowMs)
         let fold = Self.sampleFold()
-        env.facts.setFold(fold)
+        let env = Self.makeEnv(fold: fold)
         await env.runner.runPassAndWait()
 
         let reqID = CountdownEffects.reminderID(accountTag: Self.account, key: "k1")
@@ -245,9 +219,7 @@ import Testing
     /// 6. Exercises fake failure and event-drop/reorder knobs (`failNextAdd`, `failNextStart`,
     /// `dropNextEvent`, `deferEvents`/`reorderEvent`).
     @Test func fakeFailureAndEventKnobsBehaveDeterministically() async {
-        let env = FakeCountdownEnvironment(accountTag: Self.account, serverNowMs: Self.nowMs)
-        let fold = Self.sampleFold()
-        env.facts.setFold(fold)
+        let env = Self.makeEnv()
 
         // Fail both add and start on the first pass; foreground clears startRefused and recovers.
         env.notifications.failNextAdd = true
@@ -269,14 +241,12 @@ import Testing
         let stream = env.activityKit.events()
         env.activityKit.deferEvents = true
         let c1 = env.activityKit.deliverPushToStart(
-            accountTag: Self.account,
-            key: "k2",
+            accountTag: Self.account, key: "k2",
             content: CountdownCardContent(endServerMs: Self.nowMs + 300_000, zero: false, stamp: 10),
             staleWallMs: Self.nowMs + 300_000
         )
         let c2 = env.activityKit.deliverPushToStart(
-            accountTag: Self.account,
-            key: "k3",
+            accountTag: Self.account, key: "k3",
             content: CountdownCardContent(endServerMs: Self.nowMs + 400_000, zero: false, stamp: 11),
             staleWallMs: Self.nowMs + 400_000
         )

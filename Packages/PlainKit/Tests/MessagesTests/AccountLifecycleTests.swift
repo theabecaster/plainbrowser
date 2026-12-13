@@ -7143,7 +7143,8 @@ import Testing
         }
         try await eventually("A photo synced before restart") {
             let syncing = await phone.engine.profileSyncing
-            return !syncing && await phone.probe.profile.photoJPEG == photoA
+            let photo = await phone.probe.profile.photoJPEG
+            return !syncing && photo == photoA
         }
         let initialStore = try #require(await phone.engine.store)
         try await initialStore.write { db in

@@ -2068,9 +2068,9 @@ import WebEngine
 
     /// The background guard and per-scene notification are covered by
     /// `MessagesButtonTapsTests.testLeavingTheAppMidWay` (`away`). Under a loaded parallel run a
-    /// slide can end before the settle; the test then requires that at least one of the two was
-    /// settled in flight.
-    @Test func settleSidePaneEndsAnInFlightOpenAndClose() throws {
+    /// slide can end before the settle, so each direction is retried up to 5 times until caught in
+    /// flight.
+    @Test func settleSidePaneEndsAnInFlightOpenAndClose() async throws {
         let browser = try Self.makeBrowser()
         let window = Self.makeWindow(frame: CGRect(x: 0, y: 0, width: 951, height: 669))
         browser.traitOverrides.horizontalSizeClass = .regular
@@ -2090,27 +2090,44 @@ import WebEngine
         #expect(browser.duo.layout?.sidePaneAvailable == true)
 
         // 1. Opening animated leaves the slide in flight; settling puts it open.
-        #expect(browser.openSidePane(.history, cause: .user))
-        let paneView = try #require(browser.sidePaneUI.controller?.view)
-        #expect(browser.sidePaneUI.isRequested)
-        let openInFlight = browser.sidePaneUI.isAnimating
-
-        browser.settleSidePane()
-        #expect(!browser.sidePaneUI.isAnimating)
-        #expect(!paneView.isHidden)
-        #expect(paneView.transform == .identity)
+        var openSeen = false
+        for _ in 0..<5 {
+            #expect(browser.openSidePane(.history, cause: .user))
+            #expect(browser.sidePaneUI.isRequested)
+            if browser.sidePaneUI.isAnimating {
+                browser.settleSidePane()
+                let paneView = try #require(browser.sidePaneUI.controller?.view)
+                #expect(!browser.sidePaneUI.isAnimating)
+                #expect(!paneView.isHidden)
+                #expect(paneView.transform == .identity)
+                openSeen = true
+                break
+            }
+            browser.closeSidePane(animated: false, cause: .user)
+            // Yield the main actor so parallel work ending the slide early can change between tries.
+            try await Task.sleep(for: .milliseconds(200))
+        }
+        #expect(openSeen, "an animated open was caught in flight and settled within 5 tries")
 
         // 2. Closing animated leaves the slide in flight; settling puts it hidden.
-        #expect(browser.closeSidePane(animated: true, cause: .user))
-        #expect(!browser.sidePaneUI.isRequested)
-        let closeInFlight = browser.sidePaneUI.isAnimating
-
-        browser.settleSidePane()
-        #expect(!browser.sidePaneUI.isAnimating)
-        #expect(paneView.isHidden)
-        #expect(paneView.transform == .identity)
-
-        #expect(openInFlight || closeInFlight, "at least one slide was still in flight when settled, so the settle was exercised")
+        let paneView = try #require(browser.sidePaneUI.controller?.view)
+        var closeSeen = false
+        for _ in 0..<5 {
+            #expect(browser.closeSidePane(animated: true, cause: .user))
+            #expect(!browser.sidePaneUI.isRequested)
+            if browser.sidePaneUI.isAnimating {
+                browser.settleSidePane()
+                #expect(!browser.sidePaneUI.isAnimating)
+                #expect(paneView.isHidden)
+                #expect(paneView.transform == .identity)
+                closeSeen = true
+                break
+            }
+            browser.openSidePane(.history, cause: .user)
+            browser.settleSidePane()
+            try await Task.sleep(for: .milliseconds(200))
+        }
+        #expect(closeSeen, "an animated close was caught in flight and settled within 5 tries")
     }
 
     // MARK: Helpers

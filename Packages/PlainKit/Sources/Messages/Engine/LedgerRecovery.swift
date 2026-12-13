@@ -29,6 +29,12 @@ enum RecoverableLedgerFile: String, Sendable {
     var damagedFileName: String {
         "\(rawValue).damaged"
     }
+
+    /// Content-free recovery-in-progress marker persisted before step 2's rename and removed only
+    /// after step 5 completes, so an interrupted recovery resumes from the `.damaged` copy.
+    var recoveryMarkerFileName: String {
+        "ledger-recovery-\(rawValue)"
+    }
 }
 
 extension MessagesEngine {
@@ -36,6 +42,35 @@ extension MessagesEngine {
 
     var ledgerDamageCountURL: URL? {
         config.directory?.appending(path: Self.ledgerDamageCountFileName)
+    }
+
+    func ledgerRecoveryMarkerURL(for file: RecoverableLedgerFile) -> URL? {
+        config.directory?.appending(path: file.recoveryMarkerFileName)
+    }
+
+    func ledgerRecoveryMarkerState(_ file: RecoverableLedgerFile) -> ThreeWayRead<FileStat> {
+        guard let url = ledgerRecoveryMarkerURL(for: file) else { return .absent }
+        return FileRead.stat(at: url)
+    }
+
+    private func writeLedgerRecoveryMarker(_ file: RecoverableLedgerFile) throws {
+        guard let url = ledgerRecoveryMarkerURL(for: file), let directory = config.directory else { return }
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try Data([1]).write(to: url, options: [.atomic])
+        #if os(iOS)
+        try? FileManager.default.setAttributes(
+            [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication],
+            ofItemAtPath: url.path
+        )
+        #endif
+    }
+
+    private func removeLedgerRecoveryMarker(_ file: RecoverableLedgerFile) throws {
+        guard let url = ledgerRecoveryMarkerURL(for: file) else { return }
+        try FileRead.removeIfPresent(at: url)
+        guard case .absent = FileRead.stat(at: url) else {
+            throw CocoaError(.fileWriteUnknown)
+        }
     }
 
     /// Logs one content-free line for a damaged-ledger recovery step (file constant, step name,
@@ -146,10 +181,14 @@ extension MessagesEngine {
     }
 
     /// Extracts only valid `JoinedForgetNote` lines from damaged `forget-joined-key` bytes for
-    /// recovery steps 3 and 4.
+    /// recovery steps 3 and 4. Splits the raw bytes on LF (`0x0A`) and decodes each line
+    /// independently as UTF-8 so a single invalid-UTF-8 line never discards valid notes on other
+    /// lines.
     nonisolated static func parseJoinedForgetNotesReadableEntries(_ data: Data) -> [JoinedForgetNote] {
-        guard let text = String(data: data, encoding: .utf8) else { return [] }
-        return text.split(separator: "\n").compactMap { JoinedForgetNote.parse(String($0)) }
+        data.split(separator: 0x0A).compactMap { slice -> JoinedForgetNote? in
+            guard let line = String(data: Data(slice), encoding: .utf8) else { return nil }
+            return JoinedForgetNote.parse(line)
+        }
     }
 
     /// Strictly parses `forget-local-key`: invalid UTF-8 or any non-empty line that is not a valid
@@ -186,20 +225,35 @@ extension MessagesEngine {
 
     // MARK: Persisted per-file deterministic damage count (`ledger-damage-count.json`)
 
-    func readLedgerDamageCounts() -> [String: Int] {
-        guard let url = ledgerDamageCountURL else { return [:] }
+    /// Three-way read of `ledger-damage-count.json`, distinguishing confirmed absence from I/O or
+    /// decode failure so unreadable count storage never becomes an empty map for read-modify-write.
+    func readLedgerDamageCountsThreeWay() -> ThreeWayRead<[String: Int]> {
+        guard let url = ledgerDamageCountURL else { return .absent }
         switch FileRead.bytes(at: url) {
+        case .absent:
+            return .absent
+        case .unreadable(let error):
+            return .unreadable(error)
+        case .present(let data):
+            do {
+                let decoded = try JSONDecoder().decode([String: Int].self, from: data)
+                var sanitized: [String: Int] = [:]
+                for (key, value) in decoded where RecoverableLedgerFile(rawValue: key) != nil && value > 0 {
+                    sanitized[key] = value
+                }
+                return .present(sanitized)
+            } catch {
+                return .unreadable(error)
+            }
+        }
+    }
+
+    func readLedgerDamageCounts() -> [String: Int] {
+        switch readLedgerDamageCountsThreeWay() {
+        case .present(let counts):
+            return counts
         case .absent, .unreadable:
             return [:]
-        case .present(let data):
-            guard let decoded = try? JSONDecoder().decode([String: Int].self, from: data) else {
-                return [:]
-            }
-            var sanitized: [String: Int] = [:]
-            for (key, value) in decoded where RecoverableLedgerFile(rawValue: key) != nil && value > 0 {
-                sanitized[key] = value
-            }
-            return sanitized
         }
     }
 
@@ -227,10 +281,22 @@ extension MessagesEngine {
 
     /// Records a deterministic parse failure (`LedgerParseError.damaged`) for `file`, advancing
     /// the persisted count at most once per boot per file. In-memory engines (no directory) never
-    /// count or recover.
+    /// count or recover. If the count file is unreadable, prohibits any advance, reset, or rewrite
+    /// for the rest of this boot so another file's persisted count is never overwritten.
     func recordDeterministicLedgerDamage(_ file: RecoverableLedgerFile) -> Int {
         guard config.directory != nil else { return 0 }
-        let counts = readLedgerDamageCounts()
+        guard !ledgerDamageCountUnreadableThisBoot else { return 0 }
+        let counts: [String: Int]
+        switch readLedgerDamageCountsThreeWay() {
+        case .absent:
+            counts = [:]
+        case .present(let existing):
+            counts = existing
+        case .unreadable(let error):
+            ledgerDamageCountUnreadableThisBoot = true
+            Self.logFailure("messages.ledgerRecovery", error)
+            return 0
+        }
         let current = max(0, counts[file.rawValue] ?? 0)
         if ledgerDamageCountedThisBoot.contains(file.rawValue) {
             return current
@@ -249,16 +315,31 @@ extension MessagesEngine {
     }
 
     /// Resets `file`'s persisted deterministic damage count to 0 after a successful strict read
-    /// or completed recovery.
+    /// or completed recovery. Never rewrites the file when existing counts are unreadable.
     func resetLedgerDamageCount(_ file: RecoverableLedgerFile) {
-        guard config.directory != nil else { return }
-        var counts = readLedgerDamageCounts()
-        guard counts[file.rawValue] != nil else { return }
-        counts.removeValue(forKey: file.rawValue)
-        do {
-            try writeLedgerDamageCounts(counts)
-        } catch {
+        _ = resetLedgerDamageCountChecked(file)
+    }
+
+    private func resetLedgerDamageCountChecked(_ file: RecoverableLedgerFile) -> Bool {
+        guard config.directory != nil else { return true }
+        guard !ledgerDamageCountUnreadableThisBoot else { return false }
+        switch readLedgerDamageCountsThreeWay() {
+        case .absent:
+            return true
+        case .unreadable(let error):
+            ledgerDamageCountUnreadableThisBoot = true
             Self.logFailure("messages.ledgerRecovery", error)
+            return false
+        case .present(var counts):
+            guard counts[file.rawValue] != nil else { return true }
+            counts.removeValue(forKey: file.rawValue)
+            do {
+                try writeLedgerDamageCounts(counts)
+                return true
+            } catch {
+                Self.logFailure("messages.ledgerRecovery", error)
+                return false
+            }
         }
     }
 
@@ -382,81 +463,273 @@ extension MessagesEngine {
         Self.logLedgerRecovery(file: file.logName, step: "flush_history", outcome: "done")
     }
 
-    /// Recovers a deterministically damaged `pending-deletes.json` after
-    /// `FixedChoices.damagedLedgerRecoveryAttempts` consecutive damaged boots.
-    func recoverDamagedPendingDeletes() async {
-        let file = RecoverableLedgerFile.pendingDeletes
-        guard let url = pendingDeletesURL, let directory = config.directory else { return }
-        let originalBytes: Data
-        switch FileRead.bytes(at: url) {
-        case .absent:
-            resetLedgerDamageCount(file)
-            cachedPendingDeletes = [:]
-            pendingDeletesUnreadable = false
-            return
-        case .unreadable(let error):
-            Self.logFailure("messages.ledgerRecovery", error)
-            return
-        case .present(let data):
-            originalBytes = data
-        }
+    /// Erases local Messages data (`messages.sqlite`, `-wal`, `-shm`, `Attachments`,
+    /// `profile-photo.jpg`, `scratch`, `Transfers`, and shared trust caches) while keeping
+    /// `session.json`, Keychain `.session`, Keychain account keys, and any remembered Sign Out
+    /// intent intact. Resets `stored.enrolled` to `false` (preserving `deviceID`, `tokenID`, and
+    /// join checkpoints) so Messages reloads from the server like a fresh install that is already
+    /// signed in. Returns `true` only when every removal, absence check, and session save succeeds.
+    private func eraseLocalMessagesDataKeepingSession() -> Bool {
+        let key = current.key
+        let oldStore = current.store
+        let provisional = current.provisionalStores
+        current.provisionalStores = []
+        current.store = nil
+        oldStore?.lease.revoke()
+        oldStore?.close()
+        for opened in provisional { opened.close() }
 
-        // Step 1: Flush unsent `history_out` rows to the server first, best effort.
-        await flushHistoryBestEffortForLedgerRecovery(file: file)
-
-        // Step 2: Move damaged file aside as `pending-deletes.json.damaged`, byte-identical.
-        let damagedURL = directory.appending(path: file.damagedFileName)
-        do {
-            try Self.moveDamagedLedgerAside(from: url, to: damagedURL)
-            Self.logLedgerRecovery(file: file.logName, step: "move_aside", outcome: "ok")
-        } catch {
-            Self.logFailure("messages.ledgerRecovery", error)
-            Self.logLedgerRecovery(file: file.logName, step: "move_aside", outcome: "failed")
-            return
-        }
-
-        if let hook = ledgerRecoveryBeforeEraseForTest {
-            await hook()
-        }
-
-        // Step 3: Apply worst case for unknown entries — erase the local Messages folder using the
-        // existing pending-delete local erase path (`performEraseLocal(deleteAccountKey: true)`).
-        // Server and iCloud data stay untouched; Keychain account keys and `.session` are not
-        // deleted in this step.
-        let savedPendingFolderEraseUnreadable = pendingFolderEraseUnreadable
-        let savedPendingSignOutsUnreadable = pendingSignOutsUnreadable
-        let savedPendingSignOutIntentUnreadable = pendingSignOutIntentUnreadable
-
-        if (current.stored != nil && current.stored?.invalid != true) || signOutQuarantined {
-            if case .present(let raw) = config.secrets.readThreeWay(.session),
-               let tokenID = AccountLifecycle.tokenID(of: raw)
-            {
+        let storeRemoved = removeStoreFiles(expected: key)
+        let photoRemoved = removeProfilePhotoFile(expected: key)
+        var extraRemoved = true
+        if let directory = config.directory {
+            for name in ["scratch", "Transfers"] {
+                let target = directory.appending(path: name)
                 do {
-                    _ = try keepPendingSignOut(raw, id: tokenID, allowCurrentSession: true)
+                    try FileRead.removeIfPresent(at: target)
                 } catch {
-                    Self.logFailure("messages.pendingSignOut", error)
+                    Self.logFailure("messages.ledgerRecovery", error)
+                    extraRemoved = false
+                }
+                if case .absent = FileRead.stat(at: target) {
+                    // Confirmed absent.
+                } else {
+                    extraRemoved = false
                 }
             }
         }
+        var sharedRemoved = true
+        if let files = config.shared {
+            sharedRemoved = Self.$bound.withValue(key) {
+                removeSharedTrustSnapshot(in: files)
+            }
+        }
 
-        let hadLocal = current.stored != nil || localFilesState().anyPresent
-        if hadLocal {
-            try? savePendingFolderErase(true)
+        // Verify all data files are confirmed absent (neither present nor unreadable).
+        var dataAbsent = true
+        if let directory = config.directory {
+            for name in Self.storeFileNames {
+                if case .absent = FileRead.stat(at: directory.appending(path: name)) {
+                    // Confirmed absent.
+                } else {
+                    dataAbsent = false
+                }
+            }
         }
-        let (_, filesRemoved) = performEraseLocal(deleteAccountKey: true, notice: nil)
-        let fullyErased = filesRemoved && !localFilesState().anyPresentOrUnreadable
-        if fullyErased && (cachedPendingFolderErase || ((try? readPendingFolderErase()) ?? false)) {
-            try? savePendingFolderErase(false)
+        if let photoURL = ownPhotoURL {
+            if case .absent = FileRead.stat(at: photoURL) {
+                // Confirmed absent.
+            } else {
+                dataAbsent = false
+            }
         }
-        pendingFolderEraseUnreadable = savedPendingFolderEraseUnreadable
-        pendingSignOutsUnreadable = savedPendingSignOutsUnreadable
-        pendingSignOutIntentUnreadable = savedPendingSignOutIntentUnreadable
-        pendingDeletesUnreadable = true
-        Self.logLedgerRecovery(
-            file: file.logName,
-            step: "apply_worst_case",
-            outcome: fullyErased ? "ok" : "incomplete"
-        )
+        guard storeRemoved, photoRemoved, extraRemoved, sharedRemoved, dataAbsent else {
+            return false
+        }
+
+        // Clear in-memory cached state derived from the erased local store and photo.
+        current.own = nil
+        current.deviceKey = nil
+        current.trust = [:]
+        current.chains = [:]
+        current.offered = [:]
+        current.dataKeys = nil
+        current.lastSettings = nil
+        current.trustReconciled = []
+        current.profilePhoto = nil
+        current.profilePhotoLoaded = false
+        current.photosPublished = nil
+        current.photoCheckAt = nil
+        current.transfersRecovered = false
+        current.stagingFolder = nil
+        current.commentsDeletingKnown = nil
+
+        // Mark an active session as needing fresh enrollment/sync so Messages re-creates the
+        // store and reloads history, settings, and profile from the server while staying signed in.
+        if let previousStored = current.stored, !previousStored.invalid {
+            var updated = previousStored
+            updated.enrolled = false
+            updated.enrollmentKey = nil
+            updated.enrollmentPrekeys = nil
+            updated.profileRevision = nil
+            updated.profilePending = nil
+            updated.profileAsk = nil
+            updated.blocksSyncOwed = nil
+            if updated != previousStored {
+                current.stored = updated
+                let saved = Self.$bound.withValue(key) { saveSession() }
+                if !saved {
+                    current.stored = previousStored
+                    return false
+                }
+            }
+        }
+        return true
+    }
+
+    /// Recovers a deterministically damaged `pending-deletes.json` after
+    /// `FixedChoices.damagedLedgerRecoveryAttempts` consecutive damaged boots, or resumes an
+    /// interrupted recovery from `pending-deletes.json.damaged`.
+    func recoverDamagedPendingDeletes() async {
+        let file = RecoverableLedgerFile.pendingDeletes
+        guard let url = pendingDeletesURL, let directory = config.directory else { return }
+        let damagedURL = directory.appending(path: file.damagedFileName)
+
+        let markerAlreadyPresent: Bool
+        switch ledgerRecoveryMarkerState(file) {
+        case .present:
+            markerAlreadyPresent = true
+        case .absent:
+            markerAlreadyPresent = false
+        case .unreadable(let error):
+            Self.logFailure("messages.ledgerRecovery", error)
+            return
+        }
+
+        let originalBytes: Data
+        var needsMoveAside = false
+
+        if markerAlreadyPresent {
+            switch FileRead.bytes(at: url) {
+            case .present(let data):
+                if (try? Self.parsePendingDeletesStrict(data)) == nil {
+                    originalBytes = data
+                    needsMoveAside = true
+                } else {
+                    switch FileRead.bytes(at: damagedURL) {
+                    case .present(let damagedData):
+                        originalBytes = damagedData
+                    case .absent:
+                        originalBytes = data
+                    case .unreadable(let error):
+                        Self.logFailure("messages.ledgerRecovery", error)
+                        return
+                    }
+                }
+            case .absent:
+                switch FileRead.bytes(at: damagedURL) {
+                case .present(let damagedData):
+                    originalBytes = damagedData
+                case .absent:
+                    originalBytes = Data()
+                case .unreadable(let error):
+                    Self.logFailure("messages.ledgerRecovery", error)
+                    return
+                }
+            case .unreadable(let error):
+                Self.logFailure("messages.ledgerRecovery", error)
+                return
+            }
+        } else {
+            switch FileRead.bytes(at: url) {
+            case .absent:
+                _ = resetLedgerDamageCountChecked(file)
+                cachedPendingDeletes = [:]
+                pendingDeletesUnreadable = false
+                return
+            case .unreadable(let error):
+                Self.logFailure("messages.ledgerRecovery", error)
+                return
+            case .present(let data):
+                originalBytes = data
+                needsMoveAside = true
+            }
+        }
+
+        if needsMoveAside {
+            // Step 1: Flush unsent `history_out` rows to the server first, best effort.
+            await flushHistoryBestEffortForLedgerRecovery(file: file)
+
+            // Persist the content-free recovery-in-progress marker BEFORE step 2's rename so any
+            // crash after the rename resumes from `.damaged` instead of treating absence as empty.
+            do {
+                try writeLedgerRecoveryMarker(file)
+            } catch {
+                Self.logFailure("messages.ledgerRecovery", error)
+                Self.logLedgerRecovery(file: file.logName, step: "mark_in_progress", outcome: "failed")
+                return
+            }
+
+            // Step 2: Move damaged file aside as `pending-deletes.json.damaged`, byte-identical.
+            do {
+                try Self.moveDamagedLedgerAside(from: url, to: damagedURL)
+                Self.logLedgerRecovery(file: file.logName, step: "move_aside", outcome: "ok")
+            } catch {
+                Self.logFailure("messages.ledgerRecovery", error)
+                Self.logLedgerRecovery(file: file.logName, step: "move_aside", outcome: "failed")
+                return
+            }
+
+            if let hook = ledgerRecoveryBeforeEraseForTest {
+                await hook()
+            }
+
+            #if DEBUG
+            if let abortHook = ledgerRecoveryAbortAfterMoveForTest {
+                let shouldAbort = await abortHook()
+                if shouldAbort { return }
+            }
+            #endif
+        } else {
+            Self.logLedgerRecovery(file: file.logName, step: "resume", outcome: "from_damaged")
+            if let hook = ledgerRecoveryBeforeEraseForTest {
+                await hook()
+            }
+        }
+
+        // Step 3: Apply worst case for unknown entries — erase local Messages DATA while keeping
+        // the signed-in session (`session.json` and Keychain `.session`), so Messages reloads from
+        // the server like a fresh install that is already signed in. Never queue a live session's
+        // token as a pending sign-out.
+        // If a remembered owner-bound Sign Out intent exists, verify its matching `.session` token
+        // is readable and durably retained in `.signOutToken` before erasing; otherwise defer and
+        // keep the intent and recovery marker for the next boot.
+        if sessionFileUnreadable || pendingSignOutIntentUnreadable {
+            Self.logLedgerRecovery(file: file.logName, step: "apply_worst_case", outcome: "deferred_unreadable_state")
+            return
+        }
+        if !pendingSignOutIntentClearOwed, cachedPendingSignOutIntent != nil,
+           case .unreadable = currentSignOutIntentOwnerThreeWay()
+        {
+            Self.logLedgerRecovery(file: file.logName, step: "apply_worst_case", outcome: "deferred_signout_token")
+            return
+        }
+        if signOutQuarantined {
+            guard let intent = cachedPendingSignOutIntent,
+                  let intentTokenID = Hex.decode(intent.tokenID).flatMap(ID16.init)
+            else {
+                Self.logLedgerRecovery(file: file.logName, step: "apply_worst_case", outcome: "deferred_signout_token")
+                return
+            }
+            switch config.secrets.readThreeWay(.session) {
+            case .present(let raw):
+                guard let tokenID = AccountLifecycle.tokenID(of: raw), tokenID == intentTokenID else {
+                    Self.logLedgerRecovery(file: file.logName, step: "apply_worst_case", outcome: "deferred_signout_token")
+                    return
+                }
+                do {
+                    try config.secrets.write(.signOutToken(tokenID), raw)
+                } catch {
+                    Self.logFailure("messages.pendingSignOut", error)
+                    Self.logLedgerRecovery(file: file.logName, step: "apply_worst_case", outcome: "deferred_signout_token")
+                    return
+                }
+            case .absent:
+                guard case .present = config.secrets.readThreeWay(.signOutToken(intentTokenID)) else {
+                    Self.logLedgerRecovery(file: file.logName, step: "apply_worst_case", outcome: "deferred_signout_token")
+                    return
+                }
+            case .unreadable:
+                Self.logLedgerRecovery(file: file.logName, step: "apply_worst_case", outcome: "deferred_signout_token")
+                return
+            }
+        }
+
+        guard eraseLocalMessagesDataKeepingSession() else {
+            Self.logLedgerRecovery(file: file.logName, step: "apply_worst_case", outcome: "failed")
+            return
+        }
+        Self.logLedgerRecovery(file: file.logName, step: "apply_worst_case", outcome: "ok")
 
         // Step 4: Write the new file from the readable entries only, or remove it if none.
         let readable = Self.parsePendingDeletesReadableEntries(originalBytes)
@@ -473,10 +746,24 @@ extension MessagesEngine {
             return
         }
 
-        // Step 5: Reset count to 0, clear unreadable flag, and continue.
-        resetLedgerDamageCount(file)
+        // Step 5: Reset count to 0, remove the recovery-in-progress marker, clear the unreadable
+        // flag, and continue.
+        guard resetLedgerDamageCountChecked(file) else {
+            Self.logLedgerRecovery(file: file.logName, step: "finish", outcome: "count_reset_failed")
+            return
+        }
+        do {
+            try removeLedgerRecoveryMarker(file)
+        } catch {
+            Self.logFailure("messages.ledgerRecovery", error)
+            Self.logLedgerRecovery(file: file.logName, step: "finish", outcome: "marker_remove_failed")
+            return
+        }
         cachedPendingDeletes = readable
         pendingDeletesUnreadable = false
+        if current.stored == nil, !pendingFolderEraseUnreadable {
+            cachedPendingFolderErase = (try? readPendingFolderErase()) ?? cachedPendingFolderErase
+        }
         Self.logLedgerRecovery(file: file.logName, step: "finish", outcome: "ok")
         Self.$bound.withValue(current.key) {
             emitAccount()
@@ -484,43 +771,145 @@ extension MessagesEngine {
     }
 
     /// Recovers a deterministically damaged `forget-joined-key` after
-    /// `FixedChoices.damagedLedgerRecoveryAttempts` consecutive damaged boots.
+    /// `FixedChoices.damagedLedgerRecoveryAttempts` consecutive damaged boots, or resumes an
+    /// interrupted recovery from `forget-joined-key.damaged`.
     func recoverDamagedForgetJoinedKey() async {
         let file = RecoverableLedgerFile.forgetJoinedKey
         guard let url = forgetJoinedKeyURL, let directory = config.directory else { return }
-        let originalBytes: Data
-        switch FileRead.bytes(at: url) {
+        let damagedURL = directory.appending(path: file.damagedFileName)
+
+        let markerAlreadyPresent: Bool
+        switch ledgerRecoveryMarkerState(file) {
+        case .present:
+            markerAlreadyPresent = true
         case .absent:
-            resetLedgerDamageCount(file)
-            return
+            markerAlreadyPresent = false
         case .unreadable(let error):
             Self.logFailure("messages.ledgerRecovery", error)
             return
-        case .present(let data):
-            originalBytes = data
         }
 
-        // Step 1: Flush unsent `history_out` rows to the server first, best effort.
-        await flushHistoryBestEffortForLedgerRecovery(file: file)
+        let originalBytes: Data
+        var needsMoveAside = false
 
-        // Step 2: Move damaged file aside as `forget-joined-key.damaged`, byte-identical.
-        let damagedURL = directory.appending(path: file.damagedFileName)
-        do {
-            try Self.moveDamagedLedgerAside(from: url, to: damagedURL)
-            Self.logLedgerRecovery(file: file.logName, step: "move_aside", outcome: "ok")
-        } catch {
-            Self.logFailure("messages.ledgerRecovery", error)
-            Self.logLedgerRecovery(file: file.logName, step: "move_aside", outcome: "failed")
-            return
+        if markerAlreadyPresent {
+            switch FileRead.bytes(at: url) {
+            case .present(let data):
+                if (try? Self.parseJoinedForgetNotesStrict(data)) == nil {
+                    originalBytes = data
+                    needsMoveAside = true
+                } else {
+                    switch FileRead.bytes(at: damagedURL) {
+                    case .present(let damagedData):
+                        originalBytes = damagedData
+                    case .absent:
+                        originalBytes = data
+                    case .unreadable(let error):
+                        Self.logFailure("messages.ledgerRecovery", error)
+                        return
+                    }
+                }
+            case .absent:
+                switch FileRead.bytes(at: damagedURL) {
+                case .present(let damagedData):
+                    originalBytes = damagedData
+                case .absent:
+                    originalBytes = Data()
+                case .unreadable(let error):
+                    Self.logFailure("messages.ledgerRecovery", error)
+                    return
+                }
+            case .unreadable(let error):
+                Self.logFailure("messages.ledgerRecovery", error)
+                return
+            }
+        } else {
+            switch FileRead.bytes(at: url) {
+            case .absent:
+                _ = resetLedgerDamageCountChecked(file)
+                return
+            case .unreadable(let error):
+                Self.logFailure("messages.ledgerRecovery", error)
+                return
+            case .present(let data):
+                originalBytes = data
+                needsMoveAside = true
+            }
+        }
+
+        if needsMoveAside {
+            // Step 1: Flush unsent `history_out` rows to the server first, best effort.
+            await flushHistoryBestEffortForLedgerRecovery(file: file)
+
+            // Persist the content-free recovery-in-progress marker BEFORE step 2's rename so any
+            // crash after the rename resumes from `.damaged` instead of treating absence as empty.
+            do {
+                try writeLedgerRecoveryMarker(file)
+            } catch {
+                Self.logFailure("messages.ledgerRecovery", error)
+                Self.logLedgerRecovery(file: file.logName, step: "mark_in_progress", outcome: "failed")
+                return
+            }
+
+            // Step 2: Move damaged file aside as `forget-joined-key.damaged`, byte-identical.
+            do {
+                try Self.moveDamagedLedgerAside(from: url, to: damagedURL)
+                Self.logLedgerRecovery(file: file.logName, step: "move_aside", outcome: "ok")
+            } catch {
+                Self.logFailure("messages.ledgerRecovery", error)
+                Self.logLedgerRecovery(file: file.logName, step: "move_aside", outcome: "failed")
+                return
+            }
+
+            #if DEBUG
+            if let abortHook = ledgerRecoveryAbortAfterMoveForTest {
+                let shouldAbort = await abortHook()
+                if shouldAbort { return }
+            }
+            #endif
+        } else {
+            Self.logLedgerRecovery(file: file.logName, step: "resume", outcome: "from_damaged")
         }
 
         // Step 3: Apply worst case for unknown entries — delete every `.joined` local account key
-        // not covered by a valid note in the file. Valid notes are left for normal note logic.
+        // not covered by a valid note in the file, except the currently signed-in account's key.
+        // Valid notes are left for normal note logic.
+        //
+        // Never delete the `.joined` key of the currently signed-in account: a forget note for an
+        // account is written before its session token goes, and sign-in is refused while its note
+        // stands, so a damaged note cannot belong to the live account.
+        if sessionFileUnreadable {
+            Self.logLedgerRecovery(file: file.logName, step: "apply_worst_case", outcome: "deferred_unreadable_session")
+            return
+        }
+        let signedInAccount: ID16?
+        if let stored = current.stored, !stored.invalid, let account = ID16(uuidString: stored.accountID) {
+            switch config.secrets.readThreeWay(.session) {
+            case .present(let raw):
+                if let expectedHex = stored.tokenID {
+                    signedInAccount = AccountLifecycle.tokenID(of: raw)?.hex == expectedHex ? account : nil
+                } else {
+                    signedInAccount = account
+                }
+            case .absent:
+                signedInAccount = nil
+            case .unreadable(let error):
+                Self.logFailure("messages.ledgerRecovery", error)
+                Self.logLedgerRecovery(file: file.logName, step: "apply_worst_case", outcome: "deferred_unreadable_session")
+                return
+            }
+        } else {
+            signedInAccount = nil
+        }
+
         let validNotes = Self.parseJoinedForgetNotesReadableEntries(originalBytes)
         var hadKeychainError = false
         do {
             let accounts = try config.secrets.localAccountKeyAccounts()
             for account in accounts {
+                if account == signedInAccount {
+                    continue
+                }
                 do {
                     guard let local = try config.secrets.localAccountKey(account),
                           local.provenance == .joined
@@ -538,11 +927,11 @@ extension MessagesEngine {
             hadKeychainError = true
             Self.logFailure("messages.ledgerRecovery", error)
         }
-        Self.logLedgerRecovery(
-            file: file.logName,
-            step: "apply_worst_case",
-            outcome: hadKeychainError ? "partial_error" : "ok"
-        )
+        guard !hadKeychainError else {
+            Self.logLedgerRecovery(file: file.logName, step: "apply_worst_case", outcome: "failed")
+            return
+        }
+        Self.logLedgerRecovery(file: file.logName, step: "apply_worst_case", outcome: "ok")
 
         // Step 4: Write the new file from valid notes only, or remove it if none.
         let encodedValid = Set(validNotes.map(\.encoded))
@@ -559,8 +948,19 @@ extension MessagesEngine {
             return
         }
 
-        // Step 5: Reset count to 0 and continue; normal note logic handles remaining valid notes.
-        resetLedgerDamageCount(file)
+        // Step 5: Reset count to 0, remove the recovery-in-progress marker, and continue; normal
+        // note logic handles remaining valid notes.
+        guard resetLedgerDamageCountChecked(file) else {
+            Self.logLedgerRecovery(file: file.logName, step: "finish", outcome: "count_reset_failed")
+            return
+        }
+        do {
+            try removeLedgerRecoveryMarker(file)
+        } catch {
+            Self.logFailure("messages.ledgerRecovery", error)
+            Self.logLedgerRecovery(file: file.logName, step: "finish", outcome: "marker_remove_failed")
+            return
+        }
         Self.logLedgerRecovery(file: file.logName, step: "finish", outcome: "ok")
         _ = forgetNotedJoinedKeys()
     }

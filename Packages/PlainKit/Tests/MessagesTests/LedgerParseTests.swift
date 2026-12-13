@@ -309,13 +309,15 @@ struct LedgerParseTests {
 
     // MARK: Recovery after N = 3 deterministic failures (option C)
 
-    /// No-wedge pin for `pending-deletes.json`: Ana is signed in with an unsent `history_out` row
-    /// and a damaged ledger on disk. Boots 1 and 2 stay unreadable with the file unchanged. Boot 3
-    /// recovers in order: flushes `history_out` to the server BEFORE moving aside / erasing the
-    /// local folder, keeps a byte-identical `pending-deletes.json.damaged`, erases the local
-    /// Messages folder, rewrites `pending-deletes.json` with only readable entries, resets the
-    /// damage count to 0, lets Sign Out complete with one server sign-out, and starts Messages for
-    /// a new sign-in (`.ready`).
+    /// No-wedge pin for `pending-deletes.json` with a remembered Sign Out set up BEFORE the damaged
+    /// boots: Ana is signed in with an unsent `history_out` row, taps Sign Out while deferred
+    /// (persisting an owner-bound `pending-signout-intent`), and then hits a damaged ledger. Boots
+    /// 1 and 2 stay unreadable with the file unchanged. Boot 3 recovers in order: flushes
+    /// `history_out` to the server BEFORE moving aside / erasing local data, keeps a byte-identical
+    /// `pending-deletes.json.damaged`, preserves the remembered Sign Out token and erases local
+    /// data, rewrites `pending-deletes.json` with only readable entries, resets the damage count
+    /// and removes the recovery marker, lets the remembered Sign Out complete with one server
+    /// sign-out, and starts Messages for a new sign-in (`.ready`).
     @Test(.timeLimit(.minutes(2)))
     func threeDamagedBootsRecoverThePendingDeleteLedgerAndSignOutCompletes() async throws {
         struct PreEraseSnapshot: Sendable {
@@ -377,8 +379,25 @@ struct LedgerParseTests {
         let pendingDeletesURL = directory.appending(path: "pending-deletes.json")
         let damagedURL = directory.appending(path: "pending-deletes.json.damaged")
         let damageCountURL = directory.appending(path: MessagesEngine.ledgerDamageCountFileName)
+        let recoveryMarkerURL = directory.appending(path: RecoverableLedgerFile.pendingDeletes.recoveryMarkerFileName)
+        let pendingSignOutIntentURL = directory.appending(path: "pending-signout-intent")
         let storeURL = directory.appending(path: "messages.sqlite")
         let sessionURL = directory.appending(path: "session.json")
+
+        // Set up a remembered owner-bound Sign Out BEFORE the damaged boots (deferred because
+        // `pending-folder-erase` is unreadable on that attempt).
+        let rememberBoot = makeEngine(transport: server, secrets: secrets, cloud: cloud, directory: directory)
+        await rememberBoot.setPendingFolderEraseReadFails(true)
+        await rememberBoot.boot()
+        try await rememberBoot.signOut()
+        let rememberedQuarantined = await rememberBoot.signOutQuarantined
+        let signOutsAfterRemember = await server.exact("POST /v1/auth/sign-out")
+        let historyPostsAfterRemember = await server.exact("POST /v1/history/records")
+        #expect(rememberedQuarantined == true)
+        #expect(signOutsAfterRemember == 0)
+        #expect(historyPostsAfterRemember == 0)
+        #expect(FileManager.default.fileExists(atPath: pendingSignOutIntentURL.path))
+        try await rememberBoot.closeForTest()
 
         let damagedBytes = try JSONEncoder().encode([
             RawPendingDeleteRecord(account: readableAccount.hex, wholeVault: false, localErased: false, secretsDeleted: false),
@@ -386,41 +405,27 @@ struct LedgerParseTests {
         ])
         try damagedBytes.write(to: pendingDeletesURL, options: [.atomic])
 
-        // Boot 1: unreadable, file unchanged; Ana taps Sign Out, which is remembered.
-        let boot1 = makeEngine(transport: server, secrets: secrets, cloud: cloud, directory: directory)
-        await boot1.boot()
-        let unreadable1 = await boot1.pendingDeletesUnreadable
-        let state1 = await boot1.accountState
-        #expect(unreadable1 == true)
-        #expect(state1 == .loading)
-        #expect((try? Data(contentsOf: pendingDeletesURL)) == damagedBytes)
-        #expect(!FileManager.default.fileExists(atPath: damagedURL.path))
-        try await boot1.signOut()
-        let quarantined1 = await boot1.signOutQuarantined
-        let signOutsAfterBoot1 = await server.exact("POST /v1/auth/sign-out")
-        let historyPostsAfterBoot1 = await server.exact("POST /v1/history/records")
-        #expect(quarantined1 == true)
-        #expect(signOutsAfterBoot1 == 0)
-        #expect(historyPostsAfterBoot1 == 0)
-        #expect((try? Data(contentsOf: pendingDeletesURL)) == damagedBytes)
-        try await boot1.closeForTest()
+        // Boots 1 and 2: unreadable, quarantined, and file unchanged.
+        for _ in 1...2 {
+            let boot = makeEngine(transport: server, secrets: secrets, cloud: cloud, directory: directory)
+            await boot.boot()
+            let unreadable = await boot.pendingDeletesUnreadable
+            let state = await boot.accountState
+            let quarantined = await boot.signOutQuarantined
+            let signOuts = await server.exact("POST /v1/auth/sign-out")
+            let historyPosts = await server.exact("POST /v1/history/records")
+            #expect(unreadable == true)
+            #expect(state == .loading)
+            #expect(quarantined == true)
+            #expect(signOuts == 0)
+            #expect(historyPosts == 0)
+            #expect((try? Data(contentsOf: pendingDeletesURL)) == damagedBytes)
+            #expect(!FileManager.default.fileExists(atPath: damagedURL.path))
+            #expect(!FileManager.default.fileExists(atPath: recoveryMarkerURL.path))
+            try await boot.closeForTest()
+        }
 
-        // Boot 2: still unreadable and unchanged.
-        let boot2 = makeEngine(transport: server, secrets: secrets, cloud: cloud, directory: directory)
-        await boot2.boot()
-        let unreadable2 = await boot2.pendingDeletesUnreadable
-        let state2 = await boot2.accountState
-        let quarantined2 = await boot2.signOutQuarantined
-        let historyPostsAfterBoot2 = await server.exact("POST /v1/history/records")
-        #expect(unreadable2 == true)
-        #expect(state2 == .loading)
-        #expect(quarantined2 == true)
-        #expect(historyPostsAfterBoot2 == 0)
-        #expect((try? Data(contentsOf: pendingDeletesURL)) == damagedBytes)
-        #expect(!FileManager.default.fileExists(atPath: damagedURL.path))
-        try await boot2.closeForTest()
-
-        // Boot 3: recovers in exact order (flush -> move aside -> erase -> rewrite -> reset).
+        // Boot 3: recovers in exact order (flush -> move aside -> worst case -> rewrite -> reset).
         let preEraseBox = Mutex(PreEraseSnapshot())
         let boot3 = makeEngine(transport: server, secrets: secrets, cloud: cloud, directory: directory)
         await boot3.setLedgerRecoveryBeforeEraseForTest {
@@ -458,8 +463,10 @@ struct LedgerParseTests {
         #expect(state3 == .signedOut)
         #expect(!FileManager.default.fileExists(atPath: storeURL.path))
         #expect(!FileManager.default.fileExists(atPath: sessionURL.path))
+        #expect(!FileManager.default.fileExists(atPath: pendingSignOutIntentURL.path))
         #expect((try? Data(contentsOf: damagedURL)) == damagedBytes)
         #expect(!FileManager.default.fileExists(atPath: damageCountURL.path))
+        #expect(!FileManager.default.fileExists(atPath: recoveryMarkerURL.path))
         #expect(rewrittenDeletes == [
             readableAccount: AccountLifecycle.PendingDelete(scope: .accountOnly, localErased: false, secretsDeleted: false),
         ])
@@ -506,7 +513,9 @@ struct LedgerParseTests {
         await probe3.stop()
     }
 
-    /// A `/v1/history` flush failure on boot 3 must not block pending-delete ledger recovery.
+    /// A `/v1/history` flush failure on boot 3 must not block pending-delete ledger recovery;
+    /// local Messages data is erased while the signed-in session stays intact and reaches `.ready`
+    /// without sending a sign-out.
     @Test(.timeLimit(.minutes(2)))
     func aHistoryFlushFailureDoesNotBlockLedgerRecovery() async throws {
         let directory = try makeDirectory("pending-deletes-flush-fail")
@@ -575,15 +584,18 @@ struct LedgerParseTests {
         await boot3.boot()
 
         let unreadable3 = await boot3.pendingDeletesUnreadable
-        let state3 = await boot3.accountState
+        let session3 = await boot3.session
         let anaHistoryCount = await server.historyCount("ana")
+        let signOutsAfterBoot3 = await server.exact("POST /v1/auth/sign-out")
         let rewrittenDeletes = try await boot3.readPendingDeletes()
         #expect(unreadable3 == false)
-        #expect(state3 == .signedOut)
         #expect(anaHistoryCount == 0)
+        #expect(signOutsAfterBoot3 == 0)
         #expect((try? Data(contentsOf: damagedURL)) == damagedBytes)
         #expect(!FileManager.default.fileExists(atPath: storeURL.path))
-        #expect(!FileManager.default.fileExists(atPath: sessionURL.path))
+        #expect(FileManager.default.fileExists(atPath: sessionURL.path))
+        #expect(try secrets.read(.session) != nil)
+        #expect(session3?.accountID == anaIDString)
         #expect(rewrittenDeletes == [
             readableAccount: AccountLifecycle.PendingDelete(scope: .accountOnly, localErased: false, secretsDeleted: false),
         ])
@@ -591,23 +603,14 @@ struct LedgerParseTests {
         let probe3 = Probe()
         await probe3.attach(boot3)
         await boot3.setActive(true)
-        try await eventually("Sign Out completes after recovery despite failed history flush") {
-            let signOuts = await server.exact("POST /v1/auth/sign-out")
-            return signOuts == 1
-        }
-
-        try await boot3.signInForDevelopment(name: "ben")
-        try await eventually("Ben needs handle") {
-            let state = await probe3.account
-            if case .needsHandle = state { return true }
-            return false
-        }
-        try await boot3.setHandle("ben")
-        try await eventually("Ben reaches ready") {
+        try await eventually("Ana stays signed in and reaches ready after failed history flush") {
             let engineReady = await boot3.accountState.isReady
             let probeReady = await probe3.account.isReady
-            return engineReady && probeReady
+            let currentSession = await boot3.session
+            return engineReady && probeReady && currentSession?.accountID == anaIDString
         }
+        let signOutsFinal = await server.exact("POST /v1/auth/sign-out")
+        #expect(signOutsFinal == 0)
 
         try await boot3.closeForTest()
         await probe3.stop()
@@ -868,5 +871,893 @@ struct LedgerParseTests {
         #expect(damagedEntries == ["pending-deletes.json.damaged"])
 
         try await boot6.closeForTest()
+    }
+
+    // MARK: Pass-2 review fixes (items 1–8)
+
+    /// Item 1: Crash simulated right after step 2's rename leaves the recovery-in-progress marker
+    /// in place so ledger readers never treat the missing original as empty; the next boot resumes
+    /// from `.damaged`, applies the worst case, rewrites readable entries, removes the marker, and
+    /// keeps `.damaged` byte-identical.
+    @Test(.timeLimit(.minutes(2)))
+    func interruptedRecoveryResumesFromDamagedCopyOnNextBoot() async throws {
+        let directory = try makeDirectory("interrupted-recovery")
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let server = FakeServer()
+        let secrets = InMemorySecretStore()
+        let cloud = InMemorySecretStore()
+
+        let ana = await TestDevice.make(
+            transport: server, baseURL: Self.base, secret: "x", secrets: secrets,
+            directory: directory, cloud: cloud, keyWait: 0.1
+        )
+        try await ana.signUp(name: "ana", handle: "ana")
+        let anaIDString = await ana.accountID
+        try await ana.engine.closeForTest()
+        await ana.probe.stop()
+
+        let readableAccount = ID16.random()
+        let pendingDeletesURL = directory.appending(path: "pending-deletes.json")
+        let damagedURL = directory.appending(path: "pending-deletes.json.damaged")
+        let damageCountURL = directory.appending(path: MessagesEngine.ledgerDamageCountFileName)
+        let recoveryMarkerURL = directory.appending(path: RecoverableLedgerFile.pendingDeletes.recoveryMarkerFileName)
+        let storeURL = directory.appending(path: "messages.sqlite")
+        let sessionURL = directory.appending(path: "session.json")
+
+        let damagedBytes = try JSONEncoder().encode([
+            RawPendingDeleteRecord(account: readableAccount.hex, wholeVault: false, localErased: false, secretsDeleted: false),
+            RawPendingDeleteRecord(account: "zz", wholeVault: true, localErased: false, secretsDeleted: false),
+        ])
+        try damagedBytes.write(to: pendingDeletesURL, options: [.atomic])
+
+        // Boots 1 and 2 advance the damage count without recovering.
+        for expectedCount in 1...2 {
+            let boot = makeEngine(transport: server, secrets: secrets, cloud: cloud, directory: directory)
+            await boot.boot()
+            let counts = await boot.readLedgerDamageCounts()
+            #expect(counts["pending-deletes.json"] == expectedCount)
+            #expect(!FileManager.default.fileExists(atPath: recoveryMarkerURL.path))
+            try await boot.closeForTest()
+        }
+
+        // Boot 3 simulates a crash right after step 2's rename.
+        let boot3 = makeEngine(transport: server, secrets: secrets, cloud: cloud, directory: directory)
+        #if DEBUG
+        await boot3.setLedgerRecoveryAbortAfterMoveForTest { true }
+        #endif
+        await boot3.boot()
+
+        let unreadable3 = await boot3.pendingDeletesUnreadable
+        let counts3 = await boot3.readLedgerDamageCounts()
+        #expect(unreadable3 == true)
+        #expect(counts3["pending-deletes.json"] == FixedChoices.damagedLedgerRecoveryAttempts)
+        #expect(!FileManager.default.fileExists(atPath: pendingDeletesURL.path))
+        #expect((try? Data(contentsOf: damagedURL)) == damagedBytes)
+        #expect(FileManager.default.fileExists(atPath: recoveryMarkerURL.path))
+        #expect(FileManager.default.fileExists(atPath: storeURL.path))
+        #expect(FileManager.default.fileExists(atPath: sessionURL.path))
+        // Reader must NOT treat the missing original as empty while the recovery marker stands.
+        await #expect(throws: LedgerParseError.damaged) {
+            _ = try await boot3.readPendingDeletes()
+        }
+        try await boot3.closeForTest()
+
+        // Boot 4 resumes from `.damaged`, finishes steps 3–5, keeps readable entries, and clears marker.
+        let boot4 = makeEngine(transport: server, secrets: secrets, cloud: cloud, directory: directory)
+        await boot4.boot()
+
+        let unreadable4 = await boot4.pendingDeletesUnreadable
+        let session4 = await boot4.session
+        let rewrittenDeletes = try await boot4.readPendingDeletes()
+        let signOuts4 = await server.exact("POST /v1/auth/sign-out")
+        #expect(unreadable4 == false)
+        #expect((try? Data(contentsOf: damagedURL)) == damagedBytes)
+        #expect(!FileManager.default.fileExists(atPath: storeURL.path))
+        #expect(FileManager.default.fileExists(atPath: sessionURL.path))
+        #expect(session4?.accountID == anaIDString)
+        #expect(!FileManager.default.fileExists(atPath: recoveryMarkerURL.path))
+        #expect(!FileManager.default.fileExists(atPath: damageCountURL.path))
+        #expect(signOuts4 == 0)
+        #expect(rewrittenDeletes == [
+            readableAccount: AccountLifecycle.PendingDelete(scope: .accountOnly, localErased: false, secretsDeleted: false),
+        ])
+
+        let probe4 = Probe()
+        await probe4.attach(boot4)
+        await boot4.setActive(true)
+        try await eventually("Ana reaches ready after resumed recovery") {
+            let engineReady = await boot4.accountState.isReady
+            let probeReady = await probe4.account.isReady
+            let currentSession = await boot4.session
+            return engineReady && probeReady && currentSession?.accountID == anaIDString
+        }
+        let signOutsFinal = await server.exact("POST /v1/auth/sign-out")
+        #expect(signOutsFinal == 0)
+
+        try await boot4.closeForTest()
+        await probe4.stop()
+    }
+
+    /// Item 2 pin (a): Signed-in Ana with messages on the server hits 3 damaged boots on
+    /// `pending-deletes.json`. Recovery erases local Messages data while keeping the signed-in
+    /// session (`session.json` and `.session`), reloads Ana's messages from the server, reaches
+    /// `.ready` for the same account id, and never sends `POST /v1/auth/sign-out`.
+    @Test(.timeLimit(.minutes(2)))
+    func afterLedgerRecoveryTheSameAccountStaysSignedInAndMessagesReloads() async throws {
+        let directory = try makeDirectory("recover-stay-signed-in-reload")
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let server = FakeServer()
+        let secrets = InMemorySecretStore()
+        let cloud = InMemorySecretStore()
+
+        let ana = await TestDevice.make(
+            transport: server, baseURL: Self.base, secret: "x", secrets: secrets,
+            directory: directory, cloud: cloud, keyWait: 0.1
+        )
+        let ben = await TestDevice.make(
+            transport: server, baseURL: Self.base, secret: "x", secrets: InMemorySecretStore(),
+            directory: nil, cloud: InMemorySecretStore(), keyWait: 0.1
+        )
+        try await ana.signUp(name: "ana", handle: "ana")
+        try await ben.signUp(name: "ben", handle: "ben")
+        await ana.engine.setActive(true)
+        await ben.engine.setActive(true)
+        try await eventually("ana and ben connected") {
+            let anaConn = await ana.probe.connection
+            let benConn = await ben.probe.connection
+            return anaConn == .connected && benConn == .connected
+        }
+
+        let anaIDString = await ana.accountID
+        let benProfile = try await ana.engine.lookUp(handle: "ben")
+        let chat = try await ana.engine.openConversation(withAccount: benProfile.id)
+        _ = await ana.send("hello from ana", in: chat)
+        try await eventually("ben has ana's message") {
+            let benTexts = await ben.texts(in: chat)
+            return benTexts == ["hello from ana"]
+        }
+        _ = await ben.send("reply from ben", in: chat)
+        try await eventually("ana has both messages") {
+            let anaTexts = await ana.texts(in: chat)
+            return anaTexts == ["hello from ana", "reply from ben"]
+        }
+        try await eventually("ana uploaded both messages to server history") {
+            let historyCount = await server.historyCount("ana")
+            let store = await ana.engine.store
+            guard let store else { return false }
+            let unsentCount: Int64
+            do {
+                unsentCount = try await store.read { db in
+                    try Int64.fetchOne(db, sql: "SELECT count(*) FROM history_out") ?? 0
+                }
+            } catch {
+                return false
+            }
+            return historyCount >= 2 && unsentCount == 0
+        }
+
+        try await ana.engine.closeForTest()
+        await ana.probe.stop()
+        try await ben.engine.closeForTest()
+        await ben.probe.stop()
+
+        let pendingDeletesURL = directory.appending(path: "pending-deletes.json")
+        let damagedURL = directory.appending(path: "pending-deletes.json.damaged")
+        let damageCountURL = directory.appending(path: MessagesEngine.ledgerDamageCountFileName)
+        let recoveryMarkerURL = directory.appending(path: RecoverableLedgerFile.pendingDeletes.recoveryMarkerFileName)
+        let storeURL = directory.appending(path: "messages.sqlite")
+        let sessionURL = directory.appending(path: "session.json")
+
+        let damagedBytes = try JSONEncoder().encode([
+            RawPendingDeleteRecord(account: "zz", wholeVault: true, localErased: false, secretsDeleted: false),
+        ])
+        try damagedBytes.write(to: pendingDeletesURL, options: [.atomic])
+
+        for _ in 1...2 {
+            let boot = makeEngine(transport: server, secrets: secrets, cloud: cloud, directory: directory)
+            await boot.boot()
+            let unreadable = await boot.pendingDeletesUnreadable
+            #expect(unreadable == true)
+            #expect((try? Data(contentsOf: pendingDeletesURL)) == damagedBytes)
+            #expect(!FileManager.default.fileExists(atPath: damagedURL.path))
+            try await boot.closeForTest()
+        }
+
+        let boot3 = makeEngine(transport: server, secrets: secrets, cloud: cloud, directory: directory)
+        await boot3.boot()
+
+        let unreadable3 = await boot3.pendingDeletesUnreadable
+        let sessionBeforeActivate = await boot3.session
+        let signOutsBeforeActivate = await server.exact("POST /v1/auth/sign-out")
+        #expect(unreadable3 == false)
+        #expect(!FileManager.default.fileExists(atPath: storeURL.path))
+        #expect(FileManager.default.fileExists(atPath: sessionURL.path))
+        #expect(try secrets.read(.session) != nil)
+        #expect(sessionBeforeActivate?.accountID == anaIDString)
+        #expect((try? Data(contentsOf: damagedURL)) == damagedBytes)
+        #expect(!FileManager.default.fileExists(atPath: pendingDeletesURL.path))
+        #expect(!FileManager.default.fileExists(atPath: damageCountURL.path))
+        #expect(!FileManager.default.fileExists(atPath: recoveryMarkerURL.path))
+        #expect(signOutsBeforeActivate == 0)
+
+        let probe3 = Probe()
+        await probe3.attach(boot3)
+        await boot3.setActive(true)
+        try await eventually("Ana stays signed in, reaches ready, and messages reload", seconds: 20) {
+            let engineReady = await boot3.accountState.isReady
+            let probeReady = await probe3.account.isReady
+            let currentSession = await boot3.session
+            let page = await boot3.messages(conversationID: chat, limit: 50)
+            let texts = page.items.compactMap { item -> String? in
+                if case .text(let t) = item.content { return t }
+                return nil
+            }
+            return engineReady
+                && probeReady
+                && currentSession?.accountID == anaIDString
+                && texts == ["hello from ana", "reply from ben"]
+        }
+
+        let sessionFinal = await boot3.session
+        let signOutsFinal = await server.exact("POST /v1/auth/sign-out")
+        #expect(sessionFinal?.accountID == anaIDString)
+        #expect(signOutsFinal == 0)
+
+        try await boot3.closeForTest()
+        await probe3.stop()
+    }
+
+    /// Item 2 pin (b): After ledger recovery keeps the signed-in session, the server ends Ana's
+    /// session via another phone's Delete Account (`account_deleted`); the next call signs out
+    /// through the existing ended-session / deleted-account path.
+    @Test(.timeLimit(.minutes(2)))
+    func aServerRejectionAfterLedgerRecoveryEndsTheSessionThroughTheExistingPath() async throws {
+        let directory = try makeDirectory("recover-server-rejection")
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let server = FakeServer()
+        let secrets = InMemorySecretStore()
+        let cloud = InMemorySecretStore()
+
+        let ana = await TestDevice.make(
+            transport: server, baseURL: Self.base, secret: "x", secrets: secrets,
+            directory: directory, cloud: cloud, keyWait: 0.1
+        )
+        try await ana.signUp(name: "ana", handle: "ana")
+        let anaIDString = await ana.accountID
+        let anaAccount = try #require(ID16(uuidString: anaIDString))
+        let anaKey = try #require(try cloud.accountKey(anaAccount))
+
+        // Second phone with its own copy of Ana's account key so deleting on `other` ends Ana's
+        // session on the server without mutating phone 1's local `secrets` or `cloud`.
+        let otherCloud = InMemorySecretStore()
+        try otherCloud.store(anaKey, account: anaAccount)
+        let other = await TestDevice.make(
+            transport: server, baseURL: Self.base, secret: "x", secrets: InMemorySecretStore(),
+            directory: nil, cloud: otherCloud, keyWait: 0.1
+        )
+        try await other.engine.signInForDevelopment(name: "ana")
+        try await eventually("second phone ready") {
+            let ready = await other.probe.account.isReady
+            return ready
+        }
+
+        try await ana.engine.closeForTest()
+        await ana.probe.stop()
+
+        let pendingDeletesURL = directory.appending(path: "pending-deletes.json")
+        let storeURL = directory.appending(path: "messages.sqlite")
+        let sessionURL = directory.appending(path: "session.json")
+        let damagedBytes = try JSONEncoder().encode([
+            RawPendingDeleteRecord(account: "zz", wholeVault: true, localErased: false, secretsDeleted: false),
+        ])
+        try damagedBytes.write(to: pendingDeletesURL, options: [.atomic])
+
+        for _ in 1...2 {
+            let boot = makeEngine(transport: server, secrets: secrets, cloud: cloud, directory: directory)
+            await boot.boot()
+            try await boot.closeForTest()
+        }
+
+        let boot3 = makeEngine(transport: server, secrets: secrets, cloud: cloud, directory: directory)
+        await boot3.boot()
+        let unreadable3 = await boot3.pendingDeletesUnreadable
+        let sessionBeforeRejection = await boot3.session
+        #expect(unreadable3 == false)
+        #expect(!FileManager.default.fileExists(atPath: storeURL.path))
+        #expect(FileManager.default.fileExists(atPath: sessionURL.path))
+        #expect(sessionBeforeRejection?.accountID == anaIDString)
+
+        // End Ana's session on the server via the existing Delete Account fixture.
+        try await other.engine.deleteAccount()
+        try await other.engine.closeForTest()
+        await other.probe.stop()
+
+        let probe3 = Probe()
+        await probe3.attach(boot3)
+        await boot3.setActive(true)
+        try await eventually("server rejection ends session through existing deleted-account path") {
+            let probeState = await probe3.account
+            let engineState = await boot3.accountState
+            let endReason = await probe3.sessionEnd
+            return probeState == .signedOut && engineState == .signedOut && endReason == .accountDeleted
+        }
+
+        let finalEnd = await probe3.sessionEnd
+        let finalStore = await boot3.store
+        let finalSession = await boot3.session
+        let signOuts = await server.exact("POST /v1/auth/sign-out")
+        #expect(finalEnd == .accountDeleted)
+        #expect(finalStore == nil)
+        #expect(finalSession == nil)
+        #expect(!FileManager.default.fileExists(atPath: sessionURL.path))
+        #expect(try secrets.read(.session) == nil)
+        #expect(try secrets.read(.deviceKey) == nil)
+        #expect(try cloud.accountKey(anaAccount) == nil)
+        #expect(signOuts == 0)
+
+        try await boot3.closeForTest()
+        await probe3.stop()
+    }
+
+    /// Item 3: A remembered owner-bound Sign Out must never be lost if `.signOutToken` cannot be
+    /// written durably during step 3; recovery must not erase, keeps the intent and recovery
+    /// marker, and retries on the next boot until Sign Out finishes.
+    @Test(.timeLimit(.minutes(2)))
+    func aRememberedSignOutIsNotLostWhenSignOutTokenWriteFails() async throws {
+        let directory = try makeDirectory("remembered-signout-token-write-fail")
+        let secrets = InMemorySecretStore()
+        let cloud = InMemorySecretStore()
+        defer {
+            secrets.refusesWrite = nil
+            try? FileManager.default.removeItem(at: directory)
+        }
+
+        let server = FakeServer()
+        let ana = await TestDevice.make(
+            transport: server, baseURL: Self.base, secret: "x", secrets: secrets,
+            directory: directory, cloud: cloud, keyWait: 0.1
+        )
+        try await ana.signUp(name: "ana", handle: "ana")
+        try await ana.engine.closeForTest()
+        await ana.probe.stop()
+
+        let readableAccount = ID16.random()
+        let pendingDeletesURL = directory.appending(path: "pending-deletes.json")
+        let damagedURL = directory.appending(path: "pending-deletes.json.damaged")
+        let damageCountURL = directory.appending(path: MessagesEngine.ledgerDamageCountFileName)
+        let recoveryMarkerURL = directory.appending(path: RecoverableLedgerFile.pendingDeletes.recoveryMarkerFileName)
+        let pendingSignOutIntentURL = directory.appending(path: "pending-signout-intent")
+        let storeURL = directory.appending(path: "messages.sqlite")
+        let sessionURL = directory.appending(path: "session.json")
+
+        // Remember an owner-bound Sign Out before the damaged boots.
+        let rememberBoot = makeEngine(transport: server, secrets: secrets, cloud: cloud, directory: directory)
+        await rememberBoot.setPendingFolderEraseReadFails(true)
+        await rememberBoot.boot()
+        try await rememberBoot.signOut()
+        let rememberedQuarantined = await rememberBoot.signOutQuarantined
+        #expect(rememberedQuarantined == true)
+        #expect(FileManager.default.fileExists(atPath: pendingSignOutIntentURL.path))
+        try await rememberBoot.closeForTest()
+
+        let damagedBytes = try JSONEncoder().encode([
+            RawPendingDeleteRecord(account: readableAccount.hex, wholeVault: false, localErased: false, secretsDeleted: false),
+            RawPendingDeleteRecord(account: "zz", wholeVault: true, localErased: false, secretsDeleted: false),
+        ])
+        try damagedBytes.write(to: pendingDeletesURL, options: [.atomic])
+
+        for _ in 1...2 {
+            let boot = makeEngine(transport: server, secrets: secrets, cloud: cloud, directory: directory)
+            await boot.boot()
+            try await boot.closeForTest()
+        }
+
+        // Boot 3 refuses writing `.signOutToken`: must NOT erase; keeps intent and recovery marker.
+        secrets.refusesWrite = { item in
+            if case .signOutToken = item { return true }
+            return false
+        }
+        let boot3 = makeEngine(transport: server, secrets: secrets, cloud: cloud, directory: directory)
+        await boot3.boot()
+
+        let unreadable3 = await boot3.pendingDeletesUnreadable
+        let quarantined3 = await boot3.signOutQuarantined
+        let signOuts3 = await server.exact("POST /v1/auth/sign-out")
+        #expect(unreadable3 == true)
+        #expect(quarantined3 == true)
+        #expect(signOuts3 == 0)
+        #expect(FileManager.default.fileExists(atPath: storeURL.path))
+        #expect(FileManager.default.fileExists(atPath: sessionURL.path))
+        #expect(FileManager.default.fileExists(atPath: pendingSignOutIntentURL.path))
+        #expect(FileManager.default.fileExists(atPath: recoveryMarkerURL.path))
+        #expect((try? Data(contentsOf: damagedURL)) == damagedBytes)
+        #expect(!FileManager.default.fileExists(atPath: pendingDeletesURL.path))
+        try await boot3.closeForTest()
+
+        // Boot 4 allows `.signOutToken` write: resumes from `.damaged` and Sign Out completes.
+        secrets.refusesWrite = nil
+        let boot4 = makeEngine(transport: server, secrets: secrets, cloud: cloud, directory: directory)
+        await boot4.boot()
+
+        let unreadable4 = await boot4.pendingDeletesUnreadable
+        let state4 = await boot4.accountState
+        let rewrittenDeletes = try await boot4.readPendingDeletes()
+        #expect(unreadable4 == false)
+        #expect(state4 == .signedOut)
+        #expect(!FileManager.default.fileExists(atPath: storeURL.path))
+        #expect(!FileManager.default.fileExists(atPath: sessionURL.path))
+        #expect(!FileManager.default.fileExists(atPath: pendingSignOutIntentURL.path))
+        #expect(!FileManager.default.fileExists(atPath: recoveryMarkerURL.path))
+        #expect(!FileManager.default.fileExists(atPath: damageCountURL.path))
+        #expect((try? Data(contentsOf: damagedURL)) == damagedBytes)
+        #expect(rewrittenDeletes == [
+            readableAccount: AccountLifecycle.PendingDelete(scope: .accountOnly, localErased: false, secretsDeleted: false),
+        ])
+
+        let probe4 = Probe()
+        await probe4.attach(boot4)
+        await boot4.setActive(true)
+        try await eventually("remembered Sign Out completes after retry") {
+            let signOuts = await server.exact("POST /v1/auth/sign-out")
+            let pendingIDs: [ID16]
+            do {
+                pendingIDs = try await boot4.readPendingSignOutIDs()
+            } catch {
+                return false
+            }
+            let engineState = await boot4.accountState
+            let probeState = await probe4.account
+            return signOuts == 1 && pendingIDs.isEmpty && engineState == .signedOut && probeState == .signedOut
+        }
+        let signOutsFinal = await server.exact("POST /v1/auth/sign-out")
+        #expect(signOutsFinal == 1)
+
+        try await boot4.closeForTest()
+        await probe4.stop()
+    }
+
+    /// Item 4: Step 3 must fully succeed before step 4 runs. A failing Keychain delete during
+    /// `forget-joined-key` recovery or a failing store removal during `pending-deletes.json`
+    /// recovery prevents rewriting the file or resetting the count, keeps the recovery marker, and
+    /// retries on the next boot.
+    @Test(.timeLimit(.minutes(2)))
+    func failedWorstCaseCleanupKeepsRecoveryMarkerAndRetriesNextBoot() async throws {
+        // Part A: `forget-joined-key` with a failing Keychain delete for unnoted `.joined` key B.
+        let dirJoined = try makeDirectory("step3-fail-joined")
+        let secretsJoined = InMemorySecretStore()
+        let cloudJoined = InMemorySecretStore()
+        defer {
+            secretsJoined.refusesDelete = nil
+            try? FileManager.default.removeItem(at: dirJoined)
+        }
+
+        let server = FakeServer()
+        let accountA = ID16.random()
+        let joinedKeyA = AccountKey()
+        try secretsJoined.storeJoined(joinedKeyA, account: accountA)
+
+        let accountB = ID16.random()
+        let joinedKeyB = AccountKey()
+        try secretsJoined.storeJoined(joinedKeyB, account: accountB)
+
+        let forgetJoinedURL = dirJoined.appending(path: "forget-joined-key")
+        let forgetJoinedDamagedURL = dirJoined.appending(path: "forget-joined-key.damaged")
+        let forgetJoinedMarkerURL = dirJoined.appending(path: RecoverableLedgerFile.forgetJoinedKey.recoveryMarkerFileName)
+        let joinedCountURL = dirJoined.appending(path: MessagesEngine.ledgerDamageCountFileName)
+        let validLineA = "\(accountA.hex):\(joinedKeyA.publicKey.hex)"
+        let malformedJoinedBytes = Data("\(validLineA)\nnot-a-note\n".utf8)
+        try malformedJoinedBytes.write(to: forgetJoinedURL, options: [.atomic])
+
+        for _ in 1...2 {
+            let boot = makeEngine(transport: server, secrets: secretsJoined, cloud: cloudJoined, directory: dirJoined)
+            await boot.boot()
+            try await boot.closeForTest()
+        }
+
+        // Boot 3 fails deleting unnoted `.joined` key B: no rewrite, no count reset, marker kept.
+        secretsJoined.refusesDelete = { item in
+            if case .localAccountKey(accountB) = item { return true }
+            return false
+        }
+        let joinedBoot3 = makeEngine(transport: server, secrets: secretsJoined, cloud: cloudJoined, directory: dirJoined)
+        await joinedBoot3.boot()
+
+        let joinedCounts3 = await joinedBoot3.readLedgerDamageCounts()
+        let joinedHeld3 = await joinedBoot3.forgetNotedJoinedKeys()
+        #expect(joinedCounts3["forget-joined-key"] == FixedChoices.damagedLedgerRecoveryAttempts)
+        #expect(joinedHeld3 == nil)
+        #expect(FileManager.default.fileExists(atPath: forgetJoinedMarkerURL.path))
+        #expect(!FileManager.default.fileExists(atPath: forgetJoinedURL.path))
+        #expect((try? Data(contentsOf: forgetJoinedDamagedURL)) == malformedJoinedBytes)
+        #expect(try secretsJoined.localAccountKey(accountB)?.key == joinedKeyB)
+        #expect(try secretsJoined.localAccountKey(accountA)?.key == joinedKeyA)
+        try await joinedBoot3.closeForTest()
+
+        // Boot 4 allows deleting B (holding A briefly so rewrite of A is observable).
+        secretsJoined.refusesDelete = { item in
+            if case .localAccountKey(accountA) = item { return true }
+            return false
+        }
+        let joinedBoot4 = makeEngine(transport: server, secrets: secretsJoined, cloud: cloudJoined, directory: dirJoined)
+        await joinedBoot4.boot()
+
+        let joinedCounts4 = await joinedBoot4.readLedgerDamageCounts()
+        let joinedHeld4 = await joinedBoot4.forgetNotedJoinedKeys()
+        #expect(joinedCounts4.isEmpty)
+        #expect(!FileManager.default.fileExists(atPath: joinedCountURL.path))
+        #expect(!FileManager.default.fileExists(atPath: forgetJoinedMarkerURL.path))
+        #expect((try? Data(contentsOf: forgetJoinedDamagedURL)) == malformedJoinedBytes)
+        #expect((try? Data(contentsOf: forgetJoinedURL)) == Data(validLineA.utf8))
+        #expect(try secretsJoined.localAccountKey(accountB) == nil)
+        #expect(try secretsJoined.localAccountKey(accountA)?.key == joinedKeyA)
+        #expect(joinedHeld4 == [accountA])
+        secretsJoined.refusesDelete = nil
+        let joinedHeldDone = await joinedBoot4.forgetNotedJoinedKeys()
+        #expect(joinedHeldDone == [])
+        #expect(try secretsJoined.localAccountKey(accountA) == nil)
+        #expect(!FileManager.default.fileExists(atPath: forgetJoinedURL.path))
+        try await joinedBoot4.closeForTest()
+
+        // Part B: `pending-deletes.json` with a failing store file removal on boot 3.
+        let dirDeletes = try makeDirectory("step3-fail-deletes")
+        defer { try? FileManager.default.removeItem(at: dirDeletes) }
+        let secretsDeletes = InMemorySecretStore()
+        let cloudDeletes = InMemorySecretStore()
+
+        let ana = await TestDevice.make(
+            transport: server, baseURL: Self.base, secret: "x", secrets: secretsDeletes,
+            directory: dirDeletes, cloud: cloudDeletes, keyWait: 0.1
+        )
+        try await ana.signUp(name: "ana", handle: "ana")
+        try await ana.engine.closeForTest()
+        await ana.probe.stop()
+
+        let readableAccount = ID16.random()
+        let pendingDeletesURL = dirDeletes.appending(path: "pending-deletes.json")
+        let pendingDeletesDamagedURL = dirDeletes.appending(path: "pending-deletes.json.damaged")
+        let pendingDeletesMarkerURL = dirDeletes.appending(path: RecoverableLedgerFile.pendingDeletes.recoveryMarkerFileName)
+        let deletesCountURL = dirDeletes.appending(path: MessagesEngine.ledgerDamageCountFileName)
+        let storeURL = dirDeletes.appending(path: "messages.sqlite")
+        let sessionURL = dirDeletes.appending(path: "session.json")
+        let damagedDeletesBytes = try JSONEncoder().encode([
+            RawPendingDeleteRecord(account: readableAccount.hex, wholeVault: false, localErased: false, secretsDeleted: false),
+            RawPendingDeleteRecord(account: "zz", wholeVault: true, localErased: false, secretsDeleted: false),
+        ])
+        try damagedDeletesBytes.write(to: pendingDeletesURL, options: [.atomic])
+
+        for _ in 1...2 {
+            let boot = makeEngine(transport: server, secrets: secretsDeletes, cloud: cloudDeletes, directory: dirDeletes)
+            await boot.boot()
+            try await boot.closeForTest()
+        }
+
+        let deletesBoot3 = makeEngine(transport: server, secrets: secretsDeletes, cloud: cloudDeletes, directory: dirDeletes)
+        await deletesBoot3.setStoreFileRemoveFails(true)
+        await deletesBoot3.boot()
+
+        let deletesUnreadable3 = await deletesBoot3.pendingDeletesUnreadable
+        let deletesCounts3 = await deletesBoot3.readLedgerDamageCounts()
+        #expect(deletesUnreadable3 == true)
+        #expect(deletesCounts3["pending-deletes.json"] == FixedChoices.damagedLedgerRecoveryAttempts)
+        #expect(FileManager.default.fileExists(atPath: pendingDeletesMarkerURL.path))
+        #expect(!FileManager.default.fileExists(atPath: pendingDeletesURL.path))
+        #expect((try? Data(contentsOf: pendingDeletesDamagedURL)) == damagedDeletesBytes)
+        #expect(FileManager.default.fileExists(atPath: storeURL.path))
+        try await deletesBoot3.closeForTest()
+
+        // Boot 4 succeeds removing the store, rewrites readable entries, resets count, removes marker.
+        let deletesBoot4 = makeEngine(transport: server, secrets: secretsDeletes, cloud: cloudDeletes, directory: dirDeletes)
+        await deletesBoot4.boot()
+
+        let deletesUnreadable4 = await deletesBoot4.pendingDeletesUnreadable
+        let rewrittenDeletes = try await deletesBoot4.readPendingDeletes()
+        #expect(deletesUnreadable4 == false)
+        #expect(!FileManager.default.fileExists(atPath: storeURL.path))
+        #expect(FileManager.default.fileExists(atPath: sessionURL.path))
+        #expect(!FileManager.default.fileExists(atPath: pendingDeletesMarkerURL.path))
+        #expect(!FileManager.default.fileExists(atPath: deletesCountURL.path))
+        #expect((try? Data(contentsOf: pendingDeletesDamagedURL)) == damagedDeletesBytes)
+        #expect(rewrittenDeletes == [
+            readableAccount: AccountLifecycle.PendingDelete(scope: .accountOnly, localErased: false, secretsDeleted: false),
+        ])
+        try await deletesBoot4.closeForTest()
+    }
+
+    /// Item 5: Joined-notes recovery splits raw bytes on LF and decodes each line independently as
+    /// UTF-8 so a single invalid-UTF-8 line never discards valid notes on other lines.
+    @Test func joinedNotesRecoveryKeepsValidNotesAlongsideInvalidUTF8Lines() async throws {
+        let directory = try makeDirectory("forget-joined-invalid-utf8")
+        let secrets = InMemorySecretStore()
+        let cloud = InMemorySecretStore()
+        defer {
+            secrets.refusesDelete = nil
+            try? FileManager.default.removeItem(at: directory)
+        }
+
+        let server = FakeServer()
+        let accountA = ID16.random()
+        let joinedKeyA = AccountKey()
+        try secrets.storeJoined(joinedKeyA, account: accountA)
+
+        let accountB = ID16.random()
+        let joinedKeyB = AccountKey()
+        try secrets.storeJoined(joinedKeyB, account: accountB)
+
+        let forgetJoinedURL = directory.appending(path: "forget-joined-key")
+        let forgetJoinedDamagedURL = directory.appending(path: "forget-joined-key.damaged")
+        let forgetJoinedMarkerURL = directory.appending(path: RecoverableLedgerFile.forgetJoinedKey.recoveryMarkerFileName)
+        let validLineA = "\(accountA.hex):\(joinedKeyA.publicKey.hex)"
+        let invalidUTF8Bytes = Data("\(validLineA)\n".utf8) + Data([0xFF, 0xFE, 0x80, 0x0A])
+        try invalidUTF8Bytes.write(to: forgetJoinedURL, options: [.atomic])
+
+        for expectedCount in 1...2 {
+            let boot = makeEngine(transport: server, secrets: secrets, cloud: cloud, directory: directory)
+            await boot.boot()
+            let held = await boot.forgetNotedJoinedKeys()
+            let counts = await boot.readLedgerDamageCounts()
+            #expect(held == nil)
+            #expect(counts["forget-joined-key"] == expectedCount)
+            #expect((try? Data(contentsOf: forgetJoinedURL)) == invalidUTF8Bytes)
+            #expect(!FileManager.default.fileExists(atPath: forgetJoinedDamagedURL.path))
+            try await boot.closeForTest()
+        }
+
+        // Hold A's delete briefly to verify the valid note survives in the rewritten file and
+        // handles A's key while unnoted `.joined` key B is deleted by step 3.
+        secrets.refusesDelete = { item in
+            if case .localAccountKey(accountA) = item { return true }
+            return false
+        }
+        let boot3 = makeEngine(transport: server, secrets: secrets, cloud: cloud, directory: directory)
+        await boot3.boot()
+
+        let counts3 = await boot3.readLedgerDamageCounts()
+        let held3 = await boot3.forgetNotedJoinedKeys()
+        #expect(counts3.isEmpty)
+        #expect(!FileManager.default.fileExists(atPath: forgetJoinedMarkerURL.path))
+        #expect((try? Data(contentsOf: forgetJoinedDamagedURL)) == invalidUTF8Bytes)
+        #expect((try? Data(contentsOf: forgetJoinedURL)) == Data(validLineA.utf8))
+        #expect(try secrets.localAccountKey(accountB) == nil)
+        #expect(try secrets.localAccountKey(accountA)?.key == joinedKeyA)
+        #expect(held3 == [accountA])
+
+        secrets.refusesDelete = nil
+        let heldAfterUnlock = await boot3.forgetNotedJoinedKeys()
+        #expect(heldAfterUnlock == [])
+        #expect(try secrets.localAccountKey(accountA) == nil)
+        #expect(!FileManager.default.fileExists(atPath: forgetJoinedURL.path))
+        try await boot3.closeForTest()
+    }
+
+    /// Item 6 pin: Joined-notes recovery never deletes the `.joined` key of the currently signed-in
+    /// account (C), while deleting an unnoted `.joined` key of another account (B).
+    @Test(.timeLimit(.minutes(2)))
+    func joinedNotesRecoveryKeepsTheSignedInAccountsKey() async throws {
+        let directory = try makeDirectory("forget-joined-keeps-live-account")
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let server = FakeServer()
+        let secrets = InMemorySecretStore()
+        let cloud = InMemorySecretStore()
+
+        // Signed-in account C with a `.joined` key and no forget note.
+        let cara = await TestDevice.make(
+            transport: server, baseURL: Self.base, secret: "x", secrets: secrets,
+            directory: directory, cloud: cloud, keyWait: 0.1
+        )
+        try await cara.signUp(name: "cara", handle: "cara")
+        let accountCString = await cara.accountID
+        let accountC = try #require(ID16(uuidString: accountCString))
+        let keyC = try #require(try cloud.accountKey(accountC))
+        try secrets.storeJoined(keyC, account: accountC)
+        try await cara.engine.closeForTest()
+        await cara.probe.stop()
+
+        // Another account B with an unnoted `.joined` key.
+        let accountB = ID16.random()
+        let joinedKeyB = AccountKey()
+        try secrets.storeJoined(joinedKeyB, account: accountB)
+
+        let forgetJoinedURL = directory.appending(path: "forget-joined-key")
+        let forgetJoinedDamagedURL = directory.appending(path: "forget-joined-key.damaged")
+        let forgetJoinedMarkerURL = directory.appending(path: RecoverableLedgerFile.forgetJoinedKey.recoveryMarkerFileName)
+        let damagedBytes = Data("not-a-note\n".utf8)
+        try damagedBytes.write(to: forgetJoinedURL, options: [.atomic])
+
+        for expectedCount in 1...2 {
+            let boot = makeEngine(transport: server, secrets: secrets, cloud: cloud, directory: directory)
+            await boot.boot()
+            let counts = await boot.readLedgerDamageCounts()
+            #expect(counts["forget-joined-key"] == expectedCount)
+            #expect(try secrets.localAccountKey(accountC)?.key == keyC)
+            #expect(try secrets.localAccountKey(accountB)?.key == joinedKeyB)
+            try await boot.closeForTest()
+        }
+
+        let boot3 = makeEngine(transport: server, secrets: secrets, cloud: cloud, directory: directory)
+        await boot3.boot()
+
+        let counts3 = await boot3.readLedgerDamageCounts()
+        let session3 = await boot3.session
+        let state3 = await boot3.accountState
+        #expect(counts3.isEmpty)
+        #expect((try? Data(contentsOf: forgetJoinedDamagedURL)) == damagedBytes)
+        #expect(!FileManager.default.fileExists(atPath: forgetJoinedURL.path))
+        #expect(!FileManager.default.fileExists(atPath: forgetJoinedMarkerURL.path))
+        // C's `.joined` key survives and C stays signed in; B's unnoted `.joined` key is deleted.
+        let localC = try secrets.localAccountKey(accountC)
+        #expect(localC?.key == keyC)
+        #expect(localC?.provenance == .joined)
+        #expect(try secrets.localAccountKey(accountB) == nil)
+        #expect(session3?.accountID == accountCString)
+        #expect(state3.isReady == true)
+
+        let probe3 = Probe()
+        await probe3.attach(boot3)
+        await boot3.setActive(true)
+        try await eventually("account C stays signed in and ready after joined-notes recovery") {
+            let engineReady = await boot3.accountState.isReady
+            let probeReady = await probe3.account.isReady
+            let conn = await probe3.connection
+            let currentSession = await boot3.session
+            return engineReady && probeReady && conn == .connected && currentSession?.accountID == accountCString
+        }
+        #expect(try secrets.localAccountKey(accountC)?.key == keyC)
+
+        try await boot3.closeForTest()
+        await probe3.stop()
+    }
+
+    /// Item 7: `ledger-damage-count.json` is read three-way; when unreadable, the boot neither
+    /// advances, resets, nor rewrites any count, so another file's persisted count survives intact.
+    @Test func unreadableDamageCountFilePreservesOtherFilesCount() async throws {
+        let directory = try makeDirectory("unreadable-damage-count")
+        defer {
+            FileRead.FaultSeam.clearAll()
+            try? FileManager.default.removeItem(at: directory)
+        }
+
+        let server = FakeServer()
+        let secrets = InMemorySecretStore()
+        let cloud = InMemorySecretStore()
+        let forgetJoinedURL = directory.appending(path: "forget-joined-key")
+        let forgetJoinedDamagedURL = directory.appending(path: "forget-joined-key.damaged")
+        let pendingDeletesURL = directory.appending(path: "pending-deletes.json")
+        let pendingDeletesDamagedURL = directory.appending(path: "pending-deletes.json.damaged")
+        let damageCountURL = directory.appending(path: MessagesEngine.ledgerDamageCountFileName)
+
+        // Advance `forget-joined-key` to count 2.
+        try Data("not-a-note\n".utf8).write(to: forgetJoinedURL, options: [.atomic])
+        for expectedCount in 1...2 {
+            let boot = makeEngine(transport: server, secrets: secrets, cloud: cloud, directory: directory)
+            await boot.boot()
+            let counts = await boot.readLedgerDamageCounts()
+            #expect(counts["forget-joined-key"] == expectedCount)
+            try await boot.closeForTest()
+        }
+        let savedCountBytes = try Data(contentsOf: damageCountURL)
+
+        // Case 1: damaged `pending-deletes.json` while count file is unreadable — must not rewrite
+        // `ledger-damage-count.json` or wipe `forget-joined-key`'s count.
+        let damagedDeletesBytes = try JSONEncoder().encode([
+            RawPendingDeleteRecord(account: "zz", wholeVault: true, localErased: false, secretsDeleted: false),
+        ])
+        try damagedDeletesBytes.write(to: pendingDeletesURL, options: [.atomic])
+
+        FileRead.FaultSeam.fail(damageCountURL, count: nil)
+        let faultBoot1 = makeEngine(transport: server, secrets: secrets, cloud: cloud, directory: directory)
+        await faultBoot1.boot()
+        FileRead.FaultSeam.clear(damageCountURL)
+
+        let unreadable1 = await faultBoot1.pendingDeletesUnreadable
+        let countsAfterFault1 = await faultBoot1.readLedgerDamageCounts()
+        #expect(unreadable1 == true)
+        #expect(countsAfterFault1 == ["forget-joined-key": 2])
+        #expect((try? Data(contentsOf: damageCountURL)) == savedCountBytes)
+        #expect(!FileManager.default.fileExists(atPath: pendingDeletesDamagedURL.path))
+        #expect(!FileManager.default.fileExists(atPath: forgetJoinedDamagedURL.path))
+        try await faultBoot1.closeForTest()
+
+        // Case 2: absent `pending-deletes.json` (which calls `resetLedgerDamageCount`) while count
+        // file is unreadable — still must not rewrite or drop `forget-joined-key`'s count.
+        try FileManager.default.removeItem(at: pendingDeletesURL)
+
+        FileRead.FaultSeam.fail(damageCountURL, count: nil)
+        let faultBoot2 = makeEngine(transport: server, secrets: secrets, cloud: cloud, directory: directory)
+        await faultBoot2.boot()
+        FileRead.FaultSeam.clear(damageCountURL)
+
+        let countsAfterFault2 = await faultBoot2.readLedgerDamageCounts()
+        #expect(countsAfterFault2 == ["forget-joined-key": 2])
+        #expect((try? Data(contentsOf: damageCountURL)) == savedCountBytes)
+        #expect(!FileManager.default.fileExists(atPath: forgetJoinedDamagedURL.path))
+        try await faultBoot2.closeForTest()
+
+        // Once the count file is readable again, `forget-joined-key` advances from 2 to 3 and recovers.
+        let recoverBoot = makeEngine(transport: server, secrets: secrets, cloud: cloud, directory: directory)
+        await recoverBoot.boot()
+        let countsAfterRecover = await recoverBoot.readLedgerDamageCounts()
+        #expect(countsAfterRecover.isEmpty)
+        #expect(FileManager.default.fileExists(atPath: forgetJoinedDamagedURL.path))
+        #expect(!FileManager.default.fileExists(atPath: forgetJoinedURL.path))
+        try await recoverBoot.closeForTest()
+    }
+
+    /// Item 8: A deterministically damaged `forget-local-key` waiting list must skip only
+    /// waiting-list key cleanup and never block pending server sign-outs from completing; the
+    /// server receives exactly one sign-out and `forget-local-key` stays byte-identical.
+    @Test(.timeLimit(.minutes(2)))
+    func aDamagedWaitingListDoesNotBlockPendingServerSignOuts() async throws {
+        let directory = try makeDirectory("damaged-waiting-list-pending-signout")
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let server = FakeServer()
+        let secrets = InMemorySecretStore()
+        let cloud = InMemorySecretStore()
+
+        let ana = await TestDevice.make(
+            transport: server, baseURL: Self.base, secret: "x", secrets: secrets,
+            directory: directory, cloud: cloud, keyWait: 0.1
+        )
+        try await ana.signUp(name: "ana", handle: "ana")
+        let anaIDString = await ana.accountID
+        let anaAccount = try #require(ID16(uuidString: anaIDString))
+        let keyA = try #require(try cloud.accountKey(anaAccount))
+        try secrets.storeMade(keyA, replacing: AccountKey().publicKey, account: anaAccount)
+
+        // Sign out offline so one pending sign-out waits for the server.
+        await server.fail("/v1/devices/me/push", times: 1)
+        try await ana.engine.signOut()
+        let leaving = await ana.engine.leavingTask
+        await leaving?.value
+
+        let pendingIDsBefore = try await ana.engine.readPendingSignOutIDs()
+        let signOutsBefore = await server.exact("POST /v1/auth/sign-out")
+        #expect(pendingIDsBefore.count == 1)
+        let pendingID = try #require(pendingIDsBefore.first)
+        #expect(try secrets.read(.signOutToken(pendingID)) != nil)
+        #expect(signOutsBefore == 0)
+
+        try await ana.engine.closeForTest()
+        await ana.probe.stop()
+
+        // Corrupt `forget-local-key` with a malformed line.
+        let forgetLocalURL = directory.appending(path: "forget-local-key")
+        let forgetLocalDamagedURL = directory.appending(path: "forget-local-key.damaged")
+        let malformedBytes = Data("\(anaAccount.hex)\nnot-an-account\n".utf8)
+        try malformedBytes.write(to: forgetLocalURL, options: [.atomic])
+
+        // Next boot + activation completes the pending server sign-out despite the damaged file.
+        let boot = makeEngine(transport: server, secrets: secrets, cloud: cloud, directory: directory)
+        await boot.boot()
+        await boot.setActive(true)
+        try await eventually("pending server sign-out completes with damaged waiting list") {
+            let signOuts = await server.exact("POST /v1/auth/sign-out")
+            let remaining: [ID16]
+            do {
+                remaining = try await boot.readPendingSignOutIDs()
+            } catch {
+                return false
+            }
+            return signOuts == 1 && remaining.isEmpty
+        }
+
+        let signOutsAfter = await server.exact("POST /v1/auth/sign-out")
+        #expect(signOutsAfter == 1)
+        #expect(try secrets.read(.signOutToken(pendingID)) == nil)
+        #expect((try? Data(contentsOf: forgetLocalURL)) == malformedBytes)
+        #expect(!FileManager.default.fileExists(atPath: forgetLocalDamagedURL.path))
+        #expect(try secrets.localAccountKey(anaAccount)?.key == keyA)
+
+        // A second retry pass sends no duplicate sign-out and leaves the damaged file untouched.
+        await boot.retryPendingSignOut()
+        let signOutsRepeated = await server.exact("POST /v1/auth/sign-out")
+        #expect(signOutsRepeated == 1)
+        #expect((try? Data(contentsOf: forgetLocalURL)) == malformedBytes)
+
+        try await boot.closeForTest()
     }
 }

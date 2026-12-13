@@ -2735,11 +2735,19 @@ extension MessagesEngine {
         // A Start Fresh of a signed-out session still on its way finishes first: its answer
         // decides what is unresolved.
         let unresolved: Bool
+        var waitingListDamaged = false
         do {
             let waiting = try readAccountsWaitingForSignOut()
             unresolved = try waiting.contains {
                 try config.secrets.readThreeWay(.pendingAccountKey($0)).valueOrAbsent() != nil
             }
+        } catch LedgerParseError.damaged {
+            // A deterministically damaged `forget-local-key` waiting list must not block pending
+            // server sign-outs: skip only waiting-list key cleanup (keeping the file
+            // byte-identical), wait for any in-flight enrollment, and let `.retryPending` proceed.
+            Self.logLedgerRecovery(file: "forget-local-key", step: "skip_waiting_list", outcome: "damaged")
+            waitingListDamaged = true
+            unresolved = true
         } catch {
             Self.logFailure("messages.forgetLocalKey", error)
             // Unreadable `forget-local-key` or `.pendingAccountKey`: wait for any in-flight
@@ -2755,7 +2763,9 @@ extension MessagesEngine {
             if current.enrollTask == running { break }
         }
         try? await runLifecycle(.retryPending)
-        forgetLocalKeyAfterSignOut()
+        if !waitingListDamaged {
+            forgetLocalKeyAfterSignOut()
+        }
     }
 
     /// Removes this device from the account's list before signing out, when it can: it holds the
@@ -4162,6 +4172,14 @@ extension MessagesEngine {
             throw CocoaError(.fileReadUnknown)
         }
         guard let url = pendingDeletesURL else { return memoryPendingDeletes }
+        switch ledgerRecoveryMarkerState(.pendingDeletes) {
+        case .present:
+            throw LedgerParseError.damaged
+        case .unreadable(let error):
+            throw error
+        case .absent:
+            break
+        }
         switch FileRead.bytes(at: url) {
         case .absent:
             resetLedgerDamageCount(.pendingDeletes)

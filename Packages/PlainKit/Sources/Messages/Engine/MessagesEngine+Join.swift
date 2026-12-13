@@ -718,6 +718,14 @@ extension MessagesEngine {
             }
             return joinedToForgetInMemory
         }
+        switch ledgerRecoveryMarkerState(.forgetJoinedKey) {
+        case .present:
+            throw LedgerParseError.damaged
+        case .unreadable(let error):
+            throw error
+        case .absent:
+            break
+        }
         // Read, never asked whether it exists: a folder that cannot be searched says "no file",
         // and only a file that surely is not there means no notes (review final32).
         switch FileRead.bytes(at: url) {
@@ -999,6 +1007,9 @@ extension MessagesEngine {
         let waiting: [ID16]
         do {
             waiting = try readAccountsWaitingForSignOut()
+        } catch LedgerParseError.damaged {
+            Self.logLedgerRecovery(file: "forget-local-key", step: "skip_waiting_list", outcome: "damaged")
+            return
         } catch {
             Self.logFailure("messages.forgetLocalKey", error)
             return
@@ -1051,6 +1062,12 @@ extension MessagesEngine {
         let waiting: [ID16]
         do {
             waiting = try readAccountsWaitingForSignOut()
+        } catch LedgerParseError.damaged {
+            // A deterministically damaged `forget-local-key` waiting list skips waiting-list key
+            // cleanup without blocking `performSignOutOnServer` / `finishSignOut`; the damaged
+            // file stays byte-identical.
+            Self.logLedgerRecovery(file: "forget-local-key", step: "skip_waiting_list", outcome: "damaged")
+            return true
         } catch {
             Self.logFailure("messages.forgetLocalKey", error)
             return false
@@ -1112,6 +1129,9 @@ extension MessagesEngine {
         let waiting: [ID16]
         do {
             waiting = try readAccountsWaitingForSignOut()
+        } catch LedgerParseError.damaged {
+            Self.logLedgerRecovery(file: "forget-local-key", step: "skip_waiting_list", outcome: "damaged")
+            return
         } catch {
             Self.logFailure("messages.forgetLocalKey", error)
             return

@@ -897,9 +897,16 @@ actor MessagesEngine: MessagesBackend {
     var uploadProgressHandledForTest: (@Sendable (Double) async -> Void)?
     func setUploadProgressHandledForTest(_ hook: (@Sendable (Double) async -> Void)?) { uploadProgressHandledForTest = hook }
     /// Tests only: called during damaged-ledger recovery right before step 3's worst-case local
-    /// folder erase, after step 1's history flush and step 2's `.damaged` move. // test seam
+    /// data erase, after step 1's history flush and step 2's `.damaged` move. // test seam
     var ledgerRecoveryBeforeEraseForTest: (@Sendable () async -> Void)? // test seam
     func setLedgerRecoveryBeforeEraseForTest(_ hook: (@Sendable () async -> Void)?) { ledgerRecoveryBeforeEraseForTest = hook } // test seam
+    #if DEBUG
+    /// Tests only: called during damaged-ledger recovery right after step 2's `.damaged` rename
+    /// (after `ledgerRecoveryBeforeEraseForTest`). Returning `true` aborts recovery immediately
+    /// to simulate a crash after step 2. // test seam
+    var ledgerRecoveryAbortAfterMoveForTest: (@Sendable () async -> Bool)? // test seam
+    func setLedgerRecoveryAbortAfterMoveForTest(_ hook: (@Sendable () async -> Bool)?) { ledgerRecoveryAbortAfterMoveForTest = hook } // test seam
+    #endif
     var photosPublished: [String: ProfilePhotoFile]? {
         get { scope?.photosPublished }
         set { scope?.photosPublished = newValue }
@@ -1201,6 +1208,9 @@ actor MessagesEngine: MessagesBackend {
     /// has already been counted during this boot, so each file advances its persisted count at
     /// most once per boot.
     var ledgerDamageCountedThisBoot: Set<String> = []
+    /// True once reading `ledger-damage-count.json` returned `.unreadable` during this boot;
+    /// prohibits advancing, resetting, or rewriting any count for the remainder of this boot.
+    var ledgerDamageCountUnreadableThisBoot = false
     /// A sign-out's leftovers (`SignOutLeftovers`) by id, when there is no folder (tests).
     var memoryLeftovers: [String: Data] = [:]
     var blockChanges: Int {
@@ -2007,28 +2017,45 @@ actor MessagesEngine: MessagesBackend {
             }
         }
         var needsPendingDeletesRecovery = false
-        do {
-            cachedPendingDeletes = try readPendingDeletes()
-            pendingDeletesUnreadable = false
-        } catch LedgerParseError.damaged {
+        switch ledgerRecoveryMarkerState(.pendingDeletes) {
+        case .present:
             cachedPendingDeletes = [:]
             pendingDeletesUnreadable = true
-            if recordDeterministicLedgerDamage(.pendingDeletes) >= FixedChoices.damagedLedgerRecoveryAttempts {
-                needsPendingDeletesRecovery = true
+            needsPendingDeletesRecovery = true
+        case .unreadable:
+            cachedPendingDeletes = [:]
+            pendingDeletesUnreadable = true
+        case .absent:
+            do {
+                cachedPendingDeletes = try readPendingDeletes()
+                pendingDeletesUnreadable = false
+            } catch LedgerParseError.damaged {
+                cachedPendingDeletes = [:]
+                pendingDeletesUnreadable = true
+                if recordDeterministicLedgerDamage(.pendingDeletes) >= FixedChoices.damagedLedgerRecoveryAttempts {
+                    needsPendingDeletesRecovery = true
+                }
+            } catch {
+                cachedPendingDeletes = [:]
+                pendingDeletesUnreadable = true
             }
-        } catch {
-            cachedPendingDeletes = [:]
-            pendingDeletesUnreadable = true
         }
         var needsForgetJoinedKeyRecovery = false
         if config.directory != nil {
-            do {
-                _ = try joinedKeysToForget()
-            } catch LedgerParseError.damaged {
-                if recordDeterministicLedgerDamage(.forgetJoinedKey) >= FixedChoices.damagedLedgerRecoveryAttempts {
-                    needsForgetJoinedKeyRecovery = true
-                }
-            } catch {}
+            switch ledgerRecoveryMarkerState(.forgetJoinedKey) {
+            case .present:
+                needsForgetJoinedKeyRecovery = true
+            case .unreadable:
+                break
+            case .absent:
+                do {
+                    _ = try joinedKeysToForget()
+                } catch LedgerParseError.damaged {
+                    if recordDeterministicLedgerDamage(.forgetJoinedKey) >= FixedChoices.damagedLedgerRecoveryAttempts {
+                        needsForgetJoinedKeyRecovery = true
+                    }
+                } catch {}
+            }
         }
         do {
             cachedPendingFolderErase = try readPendingFolderErase()

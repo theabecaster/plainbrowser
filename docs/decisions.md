@@ -16375,37 +16375,59 @@ remembers nothing, the same as an unreadable owner. Pinned by
 
 ## Damaged account ledgers: strict readers and 3-boot recovery (2026-12-13, account-ledger-parse)
 
-Owner chose recovery with a kept copy, 2026-12-13.
+Owner chose recovery with a kept copy, 2026-12-13 (keeps the signed-in session; data reloads):
 
+- **Pending-deletes worst case:** erases local Messages data (`messages.sqlite`, `-wal`, `-shm`,
+  `Attachments`, `profile-photo.jpg`, `scratch`, `Transfers`, shared trust caches) but keeps the
+  session record (`session.json`) and Keychain `.session` token so Messages reloads from the server
+  (a remembered owner-bound Sign Out still completes only after its `.signOutToken` is written
+  durably).
+- **Server rejection after recovery:** if the kept session's account had a pending delete in the
+  damaged entries, the server rejects its token on the next call and the existing ended-session
+  path ends the session as usual.
+- **Joined-notes live-account protection:** joined-notes recovery never deletes the signed-in
+  account's `.joined` key because a forget note for an account is written before its session token
+  goes and sign-in is refused while its note stands, so a damaged note cannot belong to the live
+  account.
+- **Interrupted recovery:** a content-free recovery-in-progress marker (`ledger-recovery-<file>`)
+  persisted before step 2's rename ensures an interrupted recovery resumes steps 3–5 from the
+  `.damaged` copy on the next boot and ledger readers never treat the missing original as empty.
 - **Strict readers (`LedgerParseError.damaged`):** `readPendingDeletes()` (both current
   `[PendingDeleteRecord]` and legacy `[String]` forms), `joinedKeysToForget()` /
   `forgetNotedJoinedKeys()`, and `readAccountsWaitingForSignOut()` validate every non-empty entry
   strictly. Invalid UTF-8, invalid JSON, or any malformed or wrong-length hex identifier throws the
   content-free `LedgerParseError.damaged` for the whole file, distinct from I/O errors, instead of
   silently dropping bad entries or rewriting the file.
-- **Per-file damage counter (`ledger-damage-count.json`):** only deterministic parse failures
-  (`LedgerParseError.damaged`) advance the persisted count in Messages' engine directory, at most
-  once per boot per file, and only for `pending-deletes.json` and `forget-joined-key` (in-memory
-  engines never recover). I/O read failures never advance or reset the count; a successful strict
-  read resets that file's count to 0.
+- **Per-file damage counter (`ledger-damage-count.json`):** read three-way (`present`/`absent`/
+  `unreadable`). Only deterministic parse failures (`LedgerParseError.damaged`) advance the
+  persisted count in Messages' engine directory, at most once per boot per file, and only for
+  `pending-deletes.json` and `forget-joined-key` (in-memory engines never recover). I/O read
+  failures never advance or reset the count, and an unreadable count file prohibits advancing,
+  resetting, or rewriting any count for that boot so another file's count survives.
 - **Recovery after 3 consecutive damaged boots (`FixedChoices.damagedLedgerRecoveryAttempts = 3`):**
-  on the third damaged boot for `pending-deletes.json` or `forget-joined-key`, recovery runs in this
-  exact order, logging one content-free line per step:
+  on the third damaged boot for `pending-deletes.json` or `forget-joined-key` (or whenever a
+  recovery-in-progress marker stands), recovery runs in this exact order, logging one content-free
+  line per step:
   1. Best-effort flush of unsent `history_out` rows to the server via `flushHistory()` (bounded by
      `config.signOutFlushWait`); a flush failure or absent session never blocks recovery.
-  2. Atomically move the damaged file aside as `<name>.damaged` in the same folder, byte-identical
-     and never deleted (one slot: a newer damaged copy replaces an older `.damaged`).
-  3. Apply the worst case for unknown entries: for `pending-deletes.json`, erase the local Messages
-     folder through the existing pending-delete local erase path (`performEraseLocal(deleteAccountKey: true)`),
-     leaving server data, iCloud data, Keychain account keys, and `.session` untouched by that step
-     (recording any live session token as a pending sign-out first so Sign Out still completes on
-     the server); for `forget-joined-key`, delete every `.joined` local account key not covered by
-     a valid note in the file, leaving keys covered by valid notes to the normal note logic.
-  4. Rewrite the file from the readable entries only, or remove it if none parsed.
-  5. Reset that file's damage count to 0, clear the unreadable flag, and continue launch so normal
-     use or a remembered Sign Out's retry proceeds.
-- **Waiting list (`forget-local-key`):** no automatic recovery. When damaged, callers
-  (`keepLocalKeyUntilSignedOut`, `forgetLocalKeyAfterSignOut`, `settleUnresolvedKeys`,
-  `keepUntilSignedInAgain`) keep the file untouched, skip their cleanup, and log one content-free
-  line.
+  2. Persist the recovery-in-progress marker (`ledger-recovery-<file>`), then atomically move the
+     damaged file aside as `<name>.damaged` in the same folder, byte-identical and never deleted
+     (one slot: a newer damaged copy replaces an older `.damaged`).
+  3. Apply the worst case for unknown entries and require full completion before step 4 (any
+     failure leaves the marker in place and retries on the next boot): for `pending-deletes.json`,
+     verify/persist `.signOutToken` first if a remembered owner-bound Sign Out exists, then erase
+     local Messages data while keeping `session.json` and Keychain `.session` (never queueing a
+     live session token as a pending sign-out); for `forget-joined-key`, parse original bytes line
+     by line (splitting on LF and decoding each line independently as UTF-8) and delete every
+     `.joined` local account key not covered by a valid note and not belonging to the signed-in
+     account.
+  4. Rewrite the file from the readable entries only, or remove it if none parsed; a rewrite failure
+     keeps the recovery marker.
+  5. Reset that file's damage count to 0, remove the recovery marker, clear the unreadable flag, and
+     continue launch so normal use or a remembered Sign Out's retry proceeds.
+- **Waiting list (`forget-local-key`):** no automatic recovery. When damaged, waiting-list key
+  cleanup is skipped (`signOutPendingTokens`, `settleUnresolvedKeys`, `forgetLocalKeyAfterSignOut`,
+  `keepLocalKeyUntilSignedOut`, `keepUntilSignedInAgain`) with one content-free log line, keeping
+  the file byte-identical while letting pending server sign-outs (`.retryPending` /
+  `performSignOutOnServer` / `finishSignOut`) proceed.
 

@@ -166,6 +166,175 @@ import Testing
         await stop([ana, ben])
     }
 
+    /// Lead ruling 2026-12-11 (4): mentions ride on a countdown message. Sending a countdown with
+    /// mentions stores those ranges on the message row and encodes them in the body; breaking the
+    /// rule (dropping mentions when a countdown is attached, or corrupting their offsets with the
+    /// compatibility line) fails the stored-row, outbox-body, and recipient assertions.
+    @Test func aCountdownMessageKeepsItsMentions() async throws {
+        let ana = try await person("ana"), ben = try await person("ben"), cy = try await person("cy")
+        let group = try await group(of: ana, with: [ben, cy])
+        let benID = try #require(ID16(uuidString: await ben.accountID))
+        let cyID = try #require(ID16(uuidString: await cy.accountID))
+        let expected = [
+            MentionRange(account: benID, start: 0, length: 3),
+            MentionRange(account: cyID, start: 4, length: 3),
+        ]
+        let outgoingMentions = expected.map { OutgoingMention(accountID: $0.account.uuidString, range: $0.nsRange) }
+        let id = Identifiers.makeClientID(nowMs: await ana.engine.nowMs).uuidString
+        let client = try #require(ID16(uuidString: id))
+        let anaStore = try #require(await ana.engine.store)
+        let outgoingCountdown = OutgoingCountdown(durationS: 600, words: "10 min", emptyText: "On in 10 min")
+
+        await server.hold("POST /v1/bundles", of: "ana")
+        let captured: (body: String?, mentions: String?, outbox: Data?)
+        do {
+            await ana.engine.send(
+                OutgoingMessage(text: "ben @cy I'm on", mentions: outgoingMentions, countdown: outgoingCountdown),
+                id: id, sentAt: Date(), conversationID: group
+            )
+            captured = try await anaStore.read { db in
+                let msg = try Row.fetchOne(db, sql: "SELECT body, mentions FROM message WHERE client_id = ?", arguments: [client.bytes])
+                let out = try Data.fetchOne(db, sql: "SELECT content FROM outbox WHERE client_id = ?", arguments: [client.bytes])
+                return (msg.flatMap { $0["body"] as String? }, msg.flatMap { $0["mentions"] as String? }, out)
+            }
+        } catch {
+            await server.release("POST /v1/bundles")
+            throw error
+        }
+        await server.release("POST /v1/bundles")
+
+        let storedBody = try #require(captured.body)
+        #expect(StoredMentions.ranges(captured.mentions, for: storedBody) == expected)
+        let outbox = try JSONDecoder().decode(OutboxContent.self, from: try #require(captured.outbox))
+        #expect(MessageMentions.ranges(inBody: outbox.body) == expected)
+        #expect(try Body.parse(outbox.body) == .text(text: "ben @cy I'm on\n⏱ 10 min", mentions: [cyID]))
+        #expect(CountdownBody.countdown(inBody: outbox.body)?.durationS == 600)
+        #expect(outbox.pingAccounts == [benID.uuidString, cyID.uuidString])
+
+        for d in [ana, ben, cy] {
+            try await eventually("the countdown runs") { await countdown(d, id, in: group)?.phase == .running }
+        }
+        let benStore = try #require(await ben.engine.store)
+        let benRow = try await benStore.read { db -> (body: String?, mentions: String?)? in
+            try Row.fetchOne(db, sql: "SELECT body, mentions FROM message WHERE client_id = ?", arguments: [client.bytes])
+                .map { ($0["body"] as String?, $0["mentions"] as String?) }
+        }
+        #expect(StoredMentions.ranges(benRow?.mentions, for: benRow?.body) == expected)
+        let benItem = try #require(await ben.engine.messages(conversationID: group, limit: 200).items.first { $0.id == id })
+        #expect(benItem.text == "ben @cy I'm on")
+        let benRanges = try benItem.mentions.map {
+            MentionRange(account: try #require(ID16(uuidString: $0.accountID)), start: $0.start, length: $0.length)
+        }
+        #expect(benRanges == expected)
+        #expect(benItem.mentions.first?.isMe == true)
+        await stop([ana, ben, cy])
+    }
+
+    /// Lead ruling 2026-12-11 (4): a countdown change (+5 min, cancel) carries no mentions. Sending
+    /// either change while the composer draft holds mentions (or encoding a change with mentions
+    /// supplied) leaves the change's stored row, encoded body, and ping list empty of mentions;
+    /// breaking the rule (leaking draft mentions into the change or emitting `mentions` or
+    /// `mention_ranges` on a change body) fails these checks.
+    @Test func aCountdownChangeCarriesNoMentions() async throws {
+        let ana = try await person("ana"), ben = try await person("ben"), cy = try await person("cy")
+        let group = try await group(of: ana, with: [ben, cy])
+        let benID = try #require(ID16(uuidString: await ben.accountID))
+        let cyID = try #require(ID16(uuidString: await cy.accountID))
+        let id = await sendCountdown(ana, "I'm on", seconds: 600, in: group)
+        let countdownClient = try #require(ID16(uuidString: id))
+        try await eventually("the countdown is accepted and running") {
+            let a = await countdown(ana, id, in: group), b = await countdown(ben, id, in: group)
+            return a?.phase == .running && a?.isProvisional == false && b?.phase == .running
+        }
+
+        let draftText = "ben @cy wait up"
+        let draftRanges = [
+            MentionRange(account: benID, start: 0, length: 3),
+            MentionRange(account: cyID, start: 4, length: 3),
+        ]
+        await ana.engine.setDraft(
+            draftText,
+            mentions: draftRanges.map { OutgoingMention(accountID: $0.account.uuidString, range: $0.nsRange) },
+            conversationID: group
+        )
+        let anaStore = try #require(await ana.engine.store)
+        let benStore = try #require(await ben.engine.store)
+
+        for (change, words, expectedWire) in [
+            (CountdownChange.extend, "+5 min", CountdownBody.Change.extend(target: countdownClient)),
+            (CountdownChange.cancel, "Cancelled the countdown", CountdownBody.Change.cancel(target: countdownClient)),
+        ] {
+            await server.hold("POST /v1/bundles", of: "ana")
+            let captured: (client: Data, mentions: String?, outbox: Data)?
+            do {
+                try await ana.engine.changeCountdown(messageID: id, conversationID: group, change: change, words: words)
+                captured = try await anaStore.read { db in
+                    try Row.fetchOne(
+                        db,
+                        sql: """
+                            SELECT m.client_id, m.mentions, o.content
+                            FROM outbox o JOIN message m ON m.id = o.message_id
+                            WHERE o.kind = 0 AND m.reply_to_client_id = ?
+                            ORDER BY m.id DESC LIMIT 1
+                            """,
+                        arguments: [countdownClient.bytes]
+                    ).map { ($0["client_id"] as Data, $0["mentions"] as String?, $0["content"] as Data) }
+                }
+            } catch {
+                await server.release("POST /v1/bundles")
+                throw error
+            }
+            await server.release("POST /v1/bundles")
+
+            let row = try #require(captured)
+            let changeClient = try #require(ID16(blob: row.client))
+            #expect(row.mentions == nil)
+            let outbox = try JSONDecoder().decode(OutboxContent.self, from: row.outbox)
+            #expect(outbox.pingAccounts.isEmpty)
+            #expect(MessageMentions.ranges(inBody: outbox.body).isEmpty)
+            #expect(try Body.parse(outbox.body) == .text(text: words, mentions: []))
+            #expect(CountdownBody.change(inBody: outbox.body) == expectedWire)
+            let raw = try #require(JSONSerialization.jsonObject(with: outbox.body) as? [String: Any])
+            #expect(raw["mentions"] == nil && raw["mention_ranges"] == nil)
+
+            for d in [ana, ben] {
+                try await eventually("the change is applied") {
+                    await d.engine.messages(conversationID: group, limit: 200).items.contains {
+                        $0.id == changeClient.uuidString && $0.countdownChange == change
+                    }
+                }
+            }
+            let benItem = try #require(await ben.engine.messages(conversationID: group, limit: 200).items.first { $0.id == changeClient.uuidString })
+            #expect(benItem.mentions.isEmpty)
+            let benStored = try await benStore.read { db -> (found: Bool, mentions: String?) in
+                guard let r = try Row.fetchOne(db, sql: "SELECT mentions FROM message WHERE client_id = ?", arguments: [changeClient.bytes]) else {
+                    return (false, nil)
+                }
+                return (true, r["mentions"] as String?)
+            }
+            #expect(benStored.found && benStored.mentions == nil)
+
+            let draftRow = try await anaStore.read { db -> (body: String?, mentions: String?)? in
+                try Row.fetchOne(
+                    db,
+                    sql: "SELECT d.body, d.mentions FROM draft d JOIN conversation c ON c.id = d.conversation_id WHERE c.server_id = ?",
+                    arguments: [group]
+                ).map { ($0["body"] as String?, $0["mentions"] as String?) }
+            }
+            #expect(draftRow?.body == draftText)
+            #expect(StoredMentions.ranges(draftRow?.mentions, for: draftRow?.body) == draftRanges)
+        }
+
+        let range = MentionRange(account: benID, start: 0, length: 3)
+        for wire in [CountdownBody.Change.extend(target: countdownClient), CountdownBody.Change.cancel(target: countdownClient)] {
+            let encoded = BodyEncoder.text("ben +5 min", mentions: [benID], ranges: [range], change: wire)
+            #expect(MessageMentions.ranges(inBody: encoded).isEmpty)
+            #expect(try Body.parse(encoded) == .text(text: "ben +5 min", mentions: []))
+            #expect(CountdownBody.change(inBody: encoded) == wire)
+        }
+        await stop([ana, ben, cy])
+    }
+
     /// L1: a newer countdown by the same sender replaces the older one on every phone.
     @Test func newerReplacesOlder() async throws {
         let ana = try await person("ana"), ben = try await person("ben")

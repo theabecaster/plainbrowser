@@ -65,6 +65,100 @@ import Testing
         #expect(try db.bootstrapRead { db in try Int.fetchOne(db, sql: "SELECT count(*) FROM sqlite_master WHERE name = 'comment_mention_on_recipient'") } == 1)
     }
 
+    /// Lead ruling 2026-12-11 (3): a store at the last messages migration without countdowns takes
+    /// `m18.countdowns` and ends in a fresh store's schema.
+    @Test func aStoreAtM17TakesCountdownsAndMatchesAFreshStore() throws {
+        let db = try InMemoryDatabase(label: "Plain.Messages") { db in
+            try db.execute(sql: "PRAGMA foreign_keys = ON")
+        }
+        try MessagesStore.migrator.migrate(db, upTo: "m17.comment-mention-client-at-enqueue")
+        let authorAccount = ID16.random()
+        let clientID = Identifiers.makeClientID(nowMs: 1_000).bytes
+        let conversationServerID = ID16.random().uuidString
+        try db.bootstrapWrite { db in
+            let author = try db.contactID(authorAccount, nowMs: 1_000)
+            try db.execute(
+                sql: "INSERT INTO conversation (server_id, kind, state, last_activity_at, created_at) VALUES (?, 0, 0, 1000, 1000)",
+                arguments: [conversationServerID]
+            )
+            let conversation = db.lastInsertedRowID
+            try db.execute(
+                sql: """
+                    INSERT INTO message (conversation_id, author_id, client_id, seq, sort_key, membership_version, sent_at, server_at, kind, state, body)
+                    VALUES (?, ?, ?, 1, 1, 1, 1000, 1000, 0, 3, 'hello before countdowns')
+                    """,
+                arguments: [conversation, author, clientID]
+            )
+        }
+
+        try MessagesStore.migrator.migrate(db)
+
+        let applied = try db.bootstrapRead { db in try MessagesStore.migrator.appliedMigrations(db) }
+        #expect(applied.last == "m18.countdowns")
+
+        let kept = try db.bootstrapRead { db in
+            try Row.fetchAll(
+                db,
+                sql: """
+                    SELECT c.server_id, a.account_id, m.client_id, m.seq, m.sort_key, m.membership_version, m.sent_at, m.server_at, m.kind, m.state, m.body
+                    FROM message m JOIN conversation c ON c.id = m.conversation_id JOIN contact a ON a.id = m.author_id
+                    """
+            ).map { row in
+                (
+                    conversation: row["server_id"] as String,
+                    author: row["account_id"] as String,
+                    clientID: row["client_id"] as Data,
+                    seq: row["seq"] as Int64?,
+                    sortKey: row["sort_key"] as Int64,
+                    version: row["membership_version"] as Int64,
+                    sentAt: row["sent_at"] as Int64,
+                    serverAt: row["server_at"] as Int64?,
+                    kind: row["kind"] as Int64,
+                    state: row["state"] as Int64,
+                    body: row["body"] as String?
+                )
+            }
+        }
+        #expect(kept.count == 1)
+        let row = try #require(kept.first)
+        #expect(row.conversation == conversationServerID)
+        #expect(row.author == authorAccount.uuidString)
+        #expect(row.clientID == clientID)
+        #expect(row.seq == 1 && row.sortKey == 1 && row.version == 1)
+        #expect(row.sentAt == 1_000 && row.serverAt == 1_000)
+        #expect(row.kind == StoredMessageKind.text.rawValue && row.state == StoredMessageState.received.rawValue)
+        #expect(row.body == "hello before countdowns")
+
+        struct SchemaEntry: Equatable, Sendable {
+            let type: String
+            let name: String
+            let table: String
+            let sql: String
+        }
+        func schema(of database: InMemoryDatabase) throws -> [SchemaEntry] {
+            try database.bootstrapRead { db in
+                try Row.fetchAll(
+                    db,
+                    sql: "SELECT type, name, tbl_name, sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY type, name"
+                ).map { row in
+                    let raw: String? = row["sql"]
+                    let normalized = (raw ?? "").split(whereSeparator: \.isWhitespace).joined(separator: " ")
+                    return SchemaEntry(
+                        type: row["type"] as String,
+                        name: row["name"] as String,
+                        table: row["tbl_name"] as String,
+                        sql: normalized
+                    )
+                }
+            }
+        }
+        let fresh = try InMemoryDatabase(label: "Plain.Messages") { db in
+            try db.execute(sql: "PRAGMA foreign_keys = ON")
+        }
+        try MessagesStore.migrator.migrate(fresh)
+        #expect(try schema(of: db) == schema(of: fresh))
+    }
+
     /// Storage S4.3: the file is opened with `synchronous = FULL` and `secure_delete = ON`, and
     /// a second open finds the first one's data.
     @Test func fileStoreKeepsItsPragmasAndData() async throws {

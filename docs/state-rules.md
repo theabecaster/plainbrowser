@@ -842,6 +842,8 @@ Code: `CountdownTimeline` (MessagesCore), `MessagesEngine+Countdown`, `Countdown
 | The notification's In, Late, Can't | A countdown's own row while it runs by the sender's clock; they answer without opening Plain, on a locked phone too (as Reply) | On a request's message |
 | The reminder at zero (Time Sensitive; "Abe: I'm on", "Now"; the sender's "Now · Ana, Leo in" with Nudge) | This account answered In or Late (or sent it) and the countdown still ran when Plain last looked; it shows even while Plain is open | For Can't, no answer, a request, a hidden message's words |
 | The Live Activity (Lock Screen, Dynamic Island) | In, Late or the sender, started while Plain is in front; at most two, the soonest ends; ends 15 minutes after zero, at Can't, cancel or unsend. Label and names only with Show Previews Always and a message not hidden | Plain asking to turn Live Activities on |
+| Mentions on a countdown message | A group countdown message whose words mention members: they ride on the message, stored and sent as on any group message (lead ruling 2026-12-11) | Dropped when a countdown is attached |
+| Mentions on a countdown change (+5 Min, Cancel Countdown) | Never: a countdown change carries no mentions, even while the composer holds them (lead ruling 2026-12-11) | `mentions` or `mention_ranges` on a change, or pings from it |
 
 Signposts: `messages.countdown.attach`, `.send`, `.answer`, `.extend`, `.cancel`, `.nudge`,
 `.reminder`, `.activityStart`, `.activityEnd`, `.zero` (events).

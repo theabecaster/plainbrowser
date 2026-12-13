@@ -89,6 +89,38 @@ final class ChatSendScrollTests: XCTestCase {
         XCTAssertTrue(bubble.waitFor(timeout: 5), "its bubble is there")
         pause(0.8)
         shot("send-drag-sent", app)
+        print("STATE matches: history frame=\(history.frame)")
+        let matches = history.descendants(matching: .any)
+            .matching(NSPredicate(format: "label CONTAINS %@", text))
+            .allElementsBoundByIndex
+        if matches.isEmpty {
+            print("STATE matches: none")
+        } else {
+            for (index, element) in matches.enumerated() {
+                if element.exists {
+                    print(
+                        "STATE matches: [\(index)] type=\(element.elementType.rawValue) id=\(String(reflecting: element.identifier)) label=\(String(reflecting: element.label)) frame=\(element.frame) hittable=\(element.isHittable)"
+                    )
+                } else {
+                    print("STATE matches: [\(index)] exists=false")
+                }
+            }
+        }
+        let cells = history.cells.allElementsBoundByIndex
+        if cells.isEmpty {
+            print("STATE cells: none")
+        } else {
+            for (index, cell) in cells.prefix(40).enumerated() {
+                if cell.exists {
+                    let label = String(cell.label.prefix(60))
+                    print(
+                        "STATE cells: [\(index)] id=\(String(reflecting: cell.identifier)) frame=\(cell.frame) label=\(String(reflecting: label))"
+                    )
+                } else {
+                    print("STATE cells: [\(index)] exists=false")
+                }
+            }
+        }
         assertBubbleAboveComposer(bubble, in: history, above: field, label: text)
     }
 

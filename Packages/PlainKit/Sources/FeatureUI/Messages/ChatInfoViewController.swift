@@ -389,11 +389,21 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             self.clearPageTask(tab, turn: taskTurn)
             let landed = ContinuousClock.now
             let landedCPU = Self.threadCPU()
-            Self.releaseLater(self.tabs[tab]?.items)
-            self.tabs[tab]?.items = joined
-            self.tabs[tab]?.next = page.next
-            self.tabs[tab]?.loading = false
-            guard let data = self.tabs[tab] else { return false }
+            #if DEBUG
+            self.collectingPhasesForTest = [:]
+            #endif
+            let data: TabData? = self.measurePhase(.cover) {
+                Self.releaseLater(self.tabs[tab]?.items)
+                self.tabs[tab]?.items = joined
+                self.tabs[tab]?.next = page.next
+                self.tabs[tab]?.loading = false
+                return self.tabs[tab]
+            }
+            #if DEBUG
+            let startPhases = self.collectingPhasesForTest ?? [:]
+            self.collectingPhasesForTest = nil
+            #endif
+            guard let data else { return false }
             if data.stale, tab == self.selectedTab {
                 // The chat changed while the page came: discard any older off-main plan built on
                 // the previous item count and read the whole loaded list again.
@@ -405,7 +415,12 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             }
             // The visit's notes and the list's plan off the main thread, as a read again's.
             if tab == self.selectedTab {
-                self.applyOffMain(animated: false, landing: LandingStart(wall: landed, cpu: landedCPU, signpost: false))
+                var start = LandingStart(wall: landed, cpu: landedCPU, signpost: false)
+                #if DEBUG
+                start.kind = "page"
+                start.phases = startPhases
+                #endif
+                self.applyOffMain(animated: false, landing: start)
             } else {
                 self.noteOffMain()
             }
@@ -479,35 +494,47 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             let landing = Signposts.signposter.beginInterval(Signposts.messagesGalleryReadAgainApply)
             let landed = ContinuousClock.now
             let landedCPU = Self.threadCPU()
-            // A change while this read ran (review round 3): read again, now or when it shows.
-            let changedMeanwhile = self.tabs[tab]?.stale == true
-            var fresh = TabData(pinned: pinned, items: items, next: next, loaded: true, generation: generation, offset: self.tabs[tab]?.offset)
-            // Keep `stale` only on an inactive tab (which waits until selected). On the selected
-            // tab a fresh read starts right away below; leaving `stale = true, loading = false`
-            // would flip `listKey().waitsForRead` and force an off-main plan into a synchronous
-            // whole-list apply once `refresh` clears `stale` and sets `loading`.
-            fresh.stale = changedMeanwhile && tab != self.selectedTab
-            // A page asked for meanwhile waits for the next read again when there is one.
-            let readOn = self.tabs[tab]?.moreAsked == true
-            fresh.moreAsked = readOn && changedMeanwhile
-            Self.releaseLater(self.tabs[tab])
-            self.tabs[tab] = fresh
-            // The page asked for meanwhile starts first, so the landing's plan is worked out from
-            // the tab as it then stays (loading) until that page lands with its own plan.
-            if readOn, !changedMeanwhile {
-                #if DEBUG
-                self.pagesReadOnLandingForTest += 1
-                #endif
-                self.loadMore(tab)
+            #if DEBUG
+            self.collectingPhasesForTest = [:]
+            #endif
+            let (changedMeanwhile, fresh) = self.measurePhase(.cover) { () -> (Bool, TabData) in
+                // A change while this read ran (review round 3): read again, now or when it shows.
+                let changedMeanwhile = self.tabs[tab]?.stale == true
+                var fresh = TabData(pinned: pinned, items: items, next: next, loaded: true, generation: generation, offset: self.tabs[tab]?.offset)
+                // Keep `stale` only on an inactive tab (which waits until selected). On the selected
+                // tab a fresh read starts right away below; leaving `stale = true, loading = false`
+                // would flip `listKey().waitsForRead` and force an off-main plan into a synchronous
+                // whole-list apply once `refresh` clears `stale` and sets `loading`.
+                fresh.stale = changedMeanwhile && tab != self.selectedTab
+                // A page asked for meanwhile waits for the next read again when there is one.
+                let readOn = self.tabs[tab]?.moreAsked == true
+                fresh.moreAsked = readOn && changedMeanwhile
+                Self.releaseLater(self.tabs[tab])
+                self.tabs[tab] = fresh
+                // The page asked for meanwhile starts first, so the landing's plan is worked out from
+                // the tab as it then stays (loading) until that page lands with its own plan.
+                if readOn, !changedMeanwhile {
+                    #if DEBUG
+                    self.pagesReadOnLandingForTest += 1
+                    #endif
+                    self.loadMore(tab)
+                }
+                return (changedMeanwhile, fresh)
             }
+            #if DEBUG
+            let refreshPhases = self.collectingPhasesForTest ?? [:]
+            self.collectingPhasesForTest = nil
+            #endif
             if tab == self.selectedTab {
                 if changedMeanwhile {
                     // Another change already invalidated this read: discard any older off-main plan
                     // built on the previous tab counts, note off main, and start the fresh read
                     // immediately while keeping `pinMotion` intact for that read to move once.
-                    self.planTurn += 1
-                    self.planning = false
-                    self.noteOffMain()
+                    self.measurePhase(.cover) {
+                        self.planTurn += 1
+                        self.planning = false
+                    }
+                    self.measurePhase(.notes) { self.noteOffMain() }
                     Signposts.signposter.endInterval(Signposts.messagesGalleryReadAgainApply, landing)
                     #if DEBUG
                     self.readAgainAppliesForTest.append(ContinuousClock.now - landed)
@@ -521,9 +548,14 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
                         // If the item left altogether (unsent, deleted), `applyOffMain` clears
                         // `pinMotion` once the off-main plan lands (no full-list scan on main).
                         Signposts.signposter.endInterval(Signposts.messagesGalleryReadAgainApply, landing)
+                        var start = LandingStart(wall: landed, cpu: landedCPU)
+                        #if DEBUG
+                        start.kind = "read-again"
+                        start.phases = refreshPhases
+                        #endif
                         self.applyOffMain(
                             animated: !Motion.prefersCrossfade,
-                            landing: LandingStart(wall: landed, cpu: landedCPU),
+                            landing: start,
                             clearPinMotionIfMissing: moving
                         )
                     } else {
@@ -531,20 +563,27 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
                         #if DEBUG
                         let tap = self.pinActionElapsedForTest ?? (wall: .zero, cpu: .zero)
                         self.pinActionElapsedForTest = nil
+                        let refreshCPU = Self.threadCPU() - landedCPU
                         self.pinMoveElapsedForTest = (
                             wall: tap.wall + (ContinuousClock.now - landed),
-                            cpu: tap.cpu + (Self.threadCPU() - landedCPU)
+                            cpu: tap.cpu + refreshCPU
                         )
+                        self.pinMovePhasesForTest = [LandingPhase.cover.rawValue: tap.cpu + refreshCPU]
                         #endif
                         Signposts.signposter.endInterval(Signposts.messagesGalleryReadAgainApply, landing)
                         self.movePinned(moving)
                     }
                 } else {
                     Signposts.signposter.endInterval(Signposts.messagesGalleryReadAgainApply, landing)
-                    self.applyOffMain(animated: !Motion.prefersCrossfade, landing: LandingStart(wall: landed, cpu: landedCPU))
+                    var start = LandingStart(wall: landed, cpu: landedCPU)
+                    #if DEBUG
+                    start.kind = "read-again"
+                    start.phases = refreshPhases
+                    #endif
+                    self.applyOffMain(animated: !Motion.prefersCrossfade, landing: start)
                 }
             } else {
-                self.noteOffMain()
+                self.measurePhase(.notes) { self.noteOffMain() }
                 Signposts.signposter.endInterval(Signposts.messagesGalleryReadAgainApply, landing)
                 #if DEBUG
                 self.readAgainAppliesForTest.append(ContinuousClock.now - landed)
@@ -651,14 +690,17 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             #endif
             let diff: (NoteState, [ChatGalleryCoverQuery], Set<UUID>)
             do {
+                let filterInterval = Signposts.signposter.beginInterval(Signposts.messagesGalleryLandingNotes)
                 let filter = self.host?.galleryNoteFilter()
                 let effectiveHidesMedia = filter?.hidesMedia ?? hidesMedia
+                Signposts.signposter.endInterval(Signposts.messagesGalleryLandingNotes, filterInterval)
                 diff = await Self.noteDiffOffMain(
                     all, marks: marks, filter: filter, hidesMedia: effectiveHidesMedia, previous: prev
                 )
             }
             let (next, changed, removed) = diff
             guard !self.closed, self.noteEpoch == epoch else { return (prev, NoteDelivery()) }
+            let noteInterval = Signposts.signposter.beginInterval(Signposts.messagesGalleryLandingNotes)
             let wallStart = ContinuousClock.now
             let cpuStart = Self.threadCPU()
             let removedOnlyRule = self.deliverNoteChanges(changed, removed: removed, notify: notify)
@@ -667,6 +709,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
                 cpu: Self.threadCPU() - cpuStart,
                 removedOnlyRule: removedOnlyRule
             )
+            Signposts.signposter.endInterval(Signposts.messagesGalleryLandingNotes, noteInterval)
             return (next, delivery)
         }
         noteChain = Task { await step.value.0 }
@@ -796,6 +839,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
                 afterMenuCloses = nil
                 #if DEBUG
                 pinActionElapsedForTest = nil
+                pinMovePhasesForTest = [:]
                 releaseNoteHoldsForTest()
                 releasePinMovePlanHoldsForTest()
                 #endif
@@ -840,6 +884,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         pinMoving = false
         #if DEBUG
         pinActionElapsedForTest = nil
+        pinMovePhasesForTest = [:]
         releaseNoteHoldsForTest()
         releasePinMovePlanHoldsForTest()
         #endif
@@ -1433,23 +1478,154 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         plan(inputs)
     }
 
+    /// Main-thread phases of a gallery landing, matching `Signposts.messagesGalleryLanding*`.
+    private enum LandingPhase: String, CaseIterable {
+        case steps, apply, layout, redraw, notes, cover, lease, deferred
+
+        var signpost: StaticString {
+            switch self {
+            case .steps: Signposts.messagesGalleryLandingSteps
+            case .apply: Signposts.messagesGalleryLandingApply
+            case .layout: Signposts.messagesGalleryLandingLayout
+            case .redraw: Signposts.messagesGalleryLandingRedraw
+            case .notes: Signposts.messagesGalleryLandingNotes
+            case .cover: Signposts.messagesGalleryLandingCover
+            case .lease: Signposts.messagesGalleryLandingLease
+            case .deferred: Signposts.messagesGalleryLandingDeferred
+            }
+        }
+    }
+
+    /// True while a landing's main-thread apply and layout pass is executing, so UIKit cell and
+    /// header configuration callbacks attribute their work to the landing.
+    private var inLanding = false
+
+    #if DEBUG
+    private struct ActiveLandingForTest {
+        var kind: String
+        var phases: [String: Duration] = [:]
+        var recordIndex: Int?
+        var stack: [(phase: LandingPhase, started: Duration)] = []
+    }
+    private var activeLandingForTest: ActiveLandingForTest?
+    private var collectingPhasesForTest: [String: Duration]?
+
+    private static func emptyLandingPhases() -> [String: Duration] {
+        Dictionary(uniqueKeysWithValues: LandingPhase.allCases.map { ($0.rawValue, Duration.zero) })
+    }
+
+    private func beginLandingTracking(kind: String, initialPhases: [String: Duration], noteCPU: Duration) {
+        var phases = Self.emptyLandingPhases()
+        for (key, value) in initialPhases { phases[key, default: .zero] += value }
+        phases[LandingPhase.notes.rawValue, default: .zero] += noteCPU
+        activeLandingForTest = ActiveLandingForTest(kind: kind, phases: phases)
+    }
+
+    private func recordLandingPhasesForTest() {
+        guard var active = activeLandingForTest else { return }
+        let total = active.phases.values.reduce(.zero, +)
+        landingPhasesForTest.append(active.phases)
+        landingDetailsForTest.append((kind: active.kind, total: total))
+        active.recordIndex = landingPhasesForTest.count - 1
+        activeLandingForTest = active
+    }
+
+    private func finishLandingTracking(totalCPU: Duration?) {
+        guard let active = activeLandingForTest else { return }
+        activeLandingForTest = nil
+        if let index = active.recordIndex, landingPhasesForTest.indices.contains(index) {
+            landingPhasesForTest[index] = active.phases
+            let total = totalCPU ?? active.phases.values.reduce(.zero, +)
+            landingDetailsForTest[index] = (kind: active.kind, total: total)
+        }
+    }
+    #endif
+
+    @discardableResult
+    private func measurePhase<T>(_ phase: LandingPhase, _ body: @MainActor () -> T) -> T {
+        #if DEBUG
+        if activeLandingForTest?.stack.last?.phase == phase {
+            return body()
+        }
+        #endif
+        let signpost = Signposts.signposter.beginInterval(phase.signpost)
+        #if DEBUG
+        let started: Duration
+        if var active = activeLandingForTest {
+            let now = Self.threadCPU()
+            if let parent = active.stack.last {
+                active.phases[parent.phase.rawValue, default: .zero] += now - parent.started
+            }
+            active.stack.append((phase, now))
+            activeLandingForTest = active
+            started = now
+        } else if collectingPhasesForTest != nil {
+            started = Self.threadCPU()
+        } else {
+            started = .zero
+        }
+        #endif
+        defer {
+            #if DEBUG
+            if var active = activeLandingForTest, let finished = active.stack.popLast() {
+                let now = Self.threadCPU()
+                active.phases[finished.phase.rawValue, default: .zero] += now - finished.started
+                if !active.stack.isEmpty {
+                    active.stack[active.stack.count - 1].started = now
+                }
+                if let index = active.recordIndex, landingPhasesForTest.indices.contains(index) {
+                    landingPhasesForTest[index] = active.phases
+                    landingDetailsForTest[index].kind = active.kind
+                }
+                activeLandingForTest = active
+            } else if collectingPhasesForTest != nil {
+                collectingPhasesForTest?[phase.rawValue, default: .zero] += Self.threadCPU() - started
+            }
+            #endif
+            Signposts.signposter.endInterval(phase.signpost, signpost)
+        }
+        return body()
+    }
+
     /// Applies the list now, worked out on the main thread: for what must show at once (the
     /// visit, a Hide, a tab change, Show All).
     private func apply(animated: Bool, openDeferred: Bool = true) {
+        let ownsLanding = !inLanding
+        if ownsLanding {
+            inLanding = true
+            #if DEBUG
+            beginLandingTracking(kind: "sync", initialPhases: [:], noteCPU: .zero)
+            #endif
+        }
+        #if DEBUG
+        let startedCPU = ownsLanding ? Self.threadCPU() : .zero
+        #endif
+        defer {
+            if ownsLanding {
+                #if DEBUG
+                finishLandingTracking(totalCPU: Self.threadCPU() - startedCPU)
+                #endif
+                inLanding = false
+            }
+        }
         #if DEBUG
         wholeListPassesForTest += 1
         #endif
-        planTurn += 1
-        planning = false
-        if !moveWaiting {
-            pinMoveTurn += 1
-            pinMoving = false
+        let (inputs, key) = measurePhase(.cover) { () -> (ListInputs, ListKey) in
+            planTurn += 1
+            planning = false
+            if !moveWaiting {
+                pinMoveTurn += 1
+                pinMoving = false
+            }
+            // The whole snapshot: tab changes, visit changes and Show All crossfade or replace the
+            // list as a whole and drop empty placeholder sections.
+            var inputs = listInputs()
+            inputs.applied = nil
+            return (inputs, listKey())
         }
-        // The whole snapshot: tab changes, visit changes and Show All crossfade or replace the
-        // list as a whole and drop empty placeholder sections.
-        var inputs = listInputs()
-        inputs.applied = nil
-        applyPlan(Self.plan(inputs), key: listKey(), animated: animated, openDeferred: openDeferred)
+        let plan = measurePhase(.steps) { Self.plan(inputs) }
+        applyPlan(plan, key: key, animated: animated, openDeferred: openDeferred)
     }
 
     /// A plan worked out off the main thread is on its way (`reading` counts it).
@@ -1474,6 +1650,10 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         var wall: ContinuousClock.Instant
         var cpu: Duration
         var signpost = true
+        #if DEBUG
+        var kind = "read-again"
+        var phases: [String: Duration] = [:]
+        #endif
     }
 
     /// The calling thread's own CPU time so far.
@@ -1486,16 +1666,27 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     private func applyOffMain(
         animated: Bool, landing start: LandingStart? = nil, clearPinMotionIfMissing: String? = nil
     ) {
-        planTurn += 1
-        let turn = planTurn
-        planning = true
-        let inputs = listInputs()
-        let key = listKey()
-        let summary = model.summary(conversation)
-        let marks = summary?.hiddenMessageIDs
-        let hidesMedia = summary?.hidesMedia ?? false
-        let all = Array(tabs.values)
-        let noteCost = enqueueNote(tabs: all, marks: marks, hidesMedia: hidesMedia, notify: false)
+        #if DEBUG
+        collectingPhasesForTest = start?.phases ?? [:]
+        #endif
+        let (turn, inputs, key) = measurePhase(.cover) { () -> (Int, ListInputs, ListKey) in
+            planTurn += 1
+            let turn = planTurn
+            planning = true
+            return (turn, listInputs(), listKey())
+        }
+        let noteCost = measurePhase(.notes) {
+            let summary = model.summary(conversation)
+            let marks = summary?.hiddenMessageIDs
+            let hidesMedia = summary?.hidesMedia ?? false
+            let all = Array(tabs.values)
+            return enqueueNote(tabs: all, marks: marks, hidesMedia: hidesMedia, notify: false)
+        }
+        #if DEBUG
+        let setupPhases = collectingPhasesForTest ?? [:]
+        collectingPhasesForTest = nil
+        let landingKind = start?.kind ?? "first-page"
+        #endif
         // The landing's first main-thread part ends here, its setup for the plan included.
         let landing = start.map { (wall: ContinuousClock.now - $0.wall, cpu: Self.threadCPU() - $0.cpu, signpost: $0.signpost) }
         Task { [weak self] in
@@ -1512,34 +1703,57 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             #if DEBUG
             let started = ContinuousClock.now
             let startedCPU = Self.threadCPU()
+            self.beginLandingTracking(kind: landingKind, initialPhases: setupPhases, noteCPU: note.cpu)
             #endif
-            self.planning = false
-            // Only what shows decides (a read starting meanwhile shows nothing new; a newer
-            // landing has its own plan and turn).
-            var effectiveKey = key
-            if let transition = note.removedOnlyRule, effectiveKey.cover.rule == transition.before {
-                effectiveKey.cover.rule = transition.after
+            self.inLanding = true
+            defer {
+                #if DEBUG
+                if self.activeLandingForTest != nil { self.finishLandingTracking(totalCPU: nil) }
+                #endif
+                self.inLanding = false
             }
-            if self.listKey().showsTheSame(as: effectiveKey) {
+            let (effectiveKey, matches) = self.measurePhase(.cover) { () -> (ListKey, Bool) in
+                self.planning = false
+                // Only what shows decides (a read starting meanwhile shows nothing new; a newer
+                // landing has its own plan and turn).
+                var effectiveKey = key
+                if let transition = note.removedOnlyRule, effectiveKey.cover.rule == transition.before {
+                    effectiveKey.cover.rule = transition.after
+                }
+                return (effectiveKey, self.listKey().showsTheSame(as: effectiveKey))
+            }
+            if matches {
                 self.applyPlan(plan, key: effectiveKey, animated: animated)
             } else {
                 self.apply(animated: animated)
             }
-            if let moving = clearPinMotionIfMissing, self.pinMotion == moving, self.byID[moving] == nil {
-                self.pinMotion = nil
-                #if DEBUG
-                self.pinActionElapsedForTest = nil
-                #endif
+            if let moving = clearPinMotionIfMissing {
+                self.measurePhase(.deferred) {
+                    if self.pinMotion == moving, self.byID[moving] == nil {
+                        self.pinMotion = nil
+                        #if DEBUG
+                        self.pinActionElapsedForTest = nil
+                        #endif
+                    }
+                }
             }
             if let interval { Signposts.signposter.endInterval(Signposts.messagesGalleryReadAgainApply, interval) }
             #if DEBUG
             if let landing {
                 // The layout pass the apply sets off belongs to the landing's frame: taken now when
                 // a test measures it.
-                if self.measuresLayoutForTest { self.collectionView.layoutIfNeeded() }
+                if self.measuresLayoutForTest {
+                    self.measurePhase(.layout) { self.collectionView.layoutIfNeeded() }
+                }
+                let totalCPU = landing.cpu + note.cpu + (Self.threadCPU() - startedCPU)
                 self.readAgainAppliesForTest.append(landing.wall + note.wall + (ContinuousClock.now - started))
-                self.readAgainCPUForTest.append(landing.cpu + note.cpu + (Self.threadCPU() - startedCPU))
+                self.readAgainCPUForTest.append(totalCPU)
+                self.finishLandingTracking(totalCPU: totalCPU)
+                self.inLanding = false
                 self.changedForTest()
+            } else {
+                self.finishLandingTracking(totalCPU: nil)
+                self.inLanding = false
             }
             #endif
         }
@@ -1565,126 +1779,180 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     }
 
     private func applyPlan(_ plan: ListPlan, key: ListKey, animated: Bool, openDeferred: Bool = true) {
-        // A Pin or Unpin's move waits for the hold menu to close: any other update meanwhile waits
-        // with it, so the tile does not move under the closing preview (code-9), unless something
-        // leaves the list (covered, gone), which goes at once.
-        if moveWaiting, !plan.empty, (plan.basis == listApplies ? plan.left.isEmpty : Set(byID.keys).isSubset(of: plan.shownIDs)) { return }
-        var previousSnapshot = appliedSnapshot
-        appliedKey = key
-        pendingRemovedOnlyRule = nil
-        if let before = showAllCoverBefore, key.cover != before { showAllCoverBefore = nil }
-        Self.releaseLater((byID, byMedia, viewerItems, viewerIndex, viewerMediaIDs, plan.shownIDs))
-        byID = plan.byID
-        byMedia = plan.byMedia
-        loadingIDs = plan.loadingIDs
-        viewerItems = plan.viewerOrder
-        viewerIndex = plan.viewerIndex
-        viewerMediaIDs = plan.viewerMediaIDs
-        let steps = plan.basis == listApplies ? plan.steps : nil
-        listApplies += 1
-        appliedSnapshot = plan.snapshot
-        // An item that left (covered, gone): every outstanding decode ticket for it is revoked
-        // synchronously, queued work is dropped, and any tab crossfade stops at once
-        // (independent review 2).
-        for item in plan.left {
-            if let media = item.media {
-                pictures.invalidateTickets(for: media.id)
-                viewerPictures.invalidateTickets(for: media.id)
+        var previousSnapshot: NSDiffableDataSourceSnapshot<Section, Item>?
+        var steps: [SectionStep]?
+        let shouldApply = measurePhase(.cover) { () -> Bool in
+            // A Pin or Unpin's move waits for the hold menu to close: any other update meanwhile waits
+            // with it, so the tile does not move under the closing preview (code-9), unless something
+            // leaves the list (covered, gone), which goes at once.
+            if moveWaiting, !plan.empty, (plan.basis == listApplies ? plan.left.isEmpty : Set(byID.keys).isSubset(of: plan.shownIDs)) { return false }
+            previousSnapshot = appliedSnapshot
+            appliedKey = key
+            pendingRemovedOnlyRule = nil
+            if let before = showAllCoverBefore, key.cover != before { showAllCoverBefore = nil }
+            Self.releaseLater((byID, byMedia, viewerItems, viewerIndex, viewerMediaIDs, plan.shownIDs))
+            byID = plan.byID
+            byMedia = plan.byMedia
+            loadingIDs = plan.loadingIDs
+            viewerItems = plan.viewerOrder
+            viewerIndex = plan.viewerIndex
+            viewerMediaIDs = plan.viewerMediaIDs
+            steps = plan.basis == listApplies ? plan.steps : nil
+            listApplies += 1
+            appliedSnapshot = plan.snapshot
+            // An item that left (covered, gone): every outstanding decode ticket for it is revoked
+            // synchronously, queued work is dropped, and any tab crossfade stops at once
+            // (independent review 2).
+            for item in plan.left {
+                if let media = item.media {
+                    pictures.invalidateTickets(for: media.id)
+                    viewerPictures.invalidateTickets(for: media.id)
+                }
+                linkTickets.removeValue(forKey: item.id)?.invalidate()
             }
-            linkTickets.removeValue(forKey: item.id)?.invalidate()
+            if !plan.left.isEmpty { collectionView.layer.removeAllAnimations() }
+            shownItems = byID
+            return true
         }
-        if !plan.left.isEmpty { collectionView.layer.removeAllAnimations() }
-        shownItems = byID
+        guard shouldApply else { return }
         guard !plan.empty else {
-            Self.releaseLater(previousSnapshot)
-            dataSource.apply(plan.snapshot, animatingDifferences: false)
-            resumeListApplyWaiters()
+            measurePhase(.cover) {
+                Self.releaseLater(previousSnapshot)
+                previousSnapshot = nil
+            }
+            measurePhase(.apply) {
+                dataSource.apply(plan.snapshot, animatingDifferences: false)
+            }
+            measurePhase(.deferred) {
+                resumeListApplyWaiters()
+            }
             #if DEBUG
             changedForTest()
             #endif
             return
         }
-        if plan.anyLoading { followTransfers() }
-        if let menuItem, byID[menuItem] == nil { collectionView.contextMenuInteraction?.dismissMenu() }
+        measurePhase(.cover) {
+            if plan.anyLoading { followTransfers() }
+            if let menuItem, byID[menuItem] == nil { collectionView.contextMenuInteraction?.dismissMenu() }
+        }
         #if DEBUG
         let listStarted = ContinuousClock.now
         #endif
         if let steps {
-            let hasInteriorInsertion = steps.contains {
-                if case .insertSection(_, before: let anchor) = $0 { anchor != nil } else { false }
+            var baseToApply: NSDiffableDataSourceSnapshot<Section, Item>?
+            var sectionSteps: [(section: Section, items: [Item])] = []
+            measurePhase(.steps) {
+                let hasInteriorInsertion = steps.contains {
+                    if case .insertSection(_, before: let anchor) = $0 { anchor != nil } else { false }
+                }
+                #if DEBUG
+                if hasInteriorInsertion, steps.contains(where: {
+                    if case .insertSection(.month, before: let anchor) = $0 { anchor != nil } else { false }
+                }) {
+                    activeLandingForTest?.kind = "month-rollover"
+                }
+                #endif
+                if hasInteriorInsertion, var base = previousSnapshot {
+                    previousSnapshot = nil
+                    // Insert new sections before their kept anchors (`insertSections(_:beforeSection:)`),
+                    // then apply item updates in step order so no item is ever duplicated.
+                    for step in steps {
+                        switch step {
+                        case .insertSection(let section, before: let anchor):
+                            if let anchor, base.indexOfSection(anchor) != nil {
+                                base.insertSections([section], beforeSection: anchor)
+                            } else {
+                                base.appendSections([section])
+                            }
+                        case .setItems(let section, let items):
+                            let existing = base.itemIdentifiers(inSection: section)
+                            if !existing.isEmpty { base.deleteItems(existing) }
+                            if !items.isEmpty { base.appendItems(items, toSection: section) }
+                        }
+                    }
+                    baseToApply = base
+                } else {
+                    Self.releaseLater(previousSnapshot)
+                    previousSnapshot = nil
+                    // Only the sections that changed or appended at the end, each diffed alone.
+                    var trailing: [Section] = []
+                    var trailingSet = Set<Section>()
+                    var trailingItems: [Section: [Item]] = [:]
+                    var existingSteps: [(section: Section, items: [Item])] = []
+                    for step in steps {
+                        switch step {
+                        case .insertSection(let section, before: _):
+                            trailing.append(section)
+                            trailingSet.insert(section)
+                        case .setItems(let section, let items):
+                            if trailingSet.contains(section) {
+                                trailingItems[section] = items
+                            } else {
+                                existingSteps.append((section, items))
+                            }
+                        }
+                    }
+                    sectionSteps = existingSteps + trailing.map { ($0, trailingItems[$0] ?? []) }
+                }
             }
-            if hasInteriorInsertion, var base = previousSnapshot {
-                previousSnapshot = nil
-                // Insert new sections before their kept anchors (`insertSections(_:beforeSection:)`),
-                // then apply item updates in step order so no item is ever duplicated.
-                for step in steps {
-                    switch step {
-                    case .insertSection(let section, before: let anchor):
-                        if let anchor, base.indexOfSection(anchor) != nil {
-                            base.insertSections([section], beforeSection: anchor)
-                        } else {
-                            base.appendSections([section])
-                        }
-                    case .setItems(let section, let items):
-                        let existing = base.itemIdentifiers(inSection: section)
-                        if !existing.isEmpty { base.deleteItems(existing) }
-                        if !items.isEmpty { base.appendItems(items, toSection: section) }
-                    }
+            if let base = baseToApply {
+                baseToApply = nil
+                measurePhase(.apply) {
+                    dataSource.apply(base, animatingDifferences: animated) { [weak self] in self?.listApplied() }
                 }
-                dataSource.apply(base, animatingDifferences: animated) { [weak self] in self?.listApplied() }
-                Self.releaseLater(base)
+                measurePhase(.steps) {
+                    Self.releaseLater(base)
+                }
             } else {
-                Self.releaseLater(previousSnapshot)
-                // Only the sections that changed or appended at the end, each diffed alone.
-                var trailing: [Section] = []
-                var trailingSet = Set<Section>()
-                var trailingItems: [Section: [Item]] = [:]
-                var existingSteps: [(section: Section, items: [Item])] = []
-                for step in steps {
-                    switch step {
-                    case .insertSection(let section, before: _):
-                        trailing.append(section)
-                        trailingSet.insert(section)
-                    case .setItems(let section, let items):
-                        if trailingSet.contains(section) {
-                            trailingItems[section] = items
-                        } else {
-                            existingSteps.append((section, items))
-                        }
-                    }
-                }
-                let sectionSteps = existingSteps + trailing.map { ($0, trailingItems[$0] ?? []) }
                 for (index, step) in sectionSteps.enumerated() {
-                    var items = NSDiffableDataSourceSectionSnapshot<Item>()
-                    items.append(step.items)
-                    if index == sectionSteps.count - 1 {
-                        dataSource.apply(items, to: step.section, animatingDifferences: animated) { [weak self] in self?.listApplied() }
-                    } else {
-                        dataSource.apply(items, to: step.section, animatingDifferences: animated)
+                    let items = measurePhase(.steps) {
+                        var snapshot = NSDiffableDataSourceSectionSnapshot<Item>()
+                        snapshot.append(step.items)
+                        return snapshot
+                    }
+                    measurePhase(.apply) {
+                        if index == sectionSteps.count - 1 {
+                            dataSource.apply(items, to: step.section, animatingDifferences: animated) { [weak self] in self?.listApplied() }
+                        } else {
+                            dataSource.apply(items, to: step.section, animatingDifferences: animated)
+                        }
                     }
                 }
                 if sectionSteps.isEmpty { listApplied() }
             }
-            redraw(plan.redrawn)
+            measurePhase(.redraw) {
+                redraw(plan.redrawn)
+            }
         } else {
-            Self.releaseLater(previousSnapshot)
-            // The whole snapshot draws again what changed, prepared cells included, and what
-            // changed earlier while its cell was off screen.
-            #if DEBUG
-            wholeListPassesForTest += 1
-            #endif
-            var snapshot = plan.snapshot
-            let waiting = redrawOnShow.map { Item.gallery($0) }.filter { snapshot.indexOfItem($0) != nil }
-            if !waiting.isEmpty { snapshot.reconfigureItems(waiting) }
-            redrawOnShow = []
-            dataSource.apply(snapshot, animatingDifferences: animated) { [weak self] in self?.listApplied() }
+            let snapshot = measurePhase(.steps) {
+                Self.releaseLater(previousSnapshot)
+                previousSnapshot = nil
+                // The whole snapshot draws again what changed, prepared cells included, and what
+                // changed earlier while its cell was off screen.
+                #if DEBUG
+                wholeListPassesForTest += 1
+                #endif
+                var snapshot = plan.snapshot
+                let waiting = redrawOnShow.map { Item.gallery($0) }.filter { snapshot.indexOfItem($0) != nil }
+                if !waiting.isEmpty { snapshot.reconfigureItems(waiting) }
+                redrawOnShow = []
+                return snapshot
+            }
+            measurePhase(.apply) {
+                dataSource.apply(snapshot, animatingDifferences: animated) { [weak self] in self?.listApplied() }
+            }
         }
         #if DEBUG
         listAppliesForTest.append((ContinuousClock.now - listStarted, steps != nil))
+        recordLandingPhasesForTest()
         #endif
-        lease.check(key.tab, ids: plan.shownIDs, left: plan.left)
-        resumeListApplyWaiters()
-        if openDeferred { openDeferredIfReady() }
+        measurePhase(.lease) {
+            lease.check(key.tab, ids: plan.shownIDs, left: plan.left)
+        }
+        measurePhase(.deferred) {
+            resumeListApplyWaiters()
+            if openDeferred { openDeferredIfReady() }
+        }
         #if DEBUG
         changedForTest()
         #endif
@@ -1692,15 +1960,19 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
 
     /// The list is applied: what follows its layout.
     private func listApplied() {
-        updatePinRoom()
-        placeTabs()
-        reportFold()
-        endOpenInterval()
-        for indexPath in collectionView.indexPathsForVisibleItems {
-            guard case .gallery(let id)? = dataSource.itemIdentifier(for: indexPath),
-                  let item = byID[id], needsLinkPicture(item),
-                  let cell = collectionView.cellForItem(at: indexPath) as? UICollectionViewListCell else { continue }
-            configureLine(cell, item)
+        measurePhase(.cover) {
+            updatePinRoom()
+            placeTabs()
+            reportFold()
+            endOpenInterval()
+        }
+        measurePhase(.redraw) {
+            for indexPath in collectionView.indexPathsForVisibleItems {
+                guard case .gallery(let id)? = dataSource.itemIdentifier(for: indexPath),
+                      let item = byID[id], needsLinkPicture(item),
+                      let cell = collectionView.cellForItem(at: indexPath) as? UICollectionViewListCell else { continue }
+                configureLine(cell, item)
+            }
         }
         #if DEBUG
         changedForTest()
@@ -1797,6 +2069,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         pinMotion = nil
         #if DEBUG
         pinActionElapsedForTest = nil
+        pinMovePhasesForTest = [:]
         #endif
         keepsPinned = wasPinned
         pinnedAt = max(0, tabs[tab]?.offset ?? 0)
@@ -2026,25 +2299,37 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             cell.accessibilityTraits = .header
         }
         dataSource = UICollectionViewDiffableDataSource<Section, Item>(collectionView: collectionView) { [weak self] collectionView, indexPath, item in
-            switch item {
-            case .header, .name, .members, .mute, .hideMedia:
-                return collectionView.dequeueConfiguredReusableCell(using: row, for: indexPath, item: item)
-            case .tabs:
-                return collectionView.dequeueConfiguredReusableCell(using: spacer, for: indexPath, item: item)
-            case .cover, .empty, .loading:
-                return collectionView.dequeueConfiguredReusableCell(using: status, for: indexPath, item: item)
-            case .gallery(let id):
-                guard let self, let galleryItem = self.byID[id] else {
+            @MainActor func dequeueCell() -> UICollectionViewCell {
+                switch item {
+                case .header, .name, .members, .mute, .hideMedia:
+                    return collectionView.dequeueConfiguredReusableCell(using: row, for: indexPath, item: item)
+                case .tabs:
                     return collectionView.dequeueConfiguredReusableCell(using: spacer, for: indexPath, item: item)
+                case .cover, .empty, .loading:
+                    return collectionView.dequeueConfiguredReusableCell(using: status, for: indexPath, item: item)
+                case .gallery(let id):
+                    guard let controller = self, let galleryItem = controller.byID[id] else {
+                        return collectionView.dequeueConfiguredReusableCell(using: spacer, for: indexPath, item: item)
+                    }
+                    if galleryItem.media != nil {
+                        return collectionView.dequeueConfiguredReusableCell(using: tile, for: indexPath, item: galleryItem)
+                    }
+                    return collectionView.dequeueConfiguredReusableCell(using: line, for: indexPath, item: galleryItem)
                 }
-                if galleryItem.media != nil {
-                    return collectionView.dequeueConfiguredReusableCell(using: tile, for: indexPath, item: galleryItem)
-                }
-                return collectionView.dequeueConfiguredReusableCell(using: line, for: indexPath, item: galleryItem)
             }
+            guard let self, self.inLanding else { return dequeueCell() }
+            if case .cover = item {
+                return self.measurePhase(.cover) { dequeueCell() }
+            }
+            return self.measurePhase(.redraw) { dequeueCell() }
         }
-        dataSource.supplementaryViewProvider = { collectionView, _, indexPath in
-            collectionView.dequeueConfiguredReusableSupplementary(using: header, for: indexPath)
+        dataSource.supplementaryViewProvider = { [weak self] collectionView, _, indexPath in
+            guard let self, self.inLanding else {
+                return collectionView.dequeueConfiguredReusableSupplementary(using: header, for: indexPath)
+            }
+            return self.measurePhase(.redraw) {
+                collectionView.dequeueConfiguredReusableSupplementary(using: header, for: indexPath)
+            }
         }
     }
 
@@ -2298,6 +2583,14 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     }
 
     func collectionView(_ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
+        if inLanding {
+            measurePhase(.redraw) { handleWillDisplay(collectionView, cell: cell, forItemAt: indexPath) }
+        } else {
+            handleWillDisplay(collectionView, cell: cell, forItemAt: indexPath)
+        }
+    }
+
+    private func handleWillDisplay(_ collectionView: UICollectionView, cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
         // A tile shown again without being configured again (UIKit keeps a cell that left by a
         // little): its picture, cancelled when it left (`didEndDisplaying`), starts again, and one
         // covered in the live visit clears its retained image before appearing.
@@ -2715,6 +3008,8 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     private var pinActionElapsedForTest: (wall: Duration, cpu: Duration)?
     /// Accumulated main-thread time for the pin move currently in flight.
     private var pinMoveElapsedForTest: (wall: Duration, cpu: Duration) = (.zero, .zero)
+    /// Accumulated pre-apply phase CPU for the pin move currently in flight.
+    private var pinMovePhasesForTest: [String: Duration] = [:]
     #endif
 
     /// Pin and Unpin (design §8): the item's ink goes first (`stepFadeOut`), then it takes its
@@ -2727,13 +3022,17 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         let turnWall = ContinuousClock.now
         let turnCPU = Self.threadCPU()
         func addTurnElapsed() {
+            let cpuDelta = Self.threadCPU() - turnCPU
             pinMoveElapsedForTest.wall += ContinuousClock.now - turnWall
-            pinMoveElapsedForTest.cpu += Self.threadCPU() - turnCPU
+            pinMoveElapsedForTest.cpu += cpuDelta
+            pinMovePhasesForTest[LandingPhase.cover.rawValue, default: .zero] += cpuDelta
         }
         #endif
         guard !menuClosing else {
-            moveWaiting = true
-            pinMoving = true
+            measurePhase(.cover) {
+                moveWaiting = true
+                pinMoving = true
+            }
             #if DEBUG
             addTurnElapsed()
             #endif
@@ -2748,13 +3047,16 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             }
             return
         }
-        moveWaiting = false
-        pinMoveTurn += 1
-        let moveTurn = pinMoveTurn
-        pinMoving = true
-        let tab = selectedTab
-        let crossfade = Motion.prefersCrossfade || view.window == nil
-        let cell: UICollectionViewCell? = crossfade ? nil : dataSource.indexPath(for: .gallery(id)).flatMap(collectionView.cellForItem(at:))
+        let (moveTurn, tab, crossfade, cell) = measurePhase(.cover) { () -> (Int, ChatGalleryTab, Bool, UICollectionViewCell?) in
+            moveWaiting = false
+            pinMoveTurn += 1
+            let moveTurn = pinMoveTurn
+            pinMoving = true
+            let tab = selectedTab
+            let crossfade = Motion.prefersCrossfade || view.window == nil
+            let cell: UICollectionViewCell? = crossfade ? nil : dataSource.indexPath(for: .gallery(id)).flatMap(collectionView.cellForItem(at:))
+            return (moveTurn, tab, crossfade, cell)
+        }
         let planAndApply: @MainActor () -> Void = { [weak self] in
             guard let self else { return }
             #if DEBUG
@@ -2772,17 +3074,25 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
                 self.noteOffMain()
                 return
             }
-            self.planTurn += 1
-            let turn = self.planTurn
-            self.planning = true
-            let inputs = self.listInputs()
-            let key = self.listKey()
-            let summary = self.model.summary(self.conversation)
-            let marks = summary?.hiddenMessageIDs
-            let hidesMedia = summary?.hidesMedia ?? false
-            let all = Array(self.tabs.values)
-            let noteCost = self.enqueueNote(tabs: all, marks: marks, hidesMedia: hidesMedia, notify: false)
             #if DEBUG
+            self.collectingPhasesForTest = self.pinMovePhasesForTest
+            #endif
+            let (turn, inputs, key) = self.measurePhase(.cover) { () -> (Int, ListInputs, ListKey) in
+                self.planTurn += 1
+                let turn = self.planTurn
+                self.planning = true
+                return (turn, self.listInputs(), self.listKey())
+            }
+            let noteCost = self.measurePhase(.notes) {
+                let summary = self.model.summary(self.conversation)
+                let marks = summary?.hiddenMessageIDs
+                let hidesMedia = summary?.hidesMedia ?? false
+                let all = Array(self.tabs.values)
+                return self.enqueueNote(tabs: all, marks: marks, hidesMedia: hidesMedia, notify: false)
+            }
+            #if DEBUG
+            let beforeApplyPhases = self.collectingPhasesForTest ?? self.pinMovePhasesForTest
+            self.collectingPhasesForTest = nil
             let beforeApply = (
                 wall: self.pinMoveElapsedForTest.wall + (ContinuousClock.now - setupWall),
                 cpu: self.pinMoveElapsedForTest.cpu + (Self.threadCPU() - setupCPU)
@@ -2826,15 +3136,28 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
                 #if DEBUG
                 let started = ContinuousClock.now
                 let startedCPU = Self.threadCPU()
+                self.beginLandingTracking(kind: "pin-move", initialPhases: beforeApplyPhases, noteCPU: note.cpu)
                 #endif
-                self.planning = false
-                if self.pinMoveTurn == moveTurn { self.pinMoving = false }
+                self.inLanding = true
+                defer {
+                    #if DEBUG
+                    if self.activeLandingForTest != nil { self.finishLandingTracking(totalCPU: nil) }
+                    #endif
+                    self.inLanding = false
+                }
+                self.measurePhase(.cover) {
+                    self.planning = false
+                    if self.pinMoveTurn == moveTurn { self.pinMoving = false }
+                }
                 let applyChange: @MainActor () -> Void = {
-                    var effectiveKey = key
-                    if let transition = note.removedOnlyRule, effectiveKey.cover.rule == transition.before {
-                        effectiveKey.cover.rule = transition.after
+                    let (effectiveKey, matches) = self.measurePhase(.cover) { () -> (ListKey, Bool) in
+                        var effectiveKey = key
+                        if let transition = note.removedOnlyRule, effectiveKey.cover.rule == transition.before {
+                            effectiveKey.cover.rule = transition.after
+                        }
+                        return (effectiveKey, self.listKey().showsTheSame(as: effectiveKey))
                     }
-                    if self.listKey().showsTheSame(as: effectiveKey) {
+                    if matches {
                         self.applyPlan(plan, key: effectiveKey, animated: !crossfade, openDeferred: false)
                     } else {
                         self.apply(animated: !crossfade, openDeferred: false)
@@ -2844,17 +3167,21 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
                     Motion.crossfade(self.collectionView) {
                         applyChange()
                         #if DEBUG
-                        if self.measuresLayoutForTest { self.collectionView.layoutIfNeeded() }
+                        if self.measuresLayoutForTest {
+                            self.measurePhase(.layout) { self.collectionView.layoutIfNeeded() }
+                        }
                         #endif
                     }
                 } else {
                     Motion.animate(spring: Motion.contentSpring) {
                         applyChange()
-                        self.collectionView.layoutIfNeeded()
-                        // The same cell moved (or a new one at the new place): its ink comes back there.
-                        cell?.alpha = 1
-                        if let indexPath = self.dataSource.indexPath(for: .gallery(id)) {
-                            self.collectionView.cellForItem(at: indexPath)?.alpha = 1
+                        self.measurePhase(.layout) { self.collectionView.layoutIfNeeded() }
+                        self.measurePhase(.redraw) {
+                            // The same cell moved (or a new one at the new place): its ink comes back there.
+                            cell?.alpha = 1
+                            if let indexPath = self.dataSource.indexPath(for: .gallery(id)) {
+                                self.collectionView.cellForItem(at: indexPath)?.alpha = 1
+                            }
                         }
                     } completion: {
                         cell?.alpha = 1
@@ -2863,7 +3190,9 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
                 // Outside the Motion animation block and after `dataSource.apply`, layout and
                 // `lease.check`, so a deferred viewer presentation never runs inside an active
                 // UIView spring/transition block or against the pre-apply collection view.
-                self.openDeferredIfReady()
+                self.measurePhase(.deferred) {
+                    self.openDeferredIfReady()
+                }
                 Signposts.signposter.endInterval(Signposts.messagesGalleryReadAgainApply, interval)
                 #if DEBUG
                 let totalWall = beforeApply.wall + note.wall + (ContinuousClock.now - started)
@@ -2872,6 +3201,8 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
                 self.pinMoveCPUForTest.append(totalCPU)
                 self.readAgainAppliesForTest.append(totalWall)
                 self.readAgainCPUForTest.append(totalCPU)
+                self.finishLandingTracking(totalCPU: totalCPU)
+                self.inLanding = false
                 self.changedForTest()
                 #endif
             }
@@ -2895,16 +3226,18 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         let started = ContinuousClock.now
         let startedCPU = Self.threadCPU()
         #endif
-        Signposts.signposter.emitEvent(pinned ? Signposts.messagesGalleryPin : Signposts.messagesGalleryUnpin)
-        pinMotion = item.id
-        pinMotionPinned = pinned
-        // The pinned group off screen: the change is not seen, so it is felt (design §8).
-        let pinnedOnScreen = collectionView.indexPathsForVisibleItems.contains {
-            if case .pinned? = dataSource.sectionIdentifier(for: $0.section) { return true }
-            return false
+        measurePhase(.cover) {
+            Signposts.signposter.emitEvent(pinned ? Signposts.messagesGalleryPin : Signposts.messagesGalleryUnpin)
+            pinMotion = item.id
+            pinMotionPinned = pinned
+            // The pinned group off screen: the change is not seen, so it is felt (design §8).
+            let pinnedOnScreen = collectionView.indexPathsForVisibleItems.contains {
+                if case .pinned? = dataSource.sectionIdentifier(for: $0.section) { return true }
+                return false
+            }
+            if !pinnedOnScreen { Haptic.tap.play(in: view) }
+            model.setGalleryPinned(pinned, item: item, in: conversation)
         }
-        if !pinnedOnScreen { Haptic.tap.play(in: view) }
-        model.setGalleryPinned(pinned, item: item, in: conversation)
         #if DEBUG
         pinActionElapsedForTest = (wall: ContinuousClock.now - started, cpu: Self.threadCPU() - startedCPU)
         #endif
@@ -3265,6 +3598,12 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     /// Of each apply, the list's own part (the sections or the snapshot handed to the list), and
     /// whether it went section by section.
     private(set) var listAppliesForTest: [(cost: Duration, bySection: Bool)] = []
+    /// Main-thread CPU breakdown per landing phase (`CLOCK_THREAD_CPUTIME_ID`), one dictionary
+    /// per apply, appended alongside `listAppliesForTest`.
+    private(set) var landingPhasesForTest: [[String: Duration]] = []
+    /// Landing kind (`month-rollover`, `pin-move`, `page`, `read-again`, `first-page`, `sync`)
+    /// and total main-thread CPU matching each entry in `landingPhasesForTest`.
+    private(set) var landingDetailsForTest: [(kind: String, total: Duration)] = []
     /// What the gate did, in order: each action's item and whether it ran (false: refused).
     private(set) var gateTraceForTest: [(id: String, ran: Bool)] = []
     /// A change the model published that Info has not taken in yet.

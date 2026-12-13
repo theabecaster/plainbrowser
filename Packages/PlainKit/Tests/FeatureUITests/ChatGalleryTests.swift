@@ -839,6 +839,25 @@ import UIKit
         }
     }
 
+    @MainActor private func printLandingPhases(_ controller: ChatInfoViewController, from start: Int) {
+        func ms(_ duration: Duration?) -> String {
+            let (seconds, attoseconds) = (duration ?? .zero).components
+            return String(format: "%.3f", Double(seconds) * 1_000.0 + Double(attoseconds) / 1e15)
+        }
+        func line(_ prefix: String, kind: String, total: Duration, phases: [String: Duration]) -> String {
+            "\(prefix) kind=\(kind) total=\(ms(total)) steps=\(ms(phases["steps"])) apply=\(ms(phases["apply"])) layout=\(ms(phases["layout"])) redraw=\(ms(phases["redraw"])) notes=\(ms(phases["notes"])) cover=\(ms(phases["cover"])) lease=\(ms(phases["lease"])) deferred=\(ms(phases["deferred"]))"
+        }
+        let phasesList = Array(controller.landingPhasesForTest.dropFirst(start))
+        let details = Array(controller.landingDetailsForTest.dropFirst(start))
+        let entries = Array(zip(details, phasesList))
+        for (detail, phases) in entries {
+            print(line("LANDING-PHASES", kind: detail.kind, total: detail.total, phases: phases))
+        }
+        if let worst = entries.max(by: { $0.0.total < $1.0.total }) {
+            print(line("LANDING-PHASES-WORST", kind: worst.0.kind, total: worst.0.total, phases: worst.1))
+        }
+    }
+
     /// A tap during a read again never feels slow, and no landing or pin move holds a scroll frame
     /// (lead): with 2,400+ of Trail Crew's photos and videos loaded, pins and unpins go through
     /// `pinForTest` (the menu's path, driving `pinMotion` and `movePinned` through animation
@@ -1183,6 +1202,7 @@ import UIKit
             let worstApplyCPU = appliesCPU.max() ?? .zero
             print("gallery 3000 list (seed \(seed)): \(bySection.count) section-by-section applies, worst \(bySection.max() ?? .zero); whole-list applies \(listApplies.filter { !$0.bySection }.map(\.cost))")
             print("gallery 3000 gate (seed \(seed)): \(holds.count) held actions, worst hold CPU \(worstHoldCPU) (wall \(worstHold)); \(applies.count) landings (\(controller.pinMovesAppliedForTest) pin moves) over \(listed.count) items, worst landing CPU \(worstApplyCPU) (wall \(worstApply))")
+            printLandingPhases(controller, from: listAppliesStart)
             // Under one frame at 120 Hz (< 8.3 ms), in the main thread's own CPU time, its layout pass included.
             #expect(worstHoldCPU < frame, "worst hold CPU \(worstHoldCPU)")
             #expect(worstApplyCPU < frame, "worst landing CPU \(worstApplyCPU)")
@@ -1441,6 +1461,7 @@ import UIKit
             let worstHoldCPU = holdsCPU.max() ?? .zero
             let worstApplyCPU = appliesCPU.max() ?? .zero
             print("gallery 3000 hide-media bridge: \(holdsCPU.count) holds (worst CPU \(worstHoldCPU)); \(appliesCPU.count) landings (worst CPU \(worstApplyCPU)) over \(conversation.hiddenVisit.mediaElsewhere.count) tracked media")
+            printLandingPhases(controller, from: listAppliesStart)
             #expect(worstHoldCPU < frame, "Hide Media worst hold CPU \(worstHoldCPU)")
             #expect(worstApplyCPU < frame, "Hide Media worst landing CPU \(worstApplyCPU)")
         }

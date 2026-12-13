@@ -31,4 +31,20 @@ extension Signposts {
     public static let messagesGalleryReadAgainApply: StaticString = "messages.gallery.readAgainApply"
     /// The cover's Show All (event).
     public static let messagesGalleryShowAll: StaticString = "messages.gallery.showAll"
+    /// Interval: preparing section steps or a snapshot on the main thread during a landing.
+    public static let messagesGalleryLandingSteps: StaticString = "messages.gallery.landing.steps"
+    /// Interval: each diffable data source apply call on the main thread during a landing.
+    public static let messagesGalleryLandingApply: StaticString = "messages.gallery.landing.apply"
+    /// Interval: the collection view layout pass following a landing apply.
+    public static let messagesGalleryLandingLayout: StaticString = "messages.gallery.landing.layout"
+    /// Interval: redrawing visible cells and section headers on the main thread during a landing.
+    public static let messagesGalleryLandingRedraw: StaticString = "messages.gallery.landing.redraw"
+    /// Interval: enqueueing and delivering visit notes on the main thread during a landing.
+    public static let messagesGalleryLandingNotes: StaticString = "messages.gallery.landing.notes"
+    /// Interval: cover rule, chrome, and landing state work on the main thread.
+    public static let messagesGalleryLandingCover: StaticString = "messages.gallery.landing.cover"
+    /// Interval: checking the open viewer, Quick Look, or Share lease after a landing apply.
+    public static let messagesGalleryLandingLease: StaticString = "messages.gallery.landing.lease"
+    /// Interval: resuming apply waiters and opening deferred actions or gate-held taps after a landing.
+    public static let messagesGalleryLandingDeferred: StaticString = "messages.gallery.landing.deferred"
 }

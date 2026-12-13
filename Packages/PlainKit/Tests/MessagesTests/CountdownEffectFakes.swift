@@ -484,7 +484,8 @@ final class FakeFactsSource: CountdownFactsSource, @unchecked Sendable {
     typealias AnswerHandler = @Sendable (CountdownAnswer?, String, Bool, inout CountdownFactsSnapshot) -> CountdownAnswerOutcome
 
     private struct State {
-        var snapshot: CountdownFactsSnapshot, customAnswerHandler: AnswerHandler?
+        var snapshot: CountdownFactsSnapshot
+        var customAnswerHandler: AnswerHandler? = nil
         var recordedAnswers: [(answer: CountdownAnswer?, key: String, fromRow: Bool)] = []
         var catchUpRequests = 0, signOutCompletions: [String] = []
     }

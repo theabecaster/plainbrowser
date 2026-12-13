@@ -150,6 +150,9 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     }()
     /// The page being read for each tab; the viewer waits for it.
     private var pageTasks: [ChatGalleryTab: Task<Bool, Never>] = [:]
+    /// Per-task tokens so an obsolete page read never clears a newer one's `pageTasks` entry.
+    private var pageTaskTurns: [ChatGalleryTab: Int] = [:]
+    private var pageTaskTurn = 0
     private let notice = ChatGalleryNotice()
 
     /// What decides the list's sections, apart from the gallery's items.
@@ -363,20 +366,27 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         data.loading = true
         tabs[tab] = data
         let generation = data.generation
+        pageTaskTurn += 1
+        let taskTurn = pageTaskTurn
         let task = Task { [weak self] () -> Bool in
             guard let self else { return false }
             let interval = Signposts.signposter.beginInterval(Signposts.messagesGalleryPage)
             let page = await self.model.galleryPage(tab, in: self.conversation, after: cursor, includeHidden: true)
             Signposts.signposter.endInterval(Signposts.messagesGalleryPage, interval)
             guard self.tabs[tab]?.generation == generation else {
-                self.pageTasks[tab] = nil
+                self.clearPageTask(tab, turn: taskTurn)
                 return false
             }
-            self.pageTasks[tab] = nil
             // Joined off the main thread: the list may still be shared with a plan being worked
             // out, and joining it here would copy every item loaded (review code-15, code-16).
+            // Keep `pageTasks[tab]` populated across `Self.joined` so callers and tests still see
+            // the page read as in flight until it joins the tab and starts its landing or next read.
             let joined = await Self.joined(self.tabs[tab]?.items ?? [], page.items)
-            guard self.tabs[tab]?.generation == generation else { return false }
+            guard self.tabs[tab]?.generation == generation else {
+                self.clearPageTask(tab, turn: taskTurn)
+                return false
+            }
+            self.clearPageTask(tab, turn: taskTurn)
             let landed = ContinuousClock.now
             let landedCPU = Self.threadCPU()
             Self.releaseLater(self.tabs[tab]?.items)
@@ -403,7 +413,17 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             return true
         }
         pageTasks[tab] = task
+        pageTaskTurns[tab] = taskTurn
         return task
+    }
+
+    private func clearPageTask(_ tab: ChatGalleryTab, turn: Int) {
+        guard pageTaskTurns[tab] == turn else { return }
+        pageTasks[tab] = nil
+        pageTaskTurns[tab] = nil
+        #if DEBUG
+        changedForTest()
+        #endif
     }
 
     /// A page that brought nothing that shows (every item covered) leaves nothing on screen to
@@ -436,6 +456,8 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         // No page joins the old list while it is read again (review round 2): the new list
         // comes with its own cursor.
         tabs[tab]?.loading = true
+        pageTasks[tab] = nil
+        pageTaskTurns[tab] = nil
         Task { [weak self] in
             guard let self else { return }
             let pinned = await self.model.galleryPinned(tab, in: self.conversation, includeHidden: true)
@@ -830,6 +852,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         linkTickets = [:]
         for task in pageTasks.values { task.cancel() }
         pageTasks = [:]
+        pageTaskTurns = [:]
         // A new generation for every tab: a page that lands now is dropped.
         for (tab, data) in tabs { tabs[tab] = TabData(generation: data.generation + 1) }
         Self.releaseLater((byID, byMedia, appliedSnapshot, viewerItems, viewerIndex, viewerMediaIDs))
@@ -2301,9 +2324,12 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             default: break
             }
         }
-        // The next page is asked for two screens ahead.
-        let ahead = collectionView.bounds.height * FixedChoices.messagesGalleryPageAhead
-        if collectionView.contentSize.height - cell.frame.maxY < ahead { loadMore(selectedTab) }
+        // The next page is asked for two screens ahead (only for gallery items: covered tabs
+        // page via `readOnIfNothingShows` up to `messagesGalleryCoveredReads`, then wait for scroll).
+        if case .gallery? = dataSource.itemIdentifier(for: indexPath) {
+            let ahead = collectionView.bounds.height * FixedChoices.messagesGalleryPageAhead
+            if collectionView.contentSize.height - cell.frame.maxY < ahead { loadMore(selectedTab) }
+        }
         // A photo not here starts by itself when its tile shows (design §6); a video or a file
         // waits for its tap. Only listed items have cells, and the live visit is asked before
         // starting (and before marking requested) in case it covered the item before Info heard.
@@ -2539,8 +2565,15 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         }
         // The visit's set first: Show All grants only what it holds as hidden (hidden-rework).
         noteItems()
-        showAllCoverBefore = loaded.isEmpty ? nil : coverNow()
+        showAllCoverBefore = host != nil && !loaded.isEmpty ? coverNow() : nil
         host?.galleryShowAll(loaded)
+        // When the host grants synchronously (e.g. an already-confirmed visit over
+        // `ChatGalleryBridge`, whose visit observation delivers on a later turn), apply the Show
+        // All crossfade now so `showAllCoverBefore` and the stale cover do not spill into a
+        // subsequent landing.
+        if let before = showAllCoverBefore, coverNow() != before {
+            update()
+        }
     }
 
     // MARK: The menu

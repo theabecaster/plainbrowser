@@ -229,39 +229,78 @@ import UIKit
     /// round 6, item 4). A window first seen once ready (a missed ready turn, or one made after
     /// the tap) gives it then: what the person changes there moves the count anyway.
     @MainActor private final class Baseline {
-        let actions: Int
-        private(set) var state: AnyHashable?
-        private weak var watched: (any CommentMentionWindow)?
+        @MainActor private final class Entry {
+            weak var window: (any CommentMentionWindow)?
+            let actions: Int
+            var state: AnyHashable?
+            var watched = false
+
+            init(_ window: any CommentMentionWindow) {
+                self.window = window
+                actions = window.commentMentionActions
+                if window.isReadyForCommentMention { state = window.commentMentionMark }
+            }
+        }
+
+        // Key baselines by window identity so falling back after the tapped scene closes takes a
+        // fresh baseline from the new window instead of comparing across windows (Codex round 60,
+        // item 3).
+        private var entries: [ObjectIdentifier: Entry] = [:]
 
         init(_ window: (any CommentMentionWindow)?) {
-            actions = window?.commentMentionActions ?? 0
-            if let window, window.isReadyForCommentMention { state = window.commentMentionMark }
             watch(window)
+        }
+
+        /// The baseline entry for `window`, creating a fresh one when `window` is first seen.
+        private func entry(for window: any CommentMentionWindow) -> Entry {
+            let id = ObjectIdentifier(window)
+            if let existing = entries[id], let tracked = existing.window, tracked === window {
+                return existing
+            }
+            entries = entries.filter { $0.value.window != nil }
+            let fresh = Entry(window)
+            entries[id] = fresh
+            attachReadyWatch(to: fresh, window: window)
+            return fresh
+        }
+
+        /// Asks `window` for its ready turn, once, while what they were doing is still unknown.
+        private func attachReadyWatch(to entry: Entry, window: any CommentMentionWindow) {
+            guard entry.state == nil, !entry.watched else { return }
+            entry.watched = true
+            window.whenReadyForCommentMention { [weak entry, weak window] in
+                guard let entry, let window, entry.state == nil else { return }
+                entry.state = window.commentMentionMark
+            }
         }
 
         /// Asks `window` for its ready turn, once, while what they were doing is still unknown.
         func watch(_ window: (any CommentMentionWindow)?) {
-            guard state == nil, watched == nil, let window else { return }
-            watched = window
-            window.whenReadyForCommentMention { [weak self, weak window] in
-                guard let self, let window, self.state == nil else { return }
-                self.state = window.commentMentionMark
-            }
+            guard let window else { return }
+            let entry = entry(for: window)
+            attachReadyWatch(to: entry, window: window)
         }
 
         /// The window is ready and about to be used: what they were doing, now if still unknown.
         func settle(_ window: any CommentMentionWindow) {
-            watch(window)
-            if state == nil { state = window.commentMentionMark }
+            let entry = entry(for: window)
+            attachReadyWatch(to: entry, window: window)
+            if entry.state == nil { entry.state = window.commentMentionMark }
         }
 
         /// The person started something in `window` since the tap.
         func started(in window: (any CommentMentionWindow)?) -> Bool {
-            watch(window)
             guard let window else { return false }
-            if window.commentMentionActions != actions { return true }
-            if let state { return window.commentMentionMark != state }
+            let entry = entry(for: window)
+            attachReadyWatch(to: entry, window: window)
+            if window.commentMentionActions != entry.actions { return true }
+            if let state = entry.state { return window.commentMentionMark != state }
             return false
+        }
+
+        /// Whether `window`'s action count still matches its own baseline (Codex round 60, item 3).
+        func actionsMatch(in window: any CommentMentionWindow) -> Bool {
+            window.commentMentionActions == entry(for: window).actions
         }
     }
 
@@ -365,7 +404,7 @@ import UIKit
                 // Something the person started while a sheet gave way, or an account change:
                 // cancelled, so `otherwise` does nothing (not even the chat path). The window's
                 // state is left out here: the route's own dismissal may change it.
-                guard let window, window.commentMentionActions == baseline.actions, Self.accountMatches(environment, tap) else {
+                guard let window, baseline.actionsMatch(in: window), Self.accountMatches(environment, tap) else {
                     self.handed?.signpost.end("cancelled")
                     self.handed = nil
                     return false
@@ -444,7 +483,7 @@ import UIKit
             check: { [weak self, weak window, environment] in
                 guard let self, self.handed?.generation == generation else { return false }
                 self.handed = nil
-                guard let window, window.commentMentionActions == baseline.actions, !bound || Self.accountMatches(environment, tap) else {
+                guard let window, baseline.actionsMatch(in: window), !bound || Self.accountMatches(environment, tap) else {
                     signpost.end("cancelled")
                     return false
                 }
@@ -525,35 +564,56 @@ import UIKit
         public let window: Window
         /// The window's scene persistent identifier (`UISceneSession.persistentIdentifier`), if attached.
         public let sceneID: String?
+        /// Whether this candidate belongs to a currently connected scene (Codex round 60, item 1).
+        public let isConnected: Bool
         public let isKeyWindow: Bool
         public let isForegroundActive: Bool
 
-        public init(window: Window, sceneID: String?, isKeyWindow: Bool, isForegroundActive: Bool) {
+        public init(
+            window: Window, sceneID: String?, isConnected: Bool = true, isKeyWindow: Bool, isForegroundActive: Bool
+        ) {
             self.window = window
             self.sceneID = sceneID
+            self.isConnected = isConnected
             self.isKeyWindow = isKeyWindow
             self.isForegroundActive = isForegroundActive
         }
     }
 
     /// Picks which open window a comment-mention tap lands in:
-    /// 1) the window whose scene matches `sceneID` (the scene iOS showed for the tap);
+    /// 1) the window whose scene matches `sceneID` (the scene iOS showed for the tap); when that
+    ///    scene is connected (`connectedSceneIDs`) but has no browser yet, returns nil so the
+    ///    route waits for it (Codex round 60, item 2);
     /// 2) else the window of the most recently activated scene (`recentSceneIDs`, newest first);
     /// 3) else the existing order (key window, first foreground-active window, first window).
+    /// Disconnected candidates are excluded so a retained browser from a closed scene never wins
+    /// (Codex round 60, item 1).
     public nonisolated static func pickWindow<W>(
-        candidates: [WindowCandidate<W>], sceneID: String?, recentSceneIDs: [String]
+        candidates: [WindowCandidate<W>], connectedSceneIDs: Set<String>, sceneID: String?, recentSceneIDs: [String]
     ) -> W? {
-        if let sceneID, let matched = candidates.first(where: { $0.sceneID == sceneID }) {
-            return matched.window
+        // Only browsers attached to a connected scene may be picked (Codex round 60, item 1).
+        let live = candidates.filter { candidate in
+            guard candidate.isConnected, let id = candidate.sceneID else { return false }
+            return connectedSceneIDs.contains(id)
+        }
+        if let sceneID {
+            if let matched = live.first(where: { $0.sceneID == sceneID }) {
+                return matched.window
+            }
+            // The tapped scene is connected but its browser is not built yet: wait for it rather
+            // than opening in another ready window (Codex round 60, item 2).
+            if connectedSceneIDs.contains(sceneID) {
+                return nil
+            }
         }
         for recent in recentSceneIDs {
-            if let matched = candidates.first(where: { $0.sceneID == recent }) {
+            if let matched = live.first(where: { $0.sceneID == recent }) {
                 return matched.window
             }
         }
-        return candidates.first(where: \.isKeyWindow)?.window
-            ?? candidates.first(where: \.isForegroundActive)?.window
-            ?? candidates.first?.window
+        return live.first(where: \.isKeyWindow)?.window
+            ?? live.first(where: \.isForegroundActive)?.window
+            ?? live.first?.window
     }
 }
 

@@ -184,13 +184,17 @@ extension AppServices {
 
     /// The window a comment-mention tap opens in: the tapped scene's browser, else the most
     /// recently activated scene's, else the front-window order (key, foregroundActive, first).
+    /// Only connected scenes are candidates, and a connected target scene whose browser is not
+    /// built yet returns nil so the route waits for it (Codex round 60, items 1 and 2).
     private func commentMentionBrowser(sceneID: String?) -> BrowserViewController? {
         let all = browsers.allObjects
         let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        let connectedSceneIDs = Set(scenes.map(\.session.persistentIdentifier))
         var candidates: [CommentMentionRoute.WindowCandidate<BrowserViewController>] = []
         var seen: Set<ObjectIdentifier> = []
 
         // Match each connected scene to its browser by its window's scene, then the scene delegate.
+        // Retained browsers whose scene disconnected are never candidates (Codex round 60, item 1).
         for scene in scenes {
             guard let browser = all.first(where: { $0.viewIfLoaded?.window?.windowScene === scene })
                 ?? (scene.delegate as? SceneDelegate)?.browser
@@ -200,24 +204,14 @@ extension AppServices {
             candidates.append(.init(
                 window: browser,
                 sceneID: scene.session.persistentIdentifier,
+                isConnected: true,
                 isKeyWindow: window?.isKeyWindow == true,
                 isForegroundActive: scene.activationState == .foregroundActive
             ))
         }
-        // Any remaining registered browser not matched through a connected scene.
-        for browser in all {
-            guard seen.insert(ObjectIdentifier(browser)).inserted else { continue }
-            let window = browser.viewIfLoaded?.window
-            let scene = window?.windowScene
-            candidates.append(.init(
-                window: browser,
-                sceneID: scene?.session.persistentIdentifier,
-                isKeyWindow: window?.isKeyWindow == true,
-                isForegroundActive: scene?.activationState == .foregroundActive
-            ))
-        }
         return CommentMentionRoute.pickWindow(
             candidates: candidates,
+            connectedSceneIDs: connectedSceneIDs,
             sceneID: sceneID,
             recentSceneIDs: commentMentionScenes.activeSceneIDs()
         )

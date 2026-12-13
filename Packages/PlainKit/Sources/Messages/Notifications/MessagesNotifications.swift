@@ -417,8 +417,10 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
     // `nonisolated` one, and UIKit's handler for a response raises
     // (NSInternalInconsistencyException) there. A nonisolated async `didReceive` crashed every tap
     // on a notification in TestFlight 2612070100 (2026-12-07). A main-actor `async` one does not
-    // compile: the system's objects are not Sendable. So each method reads what it needs where
-    // the system called it, and calls the handler itself, once, on the main actor.
+    // compile: the system's objects are not Sendable. So `didReceive` retains the response into a
+    // main-actor task, reads what it needs on the main actor inside the task (including UIKit's
+    // `targetScene`), and each method still calls its handler once on the main actor (Codex round
+    // 60, item 4).
 
     /// While Plain is active nothing is presented: no banner, list row or sound, for every case
     /// (§5 "Presentation override"). The app shows the message itself.

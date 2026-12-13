@@ -179,7 +179,8 @@ import UIKit
                 stillValid: { [self] _ in valid },
                 window: { [self] sceneID in
                     requestedSceneIDs.append(sceneID)
-                    return windowForScene?(sceneID) ?? window
+                    if let windowForScene { return windowForScene(sceneID) }
+                    return window
                 },
                 chatPlace: { [self] _ in chatPlace },
                 changes: { [self] _ in changes },
@@ -984,7 +985,8 @@ import UIKit
             CommentMentionRoute.WindowCandidate(window: "C", sceneID: "scene-c", isKeyWindow: false, isForegroundActive: false),
         ]
         let picked = CommentMentionRoute.pickWindow(
-            candidates: candidates, sceneID: "scene-c", recentSceneIDs: ["scene-b", "scene-a"]
+            candidates: candidates, connectedSceneIDs: ["scene-a", "scene-b", "scene-c"],
+            sceneID: "scene-c", recentSceneIDs: ["scene-b", "scene-a"]
         )
         #expect(picked == "C")
     }
@@ -995,7 +997,8 @@ import UIKit
             CommentMentionRoute.WindowCandidate(window: "B", sceneID: "scene-b", isKeyWindow: false, isForegroundActive: true),
         ]
         let picked = CommentMentionRoute.pickWindow(
-            candidates: candidates, sceneID: nil, recentSceneIDs: ["scene-b", "scene-a"]
+            candidates: candidates, connectedSceneIDs: ["scene-a", "scene-b"],
+            sceneID: nil, recentSceneIDs: ["scene-b", "scene-a"]
         )
         #expect(picked == "B")
     }
@@ -1007,36 +1010,299 @@ import UIKit
         ]
         // Unknown id: most recently activated live scene wins over key.
         let picked = CommentMentionRoute.pickWindow(
-            candidates: candidates, sceneID: "scene-gone", recentSceneIDs: ["scene-b", "scene-a"]
+            candidates: candidates, connectedSceneIDs: ["scene-a", "scene-b"],
+            sceneID: "scene-gone", recentSceneIDs: ["scene-b", "scene-a"]
         )
         #expect(picked == "B")
         // A closed scene ahead of it in the history is skipped for the next live one.
         let afterClose = CommentMentionRoute.pickWindow(
-            candidates: candidates, sceneID: "scene-gone", recentSceneIDs: ["scene-closed", "scene-b", "scene-a"]
+            candidates: candidates, connectedSceneIDs: ["scene-a", "scene-b"],
+            sceneID: "scene-gone", recentSceneIDs: ["scene-closed", "scene-b", "scene-a"]
         )
         #expect(afterClose == "B")
     }
 
     @Test func pickWindowUsesExistingOrderWhenNothingRecorded() {
         typealias Candidate = CommentMentionRoute.WindowCandidate<String>
+        let connected: Set<String> = ["scene-a", "scene-b"]
         let withKey = [
             Candidate(window: "A", sceneID: "scene-a", isKeyWindow: false, isForegroundActive: true),
             Candidate(window: "B", sceneID: "scene-b", isKeyWindow: true, isForegroundActive: true),
         ]
-        #expect(CommentMentionRoute.pickWindow(candidates: withKey, sceneID: nil, recentSceneIDs: []) == "B")
+        #expect(CommentMentionRoute.pickWindow(candidates: withKey, connectedSceneIDs: connected, sceneID: nil, recentSceneIDs: []) == "B")
 
         let withActive = [
             Candidate(window: "A", sceneID: "scene-a", isKeyWindow: false, isForegroundActive: false),
             Candidate(window: "B", sceneID: "scene-b", isKeyWindow: false, isForegroundActive: true),
         ]
-        #expect(CommentMentionRoute.pickWindow(candidates: withActive, sceneID: nil, recentSceneIDs: []) == "B")
+        #expect(CommentMentionRoute.pickWindow(candidates: withActive, connectedSceneIDs: connected, sceneID: nil, recentSceneIDs: []) == "B")
 
         let noneActive = [
             Candidate(window: "A", sceneID: "scene-a", isKeyWindow: false, isForegroundActive: false),
             Candidate(window: "B", sceneID: "scene-b", isKeyWindow: false, isForegroundActive: false),
         ]
-        #expect(CommentMentionRoute.pickWindow(candidates: noneActive, sceneID: nil, recentSceneIDs: []) == "A")
-        #expect(CommentMentionRoute.pickWindow(candidates: [Candidate](), sceneID: nil, recentSceneIDs: []) == nil)
+        #expect(CommentMentionRoute.pickWindow(candidates: noneActive, connectedSceneIDs: connected, sceneID: nil, recentSceneIDs: []) == "A")
+        #expect(CommentMentionRoute.pickWindow(candidates: [Candidate](), connectedSceneIDs: [], sceneID: nil, recentSceneIDs: []) == nil)
+    }
+
+    /// Codex round 60, item 1: a retained browser whose scene disconnected is never picked over
+    /// the most recently activated live scene, even when its stale scene id matches the tap.
+    @Test func pickWindowExcludesRetainedDisconnectedBrowser() {
+        typealias Candidate = CommentMentionRoute.WindowCandidate<String>
+        let connected: Set<String> = ["scene-a", "scene-b"]
+        let candidates = [
+            Candidate(window: "Stale", sceneID: "scene-stale", isConnected: false, isKeyWindow: true, isForegroundActive: true),
+            Candidate(window: "Detached", sceneID: nil, isConnected: false, isKeyWindow: true, isForegroundActive: true),
+            Candidate(window: "A", sceneID: "scene-a", isKeyWindow: false, isForegroundActive: false),
+            Candidate(window: "B", sceneID: "scene-b", isKeyWindow: false, isForegroundActive: true),
+        ]
+        // Tap named the disconnected scene: fall back to the most recently activated live scene.
+        #expect(
+            CommentMentionRoute.pickWindow(
+                candidates: candidates, connectedSceneIDs: connected,
+                sceneID: "scene-stale", recentSceneIDs: ["scene-b", "scene-a"]
+            ) == "B"
+        )
+        // Stale scene still in recency or absent from connectedSceneIDs: still excluded.
+        #expect(
+            CommentMentionRoute.pickWindow(
+                candidates: candidates, connectedSceneIDs: connected,
+                sceneID: nil, recentSceneIDs: ["scene-stale", "scene-b", "scene-a"]
+            ) == "B"
+        )
+        #expect(
+            CommentMentionRoute.pickWindow(
+                candidates: candidates, connectedSceneIDs: connected,
+                sceneID: nil, recentSceneIDs: []
+            ) == "B"
+        )
+        // Even if a retained candidate was not flagged disconnected, omitting its scene id from
+        // connectedSceneIDs excludes it.
+        let unflaggedStale = [
+            Candidate(window: "Stale", sceneID: "scene-stale", isKeyWindow: true, isForegroundActive: true),
+            Candidate(window: "A", sceneID: "scene-a", isKeyWindow: false, isForegroundActive: true),
+            Candidate(window: "B", sceneID: "scene-b", isKeyWindow: false, isForegroundActive: true),
+        ]
+        #expect(
+            CommentMentionRoute.pickWindow(
+                candidates: unflaggedStale, connectedSceneIDs: connected,
+                sceneID: "scene-stale", recentSceneIDs: ["scene-b", "scene-a"]
+            ) == "B"
+        )
+        // A retained browser from an older disconnected instance of a reconnected session is not
+        // picked while the reconnected scene has no browser yet.
+        let reconnecting = [
+            Candidate(window: "OldB", sceneID: "scene-b", isConnected: false, isKeyWindow: true, isForegroundActive: true),
+            Candidate(window: "A", sceneID: "scene-a", isKeyWindow: true, isForegroundActive: true),
+        ]
+        #expect(
+            CommentMentionRoute.pickWindow(
+                candidates: reconnecting, connectedSceneIDs: ["scene-a", "scene-b"],
+                sceneID: "scene-b", recentSceneIDs: ["scene-a"]
+            ) == nil
+        )
+    }
+
+    /// Codex round 60, item 2: a connected target scene whose browser is not built yet returns
+    /// nil instead of falling back to another ready window; once it disconnects, recency wins.
+    @Test func pickWindowReturnsNilWhileConnectedTargetSceneHasNoBrowserYet() {
+        typealias Candidate = CommentMentionRoute.WindowCandidate<String>
+        let candidates = [
+            Candidate(window: "Other", sceneID: "scene-other", isKeyWindow: true, isForegroundActive: true),
+        ]
+        #expect(
+            CommentMentionRoute.pickWindow(
+                candidates: candidates, connectedSceneIDs: ["scene-other", "scene-target"],
+                sceneID: "scene-target", recentSceneIDs: ["scene-other"]
+            ) == nil
+        )
+        #expect(
+            CommentMentionRoute.pickWindow(
+                candidates: candidates, connectedSceneIDs: ["scene-other"],
+                sceneID: "scene-target", recentSceneIDs: ["scene-other"]
+            ) == "Other"
+        )
+    }
+
+    /// Codex round 60, item 2: when the tapped scene is connected but not ready (first not built,
+    /// then not ready) while another window is ready, the route waits and opens in the tapped one.
+    @Test func aConnectedTargetSceneNotReadyYetWaitsInsteadOfOpeningInAnotherReadyWindow() async throws {
+        for caughtUp in [true, false] {
+            let script = Script()
+            script.caughtUp = caughtUp
+            let other = Window()
+            other.isReadyForCommentMention = true
+            let target = Window()
+            var otherChats: [String?] = []
+            var targetChats: [String?] = []
+            other.onChat = { otherChats.append($0) }
+            target.onChat = { targetChats.append($0) }
+            var targetBuilt = false
+            script.windowForScene = { sceneID in
+                var candidates = [
+                    CommentMentionRoute.WindowCandidate(
+                        window: other, sceneID: "scene-other", isKeyWindow: true, isForegroundActive: true
+                    ),
+                ]
+                if targetBuilt {
+                    candidates.append(
+                        CommentMentionRoute.WindowCandidate(
+                            window: target, sceneID: "scene-target", isKeyWindow: false, isForegroundActive: true
+                        )
+                    )
+                }
+                return CommentMentionRoute.pickWindow(
+                    candidates: candidates, connectedSceneIDs: ["scene-other", "scene-target"],
+                    sceneID: sceneID, recentSceneIDs: ["scene-other"]
+                )
+            }
+            let route = CommentMentionRoute(script.environment())
+            route.take(tap(), sceneID: "scene-target")
+            try await eventually("\(caughtUp): waiting while tapped scene has no browser yet") {
+                script.polls >= 3 && script.log.contains("catchUp")
+            }
+            #expect(other.opened.isEmpty, "\(caughtUp): must not open in another ready window")
+            #expect(otherChats.isEmpty, "\(caughtUp): must not open chat in another ready window")
+            #expect(route.isPending, "\(caughtUp)")
+            // Tapped scene builds its browser, still not ready: route continues waiting.
+            targetBuilt = true
+            let beforeReady = script.polls
+            try await eventually("\(caughtUp): waiting while tapped browser is not ready") {
+                script.polls >= beforeReady + 2
+            }
+            #expect(other.opened.isEmpty && target.opened.isEmpty, "\(caughtUp)")
+            #expect(otherChats.isEmpty && targetChats.isEmpty, "\(caughtUp)")
+            #expect(route.isPending, "\(caughtUp)")
+            target.isReadyForCommentMention = true
+            try await settled(route)
+            if caughtUp {
+                #expect(target.opened.count == 1)
+                #expect(other.opened.isEmpty)
+                #expect(targetChats.isEmpty && otherChats.isEmpty)
+            } else {
+                #expect(targetChats == [tap().conversationID])
+                #expect(otherChats.isEmpty)
+                #expect(target.opened.isEmpty && other.opened.isEmpty)
+            }
+        }
+    }
+
+    /// Codex round 60, item 3: when the tapped window disconnects during catch-up, the route
+    /// falls back to another window with distinct marks and action counts and opens there instead
+    /// of cancelling across windows (for both the comment and chat paths).
+    @Test func tappedWindowDisconnectingDuringCatchUpOpensInFallbackWindowWithDifferentBaseline() async throws {
+        for caughtUp in [true, false] {
+            let script = Script()
+            script.caughtUp = nil
+            script.heldAnswer = caughtUp
+            let tapped = Window()
+            tapped.isReadyForCommentMention = true
+            tapped.mark = "tapped-tab"
+            tapped.actions = 2
+            let fallback = Window()
+            fallback.isReadyForCommentMention = true
+            fallback.mark = "fallback-tab"
+            fallback.actions = 7
+            var tappedChats: [String?] = []
+            var fallbackChats: [String?] = []
+            tapped.onChat = { tappedChats.append($0) }
+            fallback.onChat = { fallbackChats.append($0) }
+            var tappedConnected = true
+            script.windowForScene = { sceneID in
+                let connected: Set<String> = tappedConnected ? ["scene-1", "scene-2"] : ["scene-2"]
+                let candidates = [
+                    CommentMentionRoute.WindowCandidate(
+                        window: tapped, sceneID: "scene-1", isConnected: tappedConnected,
+                        isKeyWindow: true, isForegroundActive: true
+                    ),
+                    CommentMentionRoute.WindowCandidate(
+                        window: fallback, sceneID: "scene-2", isConnected: true,
+                        isKeyWindow: false, isForegroundActive: true
+                    ),
+                ]
+                return CommentMentionRoute.pickWindow(
+                    candidates: candidates, connectedSceneIDs: connected,
+                    sceneID: sceneID, recentSceneIDs: tappedConnected ? ["scene-1", "scene-2"] : ["scene-2"]
+                )
+            }
+            let route = CommentMentionRoute(script.environment())
+            route.take(tap(), sceneID: "scene-1")
+            try await eventually("\(caughtUp): catching up") { script.log == ["catchUp"] }
+            // Tapped scene disconnects during catch-up while fallback has its own mark and actions.
+            tappedConnected = false
+            script.gate.open()
+            try await settled(route)
+            if caughtUp {
+                #expect(fallback.opened.count == 1)
+                #expect(fallback.checks == [true])
+                #expect(tapped.opened.isEmpty)
+                #expect(tappedChats.isEmpty && fallbackChats.isEmpty)
+            } else {
+                #expect(fallbackChats == [tap().conversationID])
+                #expect(fallback.chatChecks == [true])
+                #expect(tappedChats.isEmpty)
+                #expect(tapped.opened.isEmpty && fallback.opened.isEmpty)
+            }
+        }
+    }
+
+    /// Codex round 60, item 3: after falling back to another window, a new user action in that
+    /// fallback window still cancels the route in the opening turn (both comment and chat paths).
+    @Test func actionInFallbackWindowAfterDisconnectStillCancelsInOpeningTurn() async throws {
+        for caughtUp in [true, false] {
+            let script = Script()
+            script.caughtUp = nil
+            script.heldAnswer = caughtUp
+            let tapped = Window()
+            tapped.isReadyForCommentMention = true
+            tapped.mark = "tapped-tab"
+            tapped.actions = 2
+            let fallback = Window()
+            fallback.isReadyForCommentMention = true
+            fallback.mark = "fallback-tab"
+            fallback.actions = 7
+            fallback.defers = caughtUp
+            fallback.defersChat = !caughtUp
+            var fallbackChats: [String?] = []
+            fallback.onChat = { fallbackChats.append($0) }
+            var tappedConnected = true
+            script.windowForScene = { sceneID in
+                let connected: Set<String> = tappedConnected ? ["scene-1", "scene-2"] : ["scene-2"]
+                let candidates = [
+                    CommentMentionRoute.WindowCandidate(
+                        window: tapped, sceneID: "scene-1", isConnected: tappedConnected,
+                        isKeyWindow: true, isForegroundActive: true
+                    ),
+                    CommentMentionRoute.WindowCandidate(
+                        window: fallback, sceneID: "scene-2", isConnected: true,
+                        isKeyWindow: false, isForegroundActive: true
+                    ),
+                ]
+                return CommentMentionRoute.pickWindow(
+                    candidates: candidates, connectedSceneIDs: connected,
+                    sceneID: sceneID, recentSceneIDs: ["scene-2"]
+                )
+            }
+            let route = CommentMentionRoute(script.environment())
+            route.take(tap(), sceneID: "scene-1")
+            try await eventually("\(caughtUp): catching up") { script.log == ["catchUp"] }
+            tappedConnected = false
+            script.gate.open()
+            if caughtUp {
+                try await eventually("handed to fallback") { fallback.deferred.count == 1 }
+                fallback.actions += 1
+                fallback.runDeferred()
+                #expect(fallback.checks == [false])
+            } else {
+                try await eventually("chat handed to fallback") { fallback.deferredChats.count == 1 }
+                fallback.actions += 1
+                fallback.runDeferredChats()
+                #expect(fallback.chatChecks == [false])
+            }
+            #expect(fallback.opened.isEmpty)
+            #expect(fallbackChats.isEmpty)
+            #expect(!route.isPending)
+        }
     }
 
     @Test func aTapWithASceneIDOpensInThatScenesWindow() async throws {

@@ -2093,7 +2093,8 @@ import WebEngine
         #expect(phone.setMessagesOpen(true, motion: .instant, cause: .user))
         #expect(phone.isMessagesSurfaceOpen)
         let surface = try #require(phone.messagesUI.surface)
-        let staleSurfaceOpener = try #require(surface.takeLateOpener)()
+        let takeStaleOpener = try #require(surface.takeLateOpener)
+        let staleSurfaceOpener = takeStaleOpener()
 
         #expect(phone.setMessagesOpen(false, motion: .instant, cause: .user))
         #expect(phone.setMessagesOpen(true, motion: .instant, cause: .user))
@@ -2185,7 +2186,8 @@ import WebEngine
         #expect(phone.setMessagesOpen(true, motion: .instant, cause: .user))
         #expect(phone.isMessagesSurfaceOpen)
         let surface = try #require(phone.messagesUI.surface)
-        let currentSurfaceOpener = try #require(surface.takeLateOpener)()
+        let takeCurrentOpener = try #require(surface.takeLateOpener)
+        let currentSurfaceOpener = takeCurrentOpener()
 
         let phoneLinkURL = URL(string: "https://example.com/gallery-phone-current-link")!
         currentSurfaceOpener.openLink(phoneLinkURL)

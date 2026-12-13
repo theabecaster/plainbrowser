@@ -375,6 +375,12 @@ actor MessagesEngine: MessagesBackend {
     // Loops.
     var booted = false
     private var bootTask: Task<Void, Never>?
+    /// One-time pre-update account owner fallback when neither `config.shared` nor `config.directory` exists (A6).
+    private var memoryLegacyHandoffOwnerRecorded = false
+    private var memoryLegacyHandoffOwner: ID16?
+    var legacyHandoffOwnerURL: URL? {
+        config.shared?.legacyHandoffOwner ?? config.directory?.appending(path: "legacy-handoff-owner")
+    }
     var active = false
     var streamTask: Task<Void, Never>? {
         get { scope?.streamTask }
@@ -557,7 +563,7 @@ actor MessagesEngine: MessagesBackend {
         }
     }
     var pendingAdmissionCount: Int { scope?.pendingAdmissions.count ?? 0 }
-    var cancelledPendingAdmissionCount: Int { scope?.pendingAdmissions.values.filter { $0.cancellation.isCancelled }.count ?? 0 }
+    var cancelledPendingAdmissionCount: Int { scope?.pendingAdmissions.cancelledCount ?? 0 }
     /// An in-memory store's files (tests, previews): a folder of this engine's own, removed with it.
     nonisolated let scratchFolder = FileManager.default.temporaryDirectory.appending(path: "plain-messages-\(UUID().uuidString)")
 
@@ -741,6 +747,16 @@ actor MessagesEngine: MessagesBackend {
     /// Tests only: called in `storeMedia` synchronously right before submitting its admission DB write.
     var admissionWriteSubmittedForTest: (@Sendable () -> Void)?
     func setAdmissionWriteSubmittedForTest(_ hook: (@Sendable () -> Void)?) { admissionWriteSubmittedForTest = hook }
+    /// Tests only: called inside the admission DB transaction right before `claimCommit()`.
+    var admissionWriteBeforeClaimForTest: (@Sendable () -> Void)?
+    func setAdmissionWriteBeforeClaimForTest(_ hook: (@Sendable () -> Void)?) { admissionWriteBeforeClaimForTest = hook }
+    /// Tests only: called inside the admission DB transaction right after `claimCommit()` succeeds,
+    /// before moving files or inserting rows.
+    var admissionWriteAfterClaimForTest: (@Sendable () -> Void)?
+    func setAdmissionWriteAfterClaimForTest(_ hook: (@Sendable () -> Void)?) { admissionWriteAfterClaimForTest = hook }
+    /// Tests only: called during a send's initial conversation or draft read before staging/writing.
+    var sendReadHookForTest: (@Sendable (SendReadStage) async -> Void)?
+    func setSendReadHookForTest(_ hook: (@Sendable (SendReadStage) async -> Void)?) { sendReadHookForTest = hook }
     /// Tests only: called inside `AttachmentCipher.openFile` after hashing the source and before creating its destination.
     var decryptBeforeCreateHook: (@Sendable () -> Void)?
     func setDecryptBeforeCreateHook(_ hook: (@Sendable () -> Void)?) { decryptBeforeCreateHook = hook }
@@ -1437,8 +1453,54 @@ actor MessagesEngine: MessagesBackend {
             if let record = cachedPendingDeletes[$0] { return !(record.scope == .accountOnly && record.localErased) }
             return false
         } ?? false
+        recordLegacyHandoffOwnerIfNeeded(pendingDelete: pendingDelete)
         endNotice = (pendingDelete || cachedPendingFolderErase) ? nil : current.stored?.ended
         await reconcileSessionItem(duringBoot: true)
+    }
+
+    /// On the first boot of this build, records once the account id that was signed in before the
+    /// update (or nil when signed out / erasing) so legacy (no-provenance) handoff records are
+    /// imported only when the bound live session belongs to that same account (A6).
+    private func recordLegacyHandoffOwnerIfNeeded(pendingDelete: Bool) {
+        if let url = legacyHandoffOwnerURL {
+            if FileManager.default.fileExists(atPath: url.path) { return }
+            let owner = preUpdateLegacyHandoffAccount(pendingDelete: pendingDelete)
+            _ = LegacyHandoffOwner.recordOnce(accountID: owner, at: url)
+            return
+        }
+        guard !memoryLegacyHandoffOwnerRecorded else { return }
+        memoryLegacyHandoffOwnerRecorded = true
+        memoryLegacyHandoffOwner = preUpdateLegacyHandoffAccount(pendingDelete: pendingDelete)
+    }
+
+    private func preUpdateLegacyHandoffAccount(pendingDelete: Bool) -> ID16? {
+        guard !pendingDelete, !cachedPendingFolderErase else { return nil }
+        let shared = config.shared.flatMap { MessagesSessionFile.read($0.session) }
+        if let stored = current.stored {
+            if let tid = stored.tokenID, let id = Hex.decode(tid).flatMap(ID16.init),
+               pendingSignOutIDs().contains(id) || ((try? config.secrets.signOutTokenIDs()) ?? []).contains(id)
+            {
+                return nil
+            }
+            guard let storedID = ID16(uuidString: stored.accountID) else { return nil }
+            if let shared {
+                guard shared.signedIn else { return nil }
+                if let sharedID = shared.accountID, sharedID != storedID { return nil }
+            }
+            return storedID
+        }
+        // On disk, a missing `session.json` means signed out: never infer an owner from a leftover shared file.
+        if config.directory != nil { return nil }
+        // In-memory configuration with a pre-populated shared session file: trust it only when signed in.
+        guard let shared, shared.signedIn else { return nil }
+        return shared.accountID
+    }
+
+    func legacyHandoffOwnerAccount() -> ID16? {
+        if let url = legacyHandoffOwnerURL {
+            return LegacyHandoffOwner.read(url)?.accountID
+        }
+        return memoryLegacyHandoffOwner
     }
 
     /// Reads Keychain `.session` and reconciles it with the loaded session (design §7 F2).
@@ -2089,6 +2151,9 @@ actor MessagesEngine: MessagesBackend {
 
 /// Where a round of `publishAll` is (its test hook).
 enum PublishStage: Sendable { case beforeRead, afterRead }
+
+/// Which initial read of an outgoing send is running (its test hook).
+enum SendReadStage: Sendable { case conversation, draft }
 
 /// Whether the running task is inside a round of `publishAll`.
 enum PublishRound {

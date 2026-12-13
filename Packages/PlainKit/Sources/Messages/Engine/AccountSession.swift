@@ -86,27 +86,155 @@ struct SessionStore: Sendable {
     }
 }
 
-/// Synchronized cancellation state shared between `AccountSession.pendingAdmissions` on the
-/// engine actor and an admission write closure queued on SQLite's writer queue.
-final class AdmissionCancellation: Sendable {
-    private let cancelled = Mutex(false)
+/// Session-owned, Mutex-guarded state machine for in-flight sends before their database rows
+/// commit (C1/A1, C6). Owned once per `AccountSession` so registering a send synchronously before
+/// its first suspension adds zero per-message heap allocations while atomically arbitrating
+/// cancellation on the engine actor against commit-claim inside SQLite's writer transaction.
+final class PendingAdmissions: Sendable {
+    enum State: Equatable, Sendable {
+        case pending
+        case cancelled
+        case committing(cancelRequested: Bool)
+        case committed
+    }
 
-    var isCancelled: Bool { cancelled.withLock { $0 } }
+    private struct Entry: Sendable {
+        let token: UInt64
+        let conversation: ID16
+        var state: State
+    }
 
-    func cancel() { cancelled.withLock { $0 = true } }
-}
+    private struct Storage: Sendable {
+        var nextToken: UInt64 = 0
+        var entries: [ID16: Entry] = [:]
+    }
 
-/// A media send staging its picked files before its database rows exist, so Undo Send and Delete
-/// can cancel it and the commit clears the draft only if it still matches what was there at send start.
-struct PendingAdmission: Sendable {
-    var conversation: ID16
-    let cancellation: AdmissionCancellation
-    var draftRevision: Int64?
+    private let storage = Mutex(Storage())
 
-    init(conversation: ID16, cancellation: AdmissionCancellation = AdmissionCancellation(), draftRevision: Int64?) {
-        self.conversation = conversation
-        self.cancellation = cancellation
-        self.draftRevision = draftRevision
+    /// Zero-allocation value handle identifying one registered admission.
+    struct Handle: Sendable {
+        let table: PendingAdmissions
+        let client: ID16
+        let token: UInt64
+
+        /// True only when cancellation won before commit was claimed (or the entry was retired).
+        var isCancelled: Bool { table.isCancelled(client, token: token) }
+
+        /// True once `claimCommit()` has transitioned this admission to `.committing` or `.committed`.
+        var hasClaimedCommit: Bool { table.hasClaimedCommit(client, token: token) }
+
+        /// Called inside the database transaction as the last step before mutating/inserting rows.
+        /// Transitions `.pending` -> `.committing` and returns `true`; returns `false` if
+        /// cancellation already won, so the transaction aborts/rolls back without committing.
+        func claimCommit() -> Bool { table.claimCommit(client, token: token) }
+
+        /// Transitions `.committing` -> `.committed` after commit, returning whether an Undo/Delete
+        /// arrived after `claimCommit()` (and is running through the durable committed-message path).
+        @discardableResult
+        func finishCommit() -> Bool { table.finishCommit(client, token: token) }
+
+        /// Removes this admission entry when the send finishes or exits early.
+        func unregister() { table.unregister(client, token: token) }
+    }
+
+    var count: Int { storage.withLock { $0.entries.count } }
+
+    var cancelledCount: Int {
+        storage.withLock { $0.entries.values.filter { $0.state == .cancelled }.count }
+    }
+
+    /// Synchronously registers an in-flight send before its first suspension point.
+    func register(client: ID16, conversation: ID16) -> Handle {
+        let token = storage.withLock { s -> UInt64 in
+            s.nextToken &+= 1
+            let token = s.nextToken
+            s.entries[client] = Entry(token: token, conversation: conversation, state: .pending)
+            return token
+        }
+        return Handle(table: self, client: client, token: token)
+    }
+
+    func isCancelled(_ client: ID16, token: UInt64) -> Bool {
+        storage.withLock { s in
+            guard let entry = s.entries[client], entry.token == token else { return true }
+            return entry.state == .cancelled
+        }
+    }
+
+    func hasClaimedCommit(_ client: ID16, token: UInt64) -> Bool {
+        storage.withLock { s in
+            guard let entry = s.entries[client], entry.token == token else { return false }
+            switch entry.state {
+            case .committing, .committed: return true
+            case .pending, .cancelled: return false
+            }
+        }
+    }
+
+    /// Attempts to cancel a registered send in `conversation` before commit. Returns `true` only
+    /// when cancellation won (or already won) before the writer claimed commit; returns `false`
+    /// when no matching entry exists or once the writer entered `.committing` / `.committed`,
+    /// signalling Undo/Delete to run the normal durable committed-message path instead.
+    func cancel(client: ID16, conversation: ID16) -> Bool {
+        storage.withLock { s in
+            guard var entry = s.entries[client], entry.conversation == conversation else { return false }
+            switch entry.state {
+            case .pending:
+                entry.state = .cancelled
+                s.entries[client] = entry
+                return true
+            case .cancelled:
+                return true
+            case .committing:
+                entry.state = .committing(cancelRequested: true)
+                s.entries[client] = entry
+                return false
+            case .committed:
+                return false
+            }
+        }
+    }
+
+    func claimCommit(_ client: ID16, token: UInt64) -> Bool {
+        storage.withLock { s in
+            guard var entry = s.entries[client], entry.token == token, entry.state == .pending else { return false }
+            entry.state = .committing(cancelRequested: false)
+            s.entries[client] = entry
+            return true
+        }
+    }
+
+    func finishCommit(_ client: ID16, token: UInt64) -> Bool {
+        storage.withLock { s in
+            guard var entry = s.entries[client], entry.token == token else { return false }
+            switch entry.state {
+            case .committing(let cancelRequested):
+                entry.state = .committed
+                s.entries[client] = entry
+                return cancelRequested
+            case .committed, .pending, .cancelled:
+                return false
+            }
+        }
+    }
+
+    func unregister(_ client: ID16, token: UInt64) {
+        storage.withLock { s in
+            if s.entries[client]?.token == token {
+                s.entries.removeValue(forKey: client)
+            }
+        }
+    }
+
+    /// Marks every pending admission cancelled and clears the table when the session retires.
+    func retireAll() {
+        storage.withLock { s in
+            for (client, var entry) in s.entries where entry.state == .pending {
+                entry.state = .cancelled
+                s.entries[client] = entry
+            }
+            s.entries.removeAll()
+        }
     }
 }
 
@@ -228,8 +356,8 @@ final class AccountSession {
     var transferWakeAt: UInt64 = .max
     /// The last fraction sent for each message, so progress is sent only when it moves.
     var transferShown: [String: Double] = [:]
-    /// Media sends staging or committing their picked files, by message client id.
-    var pendingAdmissions: [ID16: PendingAdmission] = [:]
+    /// Sends staging or committing their rows, by message client id.
+    let pendingAdmissions = PendingAdmissions()
     /// Per-session staging folder (`scratch/staging-<generation>`), created lazily and removed on retire.
     var stagingFolder: URL?
     /// Rows a previous run left mid-transfer were reset (once a launch).
@@ -430,8 +558,7 @@ final class AccountSession {
         uploadTasks = [:]
         for entry in loadTasks.values { entry.task.cancel() }
         loadTasks = [:]
-        for admission in pendingAdmissions.values { admission.cancellation.cancel() }
-        pendingAdmissions = [:]
+        pendingAdmissions.retireAll()
         transferShown = [:]
         for task in listHistoryFetches.values { task.cancel() }
         listHistoryFetches = [:]

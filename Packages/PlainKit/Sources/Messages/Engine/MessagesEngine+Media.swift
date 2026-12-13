@@ -68,8 +68,19 @@ extension MessagesEngine {
     /// message with that id; `.cancelled` when Undo Send or Delete cancelled the send during staging
     /// or admission; `.failed` when nothing was stored.
     /// - Parameter ranges: the caption's mentions (design §4.2), counted in `text`.
-    func storeMedia(_ message: OutgoingMessage, client: ID16, conversation: ID16, text: String, ranges: [MentionRange] = []) async -> SendStoreOutcome {
+    func storeMedia(
+        _ message: OutgoingMessage, client: ID16, conversation: ID16, text: String, ranges: [MentionRange] = [],
+        admission existingAdmission: PendingAdmissions.Handle? = nil
+    ) async -> SendStoreOutcome {
         guard let s = scope, let startStore = s.store, let own = s.own, let folder = attachmentsFolder(), let senderTs = Identifiers.clientIDTimestamp(client) else { return .failed }
+        let ownsAdmission = existingAdmission == nil
+        let admission = existingAdmission ?? s.pendingAdmissions.register(client: client, conversation: conversation)
+        defer { if ownsAdmission { admission.unregister() } }
+        if admission.isCancelled {
+            admission.unregister()
+            emit(.messagesChanged(conversationID: conversation.uuidString))
+            return .cancelled
+        }
         let attachments = message.attachments
         let isFile = attachments.first?.kind == .file
         // One file a message, or 1 to 10 photos and videos (protocol §9).
@@ -79,7 +90,7 @@ extension MessagesEngine {
         // Picked files are copied into this session's staging folder off the actor BEFORE any
         // database row exists, then moved into `Attachments/Outgoing/` inside one lease-checked
         // store write together with the message, attachment and outbox rows (design §13 [r29],
-        // §14 [r37]). Undo Send and Delete cancel via `pendingAdmissions` while staging runs.
+        // §14 [r37]). Undo Send and Delete cancel via `pendingAdmissions` before commit is claimed.
         let outgoing = folder.appending(path: "Outgoing")
         let copies: [(name: String, size: Int)] = attachments.map { a in
             let ext = a.file.pathExtension.isEmpty ? "bin" : a.file.pathExtension.lowercased()
@@ -91,6 +102,13 @@ extension MessagesEngine {
             return .failed
         }
         // Read the draft's save time at send start so a draft typed while the copy runs is kept.
+        if let hook = sendReadHookForTest { await hook(.draft) }
+        guard s.live, startStore.sameLease(s.store) else { return .failed }
+        if admission.isCancelled {
+            admission.unregister()
+            emit(.messagesChanged(conversationID: conversation.uuidString))
+            return .cancelled
+        }
         let draftRevision: Int64?
         do {
             draftRevision = try await startStore.read { db in
@@ -103,15 +121,11 @@ extension MessagesEngine {
             return .failed
         }
         guard s.live, startStore.sameLease(s.store) else { return .failed }
-        let pending = PendingAdmission(conversation: conversation, draftRevision: draftRevision)
-        let cancellation = pending.cancellation
-        s.pendingAdmissions[client] = pending
-        func clearPendingAdmission() {
-            if s.pendingAdmissions[client]?.cancellation === cancellation {
-                s.pendingAdmissions.removeValue(forKey: client)
-            }
+        if admission.isCancelled {
+            admission.unregister()
+            emit(.messagesChanged(conversationID: conversation.uuidString))
+            return .cancelled
         }
-        defer { clearPendingAdmission() }
         let staging = ensureStagingFolder(for: s, base: startStore.directory ?? scratchFolder)
         let sources = attachments.map(\.file)
         let hook = stagingHook
@@ -138,8 +152,8 @@ extension MessagesEngine {
             removeStaged()
             return .failed
         }
-        if cancellation.isCancelled {
-            clearPendingAdmission()
+        if admission.isCancelled {
+            admission.unregister()
             removeStaged()
             emit(.messagesChanged(conversationID: conversation.uuidString))
             return .cancelled
@@ -148,21 +162,29 @@ extension MessagesEngine {
         let title = isFile ? MediaPreparer.fileName(attachments[0].name ?? attachments[0].file.lastPathComponent)
             : Self.mediaTitle(videos: attachments.filter { $0.kind == .video }.count, total: attachments.count)
         let expectedDraft = draftRevision
+        let beforeClaim = admissionWriteBeforeClaimForTest
+        let afterClaim = admissionWriteAfterClaimForTest
         enum Stored: Sendable { case unknownConversation, exists, cancelled, new(Int64) }
         // Not stored: `.failed`, and the composer keeps the picks.
         admissionWriteSubmittedForTest?()
         let stored: Stored
         do {
             stored = try await writeStore.write { db -> Stored in
-                if cancellation.isCancelled { return .cancelled }
+                if admission.isCancelled { return .cancelled }
                 guard let conversationRow = try db.conversationRowID(conversation) else { return .unknownConversation }
                 let me = try db.contactID(own.account, nowMs: now)
-                try Self.replyAccepts(conversationRow: conversationRow, in: db)
                 if try db.int("SELECT 1 FROM message WHERE conversation_id = ? AND author_id = ? AND client_id = ?", [conversationRow, me, client.bytes]) != nil
                     || db.int("SELECT 1 FROM replay WHERE sender_account = ? AND client_id = ?", [own.account.uuidString, client.bytes]) != nil
                 { return .exists }
                 var reply: (client: ID16, author: ID16, row: Int64, authorContact: Int64)?
                 if let target = message.replyTo, let ref = try Self.replyRef(target, conversationRow: conversationRow, in: db) { reply = ref }
+                // Atomic commit boundary inside the transaction: check cancellation as the last
+                // step before mutating, moving files, or inserting rows, rolling back if cancel won
+                // (C1/A1). Once `claimCommit()` succeeds, Undo/Delete must take the durable path.
+                beforeClaim?()
+                guard admission.claimCommit() else { throw AdmissionCancelled() }
+                afterClaim?()
+                try Self.replyAccepts(conversationRow: conversationRow, in: db)
                 var moved: [URL] = []
                 do {
                     try FileManager.default.createDirectory(at: outgoing, withIntermediateDirectories: true)
@@ -222,6 +244,8 @@ extension MessagesEngine {
                     throw error
                 }
             }
+        } catch is AdmissionCancelled {
+            stored = .cancelled
         } catch {
             if !(error is StoreRetired) { Self.logFailure("messages.storeMedia", error) }
             removeStaged()
@@ -232,39 +256,36 @@ extension MessagesEngine {
             removeStaged()
             return .failed
         case .exists:
+            admission.unregister()
             removeStaged()
             return .stored
         case .cancelled:
-            clearPendingAdmission()
+            admission.unregister()
             removeStaged()
-            if s.live { emit(.messagesChanged(conversationID: conversation.uuidString)) }
+            guard s.live else { return .failed }
+            emit(.messagesChanged(conversationID: conversation.uuidString))
             return .cancelled
-        case .new(let messageRow):
+        case .new:
             // Leave pending admission atomically right after commit, before any post-commit
             // suspension, so later Undo Send / Delete take the normal committed-message path.
-            clearPendingAdmission()
-            if cancellation.isCancelled {
-                // Undo Send or Delete arrived after the DB closure checked cancellation and before
-                // this continuation resumed: remove what it inserted.
-                if s.live, let cancelStore = s.store, startStore.sameLease(cancelStore) {
-                    await cancelStore.attempt("messages.cancelAdmittedMedia") { db -> Void in
-                        let conv = try db.int("SELECT conversation_id FROM message WHERE id = ? AND client_id = ?", [messageRow, client.bytes])
-                        try db.execute(sql: "DELETE FROM outbox WHERE message_id = ?", arguments: [messageRow])
-                        try db.execute(sql: "DELETE FROM message WHERE id = ? AND client_id = ?", arguments: [messageRow, client.bytes])
-                        if let conv { try Self.relist(conv, in: db) }
-                    }
-                    await sweepAttachmentFiles()
-                    await publishAll()
-                    if s.live { emit(.messagesChanged(conversationID: conversation.uuidString)) }
-                }
-                return .cancelled
+            // Never return `.cancelled` once a row was committed (C1/A1).
+            let cancelRequested = admission.finishCommit()
+            admission.unregister()
+            if cancelRequested {
+                // Undo Send / Delete arrived after `claimCommit()` and queued its durable DB write
+                // behind this commit; let it complete before publishing or starting transfers.
+                await writeStore.barrier()
             }
             guard s.live else { return .failed }
-            emitTransfer(conversation: conversation.uuidString, message: client.uuidString, 0)
+            if !cancelRequested {
+                emitTransfer(conversation: conversation.uuidString, message: client.uuidString, 0)
+            }
             await publishAll()
             guard s.live else { return .failed }
             emit(.messagesChanged(conversationID: conversation.uuidString))
-            await sendProfileIfNeeded(conversation, withMessage: true)
+            if !cancelRequested {
+                await sendProfileIfNeeded(conversation, withMessage: true)
+            }
             await publishUnsent()
             kickTransfers()
             return .stored
@@ -472,6 +493,9 @@ extension MessagesEngine {
         /// waits, whole, for the accept. Never "Not Delivered". `accepts`: the conversation's
         /// `acceptCounts` from before the reserve asked.
         case held(accepts: Int)
+        /// The originating session ended, was banned, or requires an update: stop this transfer
+        /// without marking the message failed or scheduling a retry (C3/A3).
+        case stopped
     }
 
     /// Uploads a message's items in order, then writes its body and lets the outbox send it.
@@ -546,6 +570,9 @@ extension MessagesEngine {
                 if Task.isCancelled || !s.live { return }
                 await holdUpload(message: message, outbox: read.outboxID, client: client, conversation: conversation, accepts: accepts)
                 return
+            } catch UploadError.stopped {
+                if s.live { emitTransfer(conversation: conversation.uuidString, message: messageID, nil) }
+                return
             } catch {
                 if Task.isCancelled || !s.live { return }
                 await retryLater(item, message: message, messageID: messageID, conversation: conversation)
@@ -615,6 +642,7 @@ extension MessagesEngine {
         _ item: UploadItem, message: Int64, folder: URL, conversation: ID16, progress: @escaping @Sendable (Double) -> Void
     ) async throws -> UploadItem {
         guard let s = scope, let startStore = s.store, let token = s.token else { throw UploadError.transient }
+        let sessionKey = s.key
         var item = item
         let rowID = item.id
         let now = nowMs
@@ -755,6 +783,21 @@ extension MessagesEngine {
                 serverID: reserved.attachmentID.uuidString, key: key, sha256: sealed.sha256.raw, size: Int64(sealed.size), expiresAt: Int64(final.expiresAt)
             )
         } catch let error as APIError {
+            // Route authenticated Messages API refusals (`reserveAttachment`, `finalize`) through
+            // the originating session's handler BEFORE mapping to transfer outcomes (C3/A3, hole 1).
+            // Signed bucket PUT responses above throw `UploadError` directly and never land here.
+            let sessionHandled = handleBestEffortSessionError(error, session: sessionKey, token: token)
+            if sessionHandled || !s.live {
+                if s.live, let releaseStore = s.store, startStore.sameLease(releaseStore) {
+                    await releaseStore.attempt("messages.stopUpload") { db -> Void in
+                        try db.execute(
+                            sql: "UPDATE attachment SET state = 10 WHERE id = ? AND file_name = ? AND state = 11",
+                            arguments: [rowID, current]
+                        )
+                    }
+                }
+                throw UploadError.stopped
+            }
             if error.isUnknownOutcome { throw UploadError.transient }
             if case .http(let status, let code, _, _) = error {
                 // Over the day's quota or the service's budget: later. A refusal of the object: never.
@@ -1277,10 +1320,39 @@ extension MessagesEngine {
         let afterDecrypt = decryptAfterFinishForTest
         var decryptStarted = false
         defer { if decryptStarted { afterDecrypt?() } }
+        // Signed object-storage URL responses stay distinct from authenticated Messages API errors:
+        // a bucket 401/403 is never a Messages session refusal (C3/A3).
+        enum BucketError: Error {
+            case transient
+            case expired
+            case failed
+        }
+        func releaseClaim() async {
+            guard s.live, let releaseStore = s.store, startStore.sameLease(releaseStore) else { return }
+            await releaseStore.attempt("messages.cancelLoad") { db -> Void in
+                try db.execute(sql: "UPDATE attachment SET state = 0 WHERE id = ? AND state = 1 AND server_id = ?", arguments: [row, load.serverID])
+            }
+            if s.live {
+                emitTransfer(conversation: conversation, message: messageID, nil)
+                emit(.messagesChanged(conversationID: conversation))
+            }
+        }
         do {
-            let answer: Wire.AttachmentDownloadResponse = try await api.call("GET", "/v1/attachments/\(load.serverID)", token: token)
+            let answer: Wire.AttachmentDownloadResponse
+            do {
+                answer = try await api.call("GET", "/v1/attachments/\(load.serverID)", token: token)
+            } catch let error as APIError {
+                // Route authenticated download-API refusals through the originating session's
+                // handler BEFORE mapping to transfer outcomes (C3/A3, hole 1).
+                let sessionHandled = handleBestEffortSessionError(error, session: sessionKey, token: token)
+                if sessionHandled || !s.live {
+                    await releaseClaim()
+                    return
+                }
+                throw error
+            }
             guard s.live else { return }
-            guard let url = URL(string: answer.url), url.scheme == "https" else { throw APIError.transport }
+            guard let url = URL(string: answer.url), url.scheme == "https" else { throw BucketError.transient }
             emitTransfer(conversation: conversation, message: messageID, 0)
             let response = try await config.transport.download(URLRequest(url: url), limit: Int(load.size), to: sealedFile) { [weak self] fraction in
                 Task {
@@ -1292,7 +1364,9 @@ extension MessagesEngine {
             }
             guard s.live else { return }
             guard response.statusCode == 200 else {
-                throw APIError.http(status: response.statusCode, code: response.statusCode >= 500 ? "server" : "gone", body: Data(), retryAfter: nil)
+                if response.statusCode >= 500 || response.statusCode == 429 { throw BucketError.transient }
+                if response.statusCode == 410 { throw BucketError.expired }
+                throw BucketError.failed
             }
             let ext = Self.fileExtension(mime: load.mime, kind: load.kind)
             let name = MediaPreparer.name(ext)
@@ -1318,6 +1392,12 @@ extension MessagesEngine {
                 return
             }
             await finish(state: .stored, stagedFile: staged, file: name)
+        } catch BucketError.transient {
+            await failLoad(row, load.attempts, auto: load.auto, finish: finish)
+        } catch BucketError.expired {
+            await finish(state: .expired)
+        } catch BucketError.failed {
+            await finish(state: .failed)
         } catch let error as APIError where error.isUnknownOutcome || {
             if case .http(let status, _, _, _) = error { return status >= 500 || status == 429 }
             return false

@@ -848,4 +848,683 @@ import UniformTypeIdentifiers
         await sender.probe.stop()
         await phone.probe.stop()
     }
+
+    // MARK: Review round 2 media, service, and transfer refusal fixes (C1/A1, C3/A3, C6)
+
+    /// Helper: creates an owner + friend DM and joins a second phone for `"ana"` by scan so the
+    /// joined phone holds a `.joined` local account key and join checkpoint, then quiets all loops.
+    private func setupJoinedMediaPhone(
+        directory: URL, on targetServer: FakeServer
+    ) async throws -> (owner: TestDevice, ben: TestDevice, joined: TestDevice, account: ID16, dm: String, device: ID16, key: Bytes32) {
+        let owner = await TestDevice.make(transport: targetServer, baseURL: Pair.base, secret: "x", cloud: InMemorySecretStore())
+        let ben = await TestDevice.make(transport: targetServer, baseURL: Pair.base, secret: "x", cloud: InMemorySecretStore())
+        try await owner.signUp(name: "ana", handle: "ana")
+        try await ben.signUp(name: "ben", handle: "ben")
+        await owner.engine.setActive(true)
+        await ben.engine.setActive(true)
+        try await eventually("owner and ben connected") {
+            let a = await owner.probe.connection, b = await ben.probe.connection
+            let syncs = await owner.engine.accountDataSyncs == 0
+            let unreadDone = await owner.engine.photoCheckAt != nil
+            return a == .connected && b == .connected && syncs && unreadDone
+        }
+        let benFriend = try await owner.engine.lookUp(handle: "ben")
+        let dm = try await owner.engine.openConversation(withAccount: benFriend.id)
+        _ = await owner.send("intro", in: dm)
+        try await eventually("ben has intro") { await ben.texts(in: dm).contains("intro") }
+        await owner.engine.reportJoinCapable()
+        try await owner.engine.closeForTest()
+
+        let joined = await TestDevice.make(
+            transport: targetServer, baseURL: Pair.base, secret: "x", directory: directory,
+            cloud: InMemorySecretStore(), keyWait: 0.1
+        )
+        try await joined.engine.signInForDevelopment(name: "ana")
+        try await eventually("joined asks for key") { await joined.probe.setupStep == .keyMissing }
+        await joined.engine.startJoinCode(isPad: false)
+        try await eventually("join code shown") {
+            if case .code = await joined.probe.joinCode { true } else { false }
+        }
+        guard case .code(let text, _, _) = await joined.probe.joinCode else {
+            throw TimedOut(what: "join code shown")
+        }
+        let request = try await within("inspect join") { try await owner.engine.inspectJoin(text: text) }
+        #expect(try await within("allow join") { try await owner.engine.allowJoin(request) } == .done)
+        try await eventually("joined ready") { await joined.probe.account.isReady }
+
+        await joined.engine.setActive(true)
+        try await eventually("joined connected") { await joined.probe.connection == .connected }
+        _ = await ben.send("sync-dm", in: dm)
+        try await eventually("joined has dm") { await joined.texts(in: dm).contains("sync-dm") }
+
+        let account = try #require(ID16(uuidString: await joined.accountID))
+        let joinedDevice = try #require(await joined.engine.own?.device)
+        let joinedKey = try #require(try joined.secrets.localAccountKey(account)?.key.publicKey)
+        #expect(try joined.secrets.localAccountKey(account)?.provenance == .joined)
+        #expect(await joined.engine.session?.joinCheckpointKey == joinedKey.hex)
+        return (owner, ben, joined, account, dm, joinedDevice, joinedKey)
+    }
+
+    /// C1 / A1: pausing inside the admission DB transaction AFTER `claimCommit()` transitions the
+    /// ownership object to `.committing` forces Undo Send onto the normal serialized durable-message
+    /// path, never returning `.cancelled` for a committed row and leaving nothing sendable on disk.
+    @Test(.timeLimit(.minutes(2)))
+    func cancelAfterMediaAdmissionClaimUsesDurableUndoPath() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "plain-c1-after-claim-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let server = FakeServer()
+        let picks = Picks()
+
+        let ana = await TestDevice.make(
+            transport: server, baseURL: Pair.base, secret: "x", directory: directory, cloud: InMemorySecretStore()
+        )
+        let ben = await TestDevice.make(
+            transport: server, baseURL: Pair.base, secret: "x", cloud: InMemorySecretStore()
+        )
+        try await ana.signUp(name: "ana", handle: "ana")
+        try await ben.signUp(name: "ben", handle: "ben")
+        await ana.engine.setActive(true)
+        await ben.engine.setActive(true)
+        try await eventually("both connected") {
+            let a = await ana.probe.connection, b = await ben.probe.connection
+            return a == .connected && b == .connected
+        }
+        let friend = try await ana.engine.lookUp(handle: "ben")
+        let dm = try await ana.engine.openConversation(withAccount: friend.id)
+        _ = await ana.send("hi", in: dm)
+        try await eventually("Ben has intro") { await ben.texts(in: dm).contains("hi") }
+        try await ana.engine.closeForTest()
+        try await ben.engine.closeForTest()
+        try await eventually("publish pump idle") { await ana.engine.publishPump == nil }
+
+        let afterClaimEntered = Flag()
+        let afterClaimRelease = BlockingGate()
+        await ana.engine.setAdmissionWriteAfterClaimForTest {
+            afterClaimEntered.set()
+            afterClaimRelease.wait()
+        }
+
+        let id = Identifiers.makeClientID(nowMs: await ana.engine.nowMs).uuidString
+        let clientID = try #require(ID16(uuidString: id))
+        let photo = OutgoingAttachment(kind: .photo, file: picks.photo())
+        let attachmentsBefore = await server.count("/v1/attachments")
+        let bundlesBefore = await server.count("POST /v1/bundles")
+        let store = try #require(await ana.engine.store)
+
+        let sendTask = Task {
+            await ana.engine.sendOutcome(
+                OutgoingMessage(text: "after-claim", attachments: [photo]),
+                id: id, sentAt: Date(), conversationID: dm
+            )
+        }
+        let unsendFinished = Flag()
+        var unsendTask: Task<Bool, any Error>?
+
+        do {
+            try await eventually("admission transaction paused after claimCommit") { afterClaimEntered.isSet }
+            unsendTask = Task {
+                let ok = try await ana.engine.unsendOutcome(messageID: id, conversationID: dm)
+                unsendFinished.set()
+                return ok
+            }
+            // Undo must NOT complete via in-memory cancel once commit is claimed; it must wait
+            // on SQLite's writer queue for the normal durable committed-message path.
+            try await Task.sleep(for: .milliseconds(60))
+            #expect(!unsendFinished.isSet, "Undo after claimCommit must take the serialized durable path")
+        } catch {
+            afterClaimRelease.signal()
+            await ana.engine.setAdmissionWriteAfterClaimForTest(nil)
+            unsendTask?.cancel()
+            sendTask.cancel()
+            await ana.probe.stop()
+            await ben.probe.stop()
+            throw error
+        }
+
+        afterClaimRelease.signal()
+        let pendingUnsend = try #require(unsendTask)
+        let undone = try await within("durable undo completes after commit") { try await pendingUnsend.value }
+        let outcome = try await within("send settles after commit") { await sendTask.value }
+        await ana.engine.setAdmissionWriteAfterClaimForTest(nil)
+
+        #expect(undone == true)
+        #expect(outcome == .stored, "committed admission must never return .cancelled")
+        await store.barrier()
+        try await eventually("publish pump idle after durable undo") { await ana.engine.publishPump == nil }
+
+        #expect(await ana.engine.pendingAdmissionCount == 0)
+        #expect(await ana.engine.uploadTasks.isEmpty)
+        #expect(await ana.engine.transferShown.isEmpty)
+        #expect(await item(id, on: ana, in: dm) == nil)
+        #expect(await server.count("/v1/attachments") == attachmentsBefore)
+        #expect(await server.count("POST /v1/bundles") == bundlesBefore)
+        let outgoingFiles = (try? FileManager.default.contentsOfDirectory(atPath: directory.appending(path: "Attachments/Outgoing").path)) ?? []
+        #expect(outgoingFiles.isEmpty)
+
+        try await ana.engine.closeForTest()
+        await ana.probe.stop()
+        await ben.probe.stop()
+
+        let reopened = try MessagesStore.open(directory: directory)
+        defer { reopened.close() }
+        let rows = try await reopened.read { db -> (Int64, Int64, Int64) in
+            let m = try db.int("SELECT count(*) FROM message WHERE client_id = ?", [clientID.bytes]) ?? -1
+            let o = try db.int("SELECT count(*) FROM outbox WHERE client_id = ?", [clientID.bytes]) ?? -1
+            let a = try db.int("SELECT count(*) FROM attachment") ?? -1
+            return (m, o, a)
+        }
+        #expect(rows.0 == 0 && rows.1 == 0 && rows.2 == 0)
+    }
+
+    /// C1 / A1: cancelling inside the transaction BEFORE `claimCommit()` rolls back the transaction
+    /// with no compensating write; reopening the store and booting a fresh engine leaves zero rows
+    /// and cannot send anything.
+    @Test(.timeLimit(.minutes(2)))
+    func cancelBeforeMediaAdmissionClaimRollsBackAndCannotSendAfterReopen() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "plain-c1-before-claim-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let server = FakeServer()
+        let picks = Picks()
+        let anaSecrets = InMemorySecretStore()
+        let anaCloud = InMemorySecretStore()
+
+        let ana = await TestDevice.make(
+            transport: server, baseURL: Pair.base, secret: "x", secrets: anaSecrets, directory: directory, cloud: anaCloud
+        )
+        let ben = await TestDevice.make(
+            transport: server, baseURL: Pair.base, secret: "x", cloud: InMemorySecretStore()
+        )
+        try await ana.signUp(name: "ana", handle: "ana")
+        try await ben.signUp(name: "ben", handle: "ben")
+        await ana.engine.setActive(true)
+        await ben.engine.setActive(true)
+        try await eventually("both connected") {
+            let a = await ana.probe.connection, b = await ben.probe.connection
+            return a == .connected && b == .connected
+        }
+        let friend = try await ana.engine.lookUp(handle: "ben")
+        let dm = try await ana.engine.openConversation(withAccount: friend.id)
+        _ = await ana.send("hi", in: dm)
+        try await eventually("Ben has intro") { await ben.texts(in: dm).contains("hi") }
+        try await ana.engine.closeForTest()
+        try await ben.engine.closeForTest()
+
+        let beforeClaimEntered = Flag()
+        let beforeClaimRelease = BlockingGate()
+        await ana.engine.setAdmissionWriteBeforeClaimForTest {
+            beforeClaimEntered.set()
+            beforeClaimRelease.wait()
+        }
+
+        let id = Identifiers.makeClientID(nowMs: await ana.engine.nowMs).uuidString
+        let clientID = try #require(ID16(uuidString: id))
+        let photo = OutgoingAttachment(kind: .photo, file: picks.photo())
+        let attachmentsBefore = await server.count("/v1/attachments")
+        let bundlesBefore = await server.count("POST /v1/bundles")
+
+        let sendTask = Task {
+            await ana.engine.sendOutcome(
+                OutgoingMessage(text: "before-claim", attachments: [photo]),
+                id: id, sentAt: Date(), conversationID: dm
+            )
+        }
+
+        do {
+            try await eventually("admission transaction paused right before claimCommit") { beforeClaimEntered.isSet }
+            let cancelled = try await within("cancel before claimCommit wins immediately") {
+                try await ana.engine.unsendOutcome(messageID: id, conversationID: dm)
+            }
+            #expect(cancelled == true)
+        } catch {
+            beforeClaimRelease.signal()
+            await ana.engine.setAdmissionWriteBeforeClaimForTest(nil)
+            sendTask.cancel()
+            await ana.probe.stop()
+            await ben.probe.stop()
+            throw error
+        }
+
+        beforeClaimRelease.signal()
+        let outcome = try await within("rolled back admission returns .cancelled") { await sendTask.value }
+        await ana.engine.setAdmissionWriteBeforeClaimForTest(nil)
+        #expect(outcome == .cancelled)
+        #expect(await ana.engine.pendingAdmissionCount == 0)
+
+        try await ana.engine.closeForTest()
+        await ana.probe.stop()
+
+        // Reopen the SQLite store directly: nothing was ever committed.
+        do {
+            let direct = try MessagesStore.open(directory: directory)
+            defer { direct.close() }
+            let rows = try await direct.read { db -> (Int64, Int64, Int64) in
+                let m = try db.int("SELECT count(*) FROM message WHERE client_id = ?", [clientID.bytes]) ?? -1
+                let o = try db.int("SELECT count(*) FROM outbox WHERE client_id = ?", [clientID.bytes]) ?? -1
+                let a = try db.int("SELECT count(*) FROM attachment") ?? -1
+                return (m, o, a)
+            }
+            #expect(rows.0 == 0 && rows.1 == 0 && rows.2 == 0)
+        }
+
+        // Reopen a fresh engine on the same folder and activate it: nothing can send.
+        let reopened = await TestDevice.make(
+            transport: server, baseURL: Pair.base, secret: "x", secrets: anaSecrets, directory: directory, cloud: anaCloud
+        )
+        await reopened.engine.setActive(true)
+        try await eventually("reopened engine connected and recovered transfers") {
+            let connected = await reopened.probe.connection == .connected
+            let recovered = await reopened.engine.transfersRecovered
+            return connected && recovered
+        }
+        #expect(await item(id, on: reopened, in: dm) == nil)
+        #expect(await server.count("/v1/attachments") == attachmentsBefore)
+        #expect(await server.count("POST /v1/bundles") == bundlesBefore)
+        let outgoingFiles = (try? FileManager.default.contentsOfDirectory(atPath: directory.appending(path: "Attachments/Outgoing").path)) ?? []
+        #expect(outgoingFiles.isEmpty)
+
+        try await reopened.engine.closeForTest()
+        await reopened.probe.stop()
+        await ben.probe.stop()
+    }
+
+    /// C3 / A3 (hole 1): on a scan-joined phone, when attachment reserve, finalize, or download is
+    /// individually the first and only request to receive `401 session_invalid` (`device_removed`),
+    /// the joined key is revoked, the join checkpoint is dropped, transfers stop without permanent
+    /// failure, and a same-account sign-in does not reuse the joined key. Signed bucket URL 401
+    /// responses are kept separate and never end the session or revoke the joined key.
+    @Test(.timeLimit(.minutes(2)))
+    func joinedPhoneRevokesKeyOnAttachmentReserveFinalizeAndDownloadDeviceRemoved() async throws {
+        let picks = Picks()
+
+        // 1. Reserve (`POST /v1/attachments`) is the first request to receive `device_removed`.
+        do {
+            let directory = FileManager.default.temporaryDirectory.appending(path: "plain-c3-reserve-\(UUID().uuidString)")
+            defer { try? FileManager.default.removeItem(at: directory) }
+            let phaseServer = FakeServer()
+            let (owner, ben, joined, account, dm, joinedDevice, joinedKey) = try await setupJoinedMediaPhone(directory: directory, on: phaseServer)
+            try await joined.engine.closeForTest()
+            try await ben.engine.closeForTest()
+
+            await phaseServer.hold("POST /v1/attachments")
+            let sentID = await send([OutgoingAttachment(kind: .photo, file: picks.photo())], from: joined, in: dm)
+            let sentClient = try #require(ID16(uuidString: sentID))
+            let requestsAtHold: Int
+            let enrollsBefore: Int
+            do {
+                try await eventually("reserve request held") { await phaseServer.waitingCount("POST /v1/attachments") == 1 }
+                requestsAtHold = await phaseServer.requests.count
+                enrollsBefore = await phaseServer.exact("POST /v1/devices")
+                await phaseServer.endSessions(of: [joinedDevice], except: nil, reason: "device_removed")
+            } catch {
+                await phaseServer.release("POST /v1/attachments")
+                await owner.probe.stop(); await ben.probe.stop(); await joined.probe.stop()
+                throw error
+            }
+            await phaseServer.release("POST /v1/attachments")
+
+            try await eventually("reserve 401 ends joined session and stops upload") {
+                let ended = await joined.probe.account == .signInAgain
+                let idle = await joined.engine.uploadTasks.isEmpty
+                return ended && idle
+            }
+            #expect(await phaseServer.requests.count == requestsAtHold, "reserve must be the sole request after device_removed")
+            #expect(await joined.engine.endNotice == .removed)
+            #expect(await joined.probe.sessionEnd == .removed)
+            #expect(try joined.secrets.read(.localAccountKey(account)) == nil)
+            #expect(await joined.engine.session?.joinCheckpointVersion == nil)
+            #expect(await joined.engine.session?.joinCheckpointHash == nil)
+            #expect(await joined.engine.session?.joinCheckpointKey == nil)
+            #expect(await joined.engine.session?.joinRevoked == joinedKey.hex)
+            #expect(await joined.engine.holdsJoinedKey() == false)
+            let outboxStore = try #require(await joined.engine.store)
+            let outboxState = try await outboxStore.read { db in
+                try db.int("SELECT state FROM outbox WHERE client_id = ?", [sentClient.bytes])
+            }
+            #expect(outboxState == 6, "session retirement must stop upload without marking permanent failure")
+
+            try await within("same-account sign-in after reserve device_removed") {
+                try await joined.engine.signInForDevelopment(name: "ana")
+            }
+            try await eventually("asks for key instead of reusing joined key") {
+                await joined.probe.setupStep == .keyMissing
+            }
+            #expect(await phaseServer.exact("POST /v1/devices") == enrollsBefore)
+            #expect(await !joined.engine.accountState.isReady)
+
+            try await joined.engine.closeForTest()
+            await owner.probe.stop(); await ben.probe.stop(); await joined.probe.stop()
+        }
+
+        // 2. Finalize (`POST /v1/attachments/{id}/finalize`) is the first request to receive `device_removed`.
+        do {
+            let directory = FileManager.default.temporaryDirectory.appending(path: "plain-c3-finalize-\(UUID().uuidString)")
+            defer { try? FileManager.default.removeItem(at: directory) }
+            let phaseServer = FakeServer()
+            let (owner, ben, joined, account, dm, joinedDevice, joinedKey) = try await setupJoinedMediaPhone(directory: directory, on: phaseServer)
+            try await joined.engine.closeForTest()
+            try await ben.engine.closeForTest()
+
+            await phaseServer.hold("/finalize")
+            let sentID = await send([OutgoingAttachment(kind: .photo, file: picks.photo())], from: joined, in: dm)
+            let sentClient = try #require(ID16(uuidString: sentID))
+            let requestsAtHold: Int
+            let enrollsBefore: Int
+            do {
+                try await eventually("finalize request held") { await phaseServer.waitingCount("/finalize") == 1 }
+                requestsAtHold = await phaseServer.requests.count
+                enrollsBefore = await phaseServer.exact("POST /v1/devices")
+                await phaseServer.endSessions(of: [joinedDevice], except: nil, reason: "device_removed")
+            } catch {
+                await phaseServer.release("/finalize")
+                await owner.probe.stop(); await ben.probe.stop(); await joined.probe.stop()
+                throw error
+            }
+            await phaseServer.release("/finalize")
+
+            try await eventually("finalize 401 ends joined session and stops upload") {
+                let ended = await joined.probe.account == .signInAgain
+                let idle = await joined.engine.uploadTasks.isEmpty
+                return ended && idle
+            }
+            #expect(await phaseServer.requests.count == requestsAtHold, "finalize must be the sole request after device_removed")
+            #expect(await joined.engine.endNotice == .removed)
+            #expect(await joined.probe.sessionEnd == .removed)
+            #expect(try joined.secrets.read(.localAccountKey(account)) == nil)
+            #expect(await joined.engine.session?.joinCheckpointVersion == nil)
+            #expect(await joined.engine.session?.joinCheckpointHash == nil)
+            #expect(await joined.engine.session?.joinCheckpointKey == nil)
+            #expect(await joined.engine.session?.joinRevoked == joinedKey.hex)
+            #expect(await joined.engine.holdsJoinedKey() == false)
+            let outboxStore = try #require(await joined.engine.store)
+            let outboxState = try await outboxStore.read { db in
+                try db.int("SELECT state FROM outbox WHERE client_id = ?", [sentClient.bytes])
+            }
+            #expect(outboxState == 6, "session retirement must stop upload without marking permanent failure")
+
+            try await within("same-account sign-in after finalize device_removed") {
+                try await joined.engine.signInForDevelopment(name: "ana")
+            }
+            try await eventually("asks for key instead of reusing joined key") {
+                await joined.probe.setupStep == .keyMissing
+            }
+            #expect(await phaseServer.exact("POST /v1/devices") == enrollsBefore)
+            #expect(await !joined.engine.accountState.isReady)
+
+            try await joined.engine.closeForTest()
+            await owner.probe.stop(); await ben.probe.stop(); await joined.probe.stop()
+        }
+
+        // 3. Download (`GET /v1/attachments/{id}`) is the first request to receive `device_removed`.
+        do {
+            let directory = FileManager.default.temporaryDirectory.appending(path: "plain-c3-download-\(UUID().uuidString)")
+            defer { try? FileManager.default.removeItem(at: directory) }
+            let phaseServer = FakeServer()
+            let (owner, ben, joined, account, dm, joinedDevice, joinedKey) = try await setupJoinedMediaPhone(directory: directory, on: phaseServer)
+            let docID = await send(
+                [OutgoingAttachment(kind: .file, file: picks.file("report.pdf", bytes: 4096), name: "report.pdf")],
+                from: ben, in: dm
+            )
+            try await eventually("joined received remote file") {
+                Self.file(await self.item(docID, on: joined, in: dm))?.state == .remote
+            }
+            try await joined.engine.closeForTest()
+            try await ben.engine.closeForTest()
+
+            await phaseServer.hold("GET /v1/attachments/")
+            await joined.engine.loadAttachment(messageID: docID, index: 0, conversationID: dm)
+            let requestsAtHold: Int
+            let enrollsBefore: Int
+            do {
+                try await eventually("download API request held") { await phaseServer.waitingCount("GET /v1/attachments/") == 1 }
+                requestsAtHold = await phaseServer.requests.count
+                enrollsBefore = await phaseServer.exact("POST /v1/devices")
+                await phaseServer.endSessions(of: [joinedDevice], except: nil, reason: "device_removed")
+            } catch {
+                await phaseServer.release("GET /v1/attachments/")
+                await owner.probe.stop(); await ben.probe.stop(); await joined.probe.stop()
+                throw error
+            }
+            await phaseServer.release("GET /v1/attachments/")
+
+            try await eventually("download 401 ends joined session and stops load") {
+                let ended = await joined.probe.account == .signInAgain
+                let idle = await joined.engine.loadTasks.isEmpty
+                return ended && idle
+            }
+            #expect(await phaseServer.requests.count == requestsAtHold, "download must be the sole request after device_removed")
+            #expect(await joined.engine.endNotice == .removed)
+            #expect(await joined.probe.sessionEnd == .removed)
+            #expect(try joined.secrets.read(.localAccountKey(account)) == nil)
+            #expect(await joined.engine.session?.joinCheckpointVersion == nil)
+            #expect(await joined.engine.session?.joinCheckpointHash == nil)
+            #expect(await joined.engine.session?.joinCheckpointKey == nil)
+            #expect(await joined.engine.session?.joinRevoked == joinedKey.hex)
+            #expect(await joined.engine.holdsJoinedKey() == false)
+            let docClient = try #require(ID16(uuidString: docID))
+            let downloadStore = try #require(await joined.engine.store)
+            let attachmentState = try await downloadStore.read { db in
+                try db.int("SELECT a.state FROM attachment a JOIN message m ON m.id = a.message_id WHERE m.client_id = ?", [docClient.bytes])
+            }
+            #expect(attachmentState != StoredAttachmentState.failed.rawValue, "session retirement must not mark attachment permanently failed")
+
+            try await within("same-account sign-in after download device_removed") {
+                try await joined.engine.signInForDevelopment(name: "ana")
+            }
+            try await eventually("asks for key instead of reusing joined key") {
+                await joined.probe.setupStep == .keyMissing
+            }
+            #expect(await phaseServer.exact("POST /v1/devices") == enrollsBefore)
+            #expect(await !joined.engine.accountState.isReady)
+
+            try await joined.engine.closeForTest()
+            await owner.probe.stop(); await ben.probe.stop(); await joined.probe.stop()
+        }
+
+        // 4. Signed object-storage URL 401 responses (bucket PUT & GET) are NEVER session refusals.
+        do {
+            let directory = FileManager.default.temporaryDirectory.appending(path: "plain-c3-bucket401-\(UUID().uuidString)")
+            defer { try? FileManager.default.removeItem(at: directory) }
+            let phaseServer = FakeServer()
+            let (owner, ben, joined, account, dm, _, joinedKey) = try await setupJoinedMediaPhone(directory: directory, on: phaseServer)
+            let docID = await send(
+                [OutgoingAttachment(kind: .file, file: picks.file("bucket.pdf", bytes: 4096), name: "bucket.pdf")],
+                from: ben, in: dm
+            )
+            try await eventually("joined received remote file for bucket check") {
+                Self.file(await self.item(docID, on: joined, in: dm))?.state == .remote
+            }
+            try await joined.engine.closeForTest()
+            try await ben.engine.closeForTest()
+
+            // Bucket PUT 401: upload fails locally, session and joined key stay intact.
+            await phaseServer.refuse("PUT /bucket/", times: 1, status: 401, code: "session_invalid")
+            let upID = await send([OutgoingAttachment(kind: .photo, file: picks.photo())], from: joined, in: dm)
+            try await eventually("bucket PUT 401 fails upload locally") {
+                await self.item(upID, on: joined, in: dm)?.delivery == .failed
+            }
+            #expect(await joined.engine.accountState.isReady)
+            #expect(await joined.probe.account.isReady)
+            #expect(await joined.engine.endNotice == nil)
+            #expect(try joined.secrets.localAccountKey(account)?.provenance == .joined)
+            #expect(await joined.engine.session?.joinCheckpointKey == joinedKey.hex)
+            #expect(await joined.engine.session?.joinRevoked == nil)
+
+            // Bucket GET 401: download fails locally, session and joined key stay intact.
+            await phaseServer.refuse("GET /bucket/", times: 1, status: 401, code: "session_invalid")
+            await joined.engine.loadAttachment(messageID: docID, index: 0, conversationID: dm)
+            try await eventually("bucket GET 401 marks attachment unavailable locally") {
+                Self.file(await self.item(docID, on: joined, in: dm))?.state == .unavailable
+            }
+            #expect(await joined.engine.accountState.isReady)
+            #expect(await joined.probe.account.isReady)
+            #expect(await joined.engine.endNotice == nil)
+            #expect(try joined.secrets.localAccountKey(account)?.provenance == .joined)
+            #expect(await joined.engine.session?.joinCheckpointKey == joinedKey.hex)
+            #expect(await joined.engine.session?.joinRevoked == nil)
+
+            try await joined.engine.closeForTest()
+            await owner.probe.stop(); await ben.probe.stop(); await joined.probe.stop()
+        }
+    }
+
+    /// C6: deleting an optimistic send while its initial conversation or draft read is held cancels
+    /// the synchronously registered admission so nothing is sent, and `MessagesService` removes the
+    /// bubble only after backend confirmation. When a send fails without confirmed deletion, the
+    /// bubble remains and `markUnsaved` transitions it to `.failed` so Retry works.
+    @MainActor @Test(.timeLimit(.minutes(2)))
+    func deleteWhileInitialConversationOrDraftReadIsHeldCancelsAndOnlyRemovesBubbleAfterBackendConfirms() async throws {
+        let pair = try await Pair.make()
+        let picks = Picks()
+        try await introduce(pair)
+        let store = try #require(await pair.ana.engine.store)
+        let service = MessagesService(backend: pair.ana.engine)
+        try await eventually("service ready") { await MainActor.run { service.account.isReady } }
+        let thread = service.thread(for: pair.conversation)
+        try await eventually("thread loaded") { await MainActor.run { thread.isLoaded } }
+
+        let attachmentsBefore = await pair.server.count("/v1/attachments")
+        let bundlesBefore = await pair.server.count("POST /v1/bundles")
+
+        // 1. Delete while the initial conversation read (`sendOutcome`) is held.
+        do {
+            let convGate = StageGate()
+            await pair.ana.engine.setSendReadHookForTest { stage in
+                if stage == .conversation { await convGate.hold() }
+            }
+            let id = service.send(
+                OutgoingMessage(text: "held-conv-read", attachments: [OutgoingAttachment(kind: .photo, file: picks.photo())]),
+                in: pair.conversation
+            )
+            do {
+                try await eventually("initial conversation read held") { await convGate.isHeld }
+                #expect(await pair.ana.engine.pendingAdmissionCount == 1, "admission must register synchronously before initial conversation read")
+                let bubble = try #require(thread.message(id))
+                service.deleteLocally(bubble)
+                // Must NOT drop the bubble synchronously before backend confirmation (C6).
+                #expect(thread.message(id) != nil, "bubble must stay until backend confirms deletion/cancellation")
+                try await eventually("backend confirms cancellation and drops bubble") {
+                    let cancelled = await pair.ana.engine.cancelledPendingAdmissionCount == 1
+                    let gone = await MainActor.run { thread.message(id) == nil }
+                    return cancelled && gone
+                }
+            } catch {
+                await convGate.release()
+                await pair.ana.engine.setSendReadHookForTest(nil)
+                await pair.stop()
+                throw error
+            }
+            await convGate.release()
+            await pair.ana.engine.setSendReadHookForTest(nil)
+            try await eventually("conversation-read admission cleared") { await pair.ana.engine.pendingAdmissionCount == 0 }
+            try await within("refresh after conversation-read cancel") { _ = await thread.refresh() }
+            #expect(thread.message(id) == nil)
+            let clientID = try #require(ID16(uuidString: id))
+            let rows = try await store.read { db -> (Int64, Int64, Int64) in
+                let m = try db.int("SELECT count(*) FROM message WHERE client_id = ?", [clientID.bytes]) ?? -1
+                let o = try db.int("SELECT count(*) FROM outbox WHERE client_id = ?", [clientID.bytes]) ?? -1
+                let a = try db.int("SELECT count(*) FROM attachment") ?? -1
+                return (m, o, a)
+            }
+            #expect(rows.0 == 0 && rows.1 == 0 && rows.2 == 0)
+        }
+
+        // 2. Delete while the initial draft read (`storeMedia`) is held.
+        do {
+            let draftGate = StageGate()
+            await pair.ana.engine.setSendReadHookForTest { stage in
+                if stage == .draft { await draftGate.hold() }
+            }
+            let id = service.send(
+                OutgoingMessage(text: "held-draft-read", attachments: [OutgoingAttachment(kind: .photo, file: picks.photo())]),
+                in: pair.conversation
+            )
+            do {
+                try await eventually("initial draft read held") { await draftGate.isHeld }
+                #expect(await pair.ana.engine.pendingAdmissionCount == 1)
+                let bubble = try #require(thread.message(id))
+                service.deleteLocally(bubble)
+                #expect(thread.message(id) != nil, "bubble must stay until backend confirms deletion/cancellation")
+                try await eventually("backend confirms cancellation during draft read and drops bubble") {
+                    let cancelled = await pair.ana.engine.cancelledPendingAdmissionCount == 1
+                    let gone = await MainActor.run { thread.message(id) == nil }
+                    return cancelled && gone
+                }
+            } catch {
+                await draftGate.release()
+                await pair.ana.engine.setSendReadHookForTest(nil)
+                await pair.stop()
+                throw error
+            }
+            await draftGate.release()
+            await pair.ana.engine.setSendReadHookForTest(nil)
+            try await eventually("draft-read admission cleared") { await pair.ana.engine.pendingAdmissionCount == 0 }
+            try await within("refresh after draft-read cancel") { _ = await thread.refresh() }
+            #expect(thread.message(id) == nil)
+            let clientID = try #require(ID16(uuidString: id))
+            let rows = try await store.read { db -> (Int64, Int64, Int64) in
+                let m = try db.int("SELECT count(*) FROM message WHERE client_id = ?", [clientID.bytes]) ?? -1
+                let o = try db.int("SELECT count(*) FROM outbox WHERE client_id = ?", [clientID.bytes]) ?? -1
+                let a = try db.int("SELECT count(*) FROM attachment") ?? -1
+                return (m, o, a)
+            }
+            #expect(rows.0 == 0 && rows.1 == 0 && rows.2 == 0)
+        }
+
+        #expect(await pair.server.count("/v1/attachments") == attachmentsBefore)
+        #expect(await pair.server.count("POST /v1/bundles") == bundlesBefore)
+
+        // 3. When a send fails after commit claim (so durable delete finds no row and returns false),
+        // the bubble is NOT removed and `markUnsaved` marks it `.failed` so Retry delivers it.
+        do {
+            let afterClaimEntered = Flag()
+            let afterClaimRelease = BlockingGate()
+            let baseDir = (await pair.ana.engine.store?.directory) ?? pair.ana.engine.scratchFolder
+            let scratchRoot = baseDir.appending(path: "scratch")
+            await pair.ana.engine.setAdmissionWriteAfterClaimForTest {
+                afterClaimEntered.set()
+                afterClaimRelease.wait()
+                // Remove staged files right before `moveItem` so the admission transaction fails
+                // and rolls back after `claimCommit()`.
+                if let dirs = try? FileManager.default.contentsOfDirectory(atPath: scratchRoot.path) {
+                    for name in dirs where name.hasPrefix("staging-") {
+                        let folder = scratchRoot.appending(path: name)
+                        for file in (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? [] {
+                            try? FileManager.default.removeItem(at: folder.appending(path: file))
+                        }
+                    }
+                }
+            }
+            let id = service.send(
+                OutgoingMessage(text: "retry-after-fail", attachments: [OutgoingAttachment(kind: .photo, file: picks.photo())]),
+                in: pair.conversation
+            )
+            do {
+                try await eventually("admission paused after claim for failure test") { afterClaimEntered.isSet }
+                let bubble = try #require(thread.message(id))
+                service.deleteLocally(bubble)
+                #expect(thread.message(id) != nil)
+                try await Task.sleep(for: .milliseconds(30))
+            } catch {
+                afterClaimRelease.signal()
+                await pair.ana.engine.setAdmissionWriteAfterClaimForTest(nil)
+                await pair.stop()
+                throw error
+            }
+            afterClaimRelease.signal()
+            await pair.ana.engine.setAdmissionWriteAfterClaimForTest(nil)
+
+            // Durable delete sees no committed row (returns false), so bubble stays and `markUnsaved`
+            // marks it `.failed`; Retry then delivers it cleanly.
+            try await eventually("failed send bubble marked .failed via markUnsaved") {
+                await MainActor.run { thread.message(id)?.delivery == .failed }
+            }
+            let failedBubble = try #require(thread.message(id))
+            service.retry(failedBubble)
+            try await eventually("retried photo arrives on Ben") {
+                Self.media(await self.item(id, on: pair.ben, in: pair.conversation)).first?.state == .ready
+            }
+        }
+
+        await pair.stop()
+    }
 }

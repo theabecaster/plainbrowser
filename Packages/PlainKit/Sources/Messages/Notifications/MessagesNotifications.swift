@@ -25,6 +25,7 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
     private let environment: MessagesSharedEnvironment?
     private let outbox: (any HandoffOutbox)?
     private var importing = false
+    private var importAgain = false
     private var activeObserver: (any NSObjectProtocol)?
     private let registerForRemote: @MainActor () -> Void
     /// Starts a background task (`UIApplication.beginBackgroundTask`); the closure it returns ends it.
@@ -171,12 +172,20 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
 
     /// Call when the app becomes active: what the Share extension queued goes to the outbox
     /// (docs/messages-storage.md S6.21). Also runs when Messages becomes ready and when the
-    /// extension says it wrote a record while Plain was running.
+    /// extension says it wrote a record while Plain was running. When not ready (signed out,
+    /// ended, etc.), only prunes expired handoff records without importing or deleting live ones (A6).
     public func importHandoff() {
-        guard let environment, !importing, case .ready = service.account else { return }
+        guard let environment, service.account != .loading else { return }
+        if importing {
+            importAgain = true
+            return
+        }
         importing = true
         Task {
-            await service.importHandoff(environment: environment, outbox: outbox)
+            repeat {
+                importAgain = false
+                await service.importHandoff(environment: environment, outbox: outbox)
+            } while importAgain
             importing = false
         }
     }

@@ -673,6 +673,11 @@ actor PreviewBackend: MessagesBackend {
     }
 
     func unsend(messageID: String, conversationID: String) throws {
+        _ = try unsendOutcome(messageID: messageID, conversationID: conversationID)
+    }
+
+    @discardableResult
+    func unsendOutcome(messageID: String, conversationID: String) throws -> Bool {
         try change(messageID, in: conversationID) { item in
             guard item.canUnsend else { throw MessagesError.tooLate }
             item.content = .unsent
@@ -681,6 +686,7 @@ actor PreviewBackend: MessagesBackend {
             item.canEdit = false
             item.canUnsend = false
         }
+        return true
     }
 
     func react(emoji: String?, messageID: String, conversationID: String) throws {
@@ -710,8 +716,16 @@ actor PreviewBackend: MessagesBackend {
     func loadAttachment(messageID: String, index: Int, conversationID: String) {}
 
     func deleteLocally(messageID: String, conversationID: String) {
+        _ = deleteLocallyOutcome(messageID: messageID, conversationID: conversationID)
+    }
+
+    @discardableResult
+    func deleteLocallyOutcome(messageID: String, conversationID: String) -> Bool {
+        let before = byID[conversationID]?.messages.count ?? 0
         byID[conversationID]?.messages.removeAll { $0.id == messageID }
-        touch(conversationID)
+        let removed = (byID[conversationID]?.messages.count ?? 0) < before
+        if removed { touch(conversationID) }
+        return removed
     }
 
     func draft(conversationID: String) -> String { drafts[conversationID] ?? "" }

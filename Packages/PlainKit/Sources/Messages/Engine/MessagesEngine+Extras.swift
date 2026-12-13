@@ -782,18 +782,26 @@ extension MessagesEngine {
             return pending.id
         }
         let key = s.key
+        // Keep signed object-storage responses separate from authenticated Messages API refusals (C3/A3).
+        enum BucketError: Error {
+            case transient
+            case failed
+        }
         do {
             let answer: Wire.AttachmentDownloadResponse = try await api.call("GET", "/v1/attachments/\(pending.id)", token: token)
-            guard let url = URL(string: answer.url) else { throw APIError.transport }
+            guard s.live else { return nil }
+            guard let url = URL(string: answer.url) else { throw BucketError.transient }
             // Read no further than the sealed size the card states: a bigger object is refused as
             // it arrives, never downloaded whole first (round 2 security minor).
             let sealed = AttachmentCipher.sealedLength(plaintextLength: Int(pending.size))
             let (object, response) = try await config.transport.data(for: URLRequest(url: url), limit: sealed)
             guard s.live else { return nil }
-            guard response.statusCode == 200 else { throw APIError.http(status: response.statusCode, code: "gone", body: Data(), retryAfter: nil) }
+            guard response.statusCode == 200 else {
+                throw response.statusCode >= 500 || response.statusCode == 429 ? BucketError.transient : BucketError.failed
+            }
             let plain = try AttachmentCipher.open(object, key: pending.key, expectedSize: Int(pending.size), expectedSHA256: sha256)
             // Never trusted as an image until ImageIO reads its size.
-            guard Self.pixelSize(plain) != nil, let directory = attachmentsDirectory() else { throw APIError.transport }
+            guard Self.pixelSize(plain) != nil, let directory = attachmentsDirectory() else { throw BucketError.transient }
             let file = pending.id + ".jpg"
             try plain.write(to: directory.appending(path: file), options: .atomic)
             await record(state: 2, file: file)
@@ -807,11 +815,16 @@ extension MessagesEngine {
                 )
             }
             if inRequest != nil { await publishAll() }
+        } catch BucketError.transient {
+            // The stand-in stays and the row keeps waiting: the next run tries again
+            // (`resumeCardImages`).
+        } catch BucketError.failed {
+            await record(state: 3, file: nil)
         } catch let error as APIError where error.isUnknownOutcome {
             // The stand-in stays and the row keeps waiting: the next run tries again
             // (`resumeCardImages`).
         } catch {
-            if handleBestEffortSessionError(error, session: key, token: token) { return nil }
+            if handleBestEffortSessionError(error, session: key, token: token) || !s.live { return nil }
             await record(state: 3, file: nil)
         }
         guard s.live else { return nil }

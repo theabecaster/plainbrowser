@@ -206,8 +206,16 @@ protocol MessagesBackend: Sendable {
     /// `mentions`: the new text's picked names (group mentions), in `text`'s UTF-16 units.
     func edit(messageID: String, conversationID: String, text: String, mentions: [OutgoingMention]) async throws
     func unsend(messageID: String, conversationID: String) async throws
+    /// Unsends a stored message or cancels an in-flight admission before commit. Returns true when
+    /// cancellation or deletion was confirmed by the backend.
+    @discardableResult
+    func unsendOutcome(messageID: String, conversationID: String) async throws -> Bool
     func react(emoji: String?, messageID: String, conversationID: String) async throws
     func deleteLocally(messageID: String, conversationID: String) async
+    /// Removes a stored message from this device or cancels an in-flight admission before commit.
+    /// Returns true only when cancellation or durable deletion succeeded.
+    @discardableResult
+    func deleteLocallyOutcome(messageID: String, conversationID: String) async -> Bool
     /// Loads an attachment that waits for a tap (a large video, a file) or failed for the
     /// network; nothing for one already here or gone.
     func loadAttachment(messageID: String, index: Int, conversationID: String) async
@@ -236,5 +244,17 @@ extension MessagesBackend {
     @discardableResult
     func sendOutcome(_ message: OutgoingMessage, id: String, sentAt: Date, conversationID: String) async -> SendStoreOutcome {
         await send(message, id: id, sentAt: sentAt, conversationID: conversationID) ? .stored : .failed
+    }
+
+    @discardableResult
+    func unsendOutcome(messageID: String, conversationID: String) async throws -> Bool {
+        try await unsend(messageID: messageID, conversationID: conversationID)
+        return true
+    }
+
+    @discardableResult
+    func deleteLocallyOutcome(messageID: String, conversationID: String) async -> Bool {
+        await deleteLocally(messageID: messageID, conversationID: conversationID)
+        return true
     }
 }

@@ -698,6 +698,12 @@ actor FakeServer: MessagesTransport {
                 failures[key] = left - 1
                 throw URLError(.notConnectedToInternet)
             }
+            for (key, r) in refusals where r.count > 0 && "\(method) \(path)".contains(key) {
+                refusals[key] = (r.count - 1, r.status, r.code)
+                var body: [String: Any] = ["error": r.code, "message": r.code]
+                if r.status == 401, r.code == "session_invalid" { body["reason"] = "device_removed" }
+                return respond(request, r.status, body)
+            }
             if method == "PUT" {
                 guard var a = attachments[id], let body = request.httpBody, body.count == a.size,
                       Crypto.sha256(body).raw.base64EncodedString() == a.sha256

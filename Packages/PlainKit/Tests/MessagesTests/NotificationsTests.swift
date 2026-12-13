@@ -614,8 +614,9 @@ import Testing
         #expect(FileManager.default.fileExists(atPath: saved.appending(path: "record.json").path))
     }
 
-    /// C7 (design §13 [r25]): old-format records without `account_id`/`device_id` parse as unknown
-    /// provenance and are rejected, as are records whose account or device differs at the same generation.
+    /// C7 / A6 (design §13 [r25]): records whose account or device differs at the same generation
+    /// are rejected and deleted immediately; pre-update legacy records without `account_id`/`device_id`
+    /// are never imported without a matching saved legacy owner and stay on disk until expiry.
     @Test(.timeLimit(.minutes(2)))
     func handoffImportRejectsUnknownOrMismatchedProvenance() async throws {
         let w = try World()
@@ -625,7 +626,7 @@ import Testing
             #"{"client_id":"\#(legacyID.uuidString)","conversation_id":"\#(w.dm.uuidString)","created_at":\#(Self.now),"generation":3,"text":"old","v":1}"#.utf8
         )
         let parsedLegacy = try #require(HandoffRecord.parse(legacyJSON))
-        #expect(parsedLegacy.accountID == nil && parsedLegacy.deviceID == nil && parsedLegacy.generation == 3)
+        #expect(parsedLegacy.accountID == nil && parsedLegacy.deviceID == nil && parsedLegacy.isLegacy && parsedLegacy.generation == 3)
 
         let legacyDir = store.directory.appending(path: legacyID.uuidString, directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: legacyDir, withIntermediateDirectories: true)
@@ -653,6 +654,19 @@ import Testing
             }
         }
         #expect(imported == 0)
+        #expect(await seen.records.isEmpty)
+        // Known-provenance mismatches are deleted immediately; the legacy record stays until expiry.
+        #expect(store.waitingCount == 1)
+        #expect(FileManager.default.fileExists(atPath: legacyDir.path))
+
+        // Past the 30-day record life, expiry removes the unimported legacy record.
+        let expiredImport = try await within("expired legacy record removed at expiry") {
+            await store.importAll(generation: 3, accountID: accountID, deviceID: deviceID, nowMs: Self.now + 31 * MessagesRules.dayMs) {
+                await seen.add($0)
+                return true
+            }
+        }
+        #expect(expiredImport == 0)
         #expect(await seen.records.isEmpty)
         #expect(store.waitingCount == 0)
     }

@@ -1224,14 +1224,16 @@ import Testing
         #expect(!missingWithPicture)
         #expect(!wrongDevice)
 
-        // Full service import rejects and deletes both A's same-generation record and the legacy record.
+        // Full service import rejects and deletes A's mismatched-provenance record while keeping
+        // the legacy record unimported on disk until normal expiry (C7, A6).
         let service = MessagesService(backend: device.engine)
         try await eventually("service ready") { await MainActor.run { service.account.isReady } }
         let imported = try await within("service import rejects matching-generation foreign handoff") {
-            await service.importHandoff(environment: Self.environment(files), outbox: device.engine, cards: nil)
+            await service.importHandoff(environment: Self.environment(files), outbox: device.engine, cards: nil, nowMs: clock.now)
         }
         #expect(imported == 0)
-        #expect(handoffStore.waitingCount == 0)
+        #expect(handoffStore.waitingCount == 1)
+        #expect(FileManager.default.fileExists(atPath: legacyDir.path))
 
         let benStore = try #require(await device.engine.store)
         let outboxCount = try await benStore.read { db in
@@ -1242,9 +1244,293 @@ import Testing
         #expect(!benTexts.contains { $0.contains("same gen from ana") })
         #expect(!benTexts.contains { $0.contains("legacy unknown provenance") })
 
+        // Once the legacy record reaches expiry, the next import pass removes it without sending.
+        clock.advance(31 * 86_400)
+        let expiredImport = try await within("expired legacy record removed at expiry") {
+            await service.importHandoff(environment: Self.environment(files), outbox: device.engine, cards: nil, nowMs: clock.now)
+        }
+        #expect(expiredImport == 0)
+        #expect(handoffStore.waitingCount == 0)
+
         for d in [carla, benOther, device] {
             await d.engine.setActive(false)
             await d.probe.stop()
+        }
+    }
+
+    /// A6: a legacy (no-provenance) Send Later record written before the app update is imported
+    /// once and delivered when the same account that was signed in before the update launches
+    /// this build.
+    @MainActor @Test(.timeLimit(.minutes(2)))
+    func legacyHandoffRecordIsImportedOnceAndSentWhenSameAccountUpgrades() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "plain-a6-same-account-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let files = ShareSnapshotTests.folder()
+        defer { try? FileManager.default.removeItem(at: files.root.deletingLastPathComponent()) }
+        let server = FakeServer()
+        let clock = TestClock()
+        let anaSecrets = InMemorySecretStore()
+        let anaCloud = InMemorySecretStore()
+
+        // Pre-update build: Ana and Ben establish a DM; Ana's session.json and shared session
+        // file are persisted on disk with Ana's account id.
+        let ben = await TestDevice.make(transport: server, baseURL: Pair.base, secret: "x", now: { clock.now })
+        let preUpdate = await TestDevice.make(
+            transport: server, baseURL: Pair.base, secret: "x", secrets: anaSecrets, directory: directory,
+            now: { clock.now }, shared: files, cloud: anaCloud
+        )
+        try await ben.signUp(name: "ben", handle: "ben")
+        try await preUpdate.signUp(name: "ana", handle: "ana")
+        await ben.engine.setActive(true)
+        await preUpdate.engine.setActive(true)
+        let benFriend = try await preUpdate.engine.lookUp(handle: "ben")
+        let dm = try await preUpdate.engine.openConversation(withAccount: benFriend.id)
+        let dmID = try #require(ID16(uuidString: dm))
+        _ = await preUpdate.send("hello before update", in: dm)
+        try await eventually("Ben has intro before update") { await ben.texts(in: dm).contains("hello before update") }
+        let anaAccount = try #require(ID16(uuidString: await preUpdate.accountID))
+        let preSession = try #require(MessagesSessionFile.read(files.session))
+        #expect(preSession.signedIn && preSession.accountID == anaAccount)
+        try await preUpdate.engine.closeForTest()
+        await preUpdate.probe.stop()
+
+        // Simulate a pre-update state: no legacy-handoff-owner marker exists yet, and a legacy
+        // Send Later record (no `account_id`, no `device_id`) waits in `Handoff/`.
+        try? FileManager.default.removeItem(at: files.legacyHandoffOwner)
+        #expect(!FileManager.default.fileExists(atPath: files.legacyHandoffOwner.path))
+
+        let handoffStore = HandoffStore(files: files)
+        let legacyID = Identifiers.makeClientID(nowMs: clock.now)
+        let legacyJSON = Data(
+            #"{"client_id":"\#(legacyID.uuidString)","conversation_id":"\#(dmID.uuidString)","created_at":\#(clock.now),"generation":\#(preSession.generation),"text":"pending across update","v":1}"#.utf8
+        )
+        let legacyDir = handoffStore.directory.appending(path: legacyID.uuidString, directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: legacyDir, withIntermediateDirectories: true)
+        try legacyJSON.write(to: legacyDir.appending(path: HandoffStore.recordName))
+        try Data().write(to: legacyDir.appending(path: HandoffStore.lockName))
+        #expect(handoffStore.waitingCount == 1)
+
+        // First boot of the updated build with the same account signed in.
+        let upgraded = await TestDevice.make(
+            transport: server, baseURL: Pair.base, secret: "x", secrets: anaSecrets, directory: directory,
+            now: { clock.now }, shared: files, cloud: anaCloud
+        )
+        let service = MessagesService(backend: upgraded.engine)
+        try await eventually("upgraded service ready as Ana") { await MainActor.run { service.account.isReady } }
+        #expect(LegacyHandoffOwner.read(files.legacyHandoffOwner) == LegacyHandoffOwner(accountID: anaAccount))
+
+        let firstImport = try await within("import legacy record for same upgraded account") {
+            await service.importHandoff(environment: Self.environment(files), outbox: upgraded.engine, cards: nil, nowMs: clock.now)
+        }
+        #expect(firstImport == 1)
+        #expect(handoffStore.waitingCount == 0)
+
+        let secondImport = try await within("second import is a no-op") {
+            await service.importHandoff(environment: Self.environment(files), outbox: upgraded.engine, cards: nil, nowMs: clock.now)
+        }
+        #expect(secondImport == 0)
+
+        await upgraded.engine.setActive(true)
+        try await eventually("Ben receives the upgraded legacy share once") {
+            await ben.texts(in: dm).contains("pending across update")
+        }
+        let benMatches = await ben.texts(in: dm).filter { $0 == "pending across update" }
+        #expect(benMatches.count == 1)
+        let anaMatches = await upgraded.texts(in: dm).filter { $0 == "pending across update" }
+        #expect(anaMatches.count == 1)
+
+        for d in [ben, upgraded] {
+            await d.engine.setActive(false)
+            await d.probe.stop()
+        }
+    }
+
+    /// A6: a legacy (no-provenance) record is NEVER imported and NEVER deleted at import when a
+    /// different account is signed in after the update or when signed out; it stays on disk until
+    /// normal 30-day expiry removes it. Known-provenance mismatches are still deleted immediately.
+    @MainActor @Test(.timeLimit(.minutes(2)))
+    func legacyHandoffRecordIsNotImportedOrDeletedForDifferentAccountOrSignedOutUntilExpiry() async throws {
+        // 1. Pre-update signed in as Ana; after update's first boot, switches to Ben in a shared group.
+        do {
+            let directory = FileManager.default.temporaryDirectory.appending(path: "plain-a6-diff-account-\(UUID().uuidString)")
+            defer { try? FileManager.default.removeItem(at: directory) }
+            let files = ShareSnapshotTests.folder()
+            defer { try? FileManager.default.removeItem(at: files.root.deletingLastPathComponent()) }
+            let server = FakeServer()
+            let clock = TestClock()
+            let phoneSecrets = InMemorySecretStore()
+
+            let carla = await TestDevice.make(transport: server, baseURL: Pair.base, secret: "x", now: { clock.now })
+            let benOther = await TestDevice.make(transport: server, baseURL: Pair.base, secret: "x", now: { clock.now })
+            let phoneCloud = InMemorySecretStore()
+            let preUpdate = await TestDevice.make(
+                transport: server, baseURL: Pair.base, secret: "x", secrets: phoneSecrets, directory: directory,
+                now: { clock.now }, shared: files, cloud: phoneCloud
+            )
+            try await carla.signUp(name: "carla", handle: "carla")
+            try await benOther.signUp(name: "ben", handle: "ben")
+            try await preUpdate.signUp(name: "ana", handle: "ana")
+            await carla.engine.setActive(true)
+            await benOther.engine.setActive(true)
+            await preUpdate.engine.setActive(true)
+
+            let anaAccount = try #require(ID16(uuidString: await preUpdate.accountID))
+            let benAccount = try #require(ID16(uuidString: await benOther.accountID))
+            let group = try await carla.engine.createGroup(name: "Shared", memberAccountIDs: [anaAccount.uuidString, benAccount.uuidString])
+            let groupID = try #require(ID16(uuidString: group))
+            _ = await carla.send("welcome", in: group)
+            try await eventually("Ana sees shared group") {
+                let chats = await preUpdate.probe.conversations, asks = await preUpdate.probe.requests
+                return chats.contains { $0.id == group } || asks.contains { $0.id == group }
+            }
+            if await preUpdate.probe.requests.contains(where: { $0.id == group }) {
+                try await preUpdate.engine.accept(requestID: group)
+            }
+            try await eventually("Ben other phone sees shared group") {
+                let chats = await benOther.probe.conversations, asks = await benOther.probe.requests
+                return chats.contains { $0.id == group } || asks.contains { $0.id == group }
+            }
+            if await benOther.probe.requests.contains(where: { $0.id == group }) {
+                try await benOther.engine.accept(requestID: group)
+            }
+            let anaSession = try #require(MessagesSessionFile.read(files.session))
+            let anaDevice = try #require(anaSession.deviceID)
+            try await preUpdate.engine.closeForTest()
+            await preUpdate.probe.stop()
+
+            // Simulate pre-update state: no legacy-handoff-owner marker; one legacy record and one
+            // known-provenance record from Ana both target the shared group.
+            try? FileManager.default.removeItem(at: files.legacyHandoffOwner)
+            let handoffStore = HandoffStore(files: files)
+            let legacyID = Identifiers.makeClientID(nowMs: clock.now)
+            let legacyJSON = Data(
+                #"{"client_id":"\#(legacyID.uuidString)","conversation_id":"\#(groupID.uuidString)","created_at":\#(clock.now),"generation":\#(anaSession.generation),"text":"ana legacy","v":1}"#.utf8
+            )
+            let legacyDir = handoffStore.directory.appending(path: legacyID.uuidString, directoryHint: .isDirectory)
+            try FileManager.default.createDirectory(at: legacyDir, withIntermediateDirectories: true)
+            try legacyJSON.write(to: legacyDir.appending(path: HandoffStore.recordName))
+            try Data().write(to: legacyDir.appending(path: HandoffStore.lockName))
+            try handoffStore.publish(HandoffRecord(
+                clientID: Identifiers.makeClientID(nowMs: clock.now),
+                generation: anaSession.generation, accountID: anaAccount, deviceID: anaDevice,
+                conversationID: groupID, content: .init(url: nil, text: "ana known"), createdAt: clock.now
+            ))
+            #expect(handoffStore.waitingCount == 2)
+
+            // First boot of updated build records Ana once as the legacy owner, then switches to Ben.
+            let benKey = try #require(try benOther.secrets.accountKey(benAccount))
+            try phoneCloud.store(benKey, account: benAccount)
+            let upgraded = await TestDevice.make(
+                transport: server, baseURL: Pair.base, secret: "x", secrets: phoneSecrets, directory: directory,
+                now: { clock.now }, shared: files, cloud: phoneCloud
+            )
+            await upgraded.engine.boot()
+            #expect(LegacyHandoffOwner.read(files.legacyHandoffOwner) == LegacyHandoffOwner(accountID: anaAccount))
+
+            try await within("sign out Ana") { try await upgraded.engine.signOut() }
+            try await within("Ana leaving finishes") { _ = await upgraded.engine.leavingTask?.value }
+            try await eventually("signed out") { await upgraded.probe.account == .signedOut }
+
+            try await within("sign in Ben") { try await upgraded.engine.signInForDevelopment(name: "ben") }
+            try await eventually("Ben ready") { await upgraded.probe.account.isReady }
+            await upgraded.engine.setActive(true)
+            _ = await carla.send("hi ben", in: group)
+            try await eventually("Ben has shared group") { await upgraded.texts(in: group).contains("hi ben") }
+            // Legacy owner file must never change after first boot.
+            #expect(LegacyHandoffOwner.read(files.legacyHandoffOwner) == LegacyHandoffOwner(accountID: anaAccount))
+
+            let service = MessagesService(backend: upgraded.engine)
+            try await eventually("Ben service ready") { await MainActor.run { service.account.isReady } }
+            let imported = try await within("Ben import does not import or delete Ana's legacy record") {
+                await service.importHandoff(environment: Self.environment(files), outbox: upgraded.engine, cards: nil, nowMs: clock.now)
+            }
+            #expect(imported == 0)
+            // Known-provenance Ana record deleted; legacy record kept untouched on disk.
+            #expect(handoffStore.waitingCount == 1)
+            #expect(FileManager.default.fileExists(atPath: legacyDir.path))
+            let benStore = try #require(await upgraded.engine.store)
+            let outboxRows = try await benStore.read { db in try db.int("SELECT count(*) FROM outbox WHERE kind = 0") ?? -1 }
+            #expect(outboxRows == 0)
+            #expect(!(await upgraded.texts(in: group).contains("ana legacy")))
+            #expect(!(await upgraded.texts(in: group).contains("ana known")))
+
+            // Removed only at expiry.
+            clock.advance(31 * 86_400)
+            let expiredImport = try await within("expired legacy record removed after 30 days") {
+                await service.importHandoff(environment: Self.environment(files), outbox: upgraded.engine, cards: nil, nowMs: clock.now)
+            }
+            #expect(expiredImport == 0)
+            #expect(handoffStore.waitingCount == 0)
+            #expect(!FileManager.default.fileExists(atPath: legacyDir.path))
+
+            for d in [carla, benOther, upgraded] {
+                await d.engine.setActive(false)
+                await d.probe.stop()
+            }
+        }
+
+        // 2. Signed-out before and after the update: legacy owner is recorded as nil; legacy record
+        // stays on disk while signed out (and even if someone signs in later), removed only at expiry.
+        do {
+            let directory = FileManager.default.temporaryDirectory.appending(path: "plain-a6-signed-out-\(UUID().uuidString)")
+            defer { try? FileManager.default.removeItem(at: directory) }
+            let files = ShareSnapshotTests.folder()
+            defer { try? FileManager.default.removeItem(at: files.root.deletingLastPathComponent()) }
+            let server = FakeServer()
+            let clock = TestClock()
+
+            let handoffStore = HandoffStore(files: files)
+            let legacyID = Identifiers.makeClientID(nowMs: clock.now)
+            let legacyJSON = Data(
+                #"{"client_id":"\#(legacyID.uuidString)","conversation_id":"\#(ID16.random().uuidString)","created_at":\#(clock.now),"generation":1,"text":"signed out legacy","v":1}"#.utf8
+            )
+            let legacyDir = handoffStore.directory.appending(path: legacyID.uuidString, directoryHint: .isDirectory)
+            try FileManager.default.createDirectory(at: legacyDir, withIntermediateDirectories: true)
+            try legacyJSON.write(to: legacyDir.appending(path: HandoffStore.recordName))
+            try Data().write(to: legacyDir.appending(path: HandoffStore.lockName))
+            #expect(handoffStore.waitingCount == 1)
+
+            let phone = await TestDevice.make(
+                transport: server, baseURL: Pair.base, secret: "x", directory: directory,
+                now: { clock.now }, shared: files, cloud: InMemorySecretStore()
+            )
+            await phone.engine.boot()
+            #expect(LegacyHandoffOwner.read(files.legacyHandoffOwner) == LegacyHandoffOwner(accountID: nil))
+
+            let service = MessagesService(backend: phone.engine)
+            try await eventually("service signed out") { await MainActor.run { service.account == .signedOut } }
+            let whileSignedOut = try await within("import while signed out keeps non-expired legacy record") {
+                await service.importHandoff(environment: Self.environment(files), outbox: phone.engine, cards: nil, nowMs: clock.now)
+            }
+            #expect(whileSignedOut == 0)
+            #expect(handoffStore.waitingCount == 1)
+            #expect(FileManager.default.fileExists(atPath: legacyDir.path))
+
+            // Even if an account signs in later, the saved nil owner never changes and never imports it.
+            try await within("sign up after signed-out upgrade") { try await phone.signUp(name: "cora", handle: "cora") }
+            try await eventually("cora ready") { await MainActor.run { service.account.isReady } }
+            #expect(LegacyHandoffOwner.read(files.legacyHandoffOwner) == LegacyHandoffOwner(accountID: nil))
+            let afterSignIn = try await within("import after later sign-in keeps non-expired legacy record") {
+                await service.importHandoff(environment: Self.environment(files), outbox: phone.engine, cards: nil, nowMs: clock.now)
+            }
+            #expect(afterSignIn == 0)
+            #expect(handoffStore.waitingCount == 1)
+            #expect(FileManager.default.fileExists(atPath: legacyDir.path))
+
+            // Sign out again and verify expiry removes the legacy record even while signed out.
+            try await within("sign out cora") { try await phone.engine.signOut() }
+            try await within("cora leaving finishes") { _ = await phone.engine.leavingTask?.value }
+            try await eventually("signed out again") { await MainActor.run { service.account == .signedOut } }
+
+            clock.advance(31 * 86_400)
+            let expiredWhileSignedOut = try await within("expired legacy record removed while signed out") {
+                await service.importHandoff(environment: Self.environment(files), outbox: phone.engine, cards: nil, nowMs: clock.now)
+            }
+            #expect(expiredWhileSignedOut == 0)
+            #expect(handoffStore.waitingCount == 0)
+            #expect(!FileManager.default.fileExists(atPath: legacyDir.path))
+
+            await phone.probe.stop()
         }
     }
 }

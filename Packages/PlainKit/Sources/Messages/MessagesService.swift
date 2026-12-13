@@ -447,8 +447,9 @@ public final class MessagesService {
 
     /// Throws `.tooLate` after 2 minutes (`MessagesRules.unsendWindowMs`).
     public func unsend(_ message: MessageItem) async throws {
-        try await backend.unsend(messageID: message.id, conversationID: message.conversationID)
-        threads[message.conversationID]?.thread?.dropOptimisticIfPending(message.id)
+        if try await backend.unsendOutcome(messageID: message.id, conversationID: message.conversationID) {
+            threads[message.conversationID]?.thread?.dropOptimisticIfPending(message.id)
+        }
     }
 
     /// Sets this account's reaction on a message; nil removes it. One reaction per person.
@@ -456,13 +457,17 @@ public final class MessagesService {
         try await backend.react(emoji: emoji, messageID: message.id, conversationID: message.conversationID)
     }
 
-    /// Removes a message from this device only.
+    /// Removes a message from this device only. For an in-flight optimistic send, waits for the
+    /// backend to confirm cancellation or durable deletion before removing the bubble (C6).
     public func deleteLocally(_ message: MessageItem) {
         if let thread = threads[message.conversationID]?.thread, thread.takeUnsaved(message.id) != nil {
             return thread.dropOptimistic(message.id)
         }
-        threads[message.conversationID]?.thread?.dropOptimisticIfPending(message.id)
-        Task { await backend.deleteLocally(messageID: message.id, conversationID: message.conversationID) }
+        Task {
+            if await backend.deleteLocallyOutcome(messageID: message.id, conversationID: message.conversationID) {
+                threads[message.conversationID]?.thread?.dropOptimisticIfPending(message.id)
+            }
+        }
     }
 
     /// Accept on a key change row ("Ana's identity changed."): her new key is trusted, what

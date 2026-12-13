@@ -257,22 +257,52 @@ extension MessagesEngine {
         await sendOutcome(message, id: id, sentAt: sentAt, conversationID: conversationID) == .stored
     }
 
+    /// Thrown inside an admission DB transaction when `PendingAdmissions.Handle.claimCommit()`
+    /// observes that cancellation already won, rolling back any partial transaction work.
+    struct AdmissionCancelled: Error {}
+
     @discardableResult
     func sendOutcome(_ message: OutgoingMessage, id: String, sentAt: Date, conversationID: String) async -> SendStoreOutcome {
-        await boot()
+        if !booted { await boot() }
         return await withSession(orElse: .failed) {
             // A reply to a conversation this device has not read from its queue yet (a push showed
             // its first message while Plain was closed): the queue first, then once more. Whether it
             // was here is read before the first try: the stream may store it just after that try, so
             // a look afterwards would find it and give up.
-            guard let conversation = ID16(uuidString: conversationID) else { return .failed }
+            guard let s = scope, let conversation = ID16(uuidString: conversationID) else { return .failed }
+            // Register admission ownership synchronously before the first suspension so Delete /
+            // Undo Send arriving during the initial conversation, mentions, or draft read cancels
+            // the send before anything commits (C1/A1, C6).
+            let admission = ID16(uuidString: id).map { s.pendingAdmissions.register(client: $0, conversation: conversation) }
+            defer { admission?.unregister() }
             typingEndedBySend(conversation)
+            if let hook = sendReadHookForTest { await hook(.conversation) }
+            guard s.live else { return .failed }
+            if admission?.isCancelled == true {
+                emit(.messagesChanged(conversationID: conversationID))
+                return .cancelled
+            }
             let known = (try? await self.store?.read { db in try db.conversationRowID(conversation) != nil }) ?? false
-            let first = await storeOutcome(message, id: id, conversationID: conversationID)
+            guard s.live else { return .failed }
+            if admission?.isCancelled == true {
+                emit(.messagesChanged(conversationID: conversationID))
+                return .cancelled
+            }
+            let first = await storeOutcome(message, id: id, conversationID: conversationID, admission: admission)
             if first != .failed { return first }
-            guard token != nil, !known else { return .failed }
+            guard s.live else { return .failed }
+            if admission?.isCancelled == true {
+                emit(.messagesChanged(conversationID: conversationID))
+                return .cancelled
+            }
+            guard token != nil, !known, admission?.hasClaimedCommit != true else { return .failed }
             _ = await drainQueue()
-            return await storeOutcome(message, id: id, conversationID: conversationID)
+            guard s.live else { return .failed }
+            if admission?.isCancelled == true {
+                emit(.messagesChanged(conversationID: conversationID))
+                return .cancelled
+            }
+            return await storeOutcome(message, id: id, conversationID: conversationID, admission: admission)
         }
     }
 
@@ -303,13 +333,21 @@ extension MessagesEngine {
     @discardableResult
     func storeOutcome(
         _ message: OutgoingMessage, id: String, conversationID: String, sealed: Data? = nil, answered: Bool = false,
-        uploaded: HandoffRecord.Picture? = nil, fromShare: Bool = false
+        uploaded: HandoffRecord.Picture? = nil, fromShare: Bool = false, admission existingAdmission: PendingAdmissions.Handle? = nil
     ) async -> SendStoreOutcome {
         // A notification's reply can be the first thing a background launch does.
-        await boot()
+        if !booted { await boot() }
         guard let s = scope, let startStore = s.store, let own = s.own, let client = ID16(uuidString: id), let conversation = ID16(uuidString: conversationID),
               let senderTs = Identifiers.clientIDTimestamp(client)
         else { return .failed }
+        let ownsAdmission = existingAdmission == nil
+        let admission = existingAdmission ?? s.pendingAdmissions.register(client: client, conversation: conversation)
+        defer { if ownsAdmission { admission.unregister() } }
+        if admission.isCancelled {
+            admission.unregister()
+            if s.live { emit(.messagesChanged(conversationID: conversationID)) }
+            return .cancelled
+        }
         let now = nowMs
         let limit = MessagesRules.maxTextScalars
         let message = Self.linkAsTextUnlessHTTPS(message)
@@ -322,10 +360,16 @@ extension MessagesEngine {
         let chain = await chain(of: conversation)
         let members = chain?.kind == .group && !fromShare ? Set(chain?.sendState.members.map(\.account) ?? []) : []
         let mentionable = await mentionableHandles(members: members)
+        guard s.live else { return .failed }
+        if admission.isCancelled {
+            admission.unregister()
+            emit(.messagesChanged(conversationID: conversationID))
+            return .cancelled
+        }
         let mentioned = Self.mentions(in: message, mentionable: mentionable, own: own.account, limit: limit)
         let text = mentioned.text
         if !message.attachments.isEmpty {
-            return await storeMedia(message, client: client, conversation: conversation, text: text, ranges: mentioned.ranges)
+            return await storeMedia(message, client: client, conversation: conversation, text: text, ranges: mentioned.ranges, admission: admission)
         }
         guard !text.isEmpty || message.card != nil else { return .failed }
 
@@ -370,113 +414,154 @@ extension MessagesEngine {
             )
         }
 
-        enum Stored { case unknownConversation, exists, new(conversationRow: Int64, messageID: Int64, reply: (ID16, ID16)?) }
+        enum Stored: Sendable { case unknownConversation, exists, cancelled, new(conversationRow: Int64, messageID: Int64, reply: (ID16, ID16)?) }
         guard s.live, let writeStore = s.store, startStore.sameLease(writeStore) else { return .failed }
+        if admission.isCancelled {
+            admission.unregister()
+            emit(.messagesChanged(conversationID: conversationID))
+            return .cancelled
+        }
         // The bubble and its outbox row commit together, so a quit can neither lose the send nor
         // leave a bubble that never goes.
         // Not stored: false, and the caller keeps the words (the composer, a notification's
         // reply as the draft, the Share extension's record).
-        let stored = await writeStore.attempt("messages.storeMessage") { db -> Stored in
-            guard let conversationRow = try db.conversationRowID(conversation) else { return .unknownConversation }
-            let me = try db.contactID(own.account, nowMs: now)
-            try Self.replyAccepts(conversationRow: conversationRow, in: db)
-            // The id was used before (a handoff record imported twice, a message already consumed).
-            if let existing = try db.int("SELECT id FROM message WHERE conversation_id = ? AND author_id = ? AND client_id = ?", [conversationRow, me, client.bytes]) {
-                // This device's own copy came from the queue first: it has the card, and its
-                // picture's ref, but a copy of one's own message fetches no picture. The
-                // record brought the picture itself: the bubble keeps it.
-                if let kept = keptPicture,
-                   try db.int("SELECT 1 FROM message WHERE id = ? AND state != 4 AND card_url IS NOT NULL", [existing]) != nil,
-                   try db.int("SELECT 1 FROM attachment WHERE message_id = ? AND kind = 2", [existing]) == nil {
-                    try Self.insertCardImage(kept.up, w: kept.w, h: kept.h, fileName: kept.file, messageID: existing, nowMs: now, in: db)
+        let stored: Stored
+        do {
+            stored = try await writeStore.write { db -> Stored in
+                if admission.isCancelled { return .cancelled }
+                guard let conversationRow = try db.conversationRowID(conversation) else { return .unknownConversation }
+                let me = try db.contactID(own.account, nowMs: now)
+                // The id was used before (a handoff record imported twice, a message already consumed).
+                if let existing = try db.int("SELECT id FROM message WHERE conversation_id = ? AND author_id = ? AND client_id = ?", [conversationRow, me, client.bytes]) {
+                    // This device's own copy came from the queue first: it has the card, and its
+                    // picture's ref, but a copy of one's own message fetches no picture. The
+                    // record brought the picture itself: the bubble keeps it.
+                    if let kept = keptPicture,
+                       try db.int("SELECT 1 FROM message WHERE id = ? AND state != 4 AND card_url IS NOT NULL", [existing]) != nil,
+                       try db.int("SELECT 1 FROM attachment WHERE message_id = ? AND kind = 2", [existing]) == nil {
+                        try Self.insertCardImage(kept.up, w: kept.w, h: kept.h, fileName: kept.file, messageID: existing, nowMs: now, in: db)
+                    }
+                    return .exists
                 }
-                return .exists
-            }
-            if try db.int("SELECT 1 FROM replay WHERE sender_account = ? AND client_id = ?", [own.account.uuidString, client.bytes]) != nil { return .exists }
-            var reply: (client: ID16, author: ID16, row: Int64, authorContact: Int64)?
-            if let target = message.replyTo, let ref = try Self.messageRef(target, conversation: conversation, in: db) {
-                reply = (ref.clientID, ref.author, ref.rowID, ref.authorContact)
-            }
-            try db.execute(
-                sql: """
-                    INSERT INTO message (conversation_id, author_id, client_id, sort_key, membership_version, sent_at, kind, state, body,
-                      card_url, card_title, card_caption, card_author, card_data, reply_to_id, reply_to_author_id, reply_to_client_id, author_device,
-                      mentions)
-                    VALUES (?, ?, ?, 0, 0, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    """,
-                arguments: [
-                    conversationRow, me, client.bytes, Int64(senderTs), (firstCard == nil ? StoredMessageKind.text : .card).rawValue,
-                    text.isEmpty ? nil : text, firstCard?.url, firstCard?.title, firstCard?.caption, firstCard?.author,
-                    cardExtras, reply?.row, reply?.authorContact, reply?.client.bytes, own.device.uuidString, storedMentions,
-                ]
-            )
-            let messageID = db.lastInsertedRowID
-            // Until the server gives it a `seq`, it sorts after every ordered message (S5).
-            try db.execute(sql: "UPDATE message SET sort_key = ? WHERE id = ?", arguments: [(Int64(1) << 62) + messageID, messageID])
-            try db.execute(sql: "UPDATE conversation SET last_activity_at = max(last_activity_at, ?) WHERE id = ?", arguments: [Int64(now), conversationRow])
-            try db.execute(sql: "DELETE FROM draft WHERE conversation_id = ?", arguments: [conversationRow])
-            let replyTarget = reply.map { ($0.client, $0.author) }
-            try Self.enqueue(content(firstCard, reply: replyTarget), kind: .message, clientID: client, conversationRow: conversationRow, messageID: messageID, nowMs: now, in: db)
-            if let sealed {
+                if try db.int("SELECT 1 FROM replay WHERE sender_account = ? AND client_id = ?", [own.account.uuidString, client.bytes]) != nil { return .exists }
+                var reply: (client: ID16, author: ID16, row: Int64, authorContact: Int64)?
+                if let target = message.replyTo, let ref = try Self.messageRef(target, conversation: conversation, in: db) {
+                    reply = (ref.clientID, ref.author, ref.rowID, ref.authorContact)
+                }
+                // Last step before mutating or inserting: claim commit atomically or roll back.
+                guard admission.claimCommit() else { throw AdmissionCancelled() }
+                try Self.replyAccepts(conversationRow: conversationRow, in: db)
                 try db.execute(
-                    sql: "UPDATE outbox SET bundle = ?, state = 2, next_attempt_at = ? WHERE client_id = ? AND state = 1",
-                    arguments: [sealed, Int64(now + (answered ? UInt64(FixedChoices.messagesHandoffSettleWait * 1000) : 0)), client.bytes]
+                    sql: """
+                        INSERT INTO message (conversation_id, author_id, client_id, sort_key, membership_version, sent_at, kind, state, body,
+                          card_url, card_title, card_caption, card_author, card_data, reply_to_id, reply_to_author_id, reply_to_client_id, author_device,
+                          mentions)
+                        VALUES (?, ?, ?, 0, 0, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        """,
+                    arguments: [
+                        conversationRow, me, client.bytes, Int64(senderTs), (firstCard == nil ? StoredMessageKind.text : .card).rawValue,
+                        text.isEmpty ? nil : text, firstCard?.url, firstCard?.title, firstCard?.caption, firstCard?.author,
+                        cardExtras, reply?.row, reply?.authorContact, reply?.client.bytes, own.device.uuidString, storedMentions,
+                    ]
                 )
-            }
-            if let kept = keptPicture {
-                try Self.insertCardImage(kept.up, w: kept.w, h: kept.h, fileName: kept.file, messageID: messageID, nowMs: now, in: db)
-            }
-            if hasPicture {
-                // The picture goes up first; if the app dies meanwhile, the card goes without it
-                // once this wait ends.
-                try db.execute(
-                    sql: "UPDATE outbox SET next_attempt_at = ? WHERE client_id = ?",
-                    arguments: [Int64(now + UInt64(FixedChoices.messagesCardUploadWait * 1000)), client.bytes]
-                )
-            }
-            return .new(conversationRow: conversationRow, messageID: messageID, reply: replyTarget)
-        }
-        guard let stored else { return .failed }
-        guard case .new(_, let messageID, let reply) = stored else {
-            guard case .exists = stored else { return .failed }
-            if keptPicture != nil { emit(.messagesChanged(conversationID: conversationID)) }
-            return .stored
-        }
-        await publishAll()
-        emit(.messagesChanged(conversationID: conversationID))
-
-        if hasPicture, var withPicture = card, let jpeg = message.cardImage {
-            // Encrypted and uploaded; then the stored body gains the picture's ref and goes.
-            let ref = await uploadCardImage(jpeg, conversation: conversation, messageID: messageID)
-            guard s.live, let refStore = s.store, startStore.sameLease(refStore) else { return .failed }
-            withPicture.imageRef = ref
-            let final = content(withPicture, reply: reply)
-            let after = nowMs
-            // Lost, the stored body goes after its wait as the card without the picture.
-            await refStore.attempt("messages.cardPictureRef") { db -> Void in
-                // The picture did not go up (a request takes only its one message's picture, api
-                // §9, and a server from before 2026-12-07 none; no network): the card goes as its
-                // title, host and text, never failed, and this device's own bubble shows the
-                // same, never the room of a picture that is not coming.
-                if ref == nil, var kept = cardExtras.flatMap({ try? JSONDecoder().decode(StoredCardData.self, from: $0) }) {
-                    kept.imageAspect = nil
-                    kept.thumb = nil
+                let messageID = db.lastInsertedRowID
+                // Until the server gives it a `seq`, it sorts after every ordered message (S5).
+                try db.execute(sql: "UPDATE message SET sort_key = ? WHERE id = ?", arguments: [(Int64(1) << 62) + messageID, messageID])
+                try db.execute(sql: "UPDATE conversation SET last_activity_at = max(last_activity_at, ?) WHERE id = ?", arguments: [Int64(now), conversationRow])
+                try db.execute(sql: "DELETE FROM draft WHERE conversation_id = ?", arguments: [conversationRow])
+                let replyTarget = reply.map { ($0.client, $0.author) }
+                try Self.enqueue(content(firstCard, reply: replyTarget), kind: .message, clientID: client, conversationRow: conversationRow, messageID: messageID, nowMs: now, in: db)
+                if let sealed {
                     try db.execute(
-                        sql: "UPDATE message SET card_data = ? WHERE id = ? AND client_id = ?",
-                        arguments: [try JSONEncoder().encode(kept), messageID, client.bytes]
+                        sql: "UPDATE outbox SET bundle = ?, state = 2, next_attempt_at = ? WHERE client_id = ? AND state = 1",
+                        arguments: [sealed, Int64(now + (answered ? UInt64(FixedChoices.messagesHandoffSettleWait * 1000) : 0)), client.bytes]
                     )
                 }
-                try db.execute(
-                    sql: "UPDATE outbox SET content = ?, next_attempt_at = ? WHERE client_id = ? AND state = 1",
-                    arguments: [try JSONEncoder().encode(final), Int64(after), client.bytes]
-                )
+                if let kept = keptPicture {
+                    try Self.insertCardImage(kept.up, w: kept.w, h: kept.h, fileName: kept.file, messageID: messageID, nowMs: now, in: db)
+                }
+                if hasPicture {
+                    // The picture goes up first; if the app dies meanwhile, the card goes without it
+                    // once this wait ends.
+                    try db.execute(
+                        sql: "UPDATE outbox SET next_attempt_at = ? WHERE client_id = ?",
+                        arguments: [Int64(now + UInt64(FixedChoices.messagesCardUploadWait * 1000)), client.bytes]
+                    )
+                }
+                return .new(conversationRow: conversationRow, messageID: messageID, reply: replyTarget)
             }
-            emit(.messagesChanged(conversationID: conversationID))
+        } catch is AdmissionCancelled {
+            stored = .cancelled
+        } catch {
+            if !(error is StoreRetired) { Self.logFailure("messages.storeMessage", error) }
+            return .failed
         }
-        await sendProfileIfNeeded(conversation, withMessage: true)
-        await publishUnsent()
-        wakeOutbox()
-        return .stored
+        switch stored {
+        case .unknownConversation:
+            return .failed
+        case .cancelled:
+            admission.unregister()
+            guard s.live else { return .failed }
+            emit(.messagesChanged(conversationID: conversationID))
+            return .cancelled
+        case .exists:
+            admission.unregister()
+            if keptPicture != nil, s.live { emit(.messagesChanged(conversationID: conversationID)) }
+            return .stored
+        case .new(_, let messageID, let reply):
+            let cancelRequested = admission.finishCommit()
+            admission.unregister()
+            if cancelRequested {
+                // Undo Send / Delete arrived after `claimCommit()` and queued its durable DB write
+                // behind this commit; let it settle before publishing or starting side effects.
+                await writeStore.barrier()
+            }
+            guard s.live else { return .failed }
+            await publishAll()
+            guard s.live else { return .failed }
+            emit(.messagesChanged(conversationID: conversationID))
+
+            var shouldUploadPicture = hasPicture
+            if shouldUploadPicture, cancelRequested {
+                shouldUploadPicture = (try? await writeStore.read { db in
+                    try db.int("SELECT 1 FROM message WHERE id = ? AND client_id = ?", [messageID, client.bytes]) != nil
+                }) ?? false
+            }
+            if shouldUploadPicture, var withPicture = card, let jpeg = message.cardImage {
+                // Encrypted and uploaded; then the stored body gains the picture's ref and goes.
+                let ref = await uploadCardImage(jpeg, conversation: conversation, messageID: messageID)
+                guard s.live, let refStore = s.store, startStore.sameLease(refStore) else { return .failed }
+                withPicture.imageRef = ref
+                let final = content(withPicture, reply: reply)
+                let after = nowMs
+                // Lost, the stored body goes after its wait as the card without the picture.
+                await refStore.attempt("messages.cardPictureRef") { db -> Void in
+                    // The picture did not go up (a request takes only its one message's picture, api
+                    // §9, and a server from before 2026-12-07 none; no network): the card goes as its
+                    // title, host and text, never failed, and this device's own bubble shows the
+                    // same, never the room of a picture that is not coming.
+                    if ref == nil, var kept = cardExtras.flatMap({ try? JSONDecoder().decode(StoredCardData.self, from: $0) }) {
+                        kept.imageAspect = nil
+                        kept.thumb = nil
+                        try db.execute(
+                            sql: "UPDATE message SET card_data = ? WHERE id = ? AND client_id = ?",
+                            arguments: [try JSONEncoder().encode(kept), messageID, client.bytes]
+                        )
+                    }
+                    try db.execute(
+                        sql: "UPDATE outbox SET content = ?, next_attempt_at = ? WHERE client_id = ? AND state = 1",
+                        arguments: [try JSONEncoder().encode(final), Int64(after), client.bytes]
+                    )
+                }
+                emit(.messagesChanged(conversationID: conversationID))
+            }
+            if !cancelRequested {
+                await sendProfileIfNeeded(conversation, withMessage: true)
+            }
+            await publishUnsent()
+            wakeOutbox()
+            return .stored
+        }
     }
 
     /// Replying in a DM request accepts it (api §8), as the server does with the reply's bundle:
@@ -634,17 +719,26 @@ extension MessagesEngine {
     }
 
     func unsend(messageID: String, conversationID: String) async throws {
+        _ = try await unsendOutcome(messageID: messageID, conversationID: conversationID)
+    }
+
+    @discardableResult
+    func unsendOutcome(messageID: String, conversationID: String) async throws -> Bool {
         try await withSession {
             try await performUnsend(messageID: messageID, conversationID: conversationID)
         }
     }
 
-    private func performUnsend(messageID: String, conversationID: String) async throws {
+    private func performUnsend(messageID: String, conversationID: String) async throws -> Bool {
         guard let s = scope, let store = s.store, let own = s.own, let conversation = ID16(uuidString: conversationID) else { throw MessagesError.notSignedIn }
-        if let pendingClient = ID16(uuidString: messageID), let pending = s.pendingAdmissions[pendingClient], pending.conversation == conversation {
-            pending.cancellation.cancel()
+        // Only win in-memory if cancellation beat `claimCommit()`; once the writer enters
+        // `.committing` or later, fall through to the serialized durable committed-message path
+        // and return its real outcome (C1/A1).
+        if let pendingClient = ID16(uuidString: messageID),
+           s.pendingAdmissions.cancel(client: pendingClient, conversation: conversation)
+        {
             emit(.messagesChanged(conversationID: conversationID))
-            return
+            return true
         }
         let now = nowMs
         let client = Identifiers.makeClientID(nowMs: now)
@@ -695,6 +789,7 @@ extension MessagesEngine {
         await publishAll()
         emit(.messagesChanged(conversationID: conversationID))
         wakeOutbox()
+        return true
     }
 
     func react(emoji: String?, messageID: String, conversationID: String) async throws {
@@ -743,12 +838,21 @@ extension MessagesEngine {
     /// no words), and its words leave the log. The deletion and its record commit together; the
     /// record goes up with the next history upload, later if this phone is offline.
     func deleteLocally(messageID: String, conversationID: String) async {
-        await withSession(orElse: ()) {
-            guard let s = scope, let store = s.store, let conversation = ID16(uuidString: conversationID) else { return }
-            if let pendingClient = ID16(uuidString: messageID), let pending = s.pendingAdmissions[pendingClient], pending.conversation == conversation {
-                pending.cancellation.cancel()
+        _ = await deleteLocallyOutcome(messageID: messageID, conversationID: conversationID)
+    }
+
+    @discardableResult
+    func deleteLocallyOutcome(messageID: String, conversationID: String) async -> Bool {
+        await withSession(orElse: false) {
+            guard let s = scope, let store = s.store, let conversation = ID16(uuidString: conversationID) else { return false }
+            // Only win in-memory if cancellation beat `claimCommit()`; once the writer enters
+            // `.committing` or later, fall through to the serialized durable delete path and
+            // report its real outcome (C1/A1, C6).
+            if let pendingClient = ID16(uuidString: messageID),
+               s.pendingAdmissions.cancel(client: pendingClient, conversation: conversation)
+            {
                 emit(.messagesChanged(conversationID: conversationID))
-                return
+                return true
             }
             let keys = accountDataKeys()
             let now = nowMs
@@ -766,13 +870,14 @@ extension MessagesEngine {
                 if let target { try Self.noteForget([target], keys: keys, in: db) }
                 return true
             }
-            guard deleted == true else { return }
+            guard deleted == true else { return false }
             emitTransfer(conversation: conversationID, message: messageID, nil)
             Task { await self.flushHistory() }
             await cancelOrphanedUploads()
             await sweepAttachmentFiles()
             await publishAll()
             emit(.messagesChanged(conversationID: conversationID))
+            return true
         }
     }
 

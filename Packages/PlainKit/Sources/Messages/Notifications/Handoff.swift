@@ -60,10 +60,13 @@ public struct HandoffRecord: Equatable, Sendable {
     /// of the current one (S11.6).
     public var generation: UInt64
     /// Originating account and device from `Messages/session` when the record was written
-    /// (design §13 [r25]). Nil when reading an older record without provenance; those are treated
-    /// as unknown provenance and rejected at import.
+    /// (design §13 [r25]). Nil when reading a pre-update legacy record without provenance (`isLegacy`);
+    /// legacy records are imported only for the one-time saved pre-update account owner (A6).
     public var accountID: ID16?
     public var deviceID: ID16?
+    /// True only for genuine pre-update legacy records whose JSON lacked both `account_id` and
+    /// `device_id` (not for malformed or partially populated provenance fields).
+    public var isLegacy: Bool
     public var conversationID: ID16
     public var content: Content
     public var createdAt: UInt64
@@ -113,12 +116,13 @@ public struct HandoffRecord: Equatable, Sendable {
 
     public init(
         clientID: ID16, generation: UInt64, accountID: ID16? = nil, deviceID: ID16? = nil,
-        conversationID: ID16, content: Content, createdAt: UInt64
+        conversationID: ID16, content: Content, createdAt: UInt64, isLegacy: Bool? = nil
     ) {
         self.clientID = clientID
         self.generation = generation
         self.accountID = accountID
         self.deviceID = deviceID
+        self.isLegacy = isLegacy ?? (accountID == nil && deviceID == nil)
         self.conversationID = conversationID
         self.content = content
         self.createdAt = createdAt
@@ -185,8 +189,10 @@ public struct HandoffRecord: Equatable, Sendable {
         guard let f = try? JSONDecoder().decode(File.self, from: data), f.v == version, let generation = f.generation,
               let client = f.client_id.flatMap(ID16.init(uuidString:)), let conversation = f.conversation_id.flatMap(ID16.init(uuidString:))
         else { return nil }
-        // Old-format records without `account_id`/`device_id` parse with unknown (nil) provenance
-        // and are rejected on import; malformed values also read as unknown provenance.
+        // Pre-update legacy records lack both `account_id` and `device_id` (`isLegacy == true`).
+        // Records carrying malformed or partial provenance parse with `isLegacy == false` so
+        // import treats them as mismatched provenance rather than legacy records.
+        let isLegacy = f.account_id == nil && f.device_id == nil
         let account = f.account_id.flatMap(ID16.init(uuidString:))
         let device = f.device_id.flatMap(ID16.init(uuidString:))
         var content = Content(url: f.url.flatMap(URL.init(string:)), title: f.title, text: f.text)
@@ -194,7 +200,7 @@ public struct HandoffRecord: Equatable, Sendable {
         if content.url != nil { content.card = f.card?.card }
         return HandoffRecord(
             clientID: client, generation: generation, accountID: account, deviceID: device,
-            conversationID: conversation, content: content, createdAt: f.created_at
+            conversationID: conversation, content: content, createdAt: f.created_at, isLegacy: isLegacy
         )
     }
 }
@@ -222,9 +228,17 @@ public struct HandoffStore: Sendable {
     static let recordLifeMs: UInt64 = MessagesRules.submitMaxAgeMs
 
     public let directory: URL
+    private let legacyOwnerURL: URL?
 
-    public init(files: MessagesSharedFiles) { directory = files.handoff }
-    public init(directory: URL) { self.directory = directory }
+    public init(files: MessagesSharedFiles) {
+        directory = files.handoff
+        legacyOwnerURL = files.legacyHandoffOwner
+    }
+
+    public init(directory: URL) {
+        self.directory = directory
+        legacyOwnerURL = nil
+    }
 
     // MARK: Writing (extension)
 
@@ -295,18 +309,23 @@ public struct HandoffStore: Sendable {
     // MARK: Import (app)
 
     /// Imports every record whose lock can be taken (S6.21). `commit` puts one record in the
-    /// outbox and returns true once that is durable; only then is the record deleted. Records of
-    /// another generation, account or device — or older records with missing provenance — are
-    /// deleted unread; a record that does not parse or is over 30 days old is deleted. Old `.tmp-`
+    /// outbox and returns true once that is durable; only then is the record deleted. Records with
+    /// known (or malformed) provenance whose generation, account or device does not match are deleted
+    /// unread. Legacy (no-provenance) pre-update records are imported ONLY when `accountID` matches
+    /// the one-time saved legacy handoff owner (`legacyOwner` or `Messages/legacy-handoff-owner`);
+    /// otherwise they are neither imported nor deleted until normal 30-day expiry (`recordLifeMs`)
+    /// removes them (A6). Records that do not parse or are over 30 days old are deleted. Old `.tmp-`
     /// folders go too; Save for Later's old records are not this import's (`savedPrefix`).
     /// Returns the number imported.
     @discardableResult
     public func importAll(
         generation: UInt64, accountID: ID16, deviceID: ID16, nowMs: UInt64,
+        legacyOwner: ID16? = nil,
         commit: @Sendable (HandoffRecord) async -> Bool
     ) async -> Int {
         let fm = FileManager.default
         guard let names = try? fm.contentsOfDirectory(atPath: directory.path) else { return 0 }
+        let resolvedLegacyOwner = legacyOwner ?? legacyOwnerURL.flatMap { LegacyHandoffOwner.read($0)?.accountID }
         var imported = 0
         for name in names.sorted() {
             let folder = directory.appending(path: name, directoryHint: .isDirectory)
@@ -321,13 +340,23 @@ public struct HandoffStore: Sendable {
             defer { lock.release() }
             guard let data = try? Data(contentsOf: folder.appending(path: Self.recordName)), var record = HandoffRecord.parse(data),
                   record.clientID.uuidString == name,
-                  record.generation == generation,
-                  record.accountID == accountID,
-                  record.deviceID == deviceID,
-                  nowMs < record.createdAt + Self.recordLifeMs
+                  !Self.isExpired(record, nowMs: nowMs)
             else {
                 try? fm.removeItem(at: folder)
                 continue
+            }
+            if record.isLegacy {
+                // Legacy pre-update record (A6): import only for the saved pre-update owner; never
+                // delete at import for any other account or when no owner was saved (removed only at expiry).
+                guard let resolvedLegacyOwner, resolvedLegacyOwner == accountID else { continue }
+            } else {
+                guard record.generation == generation,
+                      record.accountID == accountID,
+                      record.deviceID == deviceID
+                else {
+                    try? fm.removeItem(at: folder)
+                    continue
+                }
             }
             let picture = folder.appending(path: Self.pictureName)
             if let size = (try? fm.attributesOfItem(atPath: picture.path))?[.size] as? Int, size <= Self.pictureMaxBytes {
@@ -345,6 +374,38 @@ public struct HandoffStore: Sendable {
             }
         }
         return imported
+    }
+
+    /// Removes abandoned `.tmp-` folders, unparseable entries, and records past their 30-day
+    /// expiry without importing or deleting any non-expired waiting record (A6).
+    public func pruneExpired(nowMs: UInt64) async {
+        let fm = FileManager.default
+        guard let names = try? fm.contentsOfDirectory(atPath: directory.path) else { return }
+        for name in names.sorted() {
+            let folder = directory.appending(path: name, directoryHint: .isDirectory)
+            if name.hasPrefix(Self.tmpPrefix) {
+                if age(of: folder, nowMs: nowMs) > Self.tmpLifeMs { try? fm.removeItem(at: folder) }
+                continue
+            }
+            if name.hasPrefix(Self.savedPrefix) { continue }
+            guard let lock = Lock(folder.appending(path: Self.lockName)) else { continue }
+            defer { lock.release() }
+            guard let data = try? Data(contentsOf: folder.appending(path: Self.recordName)),
+                  let record = HandoffRecord.parse(data),
+                  record.clientID.uuidString == name
+            else {
+                try? fm.removeItem(at: folder)
+                continue
+            }
+            if Self.isExpired(record, nowMs: nowMs) {
+                try? fm.removeItem(at: folder)
+            }
+        }
+    }
+
+    private static func isExpired(_ record: HandoffRecord, nowMs: UInt64) -> Bool {
+        let (expiresAt, overflow) = record.createdAt.addingReportingOverflow(Self.recordLifeMs)
+        return !overflow && nowMs >= expiresAt
     }
 
     /// How many records wait for the app ("1 waiting to send").
@@ -1008,12 +1069,17 @@ extension MessagesService {
     /// Messages is ready, at each foreground, and on `handoffNotification`.
     @discardableResult
     public func importHandoff(
-        environment: MessagesSharedEnvironment, outbox: (any HandoffOutbox)? = nil, cards: CardBuilder? = nil
+        environment: MessagesSharedEnvironment, outbox: (any HandoffOutbox)? = nil, cards: CardBuilder? = nil,
+        nowMs: UInt64? = nil
     ) async -> Int {
+        let now = nowMs ?? UInt64(max(0, Date().timeIntervalSince1970 * 1000))
         guard case .ready = account,
               let session = MessagesSessionFile.read(environment.files.session), session.signedIn,
               let accountID = session.accountID, let deviceID = session.deviceID
-        else { return 0 }
+        else {
+            await HandoffStore(files: environment.files).pruneExpired(nowMs: now)
+            return 0
+        }
         // The engine imports under the record's own id, durably; the fixtures have no outbox.
         let outbox: any HandoffOutbox = outbox ?? (backend as? any HandoffOutbox) ?? ServiceHandoffOutbox(service: self)
         // The made-up world (`-PlainMessagesFixtures`, UI tests) asks no site: a shared link goes
@@ -1021,7 +1087,7 @@ extension MessagesService {
         let builder = cards ?? (Self.wantsFixtures ? nil : CardBuilder())
         return await HandoffStore(files: environment.files).importAll(
             generation: session.generation, accountID: accountID, deviceID: deviceID,
-            nowMs: UInt64(max(0, Date().timeIntervalSince1970 * 1000))
+            nowMs: now
         ) { record in await Self.enqueue(record, into: outbox, builder: builder) }
     }
 
@@ -1033,7 +1099,16 @@ extension MessagesService {
     /// end in time, an older record) gets its card built here, on the sender's phone, as a
     /// pasted link's is; the outbox seals it once.
     nonisolated static func enqueue(_ record: HandoffRecord, into outbox: any HandoffOutbox, builder: CardBuilder?) async -> Bool {
-        guard let accountID = record.accountID?.uuidString, let deviceID = record.deviceID?.uuidString else { return false }
+        let accountID: String?
+        let deviceID: String?
+        if record.isLegacy {
+            accountID = nil
+            deviceID = nil
+        } else {
+            guard let originAccount = record.accountID?.uuidString, let originDevice = record.deviceID?.uuidString else { return false }
+            accountID = originAccount
+            deviceID = originDevice
+        }
         var content = record.content
         if record.bundle == nil, content.card == nil, let shared = await shareCard(content, builder: builder) {
             content.card = shared.card

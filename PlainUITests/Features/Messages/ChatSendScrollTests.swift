@@ -35,7 +35,8 @@ final class ChatSendScrollTests: XCTestCase {
             if !app.keyboards.firstMatch.exists { tap(field, in: app) }
             field.typeText(text)
             app.buttons["chat.composer.send"].firstMatch.tap()
-            let bubble = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
+            // Scoped to the history: the chats list behind the conversation shows the same text in its row (duo-outer, 2026-12-13).
+            let bubble = history.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
             XCTAssertTrue(bubble.waitFor(timeout: 5), "\(text): its bubble is there")
             pause(0.8)
             shot("send-scroll-\(number)", app)
@@ -84,7 +85,7 @@ final class ChatSendScrollTests: XCTestCase {
         attachState("state-before-send", app, field: field)
         app.buttons["chat.composer.send"].firstMatch.tap()
         attachState("state-after-send", app, field: field)
-        let bubble = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
+        let bubble = history.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
         XCTAssertTrue(bubble.waitFor(timeout: 5), "its bubble is there")
         pause(0.8)
         shot("send-drag-sent", app)
@@ -103,13 +104,14 @@ final class ChatSendScrollTests: XCTestCase {
     /// handoff, which does not rise, so no press met a moving row.)
     func testAStillFingerStopsTheRowsWhereTheEyeSeesThem() throws {
         let report = try stillPresses(["-PlainMessagesDesign", "standard", "-PlainMessagesOpen", "conversation:0", "-PlainAnimationSpeed", "0.1"], count: 6) { app, press in
+            let history = app.descendants(matching: .any).matching(identifier: "chat.messages").firstMatch
             let field = app.textViews["chat.composer.field"].firstMatch
             if !app.keyboards.firstMatch.exists { self.tap(field, in: app) }
             let text = "Still \(Int.random(in: 100...999))"
             field.typeText(text)
             let send = app.buttons["chat.composer.send"].firstMatch
             XCTAssertTrue(send.waitFor(timeout: 5), "the send button shows")
-            let bubble = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
+            let bubble = history.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
             try self.withoutIdleWaits {
                 send.tap()
                 // The press comes once the bubble is in the history, while it rises (02839fc1c:
@@ -260,7 +262,7 @@ final class ChatSendScrollTests: XCTestCase {
             let text = "Signposts \(number)"
             field.typeText(text)
             app.buttons["chat.composer.send"].firstMatch.tap()
-            let bubble = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
+            let bubble = history.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
             XCTAssertTrue(bubble.waitFor(timeout: 5), "\(text): its bubble is there")
             pause(0.8)
         }

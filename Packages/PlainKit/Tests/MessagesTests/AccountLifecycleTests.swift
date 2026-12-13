@@ -14157,4 +14157,188 @@ import UserNotifications
         try await phone.engine.closeForTest()
         await phone.probe.stop()
     }
+
+    /// A history flush scheduled while a Sign Out is remembered is refused without uploading
+    /// Ana's history, and it never blocks the next account's history uploads on the same engine,
+    /// because the scheduled flag belongs to the old account's session.
+    @Test(.timeLimit(.minutes(2)))
+    func aRefusedHistoryFlushDuringRememberedSignOutDoesNotBlockTheNextAccount() async throws {
+        let phaseServer = FakeServer()
+        let directory = FileManager.default.temporaryDirectory
+            .appending(path: "plain-r17f-history-flush-quarantine-\(UUID().uuidString)")
+        let secrets = InMemorySecretStore()
+        let cloud = InMemorySecretStore()
+        defer {
+            FileRead.FaultSeam.clearAll()
+            SecretRead.FaultSeam.clearAll()
+            try? FileManager.default.removeItem(at: directory)
+        }
+
+        // 1. Ana signs up with `TestDevice.make` (`config.historyUploadDelay = 0.02`).
+        let phone = await TestDevice.make(
+            transport: phaseServer, baseURL: Self.base, secret: "x", secrets: secrets,
+            directory: directory, cloud: cloud, keyWait: 0.1
+        )
+        try await phone.signUp(name: "ana", handle: "ana")
+        let accountAString = await phone.accountID
+        let accountA = try #require(ID16(uuidString: accountAString))
+        let tokenRawA = try #require(try secrets.read(.session))
+        let tokenIDA = try #require(AccountLifecycle.tokenID(of: tokenRawA))
+        let expectedOwnerA = MessagesEngine.PendingSignOutIntent(
+            accountID: accountA.uuidString,
+            tokenID: tokenIDA.hex
+        )
+        let keysAOpt = await phone.engine.accountDataKeys()
+        let keysA = try #require(keysAOpt)
+        let storeAOpt = await phone.engine.store
+        let storeA = try #require(storeAOpt)
+        try await phone.engine.closeForTest()
+
+        // Seed a pending `history_out` row for Ana while idle so an unblocked flush would upload it.
+        let recordA = HistoryRecord.snapshot(.init(
+            conversation: ID16.random(),
+            seq: 1,
+            at: 1_750_000_000_000,
+            author: accountA,
+            client: ID16.random(),
+            json: Data(#"{"text":"ANA_QUARANTINED_HISTORY"}"#.utf8)
+        ))
+        let recordAPlain = try recordA.plaintext()
+        let recordAID = keysA.recordID(of: recordA)
+        try await storeA.write { db in
+            try db.execute(
+                sql: "INSERT INTO history_out (record_id, record, created_at) VALUES (?, ?, 1)",
+                arguments: [recordAID, recordAPlain]
+            )
+        }
+
+        // 2. Defer Ana's Sign Out into the remembered (quarantined) state via unreadable `signouts.json`.
+        let signOutsURL = directory.appending(path: PendingSignOuts.fileName)
+        let intentURL = directory.appending(path: "pending-signout-intent")
+        FileRead.FaultSeam.fail(signOutsURL)
+        try await within("Ana remembers Sign Out while signouts.json is unreadable") {
+            try await phone.engine.signOut()
+        }
+
+        let stateWhileQuarantined = await phone.engine.accountState
+        let quarantined = await phone.engine.signOutQuarantined
+        let intentWhileQuarantined = await phone.engine.cachedPendingSignOutIntent
+        #expect(stateWhileQuarantined == .loading)
+        #expect(quarantined == true)
+        #expect(intentWhileQuarantined == expectedOwnerA)
+        #expect(FileManager.default.fileExists(atPath: intentURL.path))
+        try await eventually("probe shows loading while quarantined") {
+            let probeState = await phone.probe.account
+            return probeState == .loading
+        }
+
+        let anaHistoryBefore = await phaseServer.historyCount("ana")
+        let historyPostsBefore = await phaseServer.exact("POST /v1/history/records")
+        #expect(anaHistoryBefore == 0)
+        #expect(historyPostsBefore == 0)
+
+        // 3. Schedule a history flush while quarantined; the timer fires with Ana's session key
+        // and is refused whether it fires before or after Sign Out completes. Ana's history must
+        // not upload meanwhile.
+        let scheduledBefore = await phone.engine.historyFlushScheduled
+        #expect(scheduledBefore == false)
+        await phone.engine.scheduleHistoryFlush()
+
+        let anaHistoryWhileQuarantined = await phaseServer.historyCount("ana")
+        let historyPostsWhileQuarantined = await phaseServer.exact("POST /v1/history/records")
+        #expect(anaHistoryWhileQuarantined == anaHistoryBefore)
+        #expect(historyPostsWhileQuarantined == historyPostsBefore)
+        let keptRowsA = try await storeA.read { db in
+            try Row.fetchAll(db, sql: "SELECT record_id FROM history_out")
+                .map { $0["record_id"] as Data }
+        }
+        #expect(keptRowsA == [recordAID])
+
+        // 4. Clear the fault, activate, and wait until Ana's Sign Out completes.
+        FileRead.FaultSeam.clear(signOutsURL)
+        await phone.engine.setActive(true)
+        try await eventually("Ana Sign Out completes after signouts.json fault clears") {
+            let engineState = await phone.engine.accountState
+            let probeState = await phone.probe.account
+            return engineState == .signedOut && probeState == .signedOut
+        }
+        let leaving = await phone.engine.leavingTask
+        await leaving?.value
+        let signOutTask = await phone.engine.signOutTask
+        await signOutTask?.value
+        try await eventually("server receives Ana's sign-out and pending list empties") {
+            let signOuts = await phaseServer.exact("POST /v1/auth/sign-out")
+            let pendingIDs: [ID16]
+            do {
+                pendingIDs = try await phone.engine.readPendingSignOutIDs()
+            } catch {
+                return false
+            }
+            return signOuts == 1 && pendingIDs.isEmpty
+        }
+
+        let quarantinedAfterSignOut = await phone.engine.signOutQuarantined
+        let intentAfterSignOut = await phone.engine.cachedPendingSignOutIntent
+        let signOutsAfterAna = await phaseServer.exact("POST /v1/auth/sign-out")
+        #expect(quarantinedAfterSignOut == false)
+        #expect(intentAfterSignOut == nil)
+        #expect(signOutsAfterAna == 1)
+
+        // 5. On the same engine, sign up account B ("ben") and schedule a history upload.
+        try await within("Ben signs up on the same engine") {
+            try await phone.signUp(name: "ben", handle: "ben")
+        }
+        try await eventually("Ben is ready, connected, and initial sync has settled") {
+            let ready = await phone.probe.account.isReady
+            let conn = await phone.probe.connection
+            let settled = await phone.engine.loopsWorkEnded
+            return ready && conn == .connected && settled
+        }
+
+        let accountBString = await phone.accountID
+        let accountB = try #require(ID16(uuidString: accountBString))
+        #expect(accountB != accountA)
+        let keysBOpt = await phone.engine.accountDataKeys()
+        let keysB = try #require(keysBOpt)
+        let storeBOpt = await phone.engine.store
+        let storeB = try #require(storeBOpt)
+        let benHistoryBefore = await phaseServer.historyCount("ben")
+        let benScheduledBefore = await phone.engine.historyFlushScheduled
+        #expect(benHistoryBefore == 0)
+        #expect(benScheduledBefore == false)
+
+        let recordB = HistoryRecord.snapshot(.init(
+            conversation: ID16.random(),
+            seq: 1,
+            at: 1_750_000_000_001,
+            author: accountB,
+            client: ID16.random(),
+            json: Data(#"{"text":"BEN_HISTORY_AFTER_ANA_QUARANTINE"}"#.utf8)
+        ))
+        let recordBPlain = try recordB.plaintext()
+        let recordBID = keysB.recordID(of: recordB)
+        try await storeB.write { db in
+            try db.execute(
+                sql: "INSERT INTO history_out (record_id, record, created_at) VALUES (?, ?, 1)",
+                arguments: [recordBID, recordBPlain]
+            )
+        }
+        await phone.engine.scheduleHistoryFlush()
+
+        // 6. Ben's scheduled history upload reaches the server (fails if the old account's scheduled flag carried over).
+        try await eventually("Ben's scheduled history flush reaches the server") {
+            let count = await phaseServer.historyCount("ben")
+            return count >= 1
+        }
+        let benHistoryAfter = await phaseServer.historyCount("ben")
+        let benServerHistory = await phaseServer.history["ben"]
+        #expect(benHistoryAfter == 1)
+        let uploadedB = try #require(benServerHistory?.first)
+        #expect(uploadedB.id == recordBID)
+        #expect(keysB.openRecord(id: uploadedB.id, blob: uploadedB.blob) == .record(recordB))
+
+        // 7. Close the engine and stop the probe cleanly.
+        try await phone.engine.closeForTest()
+        await phone.probe.stop()
+    }
 }

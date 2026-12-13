@@ -89,29 +89,14 @@ extension MessagesEngine {
     /// An upload after `historyUploadDelay`: the batches that come meanwhile go with it.
     func scheduleHistoryFlush() {
         guard let s = scope, !s.historyFlushScheduled else { return }
-        let key = s.key
+        let key = Self.bound ?? current.key
         s.historyFlushScheduled = true
         let delay = config.historyUploadDelay
-        MessagesEngine.$bound.withValue(nil) {
-            MessagesEngine.$signOutRetry.withValue(false) {
-                _ = Task { [weak self] in
-                    try? await Task.sleep(for: .seconds(delay))
-                    guard let self else { return }
-                    await self.fireScheduledHistoryFlush(for: key)
-                }
-            }
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(delay))
+            guard let self else { return }
+            await self.inSession(key) { await self.runScheduledHistoryFlush() }
         }
-    }
-
-    private func fireScheduledHistoryFlush(for key: SessionKey) async {
-        // Clear the scheduling flag on the matching scope even when `inSession(key)` refuses
-        // (sign-out quarantine or a retired session), so loop teardown never waits forever.
-        guard current.key == key else { return }
-        guard current.live, !refusesAuthenticatedRequest() else {
-            current.historyFlushScheduled = false
-            return
-        }
-        await inSession(key) { await self.runScheduledHistoryFlush() }
     }
 
     private func runScheduledHistoryFlush() async {

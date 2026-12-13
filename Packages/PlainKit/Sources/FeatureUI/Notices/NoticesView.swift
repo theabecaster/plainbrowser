@@ -617,10 +617,10 @@ struct NoticeAppealField: View {
                     .frame(minHeight: Self.height)
                     .accessibilityIdentifier("notice.field")
                 send
-                    .padding(.trailing, Spacing.xs)
-                    .padding(.bottom, (Self.height - Self.plate) / 2)
+                    .padding(.trailing, Self.plateInset)
+                    .padding(.bottom, Self.plateInset)
             }
-            .background(Style.ink.opacity(0.07), in: RoundedRectangle(cornerRadius: Self.height / 2, style: .continuous))
+            .background(Style.ink.opacity(0.07), in: RoundedRectangle(cornerRadius: Self.cornerRadius, style: .circular))
             HStack(alignment: .firstTextBaseline) {
                 if let line {
                     Text(line)
@@ -695,9 +695,14 @@ struct NoticeAppealField: View {
         }
     }
 
-    /// The search field's 36 pt for one line; the plate fills most of it.
-    static let height: CGFloat = 36
+    /// Send's circle diameter inside the appeal field.
     static let plate: CGFloat = 28
+    /// Equal inset between Send and the appeal field's top, bottom and trailing edges.
+    static let plateInset: CGFloat = Spacing.xs
+    /// Appeal field corner radius, concentric with Send (inner radius = outer radius − inset).
+    static let cornerRadius: CGFloat = plate / 2 + plateInset
+    /// One-line appeal field height (36 pt), so top, bottom and trailing insets around Send match.
+    static let height: CGFloat = plate + 2 * plateInset
 }
 
 /// What the list's end asks for: the next page of this read of the list. A new read, or a page

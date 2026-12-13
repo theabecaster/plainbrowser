@@ -398,14 +398,15 @@ final class ChatSendScrollTests: XCTestCase {
     }
 
     /// Gives the composer field keyboard focus, retrying up to four coordinate taps. On a wide
-    /// window the start page's search sheet takes the first tap on the side pane
-    /// (`SearchSheet.swift:628`, an app bug queued separately), so the field may need a second tap.
+    /// window the start page's search sheet holds the keyboard and taps over the side pane do not
+    /// reach the field, so after a missed first tap the test closes it as `KeyboardReturnTests`
+    /// does (`SearchSheet.swift:628`, an app bug queued separately).
     private func focus(
         _ field: XCUIElement, in app: XCUIApplication,
         file: StaticString = #filePath, line: UInt = #line
     ) {
         if (field.value(forKey: "hasKeyboardFocus") as? Bool) == true { return }
-        for _ in 0..<4 {
+        for attempt in 0..<4 {
             tap(field, in: app)
             let deadline = Date().addingTimeInterval(1.5)
             while Date() < deadline {
@@ -413,6 +414,12 @@ final class ChatSendScrollTests: XCTestCase {
                 pause(0.1)
             }
             if (field.value(forKey: "hasKeyboardFocus") as? Bool) == true { return }
+            if attempt == 0,
+               app.textFields["searchField"].firstMatch.exists
+                || app.buttons["search.close"].exists
+                || app.buttons["search.cancel"].exists {
+                app.closeSearchSheet()
+            }
         }
         XCTFail("the composer field never took keyboard focus", file: file, line: line)
     }

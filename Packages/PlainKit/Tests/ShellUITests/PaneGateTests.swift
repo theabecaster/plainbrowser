@@ -2070,7 +2070,8 @@ import WebEngine
     /// `MessagesButtonTapsTests.testLeavingTheAppMidWay` (`away`).
     @Test func settleSidePaneEndsAnInFlightOpenAndClose() throws {
         let browser = try Self.makeBrowser()
-        let window = Self.makeWindow(frame: CGRect(x: 0, y: 0, width: 951, height: 669))
+        // A window with no scene keeps the slide animated whatever state the test host's scene is in.
+        let window = BrowserWindow(frame: CGRect(x: 0, y: 0, width: 951, height: 669))
         browser.traitOverrides.horizontalSizeClass = .regular
         browser.traitOverrides.verticalSizeClass = .regular
         window.rootViewController = browser

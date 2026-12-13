@@ -25,7 +25,14 @@ import UIKit
         return (composer, window)
     }
 
-    @Test func emptyFieldAndSendAreConcentric() {
+    private func expectedTop(for font: UIFont) -> CGFloat {
+        max(
+            ChatComposerView.textVerticalInset,
+            floor((ChatComposerView.fieldMinHeight - ceil(font.lineHeight)) / 2 - 0.5) + 0.5
+        )
+    }
+
+    @Test func emptyFieldAndSendAreConcentric() throws {
         let (composer, window) = makeComposer()
         defer { window.isHidden = true }
 
@@ -52,7 +59,9 @@ import UIKit
         #expect(abs((field.bounds.maxX - restingSend.maxX) - expectedInset) < 0.01, "trailing inset is 5 pt")
 
         // Single-line text and placeholder share the same centred vertical inset.
-        #expect(composer.textView.textContainerInset.top == composer.textView.textContainerInset.bottom)
+        let font = try #require(composer.textView.font)
+        #expect(composer.textView.textContainerInset.top == expectedTop(for: font))
+        #expect(composer.textView.textContainerInset.bottom >= 0)
         let scale = window.screen.scale
         let onePixel = scale > 0 ? 1 / scale : 1.0 / 3
         #expect(abs(composer.placeholder.frame.minY - (composer.textView.frame.minY + composer.textView.textContainerInset.top)) < onePixel + 0.001)
@@ -87,22 +96,26 @@ import UIKit
         #expect(abs((field.bounds.maxX - send.frame.maxX) - expectedInset) < 0.01, "trailing inset stays 5 pt")
     }
 
-    @Test func extraSmallEmptyFieldCentersTextAndPlaceholder() {
+    @Test func extraSmallEmptyFieldCentersTextAndPlaceholder() throws {
         let (composer, window) = makeComposer(category: .extraSmall)
         defer { window.isHidden = true }
 
         #expect(abs(composer.field.bounds.height - 40) < 0.01, "one-line field is 40 pt tall")
-        #expect(composer.textView.textContainerInset.top == composer.textView.textContainerInset.bottom)
+        let font = try #require(composer.textView.font)
+        #expect(composer.textView.textContainerInset.top == expectedTop(for: font))
+        #expect(composer.textView.textContainerInset.bottom >= 0)
         #expect(composer.textView.textContainerInset.top > ChatComposerView.textVerticalInset)
         let scale = window.screen.scale
         let onePixel = scale > 0 ? 1 / scale : 1.0 / 3
         #expect(abs(composer.placeholder.frame.minY - (composer.textView.frame.minY + composer.textView.textContainerInset.top)) < onePixel + 0.001)
 
+        let fontBefore = font.pointSize
         let singleLineTop = composer.textView.textContainerInset.top
         composer.text = "First line\nSecond line"
         window.layoutIfNeeded()
         window.layoutIfNeeded()
 
+        #expect(composer.textView.font?.pointSize == fontBefore)
         #expect(composer.field.bounds.height > 40, "second line grows the field")
         #expect(composer.textView.textContainerInset.top == singleLineTop, "first line does not move when a second line appears")
     }

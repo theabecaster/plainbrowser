@@ -66,6 +66,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     var animateNextLayout = false
     /// Moves the visible countdowns' times once a second while one counts (`updateCountdownTicker`).
     var countdownTicker: Timer?
+    /// Countdowns from the last history loaded on screen, so `updateCountdownTicker` never
+    /// re-reads `model.messages(in:)` on appearance or surface visibility changes.
+    var latestCountdowns: [ChatCountdown]?
     private let picking = ChatAttachmentPicking()
     private let doubleTap = UITapGestureRecognizer()
     private var tapback: ChatTapbackView?
@@ -407,7 +410,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
 
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
-        updateCountdownTicker()
+        stopCountdownTicker()
         // A menu cut off by leaving: nothing waits on it any longer.
         endMenuLift()
         endMenuDrop()
@@ -483,6 +486,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     private func modelChanged() {
         guard let summary else {
             // The conversation is gone (deleted, left): back to the list.
+            latestCountdowns = []
+            stopCountdownTicker()
             if viewIfLoaded?.window != nil { host?.conversationGoBack(self) }
             return
         }
@@ -499,7 +504,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         composer.setWaiting(!summary.isGroup ? summary.keyChanged.first.map { MessagesWording.waitingForKey($0.name) } : nil)
         typingChanged(summary.isReadOnly ? [] : summary.typing)
         let messages = hiddenModelChanged()
-        defer { updateCountdownTicker() }
+        defer { updateCountdownTicker(messages) }
         let retriesMoved = settleRetries(messages)
         if !sendsInFlight.isEmpty {
             let left = messages.filter { sendsInFlight.contains($0.id) && [.sent, .delivered, .read].contains($0.delivery) }
@@ -571,6 +576,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     func measure(_ messages: [ChatMessage], width: CGFloat) {
         measuredWidth = width
         measuredMessages = messages
+        latestCountdowns = messages.compactMap(\.countdown)
+        updateCountdownTicker()
         measureGeneration += 1
         let generation = measureGeneration
         let group = isGroup
@@ -1180,7 +1187,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                 return true
             }
             // A countdown scrolled onto the screen starts the ticker again.
-            if countdownTicker == nil, cell.countdown != nil { updateCountdownTicker() }
+            if countdownTicker == nil, let countdown = cell.countdown { startCountdownTickerIfNeeded(for: countdown) }
             cell.answersMenu = { [weak self, weak cell] in
                 guard let self, let message = cell?.message else { return [] }
                 return self.answersMenuItems(for: message)

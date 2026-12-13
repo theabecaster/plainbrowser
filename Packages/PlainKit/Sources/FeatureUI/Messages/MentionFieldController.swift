@@ -102,11 +102,11 @@ import os
     var isListShown: Bool { onListShown == nil ? !list.isHidden : listShownFlag }
 
     var baseAttributes: [NSAttributedString.Key: Any] {
-        [.font: UIFont.preferredFont(forTextStyle: .body), .foregroundColor: Palette.ink]
+        [.font: UIFont.preferredFont(forTextStyle: .body, compatibleWith: textView.traitCollection), .foregroundColor: Palette.ink]
     }
 
     private var mentionAttributes: [NSAttributedString.Key: Any] {
-        [.font: MessagesDesign.font(.body, weight: .semibold), .foregroundColor: Palette.accentOnPaper]
+        [.font: ChatMetrics.font(.body, weight: .semibold, traits: textView.traitCollection), .foregroundColor: Palette.accentOnPaper]
     }
 
     private var text: String { textView.text ?? "" }

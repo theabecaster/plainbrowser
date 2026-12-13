@@ -348,7 +348,7 @@ final class ChatComposerView: UIView, UITextViewDelegate {
 
     /// The field takes the height of its text, up to the line limit; past it, it scrolls.
     func fitText() {
-        let font = textView.font ?? .preferredFont(forTextStyle: .body)
+        let font = textView.font ?? .preferredFont(forTextStyle: .body, compatibleWith: traitCollection)
         let width = textView.bounds.width > 0 ? textView.bounds.width : bounds.width - 80
         let rawHeight = textView.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height
         let currentTop = textView.textContainerInset.top

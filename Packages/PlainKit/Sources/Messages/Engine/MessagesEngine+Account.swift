@@ -2253,7 +2253,7 @@ extension MessagesEngine {
     /// Refuses any token belonging to the currently live session unless `allowCurrentSession` is
     /// explicitly set by `.signOut` (C4/A2).
     @discardableResult
-    private func keepPendingSignOut(_ raw: Data, id: ID16, allowCurrentSession: Bool = false) throws -> Bool {
+    func keepPendingSignOut(_ raw: Data, id: ID16, allowCurrentSession: Bool = false) throws -> Bool {
         if !allowCurrentSession, isCurrentSessionToken(raw: raw, id: id) {
             return false
         }
@@ -2735,12 +2735,21 @@ extension MessagesEngine {
         // A Start Fresh of a signed-out session still on its way finishes first: its answer
         // decides what is unresolved.
         let unresolved: Bool
+        var waitingListDamaged = false
         do {
             let waiting = try readAccountsWaitingForSignOut()
             unresolved = try waiting.contains {
                 try config.secrets.readThreeWay(.pendingAccountKey($0)).valueOrAbsent() != nil
             }
+        } catch LedgerParseError.damaged {
+            // A deterministically damaged `forget-local-key` waiting list must not block pending
+            // server sign-outs: skip only waiting-list key cleanup (keeping the file
+            // byte-identical), wait for any in-flight enrollment, and let `.retryPending` proceed.
+            Self.logLedgerRecovery(file: "forget-local-key", step: "skip_waiting_list", outcome: "damaged")
+            waitingListDamaged = true
+            unresolved = true
         } catch {
+            Self.logFailure("messages.forgetLocalKey", error)
             // Unreadable `forget-local-key` or `.pendingAccountKey`: wait for any in-flight
             // enrollment, then defer without running `.retryPending` or dropping local keys.
             while let running = current.enrollTask {
@@ -2754,7 +2763,9 @@ extension MessagesEngine {
             if current.enrollTask == running { break }
         }
         try? await runLifecycle(.retryPending)
-        forgetLocalKeyAfterSignOut()
+        if !waitingListDamaged {
+            forgetLocalKeyAfterSignOut()
+        }
     }
 
     /// Removes this device from the account's list before signing out, when it can: it holds the
@@ -3867,14 +3878,14 @@ extension MessagesEngine {
         return nil
     }
 
-    private struct PendingDeleteRecord: Codable, Equatable, Sendable {
+    struct PendingDeleteRecord: Codable, Equatable, Sendable {
         var account: String
         var wholeVault: Bool
         var localErased: Bool?
         var secretsDeleted: Bool?
     }
 
-    private var pendingDeletesURL: URL? { config.directory?.appending(path: "pending-deletes.json") }
+    var pendingDeletesURL: URL? { config.directory?.appending(path: "pending-deletes.json") }
     private var pendingFolderEraseURL: URL? { config.directory?.appending(path: "pending-folder-erase") }
     private var pendingSignOutIntentURL: URL? { config.directory?.appending(path: "pending-signout-intent") }
 
@@ -4133,7 +4144,7 @@ extension MessagesEngine {
         return try FileRead.bytes(at: url).valueOrAbsent() != nil
     }
 
-    private func savePendingFolderErase(_ owed: Bool) throws {
+    func savePendingFolderErase(_ owed: Bool) throws {
         if owed, pendingFolderEraseWriteFails { throw CocoaError(.fileWriteUnknown) }
         guard let url = pendingFolderEraseURL, let directory = config.directory else {
             memoryPendingFolderErase = owed
@@ -4161,32 +4172,28 @@ extension MessagesEngine {
             throw CocoaError(.fileReadUnknown)
         }
         guard let url = pendingDeletesURL else { return memoryPendingDeletes }
-        return try FileRead.read(at: url) { data -> [ID16: AccountLifecycle.PendingDelete] in
-            if let records = try? JSONDecoder().decode([PendingDeleteRecord].self, from: data) {
-                var out: [ID16: AccountLifecycle.PendingDelete] = [:]
-                for record in records {
-                    if let id = Hex.decode(record.account).flatMap(ID16.init) {
-                        out[id] = AccountLifecycle.PendingDelete(
-                            scope: record.wholeVault ? .wholeVault : .accountOnly,
-                            localErased: record.localErased ?? false,
-                            secretsDeleted: record.secretsDeleted ?? false
-                        )
-                    }
-                }
-                return out
-            }
-            let legacy = try JSONDecoder().decode([String].self, from: data)
-            var out: [ID16: AccountLifecycle.PendingDelete] = [:]
-            for hex in legacy {
-                if let id = Hex.decode(hex).flatMap(ID16.init) {
-                    out[id] = AccountLifecycle.PendingDelete(scope: .wholeVault, localErased: false, secretsDeleted: false)
-                }
-            }
-            return out
-        }.valueOrAbsent() ?? [:]
+        switch ledgerRecoveryMarkerState(.pendingDeletes) {
+        case .present:
+            throw LedgerParseError.damaged
+        case .unreadable(let error):
+            throw error
+        case .absent:
+            break
+        }
+        switch FileRead.bytes(at: url) {
+        case .absent:
+            resetLedgerDamageCount(.pendingDeletes)
+            return [:]
+        case .unreadable(let error):
+            throw error
+        case .present(let data):
+            let parsed = try Self.parsePendingDeletesStrict(data)
+            resetLedgerDamageCount(.pendingDeletes)
+            return parsed
+        }
     }
 
-    private func savePendingDeletes(_ deletes: [ID16: AccountLifecycle.PendingDelete]) throws {
+    func savePendingDeletes(_ deletes: [ID16: AccountLifecycle.PendingDelete]) throws {
         guard let url = pendingDeletesURL, let directory = config.directory else {
             memoryPendingDeletes = deletes
             cachedPendingDeletes = deletes
@@ -4264,7 +4271,7 @@ extension MessagesEngine {
     /// and device items. Vault checks, pending-delete recording, check-credential release and
     /// `deleteEverything` are separate planned steps in `AccountLifecycle`.
     @discardableResult
-    private func performEraseLocal(
+    func performEraseLocal(
         deleteAccountKey: Bool,
         notice: MessagesSessionEnd? = nil
     ) -> (key: SessionKey, filesRemoved: Bool) {

@@ -703,22 +703,42 @@ extension MessagesEngine {
 
     private var forgetLocalKeyURL: URL? { config.directory?.appending(path: "forget-local-key") }
 
-    private var forgetJoinedKeyURL: URL? { config.directory?.appending(path: "forget-joined-key") }
+    var forgetJoinedKeyURL: URL? { config.directory?.appending(path: "forget-joined-key") }
 
     /// The accounts whose joined key (a key a scan brought) must leave this phone: written before
     /// the session's token goes, and kept until the key is gone. A locked phone cannot read the
     /// key's item, so a sign-out may not get to delete it then; the token, which a restart would
     /// recognize the sign-out by, is already gone by then (review adv16).
-    /// Throws when the notes are there but cannot be read: nothing may then be taken as clear
-    /// (review final29).
-    private func joinedKeysToForget() throws -> Set<String> {
-        guard let url = forgetJoinedKeyURL else { return joinedToForgetInMemory }
+    /// Throws when the notes are there but cannot be read or contain any malformed non-empty line:
+    /// nothing may then be taken as clear (review final29; Q5).
+    func joinedKeysToForget() throws -> Set<String> {
+        guard let url = forgetJoinedKeyURL else {
+            for entry in joinedToForgetInMemory {
+                guard JoinedForgetNote.parse(entry) != nil else { throw LedgerParseError.damaged }
+            }
+            return joinedToForgetInMemory
+        }
+        switch ledgerRecoveryMarkerState(.forgetJoinedKey) {
+        case .present:
+            throw LedgerParseError.damaged
+        case .unreadable(let error):
+            throw error
+        case .absent:
+            break
+        }
         // Read, never asked whether it exists: a folder that cannot be searched says "no file",
         // and only a file that surely is not there means no notes (review final32).
-        return try FileRead.read(at: url) { data -> Set<String> in
-            guard let text = String(data: data, encoding: .utf8) else { throw CocoaError(.fileReadCorruptFile) }
-            return Set(text.split(separator: "\n").map(String.init))
-        }.valueOrAbsent() ?? []
+        switch FileRead.bytes(at: url) {
+        case .absent:
+            resetLedgerDamageCount(.forgetJoinedKey)
+            return []
+        case .unreadable(let error):
+            throw error
+        case .present(let data):
+            let parsed = try Self.parseJoinedForgetNotesStrict(data)
+            resetLedgerDamageCount(.forgetJoinedKey)
+            return parsed
+        }
     }
 
     func writeJoinedKeysToForget(_ accounts: Set<String>) throws {
@@ -737,7 +757,7 @@ extension MessagesEngine {
         #endif
     }
 
-    private enum JoinedForgetNote {
+    enum JoinedForgetNote {
         case keyed(account: ID16, key: Bytes32)
         case legacy(account: ID16)
 
@@ -900,7 +920,7 @@ extension MessagesEngine {
         guard !noted.isEmpty else { return [] }
         var left = noted
         for entry in noted {
-            guard let note = JoinedForgetNote.parse(entry) else { left.remove(entry); continue }
+            guard let note = JoinedForgetNote.parse(entry) else { return nil }
             // Locked (or a read or delete that failed): the note stays for the next try.
             let local: LocalAccountKey?
             do { local = try config.secrets.localAccountKey(note.account) } catch { continue }
@@ -964,7 +984,13 @@ extension MessagesEngine {
             dropSettledCopies(account)
             return
         }
-        guard let existing = try? readAccountsWaitingForSignOut() else { return }
+        let existing: [ID16]
+        do {
+            existing = try readAccountsWaitingForSignOut()
+        } catch {
+            Self.logFailure("messages.forgetLocalKey", error)
+            return
+        }
         try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         var accounts = Set(existing.map(\.hex))
         accounts.insert(account.hex)
@@ -976,9 +1002,18 @@ extension MessagesEngine {
     /// session uses it again).
     func forgetLocalKeyAfterSignOut() {
         guard let pending = try? readPendingSignOutIDs(), pending.isEmpty,
-              let url = forgetLocalKeyURL,
-              let waiting = try? readAccountsWaitingForSignOut()
+              let url = forgetLocalKeyURL
         else { return }
+        let waiting: [ID16]
+        do {
+            waiting = try readAccountsWaitingForSignOut()
+        } catch LedgerParseError.damaged {
+            Self.logLedgerRecovery(file: "forget-local-key", step: "skip_waiting_list", outcome: "damaged")
+            return
+        } catch {
+            Self.logFailure("messages.forgetLocalKey", error)
+            return
+        }
         // An account whose copy could not be dropped (a locked phone) stays listed for the next try.
         let left = waiting.filter { account in
             session?.accountID != account.uuidString && (try? config.secrets.dropSettledLocalCopy(account)) == nil
@@ -994,17 +1029,22 @@ extension MessagesEngine {
     func dropSettledCopies(_ account: ID16) { try? config.secrets.dropSettledLocalCopy(account) }
 
     /// Reads the accounts whose keys wait here for a sign-out to reach the server, throwing on
-    /// I/O read failures so an unreadable `forget-local-key` is never treated as empty.
+    /// I/O read failures or `LedgerParseError.damaged` on any malformed non-empty line so an
+    /// unreadable or damaged `forget-local-key` is never treated as empty or rewritten.
     func readAccountsWaitingForSignOut() throws -> [ID16] {
         if forgetLocalKeyReadFailuresRemaining > 0 {
             forgetLocalKeyReadFailuresRemaining -= 1
             throw CocoaError(.fileReadUnknown)
         }
         guard let url = forgetLocalKeyURL else { return [] }
-        return try FileRead.read(at: url) { data -> [ID16] in
-            guard let text = String(data: data, encoding: .utf8) else { throw CocoaError(.fileReadCorruptFile) }
-            return text.split(separator: "\n").compactMap { Hex.decode(String($0)).flatMap(ID16.init) }
-        }.valueOrAbsent() ?? []
+        switch FileRead.bytes(at: url) {
+        case .absent:
+            return []
+        case .unreadable(let error):
+            throw error
+        case .present(let data):
+            return try Self.parseWaitingForSignOutStrict(data)
+        }
     }
 
     /// A Start Fresh whose answer never came, or came after Sign Out, left a key only this phone
@@ -1019,7 +1059,19 @@ extension MessagesEngine {
     /// a list of its own: the server takes each list only on the one before, so an older Start
     /// Fresh can no longer land.
     func settleUnresolvedKeys(token: String) async -> Bool {
-        guard let waiting = try? readAccountsWaitingForSignOut() else { return false }
+        let waiting: [ID16]
+        do {
+            waiting = try readAccountsWaitingForSignOut()
+        } catch LedgerParseError.damaged {
+            // A deterministically damaged `forget-local-key` waiting list skips waiting-list key
+            // cleanup without blocking `performSignOutOnServer` / `finishSignOut`; the damaged
+            // file stays byte-identical.
+            Self.logLedgerRecovery(file: "forget-local-key", step: "skip_waiting_list", outcome: "damaged")
+            return true
+        } catch {
+            Self.logFailure("messages.forgetLocalKey", error)
+            return false
+        }
         guard !waiting.isEmpty else { return true }
         guard (try? readPendingSignOutIDs()) != nil else { return false }
         for account in waiting where session?.accountID != account.uuidString {
@@ -1073,7 +1125,17 @@ extension MessagesEngine {
 
     /// Takes an account off the sign-out's list: its keys stay here until it signs in again.
     private func keepUntilSignedInAgain(_ account: ID16) {
-        guard let url = forgetLocalKeyURL, let waiting = try? readAccountsWaitingForSignOut() else { return }
+        guard let url = forgetLocalKeyURL else { return }
+        let waiting: [ID16]
+        do {
+            waiting = try readAccountsWaitingForSignOut()
+        } catch LedgerParseError.damaged {
+            Self.logLedgerRecovery(file: "forget-local-key", step: "skip_waiting_list", outcome: "damaged")
+            return
+        } catch {
+            Self.logFailure("messages.forgetLocalKey", error)
+            return
+        }
         let rest = waiting.filter { $0 != account }.map(\.hex)
         if rest.isEmpty {
             try? FileManager.default.removeItem(at: url)

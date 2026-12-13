@@ -329,6 +329,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     var measureQueuedForTests: Bool { measureQueued }
     /// Tests: counts changes of what rows are laid out for (width, text size).
     var layoutEpochForTests: Int { layoutEpoch }
+    /// Tests: diagnostic lines recorded each time `checkFollow(_:)` counts a break.
+    private(set) var followBreakLogForTests: [String] = []
     #endif
     var replyingTo: ChatMessage?
     var editingMessage: ChatMessage?
@@ -826,6 +828,13 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         // A history shorter than the view has nothing below it.
         guard off > 0.5, layout.contentHeight > collectionView.bounds.height else { return }
         followBreaks += 1
+        #if DEBUG
+        let animKeys = collectionView.layer.animationKeys() ?? []
+        let stack = Thread.callStackSymbols.prefix(12).joined(separator: " | ")
+        followBreakLogForTests.append(
+            "change=\(change) off=\(Int(off.rounded())) y=\(collectionView.contentOffset.y) follow=\(followOffset()) contentH=\(layout.contentHeight) boundsH=\(collectionView.bounds.height) place=\(String(describing: place)) glide=\(String(describing: glide)) mayMove=\(mayMove) coverMovesRunning=\(coverMovesRunning) coverMoves=\(coverMoves.count) tracking=\(collectionView.isTracking) decelerating=\(collectionView.isDecelerating) hasAnim=\(!animKeys.isEmpty) animKeys=\(animKeys.joined(separator: ",")) stack=\(stack)"
+        )
+        #endif
         Signposts.signposter.emitEvent(Signposts.messagesFollowBroken, "\(change, privacy: .public) \(Int(off.rounded()))")
     }
 

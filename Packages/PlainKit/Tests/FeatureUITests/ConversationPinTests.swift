@@ -95,7 +95,7 @@ import UIKit
             screen.controller.view.layoutIfNeeded()
         }
         // The rule's own check (`messages.followBroken`) never fired.
-        #expect(screen.controller.followBreaks == 0, "the view stopped following the newest message: \(describe(screen))")
+        #expect(screen.controller.followBreaks == 0, "the view stopped following the newest message: \(describe(screen)); \(screen.controller.followBreakLogForTests.joined(separator: " || "))")
     }
 
     private func lastRowIs(_ id: UUID) -> (Screen) -> Bool {

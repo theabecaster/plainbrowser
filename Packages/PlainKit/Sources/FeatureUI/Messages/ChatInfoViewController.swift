@@ -155,6 +155,12 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     private var pageTaskTurn = 0
     private let notice = ChatGalleryNotice()
     private let galleryHeights = ChatGalleryHeightCache()
+    private lazy var gridLayout: ChatGalleryGridLayout = {
+        let layout = ChatGalleryGridLayout()
+        layout.delegate = self
+        return layout
+    }()
+    private var lastRowMargins: (leading: CGFloat, trailing: CGFloat)?
 
     /// What decides the list's sections, apart from the gallery's items.
     nonisolated struct Structure: Equatable, Sendable {
@@ -176,7 +182,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .clear
-        collectionView = UICollectionView(frame: view.bounds, collectionViewLayout: makeLayout())
+        collectionView = UICollectionView(frame: view.bounds, collectionViewLayout: selectedTab == .media ? gridLayout : makeLayout())
         collectionView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         collectionView.backgroundColor = .clear
         collectionView.delegate = self
@@ -210,6 +216,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         MessagesObservation.track(self) { [weak self] in self?.update() }
         _ = registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (controller: ChatInfoViewController, _) in
             controller.galleryHeights.invalidate()
+            controller.gridLayout.invalidateCaches()
             controller.collectionView?.collectionViewLayout.invalidateLayout()
         }
     }
@@ -220,7 +227,20 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         // header would change shape while the sheet is dragged.
         let height = view.window?.bounds.height ?? 0
         let compact = height > 0 && height < FixedChoices.messagesInfoCompactHeaderBelowHeight
-        if state.compactHeader != compact { state.compactHeader = compact }
+        if state.compactHeader != compact {
+            state.compactHeader = compact
+            if collectionView.collectionViewLayout === gridLayout {
+                gridLayout.invalidateLayout()
+            }
+        }
+        let margins = rowHorizontalInsets()
+        if lastRowMargins?.leading != margins.leading || lastRowMargins?.trailing != margins.trailing {
+            let hadMargins = lastRowMargins != nil
+            lastRowMargins = margins
+            if hadMargins, collectionView.collectionViewLayout === gridLayout {
+                gridLayout.invalidateLayout()
+            }
+        }
         placeTabs()
         reportFold()
     }
@@ -1864,6 +1884,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
                 resumeListApplyWaiters()
             }
             #if DEBUG
+            lastPlanStepSectionsForTest = 0
             changedForTest()
             #endif
             return
@@ -1876,6 +1897,16 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         let listStarted = ContinuousClock.now
         #endif
         if let steps {
+            #if DEBUG
+            let namedStepSections = Set(steps.map { step -> Section in
+                switch step {
+                case .insertSection(let section, before: _), .setItems(let section, _): section
+                }
+            }).count
+            if namedStepSections > 0 {
+                lastPlanStepSectionsForTest = namedStepSections
+            }
+            #endif
             var baseToApply: NSDiffableDataSourceSnapshot<Section, Item>?
             var sectionSteps: [(section: Section, items: [Item])] = []
             measurePhase(.steps) {
@@ -1968,6 +1999,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
                 // changed earlier while its cell was off screen.
                 #if DEBUG
                 wholeListPassesForTest += 1
+                lastPlanStepSectionsForTest = 0
                 #endif
                 var snapshot = plan.snapshot
                 let waiting = redrawOnShow.map { Item.gallery($0) }.filter { snapshot.indexOfItem($0) != nil }
@@ -2112,6 +2144,12 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         pinnedAt = max(0, tabs[tab]?.offset ?? 0)
         openInterval = Signposts.signposter.beginInterval(Signposts.messagesGalleryOpen)
         UIView.transition(with: collectionView, duration: Motion.crossfadeDuration, options: [.transitionCrossDissolve, .allowUserInteraction]) {
+            let wantsGrid = tab == .media
+            if wantsGrid != (self.collectionView.collectionViewLayout === self.gridLayout) {
+                self.gridLayout.invalidateCaches()
+                self.collectionView.setCollectionViewLayout(wantsGrid ? self.gridLayout : self.makeLayout(), animated: false)
+                self.updateVisibleRowBackgrounds()
+            }
             self.apply(animated: false, openDeferred: false)
             self.collectionView.layoutIfNeeded()
             self.restoreOffset()
@@ -2351,24 +2389,125 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         .margins(.all, 0)
     }
 
+    @ViewBuilder
+    private static func rowContentView(for item: Item, state: ChatInfoState) -> some View {
+        switch item {
+        case .header: ChatInfoHeaderRow(state: state)
+        case .name: ChatInfoNameRow(state: state)
+        case .members: ChatInfoMembersRow(state: state)
+        case .mute: ChatInfoMuteRow(state: state)
+        case .hideMedia: ChatInfoHideMediaRow(state: state)
+        default: EmptyView()
+        }
+    }
+
+    private func rowSizingConfiguration(for item: Item, traits: UITraitCollection) -> any UIContentConfiguration {
+        let state = self.state
+        let dynamicTypeSize = SwiftUI.DynamicTypeSize(traits.preferredContentSizeCategory)
+        let horizontalSizeClass: UserInterfaceSizeClass? = switch traits.horizontalSizeClass {
+        case .compact: .compact
+        case .regular: .regular
+        default: nil
+        }
+        let verticalSizeClass: UserInterfaceSizeClass? = switch traits.verticalSizeClass {
+        case .compact: .compact
+        case .regular: .regular
+        default: nil
+        }
+        let legibilityWeight: SwiftUI.LegibilityWeight? = switch traits.legibilityWeight {
+        case .bold: .bold
+        case .regular: .regular
+        default: nil
+        }
+        let layoutDirection: SwiftUI.LayoutDirection? = switch traits.layoutDirection {
+        case .rightToLeft: .rightToLeft
+        case .leftToRight: .leftToRight
+        default: nil
+        }
+        return UIHostingConfiguration {
+            Self.rowContentView(for: item, state: state)
+                .transformEnvironment(\.dynamicTypeSize) { if let dynamicTypeSize { $0 = dynamicTypeSize } }
+                .transformEnvironment(\.horizontalSizeClass) { if let horizontalSizeClass { $0 = horizontalSizeClass } }
+                .transformEnvironment(\.verticalSizeClass) { if let verticalSizeClass { $0 = verticalSizeClass } }
+                .transformEnvironment(\.legibilityWeight) { if let legibilityWeight { $0 = legibilityWeight } }
+                .transformEnvironment(\.layoutDirection) { if let layoutDirection { $0 = layoutDirection } }
+        }
+        .margins(.horizontal, Spacing.l)
+    }
+
+    private func rowHorizontalInsets() -> (leading: CGFloat, trailing: CGFloat) {
+        let isRTL = traitCollection.layoutDirection == .rightToLeft
+        let insetLeading = isRTL ? collectionView.adjustedContentInset.right : collectionView.adjustedContentInset.left
+        let insetTrailing = isRTL ? collectionView.adjustedContentInset.left : collectionView.adjustedContentInset.right
+        let viewLeading = max(0, view.directionalLayoutMargins.leading - insetLeading)
+        let viewTrailing = max(0, view.directionalLayoutMargins.trailing - insetTrailing)
+        let listLeading = max(0, collectionView.directionalLayoutMargins.leading - insetLeading)
+        let listTrailing = max(0, collectionView.directionalLayoutMargins.trailing - insetTrailing)
+        return (max(viewLeading, listLeading, Spacing.l), max(viewTrailing, listTrailing, Spacing.l))
+    }
+
+    private func rowItems(in sectionIndex: Int, count: Int) -> [Item] {
+        guard count > 0 else { return [] }
+        var items: [Item] = []
+        items.reserveCapacity(count)
+        for item in 0..<count {
+            if let identifier = dataSource.itemIdentifier(for: IndexPath(item: item, section: sectionIndex)) {
+                items.append(identifier)
+            }
+        }
+        return items
+    }
+
+    private func rowHeights(in sectionIndex: Int, count: Int, width: CGFloat, insets: NSDirectionalEdgeInsets) -> [CGFloat] {
+        let items = rowItems(in: sectionIndex, count: count)
+        let itemWidth = max(0, width - insets.leading - insets.trailing)
+        let traits = traitCollection
+        let compactHeader = state.compactHeader
+        return items.map { item in
+            galleryHeights.rowHeight(
+                for: item,
+                compactHeader: compactHeader,
+                width: itemWidth,
+                traits: traits,
+                minimumHeight: item == .header ? 1 : Metrics.tapTarget
+            ) {
+                rowSizingConfiguration(for: item, traits: traits)
+            }
+        }
+    }
+
+    private func configureRowBackground(_ cell: UICollectionViewListCell, item: Item) {
+        if item == .header || collectionView.collectionViewLayout === gridLayout {
+            cell.backgroundConfiguration = .clear()
+        } else {
+            var background = UIBackgroundConfiguration.listCell()
+            background.backgroundColor = Palette.paperCard
+            cell.backgroundConfiguration = background
+        }
+    }
+
+    private func updateVisibleRowBackgrounds() {
+        for indexPath in collectionView.indexPathsForVisibleItems {
+            guard let cell = collectionView.cellForItem(at: indexPath) as? UICollectionViewListCell,
+                  let item = dataSource.itemIdentifier(for: indexPath) else { continue }
+            switch item {
+            case .header, .name, .members, .mute, .hideMedia:
+                configureRowBackground(cell, item: item)
+            default:
+                break
+            }
+        }
+    }
+
     // MARK: Cells
 
     private func makeDataSource() {
         let row = UICollectionView.CellRegistration<UICollectionViewListCell, Item> { [weak self] cell, _, item in
             guard let self else { return }
             let state = self.state
-            var background = UIBackgroundConfiguration.listCell()
-            background.backgroundColor = item == .header ? .clear : Palette.paperCard
-            cell.backgroundConfiguration = background
+            self.configureRowBackground(cell, item: item)
             cell.contentConfiguration = UIHostingConfiguration {
-                switch item {
-                case .header: ChatInfoHeaderRow(state: state)
-                case .name: ChatInfoNameRow(state: state)
-                case .members: ChatInfoMembersRow(state: state)
-                case .mute: ChatInfoMuteRow(state: state)
-                case .hideMedia: ChatInfoHideMediaRow(state: state)
-                default: EmptyView()
-                }
+                Self.rowContentView(for: item, state: state)
             }
             .margins(.horizontal, Spacing.l)
         }
@@ -2702,9 +2841,17 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             }
         }
         // A link row kept by UIKit whose decode had stopped or skipped while covered asks again.
-        if let cell = cell as? UICollectionViewListCell, case .gallery(let id)? = dataSource.itemIdentifier(for: indexPath),
-           let item = byID[id], needsLinkPicture(item) {
-            configureLine(cell, item)
+        if let cell = cell as? UICollectionViewListCell, let item = dataSource.itemIdentifier(for: indexPath) {
+            switch item {
+            case .header, .name, .members, .mute, .hideMedia:
+                configureRowBackground(cell, item: item)
+            case .gallery(let id):
+                if let galleryItem = byID[id], needsLinkPicture(galleryItem) {
+                    configureLine(cell, galleryItem)
+                }
+            default:
+                break
+            }
         }
         // Changed while its cell was prepared off screen (`redraw`): drawn as it is now.
         if !redrawOnShow.isEmpty, case .gallery(let id)? = dataSource.itemIdentifier(for: indexPath), redrawOnShow.remove(id) != nil, let item = byID[id] {
@@ -3695,6 +3842,9 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     /// Of each apply, the list's own part (the sections or the snapshot handed to the list), and
     /// whether it went section by section.
     private(set) var listAppliesForTest: [(cost: Duration, bySection: Bool)] = []
+    /// Distinct sections named by the applied `steps` of the most recent non-empty incremental
+    /// apply (0 after a whole-snapshot or empty apply).
+    private(set) var lastPlanStepSectionsForTest = 0
     /// Wall time from scheduling a deferred viewer open at the end of an apply to when
     /// `openDeferredIfReady()` runs on the next main-queue turn.
     private(set) var deferredOpenLagForTest: Duration?
@@ -3781,6 +3931,89 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         }
     }
     #endif
+}
+
+extension ChatInfoViewController: ChatGalleryGridLayoutDelegate {
+    private nonisolated struct StatusSectionVersion: Hashable, Sendable {
+        var count: Int
+        var item: Item?
+    }
+
+    private nonisolated struct RowSectionVersion: Hashable, Sendable {
+        var items: [Item]
+        var compactHeader: Bool
+        var leadingKey: Int
+        var trailingKey: Int
+    }
+
+    func gridLayout(_ layout: ChatGalleryGridLayout, sectionKeyFor sectionIndex: Int) -> ChatGalleryGridLayout.SectionKey? {
+        guard let section = dataSource?.sectionIdentifier(for: sectionIndex) else { return nil }
+        let count = collectionView.numberOfItems(inSection: sectionIndex)
+        switch section {
+        case .pinned, .month, .tabs:
+            return ChatGalleryGridLayout.SectionKey(id: section, version: count)
+        case .status, .coverRow:
+            let first = count > 0 ? dataSource.itemIdentifier(for: IndexPath(item: 0, section: sectionIndex)) : nil
+            return ChatGalleryGridLayout.SectionKey(id: section, version: StatusSectionVersion(count: count, item: first))
+        case .header, .group, .settings:
+            let items = rowItems(in: sectionIndex, count: count)
+            let margins = rowHorizontalInsets()
+            let version = RowSectionVersion(
+                items: items,
+                compactHeader: section == .header && state.compactHeader,
+                leadingKey: Int((margins.leading * 100).rounded()),
+                trailingKey: Int((margins.trailing * 100).rounded())
+            )
+            return ChatGalleryGridLayout.SectionKey(id: section, version: version)
+        }
+    }
+
+    func gridLayout(_ layout: ChatGalleryGridLayout, specForSection sectionIndex: Int, width: CGFloat) -> ChatGalleryGridLayout.Spec {
+        guard let section = dataSource?.sectionIdentifier(for: sectionIndex) else { return .empty }
+        let count = collectionView.numberOfItems(inSection: sectionIndex)
+        switch section {
+        case .header:
+            guard count > 0 else { return .empty }
+            let margins = rowHorizontalInsets()
+            lastRowMargins = margins
+            let insets = NSDirectionalEdgeInsets(top: 0, leading: margins.leading, bottom: 0, trailing: margins.trailing)
+            let heights = rowHeights(in: sectionIndex, count: count, width: width, insets: insets)
+            return .rows(heights: heights, card: false, separators: false, insets: insets)
+        case .group, .settings:
+            guard count > 0 else { return .empty }
+            let margins = rowHorizontalInsets()
+            lastRowMargins = margins
+            let insets = NSDirectionalEdgeInsets(
+                top: Spacing.m, leading: margins.leading, bottom: section == .settings ? Spacing.m : 0, trailing: margins.trailing
+            )
+            let heights = rowHeights(in: sectionIndex, count: count, width: width, insets: insets)
+            return .rows(heights: heights, card: true, separators: true, insets: insets)
+        case .tabs:
+            guard count > 0 else { return .empty }
+            return .fixed(height: ChatGalleryTabsBar.height, insets: .zero)
+        case .status, .coverRow:
+            guard count > 0, let item = dataSource.itemIdentifier(for: IndexPath(item: 0, section: sectionIndex)) else {
+                return .empty
+            }
+            let insets: NSDirectionalEdgeInsets = section == .status
+                ? NSDirectionalEdgeInsets(top: Spacing.xl * 2, leading: Spacing.l, bottom: Spacing.xl * 2, trailing: Spacing.l)
+                : NSDirectionalEdgeInsets(top: Spacing.s, leading: Spacing.l, bottom: Spacing.m, trailing: Spacing.l)
+            let itemWidth = max(0, width - insets.leading - insets.trailing)
+            let traits = traitCollection
+            let height = galleryHeights.statusHeight(for: item, width: itemWidth, traits: traits) {
+                statusSizingConfiguration(for: item, traits: traits)
+            }
+            return .fixed(height: height, insets: insets)
+        case .pinned, .month:
+            guard count > 0 else { return .empty }
+            let columns = ChatGalleryRules.columns(forWidth: width)
+            let rawSide: CGFloat = ChatGalleryRules.tileSide(forWidth: width, columns: columns)
+            let side = max(1, rawSide)
+            let gap = CGFloat(FixedChoices.messagesGalleryTileGap)
+            let headerHeight = galleryHeights.headerHeight(for: section, width: width, traits: traitCollection)
+            return .grid(count: count, side: side, columns: columns, gap: gap, headerHeight: headerHeight, bottomInset: Spacing.s)
+        }
+    }
 }
 
 /// One answer from the gate to a caller that waits: given once, and no when the action is
@@ -4050,14 +4283,15 @@ final class ChatGalleryNotice {
 
 // MARK: - Measured heights
 
-/// Measured `.absolute` heights for the media gallery's section headers and `.status`/`.coverRow`
-/// items, cached per (kind, text/item, width, preferredContentSizeCategory) so compositional
-/// layout stays off its estimated solver during gallery landings.
+/// Measured `.absolute` heights for the media gallery's section headers, `.status`/`.coverRow`
+/// items, and Info's list rows, cached per (kind, text/item, width, preferredContentSizeCategory)
+/// so neither layout depends on an estimated solver during gallery landings.
 @MainActor
 final class ChatGalleryHeightCache {
     nonisolated enum Kind: Hashable, Sendable {
         case header(String)
         case status(ChatInfoViewController.Item)
+        case row(ChatInfoViewController.Item, compactHeader: Bool)
     }
 
     nonisolated struct Key: Hashable, Sendable {
@@ -4120,6 +4354,29 @@ final class ChatGalleryHeightCache {
         return measured
     }
 
+    func rowHeight(
+        for item: ChatInfoViewController.Item,
+        compactHeader: Bool,
+        width: CGFloat,
+        traits: UITraitCollection,
+        minimumHeight: CGFloat = 1,
+        content: () -> any UIContentConfiguration
+    ) -> CGFloat {
+        guard width > 0 else { return max(1, minimumHeight) }
+        let key = Key(
+            kind: .row(item, compactHeader: item == .header && compactHeader),
+            widthKey: Self.widthKey(width),
+            category: traits.preferredContentSizeCategory
+        )
+        if let cached = heights[key] { return cached }
+        let measured = max(minimumHeight, measureRow(width: width, traits: traits, content: content))
+        if heights.count >= FixedChoices.messagesGalleryHeightCacheLimit {
+            heights.removeAll(keepingCapacity: true)
+        }
+        heights[key] = measured
+        return measured
+    }
+
     private static func widthKey(_ width: CGFloat) -> Int {
         Int((width * 100).rounded())
     }
@@ -4156,6 +4413,30 @@ final class ChatGalleryHeightCache {
         var measured: CGFloat = 0
         traits.performAsCurrent {
             cell.contentConfiguration = content()
+            cell.updateTraitsIfNeeded()
+            cell.bounds = CGRect(x: 0, y: 0, width: width, height: UIView.layoutFittingCompressedSize.height)
+            let size = cell.systemLayoutSizeFitting(
+                CGSize(width: width, height: UIView.layoutFittingCompressedSize.height),
+                withHorizontalFittingPriority: .required,
+                verticalFittingPriority: .fittingSizeLevel
+            )
+            measured = size.height
+        }
+        return max(1, ceil(measured))
+    }
+
+    private func measureRow(
+        width: CGFloat,
+        traits: UITraitCollection,
+        content: () -> any UIContentConfiguration
+    ) -> CGFloat {
+        let cell = UICollectionViewListCell()
+        Self.applyTraits(traits, to: cell)
+        cell.updateTraitsIfNeeded()
+        var measured: CGFloat = 0
+        traits.performAsCurrent {
+            cell.contentConfiguration = content()
+            cell.backgroundConfiguration = .clear()
             cell.updateTraitsIfNeeded()
             cell.bounds = CGRect(x: 0, y: 0, width: width, height: UIView.layoutFittingCompressedSize.height)
             let size = cell.systemLayoutSizeFitting(

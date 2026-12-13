@@ -2509,6 +2509,101 @@ import UIKit
         #expect(cache.countForTest <= FixedChoices.messagesGalleryHeightCacheLimit)
     }
 
+    /// On a 2,400-item Media gallery, a page landing that appends an older month only recomputes
+    /// the changed/appended sections in `ChatGalleryGridLayout.prepare()` rather than
+    /// re-measuring every section in the collection view.
+    @MainActor @Test func theGridLayoutPreparesOnlyChangedSections() async throws {
+        let model = MessagesFixtureModel(.gallery)
+        let chat = MessagesFixtureModel.GalleryConversation.crew
+        let host = StubHost()
+        host.hidesMedia = false
+
+        try await withEmbeddedInfo(model, chat, host: host) { controller, _ in
+            controller.measuresLayoutForTest = true
+            let list = controller.collectionView!
+            let layout = try #require(list.collectionViewLayout as? ChatGalleryGridLayout, "Media tab uses ChatGalleryGridLayout")
+
+            // Load pages up to ~2,040 items, leaving the tail pages (bringing older months up to
+            // 2,400 items) to measure one landing at a time.
+            var pages = 0
+            while controller.listedForTest.count < 2_040 && !controller.tabAtEndForTest {
+                let before = controller.listedForTest.count
+                controller.view.layoutIfNeeded()
+                list.layoutIfNeeded()
+                list.contentOffset.y = max(0, list.contentSize.height - list.bounds.height)
+                list.layoutIfNeeded()
+                try await until(controller, "setup page joins", each: {
+                    controller.view.layoutIfNeeded()
+                    list.layoutIfNeeded()
+                }) {
+                    controller.listedForTest.count > before || controller.tabAtEndForTest
+                }
+                pages += 1
+                try #require(pages <= 40, "no more pages than the tab has")
+            }
+            try #require(!controller.tabAtEndForTest, "tail pages remain")
+
+            var appendedMonthLandings = 0
+            while !controller.tabAtEndForTest {
+                try await until(controller, "settled before next tail page", each: {
+                    controller.view.layoutIfNeeded()
+                    list.layoutIfNeeded()
+                }) {
+                    !controller.readingForTest && controller.pageReadsForTest == 0
+                        && !controller.listedForTest.contains { $0.media?.state == .loading }
+                }
+                let sectionsBefore = controller.sectionIdentifiersForTest
+                let monthsBefore = Set(controller.listedForTest.map { ChatGalleryRules.month(of: $0.date) })
+                let countBefore = controller.listedForTest.count
+                let measuredBefore = layout.sectionsMeasuredForTest
+
+                list.contentOffset.y = max(0, list.contentSize.height - list.bounds.height)
+                list.layoutIfNeeded()
+                try await until(controller, "tail page lands", each: {
+                    controller.view.layoutIfNeeded()
+                    list.layoutIfNeeded()
+                }) {
+                    (controller.listedForTest.count > countBefore || controller.tabAtEndForTest)
+                        && !controller.readingForTest && controller.pageReadsForTest == 0
+                }
+                controller.view.layoutIfNeeded()
+                list.layoutIfNeeded()
+
+                let monthsAfter = Set(controller.listedForTest.map { ChatGalleryRules.month(of: $0.date) })
+                let measured = layout.sectionsMeasuredForTest - measuredBefore
+                if monthsAfter.count > monthsBefore.count {
+                    appendedMonthLandings += 1
+                    let totalSections = controller.sectionIdentifiersForTest.count
+                    let stepSections = controller.lastPlanStepSectionsForTest
+                    #expect(sectionsBefore.count >= 15, "gallery already has many sections (\(sectionsBefore.count))")
+                    #expect(stepSections > 0, "landing applied incremental steps naming changed sections")
+                    #expect(measured > 0, "appending a month recomputed at least one section")
+                    #expect(
+                        measured <= stepSections + 2,
+                        "prepare() recomputed \(measured) sections on a month-appending landing (expected <= \(stepSections + 2) for \(stepSections) step sections of \(totalSections))"
+                    )
+                    #expect(
+                        measured < totalSections / 4,
+                        "prepare() recomputed \(measured) sections on a month-appending landing (expected < \(totalSections / 4) of \(totalSections))"
+                    )
+                    let lastSection = totalSections - 1
+                    let headerAttrs = list.layoutAttributesForSupplementaryElement(
+                        ofKind: UICollectionView.elementKindSectionHeader,
+                        at: IndexPath(item: 0, section: lastSection)
+                    )
+                    let itemAttrs = list.layoutAttributesForItem(at: IndexPath(item: 0, section: lastSection))
+                    #expect((headerAttrs?.frame.height ?? 0) > 0, "appended month header has non-zero height")
+                    #expect((itemAttrs?.frame.height ?? 0) > 0, "appended month first tile has non-zero height")
+                }
+                pages += 1
+                try #require(pages <= 40, "no more pages than the tab has")
+            }
+
+            #expect(controller.listedForTest.count >= 2_400, "all 2,400 media items loaded")
+            #expect(appendedMonthLandings >= 1, "measured at least one page landing that appended a month")
+        }
+    }
+
     /// A visit: Hide Media covers what carries media and marked messages, until Show All.
     @MainActor final class StubHost: ChatGalleryHost {
         struct NoteCall {

@@ -8,11 +8,17 @@ import UIKit
 /// The search sheet's scrolling rows and empty-tab Messages button (owner, 2026-12-13).
 @MainActor
 struct SearchSheetScrollTests {
-    /// A pan recognizer whose velocity can be driven in unit tests without a simulator touch.
+    /// A pan recognizer whose velocity and location can be driven in unit tests without a simulator touch.
     private final class StubPan: UIPanGestureRecognizer {
         var stubVelocity = CGPoint.zero
+        var stubLocation: (point: CGPoint, view: UIView)?
 
         override func velocity(in view: UIView?) -> CGPoint { stubVelocity }
+
+        override func location(in view: UIView?) -> CGPoint {
+            guard let stubLocation else { return super.location(in: view) }
+            return stubLocation.view.convert(stubLocation.point, to: view)
+        }
     }
 
     private func makeSuggestions(_ prefix: String, count: Int = FixedChoices.maxAddressBarSuggestions) -> [AddressBarSuggestion] {
@@ -85,8 +91,9 @@ struct SearchSheetScrollTests {
         }
     }
 
-    /// Pull-down-to-close only begins when the rows are at the top and the drag is downward; while
-    /// scrolled down, dragging down scrolls the rows back up instead of closing the sheet.
+    /// Pull-down-to-close from inside the rows only begins when the rows are at the top and the
+    /// drag is downward; while scrolled down, dragging inside the rows scrolls them back up, while
+    /// dragging from the grabber band still closes the sheet.
     @Test func pullDownPanOnlyBeginsAtTopOfRows() {
         let pan = StubPan()
         let (window, sheet) = makeSheet(cardHeight: 220, pan: pan)
@@ -96,12 +103,22 @@ struct SearchSheetScrollTests {
         sheet.applyPendingNow()
         window.layoutIfNeeded()
 
+        let rowsCenterInCard = sheet.content.convert(
+            CGPoint(x: sheet.rowsScroll.frame.midX, y: sheet.rowsScroll.frame.midY), to: sheet.card
+        )
+        let grabberInCard = CGPoint(x: sheet.card.bounds.midX, y: SearchSheet.fieldInset / 2)
+
+        pan.stubLocation = (rowsCenterInCard, sheet.card)
         pan.stubVelocity = CGPoint(x: 0, y: 400)
         #expect(sheet.gestureRecognizerShouldBegin(pan), "downward drag at top closes the sheet")
 
         sheet.rowsScroll.contentOffset = CGPoint(x: 0, y: 48)
         #expect(!sheet.gestureRecognizerShouldBegin(pan), "downward drag while scrolled must scroll rows, not close")
 
+        pan.stubLocation = (grabberInCard, sheet.card)
+        #expect(sheet.gestureRecognizerShouldBegin(pan), "downward drag from grabber band closes even while rows are scrolled")
+
+        pan.stubLocation = (rowsCenterInCard, sheet.card)
         sheet.rowsScroll.contentOffset = .zero
         pan.stubVelocity = CGPoint(x: 0, y: -400)
         #expect(!sheet.gestureRecognizerShouldBegin(pan), "upward drag scrolls rows")
@@ -147,6 +164,11 @@ struct SearchSheetScrollTests {
             wantsMessages: true, messagesWidth: messages, cancelWidth: cancel, available: messages - 10
         )
         #expect(!neither.showsMessages && !neither.showsCancel)
+
+        let cancelFallback = SearchSheetGeometry.dropdownTrailing(
+            wantsMessages: true, messagesWidth: messages, cancelWidth: messages - 12, available: messages - 10
+        )
+        #expect(!cancelFallback.showsMessages && cancelFallback.showsCancel)
 
         let (window, sheet) = makeSheet(
             style: .dropdown, showsCancel: neither.showsCancel, showsMessages: neither.showsMessages

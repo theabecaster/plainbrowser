@@ -77,7 +77,7 @@ extension BrowserViewController {
     /// wins and the button cannot show what is not there (owner, 2026-12-09).
     func messagesEntryTapped(source: String, cause: PaneCause) {
         Signposts.signposter.emitEvent(Signposts.messagesEntry, "\(source, privacy: .public)")
-        if source == "bar", isMessagesOpen {
+        if source == "bar" || source == "search", isMessagesOpen {
             if messagesShowsInPane { closeSidePane(animated: true, cause: cause) } else { hideMessagesSurface(animated: true, cause: cause) }
             return
         }

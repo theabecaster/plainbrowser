@@ -440,6 +440,10 @@ final class SearchSheet: UIView, UIGestureRecognizerDelegate, UIScrollViewDelega
             x: Self.rowsInset, y: top, width: frame.width - 2 * Self.rowsInset, height: max(0, bottom - top)
         )
         if content.frame != area { content.frame = area }
+        if !isApplying {
+            content.layoutIfNeeded()
+            clampRowsOffset()
+        }
         setProgress(progress)
     }
 
@@ -453,6 +457,32 @@ final class SearchSheet: UIView, UIGestureRecognizerDelegate, UIScrollViewDelega
         rowsScroll.contentOffset.y <= -rowsScroll.adjustedContentInset.top + 0.5
     }
 
+    /// Keeps `rowsScroll.contentOffset.y` within its scrollable range, shifting leaving rows so
+    /// they stay put on screen.
+    private func clampRowsOffset() {
+        let topOffset = -rowsScroll.adjustedContentInset.top
+        let clamped = max(
+            topOffset,
+            min(
+                rowsScroll.contentOffset.y,
+                rowsScroll.contentSize.height - rowsScroll.bounds.height + rowsScroll.adjustedContentInset.bottom
+            )
+        )
+        setRowsOffset(clamped)
+    }
+
+    /// Sets `rowsScroll.contentOffset.y` programmatically and shifts `leavingRows` by the same delta
+    /// so rows still fading out stay where they were on screen.
+    private func setRowsOffset(_ newOffset: CGFloat) {
+        let oldOffset = rowsScroll.contentOffset.y
+        guard newOffset != oldOffset else { return }
+        rowsScroll.contentOffset = CGPoint(x: 0, y: newOffset)
+        let delta = newOffset - oldOffset
+        for row in leavingRows {
+            row.frame.origin.y += delta
+        }
+    }
+
     @objc private func panned() {
         onPan(pan)
     }
@@ -460,9 +490,10 @@ final class SearchSheet: UIView, UIGestureRecognizerDelegate, UIScrollViewDelega
     override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
         guard gestureRecognizer === pan else { return true }
         guard placement?.style == .sheet else { return false }
-        // Pull-to-close only starts at the top of the rows; while scrolled down, dragging down
-        // scrolls the rows back up instead.
-        guard isRowsAtTop else { return false }
+        // Pull-to-close from inside the rows only starts at the top; while scrolled down, dragging
+        // down scrolls the rows back up instead.
+        let inRows = rowsScroll.bounds.contains(pan.location(in: rowsScroll))
+        guard !inRows || isRowsAtTop else { return false }
         // A drag down, more down than sideways (the favorites scroll sideways).
         let velocity = pan.velocity(in: self)
         return velocity.y > 0 && velocity.y > abs(velocity.x)
@@ -497,10 +528,7 @@ final class SearchSheet: UIView, UIGestureRecognizerDelegate, UIScrollViewDelega
     /// Empties the list at once (the sheet has closed and is out of sight).
     func clear() {
         pending = nil
-        let topOffset = -rowsScroll.adjustedContentInset.top
-        if rowsScroll.contentOffset.y != topOffset {
-            rowsScroll.contentOffset = CGPoint(x: 0, y: topOffset)
-        }
+        setRowsOffset(-rowsScroll.adjustedContentInset.top)
         guard !current.isEmpty || favoritesShown else { return }
         current = []
         UIView.performWithoutAnimation { update([], showFavorites: false, animated: false) }
@@ -655,17 +683,9 @@ final class SearchSheet: UIView, UIGestureRecognizerDelegate, UIScrollViewDelega
             // Reset to the top only when the top row changes identity; never animate on keystrokes.
             let topOffset = -rowsScroll.adjustedContentInset.top
             if previousFirstID != nextFirstID {
-                if rowsScroll.contentOffset.y != topOffset {
-                    rowsScroll.contentOffset = CGPoint(x: 0, y: topOffset)
-                }
+                setRowsOffset(topOffset)
             } else {
-                let maxOffset = max(
-                    topOffset,
-                    rowsScroll.contentSize.height - rowsScroll.bounds.height + rowsScroll.adjustedContentInset.bottom
-                )
-                if rowsScroll.contentOffset.y > maxOffset {
-                    rowsScroll.contentOffset = CGPoint(x: 0, y: maxOffset)
-                }
+                clampRowsOffset()
             }
         }
         isApplying = false

@@ -282,7 +282,9 @@ extension MessagesEngine {
                     if self.pendingSwitch?.originKey == expectedKey { self.pendingSwitch = nil }
                     return nil
                 }
-                guard !self.sessionFileUnreadable, !self.pendingDeletesUnreadable, !self.pendingFolderEraseUnreadable, !self.localFilesUnreadable else {
+                guard !self.sessionFileUnreadable, !self.pendingDeletesUnreadable, !self.pendingFolderEraseUnreadable,
+                      !self.localFilesUnreadable, !self.pendingSignOutsUnreadable
+                else {
                     throw MessagesError.server(code: "keychain")
                 }
                 let storedAccount = self.current.stored.flatMap { ID16(uuidString: $0.accountID) }
@@ -599,7 +601,13 @@ extension MessagesEngine {
         let key = s.key
         // A reinstall's old session signs out first, so its entry reads as signed out and this
         // enrollment removes it instead of counting it (review, account minors).
-        if !pendingSignOutIDs().isEmpty { await retryPendingSignOut() }
+        let pendingSignOuts: [ID16]
+        do {
+            pendingSignOuts = try readPendingSignOutIDs()
+        } catch {
+            return (key, .failure(MessagesError.server(code: "keychain")))
+        }
+        if !pendingSignOuts.isEmpty { await retryPendingSignOut() }
         while let running = s.enrollTask {
             _ = try? await running.value
             if s.enrollTask == running { s.enrollTask = nil }
@@ -1823,11 +1831,31 @@ extension MessagesEngine {
             // settings, sealed under it as they go; the removal from the list, signed with it) gets a
             // copy in memory, for this launch only: quit before it went, and it is dropped with the
             // key. What is sealed already waits on disk with the sign-out, as any phone's.
-            let joinedKey = holdsJoinedKey() ? session.flatMap { ID16(uuidString: $0.accountID) }.flatMap(ownAccountKey) : nil
+            let joinedKey: AccountKey?
+            do {
+                if let account = session.flatMap({ ID16(uuidString: $0.accountID) }),
+                   let local = try usableLocalAccountKey(account),
+                   local.provenance == .joined
+                {
+                    joinedKey = try readOwnAccountKey(account)
+                } else {
+                    joinedKey = nil
+                }
+            } catch let error as MessagesError {
+                throw error
+            } catch {
+                throw MessagesError.server(code: "keychain")
+            }
             var leftovers: SignOutLeftovers?
             if held != nil {
                 await flushBeforeSignOut()
-                leftovers = await accountDataLeftovers()
+                do {
+                    leftovers = try await accountDataLeftovers()
+                } catch let error as MessagesError {
+                    throw error
+                } catch {
+                    throw MessagesError.server(code: "keychain")
+                }
             }
             // The session check, removal capture, planning, and erase all run atomically inside the
             // lifecycle gate so a sign-in overtaking Sign Out never has its new session erased
@@ -1906,7 +1934,12 @@ extension MessagesEngine {
         }
         try config.secrets.write(.signOutToken(id), raw)
         do {
-            var ids = try readPendingSignOutIDs()
+            var ids: [ID16]
+            do {
+                ids = try readPendingSignOutIDs()
+            } catch where Self.isCorruptPendingSignOuts(error) {
+                ids = try config.secrets.signOutTokenIDs()
+            }
             if !ids.contains(id) { ids.append(id) }
             try savePendingSignOutIDs(ids)
             return true
@@ -1975,36 +2008,54 @@ extension MessagesEngine {
     }
 
     /// The leftovers of this phone's account data, sealed; nil when everything went up.
-    func accountDataLeftovers() async -> SignOutLeftovers? {
-        guard let store, let own, let keys = accountDataKeys(), let key = ownAccountKey(own.account) else { return nil }
+    /// Throws on any unreadable photo, Keychain key, or SQLite settings/history read so Sign Out
+    /// aborts before erasing local data instead of dropping unsynced account data.
+    func accountDataLeftovers() async throws -> SignOutLeftovers? {
+        if storeOpenUnreadable || deviceKeyUnreadable {
+            throw MessagesError.server(code: "keychain")
+        }
+        guard let store, let own else { return nil }
+        guard let key = try readOwnAccountKey(own.account) else { return nil }
+        if let pinned = trust[own.account]?.head.list.accountKey, pinned != key.publicKey { return nil }
+        let keys: AccountData.Keys
+        if let cached = dataKeys, cached.account == own.account, cached.keyID == AccountData.keyID(accountKey: key.publicKey) {
+            keys = cached
+        } else {
+            let built = AccountData.Keys(key, account: own.account)
+            dataKeys = built
+            keys = built
+        }
         var left = SignOutLeftovers(account: own.account.uuidString)
         left.accountKey = key.publicKey.raw
         left.listVersion = trust[own.account]?.head.list.version
-        left.settings = await pendingSettings()
-        if !left.settings.isEmpty, let known = await knownSettings() { left.settingsKnown = Self.settingsData(known) }
-        let waiting = (try? await store.read { db in
+        left.settings = try await readPendingSettings()
+        if !left.settings.isEmpty, let known = try await readKnownSettings() {
+            left.settingsKnown = try JSONSerialization.data(withJSONObject: known, options: [.sortedKeys, .withoutEscapingSlashes])
+        }
+        let waiting = try await store.read { db in
             (
                 try Row.fetchAll(db, sql: "SELECT record_id, record FROM history_out ORDER BY created_at, record_id")
                     .map { (id: $0["record_id"] as Data, plain: $0["record"] as Data) },
                 try Data.fetchAll(db, sql: "SELECT record_id FROM history_forget")
             )
-        }) ?? ([], [])
+        }
         for row in waiting.0 {
             guard let record = HistoryRecord.parse(row.plain), let sealed = try? keys.sealRecord(record), sealed.id == row.id else { continue }
             left.records.append(.init(id: sealed.id, blob: sealed.blob))
         }
         left.forget = waiting.1
-        if let session, session.profilePending == .saved, let key = profileKey(own.account) {
+        if let session, session.profilePending == .saved {
+            let photo: Data?
             switch readOwnPhoto() {
-            case .loaded(let photo):
-                let profile = ProfileSeal.Profile(name: session.profileName, photo: photo, updatedAt: nowMs)
-                left.profile = try? ProfileSeal.seal(profile, accountKey: key, account: own.account)
+            case .loaded(let data):
+                photo = data
             case .absent:
-                let profile = ProfileSeal.Profile(name: session.profileName, photo: nil, updatedAt: nowMs)
-                left.profile = try? ProfileSeal.seal(profile, accountKey: key, account: own.account)
+                photo = nil
             case .unreadable:
-                break
+                throw CocoaError(.fileReadUnknown)
             }
+            let profile = ProfileSeal.Profile(name: session.profileName, photo: photo, updatedAt: nowMs)
+            left.profile = try ProfileSeal.seal(profile, accountKey: key, account: own.account)
         }
         return left.isEmpty ? nil : left
     }
@@ -2034,22 +2085,11 @@ extension MessagesEngine {
             leftoversReadFailuresRemaining -= 1
             throw CocoaError(.fileReadUnknown)
         }
-        let data: Data?
         if let url = leftoversURL(id) {
-            do {
-                data = try Data(contentsOf: url)
-            } catch {
-                if Self.isNoSuchFile(error) { return nil }
-                throw error
-            }
-        } else {
-            data = memoryLeftovers[id.hex]
+            return try FileRead.decode(SignOutLeftovers.self, at: url).valueOrAbsent()
         }
-        return data.flatMap { try? JSONDecoder().decode(SignOutLeftovers.self, from: $0) }
-    }
-
-    func loadLeftovers(_ id: ID16) -> SignOutLeftovers? {
-        (try? readLeftovers(id)) ?? nil
+        guard let data = memoryLeftovers[id.hex] else { return nil }
+        return try JSONDecoder().decode(SignOutLeftovers.self, from: data)
     }
 
     /// Sends a sign-out's leftovers with its token, forgets first. True when nothing is left to
@@ -2075,7 +2115,9 @@ extension MessagesEngine {
             // which left with Sign Out. What is sealed already may still go (below).
             do { key = try accountKeyMatching(made, account: account) } catch { return false } // locked: the next try
         } else {
-            guard let own = ownAccountKey(account) else { return true }
+            let own: AccountKey?
+            do { own = try readOwnAccountKey(account) } catch { return false } // locked: the next try
+            guard let own else { return true }
             key = own
         }
         guard let made = key?.publicKey ?? left.accountKey.flatMap(Bytes32.init) else { return true }
@@ -2093,7 +2135,18 @@ extension MessagesEngine {
         if key != nil, !left.settings.isEmpty || left.profile != nil {
             do {
                 let answer: Wire.DevicesResponse = try await api.call("GET", "/v1/accounts/\(account.uuidString)/devices", token: token)
-                let head = try? answer.list?.parsed()
+                let head: SignedDeviceList?
+                if let wireList = answer.list {
+                    do {
+                        head = try wireList.parsed()
+                    } catch {
+                        // A device list that could not be parsed is not proof the key was replaced:
+                        // keep settings and profile for the next try.
+                        return false
+                    }
+                } else {
+                    head = nil
+                }
                 // A list signed by another key, older than the one this phone last trusted under
                 // this key, is a replay: it proves nothing, so everything waits for the next try
                 // (review adv14). Files from before the version was kept compare nothing.
@@ -2179,17 +2232,17 @@ extension MessagesEngine {
         return true
     }
 
-    /// Reads the pending sign-out list, throwing on I/O errors so an unreadable `signouts.json` is
-    /// never treated as empty (malformed JSON reads as empty and is reconciled from durable
-    /// `.signOutToken` items).
+    /// Reads the pending sign-out list, throwing on I/O errors or decode/malformed-JSON errors so
+    /// an unreadable or corrupt `signouts.json` is never treated as absent or empty.
     func readPendingSignOutIDs() throws -> [ID16] {
         guard let directory = config.directory else { return memorySignOuts.compactMap { Hex.decode($0).flatMap(ID16.init) } }
         return try PendingSignOuts.readChecked(in: directory)
     }
 
-    /// The sign-outs not confirmed yet; their tokens are Keychain items (`PendingSignOuts`).
-    func pendingSignOutIDs() -> [ID16] {
-        (try? readPendingSignOutIDs()) ?? []
+    private nonisolated static func isCorruptPendingSignOuts(_ error: any Error) -> Bool {
+        if error is DecodingError { return true }
+        if let cocoa = error as? CocoaError, cocoa.code == .fileReadCorruptFile { return true }
+        return false
     }
 
     private func savePendingSignOutIDs(_ ids: [ID16]) throws {
@@ -2261,7 +2314,21 @@ extension MessagesEngine {
     private func signOutPendingTokens() async {
         // A Start Fresh of a signed-out session still on its way finishes first: its answer
         // decides what is unresolved.
-        let unresolved = accountsWaitingForSignOut().contains { (try? config.secrets.read(.pendingAccountKey($0))).flatMap { $0 } != nil }
+        let unresolved: Bool
+        do {
+            let waiting = try readAccountsWaitingForSignOut()
+            unresolved = try waiting.contains {
+                try config.secrets.readThreeWay(.pendingAccountKey($0)).valueOrAbsent() != nil
+            }
+        } catch {
+            // Unreadable `forget-local-key` or `.pendingAccountKey`: wait for any in-flight
+            // enrollment, then defer without running `.retryPending` or dropping local keys.
+            while let running = current.enrollTask {
+                _ = try? await running.value
+                if current.enrollTask == running { break }
+            }
+            return
+        }
         while unresolved, let running = current.enrollTask {
             _ = try? await running.value
             if current.enrollTask == running { break }
@@ -2995,7 +3062,12 @@ extension MessagesEngine {
             do { try config.secrets.delete(.signOutToken(id)) } catch { firstError = error }
             saveLeftovers(nil, id: id)
             do {
-                let remaining = try readPendingSignOutIDs().filter { $0 != id }
+                let remaining: [ID16]
+                do {
+                    remaining = try readPendingSignOutIDs().filter { $0 != id }
+                } catch where firstError == nil && Self.isCorruptPendingSignOuts(error) {
+                    remaining = try config.secrets.signOutTokenIDs().filter { $0 != id }
+                }
                 try savePendingSignOutIDs(remaining)
             } catch {
                 if firstError == nil { firstError = error }

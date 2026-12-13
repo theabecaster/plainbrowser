@@ -1005,11 +1005,6 @@ extension MessagesEngine {
         }.valueOrAbsent() ?? []
     }
 
-    /// The accounts whose keys wait here for a sign-out to reach the server.
-    func accountsWaitingForSignOut() -> [ID16] {
-        (try? readAccountsWaitingForSignOut()) ?? []
-    }
-
     /// A Start Fresh whose answer never came, or came after Sign Out, left a key only this phone
     /// holds, and the server's list may be signed by it. Before a sign-out ends the session that
     /// can ask, the list is read: a key that signs it goes to iCloud Keychain (no one else holds
@@ -1023,6 +1018,8 @@ extension MessagesEngine {
     /// Fresh can no longer land.
     func settleUnresolvedKeys(token: String) async -> Bool {
         guard let waiting = try? readAccountsWaitingForSignOut() else { return false }
+        guard !waiting.isEmpty else { return true }
+        guard (try? readPendingSignOutIDs()) != nil else { return false }
         for account in waiting where session?.accountID != account.uuidString {
             let pendingItem: (key: AccountKey, replaces: Bytes32?)?
             let local: LocalAccountKey?
@@ -1131,22 +1128,29 @@ extension MessagesEngine {
         try? promoteAccountKey(local.key, account: account, retiring: replaced)
     }
 
-    /// This device's account key: the one that signs the list it pinned, from iCloud Keychain or
-    /// its own copy (joined or made); without a pin, iCloud Keychain's, else its own.
-    func ownAccountKey(_ account: ID16) -> AccountKey? {
-        let local = (try? usableLocalAccountKey(account)).flatMap { $0 }?.key
+    /// This device's account key, propagating Keychain read errors so callers making destructive
+    /// decisions (such as Sign Out leftovers capture or flushing legacy leftovers) never treat an
+    /// unreadable Keychain as an absent key.
+    func readOwnAccountKey(_ account: ID16) throws -> AccountKey? {
+        let local = try usableLocalAccountKey(account)?.key
         if let pinned = trust[account]?.head.list.accountKey {
-            if let synced = (try? config.secrets.accountKey(account, signing: pinned)).flatMap({ $0 }) { return synced }
+            if let synced = try config.secrets.accountKey(account, signing: pinned) { return synced }
             if local?.publicKey == pinned { return local }
         }
         // No pin: this device's own, else the only key iCloud Keychain holds, else (it holds
         // none) the older builds' single item. Several and no pin: no guess, since one may be
         // retired.
-        let synced = (try? config.secrets.accountKeys(account)) ?? []
+        let synced = try config.secrets.accountKeys(account)
         if let local { return local }
         if synced.count == 1 { return synced[0] }
         guard synced.isEmpty else { return nil }
-        return (try? config.secrets.read(.accountKey(account))).flatMap { $0 }.flatMap { try? AccountKey(seed: $0) }
+        return try config.secrets.readThreeWay(.accountKey(account), decode: { try AccountKey(seed: $0) }).valueOrAbsent()
+    }
+
+    /// This device's account key: the one that signs the list it pinned, from iCloud Keychain or
+    /// its own copy (joined or made); without a pin, iCloud Keychain's, else its own.
+    func ownAccountKey(_ account: ID16) -> AccountKey? {
+        (try? readOwnAccountKey(account)) ?? nil
     }
 
     /// This device's account key that signs `wanted`: the iCloud Keychain copy or this device's

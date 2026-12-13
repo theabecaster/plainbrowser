@@ -269,7 +269,8 @@ struct NewDeviceJoinTests {
         try await eventually("signed out") { await phone.probe.account == .signedOut }
         for path in ["/v1/account/settings", "/v1/auth", "/v1/devices"] { await server.fail(path, times: 0) }
         await phone.engine.retryPendingSignOut()
-        #expect(await phone.engine.pendingSignOutIDs().isEmpty)
+        let pending = try await phone.engine.readPendingSignOutIDs()
+        #expect(pending.isEmpty)
         let blob = try #require(await server.settings["ana"]?.blob)
         guard case .plaintext(let json) = AccountData.Keys(current, account: account).openSettings(blob) else {
             Issue.record("the change went up under a retired key")
@@ -1408,7 +1409,8 @@ struct NewDeviceJoinTests {
         await server.hideList(of: "ana")
         await new.engine.retryPendingSignOut()
         #expect(await server.history["ana"]?.isEmpty == false, "a hidden list cost the history")
-        #expect(await new.engine.pendingSignOutIDs().isEmpty)
+        let pendingAfterHidden = try await new.engine.readPendingSignOutIDs()
+        #expect(pendingAfterHidden.isEmpty)
     }
 
     /// Allow's answer is lost after the server took it: the new phone sets up all the same. Try
@@ -1605,7 +1607,8 @@ struct NewDeviceJoinTests {
         let new = try await joinedPhoneSignedOutOffline(server, directory: directory)
         await new.engine.retryPendingSignOut()
         #expect(await server.history["ana"]?.isEmpty == false, "the history went with the key")
-        #expect(await new.engine.pendingSignOutIDs().isEmpty)
+        let pendingJoined = try await new.engine.readPendingSignOutIDs()
+        #expect(pendingJoined.isEmpty)
     }
 
     /// The same offline sign-out, then the upload's answer cannot be read (a 200 whose body is
@@ -1618,10 +1621,12 @@ struct NewDeviceJoinTests {
         let new = try await joinedPhoneSignedOutOffline(server, directory: directory)
         await server.garble("POST /v1/history/records", times: 1)
         await new.engine.retryPendingSignOut()
-        #expect(await new.engine.pendingSignOutIDs().isEmpty == false, "the sign-out ended on an unreadable answer, its records dropped")
+        let pendingAfterGarble = try await new.engine.readPendingSignOutIDs()
+        #expect(pendingAfterGarble.isEmpty == false, "the sign-out ended on an unreadable answer, its records dropped")
         await new.engine.retryPendingSignOut()
         #expect(await server.history["ana"]?.isEmpty == false, "the history went with the key")
-        #expect(await new.engine.pendingSignOutIDs().isEmpty)
+        let pendingAfterRecovery = try await new.engine.readPendingSignOutIDs()
+        #expect(pendingAfterRecovery.isEmpty)
     }
 
     /// The same offline sign-out, then the server wants a newer build (426, review final24): no
@@ -1634,7 +1639,8 @@ struct NewDeviceJoinTests {
         await server.refuse("POST /v1/history/records", times: 1, status: 426, code: "upgrade_required")
         await new.engine.retryPendingSignOut()
         #expect(await server.history["ana"]?.isEmpty ?? true)
-        #expect(await new.engine.pendingSignOutIDs().isEmpty == false, "a 426 ended the sign-out, its records dropped")
+        let pendingAfter426 = try await new.engine.readPendingSignOutIDs()
+        #expect(pendingAfter426.isEmpty == false, "a 426 ended the sign-out, its records dropped")
         // Plain updated: a new process on the same folder and Keychain.
         await new.engine.setActive(false)
         await new.probe.stop()
@@ -1643,7 +1649,8 @@ struct NewDeviceJoinTests {
         )
         await updated.engine.retryPendingSignOut()
         #expect(await server.history["ana"]?.isEmpty == false, "the history went with the key")
-        #expect(await updated.engine.pendingSignOutIDs().isEmpty)
+        let pendingUpdated = try await updated.engine.readPendingSignOutIDs()
+        #expect(pendingUpdated.isEmpty)
         await updated.probe.stop()
     }
 
@@ -1703,7 +1710,8 @@ struct NewDeviceJoinTests {
         await server.showList(of: "ana", shown)
         await new.engine.retryPendingSignOut()
         #expect(await server.history["ana"]?.isEmpty == false, "a made-up list dropped the history")
-        #expect(await new.engine.pendingSignOutIDs().isEmpty)
+        let pendingMadeUp = try await new.engine.readPendingSignOutIDs()
+        #expect(pendingMadeUp.isEmpty)
     }
 
     /// A phone that made the account's second key signs out offline with a setting still to go
@@ -1732,10 +1740,12 @@ struct NewDeviceJoinTests {
         // The first key's list, shown again.
         await server.restoreList(of: "ana", shown: true)
         await starter.engine.retryPendingSignOut()
-        #expect(await starter.engine.pendingSignOutIDs().isEmpty == false, "a replayed list ended the sign-out, its setting dropped")
+        let pendingReplayed = try await starter.engine.readPendingSignOutIDs()
+        #expect(pendingReplayed.isEmpty == false, "a replayed list ended the sign-out, its setting dropped")
         await server.showRealList(of: "ana")
         await starter.engine.retryPendingSignOut()
-        #expect(await starter.engine.pendingSignOutIDs().isEmpty)
+        let pendingReal = try await starter.engine.readPendingSignOutIDs()
+        #expect(pendingReal.isEmpty)
     }
 
     /// Records a phone accepted and has not sent up yet.
@@ -1937,11 +1947,17 @@ struct NewDeviceJoinTests {
         try await eventually("ready") { await new.probe.account.isReady }
         let account = try #require(ID16(uuidString: await new.accountID))
         let item = SecretItem.localAccountKey(account)
+        // While `.localAccountKey` cannot be read, Sign Out aborts before erasing (round 12).
         new.secrets.refusesRead = { $0 == item }
         new.secrets.refusesDelete = { $0 == item }
+        await #expect(throws: MessagesError.server(code: "keychain")) {
+            try await new.engine.signOut()
+        }
+        #expect(try new.secrets.read(.session) != nil, "unreadable local key must not commit sign-out")
+        // Once readable, a refused delete still writes `forget-joined-key` and keeps the key until unlock.
+        new.secrets.refusesRead = nil
         try await new.engine.signOut()
         await new.engine.leavingTask?.value
-        new.secrets.refusesRead = nil
         new.secrets.refusesDelete = nil
         #expect(try new.secrets.read(.session) == nil, "the token stayed")
         #expect(try new.secrets.read(item) != nil, "a locked phone deleted the key")

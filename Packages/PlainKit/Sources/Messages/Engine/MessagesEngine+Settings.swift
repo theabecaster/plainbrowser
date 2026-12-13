@@ -117,10 +117,14 @@ extension MessagesEngine {
         (try? JSONSerialization.data(withJSONObject: record, options: [.sortedKeys, .withoutEscapingSlashes])) ?? Data("{}".utf8)
     }
 
-    func pendingSettings() async -> [SettingsOp] {
+    func readPendingSettings() async throws -> [SettingsOp] {
         guard let store else { return [] }
-        let data = try? await store.read { db in try db.engineValue("settings.pending") }
-        return (data ?? nil).flatMap { try? JSONDecoder().decode([SettingsOp].self, from: $0) } ?? []
+        guard let data = try await store.read({ db in try db.engineValue("settings.pending") }) else { return [] }
+        return try JSONDecoder().decode([SettingsOp].self, from: data)
+    }
+
+    func pendingSettings() async -> [SettingsOp] {
+        (try? await readPendingSettings()) ?? []
     }
 
     // MARK: Local changes
@@ -415,6 +419,20 @@ extension MessagesEngine {
     private func knownGeneration() async -> UInt64 {
         guard let last = await knownSettings() else { return 0 }
         return Self.generation(last)
+    }
+
+    /// The record as this device last applied it, throwing on store read or JSON decode failure
+    /// so destructive callers (such as Sign Out leftovers capture) never treat an unreadable record
+    /// as absent.
+    func readKnownSettings() async throws -> [String: Any]? {
+        if let lastSettings { return lastSettings }
+        guard let store else { return nil }
+        guard let data = try await store.read({ db in try db.engineValue("settings.record") }) else { return nil }
+        guard let record = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        lastSettings = record
+        return record
     }
 
     /// The record as this device last applied it.

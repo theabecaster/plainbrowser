@@ -1381,7 +1381,8 @@ import Testing
         await ana2.engine.retryPendingSignOut()
         try await eventually("pinned on ana1") { await ana1.probe.conversations.first { $0.id == chat }?.isPinned == true }
         #expect(await server.signedOut.contains(ana2Device))
-        #expect(await ana2.engine.pendingSignOutIDs().isEmpty)
+        let pending = try await ana2.engine.readPendingSignOutIDs()
+        #expect(pending.isEmpty)
         await stop(ana1, ana2, ben)
     }
 
@@ -1848,7 +1849,10 @@ import Testing
         try await eventually("signed out") { await ana2.probe.account == .signedOut }
         await running.value
         await ana2.engine.retryPendingSignOut()
-        try await eventually("the sign-out completed") { await ana2.engine.pendingSignOutIDs().isEmpty }
+        try await eventually("the sign-out completed") {
+            let pending = try? await ana2.engine.readPendingSignOutIDs()
+            return pending?.isEmpty == true
+        }
         await stop(ana1, ana2, ben)
     }
 

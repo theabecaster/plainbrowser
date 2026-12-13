@@ -174,7 +174,7 @@ import Testing
         await server.fail("/v1/devices/me/push", times: 3)
         await signOut(phone)
         try await eventually("signed out") { await phone.probe.account == .signedOut }
-        let ids = await phone.engine.pendingSignOutIDs()
+        let ids = try await phone.engine.readPendingSignOutIDs()
         #expect(ids.count == 1)
         let id = try #require(ids.first)
         #expect(try phone.secrets.read(.signOutToken(id)) != nil)
@@ -186,7 +186,10 @@ import Testing
         #expect(try phone.secrets.read(.signOutToken(id)) != nil)
 
         await phone.engine.setActive(true)
-        try await eventually("confirmed") { await phone.engine.pendingSignOutIDs().isEmpty }
+        try await eventually("confirmed") {
+            let pending = try? await phone.engine.readPendingSignOutIDs()
+            return pending?.isEmpty == true
+        }
         #expect(try phone.secrets.read(.signOutToken(id)) == nil)
         #expect(await server.count("DELETE /v1/devices/me/push") == 5)
         #expect(await server.count("POST /v1/auth/sign-out") == 2)
@@ -523,11 +526,13 @@ import Testing
         let erasedFirst = (try? await eventually("erased while the server waits", seconds: 3) { await phone.probe.account == .signedOut }) != nil
         #expect(erasedFirst)
         #expect(await phone.engine.store == nil)
-        #expect(await phone.engine.pendingSignOutIDs().count == 1)
+        let pendingBeforeRelease = try await phone.engine.readPendingSignOutIDs()
+        #expect(pendingBeforeRelease.count == 1)
         await server.release("/v1/devices/me/push")
         await leaving.value
         await phone.engine.leavingTask?.value
-        #expect(await phone.engine.pendingSignOutIDs().isEmpty)
+        let pendingAfterRelease = try await phone.engine.readPendingSignOutIDs()
+        #expect(pendingAfterRelease.isEmpty)
         #expect(await server.exact("POST /v1/auth/sign-out") == 1)
     }
 
@@ -551,7 +556,10 @@ import Testing
         await after.engine.setActive(true)
         try await eventually("signed out") { await after.probe.account == .signedOut }
         #expect(!FileManager.default.fileExists(atPath: directory.appending(path: "messages.sqlite").path))
-        try await eventually("the server heard") { await after.engine.pendingSignOutIDs().isEmpty }
+        try await eventually("the server heard") {
+            let pending = try? await after.engine.readPendingSignOutIDs()
+            return pending?.isEmpty == true
+        }
         #expect(await server.exact("POST /v1/auth/sign-out") == 1)
         await after.engine.setActive(false)
     }
@@ -590,7 +598,8 @@ import Testing
         // Fault clears; pending retry confirms on the server and erases locally before dropping pending.
         secrets.refusesListing = nil
         await recovered.engine.retryPendingSignOut()
-        #expect(await recovered.engine.pendingSignOutIDs().isEmpty)
+        let recoveredPending = try await recovered.engine.readPendingSignOutIDs()
+        #expect(recoveredPending.isEmpty)
         #expect(await server.exact("POST /v1/auth/sign-out") == 1)
         try await recovered.engine.closeForTest()
 
@@ -604,7 +613,8 @@ import Testing
         #expect(!FileManager.default.fileExists(atPath: sessionFile.path), "session.json remained after interrupted Sign Out")
         #expect(!FileManager.default.fileExists(atPath: storeFile.path), "messages.sqlite remained after interrupted Sign Out")
         #expect(try secrets.read(.session) == nil, "session token remained after interrupted Sign Out")
-        #expect(await after.engine.pendingSignOutIDs().isEmpty)
+        let afterPending = try await after.engine.readPendingSignOutIDs()
+        #expect(afterPending.isEmpty)
         #expect(await server.exact("POST /v1/auth/sign-out") == 1)
         try await after.engine.closeForTest()
     }
@@ -693,13 +703,15 @@ import Testing
         let newStore = try #require(await recovered.engine.store)
         let marker = try await newStore.read { db in try db.engineValue("test.interruptedSignOutMarker") }
         #expect(marker == nil, "old Messages store data survived same-account sign-in after interrupted Sign Out")
-        #expect(await recovered.engine.pendingSignOutIDs() == [id])
+        let pendingBeforeRetry = try await recovered.engine.readPendingSignOutIDs()
+        #expect(pendingBeforeRetry == [id])
         #expect(await server.exact("POST /v1/auth/sign-out") == 0)
 
         // Later, once the network allows it, the old token is signed out on the server exactly once.
         await server.fail("/v1/devices/me/push", times: 0)
         await recovered.engine.retryPendingSignOut()
-        #expect(await recovered.engine.pendingSignOutIDs().isEmpty)
+        let pendingAfterRetry = try await recovered.engine.readPendingSignOutIDs()
+        #expect(pendingAfterRetry.isEmpty)
         #expect(await server.exact("POST /v1/auth/sign-out") == 1)
         #expect(await recovered.probe.account.isReady)
         await recovered.engine.retryPendingSignOut()
@@ -813,7 +825,8 @@ import Testing
         #expect(await recovered.probe.sessionEnd == nil, "interrupted Sign Out recovery falsely emitted a session-end notice")
         #expect(!FileManager.default.fileExists(atPath: sessionFile.path))
         #expect(!FileManager.default.fileExists(atPath: storeFile.path))
-        #expect(await recovered.engine.pendingSignOutIDs() == [id])
+        let offlinePending = try await recovered.engine.readPendingSignOutIDs()
+        #expect(offlinePending == [id])
         try await recovered.engine.closeForTest()
     }
 
@@ -824,9 +837,11 @@ import Testing
         try await phone.signUp(name: "ana", handle: "ana")
         await server.refuse("POST /v1/auth/sign-out", times: 1, status: 426, code: "upgrade_required")
         await signOut(phone)
-        #expect(await phone.engine.pendingSignOutIDs().count == 1)
+        let pendingAfter426 = try await phone.engine.readPendingSignOutIDs()
+        #expect(pendingAfter426.count == 1)
         await phone.engine.retryPendingSignOut()
-        #expect(await phone.engine.pendingSignOutIDs().isEmpty)
+        let pendingAfterRetry = try await phone.engine.readPendingSignOutIDs()
+        #expect(pendingAfterRetry.isEmpty)
         #expect(await server.exact("POST /v1/auth/sign-out") == 2)
     }
 
@@ -892,7 +907,8 @@ import Testing
         #expect(await server.exact("DELETE /v1/devices/me/push") == 2)
         #expect(await server.exact("POST /v1/auth/sign-out") == 1)
         #expect(try secrets.read(.signOutToken(id)) == nil)
-        #expect(await phone.engine.pendingSignOutIDs().isEmpty)
+        let finalPending = try await phone.engine.readPendingSignOutIDs()
+        #expect(finalPending.isEmpty)
         await phone.engine.setActive(false)
         try await phone.engine.closeForTest()
         await phone.probe.stop()
@@ -940,7 +956,8 @@ import Testing
         await phone.engine.backgroundRefresh()
         #expect(await server.exact("POST /v1/auth/sign-out") == 1)
         #expect(try secrets.read(.signOutToken(id)) == nil)
-        #expect(await phone.engine.pendingSignOutIDs().isEmpty)
+        let pendingAfterRefresh = try await phone.engine.readPendingSignOutIDs()
+        #expect(pendingAfterRefresh.isEmpty)
         #expect(!FileManager.default.fileExists(atPath: signOutsURL.path))
         #expect(try PendingSignOuts.readChecked(in: directory).isEmpty)
 
@@ -997,7 +1014,8 @@ import Testing
         let devices = await server.devicesOf("ana")
         #expect(!devices.contains(oldDevice))
         #expect(devices.count == 2)
-        #expect(await engine.pendingSignOutIDs().isEmpty)
+        let reinstallPending = try await engine.readPendingSignOutIDs()
+        #expect(reinstallPending.isEmpty)
         await engine.setActive(false)
         await other.engine.setActive(false)
         await probe.stop()
@@ -4049,7 +4067,8 @@ import Testing
         #expect(try secrets.read(.session) == tokenBRaw)
         #expect(await phaseServer.exact("POST /v1/auth/sign-out") == signOutsBefore)
         #expect(try secrets.signOutTokenIDs().isEmpty)
-        #expect(await phone.engine.pendingSignOutIDs().isEmpty)
+        let pendingAfterConfirm = try await phone.engine.readPendingSignOutIDs()
+        #expect(pendingAfterConfirm.isEmpty)
 
         // Independently verify `disposeOrphanedSignInToken` refuses B's live token both online and offline.
         try await within("online orphan disposal refuses current session token") {
@@ -4062,7 +4081,8 @@ import Testing
         await phaseServer.fail("/v1/auth/sign-out", times: 0)
         #expect(await phaseServer.exact("POST /v1/auth/sign-out") == signOutsBefore)
         #expect(try secrets.signOutTokenIDs().isEmpty)
-        #expect(await phone.engine.pendingSignOutIDs().isEmpty)
+        let pendingAfterDispose = try await phone.engine.readPendingSignOutIDs()
+        #expect(pendingAfterDispose.isEmpty)
         #expect(await phone.engine.accountState.isReady)
 
         try await phone.engine.closeForTest()
@@ -4088,7 +4108,8 @@ import Testing
         #expect(await restarted.engine.store != nil)
         #expect(await phaseServer.exact("POST /v1/auth/sign-out") == signOutsBefore)
         #expect(try secrets.signOutTokenIDs().isEmpty)
-        #expect(await restarted.engine.pendingSignOutIDs().isEmpty)
+        let restartedPending = try await restarted.engine.readPendingSignOutIDs()
+        #expect(restartedPending.isEmpty)
 
         // Cancel winning the race against confirm keeps B and disposes C's token once.
         try await restarted.engine.closeForTest()
@@ -4988,7 +5009,8 @@ import Testing
             #expect(FileManager.default.fileExists(atPath: storeFile.path))
             #expect(FileManager.default.fileExists(atPath: profilePhotoFile.path))
             #expect(try secrets.read(.session) == tokenARaw)
-            #expect(await phone.engine.pendingSignOutIDs().contains(tokenAID))
+            let pendingWhileMarkerFailed = try await phone.engine.readPendingSignOutIDs()
+            #expect(pendingWhileMarkerFailed.contains(tokenAID))
 
             // Switching to B while marker writes still fail aborts at `.erase` and never exposes A's photo.
             await #expect(throws: MessagesError.differentAccount) {
@@ -5013,7 +5035,8 @@ import Testing
             #expect(!FileManager.default.fileExists(atPath: sessionFile.path))
             #expect(!FileManager.default.fileExists(atPath: storeFile.path))
             #expect(!FileManager.default.fileExists(atPath: profilePhotoFile.path))
-            #expect(await phone.engine.pendingSignOutIDs().isEmpty)
+            let pendingAfterMarkerRecovered = try await phone.engine.readPendingSignOutIDs()
+            #expect(pendingAfterMarkerRecovered.isEmpty)
 
             try await phone.engine.closeForTest()
             await phone.probe.stop()
@@ -6519,86 +6542,199 @@ import Testing
         }
     }
 
-    /// `MessagesEngine+Join.swift:966, 975, 992, 1060`, `MessagesEngine+Account.swift:2011, 3230`,
-    /// and `FreshInstallSecrets.swift:89`: transient read failures of `forget-local-key`,
-    /// `signout-<id>.json`, and `signouts.json` must preserve the files/keys and recover once readable.
+    /// `MessagesEngine+Join.swift` (`forget-local-key`), `MessagesEngine+Account.swift`
+    /// (`performSignOutOnServer` -> `readLeftovers` via `retryPendingSignOut()`), and
+    /// `FreshInstallSecrets.swift` (`signouts.json` regular file): transient read or decode
+    /// failures must preserve files, tokens, and keys byte-identically and recover cleanly once
+    /// readable (round 12, Items 4 & 5).
     @Test(.timeLimit(.minutes(2)))
     func aTransientForgetLocalKeyOrLeftoversReadFailurePreservesFilesAndRecovers() async throws {
-        let phaseServer = FakeServer()
-        let directory = FileManager.default.temporaryDirectory.appending(path: "plain-r11b-signout-files-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: directory) }
-
-        let secrets = InMemorySecretStore()
-        let cloud = InMemorySecretStore()
-        let phone = await TestDevice.make(
-            transport: phaseServer, baseURL: Self.base, secret: "x", secrets: secrets,
-            directory: directory, cloud: cloud, keyWait: 0.1
-        )
-        try await phone.signUp(name: "ana", handle: "ana")
-        let accountA = try #require(ID16(uuidString: await phone.accountID))
-        let otherAccount = ID16.random()
+        defer {
+            FileRead.FaultSeam.clearAll()
+            SecretRead.FaultSeam.clearAll()
+        }
 
         // 1. `forget-local-key`: transient read failure does not delete or overwrite the file.
-        await phone.engine.keepLocalKeyUntilSignedOut(otherAccount)
-        let forgetURL = directory.appending(path: "forget-local-key")
-        #expect(FileManager.default.fileExists(atPath: forgetURL.path))
-        await phone.engine.setForgetLocalKeyReadFailuresRemaining(1)
-        await phone.engine.forgetLocalKeyAfterSignOut()
-        #expect(FileManager.default.fileExists(atPath: forgetURL.path))
-        #expect(await phone.engine.accountsWaitingForSignOut() == [otherAccount])
+        do {
+            let phaseServer = FakeServer()
+            let directory = FileManager.default.temporaryDirectory.appending(path: "plain-r12-forget-local-\(UUID().uuidString)")
+            defer { try? FileManager.default.removeItem(at: directory) }
 
-        await phone.engine.setForgetLocalKeyReadFailuresRemaining(1)
-        let settledWhileUnreadable = await phone.engine.settleUnresolvedKeys(token: "unused")
-        #expect(settledWhileUnreadable == false)
-        let settledAfterRecovery = await phone.engine.settleUnresolvedKeys(token: "unused")
-        #expect(settledAfterRecovery == true)
+            let secrets = InMemorySecretStore()
+            let cloud = InMemorySecretStore()
+            let phone = await TestDevice.make(
+                transport: phaseServer, baseURL: Self.base, secret: "x", secrets: secrets,
+                directory: directory, cloud: cloud, keyWait: 0.1
+            )
+            try await phone.signUp(name: "ana", handle: "ana")
+            let otherAccount = ID16.random()
 
-        // 2. `signout-<id>.json` leftovers: transient read failure throws so sign-out retries
-        // instead of dropping leftovers; once readable, leftovers load intact.
-        let leftoverID = ID16.random()
-        var left = MessagesEngine.SignOutLeftovers(account: accountA.uuidString)
-        left.forget = [Data(repeating: 0xAB, count: 16)]
-        await phone.engine.saveLeftovers(left, id: leftoverID)
-        let leftoverURL = directory.appending(path: "signout-\(leftoverID.hex).json")
-        #expect(FileManager.default.fileExists(atPath: leftoverURL.path))
+            await phone.engine.keepLocalKeyUntilSignedOut(otherAccount)
+            let forgetURL = directory.appending(path: "forget-local-key")
+            #expect(FileManager.default.fileExists(atPath: forgetURL.path))
+            let forgetBytes = try Data(contentsOf: forgetURL)
 
-        await phone.engine.setLeftoversReadFailuresRemaining(1)
-        await #expect(throws: (any Error).self) {
-            _ = try await phone.engine.readLeftovers(leftoverID)
+            FileRead.FaultSeam.fail(forgetURL, count: 1)
+            await phone.engine.forgetLocalKeyAfterSignOut()
+            #expect(FileManager.default.fileExists(atPath: forgetURL.path))
+            #expect(try Data(contentsOf: forgetURL) == forgetBytes)
+            let waiting = try await phone.engine.readAccountsWaitingForSignOut()
+            #expect(waiting == [otherAccount])
+
+            FileRead.FaultSeam.fail(forgetURL, count: 1)
+            let settledWhileUnreadable = await phone.engine.settleUnresolvedKeys(token: "unused")
+            #expect(settledWhileUnreadable == false)
+            let settledAfterRecovery = await phone.engine.settleUnresolvedKeys(token: "unused")
+            #expect(settledAfterRecovery == true)
+
+            try await phone.engine.closeForTest()
+            await phone.probe.stop()
         }
-        #expect(FileManager.default.fileExists(atPath: leftoverURL.path))
-        let loaded = try await phone.engine.readLeftovers(leftoverID)
-        #expect(loaded == left)
 
-        try await phone.engine.closeForTest()
-        await phone.probe.stop()
+        // 2. Item 4 — production `performSignOutOnServer` via `retryPendingSignOut()`: a real
+        // pending sign-out token plus a leftovers file whose read fails (I/O via `FileRead.FaultSeam`)
+        // and, separately, fails JSON decode: 0 server sign-outs, token kept, file byte-identical;
+        // after recovery: 1 server sign-out, leftovers flushed, token and file cleaned up.
+        do {
+            let phaseServer = FakeServer()
+            let directory = FileManager.default.temporaryDirectory.appending(path: "plain-r12-item4-leftovers-\(UUID().uuidString)")
+            defer { try? FileManager.default.removeItem(at: directory) }
 
-        // 3. `FreshInstallSecrets.swift:89`: unreadable `signouts.json` aborts `checkInstall()`
-        // without deleting device items or overwriting `signouts.json`.
-        let freshDir = FileManager.default.temporaryDirectory.appending(path: "plain-r11b-fresh-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: freshDir) }
-        let bogusSignOuts = freshDir.appending(path: PendingSignOuts.fileName)
-        try FileManager.default.createDirectory(at: bogusSignOuts, withIntermediateDirectories: true)
-        let suiteName = "plain-r11b-fresh-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
+            let secrets = InMemorySecretStore()
+            let cloud = InMemorySecretStore()
+            let phone = await TestDevice.make(
+                transport: phaseServer, baseURL: Self.base, secret: "x", secrets: secrets,
+                directory: directory, cloud: cloud, keyWait: 0.1
+            )
+            try await phone.signUp(name: "ana", handle: "ana")
+            let accountIDString = await phone.accountID
+            let accountA = try #require(ID16(uuidString: accountIDString))
+            let headKey = await phaseServer.headAccountKey(accountA)
+            let head = try #require(headKey)
+            let accountKey = try #require(try cloud.accountKey(accountA, signing: head))
 
-        let base = InMemorySecretStore()
-        let deviceKey = DeviceKey()
-        try base.store(deviceKey)
-        try base.write(.session, Crypto.random32())
-        let fresh = FreshInstallSecrets(base, defaults: defaults, directory: freshDir)
+            for path in ["/v1/account/settings", "/v1/auth", "/v1/devices"] {
+                await phaseServer.fail(path, times: 1000)
+            }
+            try await within("queue pending setting offline") {
+                try await phone.engine.setReadReceipts(false)
+            }
+            try await within("sign out offline with leftovers") {
+                try await phone.engine.signOut()
+            }
+            await phone.engine.leavingTask?.value
+            for path in ["/v1/account/settings", "/v1/auth", "/v1/devices"] {
+                await phaseServer.fail(path, times: 0)
+            }
 
-        #expect(throws: (any Error).self) {
-            _ = try fresh.read(.session)
+            let pendingIDs = try await phone.engine.readPendingSignOutIDs()
+            #expect(pendingIDs.count == 1)
+            let pendingID = try #require(pendingIDs.first)
+            let leftoverURL = directory.appending(path: "signout-\(pendingID.hex).json")
+            #expect(FileManager.default.fileExists(atPath: leftoverURL.path))
+            let originalLeftoverBytes = try Data(contentsOf: leftoverURL)
+            let signOutsBefore = await phaseServer.exact("POST /v1/auth/sign-out")
+            let settingsBefore = await phaseServer.exact("PUT /v1/account/settings")
+            #expect(signOutsBefore == 0)
+            #expect(settingsBefore == 0)
+
+            // 2a. I/O read failure via `FileRead.FaultSeam`: no server sign-out, token kept, file byte-identical.
+            FileRead.FaultSeam.fail(leftoverURL)
+            await phone.engine.retryPendingSignOut()
+            let signOutsAfterIO = await phaseServer.exact("POST /v1/auth/sign-out")
+            let settingsAfterIO = await phaseServer.exact("PUT /v1/account/settings")
+            #expect(signOutsAfterIO == signOutsBefore)
+            #expect(settingsAfterIO == settingsBefore)
+            #expect(try secrets.read(.signOutToken(pendingID)) != nil)
+            let pendingAfterIO = try await phone.engine.readPendingSignOutIDs()
+            #expect(pendingAfterIO == [pendingID])
+            #expect(try Data(contentsOf: leftoverURL) == originalLeftoverBytes)
+            FileRead.FaultSeam.clear(leftoverURL)
+
+            // 2b. Corrupt / undecodable leftovers JSON: no server sign-out, token kept, file byte-identical.
+            let corruptBytes = Data("{not valid leftovers json".utf8)
+            try corruptBytes.write(to: leftoverURL, options: [.atomic])
+            await phone.engine.retryPendingSignOut()
+            let signOutsAfterDecode = await phaseServer.exact("POST /v1/auth/sign-out")
+            let settingsAfterDecode = await phaseServer.exact("PUT /v1/account/settings")
+            #expect(signOutsAfterDecode == signOutsBefore)
+            #expect(settingsAfterDecode == settingsBefore)
+            #expect(try secrets.read(.signOutToken(pendingID)) != nil)
+            let pendingAfterDecode = try await phone.engine.readPendingSignOutIDs()
+            #expect(pendingAfterDecode == [pendingID])
+            #expect(try Data(contentsOf: leftoverURL) == corruptBytes)
+
+            // 2c. Recovery: restore valid leftovers file; one server sign-out, leftovers flushed, cleaned up.
+            try originalLeftoverBytes.write(to: leftoverURL, options: [.atomic])
+            await phone.engine.retryPendingSignOut()
+            let signOutsAfterRecovery = await phaseServer.exact("POST /v1/auth/sign-out")
+            let settingsAfterRecovery = await phaseServer.exact("PUT /v1/account/settings")
+            #expect(signOutsAfterRecovery == signOutsBefore + 1)
+            #expect(settingsAfterRecovery == settingsBefore + 1)
+            #expect(try secrets.read(.signOutToken(pendingID)) == nil)
+            let pendingAfterRecovery = try await phone.engine.readPendingSignOutIDs()
+            #expect(pendingAfterRecovery.isEmpty)
+            #expect(!FileManager.default.fileExists(atPath: leftoverURL.path))
+            let settingsEntry = await phaseServer.settings["ana"]
+            let settingsBlob = try #require(settingsEntry?.blob)
+            guard case .plaintext(let json) = AccountData.Keys(accountKey, account: accountA).openSettings(settingsBlob) else {
+                Issue.record("expected flushed settings blob to decrypt under account key")
+                return
+            }
+            #expect(MessagesEngine.settingsJSON(json)["read_receipts"] as? Bool == false)
+
+            try await phone.engine.closeForTest()
+            await phone.probe.stop()
         }
-        #expect(try base.deviceKey() == deviceKey)
-        #expect(defaults.bool(forKey: FreshInstallSecrets.installedKey) == false)
 
-        // Once `signouts.json` is no longer unreadable, `checkInstall()` completes cleanly.
-        try FileManager.default.removeItem(at: bogusSignOuts)
-        #expect(try fresh.read(.session) == nil)
-        #expect(defaults.bool(forKey: FreshInstallSecrets.installedKey) == true)
+        // 3. Item 5 — `FreshInstallSecrets.swift`: `signouts.json` is an existing writable REGULAR
+        // file holding known ids; only the READ fails via `FileRead.FaultSeam`. Original contents
+        // stay byte-identical, no new `.signOutToken` item is written, device items are not deleted,
+        // and `PlainMessagesInstalled` remains false. Once cleared, the list merges and install completes.
+        do {
+            let freshDir = FileManager.default.temporaryDirectory.appending(path: "plain-r12-item5-fresh-\(UUID().uuidString)")
+            defer { try? FileManager.default.removeItem(at: freshDir) }
+            try FileManager.default.createDirectory(at: freshDir, withIntermediateDirectories: true)
+
+            let existingID1 = ID16.random()
+            let existingID2 = ID16.random()
+            try PendingSignOuts.write([existingID1, existingID2], in: freshDir)
+            let signOutsURL = freshDir.appending(path: PendingSignOuts.fileName)
+            var isDir: ObjCBool = false
+            #expect(FileManager.default.fileExists(atPath: signOutsURL.path, isDirectory: &isDir))
+            #expect(!isDir.boolValue)
+            let originalSignOutsBytes = try Data(contentsOf: signOutsURL)
+
+            let suiteName = "plain-r12-item5-fresh-\(UUID().uuidString)"
+            let defaults = try #require(UserDefaults(suiteName: suiteName))
+            defer { defaults.removePersistentDomain(forName: suiteName) }
+
+            let base = InMemorySecretStore()
+            let deviceKey = DeviceKey()
+            try base.store(deviceKey)
+            let oldSessionRaw = Crypto.random32()
+            let oldSessionID = try #require(PendingSignOuts.id(of: oldSessionRaw))
+            try base.write(.session, oldSessionRaw)
+            let fresh = FreshInstallSecrets(base, defaults: defaults, directory: freshDir)
+
+            FileRead.FaultSeam.fail(signOutsURL)
+            #expect(throws: FileRead.InjectedFaultError.self) {
+                _ = try fresh.read(.session)
+            }
+            #expect(try Data(contentsOf: signOutsURL) == originalSignOutsBytes)
+            #expect(try base.signOutTokenIDs().isEmpty)
+            #expect(try base.deviceKey() == deviceKey)
+            #expect(try base.read(.session) == oldSessionRaw)
+            #expect(defaults.bool(forKey: FreshInstallSecrets.installedKey) == false)
+
+            // Clear read fault: `checkInstall()` merges the existing list with the old session and completes.
+            FileRead.FaultSeam.clear(signOutsURL)
+            #expect(try fresh.read(.session) == nil)
+            #expect(defaults.bool(forKey: FreshInstallSecrets.installedKey) == true)
+            #expect(try base.deviceKey() == nil)
+            #expect(try base.read(.signOutToken(oldSessionID)) == oldSessionRaw)
+            #expect(try PendingSignOuts.readChecked(in: freshDir) == [existingID1, existingID2, oldSessionID])
+        }
     }
 
     /// `MessagesEngine+Apply.swift:904`, `MessagesEngine+Media.swift:346`, and
@@ -7234,5 +7370,831 @@ import Testing
         }
         try await freshPhone.engine.closeForTest()
         await freshPhone.probe.stop()
+    }
+
+    /// Round 12 C1 (row 1): a saved pending profile whose upload failed is preserved when
+    /// `profile-photo.jpg` cannot be read during Sign Out (cold start with uncached photo):
+    /// session, pending name, and `profile-photo.jpg` are kept and Sign Out is not committed;
+    /// after recovery Sign Out completes with the sealed profile in the leftovers and flushes it.
+    @Test(.timeLimit(.minutes(2)))
+    func signOutAbortsWhenSavedPendingProfilePhotoIsUnreadableAndRecovers() async throws {
+        defer {
+            FileRead.FaultSeam.clearAll()
+            SecretRead.FaultSeam.clearAll()
+        }
+
+        let phaseServer = FakeServer()
+        let directory = FileManager.default.temporaryDirectory
+            .appending(path: "plain-r12-c1-profile-signout-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let secrets = InMemorySecretStore()
+        let cloud = InMemorySecretStore()
+        let phone = await TestDevice.make(
+            transport: phaseServer, baseURL: Self.base, secret: "x", secrets: secrets,
+            directory: directory, cloud: cloud, keyWait: 0.1
+        )
+        try await phone.signUp(name: "ana", handle: "ana")
+        let accountIDString = await phone.accountID
+        let accountA = try #require(ID16(uuidString: accountIDString))
+        let headKey = await phaseServer.headAccountKey(accountA)
+        let head = try #require(headKey)
+        let accountKey = try #require(try cloud.accountKey(accountA, signing: head))
+        let tokenRaw = try #require(try secrets.read(.session))
+        let tokenID = try #require(PendingSignOuts.id(of: tokenRaw))
+
+        let photoA = Data([0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 0x4A, 0x46, 0x49, 0x46, 0xAA, 0xBB, 0xCC, 0xDD])
+        await phaseServer.fail("/v1/account/profile", times: 1000)
+        try await within("save pending profile while upload fails") {
+            try await phone.engine.setProfile(MessagesProfile(name: "Ana Pending", photoJPEG: photoA))
+        }
+        try await eventually("failed profile sync settles") {
+            let syncing = await phone.engine.profileSyncing
+            return !syncing
+        }
+        let savedSession = await phone.engine.session
+        #expect(savedSession?.profileName == "Ana Pending")
+        #expect(savedSession?.profilePending == .saved)
+        let photoURL = directory.appending(path: "profile-photo.jpg")
+        let sessionURL = directory.appending(path: "session.json")
+        #expect(try Data(contentsOf: photoURL) == photoA)
+
+        try await phone.engine.closeForTest()
+        await phone.engine.closeStore()
+        await phone.probe.stop()
+
+        // Cold-start without attaching Probe so `profilePhotoLoaded` remains false before Sign Out.
+        var config = MessagesEngineConfiguration(
+            server: .dev,
+            directory: directory,
+            clientHeader: "ios/1/1",
+            secrets: SyncedSecretStore(local: secrets, cloud: cloud),
+            transport: phaseServer,
+            devAuthSecret: "x"
+        )
+        config.accountKeyWait = 0.1
+        config.accountKeyPoll = 0.05
+        config.enrollRetryDelay = nil
+        config.baseURL = Self.base
+        let restarted = MessagesEngine(config)
+        await restarted.boot()
+        let bootedStore = await restarted.store
+        #expect(bootedStore != nil)
+        let bootedSession = await restarted.session
+        #expect(bootedSession?.profileName == "Ana Pending")
+        #expect(bootedSession?.profilePending == .saved)
+
+        // Hold sign-out and profile offline, and fail ONLY the single photo read inside
+        // `accountDataLeftovers()` (`count: 1`) so post-leftovers `localFilesState()` would have
+        // succeeded if `accountDataLeftovers()` had broken out instead of throwing.
+        for path in ["/v1/account/profile", "/v1/auth", "/v1/devices"] {
+            await phaseServer.fail(path, times: 1000)
+        }
+        FileRead.FaultSeam.fail(photoURL, count: 1)
+        await #expect(throws: MessagesError.server(code: "keychain")) {
+            try await within("signOut aborts when pending profile photo read fails") {
+                try await restarted.signOut()
+            }
+        }
+
+        // Session, pending name, and `profile-photo.jpg` are kept; Sign Out was not committed.
+        let keptSession = await restarted.session
+        #expect(keptSession?.accountID == accountA.uuidString)
+        #expect(keptSession?.profileName == "Ana Pending")
+        #expect(keptSession?.profilePending == .saved)
+        #expect(FileManager.default.fileExists(atPath: sessionURL.path))
+        #expect(try Data(contentsOf: photoURL) == photoA)
+        #expect(try secrets.read(.session) == tokenRaw)
+        #expect(try secrets.signOutTokenIDs().isEmpty)
+        let pendingAfterAbort = try await restarted.readPendingSignOutIDs()
+        #expect(pendingAfterAbort.isEmpty)
+        let signOutsAfterAbort = await phaseServer.exact("POST /v1/auth/sign-out")
+        #expect(signOutsAfterAbort == 0)
+
+        // Recovery: photo read now succeeds while server stays offline; Sign Out commits with the
+        // sealed pending profile (name + photo) inside `signout-<id>.json`.
+        try await within("signOut completes with profile in leftovers after recovery") {
+            try await restarted.signOut()
+        }
+        await restarted.leavingTask?.value
+        let stateAfterSignOut = await restarted.accountState
+        #expect(stateAfterSignOut == .signedOut)
+        let pendingAfterSignOut = try await restarted.readPendingSignOutIDs()
+        #expect(pendingAfterSignOut == [tokenID])
+        let leftovers = try await restarted.readLeftovers(tokenID)
+        let sealedProfile = try #require(leftovers?.profile)
+        guard case .profile(let openedLeftover) = ProfileSeal.open(sealedProfile, accountKey: accountKey, account: accountA) else {
+            Issue.record("expected leftovers profile blob to decrypt under account key")
+            return
+        }
+        #expect(openedLeftover.name == "Ana Pending")
+        #expect(openedLeftover.photo == photoA)
+
+        // Online retry flushes the profile leftovers to the server and completes Sign Out cleanly.
+        for path in ["/v1/account/profile", "/v1/auth", "/v1/devices"] {
+            await phaseServer.fail(path, times: 0)
+        }
+        await restarted.retryPendingSignOut()
+        let profileWrites = await phaseServer.exact("PUT /v1/account/profile")
+        let signOutsAfterFlush = await phaseServer.exact("POST /v1/auth/sign-out")
+        #expect(profileWrites == 1)
+        #expect(signOutsAfterFlush == 1)
+        let finalPending = try await restarted.readPendingSignOutIDs()
+        #expect(finalPending.isEmpty)
+        let serverProfileEntry = await phaseServer.profiles["ana"]
+        let serverProfileBlob = try #require(serverProfileEntry?.blob)
+        guard case .profile(let openedServer) = ProfileSeal.open(serverProfileBlob, accountKey: accountKey, account: accountA) else {
+            Issue.record("expected flushed server profile blob to decrypt under account key")
+            return
+        }
+        #expect(openedServer.name == "Ana Pending")
+        #expect(openedServer.photo == photoA)
+
+        try await restarted.closeForTest()
+    }
+
+    /// Table-driven round-12 Stage B test over the `FileRead` and `SecretRead` fault seams for
+    /// sign-out leftovers (rows 1-11) and the pending sign-out list (rows 22, 23, 25, 26, 27, 31):
+    /// each site injects unreadable, verifies nothing is erased, no marker is cleared, no pending
+    /// sign-out is dropped, and no adopt/enroll occurs; clearing the fault lets the flow complete.
+    @Test(.timeLimit(.minutes(2)))
+    func signOutLeftoversAndListGroupUnreadableFaultPreservesStateAndRecovers() async throws {
+        defer {
+            FileRead.FaultSeam.clearAll()
+            SecretRead.FaultSeam.clearAll()
+        }
+
+        enum Site: String, CaseIterable {
+            case leftoversProfilePhoto          // row 1
+            case leftoversAccountKey            // row 2
+            case leftoversSettings              // row 3
+            case leftoversHistory               // row 4
+            case signOutJoinedKeyProvenance     // row 5
+            case retryPendingLeftovers          // rows 6, 7, 8
+            case flushLeftoversAccountKey       // rows 9, 10
+            case flushLeftoversDeviceListParse  // row 11
+            case pendingSignOutsCorruptJSON     // rows 22, 23, 24, 28, 29
+            case bootReconcilePendingSignOuts   // rows 25, 26
+            case enrollmentPendingSignOuts      // rows 25, 27
+            case signOutPendingTokensAndSettle  // row 31 + Finding 5
+        }
+
+        for site in Site.allCases {
+            FileRead.FaultSeam.clearAll()
+            SecretRead.FaultSeam.clearAll()
+
+            switch site {
+            case .leftoversProfilePhoto:
+                let phaseServer = FakeServer()
+                let directory = FileManager.default.temporaryDirectory
+                    .appending(path: "plain-r12-b-photo-\(UUID().uuidString)")
+                defer { try? FileManager.default.removeItem(at: directory) }
+
+                let secrets = InMemorySecretStore()
+                let cloud = InMemorySecretStore()
+                let phone = await TestDevice.make(
+                    transport: phaseServer, baseURL: Self.base, secret: "x", secrets: secrets,
+                    directory: directory, cloud: cloud, keyWait: 0.1
+                )
+                try await phone.signUp(name: "ana", handle: "ana")
+                let photo = Data([0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 0x4A, 0x46, 0x49, 0x46, 0x01, 0x02])
+                await phaseServer.fail("/v1/account/profile", times: 1000)
+                try await within("save pending profile") {
+                    try await phone.engine.setProfile(MessagesProfile(name: "Ana", photoJPEG: photo))
+                }
+                try await eventually("profile sync settles") {
+                    let syncing = await phone.engine.profileSyncing
+                    return !syncing
+                }
+                try await phone.engine.closeForTest()
+                await phone.engine.closeStore()
+                await phone.probe.stop()
+
+                var config = MessagesEngineConfiguration(
+                    server: .dev, directory: directory, clientHeader: "ios/1/1",
+                    secrets: SyncedSecretStore(local: secrets, cloud: cloud),
+                    transport: phaseServer, devAuthSecret: "x"
+                )
+                config.accountKeyWait = 0.1
+                config.accountKeyPoll = 0.05
+                config.enrollRetryDelay = nil
+                config.baseURL = Self.base
+                let cold = MessagesEngine(config)
+                await cold.boot()
+
+                let photoURL = directory.appending(path: "profile-photo.jpg")
+                let sessionURL = directory.appending(path: "session.json")
+                FileRead.FaultSeam.fail(photoURL, count: 1)
+                await #expect(throws: MessagesError.server(code: "keychain")) {
+                    try await cold.signOut()
+                }
+                #expect(FileManager.default.fileExists(atPath: sessionURL.path))
+                #expect(try Data(contentsOf: photoURL) == photo)
+                #expect(try secrets.signOutTokenIDs().isEmpty)
+
+                // Fault cleared: sign-out completes with profile in leftovers.
+                for path in ["/v1/account/profile", "/v1/auth", "/v1/devices"] {
+                    await phaseServer.fail(path, times: 1000)
+                }
+                try await cold.signOut()
+                await cold.leavingTask?.value
+                let ids = try await cold.readPendingSignOutIDs()
+                let id = try #require(ids.first)
+                let left = try await cold.readLeftovers(id)
+                #expect(left?.profile != nil)
+                try await cold.closeForTest()
+
+            case .leftoversAccountKey:
+                let phaseServer = FakeServer()
+                let directory = FileManager.default.temporaryDirectory
+                    .appending(path: "plain-r12-b-key-\(UUID().uuidString)")
+                defer { try? FileManager.default.removeItem(at: directory) }
+
+                let secrets = InMemorySecretStore()
+                let cloud = InMemorySecretStore()
+                let phone = await TestDevice.make(
+                    transport: phaseServer, baseURL: Self.base, secret: "x", secrets: secrets,
+                    directory: directory, cloud: cloud, keyWait: 0.1
+                )
+                try await phone.signUp(name: "ana", handle: "ana")
+                let accountIDString = await phone.accountID
+                let accountA = try #require(ID16(uuidString: accountIDString))
+                let headKey = await phaseServer.headAccountKey(accountA)
+                let head = try #require(headKey)
+                for path in ["/v1/account/settings", "/v1/auth", "/v1/devices"] {
+                    await phaseServer.fail(path, times: 1000)
+                }
+                try await phone.engine.setReadReceipts(false)
+                let sessionURL = directory.appending(path: "session.json")
+
+                SecretRead.FaultSeam.fail(.syncedAccountKey(accountA, head))
+                await #expect(throws: MessagesError.server(code: "keychain")) {
+                    try await phone.engine.signOut()
+                }
+                #expect(FileManager.default.fileExists(atPath: sessionURL.path))
+                #expect(try secrets.signOutTokenIDs().isEmpty)
+                let readyWhileBlocked = await phone.engine.accountState.isReady
+                #expect(readyWhileBlocked)
+
+                SecretRead.FaultSeam.clear(.syncedAccountKey(accountA, head))
+                try await phone.engine.signOut()
+                await phone.engine.leavingTask?.value
+                let ids = try await phone.engine.readPendingSignOutIDs()
+                let id = try #require(ids.first)
+                let left = try await phone.engine.readLeftovers(id)
+                #expect(left?.settings.isEmpty == false)
+                try await phone.engine.closeForTest()
+                await phone.probe.stop()
+
+            case .leftoversSettings:
+                let phaseServer = FakeServer()
+                let directory = FileManager.default.temporaryDirectory
+                    .appending(path: "plain-r12-b-settings-\(UUID().uuidString)")
+                defer { try? FileManager.default.removeItem(at: directory) }
+
+                let secrets = InMemorySecretStore()
+                let cloud = InMemorySecretStore()
+                let phone = await TestDevice.make(
+                    transport: phaseServer, baseURL: Self.base, secret: "x", secrets: secrets,
+                    directory: directory, cloud: cloud, keyWait: 0.1
+                )
+                try await phone.signUp(name: "ana", handle: "ana")
+                for path in ["/v1/account/settings", "/v1/auth", "/v1/devices"] {
+                    await phaseServer.fail(path, times: 1000)
+                }
+                try await phone.engine.setReadReceipts(false)
+                let engineStore = await phone.engine.store
+                let store = try #require(engineStore)
+                let pendingData = try await store.read { db in try db.engineValue("settings.pending") }
+                let originalPending = try #require(pendingData)
+                let sessionURL = directory.appending(path: "session.json")
+
+                // Corrupt `settings.pending` in SQLite: `readPendingSettings()` throws, aborting Sign Out.
+                try await store.write { db in
+                    try db.setEngineValue("settings.pending", Data("{corrupt".utf8))
+                }
+                await #expect(throws: MessagesError.server(code: "keychain")) {
+                    try await phone.engine.signOut()
+                }
+                #expect(FileManager.default.fileExists(atPath: sessionURL.path))
+                #expect(try secrets.signOutTokenIDs().isEmpty)
+
+                // Restore valid `settings.pending`: Sign Out completes and preserves settings in leftovers.
+                try await store.write { db in
+                    try db.setEngineValue("settings.pending", originalPending)
+                }
+                try await phone.engine.signOut()
+                await phone.engine.leavingTask?.value
+                let ids = try await phone.engine.readPendingSignOutIDs()
+                let id = try #require(ids.first)
+                let left = try await phone.engine.readLeftovers(id)
+                #expect(left?.settings.isEmpty == false)
+                try await phone.engine.closeForTest()
+                await phone.probe.stop()
+
+            case .leftoversHistory:
+                let phaseServer = FakeServer()
+                let directory = FileManager.default.temporaryDirectory
+                    .appending(path: "plain-r12-b-history-\(UUID().uuidString)")
+                defer { try? FileManager.default.removeItem(at: directory) }
+
+                let secrets = InMemorySecretStore()
+                let cloud = InMemorySecretStore()
+                let phone = await TestDevice.make(
+                    transport: phaseServer, baseURL: Self.base, secret: "x", secrets: secrets,
+                    directory: directory, cloud: cloud, keyWait: 0.1
+                )
+                try await phone.signUp(name: "ana", handle: "ana")
+                for path in ["/v1/history", "/v1/auth", "/v1/devices"] {
+                    await phaseServer.fail(path, times: 1000)
+                }
+                let engineStore = await phone.engine.store
+                let store = try #require(engineStore)
+                let forgetID = Data(repeating: 0xCD, count: 16)
+                try await store.write { db in
+                    try db.execute(sql: "INSERT INTO history_forget (record_id) VALUES (?)", arguments: [forgetID])
+                    try db.execute(sql: "ALTER TABLE history_forget RENAME TO history_forget_bak")
+                }
+                let sessionURL = directory.appending(path: "session.json")
+
+                await #expect(throws: MessagesError.server(code: "keychain")) {
+                    try await phone.engine.signOut()
+                }
+                #expect(FileManager.default.fileExists(atPath: sessionURL.path))
+                #expect(try secrets.signOutTokenIDs().isEmpty)
+
+                // Restore `history_forget`: Sign Out succeeds and captures the forget row in leftovers.
+                try await store.write { db in
+                    try db.execute(sql: "ALTER TABLE history_forget_bak RENAME TO history_forget")
+                }
+                try await phone.engine.signOut()
+                await phone.engine.leavingTask?.value
+                let ids = try await phone.engine.readPendingSignOutIDs()
+                let id = try #require(ids.first)
+                let left = try await phone.engine.readLeftovers(id)
+                #expect(left?.forget == [forgetID])
+                try await phone.engine.closeForTest()
+                await phone.probe.stop()
+
+            case .signOutJoinedKeyProvenance:
+                let phaseServer = FakeServer()
+                let directory = FileManager.default.temporaryDirectory
+                    .appending(path: "plain-r12-b-joined-prov-\(UUID().uuidString)")
+                defer { try? FileManager.default.removeItem(at: directory) }
+
+                let (owner, joined, accountA) = try await joinedPhoneByScan(directory: directory, on: phaseServer)
+                let sessionURL = directory.appending(path: "session.json")
+
+                SecretRead.FaultSeam.fail(.localAccountKey(accountA))
+                await #expect(throws: MessagesError.server(code: "keychain")) {
+                    try await joined.engine.signOut()
+                }
+                #expect(FileManager.default.fileExists(atPath: sessionURL.path))
+                #expect(try joined.secrets.read(.session) != nil)
+                #expect(try joined.secrets.signOutTokenIDs().isEmpty)
+
+                SecretRead.FaultSeam.clear(.localAccountKey(accountA))
+                try await joined.engine.signOut()
+                await joined.engine.leavingTask?.value
+                let stateAfter = await joined.engine.accountState
+                #expect(stateAfter == .signedOut)
+                #expect(try joined.secrets.read(.localAccountKey(accountA)) == nil)
+
+                try await joined.engine.closeForTest()
+                await joined.probe.stop()
+                try await owner.engine.closeForTest()
+                await owner.probe.stop()
+
+            case .retryPendingLeftovers:
+                let phaseServer = FakeServer()
+                let directory = FileManager.default.temporaryDirectory
+                    .appending(path: "plain-r12-b-retry-left-\(UUID().uuidString)")
+                defer { try? FileManager.default.removeItem(at: directory) }
+
+                let secrets = InMemorySecretStore()
+                let cloud = InMemorySecretStore()
+                let phone = await TestDevice.make(
+                    transport: phaseServer, baseURL: Self.base, secret: "x", secrets: secrets,
+                    directory: directory, cloud: cloud, keyWait: 0.1
+                )
+                try await phone.signUp(name: "ana", handle: "ana")
+                for path in ["/v1/account/settings", "/v1/auth", "/v1/devices"] {
+                    await phaseServer.fail(path, times: 1000)
+                }
+                try await phone.engine.setReadReceipts(false)
+                try await phone.engine.signOut()
+                await phone.engine.leavingTask?.value
+                for path in ["/v1/account/settings", "/v1/auth", "/v1/devices"] {
+                    await phaseServer.fail(path, times: 0)
+                }
+                let ids = try await phone.engine.readPendingSignOutIDs()
+                let id = try #require(ids.first)
+                let leftoverURL = directory.appending(path: "signout-\(id.hex).json")
+                let validBytes = try Data(contentsOf: leftoverURL)
+
+                FileRead.FaultSeam.fail(leftoverURL)
+                await phone.engine.retryPendingSignOut()
+                let signOutsIO = await phaseServer.exact("POST /v1/auth/sign-out")
+                #expect(signOutsIO == 0)
+                #expect(try Data(contentsOf: leftoverURL) == validBytes)
+                #expect(try secrets.read(.signOutToken(id)) != nil)
+                FileRead.FaultSeam.clear(leftoverURL)
+
+                let badBytes = Data("not-json".utf8)
+                try badBytes.write(to: leftoverURL, options: [.atomic])
+                await phone.engine.retryPendingSignOut()
+                let signOutsBad = await phaseServer.exact("POST /v1/auth/sign-out")
+                #expect(signOutsBad == 0)
+                #expect(try Data(contentsOf: leftoverURL) == badBytes)
+                #expect(try secrets.read(.signOutToken(id)) != nil)
+
+                try validBytes.write(to: leftoverURL, options: [.atomic])
+                await phone.engine.retryPendingSignOut()
+                let signOutsDone = await phaseServer.exact("POST /v1/auth/sign-out")
+                #expect(signOutsDone == 1)
+                let pendingDone = try await phone.engine.readPendingSignOutIDs()
+                #expect(pendingDone.isEmpty)
+                #expect(!FileManager.default.fileExists(atPath: leftoverURL.path))
+                try await phone.engine.closeForTest()
+                await phone.probe.stop()
+
+            case .flushLeftoversAccountKey:
+                let phaseServer = FakeServer()
+                let directory = FileManager.default.temporaryDirectory
+                    .appending(path: "plain-r12-b-flush-key-\(UUID().uuidString)")
+                defer { try? FileManager.default.removeItem(at: directory) }
+
+                let secrets = InMemorySecretStore()
+                let cloud = InMemorySecretStore()
+                let phone = await TestDevice.make(
+                    transport: phaseServer, baseURL: Self.base, secret: "x", secrets: secrets,
+                    directory: directory, cloud: cloud, keyWait: 0.1
+                )
+                try await phone.signUp(name: "ana", handle: "ana")
+                let accountIDString = await phone.accountID
+                let accountA = try #require(ID16(uuidString: accountIDString))
+                let headKey = await phaseServer.headAccountKey(accountA)
+                let head = try #require(headKey)
+                for path in ["/v1/account/settings", "/v1/auth", "/v1/devices"] {
+                    await phaseServer.fail(path, times: 1000)
+                }
+                try await phone.engine.setReadReceipts(false)
+                try await phone.engine.signOut()
+                await phone.engine.leavingTask?.value
+                for path in ["/v1/account/settings", "/v1/auth", "/v1/devices"] {
+                    await phaseServer.fail(path, times: 0)
+                }
+                let ids = try await phone.engine.readPendingSignOutIDs()
+                let id = try #require(ids.first)
+                let leftoverURL = directory.appending(path: "signout-\(id.hex).json")
+
+                // Row 9: keyed leftover with unreadable synced account key defers sign-out.
+                SecretRead.FaultSeam.fail(.syncedAccountKey(accountA, head))
+                await phone.engine.retryPendingSignOut()
+                let signOutsRow9 = await phaseServer.exact("POST /v1/auth/sign-out")
+                #expect(signOutsRow9 == 0)
+                #expect(try secrets.read(.signOutToken(id)) != nil)
+                #expect(FileManager.default.fileExists(atPath: leftoverURL.path))
+                SecretRead.FaultSeam.clear(.syncedAccountKey(accountA, head))
+
+                // Row 10: legacy leftover (`accountKey == nil`) with unreadable `.localAccountKey`
+                // defers instead of returning `true` and deleting the leftovers.
+                let loadedLegacyLeft = try await phone.engine.readLeftovers(id)
+                var legacyLeft = try #require(loadedLegacyLeft)
+                legacyLeft.accountKey = nil
+                await phone.engine.saveLeftovers(legacyLeft, id: id)
+                SecretRead.FaultSeam.fail(.localAccountKey(accountA))
+                await phone.engine.retryPendingSignOut()
+                let signOutsRow10 = await phaseServer.exact("POST /v1/auth/sign-out")
+                #expect(signOutsRow10 == 0)
+                #expect(try secrets.read(.signOutToken(id)) != nil)
+                #expect(FileManager.default.fileExists(atPath: leftoverURL.path))
+
+                // Clear fault: legacy leftover flushes settings and completes sign-out.
+                SecretRead.FaultSeam.clear(.localAccountKey(accountA))
+                await phone.engine.retryPendingSignOut()
+                let signOutsDone = await phaseServer.exact("POST /v1/auth/sign-out")
+                let settingsDone = await phaseServer.exact("PUT /v1/account/settings")
+                #expect(signOutsDone == 1)
+                #expect(settingsDone == 1)
+                let pendingDone = try await phone.engine.readPendingSignOutIDs()
+                #expect(pendingDone.isEmpty)
+                try await phone.engine.closeForTest()
+                await phone.probe.stop()
+
+            case .flushLeftoversDeviceListParse:
+                let phaseServer = FakeServer()
+                let directory = FileManager.default.temporaryDirectory
+                    .appending(path: "plain-r12-b-flush-list-\(UUID().uuidString)")
+                defer { try? FileManager.default.removeItem(at: directory) }
+
+                let secrets = InMemorySecretStore()
+                let cloud = InMemorySecretStore()
+                let phone = await TestDevice.make(
+                    transport: phaseServer, baseURL: Self.base, secret: "x", secrets: secrets,
+                    directory: directory, cloud: cloud, keyWait: 0.1
+                )
+                try await phone.signUp(name: "ana", handle: "ana")
+                for path in ["/v1/account/settings", "/v1/auth", "/v1/devices"] {
+                    await phaseServer.fail(path, times: 1000)
+                }
+                try await phone.engine.setReadReceipts(false)
+                try await phone.engine.signOut()
+                await phone.engine.leavingTask?.value
+                for path in ["/v1/account/settings", "/v1/auth", "/v1/devices"] {
+                    await phaseServer.fail(path, times: 0)
+                }
+                let ids = try await phone.engine.readPendingSignOutIDs()
+                let id = try #require(ids.first)
+
+                // Server returns a non-nil `list` whose `dl` bytes fail `parsed()`.
+                let malformedList: [String: Any] = [
+                    "dl": Base64URL.encode(Data([0x01, 0x02, 0x03])),
+                    "sig": Base64URL.encode(Data(repeating: 0, count: 64)),
+                ]
+                await phaseServer.showList(of: "ana", malformedList)
+                await phone.engine.retryPendingSignOut()
+                let signOutsMalformed = await phaseServer.exact("POST /v1/auth/sign-out")
+                let settingsMalformed = await phaseServer.exact("PUT /v1/account/settings")
+                #expect(signOutsMalformed == 0)
+                #expect(settingsMalformed == 0)
+                let preservedLeft = try await phone.engine.readLeftovers(id)
+                #expect(preservedLeft?.settings.isEmpty == false)
+                #expect(try secrets.read(.signOutToken(id)) != nil)
+
+                // Real list returns: settings flush and sign-out completes.
+                await phaseServer.showRealList(of: "ana")
+                await phone.engine.retryPendingSignOut()
+                let signOutsDone = await phaseServer.exact("POST /v1/auth/sign-out")
+                let settingsDone = await phaseServer.exact("PUT /v1/account/settings")
+                #expect(signOutsDone == 1)
+                #expect(settingsDone == 1)
+                let pendingDone = try await phone.engine.readPendingSignOutIDs()
+                #expect(pendingDone.isEmpty)
+                try await phone.engine.closeForTest()
+                await phone.probe.stop()
+
+            case .pendingSignOutsCorruptJSON:
+                let phaseServer = FakeServer()
+                let directory = FileManager.default.temporaryDirectory
+                    .appending(path: "plain-r12-b-corrupt-list-\(UUID().uuidString)")
+                defer { try? FileManager.default.removeItem(at: directory) }
+
+                let secrets = InMemorySecretStore()
+                let cloud = InMemorySecretStore()
+                let phone = await TestDevice.make(
+                    transport: phaseServer, baseURL: Self.base, secret: "x", secrets: secrets,
+                    directory: directory, cloud: cloud, keyWait: 0.1
+                )
+                let accountA = ID16.random()
+                let keyA = AccountKey()
+                try cloud.store(keyA, account: accountA)
+                try secrets.storeMade(keyA, replacing: AccountKey().publicKey, account: accountA)
+                await phone.engine.keepLocalKeyUntilSignedOut(accountA)
+
+                let signOutsURL = directory.appending(path: PendingSignOuts.fileName)
+                let forgetURL = directory.appending(path: "forget-local-key")
+                let corruptBytes = Data("{corrupt".utf8)
+                try corruptBytes.write(to: signOutsURL, options: [.atomic])
+
+                #expect(throws: DecodingError.self) {
+                    _ = try PendingSignOuts.readChecked(in: directory)
+                }
+                // `forgetLocalKeyAfterSignOut` must NOT treat corrupt `signouts.json` as empty.
+                await phone.engine.forgetLocalKeyAfterSignOut()
+                #expect(FileManager.default.fileExists(atPath: forgetURL.path))
+                #expect(try secrets.localAccountKey(accountA) != nil)
+                #expect(try Data(contentsOf: signOutsURL) == corruptBytes)
+
+                // `FreshInstallSecrets` must NOT treat corrupt `signouts.json` as empty either.
+                let suiteName = "plain-r12-b-corrupt-fresh-\(UUID().uuidString)"
+                let defaults = try #require(UserDefaults(suiteName: suiteName))
+                defer { defaults.removePersistentDomain(forName: suiteName) }
+                let freshBase = InMemorySecretStore()
+                let devKey = DeviceKey()
+                try freshBase.store(devKey)
+                try freshBase.write(.session, Crypto.random32())
+                let fresh = FreshInstallSecrets(freshBase, defaults: defaults, directory: directory)
+                #expect(throws: DecodingError.self) {
+                    _ = try fresh.read(.session)
+                }
+                #expect(try freshBase.deviceKey() == devKey)
+                #expect(defaults.bool(forKey: FreshInstallSecrets.installedKey) == false)
+                #expect(try Data(contentsOf: signOutsURL) == corruptBytes)
+
+                // Clear corrupt file: `forgetLocalKeyAfterSignOut` now drops the settled local key.
+                try FileManager.default.removeItem(at: signOutsURL)
+                await phone.engine.forgetLocalKeyAfterSignOut()
+                #expect(!FileManager.default.fileExists(atPath: forgetURL.path))
+                #expect(try secrets.localAccountKey(accountA) == nil)
+                try await phone.engine.closeForTest()
+                await phone.probe.stop()
+
+            case .bootReconcilePendingSignOuts:
+                let phaseServer = FakeServer()
+                let directory = FileManager.default.temporaryDirectory
+                    .appending(path: "plain-r12-b-boot-signouts-\(UUID().uuidString)")
+                defer { try? FileManager.default.removeItem(at: directory) }
+
+                let secrets = InMemorySecretStore()
+                let cloud = InMemorySecretStore()
+                let phone = await TestDevice.make(
+                    transport: phaseServer, baseURL: Self.base, secret: "x", secrets: secrets,
+                    directory: directory, cloud: cloud, keyWait: 0.1
+                )
+                try await phone.signUp(name: "ana", handle: "ana")
+                try await phone.engine.closeForTest()
+                await phone.engine.closeStore()
+                await phone.probe.stop()
+
+                let signOutsURL = directory.appending(path: PendingSignOuts.fileName)
+                try PendingSignOuts.write([ID16.random()], in: directory)
+                let sessionURL = directory.appending(path: "session.json")
+                let storeURL = directory.appending(path: "messages.sqlite")
+
+                FileRead.FaultSeam.fail(signOutsURL)
+                let restarted = await TestDevice.make(
+                    transport: phaseServer, baseURL: Self.base, secret: "x", secrets: secrets,
+                    directory: directory, cloud: cloud, keyWait: 0.1
+                )
+                await restarted.engine.boot()
+                let unreadableFlag = await restarted.engine.pendingSignOutsUnreadable
+                let stateWhileBlocked = await restarted.engine.accountState
+                let storeWhileBlocked = await restarted.engine.store
+                let tokenWhileBlocked = await restarted.engine.token
+                let sessionWhileBlocked = await restarted.engine.session
+                #expect(unreadableFlag == true)
+                #expect(stateWhileBlocked == .loading)
+                #expect(storeWhileBlocked == nil)
+                #expect(tokenWhileBlocked == nil)
+                #expect(sessionWhileBlocked?.invalid == false)
+                #expect(FileManager.default.fileExists(atPath: sessionURL.path))
+                #expect(FileManager.default.fileExists(atPath: storeURL.path))
+
+                await #expect(throws: MessagesError.server(code: "keychain")) {
+                    try await within("adopt blocked while boot pending sign-outs unreadable") {
+                        try await restarted.engine.signInForDevelopment(name: "ben")
+                    }
+                }
+                #expect(FileManager.default.fileExists(atPath: sessionURL.path))
+
+                // Clear fault: activation reconciles and recovers to `.ready`.
+                FileRead.FaultSeam.clear(signOutsURL)
+                await restarted.engine.setActive(true)
+                try await eventually("restarted engine recovers after signouts.json becomes readable") {
+                    let ready = await restarted.probe.account.isReady
+                    let connected = await restarted.probe.connection == .connected
+                    return ready && connected
+                }
+                let flagAfter = await restarted.engine.pendingSignOutsUnreadable
+                #expect(flagAfter == false)
+                try await restarted.engine.closeForTest()
+                await restarted.probe.stop()
+
+            case .enrollmentPendingSignOuts:
+                let phaseServer = FakeServer()
+                let oldDir = FileManager.default.temporaryDirectory
+                    .appending(path: "plain-r12-b-enroll-old-\(UUID().uuidString)")
+                let newDir = FileManager.default.temporaryDirectory
+                    .appending(path: "plain-r12-b-enroll-new-\(UUID().uuidString)")
+                defer {
+                    try? FileManager.default.removeItem(at: oldDir)
+                    try? FileManager.default.removeItem(at: newDir)
+                }
+
+                let cloud = InMemorySecretStore()
+                let oldSecrets = InMemorySecretStore()
+                let old = await TestDevice.make(
+                    transport: phaseServer, baseURL: Self.base, secret: "x", secrets: oldSecrets,
+                    directory: oldDir, cloud: cloud, keyWait: 0.1
+                )
+                try await old.signUp(name: "ana", handle: "ana")
+                let oldRaw = try #require(try oldSecrets.read(.session))
+                let oldID = try #require(PendingSignOuts.id(of: oldRaw))
+                try await old.engine.closeForTest()
+                await old.probe.stop()
+
+                // New device holds the old pending sign-out in `signouts.json` + Keychain.
+                let newSecrets = InMemorySecretStore()
+                try newSecrets.write(.signOutToken(oldID), oldRaw)
+                try PendingSignOuts.write([oldID], in: newDir)
+                let signOutsURL = newDir.appending(path: PendingSignOuts.fileName)
+                let newPhone = await TestDevice.make(
+                    transport: phaseServer, baseURL: Self.base, secret: "x", secrets: newSecrets,
+                    directory: newDir, cloud: cloud, keyWait: 0.1
+                )
+                let enrollsBefore = await phaseServer.exact("POST /v1/devices")
+
+                FileRead.FaultSeam.fail(signOutsURL)
+                try await within("sign-in adopts but enrollment defers on unreadable signouts.json") {
+                    try await newPhone.engine.signInForDevelopment(name: "ana")
+                }
+                let enrollsBlocked = await phaseServer.exact("POST /v1/devices")
+                let signOutsBlocked = await phaseServer.exact("POST /v1/auth/sign-out")
+                let sessionBlocked = await newPhone.engine.session
+                #expect(enrollsBlocked == enrollsBefore)
+                #expect(signOutsBlocked == 0)
+                #expect(sessionBlocked?.enrolled == false)
+                #expect(try newSecrets.read(.signOutToken(oldID)) == oldRaw)
+
+                // Clear fault: retry signs out the old pending token first and then enrolls.
+                FileRead.FaultSeam.clear(signOutsURL)
+                await newPhone.engine.retrySetup()
+                try await eventually("new device finishes pending sign-out and enrolls") {
+                    await newPhone.probe.account.isReady
+                }
+                let signOutsDone = await phaseServer.exact("POST /v1/auth/sign-out")
+                let enrollsDone = await phaseServer.exact("POST /v1/devices")
+                let pendingDone = try await newPhone.engine.readPendingSignOutIDs()
+                #expect(signOutsDone == 1)
+                #expect(enrollsDone == enrollsBefore + 1)
+                #expect(pendingDone.isEmpty)
+                try await newPhone.engine.closeForTest()
+                await newPhone.probe.stop()
+
+            case .signOutPendingTokensAndSettle:
+                let phaseServer = FakeServer()
+                let directory = FileManager.default.temporaryDirectory
+                    .appending(path: "plain-r12-b-settle-\(UUID().uuidString)")
+                defer { try? FileManager.default.removeItem(at: directory) }
+
+                let secrets = InMemorySecretStore()
+                let cloud = InMemorySecretStore()
+                let phone = await TestDevice.make(
+                    transport: phaseServer, baseURL: Self.base, secret: "x", secrets: secrets,
+                    directory: directory, cloud: cloud, keyWait: 0.1
+                )
+                try await phone.signUp(name: "ana", handle: "ana")
+                let accountIDString = await phone.accountID
+                let accountA = try #require(ID16(uuidString: accountIDString))
+                let headKey = await phaseServer.headAccountKey(accountA)
+                let head = try #require(headKey)
+                let servingKey = try #require(try cloud.accountKey(accountA, signing: head))
+
+                for path in ["/v1/auth", "/v1/devices"] {
+                    await phaseServer.fail(path, times: 1000)
+                }
+                try await phone.engine.signOut()
+                await phone.engine.leavingTask?.value
+                for path in ["/v1/auth", "/v1/devices"] {
+                    await phaseServer.fail(path, times: 0)
+                }
+
+                let ids = try await phone.engine.readPendingSignOutIDs()
+                let pendingID = try #require(ids.first)
+                let pendingRaw = try #require(try secrets.read(.signOutToken(pendingID)))
+                try secrets.storePending(servingKey, replacing: servingKey.publicKey, account: accountA)
+                await phone.engine.keepLocalKeyUntilSignedOut(accountA)
+
+                let forgetURL = directory.appending(path: "forget-local-key")
+                let signOutsURL = directory.appending(path: PendingSignOuts.fileName)
+                let forgetBytes = try Data(contentsOf: forgetURL)
+
+                // 1. Unreadable `forget-local-key` (row 31): defers `.retryPending` and key drop.
+                FileRead.FaultSeam.fail(forgetURL)
+                await phone.engine.retryPendingSignOut()
+                let signOuts1 = await phaseServer.exact("POST /v1/auth/sign-out")
+                #expect(signOuts1 == 0)
+                #expect(try secrets.read(.signOutToken(pendingID)) == pendingRaw)
+                #expect(try Data(contentsOf: forgetURL) == forgetBytes)
+                #expect(try secrets.pendingAccountKey(accountA) != nil)
+                FileRead.FaultSeam.clear(forgetURL)
+
+                // 2. Unreadable `.pendingAccountKey` (row 31): defers `.retryPending` and key drop.
+                SecretRead.FaultSeam.fail(.pendingAccountKey(accountA))
+                await phone.engine.retryPendingSignOut()
+                let signOuts2 = await phaseServer.exact("POST /v1/auth/sign-out")
+                #expect(signOuts2 == 0)
+                #expect(try secrets.read(.signOutToken(pendingID)) == pendingRaw)
+                #expect(try Data(contentsOf: forgetURL) == forgetBytes)
+                SecretRead.FaultSeam.clear(.pendingAccountKey(accountA))
+
+                // 3. Unreadable `signouts.json` with waiting account (Finding 5): `settleUnresolvedKeys`
+                // refuses to settle/delete keys or sign out on the server.
+                FileRead.FaultSeam.fail(signOutsURL)
+                let settledWithUnreadableList = await phone.engine.settleUnresolvedKeys(token: Base64URL.encode(pendingRaw))
+                #expect(settledWithUnreadableList == false)
+                await phone.engine.retryPendingSignOut()
+                let signOuts3 = await phaseServer.exact("POST /v1/auth/sign-out")
+                #expect(signOuts3 == 0)
+                #expect(try secrets.read(.signOutToken(pendingID)) == pendingRaw)
+                #expect(try secrets.pendingAccountKey(accountA) != nil)
+                #expect(FileManager.default.fileExists(atPath: forgetURL.path))
+                FileRead.FaultSeam.clear(signOutsURL)
+
+                // 4. Clear all faults: settles key, signs out once, and cleans up.
+                await phone.engine.retryPendingSignOut()
+                let signOutsDone = await phaseServer.exact("POST /v1/auth/sign-out")
+                let pendingDone = try await phone.engine.readPendingSignOutIDs()
+                #expect(signOutsDone == 1)
+                #expect(pendingDone.isEmpty)
+                #expect(try secrets.read(.signOutToken(pendingID)) == nil)
+                #expect(try secrets.pendingAccountKey(accountA) == nil)
+                #expect(!FileManager.default.fileExists(atPath: forgetURL.path))
+
+                try await phone.engine.closeForTest()
+                await phone.probe.stop()
+            }
+        }
     }
 }

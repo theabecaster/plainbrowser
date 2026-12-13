@@ -24,6 +24,28 @@ public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
     }
 
     public func readAll() async -> (revCounter: Int, records: [String: CountdownRecordContent]) {
+        readAllSync()
+    }
+
+    public func write(revCounter: Int, records: [String: CountdownRecordContent]) async {
+        writeSync(revCounter: revCounter, records: records)
+    }
+
+    @discardableResult
+    public func update<T: Sendable>(
+        _ transform: @Sendable (_ revCounter: inout Int, _ records: inout [String: CountdownRecordContent]) -> T
+    ) async -> T {
+        let before = readAllSync()
+        var rev = before.revCounter
+        var records = before.records
+        let result = transform(&rev, &records)
+        if rev != before.revCounter || records != before.records {
+            writeSync(revCounter: rev, records: records)
+        }
+        return result
+    }
+
+    private func readAllSync() -> (revCounter: Int, records: [String: CountdownRecordContent]) {
         guard let url,
               let data = try? readFile(url),
               let decoded = try? JSONDecoder().decode([String: CountdownActivityRecord].self, from: data)
@@ -59,7 +81,7 @@ public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
         return (lastRevCounter, records)
     }
 
-    public func write(revCounter: Int, records: [String: CountdownRecordContent]) async {
+    private func writeSync(revCounter: Int, records: [String: CountdownRecordContent]) {
         if revCounter > lastRevCounter { lastRevCounter = revCounter }
         guard let url else { return }
         if records.isEmpty {

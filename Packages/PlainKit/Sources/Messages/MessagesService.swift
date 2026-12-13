@@ -215,9 +215,11 @@ public final class MessagesService {
     // MARK: Lifecycle
 
     /// Attaches the process-wide `CountdownEffectsRunner` to both the service and its engine.
+    /// Engine installation hops to the engine's actor executor so the main thread takes no lock.
     public func attachCountdownEffects(_ runner: CountdownEffectsRunner?) {
         countdownEffects = runner
-        (backend as? MessagesEngine)?.attachCountdownEffects(runner)
+        guard let engine = backend as? MessagesEngine else { return }
+        Task { await engine.attachCountdownEffects(runner) }
     }
 
     /// Returns the signed-in account's opaque countdown tag off the main thread, or nil when

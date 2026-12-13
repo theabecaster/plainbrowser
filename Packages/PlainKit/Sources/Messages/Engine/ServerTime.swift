@@ -56,6 +56,8 @@ public final class ServerTime: @unchecked Sendable {
     public var bootSession: Int64 { bootSource() }
 
     /// Invoked outside the internal lock whenever a valid server time sample is observed.
+    /// Register off the main thread (e.g. via `CountdownEffectsRunner.observeServerTime(_:)`)
+    /// so the main actor never acquires `ServerTime`'s lock.
     public var onSample: (@Sendable () -> Void)? {
         get { lock.withLock { onSampleHandler } }
         set { lock.withLock { onSampleHandler = newValue } }

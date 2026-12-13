@@ -6,7 +6,12 @@ import MessagesCore
 /// (`CountdownWork.now`) never acquire this lock. Mirrors `MessagesSessionEndMark.withLock`: `flock`
 /// belongs to the open fd (released by the kernel on crash) and all file I/O runs off the main thread.
 public final class CountdownEffectLock: @unchecked Sendable {
-    public enum Failure: Error, Equatable, Sendable { case timedOut }
+    public enum Failure: Error, Equatable, Sendable {
+        case timedOut
+        /// The cross-process lock file could not be opened or locked (`flock` non-retryable error).
+        /// Ordinary ops must defer rather than running without the lock.
+        case lockUnavailable
+    }
 
     public static func lockKey(accountTag: String, key: String) -> String { "\(accountTag):\(key)" }
 
@@ -150,7 +155,7 @@ public final class CountdownEffectLock: @unchecked Sendable {
             #endif
             return descriptor
         }.value
-        guard fd >= 0 else { return nil }
+        guard fd >= 0 else { throw Failure.lockUnavailable }
 
         while true {
             let attempt = await Task.detached(priority: .utility) { () -> (acquired: Bool, retryable: Bool) in
@@ -161,7 +166,7 @@ public final class CountdownEffectLock: @unchecked Sendable {
             if attempt.acquired { return fd }
             guard attempt.retryable else {
                 await Self.releaseFD(fd, unlock: false)
-                return nil
+                throw Failure.lockUnavailable
             }
             let remaining = deadline.map { ContinuousClock.now.duration(to: $0) }
             if let remaining, remaining <= .zero {

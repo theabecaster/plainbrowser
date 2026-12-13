@@ -711,20 +711,26 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
         }
     }
 
-    /// In, Late or Can't from a countdown's row (chat-timer-plan §5.2; l2-design-plan §5.2 items
-    /// 5–6): routes through `CountdownEffectsRunner` with `fromRow: true` so Can't / In / Late
-    /// fast paths run at once and a stale row that answers nothing is removed (`rowAnsweredNothing`).
+    /// In, Late or Can't from a countdown notification (chat-timer-plan §5.2; l2-design-plan §5.2
+    /// items 5–6): routes through `CountdownEffectsRunner`. `fromRow` is true only when the action
+    /// came from the countdown reminder's own row (`countdown.<tag>.<key>`); actions on the
+    /// incoming countdown message notification pass `fromRow: false` and `notificationID` so they
+    /// never consume an unrang reminder and a rejected tap removes the incoming row by its real
+    /// identifier.
     private func answerCountdown(_ answer: CountdownAnswer, response: ReceivedResponse) async {
         let end = keepAlive()
         defer { end() }
         if let runner = effectsRunner {
-            let key = response.countdownKey ?? CountdownNotifications.parseReminderID(response.identifier)?.key
+            let parsedReminder = CountdownNotifications.parseReminderID(response.identifier)
+            let isReminderRow = parsedReminder != nil && parsedReminder?.isLegacy == false
+            let key = response.countdownKey ?? parsedReminder?.key
             if let key, !key.isEmpty {
+                let incomingNotificationID: String? = isReminderRow ? nil : response.identifier
                 if answer == .out {
                     Signposts.signposter.emitEvent(Signposts.messagesCountdownAnswer, "notification")
-                    await runner.handleCant(key: key, fromRow: true)
+                    await runner.handleCant(key: key, fromRow: isReminderRow, notificationID: incomingNotificationID)
                 } else {
-                    await runner.handleAnswer(answer, for: key, fromRow: true)
+                    await runner.handleAnswer(answer, for: key, fromRow: isReminderRow, notificationID: incomingNotificationID)
                 }
                 _ = await service.sendDueNow(within: TimeInterval(NotificationChoices.replyWait))
                 await runner.runPassAndWait()

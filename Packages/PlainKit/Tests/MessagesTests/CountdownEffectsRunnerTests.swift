@@ -707,4 +707,567 @@ import Testing
         #expect(env.facts.localState(for: "k1").stopRemoveOpen == false)
         #expect(env.recordStore.record(for: "k1") == nil)
     }
+
+    // MARK: L2 Review Round 1 — Part B Runner & Adapter Tests (#6, #7, #8, #11, #12, #13, #14, #16)
+
+    private final class OneShotGate: @unchecked Sendable {
+        private let lock = NSLock()
+        private var triggered = false
+        func claim() -> Bool {
+            lock.lock(); defer { lock.unlock() }
+            if triggered { return false }
+            triggered = true
+            return true
+        }
+    }
+
+    /// L2 r1 #6a: In then Can't on one key with In's `recordAnswer` stalled ends with the stop
+    /// still set (earlier In resuming after a newer Can't must never clear the newer Can't's stop).
+    @Test func inThenCantWithStalledInAnswerEndsWithStopSet() async throws {
+        let env = Self.makeEnv(fold: Self.sampleFold(answer: nil))
+        await env.runner.runPassAndWait()
+
+        let (enteredStream, enteredCont) = AsyncStream<AsyncStream<Void>.Continuation>.makeStream()
+        env.facts.setBeforeAnswerHook { answer, _, _ in
+            guard answer == .going else { return }
+            let (releaseStream, releaseCont) = AsyncStream<Void>.makeStream()
+            enteredCont.yield(releaseCont)
+            enteredCont.finish()
+            for await _ in releaseStream { break }
+        }
+
+        let inTask = Task { await env.runner.handleAnswer(.going, for: "k1") }
+        var iter = enteredStream.makeAsyncIterator()
+        let nextCont = await iter.next()
+        let releaseIn = try #require(nextCont)
+
+        // Newer Can't arrives while earlier In's answer is stalled.
+        await env.runner.handleCant(key: "k1")
+        #expect(env.facts.localState(for: "k1").stopMark == true)
+        #expect(env.activityKit.liveSnapshot().isEmpty)
+        #expect(env.notifications.pendingSnapshot().isEmpty)
+
+        // Release earlier In: it must NOT clear Can't's stop or arm a reminder/card.
+        releaseIn.yield()
+        releaseIn.finish()
+        await inTask.value
+        await env.runner.waitUntilIdle()
+
+        #expect(env.facts.localState(for: "k1").stopMark == true)
+        #expect(env.activityKit.liveSnapshot().isEmpty)
+        #expect(env.notifications.pendingSnapshot().isEmpty)
+        #expect(env.recordStore.record(for: "k1") == nil)
+    }
+
+    /// L2 r1 #6b: a reminder removal (`executeRemRemoveUnderLock`) completing after a concurrent
+    /// Can't stop merges ONLY its removal fields into the CURRENT durable local state under the
+    /// per-key fence, keeping `stopMark == true` instead of writing back a stale pre-stop snapshot.
+    @Test func removalCompletingAfterConcurrentStopKeepsStop() async throws {
+        var fastConfig = CountdownEffectsConfig.default
+        fastConfig.stopFastPathDeadlineMs = 20
+        let fold = Self.sampleFold()
+        let env = Self.makeEnv(config: fastConfig, fold: fold)
+        await env.runner.runPassAndWait()
+        #expect(env.notifications.pendingSnapshot().count == 1)
+        #expect(env.activityKit.liveSnapshot().count == 1)
+
+        // Edit the label so the next pass enters `executeRemRemoveUnderLock` (`13.3#2` replace,
+        // `stop == false`, `andThen != nil`) rather than a lock-free `.early` at-once removal.
+        env.facts.mutate { s in s.foldsByKey["k1"]?.label = "Updated label" }
+
+        // Pause `executeRemRemoveUnderLock` right after `markAndRemoveNotifications` (when pending
+        // just became empty) at its post-removal `deliveredNotifications()` call.
+        let gate = OneShotGate()
+        let (enteredStream, enteredCont) = AsyncStream<AsyncStream<Void>.Continuation>.makeStream()
+        let notifications = env.notifications
+        notifications.setBeforeDeliveredHook {
+            guard notifications.pendingSnapshot().isEmpty, gate.claim() else { return }
+            let (releaseStream, releaseCont) = AsyncStream<Void>.makeStream()
+            enteredCont.yield(releaseCont)
+            enteredCont.finish()
+            for await _ in releaseStream { break }
+        }
+
+        await env.runner.schedulePass()
+        var iter = enteredStream.makeAsyncIterator()
+        let nextCont = await iter.next()
+        let releaseRemove = try #require(nextCont)
+        notifications.setBeforeDeliveredHook(nil)
+
+        // Concurrent Can't runs while `executeRemRemoveUnderLock` is paused holding the lock.
+        await env.runner.handleCant(key: "k1")
+        #expect(env.facts.localState(for: "k1").stopMark == true)
+        #expect(env.activityKit.liveSnapshot().isEmpty)
+
+        // Resume the paused removal: it must merge field-by-field and KEEP `stopMark == true`.
+        releaseRemove.yield()
+        releaseRemove.finish()
+        await env.runner.waitUntilIdle()
+
+        #expect(env.facts.localState(for: "k1").stopMark == true)
+        #expect(env.notifications.pendingSnapshot().isEmpty)
+        #expect(env.activityKit.liveSnapshot().isEmpty)
+    }
+
+    /// L2 r1 #6c: waiting taps reserve their FIFO slot synchronously at intake (before any await)
+    /// and are NOT removed from `waitingTaps` until processing completes.
+    @Test func waitingTapFIFOReservedSynchronouslyAndKeptUntilProcessed() async throws {
+        let env = Self.makeEnv()
+        env.activityKit.deferCalls = true
+        await env.runner.schedulePass()
+        await env.activityKit.waitForQueuedCalls(atLeast: 1)
+        let inFlight = await env.runner.isLocalStartInFlight(for: "k1")
+        #expect(inFlight == true)
+
+        // Pause Can't inside its intake `cantFirstRemoval` (`deliveredNotifications()`) to prove
+        // its FIFO slot is ALREADY reserved synchronously before that await.
+        let intakeGate = OneShotGate()
+        let (intakeStream, intakeCont) = AsyncStream<AsyncStream<Void>.Continuation>.makeStream()
+        env.notifications.setBeforeDeliveredHook {
+            guard intakeGate.claim() else { return }
+            let (releaseStream, releaseCont) = AsyncStream<Void>.makeStream()
+            intakeCont.yield(releaseCont)
+            intakeCont.finish()
+            for await _ in releaseStream { break }
+        }
+
+        let cantTask = Task { await env.runner.handleCant(key: "k1") }
+        var intakeIter = intakeStream.makeAsyncIterator()
+        let nextIntake = await intakeIter.next()
+        let releaseIntake = try #require(nextIntake)
+        env.notifications.setBeforeDeliveredHook(nil)
+
+        // Slot already reserved while Can't is suspended inside intake; In queues strictly behind it.
+        let countAfterCantReserve = await env.runner.waitingTapCount(for: "k1")
+        #expect(countAfterCantReserve == 1)
+        await env.runner.handleAnswer(.going, for: "k1")
+        let countAfterInReserve = await env.runner.waitingTapCount(for: "k1")
+        #expect(countAfterInReserve == 2)
+
+        releaseIntake.yield()
+        releaseIntake.finish()
+        await cantTask.value
+
+        // Pause Can't while `drainReadyWaitingTaps` processes it to verify it is NOT removed before processed.
+        let (drainStream, drainCont) = AsyncStream<AsyncStream<Void>.Continuation>.makeStream()
+        env.facts.setBeforeAnswerHook { answer, _, _ in
+            guard answer == .out else { return }
+            let (releaseStream, releaseCont) = AsyncStream<Void>.makeStream()
+            drainCont.yield(releaseCont)
+            drainCont.finish()
+            for await _ in releaseStream { break }
+        }
+
+        env.activityKit.deferCalls = false
+        #expect(env.activityKit.applyNextCall())
+        var drainIter = drainStream.makeAsyncIterator()
+        let nextDrain = await drainIter.next()
+        let releaseDrain = try #require(nextDrain)
+
+        // Both Can't (currently processing) and In remain in `waitingTaps` until Can't finishes!
+        let countWhileProcessing = await env.runner.waitingTapCount(for: "k1")
+        #expect(countWhileProcessing == 2)
+
+        releaseDrain.yield()
+        releaseDrain.finish()
+        await env.runner.waitUntilIdle()
+
+        let countFinal = await env.runner.waitingTapCount(for: "k1")
+        #expect(countFinal == 0)
+        #expect(env.facts.recordedAnswers.map(\.answer) == [.out, .going])
+    }
+
+    /// L2 r1 #7: unconditional ends (`13.4#8a` wrong account / stop, `13.4#8left`) run BEFORE any
+    /// catch-up is awaited; and a failed catch-up leaves an unmatched own-account pushed card
+    /// outstanding so later opportunities (foreground, next drain) retry until a qualifying drain succeeds.
+    @Test func unmatchedPushEndsUnconditionallyBeforeCatchUpAndRetriesFailedCatchUp() async {
+        let env = FakeCountdownEnvironment(accountTag: Self.account, serverNowMs: Self.nowMs)
+        env.facts.setLocalState(CountdownLocalState(stopMark: true), for: "k-stopped")
+        env.facts.mutate { s in s.leftKeys.insert("k-left") }
+
+        // Part A: wrong account (8a), stopped (8a), and left conversation (8left) end immediately
+        // without calling `requestCatchUp()`.
+        let wrongAcct = env.activityKit.deliverPushToStart(
+            accountTag: "acctB", key: "k-wrong",
+            content: CountdownCardContent(endServerMs: Self.nowMs + 600_000, zero: false, stamp: 10),
+            staleWallMs: Self.nowMs + 600_000
+        )
+        let stoppedCard = env.activityKit.deliverPushToStart(
+            accountTag: Self.account, key: "k-stopped",
+            content: CountdownCardContent(endServerMs: Self.nowMs + 600_000, zero: false, stamp: 11),
+            staleWallMs: Self.nowMs + 600_000
+        )
+        let leftCard = env.activityKit.deliverPushToStart(
+            accountTag: Self.account, key: "k-left",
+            content: CountdownCardContent(endServerMs: Self.nowMs + 600_000, zero: false, stamp: 12),
+            staleWallMs: Self.nowMs + 600_000
+        )
+        await env.runner.handleActivityEvent(.started(wrongAcct))
+        await env.runner.handleActivityEvent(.started(stoppedCard))
+        await env.runner.handleActivityEvent(.started(leftCard))
+        await env.runner.waitUntilIdle()
+
+        #expect(env.activityKit.liveSnapshot().isEmpty)
+        #expect(env.facts.catchUpRequests == 0)
+
+        // Part B: unmatched own-account pushed card keeps its read outstanding when catch-up fails
+        // and retries on foreground and next drain until a qualifying drain succeeds.
+        final class AttemptCounter: @unchecked Sendable {
+            private let lock = NSLock()
+            private var value = 0
+            func next() -> Int { lock.withLock { value += 1; return value } }
+        }
+        let attempts = AttemptCounter()
+        env.facts.setCatchUpHandler { snap in
+            let n = attempts.next()
+            if n < 3 { return false }
+            snap.drainStartGeneration += 1
+            snap.drainsCompleted = snap.drainStartGeneration
+            return true
+        }
+
+        let ownStray = env.activityKit.deliverPushToStart(
+            accountTag: Self.account, key: "k-unmatched",
+            content: CountdownCardContent(endServerMs: Self.nowMs + 600_000, zero: false, stamp: 13),
+            staleWallMs: Self.nowMs + 600_000
+        )
+        await env.runner.handleActivityEvent(.started(ownStray))
+        await env.runner.waitUntilIdle()
+        #expect(env.facts.catchUpRequests == 1)
+        #expect(env.activityKit.liveSnapshot().map(\.id) == [ownStray.id])
+
+        // Foreground retries the outstanding read (attempt 2 still fails -> card stays live).
+        await env.runner.handleForeground()
+        await env.runner.waitUntilIdle()
+        #expect(env.facts.catchUpRequests == 2)
+        #expect(env.activityKit.liveSnapshot().map(\.id) == [ownStray.id])
+
+        // Next drain retries (attempt 3 succeeds with a qualifying drain -> card ends via 13.4#8end).
+        await env.runner.handleDrained()
+        await env.runner.waitUntilIdle()
+        #expect(env.facts.catchUpRequests == 3)
+        #expect(env.activityKit.liveSnapshot().isEmpty)
+        #expect(env.rulesHit.contains(CountdownEffectsRule.cardUnmatchedEnded))
+    }
+
+    /// L2 r1 #8 (runner): sighting is recorded BEFORE requesting catch-up; a drain already in
+    /// progress when the card appeared does NOT qualify; a drain started after sighting DOES; and
+    /// a relaunch between sighting and drain still requires a new drain started after launch.
+    @Test func row8SightingRecordedBeforeCatchUpAndRequiresDrainStartedAfterSighting() async {
+        let env = FakeCountdownEnvironment(accountTag: Self.account, serverNowMs: Self.nowMs)
+        // Drain #2 is ALREADY in progress (`drainStartGeneration == 2`, `drainsCompleted == 1`).
+        env.facts.mutate { s in
+            s.drainStartGeneration = 2
+            s.drainsCompleted = 1
+        }
+
+        final class SightingCapture: @unchecked Sendable {
+            private let lock = NSLock()
+            var seenAtCatchUp: Int?
+            func set(_ v: Int?) { lock.withLock { seenAtCatchUp = v } }
+            func get() -> Int? { lock.withLock { seenAtCatchUp } }
+        }
+        let capture = SightingCapture()
+        let factsRef = env.facts
+        let pushed = env.activityKit.deliverPushToStart(
+            accountTag: Self.account, key: "k-row8",
+            content: CountdownCardContent(endServerMs: Self.nowMs + 600_000, zero: false, stamp: 10),
+            staleWallMs: Self.nowMs + 600_000
+        )
+        factsRef.setBeforeCatchUpHook {
+            capture.set(factsRef.localState(for: "k-row8").seenDrainByCardID[pushed.id])
+        }
+
+        await env.runner.handleActivityEvent(.started(pushed))
+        await env.runner.waitUntilIdle()
+
+        // First sighting was persisted with drainStartGeneration == 2 BEFORE requestCatchUp() ran.
+        #expect(capture.get() == 2)
+        #expect(env.activityKit.liveSnapshot().map(\.id) == [pushed.id])
+
+        // Completing drain #2 (which was already in progress) does NOT qualify (`2 > 2` is false).
+        factsRef.setBeforeCatchUpHook(nil)
+        env.facts.mutate { s in s.drainsCompleted = 2 }
+        await env.runner.handleDrained()
+        await env.runner.waitUntilIdle()
+        #expect(env.activityKit.liveSnapshot().map(\.id) == [pushed.id])
+
+        // Relaunch between sighting and qualifying drain resets generations & normalizes sighting to 0.
+        await env.simulateProcessRelaunch()
+        await env.runner.handleLaunch()
+        await env.runner.waitUntilIdle()
+        #expect(env.facts.localState(for: "k-row8").seenDrainByCardID[pushed.id] == 0)
+        #expect(env.activityKit.liveSnapshot().map(\.id) == [pushed.id])
+
+        // A new drain started AFTER relaunch completes (`1 > 0`) -> ends via `13.4#8end`.
+        env.facts.mutate { s in s.drainStartGeneration = 1; s.drainsCompleted = 1 }
+        await env.runner.handleDrained()
+        await env.runner.waitUntilIdle()
+        #expect(env.activityKit.liveSnapshot().isEmpty)
+        #expect(env.rulesHit.contains(CountdownEffectsRule.cardUnmatchedEnded))
+    }
+
+    /// L2 r1 #11 (runner): Can't from an incoming countdown message notification (`fromRow: false`,
+    /// non-reminder `notificationID`) does NOT consume a reminder that never rang, so a later In
+    /// can arm; a rejected tap on that incoming row removes it by its real identifier.
+    @Test func cantFromIncomingMessageNotificationDoesNotConsumeUnrangReminder() async {
+        let env = Self.makeEnv(fold: Self.sampleFold(answer: nil))
+        await env.runner.runPassAndWait()
+        #expect(env.facts.localState(for: "k1").rem == .none)
+
+        await env.runner.handleCant(key: "k1", fromRow: false, notificationID: "incoming-msg-1")
+        await env.runner.waitUntilIdle()
+
+        #expect(env.facts.localState(for: "k1").stopMark == true)
+        #expect(env.facts.localState(for: "k1").rem == .none)
+        #expect(env.facts.recordedAnswers.last?.fromRow == true)
+
+        // Later In lifts the stop and arms the reminder cleanly because it was never consumed.
+        await env.runner.handleAnswer(.going, for: "k1", fromRow: false)
+        await env.runner.waitUntilIdle()
+
+        #expect(env.facts.localState(for: "k1").stopMark == false)
+        #expect(env.facts.localState(for: "k1").rem == .armed)
+        #expect(env.notifications.pendingSnapshot().count == 1)
+
+        // Rejected tap on the incoming message row removes that row by its real identifier.
+        env.facts.setAnswerHandler { _, _, _, _ in .ignoredLate }
+        await env.runner.handleAnswer(.going, for: "k1", fromRow: false, notificationID: "incoming-msg-2")
+        await env.runner.waitUntilIdle()
+
+        #expect(env.notifications.removedDeliveredIdentifiers.contains("incoming-msg-2"))
+        #expect(env.facts.localState(for: "k1").rowAnsweredNothing == false)
+    }
+
+    /// L2 r1 #12: an echo `.contentUpdated` of Plain's own update causes NO new redraw; a pushed
+    /// update with a higher `w` redraws ONCE; and if read-back `w` advances mid-redraw, Plain
+    /// retries with content and timestamp carrying the SAME new stamp.
+    @Test func redrawEchoIgnoredAndHigherWRedrawsOnceAndRetriesOnReadbackAdvance() async throws {
+        let fold = Self.sampleFold()
+        let env = Self.makeEnv(fold: fold)
+        env.activityKit.emitContentUpdateOnUpdate = true
+        await env.runner.startObservingActivityEvents()
+
+        let pushed = env.activityKit.deliverPushToStart(
+            accountTag: Self.account, key: "k1",
+            content: CountdownCardContent(endServerMs: fold.endServerMs, zero: false, stamp: 100),
+            staleWallMs: fold.endServerMs
+        )
+        await env.runner.handleActivityEvent(.started(pushed))
+        await env.runner.waitUntilIdle()
+        // Allow any echoed event on the observation stream to settle.
+        try? await Task.sleep(for: .milliseconds(15))
+        await env.runner.waitUntilIdle()
+
+        let countAfterInitialDraw = env.activityKit.updateCalls.count
+        #expect(countAfterInitialDraw >= 1)
+        let currentLive = try #require(env.activityKit.liveSnapshot().first { $0.id == pushed.id })
+
+        // Direct echo of Plain's own update at w = 100 must cause ZERO new redraws.
+        await env.runner.handleActivityEvent(.contentUpdated(currentLive))
+        await env.runner.waitUntilIdle()
+        #expect(env.activityKit.updateCalls.count == countAfterInitialDraw)
+
+        // A server-pushed update with a higher w = 105 must redraw ONCE (and its echo ignored).
+        env.activityKit.clearUpdateCalls()
+        let higherContent = CountdownCardContent(endServerMs: fold.endServerMs + 300_000, zero: false, stamp: 105)
+        env.activityKit.deliverChannelContent(key: "k1", content: higherContent, staleWallMs: fold.endServerMs + 300_000)
+        for _ in 0..<200 {
+            if !env.activityKit.updateCalls.isEmpty { break }
+            try? await Task.sleep(for: .milliseconds(2))
+        }
+        await env.runner.waitUntilIdle()
+        try? await Task.sleep(for: .milliseconds(15))
+        await env.runner.waitUntilIdle()
+
+        #expect(env.activityKit.updateCalls.count == 1)
+        let higherCall = try #require(env.activityKit.updateCalls.first)
+        #expect(higherCall.content.stamp == 105)
+        #expect(higherCall.timestampSeconds == 105)
+
+        // Mid-update read-back advance: push w = 110 right as Plain attempts w = 105 -> retries
+        // once at w = 110, sending matching (content.stamp == timestampSeconds) on EVERY call.
+        env.activityKit.clearUpdateCalls()
+        env.facts.mutate { s in s.foldsByKey["k1"]?.label = "Moved" }
+        let advanceGate = OneShotGate()
+        let kitRef = env.activityKit
+        let endFor110 = fold.endServerMs + 600_000
+        kitRef.setBeforeUpdateHook {
+            guard advanceGate.claim() else { return }
+            kitRef.deliverChannelContent(
+                key: "k1",
+                content: CountdownCardContent(endServerMs: endFor110, zero: false, stamp: 110),
+                staleWallMs: endFor110
+            )
+        }
+        await env.runner.handleDrained(keys: ["k1"])
+        await env.runner.waitUntilIdle()
+        for _ in 0..<200 {
+            if env.activityKit.updateCalls.count >= 2 { break }
+            try? await Task.sleep(for: .milliseconds(2))
+        }
+        await env.runner.waitUntilIdle()
+        kitRef.setBeforeUpdateHook(nil)
+
+        let retryCalls = env.activityKit.updateCalls
+        #expect(retryCalls.count >= 2)
+        #expect(retryCalls.allSatisfy { $0.content.stamp == $0.timestampSeconds })
+        #expect(retryCalls.first?.timestampSeconds == 105)
+        #expect(retryCalls.last?.timestampSeconds == 110)
+        #expect(env.activityKit.liveSnapshot().first?.drawn?.label == "Moved")
+
+        await env.runner.stop()
+    }
+
+    /// L2 r1 #13: App Group record writes serialize atomically with sign-out deletion and Hide
+    /// redaction on the record store actor; a sign-out deletion between a tap's read and write
+    /// leaves NO record, and a redaction between read and write is never overwritten with full words.
+    @Test func signOutDeletionBetweenTapReadAndWriteLeavesNoRecord() async throws {
+        // Subcase A: sign-out deletion between tap's read and tap's record write -> no record left.
+        let env = Self.makeEnv()
+        await env.runner.runPassAndWait()
+        #expect(env.recordStore.record(for: "k1")?.label == "I'm on")
+
+        let gate = OneShotGate()
+        let (enteredStream, enteredCont) = AsyncStream<AsyncStream<Void>.Continuation>.makeStream()
+        env.recordStore.setBeforeUpdateHook {
+            guard gate.claim() else { return }
+            let (releaseStream, releaseCont) = AsyncStream<Void>.makeStream()
+            enteredCont.yield(releaseCont)
+            enteredCont.finish()
+            for await _ in releaseStream { break }
+        }
+
+        let tapTask = Task { await env.runner.handleAnswer(.late, for: "k1") }
+        var iter = enteredStream.makeAsyncIterator()
+        let nextCont = await iter.next()
+        let releaseTap = try #require(nextCont)
+        env.recordStore.setBeforeUpdateHook(nil)
+
+        // Sign-out runs and deletes records through the same record store actor while tap is paused.
+        await env.runner.handleSignOut(accountTag: Self.account)
+        await env.runner.waitUntilIdle()
+        #expect(env.recordStore.snapshot().records.isEmpty)
+
+        // Resume delayed tap: its stale revision check fails and re-check sees signed out -> empty.
+        releaseTap.yield()
+        releaseTap.finish()
+        await tapTask.value
+        await env.runner.waitUntilIdle()
+
+        #expect(env.recordStore.snapshot().records.isEmpty)
+
+        // Subcase B: Hide redaction between tap's read and write -> final record stays redacted.
+        let envHide = Self.makeEnv()
+        await envHide.runner.runPassAndWait()
+        #expect(envHide.recordStore.record(for: "k1")?.words == .full)
+
+        let hideGate = OneShotGate()
+        let (hideEntered, hideEnteredCont) = AsyncStream<AsyncStream<Void>.Continuation>.makeStream()
+        envHide.recordStore.setBeforeUpdateHook {
+            guard hideGate.claim() else { return }
+            let (releaseStream, releaseCont) = AsyncStream<Void>.makeStream()
+            hideEnteredCont.yield(releaseCont)
+            hideEnteredCont.finish()
+            for await _ in releaseStream { break }
+        }
+
+        let tapHideTask = Task { await envHide.runner.handleAnswer(.late, for: "k1") }
+        var hideIter = hideEntered.makeAsyncIterator()
+        let nextHideCont = await hideIter.next()
+        let releaseHideTap = try #require(nextHideCont)
+        envHide.recordStore.setBeforeUpdateHook(nil)
+
+        envHide.facts.mutate { s in s.foldsByKey["k1"]?.isHidden = true }
+        await envHide.runner.handleHide(key: "k1")
+        await envHide.runner.waitUntilIdle()
+        #expect(envHide.recordStore.record(for: "k1")?.words == .redacted)
+
+        releaseHideTap.yield()
+        releaseHideTap.finish()
+        await tapHideTask.value
+        await envHide.runner.waitUntilIdle()
+
+        #expect(envHide.recordStore.record(for: "k1")?.words == .redacted)
+        #expect(envHide.recordStore.record(for: "k1")?.label == nil)
+    }
+
+    /// L2 r1 #14: failure to open the cross-process lock file throws `Failure.lockUnavailable`
+    /// (never fails open); ordinary locked ops defer cleanly, while explicitly lock-free removal
+    /// paths (`cantFirstRemoval` / `stopWithoutLock`) still run.
+    @Test func unopenableLockPathThrowsDistinctErrorAndDefersOrdinaryOps() async throws {
+        // A regular file passed as `lockDirectory` guarantees `open(fileURL)` fails with ENOTDIR.
+        let blockingFile = FileManager.default.temporaryDirectory.appending(path: "plain-cd-badlock-\(UUID().uuidString)")
+        try Data("not-a-directory".utf8).write(to: blockingFile)
+        defer { try? FileManager.default.removeItem(at: blockingFile) }
+
+        let badLock = CountdownEffectLock(lockDirectory: blockingFile)
+        await #expect(throws: CountdownEffectLock.Failure.lockUnavailable) {
+            try await badLock.withLock(key: "acctA:k1") {}
+        }
+
+        let fold = Self.sampleFold()
+        let env = FakeCountdownEnvironment(accountTag: Self.account, serverNowMs: Self.nowMs, lockDirectory: blockingFile)
+        env.facts.setFold(fold)
+
+        // Ordinary locked ops (`remAdd`, `cardStart`) must defer rather than running without lock.
+        await env.runner.runPassAndWait()
+        #expect(env.notifications.pendingSnapshot().isEmpty)
+        #expect(env.activityKit.liveSnapshot().isEmpty)
+
+        // Explicitly lock-free removal paths (Can't first removal & stopWithoutLock) still run.
+        let scopedID = CountdownEffects.reminderID(accountTag: Self.account, key: "k1")
+        try await env.notifications.add(CountdownReminderPayload(
+            id: scopedID, key: "k1", accountTag: Self.account, fireServerMs: fold.endServerMs,
+            intervalSeconds: 600, redacted: false, endServerMs: fold.endServerMs,
+            title: fold.title, subtitle: CountdownWords.now, body: fold.label, isMine: false,
+            conversationID: fold.conversationID, thread: fold.thread, senderAccountID: fold.senderAccountID, seq: fold.seq
+        ))
+        let seededCard = CountdownCardSnapshot(
+            id: "local-seeded", key: "k1", accountTag: Self.account, isPushed: false,
+            content: CountdownCardContent(endServerMs: fold.endServerMs, zero: false, stamp: 10_060),
+            appliedStamp: 10_060, staleWallMs: fold.endServerMs
+        )
+        env.activityKit.seedCard(seededCard)
+        env.facts.setLocalState(
+            CountdownLocalState(rem: .armed, remFireServerMs: fold.endServerMs, seenCardIDs: [seededCard.id], seenBoot: 1, verifiedCardIDs: [seededCard.id]),
+            for: "k1"
+        )
+
+        await env.runner.handleCant(key: "k1")
+        await env.runner.waitUntilIdle()
+
+        #expect(env.notifications.pendingSnapshot().isEmpty)
+        #expect(env.activityKit.liveSnapshot().isEmpty)
+        #expect(env.facts.localState(for: "k1").stopMark == true)
+    }
+
+    /// L2 r1 #16: inline pass/fast-path/lookup limits live in `CountdownChoices`, and when a pass
+    /// hits its per-pass step limit, it schedules a continuation pass so remaining keys still finish.
+    @Test func passWorkLimitSchedulesContinuationSoAllKeysFinish() async {
+        // Verify moved constants exist in CountdownChoices with expected values.
+        #expect(CountdownChoices.minPassSteps == 64)
+        #expect(CountdownChoices.passStepsPerKey == 16)
+        #expect(CountdownChoices.maxStopFastPathSteps == 16)
+        #expect(CountdownChoices.maxAtOnceStepsPerKey == 4)
+        #expect(CountdownChoices.maxFastRedrawSteps == 8)
+        #expect(CountdownChoices.maxRedrawRetries == 4)
+        #expect(CountdownChoices.lookupHorizonMs == 6 * MessagesRules.hourMs)
+
+        // Cap each pass to 1 step across 4 armable keys; continuation passes must finish all 4.
+        let cappedConfig = CountdownEffectsConfig(minPassSteps: 1, passStepsPerKey: 0)
+        let env = FakeCountdownEnvironment(accountTag: Self.account, serverNowMs: Self.nowMs, config: cappedConfig)
+        env.activityKit.setActivitiesEnabled(false)
+        for i in 1...4 {
+            let key = "k\(i)"
+            env.facts.setFold(Self.sampleFold(key: key, conversationID: "c\(i)", endServerMs: Self.nowMs + UInt64(i * 120_000)))
+        }
+
+        await env.runner.runPassAndWait()
+
+        #expect(env.notifications.pendingSnapshot().count == 4)
+        for i in 1...4 {
+            #expect(env.facts.localState(for: "k\(i)").rem == .armed)
+        }
+    }
 }

@@ -137,10 +137,16 @@ enum ProductMapping {
             laAuth: ph.laAuth,
             showPreviewsAlways: true,
             startRefused: ph.startRefused,
-            // Approved departure #1 (row 8 drain stand-in): `drainsCompleted > seenDrain`
-            // iff `ph.fullReadLc >= c.seenLc`.
-            drainsCompleted: ph.fullReadLc + 1,
-            openConversationID: nil
+            // Row 8 drain-start-generation mapping (§13.4 row 8):
+            // model `ph.nextLc` starts at 1, `r.lc = ph.nextLc; ph.nextLc += 1` at read start,
+            // `c.seenLc = ph.nextLc` on first sighting, and `ph.fullReadLc = max(fullReadLc, r.lc)`
+            // on read completion. Mapping `drainStartGeneration = ph.nextLc - 1`,
+            // `completedDrainStartGeneration = ph.fullReadLc`, and `seenDrain = c.seenLc - 1`
+            // makes `completedDrainStartGeneration > seenDrain` iff `ph.fullReadLc >= c.seenLc`
+            // and `reconciled` assigns `seenDrain = ph.nextLc - 1` (exact isomorphism).
+            drainsCompleted: ph.fullReadLc,
+            openConversationID: nil,
+            drainStartGeneration: ph.nextLc - 1
         )
 
         var foldSnap = CountdownFoldSnapshot(
@@ -183,10 +189,10 @@ enum ProductMapping {
             let cid = cardID(for: c.id)
             if c.stray {
                 strayCards.append(mapCard(c, key: strayKey, startServerMs: startMs, tickMs: tickMs))
-                if let slc = c.seenLc { straySeenDrain[cid] = slc }
+                if let slc = c.seenLc { straySeenDrain[cid] = slc - 1 }
             } else {
                 mainCards.append(mapCard(c, key: mainKey, startServerMs: startMs, tickMs: tickMs))
-                if let slc = c.seenLc { mainSeenDrain[cid] = slc }
+                if let slc = c.seenLc { mainSeenDrain[cid] = slc - 1 }
             }
         }
 

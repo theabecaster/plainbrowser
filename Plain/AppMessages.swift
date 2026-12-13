@@ -53,11 +53,9 @@ extension AppServices {
                     facts: facts
                 )
                 service.attachCountdownEffects(runner)
-                // Trigger 12 (§5.2): server-time sample updates App Group offset, staleDates, and reminders.
-                ServerTime.shared.onSample = { [weak runner] in
-                    guard let runner else { return }
-                    Task { await runner.handleTimeChange() }
-                }
+                // Trigger 12 (§5.2): register off the main actor on the runner's executor so the
+                // main thread acquires no lock.
+                Task { await runner.observeServerTime(.shared) }
                 effectsRunner = runner
                 activityKit = kit
             }

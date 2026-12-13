@@ -439,13 +439,21 @@ extension MessagesEngine {
     /// Reads the queue now (a pushed card whose message this phone has not seen, Plain in the
     /// background): bounded by the queue read itself.
     func countdownCatchUp() async {
+        _ = await runCountdownCatchUp()
+    }
+
+    /// Reads the queue now and returns `true` only when a fresh queue drain that started during
+    /// this call completed by reaching the queue's head (chat-timer-plan §13.4 row 8). Returns
+    /// `false` when offline, signed out, already draining, or when the drain fails, so the runner
+    /// keeps the unmatched card's read outstanding for a later retry.
+    func runCountdownCatchUp() async -> Bool {
         await boot()
-        guard store != nil, token != nil, session?.enrolled == true, queueDrains == 0 else { return }
+        guard store != nil, token != nil, session?.enrolled == true, queueDrains == 0 else { return false }
         if await drainQueue() {
-            queueCaughtUpOnce = true
-            queueDrainsCompleted += 1
             notifyCountdownDrained()
+            return true
         }
+        return false
     }
 
     /// Returns the signed-in account's opaque countdown tag, or nil when signed out or when the
@@ -640,16 +648,6 @@ extension MessagesEngine {
     }
 }
 
-/// Weak thread-safe box holding `CountdownEffectsRunner` on `MessagesEngine` without creating a
-/// retain cycle (`CountdownEffectsRunner` -> `EngineCountdownFacts` -> `MessagesEngine`).
-final class CountdownEffectsHolder: @unchecked Sendable {
-    private let lock = NSLock()
-    private weak var value: CountdownEffectsRunner?
-
-    func get() -> CountdownEffectsRunner? { lock.withLock { value } }
-    func set(_ runner: CountdownEffectsRunner?) { lock.withLock { value = runner } }
-}
-
 /// The sender's two changes (§13.1).
 public enum CountdownChange: Sendable {
     case extend
@@ -687,6 +685,27 @@ public enum CountdownChoices {
     /// A system call that fails is tried again at most this many times in one countdown pass, so a
     /// lasting iOS error never spins the pass; the next trigger tries again.
     public static let maxOpFailuresPerPass = 3
+    /// Minimum work steps per serial countdown pass before yielding to a continuation pass, large
+    /// enough for a small set of countdowns to converge in one turn without starving other tasks.
+    public static let minPassSteps = 64
+    /// Additional work steps per tracked countdown key in one serial pass before yielding to a
+    /// continuation pass, bounding work per turn while ensuring large sets converge steadily.
+    public static let passStepsPerKey = 16
+    /// Maximum stop-intent close steps inside a Can't stop fast path (under the lock or at its
+    /// deadline) before handing any remaining work to the serial pass (§13.7).
+    public static let maxStopFastPathSteps = 16
+    /// Maximum lock-free at-once removal steps per key during a fast removal sweep (covers
+    /// pending request, delivered row, and re-check without spinning; §13.9).
+    public static let maxAtOnceStepsPerKey = 4
+    /// Maximum redraw steps inside a tap or Hide fast redraw under the lock before deferring
+    /// remaining work to the serial pass (§13.7).
+    public static let maxFastRedrawSteps = 8
+    /// Maximum consecutive redraw retries when a pushed card's `w` advances during an update
+    /// (§13.4 "The redraw rule"), preventing an unbounded loop under rapid server pushes.
+    public static let maxRedrawRetries = 4
+    /// Recency horizon when loading held countdown folds from SQLite: 6 hours covers the 4-hour
+    /// maximum countdown duration plus three 5-minute extensions, 15-minute settle, and clock margin.
+    public static let lookupHorizonMs: UInt64 = 6 * MessagesRules.hourMs
     /// Byte length of the truncated keyed digest used for `accountTag` (22 base64url characters,
     /// well within the server's 64-character limit; chat-timer-plan §5.3, §13.3, l2-design-plan).
     public static let accountTagBytes = 16

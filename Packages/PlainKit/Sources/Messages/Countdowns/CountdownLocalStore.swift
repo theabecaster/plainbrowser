@@ -288,6 +288,17 @@ enum CountdownLocalStore {
             try Self.save(state, for: key, accountTag: accountTag, nowMs: nowMs, in: db)
         }
     }
+
+    /// Normalizes persisted `seen_drain` card sightings at process launch before any queue drain
+    /// starts in this process (§13.4 row 8). Because `drainStartGeneration` and
+    /// `completedDrainStartGeneration` both start at 0 on launch, resetting prior-launch sightings
+    /// to 0 ensures they never compare against a stale process-local generation from a previous
+    /// run and still require a drain that starts AFTER launch (`completedDrainStartGeneration > 0`).
+    static func resetSeenDrainsForNewLaunch(in store: MessagesStore) async throws {
+        try await store.write { db in
+            try db.execute(sql: "UPDATE countdown_card_local SET seen_drain = 0 WHERE seen_drain IS NOT NULL")
+        }
+    }
 }
 
 extension MessagesEngine {

@@ -201,6 +201,63 @@ import UserNotifications
         #expect(env.facts.recordedAnswers.first?.fromRow == true)
         #expect(env.notifications.deliveredSnapshot().isEmpty)
     }
+
+    /// L2 r1 #11: Can't tapped on the incoming countdown message's notification (non-reminder
+    /// identifier, not `countdown.<tag>.<key>`) must NOT mark an unrang reminder as `.consumed`,
+    /// so a later In can still arm; and a rejected tap on that incoming notification removes it
+    /// by its real identifier.
+    @MainActor
+    @Test func incomingMessageNotificationCantDoesNotConsumeUnrangReminder() async throws {
+        let nowMs: UInt64 = 10_000_000
+        let env = FakeCountdownEnvironment(accountTag: Self.accountTag, serverNowMs: nowMs)
+        env.facts.setFold(CountdownFoldSnapshot(
+            key: "k1", conversationID: "c1", messageID: "m1", thread: "t1", title: "Ana",
+            senderName: "Ana", senderAccountID: "s1", isGroup: false, label: "I'm on", seq: 1,
+            startServerMs: nowMs - 60_000, endServerMs: nowMs + 600_000, state: .running,
+            held: true, void: false, member: true, deleted: false, isMine: false, provisional: false,
+            senderLeft: false, goingNames: [], effectiveAnswer: nil, selectionAnswer: nil,
+            isHidden: false, isMuted: false, senderBlocked: false, isSuppressed: false, historyIncomplete: false
+        ))
+
+        let delegate = MessagesNotifications(
+            service: .preview(), secrets: nil, environment: nil, outbox: nil,
+            registerForRemote: {}, keepAlive: { {} }, open: { _ in },
+            effectsRunner: env.runner
+        )
+        let incomingPushID = "push-msg-uuid-1"
+        await delegate.respond(to: .init(
+            category: CountdownNotifications.category,
+            conversation: "c1",
+            thread: "t1",
+            action: CountdownNotifications.answerOut,
+            message: "m1",
+            countdownKey: "k1",
+            identifier: incomingPushID
+        ))
+
+        #expect(env.facts.localState(for: "k1").stopMark == true)
+        #expect(env.facts.localState(for: "k1").rem == .none)
+
+        // A later In lifts the stop and arms the reminder because it never rang.
+        await env.runner.handleAnswer(.going, for: "k1", fromRow: false)
+        await env.runner.waitUntilIdle()
+        #expect(env.facts.localState(for: "k1").rem == .armed)
+        #expect(env.notifications.pendingSnapshot().count == 1)
+
+        // A rejected tap on an incoming message notification removes that row by its real ID.
+        env.facts.setAnswerHandler { _, _, _, _ in .ignoredLate }
+        let staleIncomingID = "push-msg-uuid-2"
+        await delegate.respond(to: .init(
+            category: CountdownNotifications.category,
+            conversation: "c1",
+            thread: "t1",
+            action: CountdownNotifications.answerIn,
+            message: "m1",
+            countdownKey: "k1",
+            identifier: staleIncomingID
+        ))
+        #expect(env.notifications.removedDeliveredIdentifiers.contains(staleIncomingID))
+    }
     #endif
 
     /// R1: a cancel removes only its own countdown's reminder (3-part or legacy 2-part), from the

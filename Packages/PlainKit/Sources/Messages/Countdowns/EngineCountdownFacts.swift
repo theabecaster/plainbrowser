@@ -86,7 +86,8 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
                 foldsByKey: [:],
                 localByKey: [:],
                 leftKeys: [],
-                sessionEpoch: engineCtx.sessionEpoch
+                sessionEpoch: engineCtx.sessionEpoch,
+                drainStartGeneration: engineCtx.drainStartGeneration
             )
         }
 
@@ -133,7 +134,8 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
             foldsByKey: storeResult.foldsByKey,
             localByKey: mergedLocal,
             leftKeys: storeResult.leftKeys,
-            sessionEpoch: engineCtx.sessionEpoch
+            sessionEpoch: engineCtx.sessionEpoch,
+            drainStartGeneration: engineCtx.drainStartGeneration
         )
     }
 
@@ -211,8 +213,8 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
         }
     }
 
-    public func requestCatchUp() async {
-        await engine.countdownCatchUp()
+    public func requestCatchUp() async -> Bool {
+        await engine.runCountdownCatchUp()
     }
 
     /// Builds `CountdownPhoneContext` from `snapshot`, `clock`, and notification/Live Activity
@@ -239,7 +241,8 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
             startRefused: startRefused,
             drainsCompleted: snapshot.drainsCompleted,
             openConversationID: snapshot.openConversationID,
-            sessionEpoch: snapshot.sessionEpoch
+            sessionEpoch: snapshot.sessionEpoch,
+            drainStartGeneration: snapshot.drainStartGeneration
         )
     }
 
@@ -397,11 +400,11 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
         )
 
         let recentServerCutoff: Int64? = sampledServerNow.map {
-            let window = 6 * MessagesRules.hourMs
+            let window = CountdownChoices.lookupHorizonMs
             return Int64(clamping: $0 > window ? $0 - window : 0)
         }
         let recentLocalCutoff: Int64 = {
-            let window = 6 * MessagesRules.hourMs
+            let window = CountdownChoices.lookupHorizonMs
             return Int64(clamping: wallNowMs > window ? wallNowMs - window : 0)
         }()
 
@@ -680,6 +683,7 @@ struct CountdownEngineContext: Sendable {
     var signedInAccountTag: String?
     var isActive: Bool
     var drainsCompleted: Int
+    var drainStartGeneration: Int = 0
     var visibleConversationID: String?
     var sessionEpoch: Int = 0
 }
@@ -708,7 +712,8 @@ extension MessagesEngine {
             ownAccount: isSignedIn ? own?.account : nil,
             signedInAccountTag: tag,
             isActive: active,
-            drainsCompleted: queueDrainsCompleted,
+            drainsCompleted: queueCompletedDrainStartGeneration,
+            drainStartGeneration: queueDrainStartGeneration,
             visibleConversationID: visibleConversation?.uuidString,
             sessionEpoch: currentBatchEpoch
         )

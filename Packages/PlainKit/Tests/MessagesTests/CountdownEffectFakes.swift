@@ -168,11 +168,26 @@ final class FakeClock: CountdownClockLike, @unchecked Sendable {
 
 /// Deterministic App Group record store fake implementing `CountdownRecordStoreLike`.
 final class FakeRecordStore: CountdownRecordStoreLike, @unchecked Sendable {
-    private struct State { var revCounter = 0, records: [String: CountdownRecordContent] = [:], unlocked = true }
+    typealias BeforeUpdateHook = @Sendable () async -> Void
+    private struct State {
+        var revCounter = 0, records: [String: CountdownRecordContent] = [:], unlocked = true
+        var beforeUpdateHook: BeforeUpdateHook? = nil
+    }
     private let state = Locked(State())
 
     func readAll() async -> (revCounter: Int, records: [String: CountdownRecordContent]) { snapshot() }
     func write(revCounter newRev: Int, records newRecords: [String: CountdownRecordContent]) async { state.withLock { $0.revCounter = newRev; $0.records = newRecords } }
+    @discardableResult
+    func update<T: Sendable>(
+        _ transform: @Sendable (_ revCounter: inout Int, _ records: inout [String: CountdownRecordContent]) -> T
+    ) async -> T {
+        let hook = state.withLock { $0.beforeUpdateHook }
+        if let hook { await hook() }
+        return state.withLock { s in
+            transform(&s.revCounter, &s.records)
+        }
+    }
+    func setBeforeUpdateHook(_ hook: BeforeUpdateHook?) { state.withLock { $0.beforeUpdateHook = hook } }
     func isUnlocked() async -> Bool { state.withLock { $0.unlocked } }
     func setUnlocked(_ value: Bool) { state.withLock { $0.unlocked = value } }
     func snapshot() -> (revCounter: Int, records: [String: CountdownRecordContent]) { state.withLock { ($0.revCounter, $0.records) } }
@@ -193,12 +208,16 @@ final class FakeNotificationCenter: NotificationCenterLike, HasFakeCallQueue, @u
     enum FakeError: Error, Equatable, Sendable { case addFailed, orphaned }
     enum QueuedCallKind: Equatable, Sendable { case add(CountdownReminderPayload), removePending([String]), removeDelivered([String]) }
 
+    typealias BeforeDeliveredHook = @Sendable () async -> Void
+
     private struct State {
         var settings = CountdownNotificationSettings(authorizationAllowed: true, showPreviewsAlways: true)
         var pendingByID: [String: CountdownRequestSnapshot] = [:]
         var deliveredList: [CountdownDeliveredRowSnapshot] = [], hiddenRings: [CountdownDeliveredRowSnapshot] = []
         var failNextAdd = false, failAllAdds = false, delayListShowingRing = false
         var rings = 0, firedIDs: [String] = [], droppedIDs: [String] = [], removalsSubmitted = 0
+        var removedDeliveredIdentifiers: [String] = []
+        var beforeDeliveredHook: BeforeDeliveredHook? = nil
         mutating func replaceDelivered(_ row: CountdownDeliveredRowSnapshot) {
             deliveredList.removeAll { $0.id == row.id }; deliveredList.append(row)
         }
@@ -215,11 +234,17 @@ final class FakeNotificationCenter: NotificationCenterLike, HasFakeCallQueue, @u
     var firedIDs: [String] { state.withLock { $0.firedIDs } }
     var droppedIDs: [String] { state.withLock { $0.droppedIDs } }
     var removalsSubmitted: Int { state.withLock { $0.removalsSubmitted } }
+    var removedDeliveredIdentifiers: [String] { state.withLock { $0.removedDeliveredIdentifiers } }
+    func setBeforeDeliveredHook(_ hook: BeforeDeliveredHook?) { state.withLock { $0.beforeDeliveredHook = hook } }
 
     func setSettings(_ newSettings: CountdownNotificationSettings) { state.withLock { $0.settings = newSettings } }
     func settings() async -> CountdownNotificationSettings { state.withLock { $0.settings } }
     func pendingRequests() async -> [CountdownRequestSnapshot] { pendingSnapshot() }
-    func deliveredNotifications() async -> [CountdownDeliveredRowSnapshot] { deliveredSnapshot() }
+    func deliveredNotifications() async -> [CountdownDeliveredRowSnapshot] {
+        let hook = state.withLock { $0.beforeDeliveredHook }
+        if let hook { await hook() }
+        return deliveredSnapshot()
+    }
 
     func add(_ payload: CountdownReminderPayload) async throws {
         try await calls.submit(.add(payload)) { [self] in
@@ -252,6 +277,7 @@ final class FakeNotificationCenter: NotificationCenterLike, HasFakeCallQueue, @u
 
     func removeDelivered(identifiers: [String]) {
         guard !identifiers.isEmpty else { return }
+        state.withLock { $0.removedDeliveredIdentifiers.append(contentsOf: identifiers) }
         calls.submitSync(.removeDelivered(identifiers)) { [self] in
             let idSet = Set(identifiers)
             state.withLock { s in s.deliveredList.removeAll { idSet.contains($0.id) }; s.hiddenRings.removeAll { idSet.contains($0.id) } }
@@ -324,10 +350,20 @@ final class FakeActivityKit: ActivityKitLike, HasFakeCallQueue, @unchecked Senda
     private typealias StreamContinuation = AsyncStream<CountdownActivityEvent>.Continuation
     private typealias Emitted = [(CountdownActivityEvent, [StreamContinuation])]
 
+    struct RecordedUpdateCall: Equatable, Sendable {
+        var cardID: String
+        var content: CountdownCardContent
+        var staleWallMs: UInt64?
+        var timestampSeconds: Int64
+    }
+
     private struct State {
         var enabled = true, cardsByID: [String: CountdownCardSnapshot] = [:], nextCardSeq = 1
         var streams: [UUID: StreamContinuation] = [:], bufferedEvents: [CountdownActivityEvent] = []
         var deferEvents = false, dropNextEvent = false, failNextStart = false, failNextCall = false, refuseStarts = false
+        var emitContentUpdateOnUpdate = false
+        var updateCalls: [RecordedUpdateCall] = []
+        var beforeUpdateHook: (@Sendable () -> Void)? = nil
     }
 
     private let clock: FakeClock, recordStore: FakeRecordStore, state = Locked(State())
@@ -339,6 +375,10 @@ final class FakeActivityKit: ActivityKitLike, HasFakeCallQueue, @unchecked Senda
     var failNextStart: Bool { get { state.withLock { $0.failNextStart } } set { state.withLock { $0.failNextStart = newValue } } }
     var failNextCall: Bool { get { state.withLock { $0.failNextCall } } set { state.withLock { $0.failNextCall = newValue } } }
     var refuseStarts: Bool { get { state.withLock { $0.refuseStarts } } set { state.withLock { $0.refuseStarts = newValue } } }
+    var emitContentUpdateOnUpdate: Bool { get { state.withLock { $0.emitContentUpdateOnUpdate } } set { state.withLock { $0.emitContentUpdateOnUpdate = newValue } } }
+    var updateCalls: [RecordedUpdateCall] { state.withLock { $0.updateCalls } }
+    func clearUpdateCalls() { state.withLock { $0.updateCalls.removeAll() } }
+    func setBeforeUpdateHook(_ hook: (@Sendable () -> Void)?) { state.withLock { $0.beforeUpdateHook = hook } }
     var bufferedEventCount: Int { state.withLock { $0.bufferedEvents.count } }
 
     func areActivitiesEnabled() async -> Bool { state.withLock { $0.enabled } }
@@ -364,16 +404,25 @@ final class FakeActivityKit: ActivityKitLike, HasFakeCallQueue, @unchecked Senda
 
     func update(cardID: String, content: CountdownCardContent, staleWallMs: UInt64?, timestampSeconds: Int64) async throws -> CountdownCardSnapshot? {
         try await calls.submit(.update) { [self] in
-            try state.withLock { s in
+            let hook = state.withLock { $0.beforeUpdateHook }
+            hook?()
+            return try withLockedEmission { s -> (CountdownCardSnapshot?, [CountdownActivityEvent]) in
                 if s.failNextCall { s.failNextCall = false; throw FakeError.updateFailed }
-                guard var card = s.cardsByID[cardID] else { return nil }
+                s.updateCalls.append(RecordedUpdateCall(
+                    cardID: cardID, content: content, staleWallMs: staleWallMs, timestampSeconds: timestampSeconds
+                ))
+                guard var card = s.cardsByID[cardID] else { return (nil, []) }
+                var events: [CountdownActivityEvent] = []
                 if timestampSeconds >= card.appliedStamp {
                     if !card.isPushed { card.content = content }
                     card.appliedStamp = timestampSeconds
                     if let staleWallMs { card.staleWallMs = staleWallMs }
                     redraw(&card, wallNow: clock.wallNowMs()); s.cardsByID[cardID] = card
+                    if s.emitContentUpdateOnUpdate {
+                        events.append(.contentUpdated(card))
+                    }
                 }
-                return card
+                return (card, events)
             }
         }
     }
@@ -479,9 +528,9 @@ final class FakeActivityKit: ActivityKitLike, HasFakeCallQueue, @unchecked Senda
         card.drawnWallMs = wallNow; card.isStaleAtDraw = card.staleWallMs.map { wallNow >= $0 } ?? false
     }
 
-    @discardableResult private func withLockedEmission<T>(_ body: (inout State) -> (T, [CountdownActivityEvent])) -> T {
-        let (value, emitted) = state.withLock { s -> (T, Emitted) in
-            let (v, events) = body(&s); var out: Emitted = []
+    @discardableResult private func withLockedEmission<T>(_ body: (inout State) throws -> (T, [CountdownActivityEvent])) rethrows -> T {
+        let (value, emitted) = try state.withLock { s -> (T, Emitted) in
+            let (v, events) = try body(&s); var out: Emitted = []
             for event in events {
                 if s.deferEvents { s.bufferedEvents.append(event); continue }
                 if s.dropNextEvent { s.dropNextEvent = false; continue }
@@ -498,11 +547,15 @@ final class FakeActivityKit: ActivityKitLike, HasFakeCallQueue, @unchecked Senda
 final class FakeFactsSource: CountdownFactsSource, @unchecked Sendable {
     typealias AnswerHandler = @Sendable (CountdownAnswer?, String, Bool, inout CountdownFactsSnapshot) -> CountdownAnswerOutcome
     typealias BeforeAnswerHook = @Sendable (CountdownAnswer?, String, Bool) async -> Void
+    typealias CatchUpHandler = @Sendable (inout CountdownFactsSnapshot) -> Bool
+    typealias BeforeCatchUpHook = @Sendable () async -> Void
 
     private struct State {
         var snapshot: CountdownFactsSnapshot
         var customAnswerHandler: AnswerHandler? = nil
         var beforeAnswerHook: BeforeAnswerHook? = nil
+        var customCatchUpHandler: CatchUpHandler? = nil
+        var beforeCatchUpHook: BeforeCatchUpHook? = nil
         var recordedAnswers: [(answer: CountdownAnswer?, key: String, fromRow: Bool)] = []
         var catchUpRequests = 0, signOutCompletions: [String] = []
     }
@@ -537,11 +590,41 @@ final class FakeFactsSource: CountdownFactsSource, @unchecked Sendable {
             s.snapshot.foldsByKey[key] = fold; return .accepted
         }
     }
-    func requestCatchUp() async { state.withLock { $0.catchUpRequests += 1 } }
+    @discardableResult
+    func requestCatchUp() async -> Bool {
+        let hook = state.withLock { $0.beforeCatchUpHook }
+        if let hook { await hook() }
+        return state.withLock { s in
+            s.catchUpRequests += 1
+            if let handler = s.customCatchUpHandler {
+                return handler(&s.snapshot)
+            }
+            return false
+        }
+    }
 
     func mutate(_ body: (inout CountdownFactsSnapshot) -> Void) { state.withLock { body(&$0.snapshot) } }
     func setAnswerHandler(_ handler: AnswerHandler?) { state.withLock { $0.customAnswerHandler = handler } }
     func setBeforeAnswerHook(_ hook: BeforeAnswerHook?) { state.withLock { $0.beforeAnswerHook = hook } }
+    func setCatchUpHandler(_ handler: CatchUpHandler?) { state.withLock { $0.customCatchUpHandler = handler } }
+    func setBeforeCatchUpHook(_ hook: BeforeCatchUpHook?) { state.withLock { $0.beforeCatchUpHook = hook } }
+    /// Mirrors `MessagesEngine.openEnrolledStore()` on process relaunch: resets process-local
+    /// drain start/completion generations to 0 and normalizes prior-launch card sightings to 0
+    /// so every prior sighting requires a drain that starts AFTER launch (§13.4 row 8).
+    func simulateRelaunch() {
+        state.withLock { s in
+            s.snapshot.drainStartGeneration = 0
+            s.snapshot.drainsCompleted = 0
+            for (k, var loc) in s.snapshot.localByKey {
+                if !loc.seenDrainByCardID.isEmpty {
+                    for cardID in loc.seenDrainByCardID.keys {
+                        loc.seenDrainByCardID[cardID] = 0
+                    }
+                    s.snapshot.localByKey[k] = loc
+                }
+            }
+        }
+    }
     func currentSnapshot() -> CountdownFactsSnapshot { state.withLock { $0.snapshot } }
     func localState(for key: String) -> CountdownLocalState { state.withLock { $0.snapshot.localByKey[key] ?? CountdownLocalState() } }
     func setFold(_ fold: CountdownFoldSnapshot) { state.withLock { $0.snapshot.foldsByKey[fold.key] = fold } }
@@ -590,5 +673,11 @@ final class FakeCountdownEnvironment: @unchecked Sendable {
         lock = CountdownEffectLock(lockDirectory: lockDirectory)
         runner = makeRunner(lock)
         return runner
+    }
+
+    @discardableResult func simulateProcessRelaunch(lockDirectory: URL? = nil) async -> CountdownEffectsRunner {
+        let next = await simulateProcessCrash(lockDirectory: lockDirectory)
+        facts.simulateRelaunch()
+        return next
     }
 }

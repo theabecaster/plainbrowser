@@ -731,4 +731,46 @@ import Testing
                 == [CountdownDesired.CardEnd(id: pushed.id, rule: CountdownEffectsRule.cardWrongAccountOrStop)]
         )
     }
+
+    /// L2 r1 #8: Row 8 records `drainStartGeneration` at first sighting and qualifies an unmatched
+    /// pushed card only when a drain whose start generation is strictly greater than its sighting
+    /// completes (`completedDrainStartGeneration > seenDrain`). A drain already in progress when
+    /// the card appeared (`drainStartGeneration == 2, completedDrainStartGeneration == 1 -> 2`)
+    /// does not qualify; a drain started after sighting (`startGen == 3 -> completed == 3`) does.
+    @Test func row8DrainStartGenerationVsCompletedGeneration() {
+        let pushed = Self.card(id: "push-in-flight", isPushed: true)
+        let inProgressCtx = CountdownPhoneContext(
+            signedInAccountTag: Self.account, signOutOpenForAccountTag: nil,
+            serverNowMs: Self.nowMs, wallNowMs: Self.wallMs, bootSession: 1,
+            isForeground: true, unlocked: true, notifAuth: true, laAuth: true,
+            showPreviewsAlways: true, startRefused: false,
+            drainsCompleted: 1, openConversationID: nil, drainStartGeneration: 2
+        )
+        let rec = CountdownEffects.reconciled(CountdownKeyInput(key: "k1", fold: nil, liveCards: [pushed]), inProgressCtx)
+        #expect(rec.local.seenDrainByCardID[pushed.id] == 2)
+
+        // When the in-progress drain (startGen 2) finishes, completed == 2 == seenDrain -> NOT qualified.
+        let afterInFlightDrainCtx = CountdownPhoneContext(
+            signedInAccountTag: Self.account, signOutOpenForAccountTag: nil,
+            serverNowMs: Self.nowMs, wallNowMs: Self.wallMs, bootSession: 1,
+            isForeground: true, unlocked: true, notifAuth: true, laAuth: true,
+            showPreviewsAlways: true, startRefused: false,
+            drainsCompleted: 2, openConversationID: nil, drainStartGeneration: 2
+        )
+        let input = CountdownKeyInput(key: "k1", fold: nil, local: rec.local, liveCards: [pushed])
+        #expect(CountdownEffects.desired(input, afterInFlightDrainCtx, totalLiveCards: 1, Self.cfg).ends.isEmpty)
+
+        // A new drain starting after sighting (startGen 3) and completing -> QUALIFIES.
+        let afterNewDrainCtx = CountdownPhoneContext(
+            signedInAccountTag: Self.account, signOutOpenForAccountTag: nil,
+            serverNowMs: Self.nowMs, wallNowMs: Self.wallMs, bootSession: 1,
+            isForeground: true, unlocked: true, notifAuth: true, laAuth: true,
+            showPreviewsAlways: true, startRefused: false,
+            drainsCompleted: 3, openConversationID: nil, drainStartGeneration: 3
+        )
+        #expect(
+            CountdownEffects.desired(input, afterNewDrainCtx, totalLiveCards: 1, Self.cfg).ends
+                == [CountdownDesired.CardEnd(id: pushed.id, rule: CountdownEffectsRule.cardUnmatchedEnded)]
+        )
+    }
 }

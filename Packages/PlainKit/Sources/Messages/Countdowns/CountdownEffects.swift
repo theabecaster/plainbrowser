@@ -458,10 +458,10 @@ public enum CountdownEffects {
             }
         }
 
-        // Row 8: unmatched pushed card ends once a full queue drain begun after Plain first saw it
-        // has completed (`drainsCompleted > seenDrain`).
+        // Row 8: unmatched pushed card ends once a full queue drain whose start generation is
+        // later than Plain's first sighting has completed (`completedDrainStartGeneration > seenDrain`).
         for c in input.liveCards where c.isPushed && !held {
-            if let seenDrain = input.local.seenDrainByCardID[c.id], ctx.drainsCompleted > seenDrain {
+            if let seenDrain = input.local.seenDrainByCardID[c.id], ctx.completedDrainStartGeneration > seenDrain {
                 appendEnd(c.id, CountdownEffectsRule.cardUnmatchedEnded)
             }
         }
@@ -1019,7 +1019,7 @@ public enum CountdownEffects {
                 local.seenCardIDs.append(id)
             }
             if local.seenDrainByCardID[id] == nil {
-                local.seenDrainByCardID[id] = ctx.drainsCompleted
+                local.seenDrainByCardID[id] = max(ctx.drainStartGeneration, ctx.completedDrainStartGeneration)
             }
         }
         local.seenDrainByCardID = local.seenDrainByCardID.filter { liveSet.contains($0.key) }

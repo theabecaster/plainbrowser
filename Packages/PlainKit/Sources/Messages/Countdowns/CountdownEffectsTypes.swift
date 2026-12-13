@@ -240,6 +240,10 @@ public struct CountdownEffectsConfig: Hashable, Sendable {
     /// Minimum next-moment interval for a late-grace reminder replace (§13.3 step 4; defaults to
     /// `dueWindowMs`, decoupled so whole-tick differential testing can vary tolerance independently).
     public var lateGraceStepMs: UInt64
+    /// Minimum work steps per serial pass before yielding to a continuation pass.
+    public var minPassSteps: Int
+    /// Per-key work steps per serial pass before yielding to a continuation pass.
+    public var passStepsPerKey: Int
 
     public init(
         settleAfterMs: UInt64 = UInt64(CountdownChoices.settleSeconds) * 1_000,
@@ -252,7 +256,9 @@ public struct CountdownEffectsConfig: Hashable, Sendable {
         stampMarginSeconds: Int64 = CountdownChoices.stampMarginSeconds,
         endStampOffsetSeconds: Int64 = CountdownChoices.endStampOffsetSeconds,
         stopFastPathDeadlineMs: UInt64 = CountdownChoices.stopFastPathDeadlineMs,
-        lateGraceStepMs: UInt64 = CountdownChoices.dueWindowMs
+        lateGraceStepMs: UInt64 = CountdownChoices.dueWindowMs,
+        minPassSteps: Int = CountdownChoices.minPassSteps,
+        passStepsPerKey: Int = CountdownChoices.passStepsPerKey
     ) {
         self.settleAfterMs = settleAfterMs
         self.lateReminderGraceMs = lateReminderGraceMs
@@ -265,6 +271,8 @@ public struct CountdownEffectsConfig: Hashable, Sendable {
         self.endStampOffsetSeconds = endStampOffsetSeconds
         self.stopFastPathDeadlineMs = stopFastPathDeadlineMs
         self.lateGraceStepMs = lateGraceStepMs
+        self.minPassSteps = minPassSteps
+        self.passStepsPerKey = passStepsPerKey
     }
 
     public static let `default` = CountdownEffectsConfig()
@@ -659,12 +667,23 @@ public struct CountdownPhoneContext: Hashable, Sendable {
     /// Lock Screen preview setting (`Show Previews == .always`, §14.8 R17).
     public var showPreviewsAlways: Bool
     public var startRefused: Bool
-    /// Monotonic count of completed full queue drains (§13.4 row 8).
+    /// Highest drain start generation whose full queue drain completed by reaching the head (§13.4 row 8).
     public var drainsCompleted: Int
+    /// Monotonic generation assigned whenever a queue drain starts (§13.4 row 8). Exceeds
+    /// `drainsCompleted` while a drain is in progress or failed, so a card first seen while a
+    /// drain is running records that drain's start generation and only ends after a later drain
+    /// starts and completes.
+    public var drainStartGeneration: Int
     public var openConversationID: String?
     /// Engine session/store/token epoch at snapshot time so mutating ops drop or undo across
     /// account switches and re-enrollments (B2).
     public var sessionEpoch: Int
+
+    /// Alias for `drainsCompleted` emphasizing that it tracks completed drain start generations.
+    public var completedDrainStartGeneration: Int {
+        get { drainsCompleted }
+        set { drainsCompleted = newValue }
+    }
 
     public init(
         signedInAccountTag: String?,
@@ -680,7 +699,8 @@ public struct CountdownPhoneContext: Hashable, Sendable {
         startRefused: Bool,
         drainsCompleted: Int,
         openConversationID: String?,
-        sessionEpoch: Int = 0
+        sessionEpoch: Int = 0,
+        drainStartGeneration: Int? = nil
     ) {
         self.signedInAccountTag = signedInAccountTag
         self.signOutOpenForAccountTag = signOutOpenForAccountTag
@@ -694,6 +714,7 @@ public struct CountdownPhoneContext: Hashable, Sendable {
         self.showPreviewsAlways = showPreviewsAlways
         self.startRefused = startRefused
         self.drainsCompleted = drainsCompleted
+        self.drainStartGeneration = drainStartGeneration ?? drainsCompleted
         self.openConversationID = openConversationID
         self.sessionEpoch = sessionEpoch
     }

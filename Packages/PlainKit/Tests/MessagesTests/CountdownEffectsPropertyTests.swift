@@ -991,7 +991,7 @@ private struct PropertyWalkDriver {
                 return "reorderDropEvents"
             } else {
                 // Complete a full queue drain (qualifies unmatched pushed cards under row 8).
-                env.facts.mutate { $0.drainsCompleted += 1 }
+                env.facts.mutate { s in s.drainStartGeneration += 1; s.drainsCompleted = s.drainStartGeneration }
                 await env.runner.handleDrained(); await env.runner.waitUntilIdle(); syncOracleAfterPass()
                 return "fullDrain"
             }
@@ -1871,7 +1871,7 @@ private struct PropertyWalkDriver {
         await env.runner.handleForeground()
         await env.runner.waitUntilIdle()
         // Qualifying full queue drain after sighting ends every unmatched pushed card (§13.4 row 8).
-        env.facts.mutate { s in s.drainsCompleted += 1 }
+        env.facts.mutate { s in s.drainStartGeneration += 1; s.drainsCompleted = s.drainStartGeneration }
         await env.runner.handleDrained()
         await env.runner.waitUntilIdle()
         // Final pass confirms idempotence / convergence (no livelock).
@@ -1971,7 +1971,8 @@ private struct PropertyWalkDriver {
             showPreviewsAlways: settings.showPreviewsAlways,
             startRefused: refused,
             drainsCompleted: snap.drainsCompleted,
-            openConversationID: snap.openConversationID
+            openConversationID: snap.openConversationID,
+            drainStartGeneration: snap.drainStartGeneration
         )
     }
 

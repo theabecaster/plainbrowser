@@ -64,8 +64,6 @@ extension MessagesEngine {
             // What the stream missed while it was down comes from the queue first.
             let caughtUp = await drainQueue()
             if caughtUp {
-                queueCaughtUpOnce = true
-                queueDrainsCompleted += 1
                 notifyCountdownDrained()
             }
             if Task.isCancelled { break }
@@ -256,6 +254,8 @@ extension MessagesEngine {
     func drainQueue() async -> Bool {
         guard let token, let startStore = store else { return false }
         let epoch = currentBatchEpoch
+        queueDrainStartGeneration += 1
+        let startGen = queueDrainStartGeneration
         queueDrains += 1
         defer { queueDrains -= 1 }
         while !Task.isCancelled {
@@ -287,6 +287,12 @@ extension MessagesEngine {
             }
             guard applied else { return false }
             if page.rows.isEmpty || (page.rows.last?.q ?? 0) >= page.head { break }
+        }
+        guard !Task.isCancelled, currentBatchEpoch == epoch, self.token == token, self.store === startStore else { return false }
+        queueCaughtUpOnce = true
+        queueDrainsCompleted += 1
+        if startGen > queueCompletedDrainStartGeneration {
+            queueCompletedDrainStartGeneration = startGen
         }
         return true
     }
@@ -379,6 +385,10 @@ extension MessagesEngine {
             // Move each touched chat's change count as soon as the rows commit, before the network
             // acknowledgement (Codex round 46, item 1).
             emit(.messagesCommitted(conversationIDs: touched.map(\.uuidString)))
+            // Trigger countdown effects immediately after store commit, before ackCommitted,
+            // flushReceipts, and publishAll, so a committed cancel/extend/answer acts even when
+            // network acks stall (L2 r1 #10).
+            notifyCountdownDrained()
         }
         // A batch whose session changed leaves everything after the loop to the new account's own work.
         guard self.token == used, self.store === startStore else { return false }

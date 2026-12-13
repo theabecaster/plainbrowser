@@ -194,12 +194,31 @@ public protocol ActivityKitLike: Sendable {
 public protocol CountdownRecordStoreLike: Sendable {
     func readAll() async -> (revCounter: Int, records: [String: CountdownRecordContent])
     func write(revCounter: Int, records: [String: CountdownRecordContent]) async
+    /// Atomic read-modify-write serialized on the record store. Reads the current `(revCounter,
+    /// records)`, invokes `transform`, and writes atomically when `revCounter` or `records` changed.
+    @discardableResult
+    func update<T: Sendable>(
+        _ transform: @Sendable (_ revCounter: inout Int, _ records: inout [String: CountdownRecordContent]) -> T
+    ) async -> T
     /// Whether the App Group container is readable (first-unlock status; `true` in L2).
     func isUnlocked() async -> Bool
 }
 
 public extension CountdownRecordStoreLike {
     func isUnlocked() async -> Bool { true }
+
+    /// Atomically removes every record belonging to `accountTag` (and legacy untagged records)
+    /// and advances `revCounter` so any concurrent write that read prior state fails its revision
+    /// check and cannot resurrect deleted records.
+    @discardableResult
+    func removeRecords(forAccountTag accountTag: String) async -> Bool {
+        await update { revCounter, records in
+            let beforeCount = records.count
+            records = records.filter { $0.value.accountTag != accountTag && !$0.value.accountTag.isEmpty }
+            revCounter += 1
+            return records.count != beforeCount
+        }
+    }
 }
 
 /// Port over the phone's wall clock and monotonic per-boot sampled server clock (§14 G2).

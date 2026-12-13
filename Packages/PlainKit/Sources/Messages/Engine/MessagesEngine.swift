@@ -258,13 +258,17 @@ actor MessagesEngine: MessagesBackend {
     /// The queue was read to its end at least once since launch: before that, a pushed card's
     /// message may still be on its way (§14 L9).
     var queueCaughtUpOnce = false
-    /// Queue reads that reached the end, counted: a pushed card waits for one after it was seen.
+    /// Queue reads that reached the end, counted.
     var queueDrainsCompleted = 0
-    /// Process-wide countdown effects runner (weakly held to avoid a retain cycle through
-    /// `EngineCountdownFacts`).
-    nonisolated let countdownEffectsBox = CountdownEffectsHolder()
-    var countdownEffects: CountdownEffectsRunner? { countdownEffectsBox.get() }
-    nonisolated func attachCountdownEffects(_ runner: CountdownEffectsRunner?) { countdownEffectsBox.set(runner) }
+    /// Monotonic generation taken whenever `drainQueue()` starts (§13.4 row 8).
+    var queueDrainStartGeneration = 0
+    /// Highest `queueDrainStartGeneration` whose `drainQueue()` completed by reaching the head.
+    var queueCompletedDrainStartGeneration = 0
+    /// Process-wide countdown effects runner (weakly held on the engine actor — no main-thread lock
+    /// and no retain cycle through `EngineCountdownFacts`).
+    private weak var countdownEffectsRunner: CountdownEffectsRunner?
+    var countdownEffects: CountdownEffectsRunner? { countdownEffectsRunner }
+    func attachCountdownEffects(_ runner: CountdownEffectsRunner?) { countdownEffectsRunner = runner }
     /// In-flight sign-out fast-path task kicked off by `performEraseLocal` / session end so
     /// `signOut()`, `deleteAccount()`, and `confirmAccountSwitch()` can await `handleSignOut`.
     var lastCountdownSignOutTask: Task<Void, Never>?
@@ -853,6 +857,8 @@ actor MessagesEngine: MessagesBackend {
                 saveSession()
                 return
             }
+            // Prior-launch card sightings must wait for a drain that starts after this launch (§13.4 row 8).
+            try? await CountdownLocalStore.resetSeenDrainsForNewLaunch(in: store)
             self.store = store
             deviceKey = key
             own = OwnIdentity(account: account, device: device, handle: session.handle)

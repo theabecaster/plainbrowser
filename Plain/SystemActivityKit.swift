@@ -63,18 +63,19 @@ actor SystemActivityKit: ActivityKitLike {
             return nil
         }
 
-        let isPushed = CountdownActivityMapping.isPushed(origin: activity.attributes.o)
-        // Model L8 / §13.4 Writers: never rewrite a pushed card's `e`, `z`, or `w`; local cards
-        // write server-time `e`, `z` (0 or 1), and `w` from `content`.
-        let state = isPushed
-            ? activity.content.state
-            : CountdownActivityMapping.contentState(for: content)
+        // §13.4 Stamps / Writers: every update sends content and timestamp of the SAME stamp.
+        // Never re-read a pushed card's live `activity.content.state` and pair it with an older
+        // caller timestamp; sending `content` at `content.stamp` ensures ActivityKit rejects a
+        // stale write if a server push already advanced `w`, and the caller's read-back loop
+        // retries with the new `(content, w)`.
+        let state = CountdownActivityMapping.contentState(for: content)
+        let sendStamp = content.stamp
         let staleDate = CountdownActivityMapping.staleDate(forWallMs: staleWallMs) ?? activity.content.staleDate
         nonisolated(unsafe) let target = activity
         await target.update(
             ActivityContent(state: state, staleDate: staleDate),
             alertConfiguration: nil,
-            timestamp: Date(timeIntervalSince1970: Double(timestampSeconds))
+            timestamp: Date(timeIntervalSince1970: Double(sendStamp))
         )
 
         guard Self.isLive(target) else {
@@ -87,12 +88,7 @@ actor SystemActivityKit: ActivityKitLike {
         let effectiveStaleMs = target.content.staleDate.map {
             CountdownActivityMapping.milliseconds(fromUnixSeconds: $0.timeIntervalSince1970)
         } ?? staleWallMs
-        let applied: Bool
-        if isPushed {
-            applied = readState.w.map { timestampSeconds >= $0 } ?? true
-        } else {
-            applied = readState.w == content.stamp
-        }
+        let applied = readState.w == sendStamp
         if applied {
             let drawn = await renderCurrentRecord(
                 for: target.attributes.c, accountTag: target.attributes.a, wallNowMs: wallNow, staleWallMs: effectiveStaleMs
@@ -143,10 +139,7 @@ actor SystemActivityKit: ActivityKitLike {
     private func snapshot(
         forID cardID: String, attributes: CountdownActivityAttributes, state: CountdownActivityAttributes.ContentState, staleDate: Date?
     ) -> CountdownCardSnapshot {
-        if let live = Activity<CountdownActivityAttributes>.activities.first(where: { $0.id == cardID }) {
-            return Self.buildSnapshot(for: live, meta: metaByID[cardID])
-        }
-        return Self.buildSnapshot(cardID: cardID, attributes: attributes, state: state, staleDate: staleDate, meta: metaByID[cardID])
+        Self.buildSnapshot(cardID: cardID, attributes: attributes, state: state, staleDate: staleDate, meta: metaByID[cardID])
     }
 
     private func currentWallMs() -> UInt64 {

@@ -913,4 +913,66 @@ import Testing
 
         for d in [ana, ben] { await d.engine.setActive(false) }
     }
+
+    /// L2 r1 #8 & #13: `CountdownLocalStore.resetSeenDrainsForNewLaunch` normalizes prior-launch
+    /// persisted `seen_drain` sightings to 0, and `SystemCountdownRecordStore.update` /
+    /// `removeRecords(forAccountTag:)` serialize atomically on the actor so a stale revision check
+    /// cannot resurrect records deleted by sign-out or overwrite a newer redaction.
+    @Test func resetSeenDrainsAndSystemRecordStoreAtomicUpdateSerializeWithSignOut() async throws {
+        // 1. Persisted seen_drain normalization for launch restart safety (#8).
+        let store = try MessagesStore.inMemory()
+        try await CountdownLocalStore.save(
+            CountdownLocalState(seenCardIDs: ["push-1"], seenBoot: 1, seenDrainByCardID: ["push-1": 9]),
+            for: "k1", accountTag: "acctA", in: store
+        )
+        let beforeReset = try await CountdownLocalStore.readAll(accountTag: "acctA", from: store)
+        #expect(beforeReset["k1"]?.seenDrainByCardID["push-1"] == 9)
+        try await CountdownLocalStore.resetSeenDrainsForNewLaunch(in: store)
+        let afterReset = try await CountdownLocalStore.readAll(accountTag: "acctA", from: store)
+        #expect(afterReset["k1"]?.seenDrainByCardID["push-1"] == 0)
+
+        // 2. Atomic read-modify-write & sign-out deletion on SystemCountdownRecordStore (#13).
+        let tempDir = FileManager.default.temporaryDirectory.appending(path: "plain-cd-rec-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let fileURL = tempDir.appending(path: "countdowns.json")
+        let recordStore = SystemCountdownRecordStore(url: fileURL)
+
+        let baseRecord = CountdownRecordContent(
+            rev: 1, accountTag: "acctA", key: "k1", conversationID: "c1", messageID: "m1",
+            words: .full, label: "Dinner", senderName: "Ana", startServerMs: 1_700_000_000_000,
+            selection: .going, buttons: true, serverMinusWallMs: 0, goingNames: ["Ben"], isMine: false
+        )
+        let seeded = await recordStore.update { rev, records -> Bool in
+            rev += 1
+            var rec = baseRecord
+            rec.rev = rev
+            records["k1"] = rec
+            return true
+        }
+        #expect(seeded == true)
+        let snap1 = await recordStore.readAll()
+        #expect(snap1.revCounter == 1)
+        #expect(snap1.records["k1"]?.label == "Dinner")
+
+        // Sign-out deletion runs through the same actor and advances revCounter even as the file goes.
+        let removed = await recordStore.removeRecords(forAccountTag: "acctA")
+        #expect(removed == true)
+        let snapAfterSignOut = await recordStore.readAll()
+        #expect(snapAfterSignOut.records.isEmpty)
+        #expect(snapAfterSignOut.revCounter > snap1.revCounter)
+
+        // A delayed tap that read snap1.revCounter (1) is rejected atomically and leaves no record.
+        let staleWrite = await recordStore.update { rev, records -> Bool in
+            guard rev == snap1.revCounter else { return false }
+            rev += 1
+            var rec = baseRecord
+            rec.rev = rev
+            records["k1"] = rec
+            return true
+        }
+        #expect(staleWrite == false)
+        let finalSnap = await recordStore.readAll()
+        #expect(finalSnap.records.isEmpty)
+    }
 }

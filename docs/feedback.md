@@ -67,6 +67,20 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   failed read has run, which a loaded host makes visible. The chat-send-scroll lane does not touch
   launch reads. Fix: let `readsFinished()` wait for the retry the failure scheduled.
 
+- **Messages: an incoming message in a long chat waits for the whole window's off-main measure
+  (lead, chat-send-scroll, 2026-12-13, own lane):**
+  - Own sends show through a one-row tail measured on main (`measureSendTail`, tap-to-bubble 4.9 vs
+    9.9 ms at 60 vs 3,000). An arrival still waits for the whole-window measure off main.
+  - In the arrival profiling loop (menuOpen, test Mac 1, 9dc0bb88a), one arrival plus its quiet
+    took about 113 ms of wall time at 3,000 against 50 ms at 60. Main-thread CPU stayed about flat:
+    2.2 vs 1.8 ms. That is the loop's whole iteration, not yet arrival-to-shown; the lane's first
+    step is a test of the shown moment.
+  - The same path for sends measured 82.9 ms tap-to-bubble at 3,000 before the tail path.
+  - Fix: extend the tail splice to an arrival appended at the end. It needs guards beyond the
+    send's: names, avatars and run starts in groups; the typing bubble's handoff; incoming media
+    and Hide Media covers; hidden arrivals; unread and new-below state; seen faces. Bound: arrival
+    to shown at 3,000 within one frame (16.7 ms) of 60.
+
 - **test.sh: a parameterized Swift Testing id asked alone reads as an unreadable list (lead, seen
   in chat-send-scroll, 2026-12-13, pre-existing, scripts):** `--package-ios
   'ShellUITests/ConversationStateCostTests/aMessageComingIn(_:)'` runs the test (it passes), but

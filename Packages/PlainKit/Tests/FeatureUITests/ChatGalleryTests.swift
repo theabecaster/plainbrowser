@@ -2604,6 +2604,68 @@ import UIKit
         }
     }
 
+    /// A read-again at 2,400 items joins its pages off the main thread and releases the replaced
+    /// `TabData` off the main thread via `releaseLater(_:)`.
+    @MainActor @Test func aReadAgainJoinsPagesAndFreesTheOldListOffMain() async throws {
+        let model = MessagesFixtureModel(.gallery)
+        let chat = MessagesFixtureModel.GalleryConversation.crew
+        let host = StubHost()
+        host.hidesMedia = false
+
+        try await withOpenInfo(model, chat, host: host) { controller, _ in
+            var pages = 0
+            while !controller.tabAtEndForTest {
+                let before = controller.listedForTest.count
+                let list = controller.collectionView!
+                controller.view.layoutIfNeeded()
+                list.layoutIfNeeded()
+                list.contentOffset.y = max(0, list.contentSize.height - list.bounds.height)
+                list.layoutIfNeeded()
+                try await until(controller, "media page joins", each: {
+                    controller.view.layoutIfNeeded()
+                    list.layoutIfNeeded()
+                }) {
+                    controller.listedForTest.count > before || controller.tabAtEndForTest
+                }
+                pages += 1
+                try #require(pages <= 40, "no more pages than the tab has")
+            }
+            controller.collectionView.contentOffset.y = 0
+            controller.view.layoutIfNeeded()
+            controller.collectionView.layoutIfNeeded()
+            try await until(controller, "2,400-item gallery settles before read-again", each: {
+                controller.view.layoutIfNeeded()
+                controller.collectionView.layoutIfNeeded()
+            }) {
+                !controller.readingForTest && controller.pageReadsForTest == 0
+                    && !controller.listedForTest.contains { $0.media?.state == .loading }
+                    && controller.notesDeliveredForTest == controller.notesEnqueuedForTest
+            }
+            await nextMainTurn()
+            try #require(controller.listedForTest.count >= 2_400, "all 2,400 media items loaded")
+
+            let targetCandidate = controller.listedForTest.first { !$0.isPinned && $0.media?.state == .ready }
+            let target = try #require(targetCandidate)
+            let appliesBefore = controller.readAgainAppliesForTest.count
+            let joinsBefore = controller.readAgainPagesJoinedOffMainForTest
+
+            model.setGalleryPinned(true, item: target, in: chat)
+            try await until(controller, "read-again lands at 2,400 items", each: {
+                controller.view.layoutIfNeeded()
+                controller.collectionView.layoutIfNeeded()
+            }) {
+                !controller.readingForTest
+                    && controller.readAgainAppliesForTest.count > appliesBefore
+                    && controller.listedForTest.contains { $0.id == target.id && $0.isPinned }
+            }
+
+            #expect(controller.listedForTest.count >= 2_400, "all 2,400 items remain listed after read-again")
+            #expect(controller.readAgainPagesJoinedOffMainForTest > joinsBefore, "read-again joined its pages off the main thread")
+            #expect(controller.pagesJoinedOnMainForTest == 0, "no page join ran on the main thread")
+            #expect(controller.listsReleasedOnMainForTest == 0, "no TabData was released on the main thread")
+        }
+    }
+
     /// A visit: Hide Media covers what carries media and marked messages, until Show All.
     @MainActor final class StubHost: ChatGalleryHost {
         struct NoteCall {

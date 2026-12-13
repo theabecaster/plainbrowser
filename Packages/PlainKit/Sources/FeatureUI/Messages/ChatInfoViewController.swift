@@ -97,7 +97,26 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         /// The next page was asked for (a scroll near the end) while the tab was read again: read
         /// once the read again lands, as no new cell may come on screen to ask again.
         var moreAsked = false
+        #if DEBUG
+        var releaseProbeForTest: ReleaseProbeForTest?
+        #endif
     }
+
+    #if DEBUG
+    /// Attached to a non-empty `TabData` stored in `tabs` so dropping it on the main thread
+    /// instead of handing it to `releaseLater(_:)` records a main-thread release immediately.
+    nonisolated final class ReleaseProbeForTest: @unchecked Sendable {
+        private let onReleaseOnMain: @Sendable () -> Void
+        init(onReleaseOnMain: @escaping @Sendable () -> Void) {
+            self.onReleaseOnMain = onReleaseOnMain
+        }
+        deinit {
+            if Thread.isMainThread {
+                onReleaseOnMain()
+            }
+        }
+    }
+    #endif
 
     let state: ChatInfoState
     private weak var host: (any ChatGalleryHost)?
@@ -362,7 +381,18 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             let first = await self.model.galleryPage(tab, in: self.conversation, after: nil, includeHidden: true)
             guard self.tabs[tab]?.generation == generation else { return }
             let changedMeanwhile = self.tabs[tab]?.stale == true
-            self.tabs[tab] = TabData(pinned: p, items: first.items, next: first.next, loaded: true, generation: generation, offset: self.tabs[tab]?.offset)
+            #if DEBUG
+            var fresh = TabData(pinned: p, items: first.items, next: first.next, loaded: true, generation: generation, offset: self.tabs[tab]?.offset)
+            if !fresh.items.isEmpty || !fresh.pinned.isEmpty {
+                fresh.releaseProbeForTest = self.makeReleaseProbeForTest()
+            }
+            #else
+            let fresh = TabData(pinned: p, items: first.items, next: first.next, loaded: true, generation: generation, offset: self.tabs[tab]?.offset)
+            #endif
+            if let old = self.tabs[tab], !old.items.isEmpty || !old.pinned.isEmpty {
+                Self.releaseLater(old)
+            }
+            self.tabs[tab] = fresh
             if tab == self.selectedTab {
                 self.applyOffMain(animated: false)
             } else {
@@ -406,8 +436,13 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             // out, and joining it here would copy every item loaded (review code-15, code-16).
             // Keep `pageTasks[tab]` populated across `Self.joined` so callers and tests still see
             // the page read as in flight until it joins the tab and starts its landing or next read.
-            let joined = await Self.joined(self.tabs[tab]?.items ?? [], page.items)
+            let joinedResult = await Self.joinedPage(self.tabs[tab]?.items ?? [], page.items)
+            #if DEBUG
+            if joinedResult.onMain { self.pagesJoinedOnMainForTest += 1 }
+            #endif
+            let joined = joinedResult.items
             guard self.tabs[tab]?.generation == generation else {
+                Self.releaseLater(joined)
                 self.clearPageTask(tab, turn: taskTurn)
                 return false
             }
@@ -418,10 +453,15 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             self.collectingPhasesForTest = [:]
             #endif
             let data: TabData? = self.measurePhase(.cover) {
-                Self.releaseLater(self.tabs[tab]?.items)
+                Self.releaseLater(self.tabs[tab])
                 self.tabs[tab]?.items = joined
                 self.tabs[tab]?.next = page.next
                 self.tabs[tab]?.loading = false
+                #if DEBUG
+                if !joined.isEmpty {
+                    self.tabs[tab]?.releaseProbeForTest = self.makeReleaseProbeForTest()
+                }
+                #endif
                 return self.tabs[tab]
             }
             #if DEBUG
@@ -501,19 +541,44 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         Task { [weak self] in
             guard let self else { return }
             let pinned = await self.model.galleryPinned(tab, in: self.conversation, includeHidden: true)
-            var items = [ChatGalleryItem]()
-            items.reserveCapacity(wanted)
+            var pages = [[ChatGalleryItem]]()
+            var count = 0
             var cursor: ChatGalleryCursor?
             var next: ChatGalleryCursor?
             repeat {
                 // A newer read meanwhile: stop reading.
-                guard self.tabs[tab]?.generation == generation else { return }
+                guard self.tabs[tab]?.generation == generation else {
+                    Self.releaseLater((pinned, pages))
+                    return
+                }
                 let page = await self.model.galleryPage(tab, in: self.conversation, after: cursor, includeHidden: true)
-                items += page.items
+                pages.append(page.items)
+                count += page.items.count
                 next = page.next
                 cursor = page.next
-            } while cursor != nil && items.count < wanted
-            guard self.tabs[tab]?.generation == generation else { return }
+            } while cursor != nil && count < wanted
+            guard self.tabs[tab]?.generation == generation else {
+                Self.releaseLater((pinned, pages))
+                return
+            }
+            let joinedResult = await Self.joined(pages, capacity: max(wanted, count))
+            #if DEBUG
+            let pageCount = pages.count
+            if joinedResult.onMain {
+                self.pagesJoinedOnMainForTest += pageCount
+            } else if pageCount > 0 {
+                self.readAgainPagesJoinedOffMainForTest += pageCount
+            }
+            #endif
+            let items = joinedResult.items
+            if !pages.isEmpty {
+                Self.releaseLater(pages)
+                pages = []
+            }
+            guard self.tabs[tab]?.generation == generation else {
+                Self.releaseLater((pinned, items))
+                return
+            }
             // The landing's main-thread part (`messages.gallery.readAgainApply`): the visit's notes
             // and the list's plan are worked out off the main thread (`applyOffMain`).
             let landing = Signposts.signposter.beginInterval(Signposts.messagesGalleryReadAgainApply)
@@ -526,6 +591,11 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
                 // A change while this read ran (review round 3): read again, now or when it shows.
                 let changedMeanwhile = self.tabs[tab]?.stale == true
                 var fresh = TabData(pinned: pinned, items: items, next: next, loaded: true, generation: generation, offset: self.tabs[tab]?.offset)
+                #if DEBUG
+                if !fresh.items.isEmpty || !fresh.pinned.isEmpty {
+                    fresh.releaseProbeForTest = self.makeReleaseProbeForTest()
+                }
+                #endif
                 // Keep `stale` only on an inactive tab (which waits until selected). On the selected
                 // tab a fresh read starts right away below; leaving `stale = true, loading = false`
                 // would flip `listKey().waitsForRead` and force an off-main plan into a synchronous
@@ -924,8 +994,8 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         pageTasks = [:]
         pageTaskTurns = [:]
         // A new generation for every tab: a page that lands now is dropped.
+        Self.releaseLater((tabs, byID, byMedia, appliedSnapshot, viewerItems, viewerIndex, viewerMediaIDs))
         for (tab, data) in tabs { tabs[tab] = TabData(generation: data.generation + 1) }
-        Self.releaseLater((byID, byMedia, appliedSnapshot, viewerItems, viewerIndex, viewerMediaIDs))
         byID = [:]
         byMedia = [:]
         loadingIDs = []
@@ -1245,11 +1315,50 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         )
     }
 
-    @concurrent
-    nonisolated static func joined(_ items: [ChatGalleryItem], _ page: [ChatGalleryItem]) async -> [ChatGalleryItem] {
+    private nonisolated static func appendPage(
+        _ items: [ChatGalleryItem], _ page: [ChatGalleryItem]
+    ) -> (items: [ChatGalleryItem], onMain: Bool) {
+        #if DEBUG
+        let onMain = Thread.isMainThread
+        #else
+        let onMain = false
+        #endif
         var all = items
         all.append(contentsOf: page)
-        return all
+        return (all, onMain)
+    }
+
+    @concurrent
+    nonisolated static func joined(_ items: [ChatGalleryItem], _ page: [ChatGalleryItem]) async -> [ChatGalleryItem] {
+        appendPage(items, page).items
+    }
+
+    @concurrent
+    private nonisolated static func joinedPage(
+        _ items: [ChatGalleryItem], _ page: [ChatGalleryItem]
+    ) async -> (items: [ChatGalleryItem], onMain: Bool) {
+        appendPage(items, page)
+    }
+
+    private nonisolated static func joinPages(
+        _ pages: [[ChatGalleryItem]], capacity: Int
+    ) -> (items: [ChatGalleryItem], onMain: Bool) {
+        #if DEBUG
+        let onMain = Thread.isMainThread
+        #else
+        let onMain = false
+        #endif
+        var all = [ChatGalleryItem]()
+        all.reserveCapacity(capacity)
+        for page in pages {
+            all.append(contentsOf: page)
+        }
+        return (all, onMain)
+    }
+
+    @concurrent
+    nonisolated static func joined(_ pages: [[ChatGalleryItem]], capacity: Int) async -> (items: [ChatGalleryItem], onMain: Bool) {
+        joinPages(pages, capacity: capacity)
     }
 
     /// A large value a landing replaces (the old list, its lookups, its snapshot) is let go off
@@ -3820,6 +3929,19 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     var moreAskedForTest: Bool { tabs[selectedTab]?.moreAsked == true }
     /// Pages read as a read again landed, for the ask that came during it.
     private(set) var pagesReadOnLandingForTest = 0
+    /// Page joins that ran on the main thread (must stay 0: page joining runs off main).
+    private(set) var pagesJoinedOnMainForTest = 0
+    /// Read-again pages joined off the main thread.
+    private(set) var readAgainPagesJoinedOffMainForTest = 0
+    /// Non-empty `TabData` lists dropped on the main thread instead of off main via `releaseLater(_:)`.
+    private(set) var listsReleasedOnMainForTest = 0
+    private func makeReleaseProbeForTest() -> ReleaseProbeForTest {
+        ReleaseProbeForTest { [weak self] in
+            MainActor.assumeIsolated {
+                self?.listsReleasedOnMainForTest += 1
+            }
+        }
+    }
     /// The gate's item reads that came to their end (answered, refused, or stopped).
     private(set) var gateReadsEndedForTest = 0
     /// How long each held action waited at the gate, in order.

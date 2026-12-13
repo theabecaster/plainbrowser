@@ -64,6 +64,7 @@ final class ChatComposerView: UIView, UITextViewDelegate {
     private let notificationsLine = ComposerNotificationsLine()
     private let hairline = UIView()
     private var textHeight: NSLayoutConstraint!
+    private var placeholderTop: NSLayoutConstraint!
 
     private(set) var isEditingMessage = false
 
@@ -233,6 +234,7 @@ final class ChatComposerView: UIView, UITextViewDelegate {
             addSubview(view)
         }
         textHeight = textView.heightAnchor.constraint(equalToConstant: Self.fieldMinHeight)
+        placeholderTop = placeholder.topAnchor.constraint(equalTo: textView.topAnchor, constant: Self.textVerticalInset)
         NSLayoutConstraint.activate([
             hairline.topAnchor.constraint(equalTo: topAnchor),
             hairline.leadingAnchor.constraint(equalTo: leadingAnchor),
@@ -248,7 +250,7 @@ final class ChatComposerView: UIView, UITextViewDelegate {
             textView.trailingAnchor.constraint(equalTo: sendButton.leadingAnchor, constant: -Spacing.xs),
             textHeight,
             placeholder.leadingAnchor.constraint(equalTo: textView.leadingAnchor, constant: 15),
-            placeholder.topAnchor.constraint(equalTo: textView.topAnchor, constant: Self.textVerticalInset),
+            placeholderTop,
             placeholder.trailingAnchor.constraint(lessThanOrEqualTo: field.trailingAnchor, constant: -Spacing.m),
             sendButton.trailingAnchor.constraint(equalTo: field.trailingAnchor, constant: -Self.sendInset),
             sendButton.bottomAnchor.constraint(equalTo: field.bottomAnchor, constant: -Self.sendInset),
@@ -319,10 +321,27 @@ final class ChatComposerView: UIView, UITextViewDelegate {
     /// The field takes the height of its text, up to the line limit; past it, it scrolls.
     func fitText() {
         let font = textView.font ?? .preferredFont(forTextStyle: .body)
-        let limit = ceil(font.lineHeight * CGFloat(FixedChoices.messagesComposerMaxLines)) + 2 * Self.textVerticalInset
         let width = textView.bounds.width > 0 ? textView.bounds.width : bounds.width - 80
-        let fitted = ceil(textView.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height)
-        let oneLine = max(ceil(font.lineHeight) + 2 * Self.textVerticalInset, Self.fieldMinHeight)
+        let rawHeight = textView.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height
+        let currentVertical = textView.textContainerInset.top + textView.textContainerInset.bottom
+        let lineHeight = ceil(font.lineHeight)
+        let naturalOneLine = lineHeight + 2 * Self.textVerticalInset
+        let baseFitted = ceil(rawHeight + (2 * Self.textVerticalInset - currentVertical))
+        let inset = baseFitted <= naturalOneLine && naturalOneLine < Self.fieldMinHeight
+            ? (Self.fieldMinHeight - lineHeight) / 2
+            : Self.textVerticalInset
+        if textView.textContainerInset.top != inset || textView.textContainerInset.bottom != inset {
+            var insets = textView.textContainerInset
+            insets.top = inset
+            insets.bottom = inset
+            textView.textContainerInset = insets
+        }
+        if placeholderTop.constant != inset {
+            placeholderTop.constant = inset
+        }
+        let limit = ceil(font.lineHeight * CGFloat(FixedChoices.messagesComposerMaxLines)) + 2 * inset
+        let fitted = ceil(rawHeight + (2 * inset - currentVertical))
+        let oneLine = max(lineHeight + 2 * inset, Self.fieldMinHeight)
         let height = min(max(fitted, oneLine), limit)
         textView.isScrollEnabled = fitted > limit
         guard textHeight.constant != height else { return }

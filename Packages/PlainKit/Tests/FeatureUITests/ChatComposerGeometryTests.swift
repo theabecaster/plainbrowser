@@ -7,9 +7,9 @@ import UIKit
 /// (docs/decisions.md, "Composer: Send concentric with the field").
 @MainActor
 @Suite(.serialized) struct ChatComposerGeometryTests {
-    private func makeComposer() -> (ChatComposerView, UIWindow) {
+    private func makeComposer(category: UIContentSizeCategory = .large) -> (ChatComposerView, UIWindow) {
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 300))
-        window.traitOverrides.preferredContentSizeCategory = .large
+        window.traitOverrides.preferredContentSizeCategory = category
         let composer = ChatComposerView()
         composer.translatesAutoresizingMaskIntoConstraints = false
         window.addSubview(composer)
@@ -85,6 +85,18 @@ import UIKit
         #expect(field.layer.cornerCurve == .circular)
         #expect(abs((field.bounds.maxY - send.frame.maxY) - expectedInset) < 0.01, "bottom inset stays 5 pt")
         #expect(abs((field.bounds.maxX - send.frame.maxX) - expectedInset) < 0.01, "trailing inset stays 5 pt")
+    }
+
+    @Test func extraSmallEmptyFieldCentersTextAndPlaceholder() {
+        let (composer, window) = makeComposer(category: .extraSmall)
+        defer { window.isHidden = true }
+
+        #expect(abs(composer.field.bounds.height - 40) < 0.01, "one-line field is 40 pt tall")
+        #expect(composer.textView.textContainerInset.top == composer.textView.textContainerInset.bottom)
+        #expect(composer.textView.textContainerInset.top > ChatComposerView.textVerticalInset)
+        let scale = window.screen.scale
+        let onePixel = scale > 0 ? 1 / scale : 1.0 / 3
+        #expect(abs(composer.placeholder.frame.minY - (composer.textView.frame.minY + composer.textView.textContainerInset.top)) < onePixel + 0.001)
     }
 }
 #endif

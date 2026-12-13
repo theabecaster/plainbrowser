@@ -1461,14 +1461,14 @@ enum ShareChoices {
     /// Decoded faces kept at once: over a hundred at the grid's size (56 pt at 3x, 113 KB each),
     /// far inside the extension's 60 MB budget (messages-placement.md §4); more are decoded again.
     static let avatarCacheBytes = 16 * 1024 * 1024
-    /// Send's plate inside the note's field: a 34 pt circle at the default text size.
-    static let plate: CGFloat = 34
     /// Equal inset between Send's plate and the note field's top, bottom and trailing edges.
     static let plateInset: CGFloat = 5
+    /// One-line note field height: tied to `Metrics.tapTarget` (44 pt) so every foot row shares one height.
+    static let noteMinHeight: CGFloat = Metrics.tapTarget
+    /// Send's plate inside the note's field: a 34 pt circle at the default text size, concentric with `noteMinHeight`.
+    static let plate: CGFloat = noteMinHeight - 2 * plateInset
     /// Note field corner radius, concentric with Send (inner radius = outer radius − inset).
     static let noteRadius: CGFloat = plate / 2 + plateInset
-    /// One-line note field height (44 pt, matching `Metrics.tapTarget`), concentric with Send.
-    static let noteMinHeight: CGFloat = plate + 2 * plateInset
     /// The hairline Plain's paper sheets draw between rows (here, over the card's foot).
     static let hairline: CGFloat = 0.5
     /// The card's top corners: the radius of Plain's own bottom sheets (the page sheet's

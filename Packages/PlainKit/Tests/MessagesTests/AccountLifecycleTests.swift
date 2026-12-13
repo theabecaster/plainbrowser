@@ -5828,7 +5828,7 @@ import Testing
             config.enrollRetryDelay = nil
             config.historyUploadDelay = 0.02
             config.baseURL = Self.base
-            config.typingWait = { _ in try? await Task.sleep(for: .milliseconds(10)) }
+            config.typingWait = { _ in await Task.yield() }
             let engine = MessagesEngine(config)
             await engine.setSessionFileReadFailuresRemaining(readFailures)
             let probe = Probe()
@@ -5963,5 +5963,728 @@ import Testing
         await phaseServer.holdBundles(of: "ana", false)
         try await ben.engine.closeForTest()
         await ben.probe.stop()
+    }
+
+    // MARK: Round 11b: unreadable reads never erase, replace, or re-create local account data
+
+    private final class ReadFailureGate: @unchecked Sendable {
+        private let lock = NSLock()
+        private var skip: Int
+        private var remaining: Int
+
+        init(skip: Int = 0, failCount: Int = 1) {
+            self.skip = skip
+            self.remaining = failCount
+        }
+
+        func shouldFail() -> Bool {
+            lock.lock()
+            defer { lock.unlock() }
+            if skip > 0 {
+                skip -= 1
+                return false
+            }
+            guard remaining > 0 else { return false }
+            remaining -= 1
+            return true
+        }
+    }
+
+    /// `MessagesEngine.swift:1716` (`openEnrolledStore`): a transient Keychain read failure on
+    /// `.deviceKey` must not mark the session unenrolled or trigger re-enrollment; it blocks open
+    /// and recovers the existing store and device key on the next activation.
+    @Test(.timeLimit(.minutes(2)))
+    func aTransientDeviceKeyReadFailureAtOpenPreservesStoreAndRecovers() async throws {
+        let phaseServer = FakeServer()
+        let directory = FileManager.default.temporaryDirectory.appending(path: "plain-r11b-device-key-read-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let secrets = InMemorySecretStore()
+        let cloud = InMemorySecretStore()
+        let phone = await TestDevice.make(
+            transport: phaseServer, baseURL: Self.base, secret: "x", secrets: secrets,
+            directory: directory, cloud: cloud, keyWait: 0.1
+        )
+        try await phone.signUp(name: "ana", handle: "ana")
+        let accountA = try #require(ID16(uuidString: await phone.accountID))
+        let originalDeviceKey = try #require(try secrets.deviceKey()?.publicKey)
+        let originalDeviceID = try #require(await phone.engine.own?.device)
+        let originalPrekeys = try Set(secrets.prekeyIDs())
+        let initialStore = try #require(await phone.engine.store)
+        try await initialStore.write { db in
+            try db.setEngineValue("test.r11bDeviceKeyMarker", Data("kept-device".utf8))
+        }
+        try await phone.engine.closeForTest()
+        await phone.engine.closeStore()
+        await phone.probe.stop()
+
+        let enrollsBefore = await phaseServer.exact("POST /v1/devices")
+
+        // Fail ONLY the first `.deviceKey` read during cold boot.
+        let gate = ReadFailureGate(failCount: 1)
+        secrets.refusesRead = { item in
+            item == .deviceKey ? gate.shouldFail() : false
+        }
+        defer { secrets.refusesRead = nil }
+
+        let restarted = await TestDevice.make(
+            transport: phaseServer, baseURL: Self.base, secret: "x", secrets: secrets,
+            directory: directory, cloud: cloud, keyWait: 0.1
+        )
+        await restarted.engine.boot()
+
+        #expect(await restarted.engine.deviceKeyUnreadable == true)
+        #expect(await restarted.engine.session?.enrolled == true)
+        #expect(await restarted.engine.store == nil)
+        #expect(try secrets.deviceKey()?.publicKey == originalDeviceKey)
+
+        // While unreadable, `resume()` must not re-enroll or replace `.deviceKey`.
+        secrets.refusesRead = { $0 == .deviceKey }
+        await restarted.engine.setActive(true)
+        #expect(await restarted.engine.deviceKeyUnreadable == true)
+        #expect(await restarted.engine.session?.enrolled == true)
+        #expect(await restarted.engine.store == nil)
+        #expect(await phaseServer.exact("POST /v1/devices") == enrollsBefore)
+
+        // Once `.deviceKey` is readable again, activation recovers the existing store with no re-enrollment.
+        secrets.refusesRead = nil
+        await restarted.engine.setActive(true)
+        try await eventually("device key recovery opens existing store and connects") {
+            let ready = await restarted.probe.account.isReady
+            let connected = await restarted.probe.connection == .connected
+            return ready && connected
+        }
+
+        #expect(await restarted.engine.deviceKeyUnreadable == false)
+        #expect(await phaseServer.exact("POST /v1/devices") == enrollsBefore)
+        #expect(await restarted.engine.own?.account == accountA)
+        #expect(await restarted.engine.own?.device == originalDeviceID)
+        #expect(try secrets.deviceKey()?.publicKey == originalDeviceKey)
+        #expect(try Set(secrets.prekeyIDs()) == originalPrekeys)
+        let recoveredStore = try #require(await restarted.engine.store)
+        let marker = try await recoveredStore.read { db in try db.engineValue("test.r11bDeviceKeyMarker") }
+        #expect(marker == Data("kept-device".utf8))
+
+        try await restarted.engine.closeForTest()
+        await restarted.probe.stop()
+    }
+
+    /// `MessagesEngine.swift:1544-1545` (`bootOnce`): a transient read failure of
+    /// `pending-folder-erase` or `pending-deletes.json` at cold start must stay blocked in
+    /// `.loading` (never `.signedOut`, never erasing or dropping into `.signInAgain`) and recover
+    /// the account and local data once the read succeeds.
+    @Test(.timeLimit(.minutes(2)))
+    func aTransientPendingMarkersReadFailureAtBootPreservesAccountAndRecovers() async throws {
+        let phaseServer = FakeServer()
+        let directory = FileManager.default.temporaryDirectory.appending(path: "plain-r11b-boot-markers-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let secrets = InMemorySecretStore()
+        let cloud = InMemorySecretStore()
+        let phone = await TestDevice.make(
+            transport: phaseServer, baseURL: Self.base, secret: "x", secrets: secrets,
+            directory: directory, cloud: cloud, keyWait: 0.1
+        )
+        try await phone.signUp(name: "ana", handle: "ana")
+        let accountA = try #require(ID16(uuidString: await phone.accountID))
+        let tokenA = try #require(await phone.engine.token)
+        let deviceKeyA = try #require(try secrets.deviceKey()?.publicKey)
+        let initialStore = try #require(await phone.engine.store)
+        try await initialStore.write { db in
+            try db.setEngineValue("test.r11bBootMarkers", Data("survived-markers".utf8))
+        }
+        try await phone.engine.closeForTest()
+        await phone.engine.closeStore()
+        await phone.probe.stop()
+
+        let enrollsBefore = await phaseServer.exact("POST /v1/devices")
+
+        func makeColdEngine(pendingFolderEraseFailures: Int = 0, pendingDeletesFailures: Int = 0) async -> TestDevice {
+            let store: any SecretStore = SyncedSecretStore(local: secrets, cloud: cloud)
+            var config = MessagesEngineConfiguration(
+                server: .dev, directory: directory, clientHeader: "ios/1/1", secrets: store,
+                transport: phaseServer, devAuthSecret: "x"
+            )
+            config.accountKeyWait = 0.1
+            config.accountKeyPoll = 0.05
+            config.enrollRetryDelay = nil
+            config.historyUploadDelay = 0.02
+            config.baseURL = Self.base
+            config.typingWait = { _ in await Task.yield() }
+            let engine = MessagesEngine(config)
+            await engine.setPendingFolderEraseReadFailuresRemaining(pendingFolderEraseFailures)
+            await engine.setPendingDeletesReadFailuresRemaining(pendingDeletesFailures)
+            let probe = Probe()
+            await probe.attach(engine)
+            return TestDevice(engine: engine, probe: probe, secrets: secrets)
+        }
+
+        // 1. Only `readPendingFolderErase()` fails once at cold boot.
+        do {
+            let restarted = await makeColdEngine(pendingFolderEraseFailures: 1)
+            await restarted.engine.boot()
+            #expect(await restarted.engine.pendingFolderEraseUnreadable == true)
+            #expect(await restarted.engine.cachedPendingFolderErase == false)
+            #expect(await restarted.engine.accountState == .loading)
+            #expect(await restarted.engine.hasPendingFolderErase() == true)
+            await #expect(throws: MessagesError.server(code: "keychain")) {
+                _ = try await restarted.engine.openStore()
+            }
+
+            await restarted.engine.checkEndedAccount()
+            await restarted.engine.setActive(true)
+            try await eventually("recovered after pending-folder-erase read failure") {
+                let ready = await restarted.probe.account.isReady
+                let connected = await restarted.probe.connection == .connected
+                return ready && connected
+            }
+            #expect(await restarted.engine.pendingFolderEraseUnreadable == false)
+            #expect(await restarted.engine.session?.accountID == accountA.uuidString)
+            #expect(await restarted.engine.token == tokenA)
+            #expect(try secrets.deviceKey()?.publicKey == deviceKeyA)
+            #expect(await phaseServer.exact("POST /v1/devices") == enrollsBefore)
+            let recoveredStore = try #require(await restarted.engine.store)
+            #expect(try await recoveredStore.read { db in try db.engineValue("test.r11bBootMarkers") } == Data("survived-markers".utf8))
+
+            try await restarted.engine.closeForTest()
+            await restarted.engine.closeStore()
+            await restarted.probe.stop()
+        }
+
+        // 2. Only `readPendingDeletes()` fails once at cold boot.
+        do {
+            let restarted = await makeColdEngine(pendingDeletesFailures: 1)
+            await restarted.engine.boot()
+            #expect(await restarted.engine.pendingDeletesUnreadable == true)
+            #expect(await restarted.engine.accountState == .loading)
+            #expect(await restarted.engine.hasPendingFolderErase() == true)
+            await #expect(throws: MessagesError.server(code: "keychain")) {
+                _ = try await restarted.engine.openStore()
+            }
+
+            await restarted.engine.checkEndedAccount()
+            await restarted.engine.setActive(true)
+            try await eventually("recovered after pending-deletes read failure") {
+                let ready = await restarted.probe.account.isReady
+                let connected = await restarted.probe.connection == .connected
+                return ready && connected
+            }
+            #expect(await restarted.engine.pendingDeletesUnreadable == false)
+            #expect(await restarted.engine.session?.accountID == accountA.uuidString)
+            #expect(await restarted.engine.token == tokenA)
+            #expect(try secrets.deviceKey()?.publicKey == deviceKeyA)
+            #expect(await phaseServer.exact("POST /v1/devices") == enrollsBefore)
+            let recoveredStore = try #require(await restarted.engine.store)
+            #expect(try await recoveredStore.read { db in try db.engineValue("test.r11bBootMarkers") } == Data("survived-markers".utf8))
+
+            try await restarted.engine.closeForTest()
+            await restarted.engine.closeStore()
+            await restarted.probe.stop()
+        }
+    }
+
+    /// `MessagesEngine+Account.swift:286-287` (`adopt`): a transient read failure of
+    /// `pending-deletes.json` or `pending-folder-erase` during another account's sign-in must
+    /// block adoption with `.server(code: "keychain")` without skipping confirmation or erasing A.
+    @Test(.timeLimit(.minutes(2)))
+    func aTransientPendingMarkersReadFailureDuringAdoptBlocksWithoutSkippingSwitch() async throws {
+        let phaseServer = FakeServer()
+        let directory = FileManager.default.temporaryDirectory.appending(path: "plain-r11b-adopt-markers-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let secrets = InMemorySecretStore()
+        let cloud = InMemorySecretStore()
+        let phone = await TestDevice.make(
+            transport: phaseServer, baseURL: Self.base, secret: "x", secrets: secrets,
+            directory: directory, cloud: cloud, keyWait: 0.1
+        )
+        try await phone.signUp(name: "ana", handle: "ana")
+        let accountA = try #require(ID16(uuidString: await phone.accountID))
+        let tokenA = try #require(await phone.engine.token)
+        try await phone.engine.closeForTest()
+
+        // 1. `readPendingFolderErase()` fails once during `adopt`: blocks, leaves A intact.
+        await phone.engine.setPendingFolderEraseReadFailuresRemaining(1)
+        await #expect(throws: MessagesError.server(code: "keychain")) {
+            try await within("adopt fails when pending-folder-erase unreadable") {
+                try await phone.engine.signInForDevelopment(name: "ben")
+            }
+        }
+        #expect(await phone.engine.pendingSwitch == nil)
+        #expect(await phone.engine.session?.accountID == accountA.uuidString)
+        #expect(await phone.engine.token == tokenA)
+        #expect(await phone.engine.accountState.isReady)
+
+        // Retry once readable: properly prompts differentAccount without erasing A.
+        await #expect(throws: MessagesError.differentAccount) {
+            try await within("adopt prompts switch after folder-erase read recovers") {
+                try await phone.engine.signInForDevelopment(name: "ben")
+            }
+        }
+        #expect(await phone.engine.pendingSwitch != nil)
+        await phone.engine.cancelAccountSwitch()
+
+        // 2. `readPendingDeletes()` fails once during `adopt`: blocks, leaves A intact.
+        await phone.engine.setPendingDeletesReadFailuresRemaining(1)
+        await #expect(throws: MessagesError.server(code: "keychain")) {
+            try await within("adopt fails when pending-deletes unreadable") {
+                try await phone.engine.signInForDevelopment(name: "cora")
+            }
+        }
+        #expect(await phone.engine.pendingSwitch == nil)
+        #expect(await phone.engine.session?.accountID == accountA.uuidString)
+        #expect(await phone.engine.token == tokenA)
+        #expect(await phone.engine.accountState.isReady)
+
+        // Retry once readable: properly prompts differentAccount without erasing A.
+        await #expect(throws: MessagesError.differentAccount) {
+            try await within("adopt prompts switch after pending-deletes read recovers") {
+                try await phone.engine.signInForDevelopment(name: "cora")
+            }
+        }
+        await phone.engine.cancelAccountSwitch()
+        #expect(await phone.engine.session?.accountID == accountA.uuidString)
+        #expect(await phone.engine.token == tokenA)
+
+        try await phone.engine.closeForTest()
+        await phone.probe.stop()
+    }
+
+    /// `MessagesEngine+Profile.swift:34` (`ownPhoto` / `readOwnPhoto`): a transient read failure of
+    /// `profile-photo.jpg` must not cache `nil` or overwrite the server profile with no photo; once
+    /// readable, the photo loads and syncs cleanly.
+    @Test(.timeLimit(.minutes(2)))
+    func aTransientProfilePhotoReadFailureDoesNotWipeProfileAndRecovers() async throws {
+        let phaseServer = FakeServer()
+        let directory = FileManager.default.temporaryDirectory.appending(path: "plain-r11b-profile-photo-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let secrets = InMemorySecretStore()
+        let cloud = InMemorySecretStore()
+        let phone = await TestDevice.make(
+            transport: phaseServer, baseURL: Self.base, secret: "x", secrets: secrets,
+            directory: directory, cloud: cloud, keyWait: 0.1
+        )
+        try await phone.signUp(name: "ana", handle: "ana")
+        try await eventually("initial profile sync idle") {
+            let syncing = await phone.engine.profileSyncing
+            let accountSyncs = await phone.engine.accountDataSyncs
+            return !syncing && accountSyncs == 0
+        }
+        try await phone.engine.closeForTest()
+        let photoA = Data([0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 0x4A, 0x46, 0x49, 0x46, 0x09, 0x08, 0x07, 0x06])
+
+        // Keep `profilePending == .saved` on disk after saving `photoA` locally.
+        await phaseServer.refuse("PUT /v1/account/profile", times: 1, status: 503, code: "unavailable")
+        try await within("save profile photo locally while upload fails once") {
+            try await phone.engine.setProfile(MessagesProfile(name: "Ana", photoJPEG: photoA))
+        }
+        #expect(await phone.engine.session?.profilePending == .saved)
+        try await phone.engine.closeForTest()
+        await phone.engine.closeStore()
+        await phone.probe.stop()
+
+        let store: any SecretStore = SyncedSecretStore(local: secrets, cloud: cloud)
+        var config = MessagesEngineConfiguration(
+            server: .dev, directory: directory, clientHeader: "ios/1/1", secrets: store,
+            transport: phaseServer, devAuthSecret: "x"
+        )
+        config.accountKeyWait = 0.1
+        config.accountKeyPoll = 0.05
+        config.enrollRetryDelay = nil
+        config.historyUploadDelay = 0.02
+        config.baseURL = Self.base
+        config.typingWait = { _ in await Task.yield() }
+        let restarted = MessagesEngine(config)
+        await restarted.boot()
+        #expect(await restarted.profilePhotoLoaded == false)
+
+        // Fail ONLY the first `profile-photo.jpg` read during `syncProfile(force: true)`.
+        let putsBefore = await phaseServer.exact("PUT /v1/account/profile")
+        await restarted.setProfilePhotoReadFailuresRemaining(1)
+        await restarted.syncProfile(force: true)
+
+        #expect(await phaseServer.exact("PUT /v1/account/profile") == putsBefore)
+        #expect(await restarted.profilePhotoLoaded == false)
+        #expect(await restarted.session?.profilePending == .saved)
+        #expect(try Data(contentsOf: directory.appending(path: "profile-photo.jpg")) == photoA)
+
+        // Next sync reads `profile-photo.jpg` cleanly and uploads the profile with `photoA`.
+        await restarted.syncProfile(force: true)
+        #expect(await phaseServer.exact("PUT /v1/account/profile") == putsBefore + 1)
+        #expect(await restarted.profilePhotoLoaded == true)
+        #expect(await restarted.ownPhoto() == photoA)
+        #expect(await restarted.session?.profilePending == nil)
+
+        try await restarted.closeForTest()
+    }
+
+    /// `MessagesEngine+Shared.swift:240` (`writeTrustSnapshot`): a transient Keychain read failure
+    /// on `.snapshotKey` must not replace the stored snapshot key or erase `trust.snapshot`; the
+    /// next write succeeds with the original key.
+    @Test(.timeLimit(.minutes(2)))
+    func aTransientSnapshotKeyReadFailureDoesNotReplaceKeyAndRecovers() async throws {
+        let phaseServer = FakeServer()
+        let directory = FileManager.default.temporaryDirectory.appending(path: "plain-r11b-snap-dir-\(UUID().uuidString)")
+        let container = FileManager.default.temporaryDirectory.appending(path: "plain-r11b-snap-group-\(UUID().uuidString)")
+        defer {
+            try? FileManager.default.removeItem(at: directory)
+            try? FileManager.default.removeItem(at: container)
+        }
+        let shared = MessagesSharedFiles(container: container)
+        let secrets = InMemorySecretStore()
+        let cloud = InMemorySecretStore()
+        let phone = await TestDevice.make(
+            transport: phaseServer, baseURL: Self.base, secret: "x", secrets: secrets,
+            directory: directory, shared: shared, cloud: cloud, keyWait: 0.1
+        )
+        try await phone.signUp(name: "ana", handle: "ana")
+        await phone.engine.writeTrustSnapshotIfNeeded(force: true)
+        try await eventually("initial trust snapshot written and idle") {
+            let writing = await phone.engine.snapshotWriting
+            let exists = FileManager.default.fileExists(atPath: shared.trustSnapshot.path)
+            let hasKey = (try? secrets.read(.snapshotKey)) != nil
+            return !writing && exists && hasKey
+        }
+        try await phone.engine.closeForTest()
+        let originalKey = try #require(try secrets.read(.snapshotKey))
+        #expect(FileManager.default.fileExists(atPath: shared.trustSnapshot.path))
+
+        // Fail ONLY the next `.snapshotKey` read.
+        let gate = ReadFailureGate(failCount: 1)
+        secrets.refusesRead = { item in
+            item == .snapshotKey ? gate.shouldFail() : false
+        }
+        await phone.engine.writeTrustSnapshotIfNeeded(force: true)
+        secrets.refusesRead = nil
+
+        #expect(try secrets.read(.snapshotKey) == originalKey)
+        #expect(FileManager.default.fileExists(atPath: shared.trustSnapshot.path))
+
+        // Recovery write succeeds using the exact original key.
+        await phone.engine.writeTrustSnapshotIfNeeded(force: true)
+        #expect(try secrets.read(.snapshotKey) == originalKey)
+        let sessionFile = try #require(MessagesSessionFile.read(shared.session))
+        #expect(shared.snapshot(secrets: secrets, session: sessionFile) != nil)
+
+        try await phone.engine.closeForTest()
+        await phone.probe.stop()
+    }
+
+    /// `MessagesEngine+Account.swift:945, 1048, 2347`: a transient Keychain read failure on
+    /// `.localAccountKey(account)` during enrollment must not overwrite an unsettled local key,
+    /// create a first key over one, or delete a legacy joined key.
+    @Test(.timeLimit(.minutes(2)))
+    func aTransientLocalAccountKeyReadFailureDuringEnrollDoesNotOverwriteLocalKey() async throws {
+        // 1. Line 945 (Start Fresh): failing `.localAccountKey` read once must not overwrite an
+        // unsettled `.made` local key without keeping it aside.
+        do {
+            let phaseServer = FakeServer()
+            let ownerCloud = InMemorySecretStore()
+            let owner = await TestDevice.make(
+                transport: phaseServer, baseURL: Self.base, secret: "x", cloud: ownerCloud, keyWait: 0.1
+            )
+            try await owner.signUp(name: "ana", handle: "ana")
+            let accountA = try #require(ID16(uuidString: await owner.accountID))
+            let ownerKey = try #require(try ownerCloud.accountKey(accountA)?.publicKey)
+
+            let phoneSecrets = InMemorySecretStore()
+            let phoneCloud = InMemorySecretStore()
+            let phone = await TestDevice.make(
+                transport: phaseServer, baseURL: Self.base, secret: "x", secrets: phoneSecrets,
+                cloud: phoneCloud, keyWait: 0.05
+            )
+            try await phone.engine.signInForDevelopment(name: "ana")
+            try await eventually("phone asks for key") { await phone.probe.setupStep == .keyMissing }
+
+            let unsettled = AccountKey()
+            try phoneSecrets.storeMade(unsettled, replacing: ownerKey, account: accountA)
+
+            // Skip line 817's read and fail line 945's read once.
+            let gate = ReadFailureGate(skip: 1, failCount: 1)
+            phoneSecrets.refusesRead = { item in
+                if case .localAccountKey(let id) = item, id == accountA { return gate.shouldFail() }
+                return false
+            }
+            defer { phoneSecrets.refusesRead = nil }
+
+            let replacesBefore = await phaseServer.exact("POST /v1/account/identity/replace")
+            await #expect(throws: (any Error).self) {
+                try await within("Start Fresh aborts when localAccountKey read fails at line 945") {
+                    try await phone.engine.replaceAccountKey()
+                }
+            }
+            phoneSecrets.refusesRead = nil
+
+            #expect(await phaseServer.exact("POST /v1/account/identity/replace") == replacesBefore)
+            #expect(try phoneSecrets.localAccountKey(accountA)?.key == unsettled)
+
+            // Once readable, Start Fresh succeeds and keeps `unsettled` aside before replacing.
+            try await within("Start Fresh succeeds after localAccountKey read recovers") {
+                try await phone.engine.replaceAccountKey()
+            }
+            try await eventually("phone ready after Start Fresh") { await phone.probe.account.isReady }
+            #expect(try phoneSecrets.keptAccountKey(accountA, signing: unsettled.publicKey) == unsettled)
+
+            try await phone.engine.closeForTest()
+            await phone.probe.stop()
+            try await owner.engine.closeForTest()
+            await owner.probe.stop()
+        }
+
+        // 2. Line 1048 (no server list): failing `.localAccountKey` read once must not bypass
+        // `unsettledHere` to publish a first key over an unsettled local key.
+        do {
+            let phaseServer = FakeServer()
+            let secrets = InMemorySecretStore()
+            let cloud = InMemorySecretStore()
+            let phone = await TestDevice.make(
+                transport: phaseServer, baseURL: Self.base, secret: "x", secrets: secrets,
+                cloud: cloud, keyWait: 0.05
+            )
+            try await phone.engine.signInForDevelopment(name: "dina")
+            try await eventually("dina needs handle") {
+                if case .needsHandle = await phone.probe.account { true } else { false }
+            }
+            let accountD = try #require(ID16(uuidString: await phone.accountID))
+            let unsettled = AccountKey()
+            try secrets.storeMade(unsettled, replacing: unsettled.publicKey, account: accountD)
+
+            // Skip line 817's read and fail line 1048's read once.
+            let gate = ReadFailureGate(skip: 1, failCount: 1)
+            secrets.refusesRead = { item in
+                if case .localAccountKey(let id) = item, id == accountD { return gate.shouldFail() }
+                return false
+            }
+            defer { secrets.refusesRead = nil }
+
+            let identitiesBefore = await phaseServer.exact("POST /v1/account/identity")
+            try await within("setHandle runs enroll while line 1048 localAccountKey read fails once") {
+                try await phone.engine.setHandle("dina")
+            }
+            secrets.refusesRead = nil
+
+            #expect(await phaseServer.exact("POST /v1/account/identity") == identitiesBefore)
+            #expect(try secrets.localAccountKey(accountD)?.key == unsettled)
+            #expect(try cloud.accountKeys(accountD).isEmpty)
+
+            // Once readable, `enroll()` refuses with `list_missing` and preserves `unsettled`.
+            await #expect(throws: MessagesError.server(code: "list_missing")) {
+                try await phone.engine.enroll(replaceKey: false)
+            }
+            #expect(try secrets.localAccountKey(accountD)?.key == unsettled)
+
+            try await phone.engine.closeForTest()
+            await phone.probe.stop()
+        }
+
+        // 3. Line 2347 (legacy `joinCheckpointKey == nil`): `isUsableJoinedKey` does not re-read
+        // Keychain, so a `.localAccountKey` read failure cannot classify a legacy joined key as an orphan.
+        do {
+            let phaseServer = FakeServer()
+            let directory = FileManager.default.temporaryDirectory.appending(path: "plain-r11b-legacy-join-\(UUID().uuidString)")
+            defer { try? FileManager.default.removeItem(at: directory) }
+
+            let (owner, joined, account) = try await joinedPhoneByScan(directory: directory, on: phaseServer)
+            let joinedPublicKey = try #require(try joined.secrets.localAccountKey(account)?.key.publicKey)
+            let sharedSecrets = joined.secrets
+            try await joined.engine.closeForTest()
+            await joined.engine.closeStore()
+            await joined.probe.stop()
+
+            // Strip `joinCheckpointKey` from `session.json` to simulate a legacy session file.
+            let sessionURL = directory.appending(path: "session.json")
+            var stored = try JSONDecoder().decode(StoredSession.self, from: Data(contentsOf: sessionURL))
+            stored.joinCheckpointKey = nil
+            try JSONEncoder().encode(stored).write(to: sessionURL, options: .atomic)
+
+            let restarted = await TestDevice.make(
+                transport: phaseServer, baseURL: Self.base, secret: "x", secrets: sharedSecrets,
+                directory: directory, cloud: InMemorySecretStore(), keyWait: 0.1
+            )
+            await restarted.engine.boot()
+
+            sharedSecrets.refusesRead = { item in
+                if case .localAccountKey(let id) = item, id == account { return true }
+                return false
+            }
+            #expect(await restarted.engine.isUsableJoinedKey(joinedPublicKey, for: account) == true)
+            sharedSecrets.refusesRead = nil
+            #expect(try sharedSecrets.localAccountKey(account)?.key.publicKey == joinedPublicKey)
+
+            try await restarted.engine.closeForTest()
+            await restarted.probe.stop()
+            try await owner.engine.closeForTest()
+            await owner.probe.stop()
+        }
+    }
+
+    /// `MessagesEngine+Join.swift:966, 975, 992, 1060`, `MessagesEngine+Account.swift:2011, 3230`,
+    /// and `FreshInstallSecrets.swift:89`: transient read failures of `forget-local-key`,
+    /// `signout-<id>.json`, and `signouts.json` must preserve the files/keys and recover once readable.
+    @Test(.timeLimit(.minutes(2)))
+    func aTransientForgetLocalKeyOrLeftoversReadFailurePreservesFilesAndRecovers() async throws {
+        let phaseServer = FakeServer()
+        let directory = FileManager.default.temporaryDirectory.appending(path: "plain-r11b-signout-files-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let secrets = InMemorySecretStore()
+        let cloud = InMemorySecretStore()
+        let phone = await TestDevice.make(
+            transport: phaseServer, baseURL: Self.base, secret: "x", secrets: secrets,
+            directory: directory, cloud: cloud, keyWait: 0.1
+        )
+        try await phone.signUp(name: "ana", handle: "ana")
+        let accountA = try #require(ID16(uuidString: await phone.accountID))
+        let otherAccount = ID16.random()
+
+        // 1. `forget-local-key`: transient read failure does not delete or overwrite the file.
+        await phone.engine.keepLocalKeyUntilSignedOut(otherAccount)
+        let forgetURL = directory.appending(path: "forget-local-key")
+        #expect(FileManager.default.fileExists(atPath: forgetURL.path))
+        await phone.engine.setForgetLocalKeyReadFailuresRemaining(1)
+        await phone.engine.forgetLocalKeyAfterSignOut()
+        #expect(FileManager.default.fileExists(atPath: forgetURL.path))
+        #expect(await phone.engine.accountsWaitingForSignOut() == [otherAccount])
+
+        await phone.engine.setForgetLocalKeyReadFailuresRemaining(1)
+        let settledWhileUnreadable = await phone.engine.settleUnresolvedKeys(token: "unused")
+        #expect(settledWhileUnreadable == false)
+        let settledAfterRecovery = await phone.engine.settleUnresolvedKeys(token: "unused")
+        #expect(settledAfterRecovery == true)
+
+        // 2. `signout-<id>.json` leftovers: transient read failure throws so sign-out retries
+        // instead of dropping leftovers; once readable, leftovers load intact.
+        let leftoverID = ID16.random()
+        var left = MessagesEngine.SignOutLeftovers(account: accountA.uuidString)
+        left.forget = [Data(repeating: 0xAB, count: 16)]
+        await phone.engine.saveLeftovers(left, id: leftoverID)
+        let leftoverURL = directory.appending(path: "signout-\(leftoverID.hex).json")
+        #expect(FileManager.default.fileExists(atPath: leftoverURL.path))
+
+        await phone.engine.setLeftoversReadFailuresRemaining(1)
+        await #expect(throws: (any Error).self) {
+            _ = try await phone.engine.readLeftovers(leftoverID)
+        }
+        #expect(FileManager.default.fileExists(atPath: leftoverURL.path))
+        let loaded = try await phone.engine.readLeftovers(leftoverID)
+        #expect(loaded == left)
+
+        try await phone.engine.closeForTest()
+        await phone.probe.stop()
+
+        // 3. `FreshInstallSecrets.swift:89`: unreadable `signouts.json` aborts `checkInstall()`
+        // without deleting device items or overwriting `signouts.json`.
+        let freshDir = FileManager.default.temporaryDirectory.appending(path: "plain-r11b-fresh-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: freshDir) }
+        let bogusSignOuts = freshDir.appending(path: PendingSignOuts.fileName)
+        try FileManager.default.createDirectory(at: bogusSignOuts, withIntermediateDirectories: true)
+        let suiteName = "plain-r11b-fresh-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let base = InMemorySecretStore()
+        let deviceKey = DeviceKey()
+        try base.store(deviceKey)
+        try base.write(.session, Crypto.random32())
+        let fresh = FreshInstallSecrets(base, defaults: defaults, directory: freshDir)
+
+        #expect(throws: (any Error).self) {
+            _ = try fresh.read(.session)
+        }
+        #expect(try base.deviceKey() == deviceKey)
+        #expect(defaults.bool(forKey: FreshInstallSecrets.installedKey) == false)
+
+        // Once `signouts.json` is no longer unreadable, `checkInstall()` completes cleanly.
+        try FileManager.default.removeItem(at: bogusSignOuts)
+        #expect(try fresh.read(.session) == nil)
+        #expect(defaults.bool(forKey: FreshInstallSecrets.installedKey) == true)
+    }
+
+    /// `MessagesEngine+Apply.swift:904`, `MessagesEngine+Media.swift:346`, and
+    /// `NotificationPictureLoad.swift:35`: a failed modification-date read must skip file removal
+    /// instead of defaulting to `.distantPast` and erasing an active file.
+    @Test(.timeLimit(.minutes(2)))
+    func aTransientFileModDateReadFailureSkipsAttachmentTransferAndNotificationSweeps() async throws {
+        // 1. `MessagesEngine+Apply.swift:904` (`sweepAttachmentFiles`).
+        do {
+            let phaseServer = FakeServer()
+            let directory = FileManager.default.temporaryDirectory.appending(path: "plain-r11b-sweep-att-\(UUID().uuidString)")
+            defer { try? FileManager.default.removeItem(at: directory) }
+
+            let phone = await TestDevice.make(
+                transport: phaseServer, baseURL: Self.base, secret: "x",
+                directory: directory, cloud: InMemorySecretStore(), keyWait: 0.1
+            )
+            try await phone.signUp(name: "ana", handle: "ana")
+            try await phone.engine.closeForTest()
+            let outgoingDir = directory.appending(path: "Attachments/Outgoing")
+            try FileManager.default.createDirectory(at: outgoingDir, withIntermediateDirectories: true)
+            let activeFile = outgoingDir.appending(path: "in-flight.bin")
+            try Data("in-flight-upload".utf8).write(to: activeFile)
+
+            // Attribute read fails once: must skip removal instead of treating as `.distantPast`.
+            await phone.engine.setFileModDateReadFailuresRemaining(1)
+            await phone.engine.sweepAttachmentFiles()
+            #expect(FileManager.default.fileExists(atPath: activeFile.path))
+
+            // Recovery sweep with fresh mtime keeps the file; an aged file (> 60s) is swept.
+            await phone.engine.sweepAttachmentFiles()
+            #expect(FileManager.default.fileExists(atPath: activeFile.path))
+            try FileManager.default.setAttributes(
+                [.modificationDate: Date(timeIntervalSinceNow: -120)], ofItemAtPath: activeFile.path
+            )
+            await phone.engine.sweepAttachmentFiles()
+            #expect(!FileManager.default.fileExists(atPath: activeFile.path))
+
+            try await phone.engine.closeForTest()
+            await phone.probe.stop()
+        }
+
+        // 2. `MessagesEngine+Media.swift:346` (`sweepTransfersFolder`).
+        do {
+            let folder = FileManager.default.temporaryDirectory.appending(path: "plain-r11b-sweep-xfer-\(UUID().uuidString)")
+            defer { try? FileManager.default.removeItem(at: folder) }
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let file = folder.appending(path: "active.tmp")
+            try Data("sealed".utf8).write(to: file)
+
+            let gate = ReadFailureGate(failCount: 1)
+            let now = Date()
+            MessagesEngine.sweepTransfersFolder(folder, now: now) { url in
+                if gate.shouldFail() { return nil }
+                return try? FileManager.default.attributesOfItem(atPath: url.path)[.modificationDate] as? Date
+            }
+            #expect(FileManager.default.fileExists(atPath: file.path))
+
+            // Next pass with readable attribute keeps fresh file and removes aged (> 3600s) file.
+            MessagesEngine.sweepTransfersFolder(folder, now: now)
+            #expect(FileManager.default.fileExists(atPath: file.path))
+            MessagesEngine.sweepTransfersFolder(folder, now: now.addingTimeInterval(3601))
+            #expect(!FileManager.default.fileExists(atPath: file.path))
+        }
+
+        // 3. `NotificationPictureLoad.swift:35` (`NotificationPictureLoad.sweep`).
+        do {
+            let folder = FileManager.default.temporaryDirectory.appending(path: "plain-r11b-sweep-notif-\(UUID().uuidString)")
+            defer { try? FileManager.default.removeItem(at: folder) }
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let file = folder.appending(path: "push.jpg")
+            try Data("jpeg".utf8).write(to: file)
+
+            let gate = ReadFailureGate(failCount: 1)
+            let now = Date()
+            NotificationPictureLoad.sweep(folder, olderThan: 120, now: now) { url in
+                if gate.shouldFail() { return nil }
+                return try? FileManager.default.attributesOfItem(atPath: url.path)[.modificationDate] as? Date
+            }
+            #expect(FileManager.default.fileExists(atPath: file.path))
+
+            // Next pass with readable attribute keeps fresh file and removes aged (> 120s) file.
+            NotificationPictureLoad.sweep(folder, olderThan: 120, now: now)
+            #expect(FileManager.default.fileExists(atPath: file.path))
+            NotificationPictureLoad.sweep(folder, olderThan: 120, now: now.addingTimeInterval(121))
+            #expect(!FileManager.default.fileExists(atPath: file.path))
+        }
     }
 }

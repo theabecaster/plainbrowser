@@ -445,10 +445,12 @@ extension SecretStore {
     /// device knows the server retired (best effort: only those builds read it alone).
     public func store(_ key: AccountKey, account: ID16, retiring retired: Bytes32? = nil) throws {
         try write(.syncedAccountKey(account, key.publicKey), key.signing.seed)
-        let legacy = try? read(.accountKey(account)).flatMap { try? AccountKey(seed: $0) }
-        if legacy == nil || (retired != nil && legacy?.publicKey == retired) {
-            try? write(.accountKey(account), key.signing.seed)
-        }
+        do {
+            let raw = try read(.accountKey(account))
+            if raw == nil || (retired != nil && raw.flatMap({ try? AccountKey(seed: $0) })?.publicKey == retired) {
+                try? write(.accountKey(account), key.signing.seed)
+            }
+        } catch {}
     }
 
     /// Takes a key the server retired out of iCloud Keychain, on every device: it can never sign

@@ -237,18 +237,25 @@ extension MessagesEngine: HandoffOutbox {
         guard s.live, s.own?.account == own.account, s.own?.device == own.device, s.stored?.enrolled == true else { return }
         keepExtensionAvatars(avatars)
         // The snapshot key: 32 random bytes in the shared Keychain group, made once.
-        var key = (try? config.secrets.read(.snapshotKey)).flatMap { $0 }
-        if key == nil {
-            let made = Crypto.random32()
-            try? config.secrets.write(.snapshotKey, made)
-            key = made
+        let key: Data
+        do {
+            if let existing = try config.secrets.read(.snapshotKey) {
+                key = existing
+            } else {
+                let made = Crypto.random32()
+                try config.secrets.write(.snapshotKey, made)
+                key = made
+            }
+        } catch {
+            Self.logFailure("messages.snapshotKey", error)
+            return
         }
         var snapshot = TrustSnapshot(
             generation: UInt64(max(0, read.generation)), generatedAt: nowMs, accountID: own.account, deviceID: own.device,
             selfHandle: read.handle, contacts: contacts, conversations: conversations, selfList: selfList
         )
         snapshot.selfName = ownShownName
-        guard let key, let bytes = snapshot.file(key: key) else {
+        guard let bytes = snapshot.file(key: key) else {
             failClosed(files: files, own: own)
             return
         }

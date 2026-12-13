@@ -901,10 +901,17 @@ extension MessagesEngine {
             var isDirectory: ObjCBool = false
             guard fm.fileExists(atPath: url.path, isDirectory: &isDirectory), !isDirectory.boolValue else { continue }
             // A file just written may not have its row yet (an upload or download in progress).
-            let written = (try? fm.attributesOfItem(atPath: url.path)[.modificationDate] as? Date) ?? .distantPast
-            guard Date().timeIntervalSince(written) > 60 else { continue }
+            guard let written = fileModificationDate(at: url), Date().timeIntervalSince(written) > 60 else { continue }
             _ = await removeIfUnnamed(file, in: directory)
         }
+    }
+
+    private func fileModificationDate(at url: URL) -> Date? {
+        if fileModDateReadFailuresRemaining > 0 {
+            fileModDateReadFailuresRemaining -= 1
+            return nil
+        }
+        return try? FileManager.default.attributesOfItem(atPath: url.path)[.modificationDate] as? Date
     }
 
     /// A message's key in `history_ref`: conversation, author, client id.

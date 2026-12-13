@@ -962,8 +962,9 @@ extension MessagesEngine {
             dropSettledCopies(account)
             return
         }
+        guard let existing = try? readAccountsWaitingForSignOut() else { return }
         try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        var accounts = Set((try? String(contentsOf: url, encoding: .utf8))?.split(separator: "\n").map(String.init) ?? [])
+        var accounts = Set(existing.map(\.hex))
         accounts.insert(account.hex)
         try? Data(accounts.sorted().joined(separator: "\n").utf8).write(to: url, options: .atomic)
     }
@@ -972,9 +973,12 @@ extension MessagesEngine {
     /// iCloud Keychain holds). Signed in again to the same account meanwhile, it stays (the
     /// session uses it again).
     func forgetLocalKeyAfterSignOut() {
-        guard pendingSignOutIDs().isEmpty, let url = forgetLocalKeyURL else { return }
+        guard let pending = try? readPendingSignOutIDs(), pending.isEmpty,
+              let url = forgetLocalKeyURL,
+              let waiting = try? readAccountsWaitingForSignOut()
+        else { return }
         // An account whose copy could not be dropped (a locked phone) stays listed for the next try.
-        let left = accountsWaitingForSignOut().filter { account in
+        let left = waiting.filter { account in
             session?.accountID != account.uuidString && (try? config.secrets.dropSettledLocalCopy(account)) == nil
         }
         if left.isEmpty {
@@ -987,10 +991,28 @@ extension MessagesEngine {
     /// Drops this device's copy of the account's key where nothing needs it (`SecretStore.dropSettledLocalCopy`).
     func dropSettledCopies(_ account: ID16) { try? config.secrets.dropSettledLocalCopy(account) }
 
+    /// Reads the accounts whose keys wait here for a sign-out to reach the server, throwing on
+    /// I/O read failures so an unreadable `forget-local-key` is never treated as empty.
+    func readAccountsWaitingForSignOut() throws -> [ID16] {
+        if forgetLocalKeyReadFailuresRemaining > 0 {
+            forgetLocalKeyReadFailuresRemaining -= 1
+            throw CocoaError(.fileReadUnknown)
+        }
+        guard let url = forgetLocalKeyURL else { return [] }
+        let data: Data
+        do {
+            data = try Data(contentsOf: url)
+        } catch {
+            if Self.isNoSuchFile(error) { return [] }
+            throw error
+        }
+        guard let text = String(data: data, encoding: .utf8) else { throw CocoaError(.fileReadCorruptFile) }
+        return text.split(separator: "\n").compactMap { Hex.decode(String($0)).flatMap(ID16.init) }
+    }
+
     /// The accounts whose keys wait here for a sign-out to reach the server.
     func accountsWaitingForSignOut() -> [ID16] {
-        guard let url = forgetLocalKeyURL, let text = try? String(contentsOf: url, encoding: .utf8) else { return [] }
-        return text.split(separator: "\n").compactMap { Hex.decode(String($0)).flatMap(ID16.init) }
+        (try? readAccountsWaitingForSignOut()) ?? []
     }
 
     /// A Start Fresh whose answer never came, or came after Sign Out, left a key only this phone
@@ -1005,7 +1027,8 @@ extension MessagesEngine {
     /// a list of its own: the server takes each list only on the one before, so an older Start
     /// Fresh can no longer land.
     func settleUnresolvedKeys(token: String) async -> Bool {
-        for account in accountsWaitingForSignOut() where session?.accountID != account.uuidString {
+        guard let waiting = try? readAccountsWaitingForSignOut() else { return false }
+        for account in waiting where session?.accountID != account.uuidString {
             let pendingItem: (key: AccountKey, replaces: Bytes32?)?
             let local: LocalAccountKey?
             do {
@@ -1056,8 +1079,8 @@ extension MessagesEngine {
 
     /// Takes an account off the sign-out's list: its keys stay here until it signs in again.
     private func keepUntilSignedInAgain(_ account: ID16) {
-        guard let url = forgetLocalKeyURL else { return }
-        let rest = accountsWaitingForSignOut().filter { $0 != account }.map(\.hex)
+        guard let url = forgetLocalKeyURL, let waiting = try? readAccountsWaitingForSignOut() else { return }
+        let rest = waiting.filter { $0 != account }.map(\.hex)
         if rest.isEmpty {
             try? FileManager.default.removeItem(at: url)
         } else {
@@ -1070,7 +1093,7 @@ extension MessagesEngine {
     func isUsableJoinedKey(_ key: Bytes32, for account: ID16) -> Bool {
         guard let s = scope, let stored = s.stored, stored.accountID == account.uuidString else { return false }
         guard stored.joinRevoked != key.hex else { return false }
-        return joinCheckpoint(for: key) != nil
+        return joinCheckpoint(for: key, knownJoinedKey: key) != nil
     }
 
     /// This device's own copy of `account`'s key, treating any `.joined` copy without a matching

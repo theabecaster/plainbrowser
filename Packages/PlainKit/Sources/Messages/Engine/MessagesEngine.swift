@@ -255,6 +255,10 @@ actor MessagesEngine: MessagesBackend {
         current = new
         sessionFileUnreadable = false
         sessionItemUnreadable = false
+        deviceKeyUnreadable = false
+        storeOpenUnreadable = false
+        pendingDeletesUnreadable = false
+        pendingFolderEraseUnreadable = false
         Self.$bound.withValue(new.key) {
             for conversation in shownTyping { emit(.typing(conversationID: conversation.uuidString, people: [])) }
             if new.joins.code != oldJoinCode { emit(.joinCode(new.joins.code)) }
@@ -327,6 +331,24 @@ actor MessagesEngine: MessagesBackend {
     /// deletion is exercised (A3).
     var pendingFolderEraseReadFails = false
     func setPendingFolderEraseReadFails(_ value: Bool) { pendingFolderEraseReadFails = value }
+    /// Tests: fails the next `n` reads of `pending-folder-erase` (0 = normal reads).
+    var pendingFolderEraseReadFailuresRemaining = 0 // test seam
+    func setPendingFolderEraseReadFailuresRemaining(_ count: Int) { pendingFolderEraseReadFailuresRemaining = count } // test seam
+    /// Tests: fails the next `n` reads of `pending-deletes.json` (0 = normal reads).
+    var pendingDeletesReadFailuresRemaining = 0 // test seam
+    func setPendingDeletesReadFailuresRemaining(_ count: Int) { pendingDeletesReadFailuresRemaining = count } // test seam
+    /// Tests: fails the next `n` reads of `profile-photo.jpg` (0 = normal reads).
+    var profilePhotoReadFailuresRemaining = 0 // test seam
+    func setProfilePhotoReadFailuresRemaining(_ count: Int) { profilePhotoReadFailuresRemaining = count } // test seam
+    /// Tests: fails the next `n` reads of `forget-local-key` (0 = normal reads).
+    var forgetLocalKeyReadFailuresRemaining = 0 // test seam
+    func setForgetLocalKeyReadFailuresRemaining(_ count: Int) { forgetLocalKeyReadFailuresRemaining = count } // test seam
+    /// Tests: fails the next `n` reads of `signout-<id>.json` (0 = normal reads).
+    var leftoversReadFailuresRemaining = 0 // test seam
+    func setLeftoversReadFailuresRemaining(_ count: Int) { leftoversReadFailuresRemaining = count } // test seam
+    /// Tests: fails the next `n` modification-date attribute reads in `sweepAttachmentFiles` (0 = normal reads).
+    var fileModDateReadFailuresRemaining = 0 // test seam
+    func setFileModDateReadFailuresRemaining(_ count: Int) { fileModDateReadFailuresRemaining = count } // test seam
     /// Tests: counts `readPendingFolderErase()` calls to verify planner and executor share one read (A3).
     var pendingFolderEraseReads = 0
     /// Tests: counts client/conversation UUID parses at the `sendOutcome` / `storeOutcome` boundary (R3-C7, R4-A3).
@@ -1001,6 +1023,19 @@ actor MessagesEngine: MessagesBackend {
     /// While true, the session's standing is unknown (not ended) and `.sessionItem` is reported
     /// unreadable to `AccountLifecycle`.
     var sessionItemUnreadable = false
+    /// True when reading Keychain `.deviceKey` threw during `openEnrolledStore`: standing is
+    /// unknown rather than missing, so enrollment stays blocked and `reconcileSessionItem()`
+    /// retries opening the existing store instead of re-enrolling as a new device.
+    var deviceKeyUnreadable = false
+    /// True when opening or reading the enrolled store threw a non-mismatch error during
+    /// `openEnrolledStore`: store open stays blocked and retries instead of re-enrolling.
+    var storeOpenUnreadable = false
+    /// True when `readPendingDeletes()` threw at boot: delete state is unknown, so boot stays
+    /// blocked in `.loading` and `reconcileSessionItem()` retries before opening or adopting.
+    var pendingDeletesUnreadable = false
+    /// True when `readPendingFolderErase()` threw at boot: folder-erase state is unknown, so boot
+    /// stays blocked in `.loading` (never `.signedOut`) and `reconcileSessionItem()` retries.
+    var pendingFolderEraseUnreadable = false
     /// In-flight `reconcileSessionItem` task so concurrent callers share one reconciliation pass.
     var reconcileTask: Task<Void, Never>?
     /// The `(account, sessionKey)` last erased by a `deleteAccountKey: true` erase, so
@@ -1328,7 +1363,7 @@ actor MessagesEngine: MessagesBackend {
     var accountState: MessagesAccountState {
         guard booted else { return .loading }
         if updateRequired { return .updateRequired }
-        if sessionFileUnreadable { return .loading }
+        if sessionFileUnreadable || pendingDeletesUnreadable || pendingFolderEraseUnreadable { return .loading }
         guard let session else { return .signedOut }
         if cachedPendingFolderErase { return .signedOut }
         if let account = ID16(uuidString: session.accountID),
@@ -1429,7 +1464,7 @@ actor MessagesEngine: MessagesBackend {
         case unreadable
     }
 
-    private static func isNoSuchFile(_ error: any Error) -> Bool {
+    static func isNoSuchFile(_ error: any Error) -> Bool {
         let nsError = error as NSError
         if nsError.domain == NSCocoaErrorDomain && nsError.code == NSFileReadNoSuchFileError {
             return true
@@ -1541,8 +1576,20 @@ actor MessagesEngine: MessagesBackend {
                 try? FileManager.default.removeItem(at: scratch.appending(path: name))
             }
         }
-        cachedPendingDeletes = (try? readPendingDeletes()) ?? [:]
-        cachedPendingFolderErase = (try? readPendingFolderErase()) ?? true
+        do {
+            cachedPendingDeletes = try readPendingDeletes()
+            pendingDeletesUnreadable = false
+        } catch {
+            cachedPendingDeletes = [:]
+            pendingDeletesUnreadable = true
+        }
+        do {
+            cachedPendingFolderErase = try readPendingFolderErase()
+            pendingFolderEraseUnreadable = false
+        } catch {
+            cachedPendingFolderErase = false
+            pendingFolderEraseUnreadable = true
+        }
         switch readSessionFile() {
         case .loaded(let stored):
             current.stored = stored
@@ -1566,7 +1613,10 @@ actor MessagesEngine: MessagesBackend {
             if let record = cachedPendingDeletes[$0] { return !(record.scope == .accountOnly && record.localErased) }
             return false
         } ?? false
-        endNotice = (pendingDelete || cachedPendingFolderErase || sessionFileUnreadable) ? nil : current.stored?.ended
+        endNotice = (
+            pendingDelete || cachedPendingFolderErase || sessionFileUnreadable
+                || pendingDeletesUnreadable || pendingFolderEraseUnreadable
+        ) ? nil : current.stored?.ended
         if let hook = bootBeforeStoreOpenHookForTest { await hook() }
         await reconcileSessionItem(duringBoot: true)
     }
@@ -1582,7 +1632,9 @@ actor MessagesEngine: MessagesBackend {
         if let running = reconcileTask {
             await running.value
         }
-        guard duringBoot || sessionFileUnreadable || sessionItemUnreadable else { return }
+        guard duringBoot || sessionFileUnreadable || sessionItemUnreadable || deviceKeyUnreadable
+            || storeOpenUnreadable || pendingDeletesUnreadable || pendingFolderEraseUnreadable
+        else { return }
         let task = MessagesEngine.$bound.withValue(nil) {
             LifecycleGateContext.$heldEngines.withValue([]) {
                 Task { await self.performReconcileSessionItem(duringBoot: duringBoot) }
@@ -1594,7 +1646,8 @@ actor MessagesEngine: MessagesBackend {
     }
 
     private func performReconcileSessionItem(duringBoot: Bool) async {
-        let wasUnreadable = sessionFileUnreadable || sessionItemUnreadable
+        let wasUnreadable = sessionFileUnreadable || sessionItemUnreadable || deviceKeyUnreadable
+            || storeOpenUnreadable || pendingDeletesUnreadable || pendingFolderEraseUnreadable
         let startKey = current.key
         if sessionFileUnreadable {
             guard !duringBoot else { return }
@@ -1614,8 +1667,35 @@ actor MessagesEngine: MessagesBackend {
                     if let record = cachedPendingDeletes[$0] { return !(record.scope == .accountOnly && record.localErased) }
                     return false
                 } ?? false
-                endNotice = (pendingDelete || cachedPendingFolderErase) ? nil : stored.ended
+                endNotice = (pendingDelete || cachedPendingFolderErase || pendingDeletesUnreadable || pendingFolderEraseUnreadable) ? nil : stored.ended
             }
+        }
+        if pendingDeletesUnreadable {
+            guard !duringBoot else { return }
+            do {
+                cachedPendingDeletes = try readPendingDeletes()
+                pendingDeletesUnreadable = false
+            } catch {
+                return
+            }
+        }
+        if pendingFolderEraseUnreadable {
+            guard !duringBoot else { return }
+            do {
+                let markerPresent = try readPendingFolderErase()
+                pendingFolderEraseUnreadable = false
+                cachedPendingFolderErase = markerPresent
+                    || (current.stored == nil && !sessionFileUnreadable && localFilesState(sessionFileRead: .absent).anyPresent)
+            } catch {
+                return
+            }
+        }
+        if wasUnreadable, let stored = current.stored {
+            let pendingDelete = ID16(uuidString: stored.accountID).map {
+                if let record = cachedPendingDeletes[$0] { return !(record.scope == .accountOnly && record.localErased) }
+                return false
+            } ?? false
+            endNotice = (pendingDelete || cachedPendingFolderErase) ? nil : stored.ended
         }
         // A joined key noted to go (a sign-out the app stopped in, or one that met a locked
         // phone) goes now.
@@ -1629,6 +1709,8 @@ actor MessagesEngine: MessagesBackend {
         } ?? false
         if cachedPendingFolderErase || sessionAwaitsDeleteErase {
             sessionItemUnreadable = false
+            deviceKeyUnreadable = false
+            storeOpenUnreadable = false
             do { try Self.$bound.withValue(current.key) { try sweepTokens() } } catch { Self.logFailure("messages.resetProof", error) }
             if wasUnreadable, current.key == startKey, current.live {
                 Self.$bound.withValue(current.key) { emitAccount() }
@@ -1648,6 +1730,8 @@ actor MessagesEngine: MessagesBackend {
         // by each of those steps, which destroy nothing without it.
         do { try Self.$bound.withValue(current.key) { try sweepTokens() } } catch { Self.logFailure("messages.resetProof", error) }
         guard current.stored != nil else {
+            deviceKeyUnreadable = false
+            storeOpenUnreadable = false
             if wasUnreadable, current.key == startKey, current.live {
                 Self.$bound.withValue(current.key) { emitAccount() }
             }
@@ -1712,9 +1796,23 @@ actor MessagesEngine: MessagesBackend {
         let bootKey = current.key
         guard current.store == nil else { return }
         guard let stored = current.stored, let account = ID16(uuidString: stored.accountID),
-              let device = stored.deviceID.flatMap(ID16.init(uuidString:)),
-              let key = try? config.secrets.deviceKey()
+              let device = stored.deviceID.flatMap(ID16.init(uuidString:))
         else {
+            current.stored?.enrolled = false
+            return
+        }
+        let key: DeviceKey?
+        do {
+            key = try config.secrets.deviceKey()
+            deviceKeyUnreadable = false
+        } catch {
+            // Transient Keychain read failure: standing is unknown, not missing. Do not mark
+            // unenrolled or re-enroll; block open and retry on the next start/activation.
+            Self.logFailure("messages.deviceKey", error)
+            deviceKeyUnreadable = true
+            return
+        }
+        guard let key else {
             current.stored?.enrolled = false
             return
         }
@@ -1746,6 +1844,7 @@ actor MessagesEngine: MessagesBackend {
                 return
             }
             current.provisionalStores.removeAll { $0 === raw }
+            storeOpenUnreadable = false
             Self.$bound.withValue(bootKey) {
                 self.store = SessionStore(base: raw)
                 deviceKey = key
@@ -1759,7 +1858,11 @@ actor MessagesEngine: MessagesBackend {
             }
             Self.logFailure("messages.storeOpen", error)
             if current.key == bootKey, current.live {
-                current.stored?.enrolled = false
+                if let messagesError = error as? MessagesError, messagesError == .server(code: "store_account_mismatch") {
+                    current.stored?.enrolled = false
+                } else {
+                    storeOpenUnreadable = true
+                }
             }
         }
     }
@@ -1830,7 +1933,7 @@ actor MessagesEngine: MessagesBackend {
         await boot()
         active = value
         if value {
-            if wasBooted || sessionFileUnreadable { await reconcileSessionItem() }
+            if wasBooted || hasUnreadableBootState { await reconcileSessionItem() }
             // A sign-out the server never heard of, then the start's owed clean-up and ended-token
             // status checks (review M15, N15, auth §7.8), run in order so the pending retry and
             // status checks never race on the same token.
@@ -1870,9 +1973,17 @@ actor MessagesEngine: MessagesBackend {
         }
     }
 
+    var hasUnreadableBootState: Bool {
+        sessionFileUnreadable || deviceKeyUnreadable || storeOpenUnreadable
+            || pendingDeletesUnreadable || pendingFolderEraseUnreadable
+    }
+
     /// Continues whatever the account's state needs: enrollment, then the loops.
     func resume() async {
-        guard let s = scope, active, !updateRequired, let session = s.stored, !session.invalid, !session.banned, let token = s.token, session.handle != nil else { return }
+        guard let s = scope, active, !updateRequired, !deviceKeyUnreadable, !storeOpenUnreadable,
+              !pendingDeletesUnreadable, !pendingFolderEraseUnreadable,
+              let session = s.stored, !session.invalid, !session.banned, let token = s.token, session.handle != nil
+        else { return }
         if !session.enrolled || s.store == nil {
             let (_, result) = await runEnrollment(replaceKey: false)
             do { try result.get() } catch {
@@ -2228,7 +2339,7 @@ actor MessagesEngine: MessagesBackend {
     private func anySessionToken() async -> (SessionKey, String)? {
         let wasBooted = bootCompleted
         await boot()
-        if wasBooted || sessionFileUnreadable { await reconcileSessionItem() }
+        if wasBooted || hasUnreadableBootState { await reconcileSessionItem() }
         let key = Self.bound ?? current.key
         return Self.$bound.withValue(key) {
             guard let s = scope, let stored = s.stored, !stored.invalid, let token = s.token else { return nil }
@@ -2239,7 +2350,7 @@ actor MessagesEngine: MessagesBackend {
     private func boundSessionToken() async -> (SessionKey, String)? {
         let wasBooted = bootCompleted
         await boot()
-        if wasBooted || sessionFileUnreadable { await reconcileSessionItem() }
+        if wasBooted || hasUnreadableBootState { await reconcileSessionItem() }
         let key = Self.bound ?? current.key
         return Self.$bound.withValue(key) {
             guard let s = scope, let stored = s.stored, stored.enrolled, !stored.invalid, let token = s.token else { return nil }

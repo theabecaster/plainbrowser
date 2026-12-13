@@ -282,9 +282,20 @@ extension MessagesEngine {
                     if self.pendingSwitch?.originKey == expectedKey { self.pendingSwitch = nil }
                     return nil
                 }
+                guard !self.sessionFileUnreadable, !self.pendingDeletesUnreadable, !self.pendingFolderEraseUnreadable else {
+                    throw MessagesError.server(code: "keychain")
+                }
                 let storedAccount = self.current.stored.flatMap { ID16(uuidString: $0.accountID) }
-                let pendingDeletes = (try? self.readPendingDeletes()) ?? self.cachedPendingDeletes
-                let pendingFolderErase = (try? self.readPendingFolderErase()) ?? self.cachedPendingFolderErase
+                let pendingDeletes: [ID16: AccountLifecycle.PendingDelete]
+                let pendingFolderErase: Bool
+                do {
+                    pendingDeletes = try self.readPendingDeletes()
+                    self.cachedPendingDeletes = pendingDeletes
+                    pendingFolderErase = try self.readPendingFolderErase()
+                    self.cachedPendingFolderErase = pendingFolderErase
+                } catch {
+                    throw MessagesError.server(code: "keychain")
+                }
                 let storedIsPendingDelete = storedAccount.map { account in
                     guard let record = pendingDeletes[account] else { return false }
                     return !(record.scope == .accountOnly && record.localErased)
@@ -759,8 +770,8 @@ extension MessagesEngine {
             throw MessagesError.notSignedIn
         }
         // Refuse enrollment while a deleted account's local erase is still owed for this folder
-        // (design §7 F5, §13 [r31]).
-        if hasPendingFolderErase() {
+        // (design §7 F5, §13 [r31]), or while an enrolled device key or store open is unreadable.
+        if deviceKeyUnreadable || storeOpenUnreadable || hasPendingFolderErase() {
             throw MessagesError.server(code: "keychain")
         }
         // Once asked, the ask stays on screen while the phone looks again (a return to Plain, a
@@ -838,7 +849,7 @@ extension MessagesEngine {
         if let pendingKey, let serverHead, serverHead.isSignedByOwnKey, pendingKey.publicKey == serverHead.list.accountKey,
            accountKey?.publicKey != pendingKey.publicKey
         {
-            let held = try? config.secrets.localAccountKey(account)
+            let held = try config.secrets.localAccountKey(account)
             if held?.key.publicKey != pendingKey.publicKey {
                 try keepAsideBeforeReplacing(account, with: pendingKey)
                 try config.secrets.storeMade(pendingKey, replacing: pending?.replaces ?? held?.key.publicKey ?? pendingKey.publicKey, account: account)
@@ -942,7 +953,7 @@ extension MessagesEngine {
                 // A copy of its own that still signs the server's list (a key a scan brought)
                 // stays until the server says yes: a refused Start Fresh never costs this phone
                 // the key it set up with. The pending item holds the new key meanwhile.
-                let held = try? usableLocalAccountKey(account)
+                let held = try usableLocalAccountKey(account)
                 let heldServes = held?.key.publicKey == serverHead.list.accountKey
                 // A key this phone made that nothing has settled (iCloud Keychain does not hold
                 // it: an earlier Start Fresh the server may have taken, or one it refused since as
@@ -1045,7 +1056,7 @@ extension MessagesEngine {
             // So is one shown to a phone holding a key only it has (a Start Fresh still pending; a
             // key it made that iCloud Keychain does not hold): replacing needed a list, and that
             // key may sign it. A first key now would see it deleted once the server says yes.
-            let unsettledHere = (try? config.secrets.localAccountKey(account)).map {
+            let unsettledHere = (try config.secrets.localAccountKey(account)).map {
                 guard case .made = $0.provenance, $0.key != accountKey else { return false }
                 return (try? config.secrets.accountKey(account, signing: $0.key.publicKey)) == nil
             } ?? false
@@ -1734,6 +1745,9 @@ extension MessagesEngine {
             guard let s = scope, let session = s.stored, s.token != nil, !session.invalid, !session.banned, session.handle != nil else {
                 throw MessagesError.notSignedIn
             }
+            guard !deviceKeyUnreadable, !storeOpenUnreadable else {
+                throw MessagesError.server(code: "keychain")
+            }
             let startKey = s.key
             // Only while setting up: a ready device never replaces (it would enroll a second device).
             guard !session.enrolled || s.store == nil else { return startKey }
@@ -1770,7 +1784,7 @@ extension MessagesEngine {
     func backgroundRefresh() async {
         let wasBooted = booted
         await boot()
-        if wasBooted || sessionFileUnreadable { await reconcileSessionItem() }
+        if wasBooted || hasUnreadableBootState { await reconcileSessionItem() }
         await retryPendingSignOut()
         await withSession(orElse: ()) {
             guard let session, session.enrolled, !session.invalid, !session.banned, store != nil else { return }
@@ -1800,7 +1814,7 @@ extension MessagesEngine {
     func signOut() async throws {
         let wasBooted = booted
         await boot()
-        if wasBooted || sessionFileUnreadable { await reconcileSessionItem() }
+        if wasBooted || hasUnreadableBootState { await reconcileSessionItem() }
         try await withReplacingSession {
             let startKey = scope?.key ?? current.key
             let held = token
@@ -1981,8 +1995,16 @@ extension MessagesEngine {
         }
         left.forget = waiting.1
         if let session, session.profilePending == .saved, let key = profileKey(own.account) {
-            let profile = ProfileSeal.Profile(name: session.profileName, photo: ownPhoto(), updatedAt: nowMs)
-            left.profile = try? ProfileSeal.seal(profile, accountKey: key, account: own.account)
+            switch readOwnPhoto() {
+            case .loaded(let photo):
+                let profile = ProfileSeal.Profile(name: session.profileName, photo: photo, updatedAt: nowMs)
+                left.profile = try? ProfileSeal.seal(profile, accountKey: key, account: own.account)
+            case .absent:
+                let profile = ProfileSeal.Profile(name: session.profileName, photo: nil, updatedAt: nowMs)
+                left.profile = try? ProfileSeal.seal(profile, accountKey: key, account: own.account)
+            case .unreadable:
+                break
+            }
         }
         return left.isEmpty ? nil : left
     }
@@ -2007,9 +2029,27 @@ extension MessagesEngine {
         #endif
     }
 
-    func loadLeftovers(_ id: ID16) -> SignOutLeftovers? {
-        let data = leftoversURL(id).flatMap { try? Data(contentsOf: $0) } ?? memoryLeftovers[id.hex]
+    func readLeftovers(_ id: ID16) throws -> SignOutLeftovers? {
+        if leftoversReadFailuresRemaining > 0 {
+            leftoversReadFailuresRemaining -= 1
+            throw CocoaError(.fileReadUnknown)
+        }
+        let data: Data?
+        if let url = leftoversURL(id) {
+            do {
+                data = try Data(contentsOf: url)
+            } catch {
+                if Self.isNoSuchFile(error) { return nil }
+                throw error
+            }
+        } else {
+            data = memoryLeftovers[id.hex]
+        }
         return data.flatMap { try? JSONDecoder().decode(SignOutLeftovers.self, from: $0) }
+    }
+
+    func loadLeftovers(_ id: ID16) -> SignOutLeftovers? {
+        (try? readLeftovers(id)) ?? nil
     }
 
     /// Sends a sign-out's leftovers with its token, forgets first. True when nothing is left to
@@ -2337,12 +2377,18 @@ extension MessagesEngine {
     /// does not name it. A session from before the key was kept with it holds it for the joined
     /// copy's key.
     func joinCheckpoint(for key: Bytes32) -> DeviceJoin.Checkpoint? {
+        joinCheckpoint(for: key, knownJoinedKey: nil)
+    }
+
+    func joinCheckpoint(for key: Bytes32, knownJoinedKey: Bytes32?) -> DeviceJoin.Checkpoint? {
         guard let session, session.joinRevoked != key.hex,
               let version = session.joinCheckpointVersion,
               let hash = session.joinCheckpointHash.flatMap(Hex.decode).flatMap(Bytes32.init)
         else { return nil }
         let owner: Bytes32? = if let hex = session.joinCheckpointKey {
             Hex.decode(hex).flatMap(Bytes32.init)
+        } else if let knownJoinedKey {
+            knownJoinedKey
         } else if let account = ID16(uuidString: session.accountID),
                   let local = try? config.secrets.localAccountKey(account), local.provenance == .joined {
             local.key.publicKey
@@ -2480,7 +2526,7 @@ extension MessagesEngine {
     /// either marker cannot be read, so `openStore()` and enrollment refuse (design §13 [r31],
     /// C6/A5, C4/A4, R4-C1/A1).
     func hasPendingFolderErase() -> Bool {
-        if sessionFileUnreadable { return true }
+        if sessionFileUnreadable || pendingDeletesUnreadable || pendingFolderEraseUnreadable { return true }
         let pendingFolderErase: Bool
         do {
             pendingFolderErase = try readPendingFolderErase()
@@ -2587,21 +2633,31 @@ extension MessagesEngine {
         }
 
         let pendingDeletes: [ID16: AccountLifecycle.PendingDelete]
-        do {
-            pendingDeletes = try readPendingDeletes()
-            cachedPendingDeletes = pendingDeletes
-        } catch {
+        if pendingDeletesUnreadable {
             pendingDeletes = [:]
             unreadable.insert(.pendingDeletes)
+        } else {
+            do {
+                pendingDeletes = try readPendingDeletes()
+                cachedPendingDeletes = pendingDeletes
+            } catch {
+                pendingDeletes = [:]
+                unreadable.insert(.pendingDeletes)
+            }
         }
 
         let pendingFolderErase: Bool
-        do {
-            pendingFolderErase = try readPendingFolderErase()
-            cachedPendingFolderErase = pendingFolderErase
-        } catch {
+        if pendingFolderEraseUnreadable {
             pendingFolderErase = false
             unreadable.insert(.pendingFolderErase)
+        } else {
+            do {
+                pendingFolderErase = try readPendingFolderErase()
+                cachedPendingFolderErase = pendingFolderErase
+            } catch {
+                pendingFolderErase = false
+                unreadable.insert(.pendingFolderErase)
+            }
         }
 
         if !unreadable.contains(.sessionFile), current.stored == nil, case .loaded(let onDisk) = sessionFileRead {
@@ -2945,7 +3001,7 @@ extension MessagesEngine {
                 if firstError == nil { firstError = error }
             }
             liveTokens.remove(id)
-            if pendingSignOutIDs().isEmpty { forgetLocalKeyAfterSignOut() }
+            if (try? readPendingSignOutIDs())?.isEmpty == true { forgetLocalKeyAfterSignOut() }
             if let firstError { throw firstError }
 
         case .revalidateErase(let expected):
@@ -3227,7 +3283,13 @@ extension MessagesEngine {
         if !(await settleUnresolvedKeys(token: encoded)) {
             return nil
         }
-        if var left = loadLeftovers(ticket.id) {
+        let loadedLeftovers: SignOutLeftovers?
+        do {
+            loadedLeftovers = try readLeftovers(ticket.id)
+        } catch {
+            return nil
+        }
+        if var left = loadedLeftovers {
             let sent = await flushLeftovers(&left, token: encoded)
             saveLeftovers(sent ? nil : left, id: ticket.id)
             guard sent else { return nil }
@@ -3289,6 +3351,10 @@ extension MessagesEngine {
 
     func readPendingFolderErase() throws -> Bool {
         pendingFolderEraseReads += 1
+        if pendingFolderEraseReadFailuresRemaining > 0 {
+            pendingFolderEraseReadFailuresRemaining -= 1
+            throw CocoaError(.fileReadUnknown)
+        }
         if pendingFolderEraseReadFails { throw CocoaError(.fileReadUnknown) }
         guard let url = pendingFolderEraseURL else { return memoryPendingFolderErase }
         do {
@@ -3327,6 +3393,10 @@ extension MessagesEngine {
     }
 
     func readPendingDeletes() throws -> [ID16: AccountLifecycle.PendingDelete] {
+        if pendingDeletesReadFailuresRemaining > 0 {
+            pendingDeletesReadFailuresRemaining -= 1
+            throw CocoaError(.fileReadUnknown)
+        }
         guard let url = pendingDeletesURL else { return memoryPendingDeletes }
         let data: Data
         do {
@@ -3490,7 +3560,7 @@ extension MessagesEngine {
                 // Keychain does not hold) never goes here, whatever ended the session or failed
                 // on the way: the sign-out's pass settles it with the session's token
                 // (`settleUnresolvedKeys`), else this account's next enrollment here does.
-                let waiting = !pendingSignOutIDs().isEmpty
+                let waiting = (try? readPendingSignOutIDs())?.isEmpty != true
                 if waiting { keepLocalKeyUntilSignedOut(account) } else { dropSettledCopies(account) }
             }
         }

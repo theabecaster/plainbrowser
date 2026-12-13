@@ -25,15 +25,50 @@ extension MessagesEngine {
 
     var ownPhotoURL: URL? { config.directory?.appending(path: "profile-photo.jpg") }
 
+    enum OwnPhotoRead: Equatable {
+        case absent
+        case loaded(Data)
+        case unreadable
+    }
+
+    /// Reads `profile-photo.jpg`, distinguishing verified absence from a read failure so a
+    /// transient failure never caches `nil` or overwrites the server profile with no photo.
+    func readOwnPhoto() -> OwnPhotoRead {
+        guard let s = scope, s.stored != nil else { return .absent }
+        if s.profilePhotoLoaded {
+            return s.profilePhoto.map(OwnPhotoRead.loaded) ?? .absent
+        }
+        guard let url = ownPhotoURL else {
+            s.profilePhotoLoaded = true
+            s.profilePhoto = nil
+            return .absent
+        }
+        if profilePhotoReadFailuresRemaining > 0 {
+            profilePhotoReadFailuresRemaining -= 1
+            return .unreadable
+        }
+        do {
+            let data = try Data(contentsOf: url)
+            s.profilePhoto = data
+            s.profilePhotoLoaded = true
+            return .loaded(data)
+        } catch {
+            if Self.isNoSuchFile(error) {
+                s.profilePhoto = nil
+                s.profilePhotoLoaded = true
+                return .absent
+            }
+            return .unreadable
+        }
+    }
+
     /// The photo, read from its file the first time it is asked for (only for a live session
     /// with stored ownership, never an ownerless file while signed out, C4/A4).
     func ownPhoto() -> Data? {
-        guard let s = scope, s.stored != nil else { return nil }
-        if !s.profilePhotoLoaded {
-            s.profilePhotoLoaded = true
-            s.profilePhoto = ownPhotoURL.flatMap { try? Data(contentsOf: $0) }
+        switch readOwnPhoto() {
+        case .loaded(let data): data
+        case .absent, .unreadable: nil
         }
-        return s.profilePhoto
     }
 
     func storePhoto(_ data: Data?) {
@@ -195,7 +230,9 @@ extension MessagesEngine {
                 }
             case .otherKey?, .unreadable?, nil:
                 if case .unreadable? = opened { Self.log.error("profile blob unreadable; written anew") }
-                let hasLocal = !(s.stored?.profileName.isEmpty ?? true) || ownPhoto() != nil
+                let photoRead = readOwnPhoto()
+                if photoRead == .unreadable { return }
+                let hasLocal = !(s.stored?.profileName.isEmpty ?? true) || photoRead != .absent
                 guard pending != nil || hasLocal else {
                     // Nothing to restore and nothing here: the name is asked for once.
                     s.stored?.profileRevision = read.revision
@@ -217,7 +254,13 @@ extension MessagesEngine {
     private func writeProfile(base: UInt64, key: AccountKey, account: ID16, token: String) async -> WriteOutcome {
         guard let s = scope, let session = s.stored else { return .failed }
         let edits = s.profileEdits
-        let profile = ProfileSeal.Profile(name: session.profileName, photo: ownPhoto(), updatedAt: nowMs)
+        let photo: Data?
+        switch readOwnPhoto() {
+        case .loaded(let data): photo = data
+        case .absent: photo = nil
+        case .unreadable: return .failed
+        }
+        let profile = ProfileSeal.Profile(name: session.profileName, photo: photo, updatedAt: nowMs)
         let blob: Data
         do { blob = try ProfileSeal.seal(profile, accountKey: key, account: account) } catch {
             Self.log.error("profile too large to seal")

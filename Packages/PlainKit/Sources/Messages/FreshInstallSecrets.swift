@@ -86,7 +86,7 @@ nonisolated final class FreshInstallSecrets: SecretStore, @unchecked Sendable {
     /// a folder to list them in (tests without one) the vault alone keeps them.
     private func listPendingSignOuts() throws {
         guard let directory else { return }
-        var ids = PendingSignOuts.read(in: directory)
+        var ids = try PendingSignOuts.readChecked(in: directory)
         if let raw = try base.read(.session), let id = PendingSignOuts.id(of: raw) {
             try base.write(.signOutToken(id), raw)
             if !ids.contains(id) { ids.append(id) }

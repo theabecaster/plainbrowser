@@ -318,6 +318,21 @@ extension MessagesEngine {
         }
     }
 
+    nonisolated static func sweepTransfersFolder(
+        _ folder: URL,
+        now: Date = Date(),
+        modificationDate: (URL) -> Date? = {
+            try? FileManager.default.attributesOfItem(atPath: $0.path)[.modificationDate] as? Date
+        }
+    ) {
+        let fm = FileManager.default
+        for name in (try? fm.contentsOfDirectory(atPath: folder.path)) ?? [] {
+            let url = folder.appending(path: name)
+            guard let date = modificationDate(url) else { continue }
+            if now.timeIntervalSince(date) > 3600 { try? fm.removeItem(at: url) }
+        }
+    }
+
     private func startDueTransfers() async {
         guard let s = scope, let startStore = s.store, s.token != nil else { return }
         if !s.transfersRecovered {
@@ -340,12 +355,7 @@ extension MessagesEngine {
             // A sealed object a crash left behind (S13.1's rule for `.tmp` files).
             let folder = transfersFolder()
             Task.detached(priority: .background) {
-                let fm = FileManager.default
-                for name in (try? fm.contentsOfDirectory(atPath: folder.path)) ?? [] {
-                    let url = folder.appending(path: name)
-                    let date = (try? fm.attributesOfItem(atPath: url.path)[.modificationDate] as? Date) ?? .distantPast
-                    if Date().timeIntervalSince(date) > 3600 { try? fm.removeItem(at: url) }
-                }
+                Self.sweepTransfersFolder(folder)
             }
         }
         // Past the cut-over no photo or file goes up in a DM without proof, however its item

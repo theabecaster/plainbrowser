@@ -29,18 +29,29 @@ final class ChatComposerView: UIView, UITextViewDelegate {
     /// Builds the card for a link in the text.
     var cardProvider: ((URL, @escaping @MainActor (PostCard) -> Void) async -> PostCard?)?
 
+    /// Send's circle diameter; the field's geometry is derived from it and `sendInset`.
+    static let sendDiameter: CGFloat = 30
+    /// Equal inset between Send and the field's top, bottom and trailing edges.
+    static let sendInset: CGFloat = 5
+    /// Field corner radius, concentric with Send (inner radius = outer radius − inset).
+    static let fieldRadius: CGFloat = sendDiameter / 2 + sendInset
+    /// One-line field height, concentric with Send so top, bottom and trailing insets match.
+    static let fieldMinHeight: CGFloat = sendDiameter + 2 * sendInset
+    /// Equal vertical text inset so a single default-size line sits centred in `fieldMinHeight`.
+    static let textVerticalInset: CGFloat = 9.5
+
     /// Return on the on-screen keyboard makes a new line, as in Messages; Return on a hardware
     /// keyboard sends, and Shift-Return makes the new line (`ComposerTextView`).
     let textView = ComposerTextView()
-    private let placeholder = UILabel()
+    let placeholder = UILabel()
     /// `setWaiting`'s line, kept for when the field is writable.
     private var waitingLine: String?
-    private let field = UIView()
-    private let sendButton = ChatSendButton(type: .system)
+    let field = UIView()
+    let sendButton = ChatSendButton(type: .system)
     /// + beside the field: Photos, Camera, Files (`ComposerAttachSource`).
     let attachButton = ChatSendButton(type: .system)
     private let inputRow = UIStackView()
-    private let attachSlot = UIView()
+    let attachSlot = UIView()
     private let tray = ComposerAttachmentTray()
     /// What the next message carries besides its text, in the order picked.
     private(set) var attachments: [ChatAttachmentDraft] = []
@@ -105,8 +116,8 @@ final class ChatComposerView: UIView, UITextViewDelegate {
         hairline.alpha = 0
 
         field.backgroundColor = Palette.paperCard
-        field.layer.cornerRadius = 20
-        field.layer.cornerCurve = .continuous
+        field.layer.cornerRadius = Self.fieldRadius
+        field.layer.cornerCurve = .circular
         field.layer.borderWidth = 0.5
         field.layer.borderColor = Palette.paperHairline.cgColor
         registerForTraitChanges([UITraitUserInterfaceStyle.self, UITraitAccessibilityContrast.self]) { (view: ChatComposerView, _) in
@@ -122,7 +133,7 @@ final class ChatComposerView: UIView, UITextViewDelegate {
         textView.adjustsFontForContentSizeCategory = true
         textView.textColor = Palette.ink
         textView.tintColor = Palette.accentOnPaper
-        textView.textContainerInset = UIEdgeInsets(top: 9, left: 10, bottom: 9, right: 4)
+        textView.textContainerInset = UIEdgeInsets(top: Self.textVerticalInset, left: 10, bottom: Self.textVerticalInset, right: 4)
         textView.isScrollEnabled = false
         textView.delegate = self
         textView.onHardwareReturn = { [weak self] in
@@ -156,7 +167,7 @@ final class ChatComposerView: UIView, UITextViewDelegate {
 
         var configuration = UIButton.Configuration.filled()
         configuration.image = UIImage(glyph: .send)
-        configuration.preferredSymbolConfigurationForImage = GlyphSize.plate(diameter: 30).configuration
+        configuration.preferredSymbolConfigurationForImage = GlyphSize.plate(diameter: Double(Self.sendDiameter)).configuration
         configuration.baseBackgroundColor = Palette.ink
         configuration.baseForegroundColor = MessagesDesign.ownText
         configuration.cornerStyle = .capsule
@@ -221,7 +232,7 @@ final class ChatComposerView: UIView, UITextViewDelegate {
             view.translatesAutoresizingMaskIntoConstraints = false
             addSubview(view)
         }
-        textHeight = textView.heightAnchor.constraint(equalToConstant: 38)
+        textHeight = textView.heightAnchor.constraint(equalToConstant: Self.fieldMinHeight)
         NSLayoutConstraint.activate([
             hairline.topAnchor.constraint(equalTo: topAnchor),
             hairline.leadingAnchor.constraint(equalTo: leadingAnchor),
@@ -237,16 +248,16 @@ final class ChatComposerView: UIView, UITextViewDelegate {
             textView.trailingAnchor.constraint(equalTo: sendButton.leadingAnchor, constant: -Spacing.xs),
             textHeight,
             placeholder.leadingAnchor.constraint(equalTo: textView.leadingAnchor, constant: 15),
-            placeholder.topAnchor.constraint(equalTo: textView.topAnchor, constant: 9),
+            placeholder.topAnchor.constraint(equalTo: textView.topAnchor, constant: Self.textVerticalInset),
             placeholder.trailingAnchor.constraint(lessThanOrEqualTo: field.trailingAnchor, constant: -Spacing.m),
-            sendButton.trailingAnchor.constraint(equalTo: field.trailingAnchor, constant: -5),
-            sendButton.bottomAnchor.constraint(equalTo: field.bottomAnchor, constant: -5),
-            sendButton.widthAnchor.constraint(equalToConstant: 30),
-            sendButton.heightAnchor.constraint(equalToConstant: 30),
+            sendButton.trailingAnchor.constraint(equalTo: field.trailingAnchor, constant: -Self.sendInset),
+            sendButton.bottomAnchor.constraint(equalTo: field.bottomAnchor, constant: -Self.sendInset),
+            sendButton.widthAnchor.constraint(equalToConstant: Self.sendDiameter),
+            sendButton.heightAnchor.constraint(equalToConstant: Self.sendDiameter),
             attachButton.widthAnchor.constraint(equalToConstant: 34),
             attachButton.heightAnchor.constraint(equalToConstant: 34),
             attachSlot.widthAnchor.constraint(equalToConstant: 34),
-            attachSlot.heightAnchor.constraint(equalToConstant: 38),
+            attachSlot.heightAnchor.constraint(equalToConstant: Self.fieldMinHeight),
             attachButton.centerXAnchor.constraint(equalTo: attachSlot.centerXAnchor),
             attachButton.centerYAnchor.constraint(equalTo: attachSlot.centerYAnchor),
             // Over Send, in the room the field has once its text runs to several lines.
@@ -311,7 +322,8 @@ final class ChatComposerView: UIView, UITextViewDelegate {
         let limit = ceil(font.lineHeight * CGFloat(FixedChoices.messagesComposerMaxLines)) + 18
         let width = textView.bounds.width > 0 ? textView.bounds.width : bounds.width - 80
         let fitted = ceil(textView.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height)
-        let height = min(max(fitted, ceil(font.lineHeight) + 18), limit)
+        let oneLine = max(ceil(font.lineHeight) + 18, Self.fieldMinHeight)
+        let height = min(max(fitted, oneLine), limit)
         textView.isScrollEnabled = fitted > limit
         guard textHeight.constant != height else { return }
         textHeight.constant = height

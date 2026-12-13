@@ -615,16 +615,42 @@ extension BrowserViewController {
     }
 
     /// Reconciles the side pane's visible presentation to the CURRENT `sidePaneUI.isRequested`
-    /// without changing `isRequested`, `section`, or `intents`. Called only by
-    /// `messagesFollowLayout` when a window resize moves Messages between surface and side pane.
+    /// without changing `isRequested`, `section`, or `intents`. Called by `messagesFollowLayout`
+    /// when a window resize moves Messages between surface and side pane, and by `settleSidePane`
+    /// when its scene enters the background.
     func reconcileSidePanePresentation(open: Bool, animated: Bool = false) {
         guard let controller = sidePaneUI.controller else { return }
         animateSidePanePresentation(controller: controller, open: open, flicked: false, animated: animated, completion: nil)
     }
 
+    /// This window's scene left the screen: settle any side-pane slide in flight.
+    @objc func sidePaneSceneDidEnterBackground(_ notification: Notification) {
+        guard let scene = view.window?.windowScene, (notification.object as? UIScene) === scene else { return }
+        settleSidePane()
+    }
+
+    /// The scene left the screen mid-way: the pane is put where the state says, so nothing comes
+    /// back half way.
+    func settleSidePane() {
+        guard let controller = sidePaneUI.controller, sidePaneUI.isAnimating,
+              sidePaneUI.divider?.isActive != true else { return }
+        if sidePaneUI.dragColumn != nil {
+            guard !sidePaneUI.isRequested else { return }
+            // An edge swipe sliding back out: stop it now so its completion does nothing.
+            sidePaneUI.motionGeneration += 1
+            controller.view.layer.removeAllAnimations()
+            UIView.performWithoutAnimation { finishEdgeSwipeSlideBack(controller) }
+            return
+        }
+        reconcileSidePanePresentation(open: sidePaneUI.isRequested, animated: false)
+    }
+
     private func animateSidePanePresentation(
         controller: SidePaneController, open: Bool, flicked: Bool, animated: Bool, completion: (() -> Void)?
     ) {
+        // Nothing is drawn in the background; a slide started there would come back already over,
+        // in one frame.
+        let animated = animated && view.window?.windowScene?.activationState != .background
         // Still on its way out (or in) from an earlier call: it turns around from there.
         let inFlight = sidePaneUI.isAnimating && !controller.view.isHidden
         sidePaneUI.motionGeneration += 1
@@ -679,7 +705,7 @@ extension BrowserViewController {
         guard animated else {
             // An open or close still sliding stops where the state puts it, not after its own end.
             controller.view.layer.removeAllAnimations()
-            changes()
+            UIView.performWithoutAnimation { changes() }
             done()
             return
         }
@@ -836,17 +862,21 @@ extension BrowserViewController {
                 }, completion: { [weak self] in
                     // The pane was opened while it slid back out: that open's end decides.
                     guard let self, generation == sidePaneUI.motionGeneration else { return }
-                    sidePaneUI.isAnimating = false
-                    sidePaneUI.dragColumn = nil
-                    // The swipe built the section to show it: it lets go of what it holds.
-                    controller.paneWillHide()
-                    controller.view.transform = .identity
-                    if let layout = duo.layout { applySidePaneLayout(layout) }
+                    finishEdgeSwipeSlideBack(controller)
                 })
             }
         default:
             break
         }
+    }
+
+    private func finishEdgeSwipeSlideBack(_ controller: SidePaneController) {
+        sidePaneUI.isAnimating = false
+        sidePaneUI.dragColumn = nil
+        // The swipe built the section to show it: it lets go of what it holds.
+        controller.paneWillHide()
+        controller.view.transform = .identity
+        if let layout = duo.layout { applySidePaneLayout(layout) }
     }
 }
 

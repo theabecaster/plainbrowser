@@ -1826,7 +1826,7 @@ extension MessagesEngine {
         await boot()
         if signOutQuarantined { return }
         if wasBooted || hasUnresolvedSignOutState || cachedPendingSignOutIntent != nil
-            || pendingSignOutIntentClearOwed || unresolvedSignOutIntent != nil
+            || pendingSignOutIntentClearOwed
         {
             await reconcileSessionItem(finishPendingSignOut: false)
         }
@@ -1900,15 +1900,6 @@ extension MessagesEngine {
         }
     }
 
-    /// Unresolved-owner explicit Sign Out intent remembered when the current session's owner could
-    /// not be read at Sign Out (`session.json` unreadable, or a legacy session without `tokenID`
-    /// whose Keychain `.session` read failed; round 15, item 5).
-    struct UnresolvedSignOutIntent: Equatable, Sendable {
-        var originKey: SessionKey
-        var accountID: String?
-        var tokenID: String?
-    }
-
     private enum SignOutLifecycleError: Error {
         case pendingInventoryUnreadable
     }
@@ -1956,7 +1947,7 @@ extension MessagesEngine {
             return
         }
         if wasBooted || hasUnresolvedSignOutState || cachedPendingSignOutIntent != nil
-            || pendingSignOutIntentClearOwed || unresolvedSignOutIntent != nil
+            || pendingSignOutIntentClearOwed
         {
             await reconcileSessionItem(finishPendingSignOut: false)
         }
@@ -1975,25 +1966,41 @@ extension MessagesEngine {
         }
         let ownerRead = currentSignOutIntentOwnerThreeWay()
         let clearsBefore = pendingSignOutIntentClears
-        // Boot ownership or pending-sign-out reconciliation is still unresolved (Q2, round 15 item 5):
-        // never proceed with `held == nil`, skip leftovers, erase, or return success with nothing remembered.
-        if hasUnresolvedSignOutState {
-            rememberSignOutIntent(ownerRead: ownerRead, originKey: startKey, sealFailures: nil)
-            return
-        }
+        // When the current session's owner cannot be established (`session.json` unreadable, or an
+        // older session without `tokenID` whose Keychain `.session` read failed), Sign Out never
+        // remembers an ownerless intent, never quarantines, and never erases: fail visibly with
+        // the existing retryable Keychain error (round 16, items 2 & 3).
         if case .unreadable = ownerRead {
-            rememberSignOutIntent(ownerRead: ownerRead, originKey: startKey, sealFailures: nil)
+            throw MessagesError.server(code: "keychain")
+        }
+        // Boot ownership or pending-sign-out reconciliation is still unresolved (Q2):
+        // when the owner IS established (e.g. modern `session.json` with `tokenID` while `.session`
+        // is unreadable), remember the owner-bound intent and quarantine; otherwise fail visibly.
+        if hasUnresolvedSignOutState {
+            guard case .owned(let owner) = ownerRead else {
+                throw MessagesError.server(code: "keychain")
+            }
+            rememberPendingSignOutIntent(owner)
+            applySignOutQuarantine(for: startKey)
             return
         }
         let outcome = try await performExplicitSignOut(deferOnUnreadableHistory: true)
         if case .deferred(let updatedSealFailures) = outcome {
             if current.key == startKey, current.live, pendingSignOutIntentClears == clearsBefore {
                 let latestOwnerRead = currentSignOutIntentOwnerThreeWay()
-                let effectiveOwner: SignOutIntentOwnerRead = switch latestOwnerRead {
-                case .owned: latestOwnerRead
-                case .absent, .unreadable: ownerRead
+                let effectiveOwner: PendingSignOutIntent?
+                if case .owned(let latest) = latestOwnerRead {
+                    effectiveOwner = latest
+                } else if case .owned(let initial) = ownerRead {
+                    effectiveOwner = initial
+                } else {
+                    effectiveOwner = nil
                 }
-                rememberSignOutIntent(ownerRead: effectiveOwner, originKey: startKey, sealFailures: updatedSealFailures)
+                guard let effectiveOwner else {
+                    throw MessagesError.server(code: "keychain")
+                }
+                rememberPendingSignOutIntent(effectiveOwner, sealFailures: updatedSealFailures)
+                applySignOutQuarantine(for: startKey)
             } else {
                 Self.log.info("messages.pendingSignOut skipped re-arm after session change or clear")
             }
@@ -2151,7 +2158,7 @@ extension MessagesEngine {
             await running.value
             return
         }
-        guard signOutQuarantined, !hasUnresolvedSignOutState, current.stored != nil else { return }
+        guard signOutQuarantined, !hasUnresolvedSignOutPreStoreState, current.stored != nil else { return }
         let task = MessagesEngine.$bound.withValue(nil) {
             LifecycleGateContext.$heldEngines.withValue([]) {
                 Task { await self.performPendingSignOutIntent() }
@@ -2163,32 +2170,43 @@ extension MessagesEngine {
     }
 
     private func performPendingSignOutIntent() async {
-        guard signOutQuarantined, !hasUnresolvedSignOutState, current.stored != nil else { return }
-        let matchedOwner: PendingSignOutIntent?
-        if let owner = currentSignOutIntentOwner(),
-           !pendingSignOutIntentClearOwed,
-           cachedPendingSignOutIntent?.matchesOwner(owner) == true
-        {
-            matchedOwner = owner
-        } else if unresolvedSignOutIntentMatchesCurrent {
-            matchedOwner = nil
-        } else {
-            return
-        }
+        guard signOutQuarantined, !hasUnresolvedSignOutPreStoreState, current.stored != nil else { return }
+        guard let matchedOwner = currentSignOutIntentOwner(),
+              !pendingSignOutIntentClearOwed,
+              cachedPendingSignOutIntent?.matchesOwner(matchedOwner) == true
+        else { return }
         let originKey = current.key
         let clearsBefore = pendingSignOutIntentClears
         await Self.$signOutRetry.withValue(true) {
-            if current.key == originKey, current.live, current.stored?.enrolled == true, current.store == nil {
-                await openEnrolledStore()
+            // Re-resolve any transient store-open or device-key failure under the `signOutRetry`
+            // bypass before checking the full readable-state predicate, so activation 2 is never
+            // wedged by a failure from activation 1 (round 16, item 1).
+            if current.key == originKey, current.live {
+                if current.stored?.enrolled == true {
+                    if current.store == nil {
+                        await openEnrolledStore()
+                    } else {
+                        deviceKeyUnreadable = false
+                        storeOpenUnreadable = false
+                    }
+                } else {
+                    deviceKeyUnreadable = false
+                    storeOpenUnreadable = false
+                }
             }
             guard current.key == originKey, current.live else { return }
+            guard !hasUnresolvedSignOutState else {
+                if pendingSignOutIntentClears == clearsBefore {
+                    rememberPendingSignOutIntent(matchedOwner)
+                    applySignOutQuarantine(for: originKey)
+                }
+                return
+            }
             do {
                 let outcome = try await performExplicitSignOut(deferOnUnreadableHistory: true)
                 if case .deferred(let updatedSealFailures) = outcome {
                     if current.key == originKey, current.live, pendingSignOutIntentClears == clearsBefore {
-                        if let matchedOwner {
-                            rememberPendingSignOutIntent(matchedOwner, sealFailures: updatedSealFailures)
-                        }
+                        rememberPendingSignOutIntent(matchedOwner, sealFailures: updatedSealFailures)
                         applySignOutQuarantine(for: originKey)
                     } else {
                         Self.log.info("messages.pendingSignOut skipped re-arm after session change or clear")
@@ -2197,9 +2215,7 @@ extension MessagesEngine {
             } catch {
                 Self.logFailure("messages.pendingSignOut", error)
                 if current.key == originKey, current.live, pendingSignOutIntentClears == clearsBefore {
-                    if let matchedOwner {
-                        rememberPendingSignOutIntent(matchedOwner)
-                    }
+                    rememberPendingSignOutIntent(matchedOwner)
                     applySignOutQuarantine(for: originKey)
                 } else {
                     Self.log.info("messages.pendingSignOut skipped re-arm after error on retired or cleared session")
@@ -2262,20 +2278,36 @@ extension MessagesEngine {
     /// Past the deadline the flush goes on alone; what it sends after is in the leftovers too,
     /// and the server keeps one copy of each.
     private func flushBeforeSignOut() async {
-        // Never leak `signOutRetry` into background retries that flush helpers may schedule.
-        let flush = MessagesEngine.$signOutRetry.withValue(false) {
+        // Carry foreground retry permission only while `flushBeforeSignOut` is waiting on `flush`.
+        // Once the deadline expires or `flush` finishes, removing `retryFlushID` closes the single
+        // API token fence for any outliving flush work or scheduled retries (round 16, item 6).
+        let retryFlushID: UUID?
+        if Self.signOutRetry {
+            let id = UUID()
+            activeSignOutRetryFlushes.insert(id)
+            retryFlushID = id
+        } else {
+            retryFlushID = nil
+        }
+        defer {
+            if let retryFlushID { activeSignOutRetryFlushes.remove(retryFlushID) }
+        }
+        let flush = MessagesEngine.$signOutRetryFlushID.withValue(retryFlushID) {
             Task {
-                if !(await self.pendingSettings()).isEmpty { await self.syncSettings() }
+                let pending = await self.pendingSettings()
+                if !pending.isEmpty { await self.syncSettings() }
                 await self.flushHistory()
-                if await self.session?.profilePending == .saved { await self.syncProfile(force: true) }
+                let profilePending = await self.session?.profilePending
+                if profilePending == .saved { await self.syncProfile(force: true) }
             }
         }
+        let wait = config.signOutFlushWait
         var deadline: Task<Void, Never>?
         await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
             let first = FirstToEnd(done)
             Task { await flush.value; first.end() }
             deadline = Task {
-                try? await Task.sleep(for: .seconds(FixedChoices.messagesSignOutFlushWait))
+                try? await Task.sleep(for: .seconds(wait))
                 first.end()
             }
         }
@@ -3846,23 +3878,16 @@ extension MessagesEngine {
     private var pendingSignOutIntentURL: URL? { config.directory?.appending(path: "pending-signout-intent") }
 
     /// Three-way read of the `(accountID, tokenID)` owner of `current` for scoping
-    /// `pending-signout-intent` (round 15, item 5).
+    /// `pending-signout-intent` (round 16, items 2 & 3).
     enum SignOutIntentOwnerRead: Equatable, Sendable {
         case owned(PendingSignOutIntent)
         case absent
-        case unreadable(accountID: String?, tokenID: String?)
+        case unreadable
     }
 
     func currentSignOutIntentOwnerThreeWay() -> SignOutIntentOwnerRead {
         if sessionFileUnreadable {
-            var knownTokenID: String?
-            if !sessionItemUnreadable,
-               case .present(let raw) = config.secrets.readThreeWay(.session),
-               let id = AccountLifecycle.tokenID(of: raw)
-            {
-                knownTokenID = id.hex
-            }
-            return .unreadable(accountID: nil, tokenID: knownTokenID)
+            return .unreadable
         }
         guard let stored = current.stored, let account = ID16(uuidString: stored.accountID) else {
             return .absent
@@ -3879,18 +3904,18 @@ extension MessagesEngine {
             return .owned(PendingSignOutIntent(accountID: account.uuidString, tokenID: id.hex))
         }
         if sessionItemUnreadable {
-            return .unreadable(accountID: account.uuidString, tokenID: nil)
+            return .unreadable
         }
         switch config.secrets.readThreeWay(.session) {
         case .present(let raw):
             guard let id = AccountLifecycle.tokenID(of: raw) else {
-                return .unreadable(accountID: account.uuidString, tokenID: nil)
+                return .unreadable
             }
             return .owned(PendingSignOutIntent(accountID: account.uuidString, tokenID: id.hex))
         case .absent:
             return .absent
         case .unreadable:
-            return .unreadable(accountID: account.uuidString, tokenID: nil)
+            return .unreadable
         }
     }
 
@@ -3912,28 +3937,11 @@ extension MessagesEngine {
         return intent.matchesOwner(owner)
     }
 
-    /// True when an unresolved-owner Sign Out intent applies to the current session generation
-    /// (and matches the known account/token id when available; round 15, item 5).
-    var unresolvedSignOutIntentMatchesCurrent: Bool {
-        guard let intent = unresolvedSignOutIntent, intent.originKey == current.key else { return false }
-        if let knownAccount = intent.accountID, let stored = current.stored, stored.accountID != knownAccount {
-            return false
-        }
-        if let knownToken = intent.tokenID {
-            let currentTokenID = current.token.flatMap(Base64URL.decode).flatMap(AccountLifecycle.tokenID(of:))?.hex
-                ?? current.stored?.tokenID
-            if let currentTokenID, currentTokenID != knownToken {
-                return false
-            }
-        }
-        return true
-    }
-
-    /// Single admission-gate state: true while a remembered explicit Sign Out intent (owner-matched
-    /// or unresolved-owner) applies to the current session. While true, the account is treated as
-    /// signed out to everything except the foreground Sign Out retry (`Self.signOutRetry`).
+    /// Single admission-gate state: true while a remembered owner-bound explicit Sign Out intent
+    /// applies to the current session. While true, the account is treated as signed out to
+    /// everything except the foreground Sign Out retry (`Self.signOutRetry`).
     var signOutQuarantined: Bool {
-        pendingSignOutIntentMatchesCurrent || unresolvedSignOutIntentMatchesCurrent
+        pendingSignOutIntentMatchesCurrent
     }
 
     /// Result of loading `pending-signout-intent` at boot/reconcile, distinguishing the exact
@@ -4058,42 +4066,14 @@ extension MessagesEngine {
         }
     }
 
-    /// Remembers either an owner-bound durable intent or an unresolved-owner intent tied to
-    /// `originKey`, then immediately enforces quarantine for `originKey` (round 15, items 2 & 5).
-    func rememberSignOutIntent(
-        ownerRead: SignOutIntentOwnerRead,
-        originKey: SessionKey,
-        sealFailures: [String: Int]?
-    ) {
-        guard current.key == originKey, current.live else { return }
-        switch ownerRead {
-        case .owned(let owner):
-            unresolvedSignOutIntent = nil
-            rememberPendingSignOutIntent(owner, sealFailures: sealFailures)
-        case .unreadable(let accountID, let tokenID):
-            unresolvedSignOutIntent = UnresolvedSignOutIntent(
-                originKey: originKey,
-                accountID: accountID ?? current.stored?.accountID,
-                tokenID: tokenID ?? current.stored?.tokenID
-            )
-        case .absent:
-            unresolvedSignOutIntent = UnresolvedSignOutIntent(
-                originKey: originKey,
-                accountID: current.stored?.accountID,
-                tokenID: current.stored?.tokenID
-            )
-        }
-        applySignOutQuarantine(for: originKey)
-    }
-
     /// Immediately hides the account from extensions, subscribers, notifications, and badge when
-    /// a remembered Sign Out intent applies to `key` (round 15, item 2).
+    /// a remembered Sign Out intent applies to `key` (round 15, item 2; round 16, item 4).
     func applySignOutQuarantine(for key: SessionKey) {
         guard current.key == key, current.live else { return }
         endNotice = nil
         Self.$bound.withValue(key) {
             stopLoops()
-            writeSessionFile(signedIn: false)
+            invalidateSharedSessionForSignOut(fresh: true)
             emitSignOutQuarantined()
             emit(.joinedKey(false))
             emit(.sessionEnd(nil))
@@ -4288,6 +4268,9 @@ extension MessagesEngine {
         notice: MessagesSessionEnd? = nil
     ) -> (key: SessionKey, filesRemoved: Bool) {
         let erasingKey = current.key
+        let erasingTokenRaw: Data? = current.token.flatMap(Base64URL.decode)
+            ?? (try? config.secrets.read(.session)).flatMap { $0 }
+        let erasingSharedGeneration = current.sharedGeneration
         let account = current.stored.flatMap { ID16(uuidString: $0.accountID) }
         let joinedKeyHex = current.stored?.joinCheckpointKey ?? current.stored?.joinRevoked
         let oldStore = current.store
@@ -4351,7 +4334,11 @@ extension MessagesEngine {
         _ = clearPendingSignOutIntent()
         Self.$bound.withValue(fresh.key) {
             emit(.joinedKey(false))
-            writeSessionFile(signedIn: false)
+            invalidateSharedSessionForSignOut(
+                tokenRaw: erasingTokenRaw,
+                knownGeneration: erasingSharedGeneration,
+                fresh: true
+            )
             emitAccount()
             emit(.codeFingerprint(nil))
             emit(.profile(MessagesProfile()))

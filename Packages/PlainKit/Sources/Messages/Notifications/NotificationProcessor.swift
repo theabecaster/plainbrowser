@@ -65,15 +65,87 @@ public struct NotificationProcessor: Sendable {
         return try? Wire.decode(Wire.PushPayload.Info.self, from: data)
     }
 
+    enum SharedSessionGate: Equatable {
+        case active(MessagesSessionFile)
+        case signedOut
+        case refused
+    }
+
+    /// Three-way shared-session admission gate for notification processing (round 16, item 4):
+    /// fails closed whenever `Messages/session` is absent or unreadable, says not signed in /
+    /// ended, or `Messages/sign-out` or `Messages/session-ended` is unreadable or applies to the
+    /// session.
+    func activeSessionGate() -> SharedSessionGate {
+        let session: MessagesSessionFile
+        switch MessagesSessionFile.readThreeWay(files.session) {
+        case .present(let file):
+            session = file
+        case .absent:
+            return .refused
+        case .unreadable:
+            if case .present(let mark) = MessagesSignOutMark.readThreeWay(files.signOutMark),
+               case .present(let raw) = secrets.readThreeWay(.session),
+               Crypto.sha256(raw).raw == mark.tokenHash
+            {
+                return .signedOut
+            }
+            return .refused
+        }
+        guard session.signedIn else { return .signedOut }
+        if session.ended != nil { return .refused }
+        switch MessagesSignOutMark.readThreeWay(files.signOutMark) {
+        case .absent:
+            break
+        case .unreadable:
+            return .refused
+        case .present(let mark):
+            switch secrets.readThreeWay(.session) {
+            case .present(let raw):
+                if mark.applies(to: session, token: raw) { return .signedOut }
+            case .absent:
+                return .signedOut
+            case .unreadable:
+                return .refused
+            }
+        }
+        switch MessagesSessionEndMark.readThreeWay(files.sessionEndMark) {
+        case .absent:
+            return .active(session)
+        case .unreadable:
+            return .refused
+        case .present(let mark):
+            switch secrets.readThreeWay(.session) {
+            case .present(let raw):
+                return mark.applies(to: session, token: raw) ? .refused : .active(session)
+            case .absent:
+                return .signedOut
+            case .unreadable:
+                return .refused
+            }
+        }
+    }
+
+    var isSessionSignedOut: Bool {
+        activeSessionGate() == .signedOut
+    }
+
     public func decide(userInfo: [AnyHashable: Any], presentation: PushPresentation) async -> NotificationDecision {
         guard let info = Self.info(userInfo: userInfo) else { return .untouched }
-        // Signed out here, while the server had not heard yet (offline, or on its way): the push
-        // belongs to an account that is gone from this device. Only an explicit "signed out"
-        // counts; a file that cannot be read (before first unlock) is judged as before.
-        if let session = MessagesSessionFile.read(files.session), !session.signedIn { return .signedOut }
-        if info.k == .request { return request(info) }
         let filtered = info.k == .clear || info.k == .unsend
         let failure: NotificationDecision = filtered ? .nothing : .show(.generic)
+
+        // Check the shared session file and end mark before touching friend requests or fetching
+        // any queue row: a signed-out session, active end mark, or unreadable session file never
+        // fetches or reveals account content (round 16, item 4).
+        switch activeSessionGate() {
+        case .signedOut:
+            return .signedOut
+        case .refused:
+            return info.k == .request ? .untouched : failure
+        case .active:
+            break
+        }
+        if info.k == .request { return request(info) }
 
         // The envelope first: in the push, or one fetch of its own queue row. The trust state is
         // read after the fetch, so a block, a revocation or a mute published while the network
@@ -89,7 +161,16 @@ public struct NotificationProcessor: Sendable {
             }
         }
 
-        guard let session = MessagesSessionFile.read(files.session), let snapshot = files.snapshot(secrets: secrets, session: session),
+        let session: MessagesSessionFile
+        switch activeSessionGate() {
+        case .signedOut:
+            return .signedOut
+        case .refused:
+            return failure
+        case .active(let active):
+            session = active
+        }
+        guard let snapshot = files.snapshot(secrets: secrets, session: session),
               let pushSecret = try? secrets.read(.pushSecret)
         else { return failure }
 
@@ -150,8 +231,9 @@ extension NotificationProcessor {
     /// show (a media row made before Hide Media, a row rebuilt from a message that may be hidden).
     /// Read fresh from the shared files, as `decide` read them.
     public func stillShows(_ plan: NotificationPlan, session before: MessagesSessionFile?) -> Bool {
-        guard let conversation = plan.conversation, let sender = plan.sender, let session = MessagesSessionFile.read(files.session),
-              session.signedIn, let before, session == before, let snapshot = files.snapshot(secrets: secrets, session: session),
+        guard let conversation = plan.conversation, let sender = plan.sender,
+              case .active(let session) = activeSessionGate(),
+              let before, session == before, let snapshot = files.snapshot(secrets: secrets, session: session),
               let chat = snapshot.conversation(conversation), let contact = snapshot.contact(sender.accountID), !contact.blocked
         else { return false }
         // Hide Media turned on meanwhile, this message hidden meanwhile, or a rebuilt row whose

@@ -170,7 +170,8 @@ struct TestDevice: Sendable {
         revocationSleep: (@Sendable (TimeInterval) async -> Void)? = nil,
         now: (@Sendable () -> UInt64)? = nil,
         shared: MessagesSharedFiles? = nil, cloud: InMemorySecretStore? = nil, keyWait: TimeInterval = 0.4,
-        enrollRetry: TimeInterval? = nil, bootHold: (@Sendable () async -> Void)? = nil
+        enrollRetry: TimeInterval? = nil, bootHold: (@Sendable () async -> Void)? = nil,
+        signOutFlushWait: TimeInterval = FixedChoices.messagesSignOutFlushWait
     ) async -> TestDevice {
         // With `cloud`, the account key lives in a store the person's devices share (iCloud
         // Keychain); everything else stays in `secrets`.
@@ -183,6 +184,7 @@ struct TestDevice: Sendable {
         // Tests count requests: setup retries by itself only where a test asks for it.
         config.enrollRetryDelay = enrollRetry
         config.historyUploadDelay = 0.02
+        config.signOutFlushWait = signOutFlushWait
         config.baseURL = baseURL
         config.shared = shared
         // Typing's waits poll: a test moves the clock, and the wait ends within a few milliseconds.

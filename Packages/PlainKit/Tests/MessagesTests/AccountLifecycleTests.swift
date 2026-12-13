@@ -6,6 +6,9 @@ import MessagesCore
 import PlainSQLite
 import Synchronization
 import Testing
+#if os(iOS)
+import UserNotifications
+#endif
 
 /// The account and device lifecycle of the Messages review (docs/research/messages-review-2026-12-05.md):
 /// a phone without the account key (B3), session-end reasons (M14), offline sign-out (M15),
@@ -11059,7 +11062,7 @@ import Testing
         let anaIDString = await ana.accountID
         let conversation = try await ben.engine.openConversation(withAccount: anaIDString)
         let sentPreview = await ben.send("Secret conversation preview", in: conversation)
-        #expect(sentPreview == true)
+        #expect(!sentPreview.isEmpty)
         try await eventually("Ana received Ben's message and published trust snapshot") {
             let texts = await ana.texts(in: conversation)
             let titles = ShareSnapshotTests.titles(shared, ana)
@@ -11328,7 +11331,7 @@ import Testing
         let anaIDString = await ana.accountID
         let knownConversation = try await ben.engine.openConversation(withAccount: anaIDString)
         let initialSent = await ben.send("Hello Ana", in: knownConversation)
-        #expect(initialSent == true)
+        #expect(!initialSent.isEmpty)
         try await eventually("Ana received initial message") {
             let texts = await ana.texts(in: knownConversation)
             return texts.contains("Hello Ana")
@@ -11343,7 +11346,7 @@ import Testing
         await phaseServer.fail("/v1/bundles", times: 1000)
         await ana.engine.setActive(false)
         let queuedOutbox = await ana.send("Existing due outbox item", in: knownConversation)
-        #expect(queuedOutbox == true)
+        #expect(!queuedOutbox.isEmpty)
         let anaStoreOpt = await ana.engine.store
         let anaStore = try #require(anaStoreOpt)
         try await anaStore.write { db in
@@ -11370,7 +11373,7 @@ import Testing
 
         // Queue a new message from Ben while Ana is closed so `drainQueue()` would have work to fetch/ack.
         let benSentWhileClosed = await ben.send("Queued while signing out", in: knownConversation)
-        #expect(benSentWhileClosed == true)
+        #expect(!benSentWhileClosed.isEmpty)
         try await eventually("Ben's message queued on server for Ana") {
             let queued = await phaseServer.queuedEnvelopes("ana")
             return queued > 0
@@ -11548,342 +11551,165 @@ import Testing
         await booted.probe.stop()
     }
 
-    /// Round 15, item 5: when the Sign Out owner cannot be read (`session.json` unreadable, or a
-    /// legacy session without `tokenID` whose Keychain `.session` read fails), explicit `signOut()`
-    /// remembers an unresolved-owner intent tied to the originating session generation (never
-    /// returning success with nothing remembered) and quarantines. On recovery of that same
-    /// session, owner binding and foreground retry complete Sign Out; when a different session
-    /// replaces it, the unresolved intent is removed with no action and the successor is untouched.
+    /// Round 16, items 2 & 3: an explicit Sign Out whose owner cannot be established (`session.json`
+    /// unreadable, an older session without `tokenID` whose Keychain `.session` read fails, or
+    /// both) remembers nothing, does not quarantine, throws `MessagesError.server(code: "keychain")`,
+    /// sends no server sign-out, and leaves the account untouched. Replacing the folder and secrets
+    /// with account B and recovering leaves B ready and untouched.
     @Test(.timeLimit(.minutes(2)))
-    func signOutWhileOwnerUnreadableSurvivesRecoveryWithoutSigningOutSuccessor() async throws {
-        defer {
-            FileRead.FaultSeam.clearAll()
-            SecretRead.FaultSeam.clearAll()
+    func signOutWithUnreadableOwnerFailsVisiblyAndTouchesNothing() async throws {
+        enum OwnerFaultCase: String, CaseIterable {
+            case sessionFileOnly
+            case legacySessionItemOnly
+            case both
         }
 
-        // Case 1a: `session.json` unreadable at Sign Out -> same-session recovery completes Sign Out.
-        do {
-            let phaseServer = FakeServer()
-            let directory = FileManager.default.temporaryDirectory
-                .appending(path: "plain-r15-5-sessionfile-recover-\(UUID().uuidString)")
-            defer { try? FileManager.default.removeItem(at: directory) }
-
+        for faultCase in OwnerFaultCase.allCases {
             let secrets = InMemorySecretStore()
-            let cloud = InMemorySecretStore()
-            let initial = await TestDevice.make(
-                transport: phaseServer, baseURL: Self.base, secret: "x", secrets: secrets,
-                directory: directory, cloud: cloud, keyWait: 0.1
-            )
-            try await initial.signUp(name: "ana", handle: "ana")
-            try await initial.engine.closeForTest()
-            await initial.engine.closeStore()
-            await initial.probe.stop()
-
-            let sessionURL = directory.appending(path: "session.json")
-            let storeURL = directory.appending(path: "messages.sqlite")
-            FileRead.FaultSeam.fail(sessionURL)
-
-            let restarted = await TestDevice.make(
-                transport: phaseServer, baseURL: Self.base, secret: "x", secrets: secrets,
-                directory: directory, cloud: cloud, keyWait: 0.1
-            )
-            await restarted.engine.boot()
-            let unreadableAtBoot = await restarted.engine.sessionFileUnreadable
-            #expect(unreadableAtBoot == true)
-
-            try await within("signOut remembers unresolved-owner intent while session.json unreadable") {
-                try await restarted.engine.signOut()
-            }
-            let unresolved = await restarted.engine.unresolvedSignOutIntent
-            let quarantined = await restarted.engine.signOutQuarantined
-            let stateWhileUnreadable = await restarted.engine.accountState
-            #expect(unresolved != nil)
-            #expect(quarantined == true)
-            #expect(stateWhileUnreadable == .loading)
-
-            // Background refresh does nothing while quarantined.
-            let requestsBeforeRefresh = await phaseServer.requests.count
-            await restarted.engine.backgroundRefresh()
-            let requestsAfterRefresh = await phaseServer.requests.count
-            #expect(requestsAfterRefresh == requestsBeforeRefresh)
-
-            // Clear `session.json` fault and foreground-activate: binds owner and completes Sign Out.
-            FileRead.FaultSeam.clear(sessionURL)
-            await restarted.engine.setActive(true)
-            try await eventually("same-session recovery completes Sign Out after unreadable session.json") {
-                let engineState = await restarted.engine.accountState
-                let probeState = await restarted.probe.account
-                return engineState == .signedOut && probeState == .signedOut
-            }
-            let leaving = await restarted.engine.leavingTask
-            await leaving?.value
-            let signOutTask = await restarted.engine.signOutTask
-            await signOutTask?.value
-
-            let unresolvedAfter = await restarted.engine.unresolvedSignOutIntent
-            let cachedAfter = await restarted.engine.cachedPendingSignOutIntent
-            let quarantinedAfter = await restarted.engine.signOutQuarantined
-            let signOutsAfter = await phaseServer.exact("POST /v1/auth/sign-out")
-            #expect(unresolvedAfter == nil)
-            #expect(cachedAfter == nil)
-            #expect(quarantinedAfter == false)
-            #expect(signOutsAfter == 1)
-            #expect(!FileManager.default.fileExists(atPath: sessionURL.path))
-            #expect(!FileManager.default.fileExists(atPath: storeURL.path))
-
-            try await restarted.engine.closeForTest()
-            await restarted.probe.stop()
-        }
-
-        // Case 1b: `session.json` unreadable at Sign Out -> different session on recovery leaves successor untouched.
-        do {
-            let phaseServer = FakeServer()
-            let anaDir = FileManager.default.temporaryDirectory
-                .appending(path: "plain-r15-5-sessionfile-replace-a-\(UUID().uuidString)")
-            let benDir = FileManager.default.temporaryDirectory
-                .appending(path: "plain-r15-5-sessionfile-replace-b-\(UUID().uuidString)")
             defer {
-                try? FileManager.default.removeItem(at: anaDir)
-                try? FileManager.default.removeItem(at: benDir)
+                FileRead.FaultSeam.clearAll()
+                SecretRead.FaultSeam.clearAll()
+                secrets.refusesRead = nil
             }
 
-            let anaSecrets = InMemorySecretStore()
-            let anaCloud = InMemorySecretStore()
-            let ana = await TestDevice.make(
-                transport: phaseServer, baseURL: Self.base, secret: "x", secrets: anaSecrets,
-                directory: anaDir, cloud: anaCloud, keyWait: 0.1
-            )
-            try await ana.signUp(name: "ana", handle: "ana")
-            try await ana.engine.closeForTest()
-            await ana.engine.closeStore()
-            await ana.probe.stop()
-
-            let benSecrets = InMemorySecretStore()
-            let benCloud = InMemorySecretStore()
-            let ben = await TestDevice.make(
-                transport: phaseServer, baseURL: Self.base, secret: "x", secrets: benSecrets,
-                directory: benDir, cloud: benCloud, keyWait: 0.1
-            )
-            try await ben.signUp(name: "ben", handle: "ben")
-            let accountBString = await ben.accountID
-            let accountB = try #require(ID16(uuidString: accountBString))
-            let benTokenRaw = try #require(try benSecrets.read(.session))
-            let benDeviceKeyRaw = try #require(try benSecrets.read(.deviceKey))
-            let benAccountKey = try #require(try benCloud.accountKey(accountB))
-            try await ben.engine.closeForTest()
-            await ben.engine.closeStore()
-            await ben.probe.stop()
-
-            let anaSessionURL = anaDir.appending(path: "session.json")
-            FileRead.FaultSeam.fail(anaSessionURL)
-
-            let engine = await TestDevice.make(
-                transport: phaseServer, baseURL: Self.base, secret: "x", secrets: anaSecrets,
-                directory: anaDir, cloud: anaCloud, keyWait: 0.1
-            )
-            await engine.engine.boot()
-            try await within("signOut remembers unresolved intent for A while session.json unreadable") {
-                try await engine.engine.signOut()
-            }
-            let unresolvedBefore = await engine.engine.unresolvedSignOutIntent
-            let quarantinedBefore = await engine.engine.signOutQuarantined
-            #expect(unresolvedBefore != nil)
-            #expect(quarantinedBefore == true)
-
-            // Replace the folder & secrets with Ben's session before `session.json` recovers.
-            for name in ["session.json", "messages.sqlite", "messages.sqlite-wal", "messages.sqlite-shm"] {
-                try? FileManager.default.removeItem(at: anaDir.appending(path: name))
-                let src = benDir.appending(path: name)
-                if FileManager.default.fileExists(atPath: src.path) {
-                    try FileManager.default.copyItem(at: src, to: anaDir.appending(path: name))
-                }
-            }
-            try anaSecrets.write(.session, benTokenRaw)
-            try anaSecrets.write(.deviceKey, benDeviceKeyRaw)
-            try anaCloud.store(benAccountKey, account: accountB)
-
-            FileRead.FaultSeam.clear(anaSessionURL)
-            await engine.engine.setActive(true)
-            try await eventually("successor Ben reaches ready without being signed out") {
-                let state = await engine.probe.account
-                let conn = await engine.probe.connection
-                return state.isReady && conn == .connected
-            }
-
-            let finalState = await engine.engine.accountState
-            let finalSession = await engine.engine.session
-            let finalUnresolved = await engine.engine.unresolvedSignOutIntent
-            let finalQuarantined = await engine.engine.signOutQuarantined
-            let signOuts = await phaseServer.exact("POST /v1/auth/sign-out")
-            #expect(finalState.isReady)
-            #expect(finalSession?.accountID == accountBString)
-            #expect(finalUnresolved == nil)
-            #expect(finalQuarantined == false)
-            #expect(signOuts == 0)
-            #expect(try anaSecrets.read(.session) == benTokenRaw)
-
-            try await engine.engine.closeForTest()
-            await engine.probe.stop()
-        }
-
-        // Case 2a: legacy session without `tokenID` + unreadable Keychain `.session` -> recovery completes Sign Out.
-        do {
             let phaseServer = FakeServer()
             let directory = FileManager.default.temporaryDirectory
-                .appending(path: "plain-r15-5-legacy-token-recover-\(UUID().uuidString)")
+                .appending(path: "plain-r16-a-\(faultCase.rawValue)-\(UUID().uuidString)")
             defer { try? FileManager.default.removeItem(at: directory) }
 
-            let secrets = InMemorySecretStore()
-            defer { secrets.refusesRead = nil }
             let cloud = InMemorySecretStore()
             let initial = await TestDevice.make(
                 transport: phaseServer, baseURL: Self.base, secret: "x", secrets: secrets,
                 directory: directory, cloud: cloud, keyWait: 0.1
             )
             try await initial.signUp(name: "ana", handle: "ana")
-            let accountAString = await initial.accountID
+            let tokenARaw = try #require(try secrets.read(.session))
+            let deviceKeyARaw = try #require(try secrets.read(.deviceKey))
             try await initial.engine.closeForTest()
             await initial.engine.closeStore()
             await initial.probe.stop()
 
-            // Simulate an older build's `session.json` without `tokenID`.
             let sessionURL = directory.appending(path: "session.json")
             let storeURL = directory.appending(path: "messages.sqlite")
-            var stored = try JSONDecoder().decode(StoredSession.self, from: Data(contentsOf: sessionURL))
-            stored.tokenID = nil
-            try JSONEncoder().encode(stored).write(to: sessionURL, options: [.atomic])
+            let intentURL = directory.appending(path: "pending-signout-intent")
 
-            secrets.refusesRead = { $0 == .session }
+            if faultCase == .legacySessionItemOnly || faultCase == .both {
+                var stored = try JSONDecoder().decode(StoredSession.self, from: Data(contentsOf: sessionURL))
+                stored.tokenID = nil
+                try JSONEncoder().encode(stored).write(to: sessionURL, options: [.atomic])
+            }
+            let sessionBytesBefore = try Data(contentsOf: sessionURL)
+
+            switch faultCase {
+            case .sessionFileOnly:
+                FileRead.FaultSeam.fail(sessionURL)
+            case .legacySessionItemOnly:
+                secrets.refusesRead = { $0 == .session }
+            case .both:
+                FileRead.FaultSeam.fail(sessionURL)
+                secrets.refusesRead = { $0 == .session }
+            }
+
             let restarted = await TestDevice.make(
                 transport: phaseServer, baseURL: Self.base, secret: "x", secrets: secrets,
                 directory: directory, cloud: cloud, keyWait: 0.1
             )
             await restarted.engine.boot()
-            let itemUnreadable = await restarted.engine.sessionItemUnreadable
-            #expect(itemUnreadable == true)
 
-            try await within("signOut remembers unresolved intent for legacy session without tokenID") {
-                try await restarted.engine.signOut()
+            let signOutsBefore = await phaseServer.exact("POST /v1/auth/sign-out")
+            do {
+                try await within("signOut fails visibly with keychain error (\(faultCase.rawValue))") {
+                    try await restarted.engine.signOut()
+                }
+                Issue.record("expected signOut() to throw MessagesError.server(code: \"keychain\") for \(faultCase.rawValue)")
+            } catch let error as MessagesError {
+                #expect(error == .server(code: "keychain"))
+            } catch {
+                Issue.record("unexpected error for \(faultCase.rawValue): \(error)")
             }
-            let unresolved = await restarted.engine.unresolvedSignOutIntent
-            let quarantined = await restarted.engine.signOutQuarantined
-            let stateWhileUnreadable = await restarted.engine.accountState
-            #expect(unresolved?.accountID == accountAString)
-            #expect(quarantined == true)
-            #expect(stateWhileUnreadable == .loading)
 
-            // Clear Keychain `.session` fault and foreground-activate: binds owner and completes Sign Out.
-            secrets.refusesRead = nil
-            await restarted.engine.setActive(true)
-            try await eventually("legacy session completes Sign Out after .session recovers") {
-                let engineState = await restarted.engine.accountState
-                let probeState = await restarted.probe.account
-                return engineState == .signedOut && probeState == .signedOut
-            }
-            let leaving = await restarted.engine.leavingTask
-            await leaving?.value
-            let signOutTask = await restarted.engine.signOutTask
-            await signOutTask?.value
-
-            let unresolvedAfter = await restarted.engine.unresolvedSignOutIntent
-            let cachedAfter = await restarted.engine.cachedPendingSignOutIntent
+            let quarantinedAfter = await restarted.engine.signOutQuarantined
+            let cachedIntentAfter = await restarted.engine.cachedPendingSignOutIntent
             let signOutsAfter = await phaseServer.exact("POST /v1/auth/sign-out")
-            #expect(unresolvedAfter == nil)
-            #expect(cachedAfter == nil)
-            #expect(signOutsAfter == 1)
-            #expect(!FileManager.default.fileExists(atPath: sessionURL.path))
-            #expect(!FileManager.default.fileExists(atPath: storeURL.path))
+            #expect(quarantinedAfter == false)
+            #expect(cachedIntentAfter == nil)
+            #expect(signOutsAfter == signOutsBefore)
+            #expect(!FileManager.default.fileExists(atPath: intentURL.path))
+            #expect(FileManager.default.fileExists(atPath: sessionURL.path))
+            #expect(try Data(contentsOf: sessionURL) == sessionBytesBefore)
+            #expect(FileManager.default.fileExists(atPath: storeURL.path))
+
+            // Verify Keychain items were untouched.
+            let savedRefuses = secrets.refusesRead
+            secrets.refusesRead = nil
+            #expect(try secrets.read(.session) == tokenARaw)
+            #expect(try secrets.read(.deviceKey) == deviceKeyARaw)
+            #expect(try secrets.signOutTokenIDs().isEmpty)
+            secrets.refusesRead = savedRefuses
+
+            if faultCase == .both {
+                let benDir = FileManager.default.temporaryDirectory
+                    .appending(path: "plain-r16-a-ben-\(UUID().uuidString)")
+                defer { try? FileManager.default.removeItem(at: benDir) }
+
+                let benSecrets = InMemorySecretStore()
+                let benCloud = InMemorySecretStore()
+                let ben = await TestDevice.make(
+                    transport: phaseServer, baseURL: Self.base, secret: "x", secrets: benSecrets,
+                    directory: benDir, cloud: benCloud, keyWait: 0.1
+                )
+                try await ben.signUp(name: "ben", handle: "ben")
+                let accountBString = await ben.accountID
+                let accountB = try #require(ID16(uuidString: accountBString))
+                let benTokenRaw = try #require(try benSecrets.read(.session))
+                let benTokenEncoded = Base64URL.encode(benTokenRaw)
+                let benDeviceKeyRaw = try #require(try benSecrets.read(.deviceKey))
+                let benAccountKey = try #require(try benCloud.accountKey(accountB))
+                try await ben.engine.closeForTest()
+                await ben.engine.closeStore()
+                await ben.probe.stop()
+
+                // Replace folder and secrets with account B's session and recover.
+                for name in ["session.json", "messages.sqlite", "messages.sqlite-wal", "messages.sqlite-shm"] {
+                    try? FileManager.default.removeItem(at: directory.appending(path: name))
+                    let src = benDir.appending(path: name)
+                    if FileManager.default.fileExists(atPath: src.path) {
+                        try FileManager.default.copyItem(at: src, to: directory.appending(path: name))
+                    }
+                }
+                secrets.refusesRead = nil
+                try secrets.write(.session, benTokenRaw)
+                try secrets.write(.deviceKey, benDeviceKeyRaw)
+                try cloud.store(benAccountKey, account: accountB)
+                FileRead.FaultSeam.clear(sessionURL)
+
+                await restarted.engine.setActive(true)
+                try await eventually("account B is ready and connected after recovery") {
+                    let state = await restarted.probe.account
+                    let conn = await restarted.probe.connection
+                    return state.isReady && conn == .connected
+                }
+
+                let finalState = await restarted.engine.accountState
+                let finalSession = await restarted.engine.session
+                let finalIntent = await restarted.engine.cachedPendingSignOutIntent
+                let finalQuarantined = await restarted.engine.signOutQuarantined
+                let finalSignOuts = await phaseServer.exact("POST /v1/auth/sign-out")
+                let signOutTokens = await phaseServer.signOutTokens
+                #expect(finalState.isReady)
+                #expect(finalSession?.accountID == accountBString)
+                #expect(finalIntent == nil)
+                #expect(finalQuarantined == false)
+                #expect(finalSignOuts == signOutsBefore)
+                #expect(!signOutTokens.contains(benTokenEncoded))
+                #expect(!FileManager.default.fileExists(atPath: intentURL.path))
+                #expect(FileManager.default.fileExists(atPath: sessionURL.path))
+                #expect(FileManager.default.fileExists(atPath: storeURL.path))
+                #expect(try secrets.read(.session) == benTokenRaw)
+            }
 
             try await restarted.engine.closeForTest()
             await restarted.probe.stop()
-        }
-
-        // Case 2b: legacy session without `tokenID` + unreadable `.session` -> replacement leaves successor untouched.
-        do {
-            let phaseServer = FakeServer()
-            let directory = FileManager.default.temporaryDirectory
-                .appending(path: "plain-r15-5-legacy-token-replace-\(UUID().uuidString)")
-            defer { try? FileManager.default.removeItem(at: directory) }
-
-            let secrets = InMemorySecretStore()
-            defer { secrets.refusesRead = nil }
-            let cloud = InMemorySecretStore()
-            let initial = await TestDevice.make(
-                transport: phaseServer, baseURL: Self.base, secret: "x", secrets: secrets,
-                directory: directory, cloud: cloud, keyWait: 0.1
-            )
-            try await initial.signUp(name: "ana", handle: "ana")
-            let accountAString = await initial.accountID
-            try await initial.engine.closeForTest()
-            await initial.engine.closeStore()
-            await initial.probe.stop()
-
-            let sessionURL = directory.appending(path: "session.json")
-            var stored = try JSONDecoder().decode(StoredSession.self, from: Data(contentsOf: sessionURL))
-            stored.tokenID = nil
-            try JSONEncoder().encode(stored).write(to: sessionURL, options: [.atomic])
-
-            secrets.refusesRead = { $0 == .session }
-            let engine = await TestDevice.make(
-                transport: phaseServer, baseURL: Self.base, secret: "x", secrets: secrets,
-                directory: directory, cloud: cloud, keyWait: 0.1
-            )
-            await engine.engine.boot()
-            try await within("signOut remembers unresolved intent for legacy session A") {
-                try await engine.engine.signOut()
-            }
-            let unresolvedBefore = await engine.engine.unresolvedSignOutIntent
-            #expect(unresolvedBefore?.accountID == accountAString)
-
-            // Recover reads without finishing Sign Out: binds owner while staying quarantined, then
-            // replacing A with successor session B leaves B untouched on activation.
-            secrets.refusesRead = nil
-            await engine.engine.reconcileSessionItem(finishPendingSignOut: false)
-            let itemUnreadableAfterRecover = await engine.engine.sessionItemUnreadable
-            let unresolvedAfterRecover = await engine.engine.unresolvedSignOutIntent
-            let boundIntentAfterRecover = await engine.engine.cachedPendingSignOutIntent
-            let quarantinedAfterRecover = await engine.engine.signOutQuarantined
-            let signOutsBeforeReplace = await phaseServer.exact("POST /v1/auth/sign-out")
-            #expect(itemUnreadableAfterRecover == false)
-            #expect(unresolvedAfterRecover == nil)
-            #expect(boundIntentAfterRecover?.accountID == accountAString)
-            #expect(quarantinedAfterRecover == true)
-            #expect(signOutsBeforeReplace == 0)
-
-            let erased = await engine.engine.eraseLocal(deleteAccountKey: false)
-            #expect(erased == true)
-            let unresolvedAfterErase = await engine.engine.unresolvedSignOutIntent
-            let intentAfterErase = await engine.engine.cachedPendingSignOutIntent
-            #expect(unresolvedAfterErase == nil)
-            #expect(intentAfterErase == nil)
-
-            try await within("successor B signs in cleanly") {
-                try await engine.signUp(name: "ben", handle: "ben")
-            }
-            let accountBString = await engine.accountID
-            let tokenBRaw = try #require(try secrets.read(.session))
-            let tokenBEncoded = Base64URL.encode(tokenBRaw)
-            await engine.engine.setActive(true)
-            try await eventually("successor B stays ready and connected") {
-                let state = await engine.probe.account
-                let conn = await engine.probe.connection
-                return state.isReady && conn == .connected
-            }
-
-            let finalState = await engine.engine.accountState
-            let finalSession = await engine.engine.session
-            let finalUnresolved = await engine.engine.unresolvedSignOutIntent
-            let finalQuarantined = await engine.engine.signOutQuarantined
-            let signOutTokens = await phaseServer.signOutTokens
-            #expect(finalState.isReady)
-            #expect(finalSession?.accountID == accountBString)
-            #expect(finalUnresolved == nil)
-            #expect(finalQuarantined == false)
-            #expect(!signOutTokens.contains(tokenBEncoded))
-            #expect(try secrets.read(.session) == tokenBRaw)
-
-            try await engine.engine.closeForTest()
-            await engine.probe.stop()
         }
     }
 
@@ -12205,5 +12031,972 @@ import Testing
             try await relaunched.engine.closeForTest()
             await relaunched.probe.stop()
         }
+    }
+
+    /// Round 16, item 1: a transient store-open or device-key failure during activation 1's
+    /// foreground Sign Out retry leaves Sign Out deferred without wedging activation 2; recovering
+    /// without restarting and activating again re-resolves the failure under `signOutRetry`,
+    /// preserves unsynced leftovers, and completes Sign Out.
+    @Test(.timeLimit(.minutes(2)))
+    func pendingSignOutRetriesTransientStoreAndDeviceKeyFailuresOnNextActivation() async throws {
+        enum RetryFaultKind: String, CaseIterable {
+            case storeOpen
+            case deviceKey
+        }
+
+        for faultKind in RetryFaultKind.allCases {
+            let secrets = InMemorySecretStore()
+            defer {
+                FileRead.FaultSeam.clearAll()
+                SecretRead.FaultSeam.clearAll()
+                secrets.refusesRead = nil
+            }
+
+            let phaseServer = FakeServer()
+            let directory = FileManager.default.temporaryDirectory
+                .appending(path: "plain-r16-b-\(faultKind.rawValue)-\(UUID().uuidString)")
+            defer { try? FileManager.default.removeItem(at: directory) }
+
+            let cloud = InMemorySecretStore()
+            let initial = await TestDevice.make(
+                transport: phaseServer, baseURL: Self.base, secret: "x", secrets: secrets,
+                directory: directory, cloud: cloud, keyWait: 0.1
+            )
+            try await initial.signUp(name: "ana", handle: "ana")
+            let accountAString = await initial.accountID
+            let accountA = try #require(ID16(uuidString: accountAString))
+            let keysOpt = await initial.engine.accountDataKeys()
+            let keys = try #require(keysOpt)
+            let storeOpt = await initial.engine.store
+            let store = try #require(storeOpt)
+            try await initial.engine.closeForTest()
+
+            // Seed unsynced settings and an unsynced history_out row before deferring Sign Out.
+            let historyRecord = HistoryRecord.snapshot(.init(
+                conversation: ID16.random(),
+                seq: 1,
+                at: 1_750_000_000_000,
+                author: accountA,
+                client: ID16.random(),
+                json: Data(#"{"text":"PRESERVE_ME_ACROSS_RETRY_FAULT"}"#.utf8)
+            ))
+            let recordPlain = try historyRecord.plaintext()
+            let recordID = keys.recordID(of: historyRecord)
+            try await store.write { db in
+                try MessagesEngine.keepSettings([.readReceipts(false)], in: db)
+                try db.execute(
+                    sql: "INSERT INTO history_out (record_id, record, created_at) VALUES (?, ?, 1)",
+                    arguments: [recordID, recordPlain]
+                )
+            }
+
+            let signOutsURL = directory.appending(path: PendingSignOuts.fileName)
+            let sessionURL = directory.appending(path: "session.json")
+            let storeURL = directory.appending(path: "messages.sqlite")
+            let intentURL = directory.appending(path: "pending-signout-intent")
+
+            FileRead.FaultSeam.fail(signOutsURL)
+            try await within("defer Sign Out before cold relaunch (\(faultKind.rawValue))") {
+                try await initial.engine.signOut()
+            }
+            let settingsPutsBefore = await phaseServer.exact("PUT /v1/account/settings")
+            let historyPostsBefore = await phaseServer.exact("POST /v1/history/records")
+            #expect(settingsPutsBefore == 0)
+            #expect(historyPostsBefore == 0)
+            #expect(FileManager.default.fileExists(atPath: intentURL.path))
+
+            try await initial.engine.closeForTest()
+            await initial.engine.closeStore()
+            await initial.probe.stop()
+            FileRead.FaultSeam.clear(signOutsURL)
+
+            // Cold relaunch with matching marker: store stays unopened while quarantined.
+            let relaunched = await TestDevice.make(
+                transport: phaseServer, baseURL: Self.base, secret: "x", secrets: secrets,
+                directory: directory, cloud: cloud, keyWait: 0.1
+            )
+            await relaunched.engine.boot()
+            let quarantinedAtBoot = await relaunched.engine.signOutQuarantined
+            let storeAtBoot = await relaunched.engine.store
+            #expect(quarantinedAtBoot == true)
+            #expect(storeAtBoot == nil)
+
+            // Inject transient failure for activation 1.
+            switch faultKind {
+            case .storeOpen:
+                await relaunched.engine.setStoreOpenFailuresRemaining(1)
+            case .deviceKey:
+                secrets.refusesRead = { $0 == .deviceKey }
+            }
+
+            // Activation 1 hits the failure and defers without erasing or dropping leftovers.
+            await relaunched.engine.setActive(true)
+            let state1 = await relaunched.engine.accountState
+            let quarantined1 = await relaunched.engine.signOutQuarantined
+            let store1 = await relaunched.engine.store
+            let signOuts1 = await phaseServer.exact("POST /v1/auth/sign-out")
+            #expect(state1 == .loading)
+            #expect(quarantined1 == true)
+            #expect(store1 == nil)
+            #expect(signOuts1 == 0)
+            #expect(FileManager.default.fileExists(atPath: intentURL.path))
+            #expect(FileManager.default.fileExists(atPath: sessionURL.path))
+            #expect(FileManager.default.fileExists(atPath: storeURL.path))
+            switch faultKind {
+            case .storeOpen:
+                let flag = await relaunched.engine.storeOpenUnreadable
+                #expect(flag == true)
+            case .deviceKey:
+                let flag = await relaunched.engine.deviceKeyUnreadable
+                #expect(flag == true)
+            }
+
+            // Recover WITHOUT restarting and activate again: must unwedge, preserve leftovers, and complete.
+            secrets.refusesRead = nil
+            await relaunched.engine.setActive(true)
+            try await eventually("activation 2 completes Sign Out (\(faultKind.rawValue))") {
+                let engineState = await relaunched.engine.accountState
+                let probeState = await relaunched.probe.account
+                return engineState == .signedOut && probeState == .signedOut
+            }
+            let leaving = await relaunched.engine.leavingTask
+            await leaving?.value
+            let signOutTask = await relaunched.engine.signOutTask
+            await signOutTask?.value
+
+            let finalQuarantined = await relaunched.engine.signOutQuarantined
+            let finalIntent = await relaunched.engine.cachedPendingSignOutIntent
+            let finalStoreUnreadable = await relaunched.engine.storeOpenUnreadable
+            let finalDeviceKeyUnreadable = await relaunched.engine.deviceKeyUnreadable
+            let finalSignOuts = await phaseServer.exact("POST /v1/auth/sign-out")
+            let historyByAccount = await phaseServer.history
+            let uploadedHistory = historyByAccount["ana"] ?? []
+            let settingsByAccount = await phaseServer.settings
+            let uploadedSettings = settingsByAccount["ana"]
+
+            #expect(finalQuarantined == false)
+            #expect(finalIntent == nil)
+            #expect(finalStoreUnreadable == false)
+            #expect(finalDeviceKeyUnreadable == false)
+            #expect(finalSignOuts == 1)
+            #expect(!FileManager.default.fileExists(atPath: intentURL.path))
+            #expect(!FileManager.default.fileExists(atPath: sessionURL.path))
+            #expect(!FileManager.default.fileExists(atPath: storeURL.path))
+            #expect(uploadedHistory.contains(where: { $0.id == recordID }))
+            let settingsBlob = try #require(uploadedSettings?.blob)
+            if case .plaintext(let json) = keys.openSettings(settingsBlob) {
+                let dict = MessagesEngine.settingsJSON(json)
+                #expect(dict["read_receipts"] as? Bool == false)
+            } else {
+                Issue.record("expected preserved settings record on server for \(faultKind.rawValue)")
+            }
+
+            try await relaunched.engine.closeForTest()
+            await relaunched.probe.stop()
+        }
+    }
+
+    /// Round 16, item 4: remembering a Sign Out or loading a remembered marker fails closed across
+    /// extensions even when `Messages/session` cannot be read or written and `trust.snapshot` stays
+    /// on disk; unfinished invalidation stays an obligation retried at launch and activation until
+    /// every part succeeds.
+    @Test(.timeLimit(.minutes(2)))
+    func pendingSignOutFailsClosedWhenSharedSessionInvalidationFails() async throws {
+        enum SharedFaultKind: String, CaseIterable {
+            case readFailure
+            case writeFailure
+        }
+
+        final class FetchCounter: Sendable {
+            private let count = Mutex(0)
+            func increment() { count.withLock { $0 += 1 } }
+            var value: Int { count.withLock { $0 } }
+        }
+
+        #if os(iOS)
+        func assertPresentedSignedOut(
+            decision: NotificationDecision,
+            userInfo: [AnyHashable: Any],
+            files: MessagesSharedFiles
+        ) async {
+            let original = UNMutableNotificationContent()
+            original.userInfo = userInfo
+            original.title = "ben"
+            original.subtitle = "2 new"
+            original.body = "Readable push secret"
+            original.sound = .default
+            original.badge = NSNumber(value: 3)
+            original.interruptionLevel = .active
+
+            let pictureLoads = FetchCounter()
+            let pictureLoader: NotificationPictureLoad.Load = { _ in
+                pictureLoads.increment()
+                return nil
+            }
+            let shown = await NotificationPresenter.content(
+                for: decision,
+                original: original,
+                files: files,
+                picture: pictureLoader,
+                originAccount: nil,
+                recheck: { _ in true }
+            )
+            #expect(shown.title.isEmpty)
+            #expect(shown.subtitle.isEmpty)
+            #expect(shown.body == NotificationChoices.genericBody)
+            #expect(shown.sound == nil)
+            #expect(shown.badge == NSNumber(value: 0))
+            #expect(shown.interruptionLevel == .passive)
+            #expect(!shown.body.contains("Readable push secret"))
+            #expect(!shown.body.contains("Shared snapshot secret"))
+            #expect(pictureLoads.value == 0)
+        }
+        #endif
+
+        for faultKind in SharedFaultKind.allCases {
+            let phaseServer = FakeServer()
+            let anaDir = FileManager.default.temporaryDirectory
+                .appending(path: "plain-r16-c-\(faultKind.rawValue)-\(UUID().uuidString)")
+            let shared = ShareSnapshotTests.folder()
+            defer {
+                FileRead.FaultSeam.clearAll()
+                SecretRead.FaultSeam.clearAll()
+                try? FileManager.default.removeItem(at: anaDir)
+                try? FileManager.default.removeItem(at: shared.root.deletingLastPathComponent())
+            }
+
+            let anaSecrets = InMemorySecretStore()
+            let anaCloud = InMemorySecretStore()
+            let benSecrets = InMemorySecretStore()
+            let benCloud = InMemorySecretStore()
+
+            let ana = await TestDevice.make(
+                transport: phaseServer, baseURL: Self.base, secret: "x", secrets: anaSecrets,
+                directory: anaDir, shared: shared, cloud: anaCloud, keyWait: 0.1
+            )
+            let ben = await TestDevice.make(
+                transport: phaseServer, baseURL: Self.base, secret: "x", secrets: benSecrets,
+                cloud: benCloud, keyWait: 0.1
+            )
+            try await ana.signUp(name: "ana", handle: "ana")
+            try await ben.signUp(name: "ben", handle: "ben")
+            await ana.engine.setActive(true)
+            await ben.engine.setActive(true)
+            try await eventually("Ana and Ben ready and connected (\(faultKind.rawValue))") {
+                let aReady = await ana.probe.account.isReady
+                let aConn = await ana.probe.connection
+                let bReady = await ben.probe.account.isReady
+                let bConn = await ben.probe.connection
+                return aReady && aConn == .connected && bReady && bConn == .connected
+            }
+
+            let anaIDString = await ana.accountID
+            let conversation = try await ben.engine.openConversation(withAccount: anaIDString)
+            let sentID = await ben.send("Shared snapshot secret", in: conversation)
+            #expect(!sentID.isEmpty)
+            try await eventually("Ana received message and published trust snapshot (\(faultKind.rawValue))") {
+                let texts = await ana.texts(in: conversation)
+                let titles = ShareSnapshotTests.titles(shared, ana)
+                return texts.contains("Shared snapshot secret") && titles == ["ben"]
+            }
+
+            let convID = try #require(ID16(uuidString: conversation))
+            let anaOwnOpt = await ana.engine.own
+            let anaOwn = try #require(anaOwnOpt)
+            let benOwnOpt = await ben.engine.own
+            let benOwn = try #require(benOwnOpt)
+            let benDeviceKey = try #require(try benSecrets.deviceKey())
+
+            let preSessionBytes = try Data(contentsOf: shared.session)
+            let preSnapshotBytes = try Data(contentsOf: shared.trustSnapshot)
+            let preSession = try #require(MessagesSessionFile.read(shared.session))
+            let anaTokenRaw = try #require(try anaSecrets.read(.session))
+            #expect(preSession.signedIn == true)
+            let preSnapshot = try #require(shared.snapshot(secrets: anaSecrets, session: preSession))
+            let convSnapshot = try #require(preSnapshot.conversation(convID))
+
+            let shareEnv = ShareSendTests.environment(shared, api: Self.base)
+            let shareSession = ShareSession(
+                environment: shareEnv, secrets: anaSecrets.view(as: .appExtension),
+                transport: phaseServer, clientHeader: ShareSendTests.sheet
+            )
+            let preShareState = shareSession.state()
+            let benTarget: ShareTarget
+            if case .ready(let targets) = preShareState, let found = targets.first(where: { $0.title == "ben" }) {
+                benTarget = found
+            } else {
+                Issue.record("expected Ben in Share targets before Sign Out, got \(preShareState)")
+                return
+            }
+
+            let pushSecret = try PushSecret.ensure(in: anaSecrets)
+            let pushPrekey = PrekeyPrivate()
+            try anaSecrets.store(pushPrekey)
+            let nowMs: UInt64 = 1_796_342_400_000
+            let pushClientID = Identifiers.makeClientID(nowMs: nowMs)
+            let pushBody = Data(#"{"t":"text","text":"Readable push secret","mentions":[]}"#.utf8)
+            let pushHeader = EnvelopeHeader(
+                envelopeClass: .message, notify: .normal, conversationID: convID,
+                membershipVersion: convSnapshot.membershipVersion, membershipHash: convSnapshot.membershipHash,
+                senderAccount: benOwn.account, senderDevice: benOwn.device,
+                recipientAccount: anaOwn.account, recipientDevice: anaOwn.device,
+                prekeyID: pushPrekey.prekeyID, clientID: pushClientID, senderTs: nowMs,
+                reply: nil, bodyLen: UInt32(pushBody.count), bodyHash: Crypto.sha256(pushBody)
+            )
+            let sealedPush = try Envelope.seal(
+                header: pushHeader, body: pushBody, deviceKey: benDeviceKey, recipientPrekey: pushPrekey.publicKey
+            )
+            let rowJSON = #"{"kind":"envelope","q":99,"seq":42,"at":1,"conversation_id":""# + convID.uuidString
+                + #"","sender_account":""# + benOwn.account.uuidString
+                + #"","sender_device":""# + benOwn.device.uuidString
+                + #"","client_id":""# + pushClientID.uuidString
+                + #"","class":"message","notify":"normal","retract_seq":null,"prekey_id":""# + Base64URL.encode(pushPrekey.prekeyID.bytes)
+                + #"","enc":""# + Base64URL.encode(sealedPush.enc.raw)
+                + #"","ct":""# + Base64URL.encode(sealedPush.ct) + #""}"#
+            let pushRow = try Wire.decode(Wire.EnvelopeRow.self, from: Data(rowJSON.utf8))
+            let pushRef = PushRef.ref(pushSecret: pushSecret, conversation: convID)
+            let fetchPushInfo: [AnyHashable: Any] = [
+                "aps": ["alert": ["loc-key": "NEW_MESSAGE"], "mutable-content": 1],
+                "p": ["k": "m", "r": pushRef, "s": 42, "rs": 41, "n": 1, "w": 0, "f": 99],
+            ]
+            let inlinePushInfo: [AnyHashable: Any] = [
+                "aps": ["alert": ["loc-key": "NEW_MESSAGE"], "mutable-content": 1],
+                "p": [
+                    "k": "m", "r": pushRef, "s": 42, "rs": 41, "n": 1, "w": 0,
+                    "e": Base64URL.encode(pushPrekey.prekeyID.bytes + sealedPush.enc.raw + sealedPush.ct),
+                ],
+            ]
+
+            // Baseline: notification is readable and fetches before Sign Out.
+            let preFetchCounter = FetchCounter()
+            let preProcessor = NotificationProcessor(
+                secrets: anaSecrets.view(as: .appExtension), files: shared,
+                fetch: { q in
+                    preFetchCounter.increment()
+                    return q == 99 ? pushRow : nil
+                },
+                nowMs: { nowMs }
+            )
+            let preDecision = await preProcessor.decide(
+                userInfo: fetchPushInfo, presentation: PushPresentation(sound: true, passive: false)
+            )
+            if case .show(let plan) = preDecision {
+                #expect(plan.body == "Readable push secret")
+            } else {
+                Issue.record("expected readable notification before Sign Out, got \(preDecision)")
+            }
+            #expect(preFetchCounter.value == 1)
+
+            // Defer Sign Out while injecting shared-session invalidation failure against a valid
+            // signed-in snapshot (also fault trustSnapshot removal so the valid snapshot remains on disk).
+            let signOutsURL = anaDir.appending(path: PendingSignOuts.fileName)
+            FileRead.FaultSeam.fail(signOutsURL)
+            FileRead.FaultSeam.fail(shared.trustSnapshot)
+            switch faultKind {
+            case .readFailure:
+                FileRead.FaultSeam.fail(shared.session)
+            case .writeFailure:
+                await ana.engine.setSessionFileWriteFails(true)
+            }
+
+            try await within("Ana remembers Sign Out while shared invalidation fails (\(faultKind.rawValue))") {
+                try await ana.engine.signOut()
+            }
+
+            let quarantinedAfterDefer = await ana.engine.signOutQuarantined
+            let obligationAfterDefer = await ana.engine.sharedSignOutInvalidation
+            #expect(quarantinedAfterDefer == true)
+            #expect(obligationAfterDefer != nil)
+            #expect(FileManager.default.fileExists(atPath: shared.trustSnapshot.path))
+            #expect(FileManager.default.fileExists(atPath: shared.signOutMark.path))
+            #expect(!FileManager.default.fileExists(atPath: shared.sessionEndMark.path))
+            if case .present(let mark) = MessagesSignOutMark.readThreeWay(shared.signOutMark) {
+                #expect(mark.applies(to: preSession, token: anaTokenRaw))
+                #expect(!mark.applies(to: preSession, token: Data(repeating: 9, count: 32)))
+            } else {
+                Issue.record("expected MessagesSignOutMark for \(faultKind.rawValue)")
+            }
+            #expect(try Data(contentsOf: shared.session) == preSessionBytes)
+
+            // Before recovery: zero notification fetch/content, zero Share targets, zero Share delivery.
+            let requestsBefore = await phaseServer.requests.count
+            let bundlesBefore = await phaseServer.acceptedBundles
+            let blockedFetchCounter = FetchCounter()
+            let blockedProcessor = NotificationProcessor(
+                secrets: anaSecrets.view(as: .appExtension), files: shared,
+                fetch: { q in
+                    blockedFetchCounter.increment()
+                    return q == 99 ? pushRow : nil
+                },
+                nowMs: { nowMs }
+            )
+            let fetchDecision = await blockedProcessor.decide(
+                userInfo: fetchPushInfo, presentation: PushPresentation(sound: true, passive: false)
+            )
+            let inlineDecision = await blockedProcessor.decide(
+                userInfo: inlinePushInfo, presentation: PushPresentation(sound: true, passive: false)
+            )
+            #expect(blockedFetchCounter.value == 0)
+            #expect(fetchDecision == .signedOut)
+            #expect(inlineDecision == .signedOut)
+            #expect(blockedProcessor.isSessionSignedOut == true)
+            #if os(iOS)
+            await assertPresentedSignedOut(decision: fetchDecision, userInfo: fetchPushInfo, files: shared)
+            await assertPresentedSignedOut(decision: inlineDecision, userInfo: inlinePushInfo, files: shared)
+            #endif
+
+            let blockedShareState = shareSession.state()
+            #expect(blockedShareState == .signedOut)
+            let blockedShareResult = await shareSession.send(ShareSendTests.link, to: [benTarget])
+            #expect(blockedShareResult.sent.isEmpty)
+            switch faultKind {
+            case .readFailure:
+                #expect(blockedShareResult.failed.map(\.reason) == [.needsPlain])
+            case .writeFailure:
+                #expect(blockedShareResult.failed.map(\.reason) == [.signedOut])
+            }
+            #expect(HandoffStore(files: shared).waitingCount == 0)
+
+            let requestsAfter = await phaseServer.requests.count
+            let bundlesAfter = await phaseServer.acceptedBundles
+            #expect(requestsAfter == requestsBefore)
+            #expect(bundlesAfter == bundlesBefore)
+
+            // For readFailure, also verify that even if `Messages/session` becomes readable before
+            // Plain retries `writeSessionFile(signedIn: false)`, `Messages/sign-out` still
+            // blocks notification fetch, Share targets, and Share delivery.
+            if faultKind == .readFailure {
+                FileRead.FaultSeam.clear(shared.session)
+                let readableSessionBeforeRetry = try #require(MessagesSessionFile.read(shared.session))
+                #expect(readableSessionBeforeRetry.signedIn == true)
+                let markFetchCounter = FetchCounter()
+                let markProcessor = NotificationProcessor(
+                    secrets: anaSecrets.view(as: .appExtension), files: shared,
+                    fetch: { q in
+                        markFetchCounter.increment()
+                        return q == 99 ? pushRow : nil
+                    },
+                    nowMs: { nowMs }
+                )
+                let markFetchDecision = await markProcessor.decide(
+                    userInfo: fetchPushInfo, presentation: PushPresentation(sound: true, passive: false)
+                )
+                let markInlineDecision = await markProcessor.decide(
+                    userInfo: inlinePushInfo, presentation: PushPresentation(sound: true, passive: false)
+                )
+                #expect(markFetchCounter.value == 0)
+                #expect(markFetchDecision == .signedOut)
+                #expect(markInlineDecision == .signedOut)
+                #expect(markProcessor.isSessionSignedOut == true)
+                #if os(iOS)
+                await assertPresentedSignedOut(decision: markFetchDecision, userInfo: fetchPushInfo, files: shared)
+                await assertPresentedSignedOut(decision: markInlineDecision, userInfo: inlinePushInfo, files: shared)
+                #endif
+                #expect(shareSession.state() == .signedOut)
+                let markShareResult = await shareSession.send(ShareSendTests.link, to: [benTarget])
+                #expect(markShareResult.sent.isEmpty)
+                #expect(markShareResult.failed.map(\.reason) == [.signedOut])
+                #expect(HandoffStore(files: shared).waitingCount == 0)
+                let requestsAfterMarkCheck = await phaseServer.requests.count
+                let bundlesAfterMarkCheck = await phaseServer.acceptedBundles
+                #expect(requestsAfterMarkCheck == requestsBefore)
+                #expect(bundlesAfterMarkCheck == bundlesBefore)
+                FileRead.FaultSeam.fail(shared.session)
+            }
+
+            // Recover shared-file faults while Sign Out stays deferred: activation completes the obligation.
+            FileRead.FaultSeam.clear(shared.session)
+            FileRead.FaultSeam.clear(shared.trustSnapshot)
+            await ana.engine.setSessionFileWriteFails(false)
+            await ana.engine.setActive(true)
+
+            let obligationAfterActivation = await ana.engine.sharedSignOutInvalidation
+            let sessionAfterActivation = try #require(MessagesSessionFile.read(shared.session))
+            #expect(obligationAfterActivation == nil)
+            #expect(sessionAfterActivation.signedIn == false)
+            #expect(!FileManager.default.fileExists(atPath: shared.signOutMark.path))
+            #expect(!FileManager.default.fileExists(atPath: shared.sessionEndMark.path))
+            #expect(!FileManager.default.fileExists(atPath: shared.trustSnapshot.path))
+
+            try await ana.engine.closeForTest()
+            await ana.engine.closeStore()
+            await ana.probe.stop()
+
+            // Re-seed valid signed-in shared files and verify launch re-derives the obligation from
+            // the remembered marker and completes it on recovery (inject faults BEFORE `boot()`).
+            try preSessionBytes.write(to: shared.session, options: [.atomic])
+            try preSnapshotBytes.write(to: shared.trustSnapshot, options: [.atomic])
+
+            let relaunchStore: any SecretStore = SyncedSecretStore(local: anaSecrets, cloud: anaCloud)
+            var relaunchConfig = MessagesEngineConfiguration(
+                server: .dev, directory: anaDir, clientHeader: "ios/1/1", secrets: relaunchStore,
+                transport: phaseServer, devAuthSecret: "x"
+            )
+            relaunchConfig.accountKeyWait = 0.1
+            relaunchConfig.accountKeyPoll = 0.05
+            relaunchConfig.enrollRetryDelay = nil
+            relaunchConfig.historyUploadDelay = 0.02
+            relaunchConfig.baseURL = Self.base
+            relaunchConfig.shared = shared
+            let relaunchedEngine = MessagesEngine(relaunchConfig)
+
+            FileRead.FaultSeam.fail(shared.trustSnapshot)
+            switch faultKind {
+            case .readFailure:
+                FileRead.FaultSeam.fail(shared.session)
+            case .writeFailure:
+                await relaunchedEngine.setSessionFileWriteFails(true)
+            }
+            await relaunchedEngine.boot()
+
+            let obligationAtRelaunch = await relaunchedEngine.sharedSignOutInvalidation
+            #expect(obligationAtRelaunch != nil)
+            #expect(FileManager.default.fileExists(atPath: shared.signOutMark.path))
+            if case .present(let relaunchMark) = MessagesSignOutMark.readThreeWay(shared.signOutMark) {
+                if faultKind == .readFailure {
+                    #expect(relaunchMark.generation == 0)
+                }
+                #expect(relaunchMark.applies(to: preSession, token: anaTokenRaw))
+                #expect(!relaunchMark.applies(to: preSession, token: Data(repeating: 9, count: 32)))
+            } else {
+                Issue.record("expected MessagesSignOutMark at relaunch for \(faultKind.rawValue)")
+            }
+
+            let relaunchedProbe = Probe()
+            await relaunchedProbe.attach(relaunchedEngine)
+
+            // Clear all faults and activate: obligation completes and Sign Out finishes cleanly.
+            FileRead.FaultSeam.clear(shared.session)
+            FileRead.FaultSeam.clear(shared.trustSnapshot)
+            FileRead.FaultSeam.clear(signOutsURL)
+            await relaunchedEngine.setSessionFileWriteFails(false)
+            await relaunchedEngine.setActive(true)
+            try await eventually("relaunch recovery completes shared invalidation and Sign Out (\(faultKind.rawValue))") {
+                let engineState = await relaunchedEngine.accountState
+                let probeState = await relaunchedProbe.account
+                return engineState == .signedOut && probeState == .signedOut
+            }
+            let leaving = await relaunchedEngine.leavingTask
+            await leaving?.value
+            let signOutTask = await relaunchedEngine.signOutTask
+            await signOutTask?.value
+
+            let finalObligation = await relaunchedEngine.sharedSignOutInvalidation
+            let finalSharedSession = try #require(MessagesSessionFile.read(shared.session))
+            #expect(finalObligation == nil)
+            #expect(finalSharedSession.signedIn == false)
+            #expect(!FileManager.default.fileExists(atPath: shared.signOutMark.path))
+            #expect(!FileManager.default.fileExists(atPath: shared.sessionEndMark.path))
+            #expect(!FileManager.default.fileExists(atPath: shared.trustSnapshot.path))
+
+            try await relaunchedEngine.closeForTest()
+            await relaunchedProbe.stop()
+            try await ben.engine.closeForTest()
+            await ben.probe.stop()
+        }
+    }
+
+    /// Round 16, item 5: an initial subscriber suspended inside `commentsDeletingForSubscriber()`
+    /// while a Sign Out is remembered must re-check the bound session and `signOutQuarantined`
+    /// right after resuming and yield zero account-bearing events.
+    @Test(.timeLimit(.minutes(2)))
+    func initialSubscriberSuspendedDuringSignOutNeverReceivesAccountMetadata() async throws {
+        final class OneShotGate: Sendable {
+            private struct State {
+                var signaled = false
+                var waiters: [CheckedContinuation<Void, Never>] = []
+            }
+            private let state = Mutex(State())
+            func signal() {
+                let pending = state.withLock { s -> [CheckedContinuation<Void, Never>] in
+                    guard !s.signaled else { return [] }
+                    s.signaled = true
+                    let w = s.waiters
+                    s.waiters = []
+                    return w
+                }
+                for w in pending { w.resume() }
+            }
+            func wait() async {
+                let already = state.withLock { $0.signaled }
+                if already { return }
+                await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
+                    let resumeNow = state.withLock { s -> Bool in
+                        if s.signaled { return true }
+                        s.waiters.append(c)
+                        return false
+                    }
+                    if resumeNow { c.resume() }
+                }
+            }
+        }
+
+        final class EventRecorder: Sendable {
+            private let events = Mutex<[MessagesBackendEvent]>([])
+            func append(_ event: MessagesBackendEvent) { events.withLock { $0.append(event) } }
+            func snapshot() -> [MessagesBackendEvent] { events.withLock { $0 } }
+        }
+
+        defer {
+            FileRead.FaultSeam.clearAll()
+            SecretRead.FaultSeam.clearAll()
+        }
+
+        let phaseServer = FakeServer()
+        let anaDir = FileManager.default.temporaryDirectory
+            .appending(path: "plain-r16-d-subscriber-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: anaDir) }
+
+        let anaSecrets = InMemorySecretStore()
+        let anaCloud = InMemorySecretStore()
+        let benSecrets = InMemorySecretStore()
+        let benCloud = InMemorySecretStore()
+
+        let initial = await TestDevice.make(
+            transport: phaseServer, baseURL: Self.base, secret: "x", secrets: anaSecrets,
+            directory: anaDir, cloud: anaCloud, keyWait: 0.1
+        )
+        let ben = await TestDevice.make(
+            transport: phaseServer, baseURL: Self.base, secret: "x", secrets: benSecrets,
+            cloud: benCloud, keyWait: 0.1
+        )
+        try await initial.signUp(name: "ana", handle: "ana")
+        try await ben.signUp(name: "ben", handle: "ben")
+        await initial.engine.setActive(true)
+        await ben.engine.setActive(true)
+        try await eventually("Ana and Ben connected") {
+            let aReady = await initial.probe.account.isReady
+            let aConn = await initial.probe.connection
+            let bReady = await ben.probe.account.isReady
+            let bConn = await ben.probe.connection
+            return aReady && aConn == .connected && bReady && bConn == .connected
+        }
+
+        try await initial.engine.setProfile(MessagesProfile(name: "Ana Secret Name"))
+        let anaIDString = await initial.accountID
+        let conversation = try await ben.engine.openConversation(withAccount: anaIDString)
+        let sentID = await ben.send("Private DM preview", in: conversation)
+        #expect(!sentID.isEmpty)
+        try await eventually("Ana has Ben's DM") {
+            let texts = await initial.texts(in: conversation)
+            return texts.contains("Private DM preview")
+        }
+
+        // Seed a pending comment delete row so `commentsDeletingForSubscriber()` reads a non-empty set.
+        let pendingCommentID = UUID()
+        let initialStoreOpt = await initial.engine.store
+        let initialStore = try #require(initialStoreOpt)
+        try await initialStore.write { db in
+            try db.execute(
+                sql: "INSERT OR IGNORE INTO comment_retraction (comment_id, host, tapped_at) VALUES (?, 'example.com', 1)",
+                arguments: [pendingCommentID.uuidString.lowercased()]
+            )
+        }
+
+        try await initial.engine.closeForTest()
+        await initial.engine.closeStore()
+        await initial.probe.stop()
+        try await ben.engine.closeForTest()
+        await ben.probe.stop()
+
+        // Construct a fresh engine without attaching `Probe`, so `commentsDeletingKnown == nil` when
+        // our test subscriber subscribes after `boot()`.
+        let store: any SecretStore = SyncedSecretStore(local: anaSecrets, cloud: anaCloud)
+        var config = MessagesEngineConfiguration(
+            server: .dev, directory: anaDir, clientHeader: "ios/1/1", secrets: store,
+            transport: phaseServer, devAuthSecret: "x"
+        )
+        config.accountKeyWait = 0.1
+        config.accountKeyPoll = 0.05
+        config.enrollRetryDelay = nil
+        config.historyUploadDelay = 0.02
+        config.baseURL = Self.base
+        let engine = MessagesEngine(config)
+        await engine.boot()
+        let stateAtBoot = await engine.accountState
+        #expect(stateAtBoot.isReady)
+
+        let entered = OneShotGate()
+        let release = OneShotGate()
+        let fired = Flag()
+        await engine.setCommentsDeletingAfterRead {
+            guard !fired.isSet else { return }
+            fired.set()
+            entered.signal()
+            await release.wait()
+        }
+
+        let recorder = EventRecorder()
+        let stream = engine.events()
+        let collector = Task {
+            for await event in stream {
+                recorder.append(event)
+            }
+        }
+        defer { collector.cancel() }
+
+        try await within("initial subscriber pauses inside commentsDeletingAfterRead") {
+            await entered.wait()
+        }
+
+        // Defer Sign Out while the subscriber is suspended in `commentsDeletingForSubscriber()`.
+        let signOutsURL = anaDir.appending(path: PendingSignOuts.fileName)
+        FileRead.FaultSeam.fail(signOutsURL)
+        try await within("remember Sign Out while subscriber suspended") {
+            try await engine.signOut()
+        }
+        let quarantined = await engine.signOutQuarantined
+        #expect(quarantined == true)
+
+        // Wait until `applySignOutQuarantine`'s broadcast has landed, then capture its count so we
+        // wait specifically for `publishInitialState` to finish its post-release path to completion.
+        try await eventually("quarantine broadcast delivered before release") {
+            let emitted = recorder.snapshot()
+            return emitted.contains {
+                if case .joinedKey(false) = $0 { return true }
+                return false
+            }
+        }
+        let joinedKeyFalseBeforeRelease = recorder.snapshot().filter {
+            if case .joinedKey(false) = $0 { return true }
+            return false
+        }.count
+
+        // Release the suspended read and wait for `publishInitialState` to yield its final event.
+        release.signal()
+        try await eventually("publishInitialState finished its post-release quarantine snapshot") {
+            let count = recorder.snapshot().filter {
+                if case .joinedKey(false) = $0 { return true }
+                return false
+            }.count
+            return count > joinedKeyFalseBeforeRelease
+        }
+        try await Task.sleep(for: .milliseconds(50))
+        collector.cancel()
+
+        // Inspect EVERY emitted event: zero account-bearing metadata or content may ever appear.
+        let emitted = recorder.snapshot()
+        #expect(!emitted.isEmpty)
+        for event in emitted {
+            switch event {
+            case .account(let state):
+                #expect(state == .loading)
+            case .sessionAccountID(let id):
+                #expect(id == nil)
+            case .signInMethod(let method):
+                #expect(method == nil)
+            case .profile(let profile):
+                #expect(profile.name.isEmpty)
+                #expect(profile.photoJPEG == nil)
+                #expect(profile.needsName == false)
+            case .bannedRule(let rule):
+                #expect(rule == nil)
+            case .conversations(let list):
+                #expect(list.isEmpty)
+            case .requests(let list):
+                #expect(list.isEmpty)
+            case .friends(let list):
+                #expect(list.isEmpty)
+            case .blocked(let set):
+                #expect(set.isEmpty)
+            case .commentsDeleting(let ids):
+                #expect(ids.isEmpty)
+            case .photos(let dict):
+                #expect(dict.isEmpty)
+            case .photo(_, let file):
+                #expect(file == nil)
+            case .unsentCount(let count):
+                #expect(count == 0)
+            case .codeFingerprint(let fp):
+                #expect(fp == nil)
+            case .sessionEnd(let end):
+                #expect(end == nil)
+            case .joinedKey(let joined):
+                #expect(joined == false)
+            case .connection(let conn):
+                #expect(conn == .offline)
+            case .setupStep(let step):
+                #expect(step == .publishing)
+            case .typing(_, let people):
+                #expect(people.isEmpty)
+            case .pendingJoins(let joins):
+                #expect(joins.isEmpty)
+            case .joinCode(let code):
+                #expect(code == .idle)
+            case .joinAvailability(let avail):
+                #expect(avail == .none)
+            case .setupProblem(let problem):
+                #expect(problem == nil)
+            case .messagesCommitted, .messagesChanged, .transfer,
+                 .commentDeleteRefused, .commentDeleteConfirmed,
+                 .commentDeletesCancelled, .commentNameRemoved:
+                Issue.record("unexpected account-bearing event emitted while quarantined: \(event)")
+            }
+        }
+
+        try await engine.closeForTest()
+        await engine.closeStore()
+    }
+
+    /// Round 16, item 6: the single API token-attachment fence refuses authenticated requests locally
+    /// (`APIError.noLocalToken`) while `signOutQuarantined` unless `signOutRetry` is active; an
+    /// expired Sign Out flush task released after quarantine starts zero settings/history/profile
+    /// requests and keeps all local data intact until the foreground retry completes Sign Out.
+    @Test(.timeLimit(.minutes(2)))
+    func expiredSignOutFlushCannotStartRequestsAfterQuarantine() async throws {
+        defer {
+            FileRead.FaultSeam.clearAll()
+            SecretRead.FaultSeam.clearAll()
+            MessagesEngine.historyRecordSealerOverride = nil
+        }
+
+        let phaseServer = FakeServer()
+        let directory = FileManager.default.temporaryDirectory
+            .appending(path: "plain-r16-e-fence-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let secrets = InMemorySecretStore()
+        let cloud = InMemorySecretStore()
+        let initial = await TestDevice.make(
+            transport: phaseServer, baseURL: Self.base, secret: "x", secrets: secrets,
+            directory: directory, cloud: cloud, keyWait: 0.1, signOutFlushWait: 0.25
+        )
+        try await initial.signUp(name: "ana", handle: "ana")
+        let accountAString = await initial.accountID
+        let accountA = try #require(ID16(uuidString: accountAString))
+        let keysOpt = await initial.engine.accountDataKeys()
+        let keys = try #require(keysOpt)
+        let storeOpt = await initial.engine.store
+        let store = try #require(storeOpt)
+        try await initial.engine.closeForTest()
+
+        // Seed pending settings, a pending history_out row, and a saved pending profile on disk
+        // while the engine is idle so `flushBeforeSignOut()` is what starts all three.
+        let historyRecord = HistoryRecord.snapshot(.init(
+            conversation: ID16.random(),
+            seq: 1,
+            at: 1_750_000_000_000,
+            author: accountA,
+            client: ID16.random(),
+            json: Data(#"{"text":"FENCED_HISTORY_ROW"}"#.utf8)
+        ))
+        let recordPlain = try historyRecord.plaintext()
+        let recordID = keys.recordID(of: historyRecord)
+        try await store.write { db in
+            try MessagesEngine.keepSettings([.readReceipts(false)], in: db)
+            try db.execute(
+                sql: "INSERT INTO history_out (record_id, record, created_at) VALUES (?, ?, 1)",
+                arguments: [recordID, recordPlain]
+            )
+        }
+        await initial.engine.closeStore()
+        await initial.probe.stop()
+
+        let sessionURL = directory.appending(path: "session.json")
+        let storeURL = directory.appending(path: "messages.sqlite")
+        let intentURL = directory.appending(path: "pending-signout-intent")
+        var stored = try JSONDecoder().decode(StoredSession.self, from: Data(contentsOf: sessionURL))
+        stored.profileName = "Ana Pending Profile"
+        stored.profilePending = .saved
+        try JSONEncoder().encode(stored).write(to: sessionURL, options: [.atomic])
+
+        let device = await TestDevice.make(
+            transport: phaseServer, baseURL: Self.base, secret: "x", secrets: secrets,
+            directory: directory, cloud: cloud, keyWait: 0.1, signOutFlushWait: 0.25
+        )
+        await device.engine.boot()
+        let stateAtBoot = await device.engine.accountState
+        #expect(stateAtBoot.isReady)
+
+        // Hold `GET /v1/account/settings` past the 0.25s flush deadline, and force leftover
+        // collection to defer so Sign Out remembers the intent and enters quarantine.
+        await phaseServer.hold("GET /v1/account/settings")
+        MessagesEngine.historyRecordSealerOverride = { candidate in
+            if candidate == historyRecord {
+                throw CryptoKitError.underlyingCoreCryptoError(error: 1)
+            }
+            return try keys.sealRecord(candidate)
+        }
+
+        do {
+            try await within("signOut expires flush and defers on leftover collection") {
+                try await device.engine.signOut()
+            }
+        } catch {
+            await phaseServer.release("GET /v1/account/settings")
+            throw error
+        }
+
+        let quarantined = await device.engine.signOutQuarantined
+        let stateWhileQuarantined = await device.engine.accountState
+        let waitingSettings = await phaseServer.waitingCount("GET /v1/account/settings")
+        #expect(quarantined == true)
+        #expect(stateWhileQuarantined == .loading)
+        #expect(waitingSettings == 1)
+        #expect(FileManager.default.fileExists(atPath: intentURL.path))
+
+        let settingsPutsBefore = await phaseServer.exact("PUT /v1/account/settings")
+        let historyPostsBefore = await phaseServer.exact("POST /v1/history/records")
+        let profileGetsBefore = await phaseServer.exact("GET /v1/account/profile")
+        let profilePutsBefore = await phaseServer.exact("PUT /v1/account/profile")
+
+        // Release `GET /v1/account/settings`: the expired flush task must NOT start any settings
+        // PUT, history POST, or profile GET/PUT while quarantined, and must keep all local data.
+        await phaseServer.release("GET /v1/account/settings")
+        try await eventually("expired flush unwinds cleanly") {
+            await device.engine.loopsWorkEnded
+        }
+        try await Task.sleep(for: .milliseconds(100))
+
+        let settingsPutsAfterRelease = await phaseServer.exact("PUT /v1/account/settings")
+        let historyPostsAfterRelease = await phaseServer.exact("POST /v1/history/records")
+        let profileGetsAfterRelease = await phaseServer.exact("GET /v1/account/profile")
+        let profilePutsAfterRelease = await phaseServer.exact("PUT /v1/account/profile")
+        #expect(settingsPutsAfterRelease == settingsPutsBefore)
+        #expect(historyPostsAfterRelease == historyPostsBefore)
+        #expect(profileGetsAfterRelease == profileGetsBefore)
+        #expect(profilePutsAfterRelease == profilePutsBefore)
+
+        // All local pending data must remain intact after the local fence refusal.
+        let pendingSettingsAfterRelease = await device.engine.pendingSettings()
+        let profilePendingAfterRelease = await device.engine.session?.profilePending
+        let deviceStoreOpt = await device.engine.store
+        let deviceStore = try #require(deviceStoreOpt)
+        let historyRowsAfterRelease = try await deviceStore.read { db in
+            try Row.fetchAll(db, sql: "SELECT record_id FROM history_out").map { $0["record_id"] as Data }
+        }
+        #expect(pendingSettingsAfterRelease.contains(.readReceipts(false)))
+        #expect(profilePendingAfterRelease == .saved)
+        #expect(historyRowsAfterRelease == [recordID])
+
+        // Clear the leftover fault and foreground-activate: retry completes Sign Out and flushes.
+        MessagesEngine.historyRecordSealerOverride = nil
+        await device.engine.setActive(true)
+        try await eventually("foreground retry completes Sign Out") {
+            let engineState = await device.engine.accountState
+            let probeState = await device.probe.account
+            return engineState == .signedOut && probeState == .signedOut
+        }
+        let leaving = await device.engine.leavingTask
+        await leaving?.value
+        let signOutTask = await device.engine.signOutTask
+        await signOutTask?.value
+
+        let finalQuarantined = await device.engine.signOutQuarantined
+        let finalSignOuts = await phaseServer.exact("POST /v1/auth/sign-out")
+        let finalSettingsPuts = await phaseServer.exact("PUT /v1/account/settings")
+        let finalHistoryPosts = await phaseServer.exact("POST /v1/history/records")
+        let finalProfilePuts = await phaseServer.exact("PUT /v1/account/profile")
+        #expect(finalQuarantined == false)
+        #expect(finalSignOuts == 1)
+        #expect(finalSettingsPuts > settingsPutsBefore)
+        #expect(finalHistoryPosts > historyPostsBefore)
+        #expect(finalProfilePuts > profilePutsBefore)
+        #expect(!FileManager.default.fileExists(atPath: intentURL.path))
+        #expect(!FileManager.default.fileExists(atPath: sessionURL.path))
+        #expect(!FileManager.default.fileExists(atPath: storeURL.path))
+
+        try await device.engine.closeForTest()
+        await device.probe.stop()
     }
 }

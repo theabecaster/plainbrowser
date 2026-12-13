@@ -86,6 +86,8 @@ public struct MessagesSharedFiles: Sendable {
     public var settingUp: URL { root.appending(path: "setting-up") }
     /// What the Share extension heard from the server about the session (`MessagesSessionEndMark`).
     public var sessionEndMark: URL { root.appending(path: "session-ended") }
+    /// Locally requested Sign Out while shared-session invalidation is in progress or owed (`MessagesSignOutMark`).
+    public var signOutMark: URL { root.appending(path: "sign-out") }
     public var handoff: URL { root.appending(path: "Handoff", directoryHint: .isDirectory) }
 
     /// The snapshot, verified against the Keychain's snapshot key and the ids the session token
@@ -290,6 +292,99 @@ public struct MessagesSessionEndMark: Equatable, Sendable {
 
     public func write(to url: URL) throws {
         let f = File(v: Self.version, generation: generation, token_sha256: tokenHash.base64EncodedString(), ended: ended.rawValue)
+        let e = JSONEncoder()
+        e.outputFormatting = [.sortedKeys]
+        try DurableFile.publish(try e.encode(f), at: url)
+    }
+}
+
+/// `Messages/sign-out`: the app's word that Sign Out was requested locally and shared-session
+/// invalidation is in progress or owed (round 16, item 4). Only the app writes and deletes it;
+/// extensions read it via `readThreeWay` and refuse access while it applies or is unreadable.
+/// Generation `0` marks a sign-out recorded while `Messages/session` was unreadable and applies
+/// to any signed-in generation carrying the exact same token SHA-256. UTF-8 JSON, durable rename.
+public struct MessagesSignOutMark: Equatable, Sendable {
+    public static let version: UInt64 = 1
+
+    public var generation: UInt64
+    /// SHA-256 of the session token being signed out.
+    public var tokenHash: Data
+
+    public init(generation: UInt64, token: Data) {
+        self.init(generation: generation, tokenHash: Crypto.sha256(token).raw)
+    }
+
+    init(generation: UInt64, tokenHash: Data) {
+        self.generation = generation
+        self.tokenHash = tokenHash
+    }
+
+    private struct File: Codable {
+        var v: UInt64
+        var generation: UInt64
+        var token_sha256: String
+    }
+
+    /// Whether the mark is about this session and this token. A mark written while
+    /// `Messages/session` was unreadable carries generation `0` and applies to any signed-in
+    /// generation carrying the exact same token SHA-256.
+    public func applies(to session: MessagesSessionFile, token: Data?) -> Bool {
+        guard session.signedIn, let token else { return false }
+        guard session.generation == generation || generation == 0 else { return false }
+        return Crypto.sha256(token).raw == tokenHash
+    }
+
+    /// Three-way read of `Messages/sign-out` through `FileRead`.
+    public static func readThreeWay(_ url: URL) -> ThreeWayRead<MessagesSignOutMark> {
+        FileRead.read(at: url) { data in
+            let f = try JSONDecoder().decode(File.self, from: data)
+            guard f.v == version, let hash = Data(base64Encoded: f.token_sha256), hash.count == 32 else {
+                throw CocoaError(.fileReadCorruptFile)
+            }
+            return MessagesSignOutMark(generation: f.generation, tokenHash: hash)
+        }
+    }
+
+    public static func read(_ url: URL) -> MessagesSignOutMark? {
+        try? readThreeWay(url).valueOrAbsent()
+    }
+
+    /// Publishes the mark under `sign-out.lock`.
+    @discardableResult
+    public func publish(in files: MessagesSharedFiles) -> Bool {
+        Self.withLock(files) { (try? write(to: files.signOutMark)) != nil } ?? false
+    }
+
+    /// Removes the mark only if it is still `expected` (any mark when nil), under `sign-out.lock`.
+    @discardableResult
+    public static func remove(in files: MessagesSharedFiles, ifStill expected: MessagesSignOutMark?) -> Bool {
+        withLock(files) {
+            if let expected {
+                guard case .present(let current) = readThreeWay(files.signOutMark), current == expected else { return false }
+            }
+            return (try? FileRead.removeIfPresent(at: files.signOutMark)) != nil
+        } ?? false
+    }
+
+    /// Exclusive `flock` on `sign-out.lock`, bounded by `lockWait` (same rules as `MessagesSessionEndMark.withLock`).
+    static func withLock<T>(_ files: MessagesSharedFiles, wait: Duration = lockWait, _ body: () -> T) -> T? {
+        try? FileManager.default.createDirectory(at: files.root, withIntermediateDirectories: true)
+        let fd = open(files.signOutMark.path + ".lock", O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
+        guard fd >= 0 else { return nil }
+        defer { close(fd) }
+        let deadline = ContinuousClock.now + wait
+        while flock(fd, LOCK_EX | LOCK_NB) != 0 {
+            guard errno == EWOULDBLOCK || errno == EINTR, ContinuousClock.now < deadline else { return nil }
+            usleep(10_000)
+        }
+        defer { flock(fd, LOCK_UN) }
+        return body()
+    }
+
+    static let lockWait: Duration = .milliseconds(300)
+
+    public func write(to url: URL) throws {
+        let f = File(v: Self.version, generation: generation, token_sha256: tokenHash.base64EncodedString())
         let e = JSONEncoder()
         e.outputFormatting = [.sortedKeys]
         try DurableFile.publish(try e.encode(f), at: url)

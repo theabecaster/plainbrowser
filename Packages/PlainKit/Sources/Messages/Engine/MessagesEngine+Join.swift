@@ -208,7 +208,8 @@ extension MessagesEngine {
                 }
             }
             do {
-                let (data, status) = try await api.send(api.request("GET", "/v1/account/joins/mine/blob", token: token))
+                let blobRequest = try await api.request("GET", "/v1/account/joins/mine/blob", token: token)
+                let (data, status) = try await api.send(blobRequest)
                 guard joinCurrent(run) else { return }
                 if status == 200, let answer = try? Wire.decode(Wire.JoinBlob.self, from: data),
                    let join = joins.active.first(where: { $0.code.join.bytes == answer.joinID.data })
@@ -239,6 +240,7 @@ extension MessagesEngine {
             } catch {
                 guard joinCurrent(run) else { return }
                 switch error {
+                case .noLocalToken: return
                 case .transport: setJoinCode(.offline)
                 case .http(401, _, _, _), .http(_, "session_invalid", _, _), .http(_, "account_banned", _, _), .http(_, "upgrade_required", _, _):
                     // The sign-in ended: the account updates its state, and the code goes.

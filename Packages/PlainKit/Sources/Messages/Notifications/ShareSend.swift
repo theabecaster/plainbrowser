@@ -62,6 +62,14 @@ struct ShareSender: Sendable {
         case .unreadable:
             throw Refusal.failed(.needsPlain)
         }
+        switch MessagesSignOutMark.readThreeWay(files.signOutMark) {
+        case .present(let mark):
+            if mark.applies(to: session, token: token) { throw Refusal.failed(.signedOut) }
+        case .absent:
+            break
+        case .unreadable:
+            throw Refusal.failed(.needsPlain)
+        }
         if let ended = heard.ended(for: session, token: token) { throw Refusal.ended(ended) }
         switch MessagesSessionEndMark.readThreeWay(files.sessionEndMark) {
         case .present(let mark):
@@ -152,11 +160,15 @@ struct ShareSender: Sendable {
             }
             do { try await stillCurrent(session, token: token) } catch Refusal.ended(let ended) {
                 return .failure(refused(ended, session: session, token: token, open: open))
+            } catch Refusal.failed(.signedOut) {
+                open.removeBundle()
+                return .failure(.signedOut)
             } catch Refusal.failed(.needsPlain) {
                 return .failure(.needsPlain)
             } catch { continue }
             do {
-                let (data, _) = try await api.send(api.request("POST", "/v1/bundles", token: Base64URL.encode(token), body: body))
+                let request = try await api.request("POST", "/v1/bundles", token: Base64URL.encode(token), body: body)
+                let (data, _) = try await api.send(request)
                 guard let answer = try? Wire.decode(Wire.BundleResponse.self, from: data) else { return .failure(.offline) }
                 return .success(.init(seq: answer.seq, acceptedAt: answer.acceptedAt))
             } catch {

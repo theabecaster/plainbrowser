@@ -953,7 +953,15 @@ public struct ShareSession: Sendable {
     }
 
     public func state() -> State {
-        guard let session = MessagesSessionFile.read(environment.files.session), session.signedIn else { return .signedOut }
+        guard case .present(let session) = MessagesSessionFile.readThreeWay(environment.files.session),
+              session.signedIn
+        else { return .signedOut }
+        switch readSignOutMark(session) {
+        case .present(true), .unreadable:
+            return .signedOut
+        case .present(false), .absent:
+            break
+        }
         if let ended = ended(session) { return .ended(ended) }
         guard let snapshot = environment.files.snapshot(secrets: secrets, session: session) else { return .signedOut }
         return .ready(ShareTargets.all(snapshot).map { target in
@@ -961,6 +969,28 @@ public struct ShareSession: Sendable {
             target.session = session
             return target
         })
+    }
+
+    /// Three-way check of whether `Messages/sign-out` marks `session` as signed out locally:
+    /// `.present(true)` when a sign-out mark applies (or the session token is absent), `.present(false)`
+    /// when a stale mark belongs to another session/token, `.absent` when no mark exists, and
+    /// `.unreadable(error)` when the mark or Keychain `.session` cannot be read.
+    func readSignOutMark(_ session: MessagesSessionFile) -> ThreeWayRead<Bool> {
+        switch MessagesSignOutMark.readThreeWay(environment.files.signOutMark) {
+        case .absent:
+            return .absent
+        case .unreadable(let error):
+            return .unreadable(error)
+        case .present(let mark):
+            switch secrets.readThreeWay(.session) {
+            case .present(let raw):
+                return .present(mark.applies(to: session, token: raw))
+            case .absent:
+                return .present(true)
+            case .unreadable(let error):
+                return .unreadable(error)
+            }
+        }
     }
 
     /// Three-way check of whether `session` has ended: `.present(ended)` when confirmed ended,
@@ -1080,6 +1110,16 @@ public struct ShareSession: Sendable {
                 token = raw
             case .absent:
                 return .ended(.signedOut)
+            case .unreadable:
+                return .unreadable
+            }
+            switch MessagesSignOutMark.readThreeWay(environment.files.signOutMark) {
+            case .present(let mark):
+                if mark.applies(to: session, token: token) {
+                    return .ended(.signedOut)
+                }
+            case .absent:
+                break
             case .unreadable:
                 return .unreadable
             }
@@ -1368,6 +1408,16 @@ extension MessagesService {
             return 0
         case .unreadable:
             return 0
+        }
+        switch MessagesSignOutMark.readThreeWay(environment.files.signOutMark) {
+        case .absent:
+            break
+        case .unreadable:
+            return 0
+        case .present(let mark):
+            if mark.generation == session.generation || mark.generation == 0 {
+                return 0
+            }
         }
         guard let accountID = session.accountID, let deviceID = session.deviceID else {
             await store.pruneExpired(nowMs: now)

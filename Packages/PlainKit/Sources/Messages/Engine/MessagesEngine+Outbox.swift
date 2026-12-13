@@ -227,6 +227,7 @@ extension MessagesEngine {
                     case .offline: return .retry(after: nil)
                     case .cannotSend(let why): return .failed(why)
                     case .waitForKey(let accounts): return .waitForKey(accounts)
+                    case .stopped: return .stop
                     }
                 } catch { return .failed("seal") }
                 guard s.live, s.token == token else { return .stop }
@@ -250,6 +251,7 @@ extension MessagesEngine {
                 return .sent(seq: answer.seq, at: answer.acceptedAt, excluded: request.excluded)
             } catch {
                 guard s.live, s.token == token else { return .stop }
+                if case .noLocalToken = error { return .stop }
                 if error.isUnknownOutcome { return .retry(after: nil) }
                 let wire = error.wire
                 switch error.code ?? "" {
@@ -559,7 +561,7 @@ extension MessagesEngine {
 
     // MARK: Sealing (protocol §8 "Signing and sealing")
 
-    enum SealRefusal: Error { case offline, cannotSend(String), waitForKey([ID16]) }
+    enum SealRefusal: Error { case offline, cannotSend(String), waitForKey([ID16]), stopped }
 
     /// Builds the bundle of an item: the audience at the conversation's send state, one envelope
     /// per device, each signed by this device and sealed to that device's current prekey.
@@ -614,6 +616,7 @@ extension MessagesEngine {
             if trust[account] == nil { _ = await pin(of: account) }
             if trust[account] == nil || !fresh {
                 do { try await refreshDevices(account) } catch {
+                    if case .noLocalToken = error { throw SealRefusal.stopped }
                     if error.isUnknownOutcome { throw SealRefusal.offline }
                     if account == own.account { throw SealRefusal.cannotSend(error.code ?? "own_list") }
                 }
@@ -625,7 +628,10 @@ extension MessagesEngine {
         )
         if case .failure(let failure) = plan {
             let account: ID16 = switch failure { case .needList(let a), .needNewerList(let a): a }
-            do { try await refreshDevices(account) } catch { if error.isUnknownOutcome { throw SealRefusal.offline } }
+            do { try await refreshDevices(account) } catch {
+                if case .noLocalToken = error { throw SealRefusal.stopped }
+                if error.isUnknownOutcome { throw SealRefusal.offline }
+            }
             plan = AudiencePlanner.plan(
                 members: members, ownAccount: own.account, trust: { [trust] in trust[$0] },
                 offered: { [offered] account, device in offered[account]?.devices[device] }, nowMs: now

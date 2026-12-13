@@ -46,6 +46,8 @@ struct MessagesEngineConfiguration: Sendable {
     /// Typing's own waits (a signal's gap, a bubble's end): real time, apart from `sleep`, whose
     /// test double jumps the clock. Tests make it a short poll and move the clock themselves.
     var typingWait: @Sendable (TimeInterval) async -> Void = { try? await Task.sleep(for: .seconds($0)) }
+    /// How long Sign Out waits for its best-effort pre-erase flush (`FixedChoices`); tests shorten it.
+    var signOutFlushWait: TimeInterval = FixedChoices.messagesSignOutFlushWait
 }
 
 /// A signed prekey an enrollment sent, kept until the answer is known: when the answer was lost
@@ -220,6 +222,22 @@ actor MessagesEngine: MessagesBackend {
     /// Explicit, narrow bypass set only by the foreground Sign Out retry (`performPendingSignOutIntent`)
     /// so its flush and leftovers pass through session-work admission while `signOutQuarantined` is true.
     @TaskLocal static var signOutRetry = false
+    /// Scopes `signOutRetry` inside `flushBeforeSignOut` to the active wait window so a flush task
+    /// that outlives the deadline cannot start authenticated requests while quarantined (round 16, item 6).
+    @TaskLocal static var signOutRetryFlushID: UUID?
+
+    var allowsSignOutRetry: Bool {
+        guard Self.signOutRetry else { return false }
+        if let flushID = Self.signOutRetryFlushID {
+            return activeSignOutRetryFlushes.contains(flushID)
+        }
+        return true
+    }
+
+    /// Single structural predicate for `MessagesAPI.refusesToken` (round 16, item 6).
+    func refusesAuthenticatedRequest() -> Bool {
+        signOutQuarantined && !allowsSignOutRetry
+    }
 
     var scope: AccountSession? {
         guard let bound = Self.bound else { return current }
@@ -232,34 +250,34 @@ actor MessagesEngine: MessagesBackend {
     /// Runs `body` bound to the current session and throws `.notSignedIn` if the session retired
     /// before `body` returned (design §13 [r24]) or is quarantined for a remembered Sign Out.
     func withSession<T>(_ body: () async throws -> T) async throws -> T {
-        guard !signOutQuarantined || Self.signOutRetry else { throw MessagesError.notSignedIn }
+        guard !refusesAuthenticatedRequest() else { throw MessagesError.notSignedIn }
         let key = Self.bound ?? current.key
         let value = try await Self.$bound.withValue(key) { try await body() }
-        guard current.key == key, current.live, !signOutQuarantined || Self.signOutRetry else { throw MessagesError.notSignedIn }
+        guard current.key == key, current.live, !refusesAuthenticatedRequest() else { throw MessagesError.notSignedIn }
         return value
     }
 
     /// Non-throwing variant of `withSession`: returns `orElse` if the bound session retired
     /// or is quarantined for a remembered Sign Out.
     func withSession<T>(orElse fallback: T, _ body: () async -> T) async -> T {
-        guard !signOutQuarantined || Self.signOutRetry else { return fallback }
+        guard !refusesAuthenticatedRequest() else { return fallback }
         let key = Self.bound ?? current.key
         let value = await Self.$bound.withValue(key) { await body() }
-        guard current.key == key, current.live, !signOutQuarantined || Self.signOutRetry else { return fallback }
+        guard current.key == key, current.live, !refusesAuthenticatedRequest() else { return fallback }
         return value
     }
 
     /// Typed-throws variant of `withSession`: throws `orThrow` if the bound session retired
     /// or is quarantined for a remembered Sign Out.
     func withSession<T, E: Error>(orThrow retired: E, _ body: () async throws(E) -> T) async throws(E) -> T {
-        guard !signOutQuarantined || Self.signOutRetry else { throw retired }
+        guard !refusesAuthenticatedRequest() else { throw retired }
         let key = Self.bound ?? current.key
         let result: Result<T, E> = await Self.$bound.withValue(key) {
             do throws(E) { return .success(try await body()) } catch { return .failure(error) }
         }
         switch result {
         case .success(let value):
-            guard current.key == key, current.live, !signOutQuarantined || Self.signOutRetry else { throw retired }
+            guard current.key == key, current.live, !refusesAuthenticatedRequest() else { throw retired }
             return value
         case .failure(let error):
             throw error
@@ -269,7 +287,7 @@ actor MessagesEngine: MessagesBackend {
     /// Runs a session-replacing operation bound to the current key; accepts the successor key
     /// returned by `body` (design §14 [r36]). Refuses while quarantined unless inside `signOutRetry`.
     func withReplacingSession(_ body: () async throws -> SessionKey) async throws {
-        guard !signOutQuarantined || Self.signOutRetry else { throw MessagesError.notSignedIn }
+        guard !refusesAuthenticatedRequest() else { throw MessagesError.notSignedIn }
         let key = Self.bound ?? current.key
         let successor = try await Self.$bound.withValue(key) { try await body() }
         guard current.key == successor, current.live else { throw MessagesError.notSignedIn }
@@ -279,7 +297,7 @@ actor MessagesEngine: MessagesBackend {
     /// once otherwise. Escaping callbacks (progress handlers, timers, delegates) enter through
     /// this (design §2 [r7]). Refuses while quarantined unless inside `signOutRetry`.
     func inSession(_ key: SessionKey?, _ body: @Sendable () async -> Void) async {
-        guard let key, current.key == key, current.live, !signOutQuarantined || Self.signOutRetry else { return }
+        guard let key, current.key == key, current.live, !refusesAuthenticatedRequest() else { return }
         await Self.$bound.withValue(key) { await body() }
     }
 
@@ -308,9 +326,6 @@ actor MessagesEngine: MessagesBackend {
         pendingFolderEraseUnreadable = false
         localFilesUnreadable = false
         pendingSignOutsUnreadable = false
-        if unresolvedSignOutIntent != nil, unresolvedSignOutIntent?.originKey != new.key {
-            unresolvedSignOutIntent = nil
-        }
         Self.$bound.withValue(new.key) {
             emitSignOutQuarantined()
             for conversation in shownTyping { emit(.typing(conversationID: conversation.uuidString, people: [])) }
@@ -368,6 +383,10 @@ actor MessagesEngine: MessagesBackend {
     /// unfinished delete cleanup and store-open gating are exercised (F5, design §13 [r31]).
     var storeFileRemoveFails = false
     func setStoreFileRemoveFails(_ value: Bool) { storeFileRemoveFails = value }
+    /// Tests: fails the next `n` calls to `openStore` (0 = normal opens) so transient store-open
+    /// recovery during foreground Sign Out retry is exercised (round 16, item 1). // test seam
+    var storeOpenFailuresRemaining = 0 // test seam
+    func setStoreOpenFailuresRemaining(_ count: Int) { storeOpenFailuresRemaining = count } // test seam
     /// Tests: removing `profile-photo.jpg` fails, so cross-account profile-photo clearance and
     /// adoption blocking are exercised (A5).
     var profilePhotoRemoveFails = false
@@ -1122,10 +1141,6 @@ actor MessagesEngine: MessagesBackend {
     /// failure): stored durably in `pending-signout-intent` and cleared only after durable removal
     /// succeeds (round 6, Q2/Q3; round 14, B1).
     var cachedPendingSignOutIntent: PendingSignOutIntent? = nil
-    /// Unresolved-owner explicit Sign Out intent remembered when `session.json` or a legacy
-    /// session's Keychain `.session` item could not be read at Sign Out (round 15, item 5).
-    /// Tied to the originating `SessionKey` generation (plus account/token id when known).
-    var unresolvedSignOutIntent: UnresolvedSignOutIntent? = nil
     /// In-memory mirror of `pending-signout-intent` when there is no folder (tests).
     var memoryPendingSignOutIntent: PendingSignOutIntent? = nil
     /// True when a durable removal of `pending-signout-intent` failed and must be retried on the
@@ -1137,6 +1152,24 @@ actor MessagesEngine: MessagesBackend {
     /// True when reading or decoding `pending-signout-intent` failed at boot: fail closed in
     /// `.loading` and retry in `reconcileSessionItem()`.
     var pendingSignOutIntentUnreadable = false
+    /// Outstanding shared-session invalidation steps owed after a remembered Sign Out or erase
+    /// (round 16, item 4). Retried at every activation and launch until all parts succeed.
+    struct SharedSignOutInvalidation: Equatable, Sendable {
+        var tokenRaw: Data?
+        var knownGeneration: UInt64?
+        var signOutMarkNeedsPublish: Bool
+        var sessionFileNeedsWrite: Bool
+        var trustSnapshotNeedsRemoval: Bool
+
+        var isComplete: Bool {
+            !signOutMarkNeedsPublish && !sessionFileNeedsWrite && !trustSnapshotNeedsRemoval
+        }
+    }
+
+    var sharedSignOutInvalidation: SharedSignOutInvalidation? = nil
+    /// Active foreground Sign Out retry flushes (`flushBeforeSignOut`) currently within their wait
+    /// window so only live retry flushes pass the API token fence (round 16, item 6).
+    var activeSignOutRetryFlushes: Set<UUID> = []
     /// In-flight completion task for a remembered Sign Out intent so concurrent retries share one
     /// pass without re-entering `reconcileSessionItem()`.
     var pendingSignOutIntentTask: Task<Void, Never>?
@@ -1571,14 +1604,32 @@ actor MessagesEngine: MessagesBackend {
         try? FileManager.default.removeItem(at: scratchFolder)
     }
 
+    private final class WeakEngineBox: Sendable {
+        struct Weak: @unchecked Sendable {
+            weak var engine: MessagesEngine?
+        }
+        let ref = Mutex(Weak())
+    }
+
     init(_ config: MessagesEngineConfiguration) {
         self.config = config
         apiBaseURL = config.baseURL ?? config.server.apiBaseURL
         let id = UUID()
         engineID = id
         clientHeader = config.clientHeader
-        api = MessagesAPI(baseURL: config.baseURL ?? config.server.apiBaseURL, clientHeader: config.clientHeader, transport: config.transport)
+        let engineBox = WeakEngineBox()
+        api = MessagesAPI(
+            baseURL: config.baseURL ?? config.server.apiBaseURL,
+            clientHeader: config.clientHeader,
+            transport: config.transport,
+            refusesToken: {
+                let engine = engineBox.ref.withLock { $0.engine }
+                guard let engine else { return true }
+                return await engine.refusesAuthenticatedRequest()
+            }
+        )
         current = AccountSession(key: SessionKey(engine: id, generation: 0))
+        engineBox.ref.withLock { $0.engine = self }
     }
 
     var nowMs: UInt64 { config.now() }
@@ -1638,6 +1689,9 @@ actor MessagesEngine: MessagesBackend {
         let published = await withSession(orElse: false) {
             // Pending Deletes before the account: no comment screen reads a thread without them.
             let deleting = await commentsDeletingForSubscriber()
+            // Re-check bound session and quarantine right after suspension before yielding any
+            // account-bearing event (round 16, item 5).
+            guard let s = scope, s.live, !refusesAuthenticatedRequest() else { return false }
             if let deleting { continuation.yield(.commentsDeleting(deleting)) }
             continuation.yield(.account(accountState))
             continuation.yield(.sessionAccountID(session?.accountID))
@@ -2021,11 +2075,7 @@ actor MessagesEngine: MessagesBackend {
         if let running = reconcileTask {
             await running.value
         }
-        if !duringBoot, unresolvedSignOutIntent != nil, !unresolvedSignOutIntentMatchesCurrent {
-            unresolvedSignOutIntent = nil
-            emitSignOutQuarantined()
-        }
-        if !duringBoot, !hasUnresolvedSignOutState, unresolvedSignOutIntent == nil,
+        if !duringBoot, !hasUnresolvedSignOutState,
            pendingSignOutIntentClearOwed || (cachedPendingSignOutIntent != nil && !pendingSignOutIntentMatchesCurrent)
         {
             _ = clearPendingSignOutIntent()
@@ -2034,7 +2084,7 @@ actor MessagesEngine: MessagesBackend {
         guard duringBoot || sessionFileUnreadable || sessionItemUnreadable || deviceKeyUnreadable
             || storeOpenUnreadable || pendingDeletesUnreadable || pendingFolderEraseUnreadable
             || localFilesUnreadable || pendingSignOutsUnreadable || pendingSignOutIntentUnreadable
-            || unresolvedSignOutIntent != nil
+            || sharedSignOutInvalidation != nil
             || (finishPendingSignOut && signOutQuarantined && pendingSignOutIntentTask == nil)
         else { return }
         let task = MessagesEngine.$bound.withValue(nil) {
@@ -2045,7 +2095,10 @@ actor MessagesEngine: MessagesBackend {
         reconcileTask = task
         await task.value
         if reconcileTask == task { reconcileTask = nil }
-        if finishPendingSignOut, signOutQuarantined, pendingSignOutIntentTask == nil, !hasUnresolvedSignOutState, current.stored != nil {
+        if sharedSignOutInvalidation != nil, current.stored == nil || signOutQuarantined {
+            retrySharedSignOutInvalidation()
+        }
+        if finishPendingSignOut, signOutQuarantined, pendingSignOutIntentTask == nil, !hasUnresolvedSignOutPreStoreState, current.stored != nil {
             await finishPendingSignOutIntent()
         }
     }
@@ -2162,10 +2215,6 @@ actor MessagesEngine: MessagesBackend {
             deviceKeyUnreadable = false
             storeOpenUnreadable = false
             pendingSignOutsUnreadable = false
-            if unresolvedSignOutIntent != nil {
-                unresolvedSignOutIntent = nil
-                emitSignOutQuarantined()
-            }
             if pendingSignOutIntentClearOwed
                 || (cachedPendingSignOutIntent != nil && !pendingSignOutIntentMatchesCurrent)
             {
@@ -2193,12 +2242,11 @@ actor MessagesEngine: MessagesBackend {
             deviceKeyUnreadable = false
             storeOpenUnreadable = false
             pendingSignOutsUnreadable = false
-            if unresolvedSignOutIntent != nil {
-                unresolvedSignOutIntent = nil
-                emitSignOutQuarantined()
-            }
             if cachedPendingSignOutIntent != nil || pendingSignOutIntentClearOwed {
                 _ = clearPendingSignOutIntent()
+            }
+            if sharedSignOutInvalidation != nil {
+                retrySharedSignOutInvalidation()
             }
             if wasUnreadable, current.key == startKey, current.live {
                 Self.$bound.withValue(current.key) { emitAccount() }
@@ -2210,15 +2258,6 @@ actor MessagesEngine: MessagesBackend {
             // Keychain could not be read: standing is unknown, not ended (F2). Keep `token` nil
             // without marking `session.invalid` or dropping the join checkpoint.
             sessionItemUnreadable = true
-            if let unresolved = unresolvedSignOutIntent {
-                let sameKey = unresolved.originKey == current.key
-                let sameAccount = unresolved.accountID == nil || current.stored?.accountID == unresolved.accountID
-                let sameToken = unresolved.tokenID == nil || current.stored?.tokenID == nil || current.stored?.tokenID == unresolved.tokenID
-                if !sameKey || !sameAccount || !sameToken {
-                    unresolvedSignOutIntent = nil
-                    emitSignOutQuarantined()
-                }
-            }
             if signOutQuarantined {
                 applySignOutQuarantine(for: current.key)
                 return
@@ -2300,32 +2339,6 @@ actor MessagesEngine: MessagesBackend {
                 }
                 current.stored?.invalid = true
             }
-            // Resolve any unresolved-owner Sign Out intent once reads recover (round 15, item 5):
-            // bind to the owner if it is the same session generation/account/token, otherwise drop
-            // it with no action so a successor session is never signed out.
-            if let unresolved = unresolvedSignOutIntent {
-                let sameKey = unresolved.originKey == current.key
-                let sameAccount = unresolved.accountID == nil || current.stored?.accountID == unresolved.accountID
-                let recoveredTokenID = raw.flatMap(AccountLifecycle.tokenID(of:))?.hex ?? current.stored?.tokenID
-                let sameToken = unresolved.tokenID == nil || recoveredTokenID == unresolved.tokenID
-                if !sameKey || !sameAccount || !sameToken {
-                    unresolvedSignOutIntent = nil
-                    emitSignOutQuarantined()
-                } else {
-                    switch currentSignOutIntentOwnerThreeWay() {
-                    case .owned(let owner):
-                        unresolvedSignOutIntent = nil
-                        rememberPendingSignOutIntent(owner)
-                    case .absent:
-                        if current.stored == nil {
-                            unresolvedSignOutIntent = nil
-                            emitSignOutQuarantined()
-                        }
-                    case .unreadable:
-                        break
-                    }
-                }
-            }
             // Remove any stale Sign Out intent belonging to another account or retired session (or
             // an earlier failed removal) with no other action on the current session (round 14, B1).
             if pendingSignOutIntentClearOwed
@@ -2372,6 +2385,8 @@ actor MessagesEngine: MessagesBackend {
         guard let stored = current.stored, let account = ID16(uuidString: stored.accountID),
               let device = stored.deviceID.flatMap(ID16.init(uuidString:))
         else {
+            deviceKeyUnreadable = false
+            storeOpenUnreadable = false
             current.stored?.enrolled = false
             return
         }
@@ -2387,6 +2402,7 @@ actor MessagesEngine: MessagesBackend {
             return
         }
         guard let key else {
+            storeOpenUnreadable = false
             current.stored?.enrolled = false
             return
         }
@@ -2409,6 +2425,7 @@ actor MessagesEngine: MessagesBackend {
                 Self.log.error("store belongs to another account; refusing open")
                 current.provisionalStores.removeAll { $0 === raw }
                 raw.close()
+                storeOpenUnreadable = false
                 current.stored?.enrolled = false
                 return
             }
@@ -2435,6 +2452,7 @@ actor MessagesEngine: MessagesBackend {
             Self.logFailure("messages.storeOpen", error)
             if current.key == bootKey, current.live {
                 if let messagesError = error as? MessagesError, messagesError == .server(code: "store_account_mismatch") {
+                    storeOpenUnreadable = false
                     current.stored?.enrolled = false
                 } else {
                     storeOpenUnreadable = true
@@ -2452,6 +2470,7 @@ actor MessagesEngine: MessagesBackend {
             current.provisionalStores = []
             for opened in provisional { opened.close() }
             _ = removeStoreFiles(expected: expected)
+            storeOpenUnreadable = false
             current.stored?.enrolled = false
             Self.$bound.withValue(expected) { saveSession() }
         }
@@ -2462,6 +2481,10 @@ actor MessagesEngine: MessagesBackend {
         // (design §7 F5, §13 [r31], C6/A5).
         if hasPendingFolderErase() {
             throw MessagesError.server(code: "keychain")
+        }
+        if storeOpenFailuresRemaining > 0 {
+            storeOpenFailuresRemaining -= 1
+            throw CocoaError(.fileReadUnknown)
         }
         let opened: MessagesStore
         if let directory = config.directory {
@@ -2524,8 +2547,13 @@ actor MessagesEngine: MessagesBackend {
         await boot()
         active = value
         if value {
-            if wasBooted || hasUnresolvedSignOutState || cachedPendingSignOutIntent != nil || pendingSignOutIntentClearOwed || unresolvedSignOutIntent != nil {
+            if wasBooted || hasUnresolvedSignOutState || cachedPendingSignOutIntent != nil
+                || pendingSignOutIntentClearOwed || sharedSignOutInvalidation != nil
+            {
                 await reconcileSessionItem(finishPendingSignOut: true)
+            }
+            if sharedSignOutInvalidation != nil, current.stored == nil || signOutQuarantined {
+                retrySharedSignOutInvalidation()
             }
             // A sign-out the server never heard of, then the start's owed clean-up and ended-token
             // status checks (review M15, N15, auth §7.8), run in order so the pending retry and
@@ -2577,6 +2605,15 @@ actor MessagesEngine: MessagesBackend {
     var hasUnreadableBootState: Bool {
         sessionFileUnreadable || deviceKeyUnreadable || storeOpenUnreadable
             || pendingDeletesUnreadable || pendingFolderEraseUnreadable || localFilesUnreadable
+            || pendingSignOutsUnreadable || pendingSignOutIntentUnreadable
+    }
+
+    /// Pre-store boot ownership and pending-sign-out readability state: excludes `deviceKeyUnreadable`
+    /// and `storeOpenUnreadable` so the foreground Sign Out retry can re-attempt `openEnrolledStore()`
+    /// under `signOutRetry` before evaluating the full readable-state predicate (round 16, item 1).
+    var hasUnresolvedSignOutPreStoreState: Bool {
+        sessionFileUnreadable || sessionItemUnreadable || pendingDeletesUnreadable
+            || pendingFolderEraseUnreadable || localFilesUnreadable
             || pendingSignOutsUnreadable || pendingSignOutIntentUnreadable
     }
 
@@ -2961,10 +2998,10 @@ actor MessagesEngine: MessagesBackend {
         let wasBooted = bootCompleted
         await boot()
         if wasBooted || hasUnreadableBootState { await reconcileSessionItem() }
-        guard !signOutQuarantined || Self.signOutRetry else { return nil }
+        guard !refusesAuthenticatedRequest() else { return nil }
         let key = CommentRequestAccount.sessionKey ?? Self.bound ?? current.key
         return Self.$bound.withValue(key) {
-            guard !signOutQuarantined || Self.signOutRetry else { return nil }
+            guard !refusesAuthenticatedRequest() else { return nil }
             guard let s = scope, let stored = s.stored, !stored.invalid, let token = s.token else { return nil }
             if let requiredKey = CommentRequestAccount.sessionKey, s.key != requiredKey { return nil }
             return (key, token)
@@ -2975,10 +3012,10 @@ actor MessagesEngine: MessagesBackend {
         let wasBooted = bootCompleted
         await boot()
         if wasBooted || hasUnreadableBootState { await reconcileSessionItem() }
-        guard !signOutQuarantined || Self.signOutRetry else { return nil }
+        guard !refusesAuthenticatedRequest() else { return nil }
         let key = CommentRequestAccount.sessionKey ?? Self.bound ?? current.key
         return Self.$bound.withValue(key) {
-            guard !signOutQuarantined || Self.signOutRetry else { return nil }
+            guard !refusesAuthenticatedRequest() else { return nil }
             guard let s = scope, let stored = s.stored, stored.enrolled, !stored.invalid, let token = s.token else { return nil }
             // A request bound to a session (comment mentions' post) is signed only as that session,
             // including when no store exists or after a same-store session replacement (M2).
@@ -2989,7 +3026,7 @@ actor MessagesEngine: MessagesBackend {
     }
 
     private func isSessionLive(_ key: SessionKey) -> Bool {
-        current.key == key && current.live && (!signOutQuarantined || Self.signOutRetry)
+        current.key == key && current.live && !refusesAuthenticatedRequest()
     }
 }
 

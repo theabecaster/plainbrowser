@@ -811,7 +811,9 @@ extension MessagesEngine {
             // the originating session's handler BEFORE mapping to transfer outcomes (C3/A3, hole 1).
             // Signed bucket PUT responses above throw `UploadError` directly and never land here.
             let sessionHandled = handleBestEffortSessionError(error, session: sessionKey, token: token)
-            if sessionHandled || !s.live {
+            let localRefusal: Bool
+            if case .noLocalToken = error { localRefusal = true } else { localRefusal = false }
+            if sessionHandled || localRefusal || !s.live {
                 if s.live, let releaseStore = s.store, startStore.sameLease(releaseStore) {
                     await releaseStore.attempt("messages.stopUpload") { db -> Void in
                         try db.execute(
@@ -1369,7 +1371,9 @@ extension MessagesEngine {
                 // Route authenticated download-API refusals through the originating session's
                 // handler BEFORE mapping to transfer outcomes (C3/A3, hole 1).
                 let sessionHandled = handleBestEffortSessionError(error, session: sessionKey, token: token)
-                if sessionHandled || !s.live {
+                let localRefusal: Bool
+                if case .noLocalToken = error { localRefusal = true } else { localRefusal = false }
+                if sessionHandled || localRefusal || !s.live {
                     await releaseClaim()
                     return
                 }

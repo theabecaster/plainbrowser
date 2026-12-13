@@ -91,7 +91,12 @@ extension MessagesEngine {
             // HTTP 200 can only clear obligations that already existed when this connect started,
             // never a newer bare 401 that arrived while this connect was in flight (C2/A4).
             let connectRevocationSeq = connectSession.revocationSeq
-            var request = api.request("GET", "/v1/events?after=\(cursor)", token: token)
+            var request: URLRequest
+            do {
+                request = try await api.request("GET", "/v1/events?after=\(cursor)", token: token)
+            } catch {
+                break
+            }
             request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
             request.setValue(String(cursor), forHTTPHeaderField: "Last-Event-ID")
             var openedAt: UInt64?

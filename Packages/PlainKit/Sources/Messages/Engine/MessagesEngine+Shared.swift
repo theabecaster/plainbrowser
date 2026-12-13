@@ -12,49 +12,175 @@ extension MessagesEngine: HandoffOutbox {
     /// "Sign in again" or why), but the file says so (`ended`), so the Share extension stops
     /// offering to send. Only `ended` changing keeps the generation: what the extension saved
     /// waits for the account (a ban can be lifted) rather than being dropped.
-    func writeSessionFile(signedIn: Bool) {
-        guard let s = scope, let files = config.shared else { return }
-        if signedIn, signOutQuarantined { return }
+    @discardableResult
+    func writeSessionFile(signedIn: Bool) -> Bool {
+        guard let s = scope, let files = config.shared else { return true }
+        if signedIn, signOutQuarantined { return false }
         let previous: MessagesSessionFile?
         do {
             previous = try MessagesSessionFile.readChecked(files.session)
         } catch {
             Self.logFailure("messages.sessionFile", error)
-            return
+            return false
         }
         let account = signedIn ? own?.account : nil, device = signedIn ? own?.device : nil
         let ended = signedIn ? sharedEnded : nil
         let same = previous.map { $0.signedIn == signedIn && $0.accountID == account && $0.deviceID == device } ?? false
         if same, previous?.ended == ended {
             s.sharedGeneration = signedIn ? previous?.generation : nil
-            if !signedIn {
-                try? FileManager.default.removeItem(at: files.trustSnapshot)
-                try? FileManager.default.removeItem(at: files.avatars)
-                snapshotInputs = nil
-                snapshotForced = false
+            if signedIn {
+                sharedSignOutInvalidation = nil
+            } else {
+                MessagesSignOutMark.remove(in: files, ifStill: nil)
+                _ = removeSharedTrustSnapshot(in: files)
             }
-            return
+            return true
         }
         let generation = same ? previous?.generation ?? 0 : (previous?.generation ?? 0) + 1
         let file = MessagesSessionFile(signedIn: signedIn, generation: generation, accountID: account, deviceID: device, ended: ended)
+        var wrote = false
         do {
             if sessionFileWriteFails { throw DurableFile.Failure.io(EIO) }
             try file.write(to: files.session)
+            wrote = true
             s.sharedGeneration = signedIn ? generation : nil
+            if signedIn {
+                sharedSignOutInvalidation = nil
+            }
             // A new sign-in, a sign-out, or this session's end now in the file: the extension's
             // mark has said what it had to. Kept when the file could not say it.
             if !same || ended != nil { MessagesSessionEndMark.remove(in: files, ifStill: nil) }
+            if !same || !signedIn { MessagesSignOutMark.remove(in: files, ifStill: nil) }
         } catch {
             Self.logFailure("messages.sessionFile", error)
         }
         if !signedIn {
             s.sharedGeneration = nil
             // Sign Out and Delete Account delete the snapshot with the keys (plan §8).
-            try? FileManager.default.removeItem(at: files.trustSnapshot)
-            try? FileManager.default.removeItem(at: files.avatars)
-            snapshotInputs = nil
-            snapshotForced = false
+            _ = removeSharedTrustSnapshot(in: files)
         }
+        return wrote
+    }
+
+    /// Removes the shared trust snapshot and avatars through `FileRead`, returning `true` only
+    /// when both are confirmed absent afterwards (round 16, item 4).
+    @discardableResult
+    func removeSharedTrustSnapshot(in files: MessagesSharedFiles) -> Bool {
+        snapshotInputs = nil
+        snapshotForced = false
+        var ok = true
+        do {
+            try FileRead.removeIfPresent(at: files.trustSnapshot)
+        } catch {
+            Self.logFailure("messages.trustSnapshot", error)
+            ok = false
+        }
+        if case .absent = FileRead.stat(at: files.trustSnapshot) {
+            // Confirmed absent.
+        } else {
+            ok = false
+        }
+        do {
+            try FileRead.removeIfPresent(at: files.avatars)
+        } catch {
+            Self.logFailure("messages.trustSnapshot", error)
+            ok = false
+        }
+        if case .absent = FileRead.stat(at: files.avatars) {
+            // Confirmed absent.
+        } else {
+            ok = false
+        }
+        return ok
+    }
+
+    /// Fail-closed shared-session invalidation for a remembered explicit Sign Out or local erase
+    /// (round 16, item 4):
+    /// 1. Publish `MessagesSignOutMark` (`Messages/sign-out`) for the shared session.
+    /// 2. Write `Messages/session` as not signed in (`signedIn: false`).
+    /// 3. Remove `trust.snapshot` and `avatars`.
+    /// Any part that fails stays recorded in `sharedSignOutInvalidation` (and is re-derived from
+    /// `pending-signout-intent` at launch) and is retried at every activation and launch until it
+    /// succeeds.
+    func invalidateSharedSessionForSignOut(
+        tokenRaw: Data? = nil,
+        knownGeneration: UInt64? = nil,
+        fresh: Bool
+    ) {
+        guard let files = config.shared else {
+            sharedSignOutInvalidation = nil
+            return
+        }
+        let resolvedToken = tokenRaw
+            ?? current.token.flatMap(Base64URL.decode)
+            ?? (try? config.secrets.readThreeWay(.session).valueOrAbsent()).flatMap { $0 }
+            ?? sharedSignOutInvalidation?.tokenRaw
+        let resolvedGeneration = knownGeneration
+            ?? current.sharedGeneration
+            ?? sharedSignOutInvalidation?.knownGeneration
+        var obligation: SharedSignOutInvalidation
+        if fresh || sharedSignOutInvalidation == nil {
+            obligation = SharedSignOutInvalidation(
+                tokenRaw: resolvedToken,
+                knownGeneration: resolvedGeneration,
+                signOutMarkNeedsPublish: true,
+                sessionFileNeedsWrite: true,
+                trustSnapshotNeedsRemoval: true
+            )
+        } else {
+            obligation = sharedSignOutInvalidation!
+            if let resolvedToken { obligation.tokenRaw = resolvedToken }
+            if let resolvedGeneration { obligation.knownGeneration = resolvedGeneration }
+        }
+
+        if obligation.signOutMarkNeedsPublish || obligation.sessionFileNeedsWrite {
+            switch MessagesSessionFile.readThreeWay(files.session) {
+            case .present(let file) where file.signedIn:
+                obligation.knownGeneration = file.generation
+                if let raw = obligation.tokenRaw {
+                    let mark = MessagesSignOutMark(generation: file.generation, token: raw)
+                    obligation.signOutMarkNeedsPublish = !mark.publish(in: files)
+                } else {
+                    obligation.signOutMarkNeedsPublish = true
+                }
+            case .unreadable:
+                if let raw = obligation.tokenRaw {
+                    let mark = MessagesSignOutMark(generation: obligation.knownGeneration ?? 0, token: raw)
+                    obligation.signOutMarkNeedsPublish = !mark.publish(in: files)
+                } else {
+                    obligation.signOutMarkNeedsPublish = true
+                }
+            case .absent, .present:
+                obligation.signOutMarkNeedsPublish = false
+            }
+        }
+
+        if obligation.sessionFileNeedsWrite {
+            let wrote = Self.$bound.withValue(current.key) {
+                writeSessionFile(signedIn: false)
+            }
+            if wrote {
+                obligation.sessionFileNeedsWrite = false
+                obligation.signOutMarkNeedsPublish = false
+            }
+        }
+
+        if obligation.trustSnapshotNeedsRemoval {
+            let removed = Self.$bound.withValue(current.key) {
+                removeSharedTrustSnapshot(in: files)
+            }
+            if removed {
+                obligation.trustSnapshotNeedsRemoval = false
+            }
+        }
+
+        sharedSignOutInvalidation = obligation.isComplete ? nil : obligation
+    }
+
+    /// Retries any outstanding shared-session invalidation steps from `sharedSignOutInvalidation`.
+    func retrySharedSignOutInvalidation() {
+        guard sharedSignOutInvalidation != nil else { return }
+        invalidateSharedSessionForSignOut(fresh: false)
     }
 
     /// What the session file says of a signed-in device that cannot use Messages. A device

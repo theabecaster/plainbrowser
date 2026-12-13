@@ -175,7 +175,10 @@ extension MessagesEngine {
     func sendCommentDelete(_ id: UUID) async -> CommentDeleteResult {
         if let commentsRemote { return await commentsRemote.delete(id) }
         guard let token else { return .notSent }
-        let request = api.request("DELETE", "/v1/comments/\(Self.commentKey(id))", token: token)
+        let request: URLRequest
+        do { request = try await api.request("DELETE", "/v1/comments/\(Self.commentKey(id))", token: token) } catch {
+            return .notSent
+        }
         let data: Data, response: HTTPURLResponse
         do { (data, response) = try await config.transport.data(for: request) } catch {
             return Self.neverLeft(error) ? .notSent : .unknown
@@ -192,7 +195,7 @@ extension MessagesEngine {
     func askCommentMine(_ id: UUID) async -> Bool? {
         if let commentsRemote { return await commentsRemote.mine(id) }
         guard let token else { return nil }
-        let request = api.request("GET", "/v1/comments/\(Self.commentKey(id))/mine", token: token)
+        guard let request = try? await api.request("GET", "/v1/comments/\(Self.commentKey(id))/mine", token: token) else { return nil }
         guard let answer = try? await config.transport.data(for: request) else { return nil }
         let (data, response) = answer
         guard response.statusCode == 200 else {
@@ -207,7 +210,10 @@ extension MessagesEngine {
     func sendRemoveMention(_ id: UUID, token used: String? = nil) async -> Result<Void, CommentsError> {
         if let commentsRemote { return await commentsRemote.removeMention(id) }
         guard let token = used ?? self.token else { return .failure(.notSignedIn) }
-        let request = api.request("DELETE", "/v1/comments/\(Self.commentKey(id))/mention", token: token)
+        let request: URLRequest
+        do { request = try await api.request("DELETE", "/v1/comments/\(Self.commentKey(id))/mention", token: token) } catch {
+            return .failure(.notSignedIn)
+        }
         let data: Data, response: HTTPURLResponse
         do { (data, response) = try await config.transport.data(for: request) } catch { return .failure(.offline) }
         if (200..<300).contains(response.statusCode) { return .success(()) }
@@ -1176,7 +1182,8 @@ extension MessagesEngine {
                 let key = current.key
                 let generation = current.commentsDeletingGeneration
                 let ids = await readCommentsDeleting(store)
-                guard current.key == key, current.live, !signOutQuarantined, generation == current.commentsDeletingGeneration, current.store?.base === store.base else { continue }
+                guard current.key == key, current.live, !signOutQuarantined else { return nil }
+                guard generation == current.commentsDeletingGeneration, current.store?.base === store.base else { continue }
                 guard let ids else {
                     current.commentsDeletingStale = true
                     scheduleCommentUpkeep()
@@ -1480,7 +1487,10 @@ extension MessagesEngine {
         if let cursor, let escaped = cursor.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(.init(charactersIn: "-_"))) {
             path += "?cursor=" + escaped
         }
-        let request = api.request("GET", path, token: token)
+        let request: URLRequest
+        do { request = try await api.request("GET", path, token: token) } catch {
+            return .failure(.notSignedIn)
+        }
         let data: Data, response: HTTPURLResponse
         do { (data, response) = try await config.transport.data(for: request) } catch { return .failure(.offline) }
         guard response.statusCode == 200 else {

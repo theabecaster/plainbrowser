@@ -16,9 +16,12 @@ public enum NotificationPresenter {
         guard NotificationProcessor.info(userInfo: original.userInfo) != nil else {
             if NotificationChoices.isAccountUpdate(category: original.categoryIdentifier, userInfo: original.userInfo) {
                 // Signed out on this device: Plain's quiet signed-out row, as for any push.
-                if let environment = MessagesSharedEnvironment.current(),
-                   let session = MessagesSessionFile.read(environment.files.session), !session.signedIn {
-                    return signedOut(original)
+                if let environment = MessagesSharedEnvironment.current() {
+                    let secrets = KeychainSecretStore.make(configuration: environment.keychain, process: .appExtension)
+                    let gate = NotificationProcessor(secrets: secrets, files: environment.files, fetch: { _ in nil })
+                    if gate.isSessionSignedOut {
+                        return signedOut(original)
+                    }
                 }
                 return accountUpdate(original)
             }
@@ -49,7 +52,7 @@ public enum NotificationPresenter {
         )
         // Signed out while the push was opened (its fetch, its picture): badge 0 and nothing of
         // the account, as if it had come after.
-        if decision != .untouched, let now = MessagesSessionFile.read(environment.files.session), !now.signedIn {
+        if decision != .untouched, processor.isSessionSignedOut {
             return signedOut(original)
         }
         return shown

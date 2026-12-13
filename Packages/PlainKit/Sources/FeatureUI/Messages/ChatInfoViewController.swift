@@ -73,7 +73,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     }
 
     nonisolated enum Item: Hashable, Sendable {
-        case header, name, members, mute, hideMedia, tabs, gallery(String), cover(fills: Bool), empty(ChatGalleryTab), loading
+        case header, name, members, mute, hideMedia, tabs, gallery(Int), cover(fills: Bool), empty(ChatGalleryTab), loading
     }
 
     /// One tab's loaded items.
@@ -143,6 +143,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         }
     }
     private var byID: [String: ChatGalleryItem] = [:]
+    let galleryIDs = ChatGalleryIDs()
     private var revision = -1
     /// Tiles decode at their own size, a few at a time while scrolling (design §9).
     let pictures = ChatMediaPictures(
@@ -1200,6 +1201,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         var basis = 0
         /// The clock time used to reserve the current month section at the top of the months.
         var now: Date = Date()
+        var galleryIDs: ChatGalleryIDs
     }
 
     /// One incremental step from the last applied snapshot (`ListPlan.steps`): inserting a new
@@ -1315,7 +1317,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         return ListInputs(
             structure: structure, tab: selectedTab, data: tabs[selectedTab] ?? TabData(), cover: cover,
             hidesMedia: hidesMedia, marks: marks, before: byID, shownItems: shownItems,
-            applied: appliedSnapshot, basis: listApplies, now: currentNow()
+            applied: appliedSnapshot, basis: listApplies, now: currentNow(), galleryIDs: galleryIDs
         )
     }
 
@@ -1383,6 +1385,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     /// The list from its inputs alone: no UIKit state, no model, no visit; on any thread.
     nonisolated static func plan(_ inputs: ListInputs) -> ListPlan {
         var plan = ListPlan()
+        let galleryIDs = inputs.galleryIDs
         let data = inputs.data
         let shown = shown(data, cover: inputs.cover)
         plan.shownIDs = Set((shown.pinned + shown.items).map(\.id))
@@ -1456,7 +1459,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             // pin and last unpin stay section-by-section steps.
             snapshot.appendSections([.pinned(tab)])
             if let pinnedItems = grouped[.pinned(tab)], !pinnedItems.isEmpty {
-                snapshot.appendItems(pinnedItems.map { .gallery($0.id) }, toSection: .pinned(tab))
+                snapshot.appendItems(pinnedItems.map { .gallery(galleryIDs.id(for: $0.id)) }, toSection: .pinned(tab))
             }
             // Month sections that become empty stay in place as empty sections (no header, zero
             // insets) until the next whole apply, while new months (a new current month after
@@ -1505,7 +1508,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             for section in months {
                 snapshot.appendSections([section])
                 if let items = grouped[section], !items.isEmpty {
-                    snapshot.appendItems(items.map { .gallery($0.id) }, toSection: section)
+                    snapshot.appendItems(items.map { .gallery(galleryIDs.id(for: $0.id)) }, toSection: section)
                 }
             }
         }
@@ -1513,7 +1516,10 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         // Items whose content changed (a download, a pin's mark) draw again in place: those the
         // cells drew (`shownItems` is the list last applied) and that differ now.
         let changed = snapshot.itemIdentifiers.filter { identifier in
-            guard case .gallery(let id) = identifier, let item = byID[id], let drawn = inputs.shownItems[id] else { return false }
+            guard case .gallery(let intID) = identifier,
+                  let id = galleryIDs.string(for: intID),
+                  let item = byID[id],
+                  let drawn = inputs.shownItems[id] else { return false }
             return drawn != item
         }
         snapshot.reconfigureItems(changed)
@@ -1534,8 +1540,10 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
                 case .pinned(.media), .month(.media, _): break
                 default: continue
                 }
-                for case .gallery(let id) in snapshot.itemIdentifiers(inSection: section) {
-                    guard let item = byID[id], let page = Self.viewerItem(item, hidesMedia: inputs.hidesMedia, marks: inputs.marks) else { continue }
+                for case .gallery(let intID) in snapshot.itemIdentifiers(inSection: section) {
+                    guard let id = galleryIDs.string(for: intID),
+                          let item = byID[id],
+                          let page = Self.viewerItem(item, hidesMedia: inputs.hidesMedia, marks: inputs.marks) else { continue }
                     let mediaID = page.media.id
                     if viewerIndex[mediaID] == nil { viewerIndex[mediaID] = viewerOrder.count }
                     viewerMediaIDs.insert(mediaID)
@@ -2164,7 +2172,8 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         }
         measurePhase(.redraw) {
             for indexPath in collectionView.indexPathsForVisibleItems {
-                guard case .gallery(let id)? = dataSource.itemIdentifier(for: indexPath),
+                guard case .gallery(let intID)? = dataSource.itemIdentifier(for: indexPath),
+                      let id = galleryIDs.string(for: intID),
                       let item = byID[id], needsLinkPicture(item),
                       let cell = collectionView.cellForItem(at: indexPath) as? UICollectionViewListCell else { continue }
                 configureLine(cell, item)
@@ -2233,10 +2242,12 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     private func redraw(_ items: [Item]) {
         guard !items.isEmpty else { return }
         var visiblePaths: Set<IndexPath>?
-        for case .gallery(let id) in items {
-            guard let item = byID[id], let indexPath = dataSource.indexPath(for: .gallery(id)) else { continue }
+        for case .gallery(let intID) in items {
+            guard let id = galleryIDs.string(for: intID),
+                  let item = byID[id],
+                  let indexPath = dataSource.indexPath(for: .gallery(intID)) else { continue }
             guard let cell = onScreenCandidateCell(at: indexPath) else {
-                redrawOnShow.insert(id)
+                redrawOnShow.insert(intID)
                 continue
             }
             let paths: Set<IndexPath>
@@ -2248,19 +2259,25 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
                 paths = current
             }
             guard paths.contains(indexPath) else {
-                redrawOnShow.insert(id)
+                redrawOnShow.insert(intID)
                 continue
             }
             switch cell {
             case let cell as ChatGalleryTileCell: configureTile(cell, item)
             case let cell as UICollectionViewListCell: configureLine(cell, item)
-            default: redrawOnShow.insert(id)
+            default: redrawOnShow.insert(intID)
             }
         }
     }
 
+    /// Looks up `id`'s index path in the current data source without interning an unseen id.
+    private func indexPath(forGalleryID id: String) -> IndexPath? {
+        guard let intID = galleryIDs.existingID(for: id) else { return nil }
+        return dataSource.indexPath(for: .gallery(intID))
+    }
+
     /// Items whose content changed while their cell was off screen (prepared, not shown).
-    private var redrawOnShow = Set<String>()
+    private var redrawOnShow = Set<Int>()
 
     private var shownItems: [String: ChatGalleryItem] = [:]
     /// The listed items on their way (`ListPlan.loadingIDs`).
@@ -2724,8 +2741,10 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
                     return collectionView.dequeueConfiguredReusableCell(using: spacer, for: indexPath, item: item)
                 case .cover, .empty, .loading:
                     return collectionView.dequeueConfiguredReusableCell(using: status, for: indexPath, item: item)
-                case .gallery(let id):
-                    guard let controller = self, let galleryItem = controller.byID[id] else {
+                case .gallery(let intID):
+                    guard let controller = self,
+                          let id = controller.galleryIDs.string(for: intID),
+                          let galleryItem = controller.byID[id] else {
                         return collectionView.dequeueConfiguredReusableCell(using: spacer, for: indexPath, item: item)
                     }
                     if galleryItem.media != nil {
@@ -2938,7 +2957,9 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             for ring in rings.allObjects { ring.set(fraction) }
         }
         for indexPath in collectionView.indexPathsForVisibleItems {
-            guard case .gallery(let id)? = dataSource.itemIdentifier(for: indexPath), let fraction = fractions[id],
+            guard case .gallery(let intID)? = dataSource.itemIdentifier(for: indexPath),
+                  let id = galleryIDs.string(for: intID),
+                  let fraction = fractions[id],
                   let cell = collectionView.cellForItem(at: indexPath) as? ChatGalleryTileCell else { continue }
             cell.setTransfer(fraction)
         }
@@ -3020,7 +3041,9 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             // Covered meanwhile: not kept.
             guard let image, let listed = self.byID[id], !(self.host?.galleryIsCovered(self.liveQuery(listed)) ?? false) else { return }
             self.linkPictures.setObject(image, forKey: cacheKey as NSString, cost: Int(image.size.width * image.size.height * 9 * 4))
-            self.redraw([.gallery(id)])
+            if let intID = self.galleryIDs.existingID(for: id) {
+                self.redraw([.gallery(intID)])
+            }
         }
         return nil
     }
@@ -3075,7 +3098,10 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         // A tile shown again without being configured again (UIKit keeps a cell that left by a
         // little): its picture, cancelled when it left (`didEndDisplaying`), starts again, and one
         // covered in the live visit clears its retained image before appearing.
-        if let cell = cell as? ChatGalleryTileCell, case .gallery(let id)? = dataSource.itemIdentifier(for: indexPath), let item = byID[id] {
+        if let cell = cell as? ChatGalleryTileCell,
+           case .gallery(let intID)? = dataSource.itemIdentifier(for: indexPath),
+           let id = galleryIDs.string(for: intID),
+           let item = byID[id] {
             let covered = item.media.map { !(pictures.mayStart?($0.id) ?? true) } ?? false
             if covered, let media = item.media {
                 pictures.invalidateTickets(for: media.id)
@@ -3090,8 +3116,8 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             switch item {
             case .header, .name, .members, .mute, .hideMedia:
                 configureRowBackground(cell, item: item)
-            case .gallery(let id):
-                if let galleryItem = byID[id], needsLinkPicture(galleryItem) {
+            case .gallery(let intID):
+                if let id = galleryIDs.string(for: intID), let galleryItem = byID[id], needsLinkPicture(galleryItem) {
                     configureLine(cell, galleryItem)
                 }
             default:
@@ -3099,7 +3125,11 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             }
         }
         // Changed while its cell was prepared off screen (`redraw`): drawn as it is now.
-        if !redrawOnShow.isEmpty, case .gallery(let id)? = dataSource.itemIdentifier(for: indexPath), redrawOnShow.remove(id) != nil, let item = byID[id] {
+        if !redrawOnShow.isEmpty,
+           case .gallery(let intID)? = dataSource.itemIdentifier(for: indexPath),
+           redrawOnShow.remove(intID) != nil,
+           let id = galleryIDs.string(for: intID),
+           let item = byID[id] {
             switch cell {
             case let cell as ChatGalleryTileCell: configureTile(cell, item)
             case let cell as UICollectionViewListCell: configureLine(cell, item)
@@ -3124,7 +3154,9 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         // A photo not here starts by itself when its tile shows (design §6); a video or a file
         // waits for its tap. Only listed items have cells, and the live visit is asked before
         // starting (and before marking requested) in case it covered the item before Info heard.
-        if case .gallery(let id)? = dataSource.itemIdentifier(for: indexPath), let item = byID[id], let media = item.media,
+        if case .gallery(let intID)? = dataSource.itemIdentifier(for: indexPath),
+           let id = galleryIDs.string(for: intID),
+           let item = byID[id], let media = item.media,
            media.kind == .photo, media.state == .remote, !(host?.galleryIsCovered(liveQuery(item)) ?? false),
            requested.insert(id).inserted {
             Signposts.signposter.emitEvent(Signposts.messagesLoadMedia, "gallery-auto")
@@ -3154,14 +3186,18 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     func collectionView(_ collectionView: UICollectionView, prefetchItemsAt indexPaths: [IndexPath]) {
         // Only what shows is in the list: a covered item is never prefetched.
         for indexPath in indexPaths {
-            guard case .gallery(let id)? = dataSource.itemIdentifier(for: indexPath), let media = byID[id]?.media, media.file != nil else { continue }
+            guard case .gallery(let intID)? = dataSource.itemIdentifier(for: indexPath),
+                  let id = galleryIDs.string(for: intID),
+                  let media = byID[id]?.media, media.file != nil else { continue }
             pictures.load(media) { _ in }
         }
     }
 
     func collectionView(_ collectionView: UICollectionView, cancelPrefetchingForItemsAt indexPaths: [IndexPath]) {
         for indexPath in indexPaths {
-            guard case .gallery(let id)? = dataSource.itemIdentifier(for: indexPath), let media = byID[id]?.media else { continue }
+            guard case .gallery(let intID)? = dataSource.itemIdentifier(for: indexPath),
+                  let id = galleryIDs.string(for: intID),
+                  let media = byID[id]?.media else { continue }
             pictures.cancel(media)
         }
     }
@@ -3175,7 +3211,8 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
 
     func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
         collectionView.deselectItem(at: indexPath, animated: true)
-        guard case .gallery(let id)? = dataSource.itemIdentifier(for: indexPath) else { return }
+        guard case .gallery(let intID)? = dataSource.itemIdentifier(for: indexPath),
+              let id = galleryIDs.string(for: intID) else { return }
         tapped(id)
     }
 
@@ -3185,7 +3222,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         // so the shell takes its side-pane ticket at the touch, not after Info closes.
         let opener = !closed && byID[id]?.link != nil ? host?.galleryTakeOpener() : nil
         gate(id) { controller, item in
-            guard let indexPath = controller.dataSource.indexPath(for: .gallery(id)) else { return }
+            guard let indexPath = controller.indexPath(forGalleryID: id) else { return }
             controller.open(item, at: indexPath, opener: opener)
         }
     }
@@ -3372,7 +3409,9 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     func collectionView(
         _ collectionView: UICollectionView, contextMenuConfigurationForItemsAt indexPaths: [IndexPath], point: CGPoint
     ) -> UIContextMenuConfiguration? {
-        guard indexPaths.count == 1, let indexPath = indexPaths.first, case .gallery(let id)? = dataSource.itemIdentifier(for: indexPath),
+        guard indexPaths.count == 1, let indexPath = indexPaths.first,
+              case .gallery(let intID)? = dataSource.itemIdentifier(for: indexPath),
+              let id = galleryIDs.string(for: intID),
               let item = byID[id] else { return nil }
         // A field under Info that still holds the keyboard (the address field, focused after
         // Info opened) would raise it over the menu (captures-6, Duo).
@@ -3552,7 +3591,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             pinMoving = true
             let tab = selectedTab
             let crossfade = Motion.prefersCrossfade || view.window == nil
-            let cell: UICollectionViewCell? = crossfade ? nil : dataSource.indexPath(for: .gallery(id)).flatMap(visibleCell(at:))
+            let cell: UICollectionViewCell? = crossfade ? nil : indexPath(forGalleryID: id).flatMap(visibleCell(at:))
             return (moveTurn, tab, crossfade, cell)
         }
         let planAndApply: @MainActor () -> Void = { [weak self] in
@@ -3677,7 +3716,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
                         self.measurePhase(.redraw) {
                             // The same cell moved (or a new one at the new place): its ink comes back there.
                             cell?.alpha = 1
-                            if let indexPath = self.dataSource.indexPath(for: .gallery(id)) {
+                            if let indexPath = self.indexPath(forGalleryID: id) {
                                 self.collectionView.cellForItem(at: indexPath)?.alpha = 1
                             }
                         }
@@ -3838,7 +3877,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
 
     /// The cell showing the item now, brought on screen when it is listed but scrolled away.
     private func liveCell(_ id: String) -> UICollectionViewCell? {
-        guard let indexPath = dataSource.indexPath(for: .gallery(id)) else { return nil }
+        guard let indexPath = indexPath(forGalleryID: id) else { return nil }
         if visibleCell(at: indexPath) == nil {
             collectionView.scrollToItem(at: indexPath, at: .centeredVertically, animated: false)
             collectionView.layoutIfNeeded()
@@ -3849,7 +3888,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     // MARK: MediaViewerSource
 
     func viewerTile(for item: MediaViewerItem) -> ChatMediaTile? {
-        guard let id = byMedia[item.media.id], let indexPath = dataSource.indexPath(for: .gallery(id)) else {
+        guard let id = byMedia[item.media.id], let indexPath = indexPath(forGalleryID: id) else {
             return nil
         }
         return (visibleCell(at: indexPath) as? ChatGalleryTileCell)?.tile
@@ -3860,7 +3899,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         let before = hiddenTile
         hiddenTile = id
         for changed in [before, id].compactMap({ $0 }) {
-            guard let indexPath = dataSource.indexPath(for: .gallery(changed)) else { continue }
+            guard let indexPath = indexPath(forGalleryID: changed) else { continue }
             (collectionView.cellForItem(at: indexPath) as? ChatGalleryTileCell)?.tile.isHidden = changed == hiddenTile
         }
     }
@@ -3923,7 +3962,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     }
     /// The cell showing the item now, if it is on screen.
     func cellForTest(_ id: String) -> UICollectionViewCell? {
-        dataSource.indexPath(for: .gallery(id)).flatMap(visibleCell(at:))
+        indexPath(forGalleryID: id).flatMap(visibleCell(at:))
     }
     /// Configures a file or link row cell as the list's `line` registration does.
     func configureLineForTest(_ cell: UICollectionViewListCell, _ item: ChatGalleryItem) {
@@ -4078,7 +4117,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     /// Scrolls `id`'s cell on screen and lays out the list so UIKit configures and displays it.
     @discardableResult
     func scrollToItemForTest(_ id: String) -> Bool {
-        guard let indexPath = dataSource.indexPath(for: .gallery(id)) else { return false }
+        guard let indexPath = indexPath(forGalleryID: id) else { return false }
         collectionView.scrollToItem(at: indexPath, at: .centeredVertically, animated: false)
         view.layoutIfNeeded()
         collectionView.layoutIfNeeded()

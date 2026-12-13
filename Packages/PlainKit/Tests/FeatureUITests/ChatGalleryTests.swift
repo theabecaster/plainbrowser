@@ -146,6 +146,81 @@ import UIKit
         #expect(await model.galleryPinned(.media, in: crew, includeHidden: false).count == 2)
     }
 
+    /// `ChatGalleryIDs` assigns contiguous, distinct ids from 1 upward across concurrent callers,
+    /// preserves the same id when multiple threads race on a string, and round-trips every entry.
+    @Test func chatGalleryIDsInternsConcurrentlyWithDistinctStableRoundTrips() async {
+        let ids = ChatGalleryIDs()
+        #expect(ids.existingID(for: "unseen") == nil)
+        #expect(ids.string(for: 0) == nil)
+        #expect(ids.string(for: -1) == nil)
+        #expect(ids.string(for: 1) == nil)
+
+        let total = 10_000
+        let strings = (0..<total).map { "item-\($0)" }
+        let slices = 8
+
+        let results = await withTaskGroup(of: [(String, Int)].self, returning: [[(String, Int)]].self) { group in
+            for worker in 0..<(slices * 2) {
+                let slice = worker % slices
+                let reverse = worker >= slices
+                group.addTask {
+                    var indices = Array(stride(from: slice, to: total, by: slices))
+                    if reverse { indices.reverse() }
+                    var pairs = [(String, Int)]()
+                    pairs.reserveCapacity(indices.count)
+                    for index in indices {
+                        let string = strings[index]
+                        pairs.append((string, ids.id(for: string)))
+                    }
+                    return pairs
+                }
+            }
+            var collected = [[(String, Int)]]()
+            for await batch in group {
+                collected.append(batch)
+            }
+            return collected
+        }
+
+        var byString = [String: Int]()
+        byString.reserveCapacity(total)
+        var byInt = [Int: String]()
+        byInt.reserveCapacity(total)
+        var outOfRange = 0
+        var stringMismatches = 0
+        var intMismatches = 0
+        for batch in results {
+            for (string, intID) in batch {
+                if intID < 1 || intID > total { outOfRange += 1 }
+                if let existing = byString[string] {
+                    if existing != intID { stringMismatches += 1 }
+                } else {
+                    byString[string] = intID
+                }
+                if let existing = byInt[intID] {
+                    if existing != string { intMismatches += 1 }
+                } else {
+                    byInt[intID] = string
+                }
+            }
+        }
+        #expect(outOfRange == 0)
+        #expect(stringMismatches == 0)
+        #expect(intMismatches == 0)
+        #expect(byString.count == total)
+        #expect(byInt.count == total)
+        var roundTripMismatches = 0
+        for (string, intID) in byString {
+            if ids.existingID(for: string) != intID || ids.id(for: string) != intID || ids.string(for: intID) != string {
+                roundTripMismatches += 1
+            }
+        }
+        #expect(roundTripMismatches == 0)
+        #expect(ids.existingID(for: "never-interned") == nil)
+        #expect(ids.string(for: 0) == nil)
+        #expect(ids.string(for: total + 1) == nil)
+    }
+
     #if os(iOS)
     /// The gallery and the chat agree on what is covered, in random visits (lead): both ask the
     /// one rule, `HiddenCoverRule`, the chat through `HiddenVisitState`, the gallery through its
@@ -1608,6 +1683,7 @@ import UIKit
     @Test func aLandingsStepsHoldEachItemOnceAndEndAtTheNewList() throws {
         typealias S = ChatInfoViewController.Section
         typealias I = ChatInfoViewController.Item
+        let galleryIDs = ChatGalleryIDs()
         let feb = ChatGalleryRules.Month(year: 2026, month: 2), march = ChatGalleryRules.Month(year: 2026, month: 3)
         let april = ChatGalleryRules.Month(year: 2026, month: 4), may = ChatGalleryRules.Month(year: 2026, month: 5)
         let june = ChatGalleryRules.Month(year: 2026, month: 6)
@@ -1619,7 +1695,7 @@ import UIKit
             }
             return snapshot
         }
-        func gallery(_ ids: [String]) -> [I] { ids.map { I.gallery($0) } }
+        func gallery(_ ids: [String]) -> [I] { ids.map { I.gallery(galleryIDs.id(for: $0)) } }
         @discardableResult
         func applySteps(
             from old: NSDiffableDataSourceSnapshot<S, I>, to new: NSDiffableDataSourceSnapshot<S, I>
@@ -1748,7 +1824,7 @@ import UIKit
 
         let initialPlan = ChatInfoViewController.plan(ChatInfoViewController.ListInputs(
             structure: structure, tab: .media, data: ChatInfoViewController.TabData(items: [aprilItem], loaded: true),
-            cover: openCover, hidesMedia: false, marks: [], before: [:], shownItems: [:], applied: nil, basis: 0, now: aprilDate
+            cover: openCover, hidesMedia: false, marks: [], before: [:], shownItems: [:], applied: nil, basis: 0, now: aprilDate, galleryIDs: galleryIDs
         ))
         #expect(initialPlan.snapshot.sectionIdentifiers.suffix(3).elementsEqual([.coverRow, .pinned(.media), .month(.media, april)]))
         #expect(!initialPlan.snapshot.sectionIdentifiers.contains(.month(.media, may)), "May does not exist yet under April clock")
@@ -1758,16 +1834,16 @@ import UIKit
         let nextMonthPlan = ChatInfoViewController.plan(ChatInfoViewController.ListInputs(
             structure: structure, tab: .media, data: ChatInfoViewController.TabData(items: [mayItem, aprilItem], loaded: true),
             cover: openCover, hidesMedia: false, marks: [], before: initialPlan.byID, shownItems: initialPlan.byID,
-            applied: initialPlan.snapshot, basis: 1, now: mayDate
+            applied: initialPlan.snapshot, basis: 1, now: mayDate, galleryIDs: galleryIDs
         ))
         let rolloverSteps = try #require(nextMonthPlan.steps, "April→May rollover lands via steps without a whole apply")
         #expect(rolloverSteps.contains(.insertSection(.month(.media, may), before: .month(.media, april))))
         try applySteps(from: initialPlan.snapshot, to: nextMonthPlan.snapshot)
-        #expect(nextMonthPlan.snapshot.itemIdentifiers(inSection: .month(.media, may)) == [.gallery(mayItem.id)])
+        #expect(nextMonthPlan.snapshot.itemIdentifiers(inSection: .month(.media, may)) == [.gallery(galleryIDs.id(for: mayItem.id))])
 
         let wholeMayPlan = ChatInfoViewController.plan(ChatInfoViewController.ListInputs(
             structure: structure, tab: .media, data: ChatInfoViewController.TabData(items: [mayItem, aprilItem], loaded: true),
-            cover: openCover, hidesMedia: false, marks: [], before: [:], shownItems: [:], applied: nil, basis: 0, now: mayDate
+            cover: openCover, hidesMedia: false, marks: [], before: [:], shownItems: [:], applied: nil, basis: 0, now: mayDate, galleryIDs: galleryIDs
         ))
         #expect(nextMonthPlan.snapshot.sectionIdentifiers == wholeMayPlan.snapshot.sectionIdentifiers, "April→May incremental snapshot matches whole apply sections")
         for section in wholeMayPlan.snapshot.sectionIdentifiers {
@@ -1781,12 +1857,12 @@ import UIKit
         // stays non-nil steps by keeping empty April in place and inserting May before it.
         let emptyAprilPlan = ChatInfoViewController.plan(ChatInfoViewController.ListInputs(
             structure: structure, tab: .media, data: ChatInfoViewController.TabData(items: [marchShown], loaded: true),
-            cover: openCover, hidesMedia: false, marks: [], before: [:], shownItems: [:], applied: nil, basis: 0, now: aprilDate
+            cover: openCover, hidesMedia: false, marks: [], before: [:], shownItems: [:], applied: nil, basis: 0, now: aprilDate, galleryIDs: galleryIDs
         ))
         let mayOverEmptyApril = ChatInfoViewController.plan(ChatInfoViewController.ListInputs(
             structure: structure, tab: .media, data: ChatInfoViewController.TabData(items: [mayItem, marchShown], loaded: true),
             cover: openCover, hidesMedia: false, marks: [], before: emptyAprilPlan.byID, shownItems: emptyAprilPlan.byID,
-            applied: emptyAprilPlan.snapshot, basis: 1, now: mayDate
+            applied: emptyAprilPlan.snapshot, basis: 1, now: mayDate, galleryIDs: galleryIDs
         ))
         let emptyAprilRolloverSteps = try #require(mayOverEmptyApril.steps, "May over reserved empty April still lands via steps")
         #expect(emptyAprilRolloverSteps.contains(.insertSection(.month(.media, may), before: .month(.media, april))))
@@ -1800,7 +1876,7 @@ import UIKit
             data: ChatInfoViewController.TabData(items: [mayItem, aprilItem, marchShown, marchCovered], loaded: true),
             cover: coverCover, hidesMedia: false, marks: [marchCovered.message],
             before: nextMonthPlan.byID, shownItems: nextMonthPlan.byID,
-            applied: nextMonthPlan.snapshot, basis: 2, now: mayDate
+            applied: nextMonthPlan.snapshot, basis: 2, now: mayDate, galleryIDs: galleryIDs
         ))
         _ = try #require(olderCoverPlan.steps, "older page with first covered item activates coverRow via section steps")
         try applySteps(from: nextMonthPlan.snapshot, to: olderCoverPlan.snapshot)
@@ -1865,7 +1941,7 @@ import UIKit
                 structure: structure, tab: .media, data: ChatInfoViewController.TabData(items: mayItems, loaded: true),
                 cover: ChatInfoViewController.Cover(rule: host.galleryCoverRule(), marks: model.summary(chat)?.hiddenMessageIDs, hidesMedia: false),
                 hidesMedia: false, marks: model.summary(chat)?.hiddenMessageIDs, before: [:], shownItems: [:],
-                applied: nil, basis: 0, now: mayDate
+                applied: nil, basis: 0, now: mayDate, galleryIDs: controller.galleryIDs
             ))
             // Drop the empty `.status` placeholder kept from initial loading when comparing sections.
             let liveSections = controller.sectionIdentifiersForTest.filter {
@@ -2753,6 +2829,146 @@ import UIKit
             #expect(ringAAfter === ringA, "reconfiguring cell A reuses its existing ChatProgressRing")
             #expect(ringAAfter.superview?.isDescendant(of: cellA) == true, "cell A's reused ring stays inside cell A")
             #expect(ringB.superview?.isDescendant(of: cellB) == true, "reconfiguring cell A leaves cell B's ring inside cell B")
+        }
+    }
+
+    /// Interned `.gallery(Int)` identifiers in the live data source are unique within every
+    /// snapshot, stay mapped to the exact same `Int` for each item string across paging, read-again
+    /// reloads, and tab switches (Media → Links → Media), and round-trip cleanly through
+    /// `galleryIDs.string(for:)`.
+    @MainActor @Test func galleryIDsAreDistinctPerItemAndStableAcrossPagesReloadsAndTabs() async throws {
+        let model = MessagesFixtureModel(.gallery)
+        let chat = MessagesFixtureModel.GalleryConversation.crew
+        let host = StubHost()
+        host.hidesMedia = false
+
+        try await withOpenInfo(model, chat, host: host) { controller, _ in
+            var stringToInt = [String: Int]()
+            var intToString = [Int: String]()
+
+            @MainActor func collectAndVerify(_ phase: String) -> [Int] {
+                var snapshotIDs = [Int]()
+                for section in controller.sectionIdentifiersForTest {
+                    for case .gallery(let intID) in controller.itemIdentifiersForTest(in: section) {
+                        snapshotIDs.append(intID)
+                    }
+                }
+                // (a) No duplicates within a snapshot.
+                #expect(snapshotIDs.count == Set(snapshotIDs).count, "\(phase): no duplicate .gallery ids in snapshot")
+                var snapshotStrings = Set<String>()
+                snapshotStrings.reserveCapacity(snapshotIDs.count)
+                var invalidIDs = 0
+                var missingStrings = 0
+                var existingMismatches = 0
+                var stabilityMismatches = 0
+                var sharedIntCollisions = 0
+                for intID in snapshotIDs {
+                    if intID <= 0 { invalidIDs += 1 }
+                    guard let string = controller.galleryIDs.string(for: intID) else {
+                        missingStrings += 1
+                        continue
+                    }
+                    if controller.galleryIDs.existingID(for: string) != intID {
+                        existingMismatches += 1
+                    }
+                    snapshotStrings.insert(string)
+                    if let previousInt = stringToInt[string] {
+                        if previousInt != intID { stabilityMismatches += 1 }
+                    } else {
+                        stringToInt[string] = intID
+                    }
+                    if let previousString = intToString[intID] {
+                        if previousString != string { sharedIntCollisions += 1 }
+                    } else {
+                        intToString[intID] = string
+                    }
+                }
+                #expect(invalidIDs == 0, "\(phase): all interned ids are positive")
+                #expect(missingStrings == 0, "\(phase): every snapshot id resolves via string(for:)")
+                #expect(existingMismatches == 0, "\(phase): every resolved string round-trips via existingID(for:)")
+                #expect(stabilityMismatches == 0, "\(phase): same item string maps to the same Int every time")
+                #expect(sharedIntCollisions == 0, "\(phase): distinct item strings never share an Int")
+                let listedStrings = Set(controller.listedForTest.map(\.id))
+                #expect(snapshotStrings == listedStrings, "\(phase): snapshot .gallery ids match listed items")
+                return snapshotIDs
+            }
+
+            let initialIDs = collectAndVerify("initial media page")
+            #expect(!initialIDs.isEmpty)
+
+            // Load all pages of Media (~2,400 items).
+            var pages = 0
+            while !controller.tabAtEndForTest {
+                let before = controller.listedForTest.count
+                let list = controller.collectionView!
+                controller.view.layoutIfNeeded()
+                list.layoutIfNeeded()
+                list.contentOffset.y = max(0, list.contentSize.height - list.bounds.height)
+                list.layoutIfNeeded()
+                try await until(controller, "media page joins", each: {
+                    controller.view.layoutIfNeeded()
+                    list.layoutIfNeeded()
+                }) {
+                    controller.listedForTest.count > before || controller.tabAtEndForTest
+                }
+                pages += 1
+                try #require(pages <= 40, "no more pages than the tab has")
+            }
+            controller.collectionView.contentOffset.y = 0
+            controller.view.layoutIfNeeded()
+            controller.collectionView.layoutIfNeeded()
+            try await until(controller, "2,400-item media gallery settles", each: {
+                controller.view.layoutIfNeeded()
+                controller.collectionView.layoutIfNeeded()
+            }) {
+                controller.tabAtEndForTest && !controller.readingForTest && controller.pageReadsForTest == 0
+                    && !controller.listedForTest.contains { $0.media?.state == .loading }
+            }
+            let allMediaIDs = collectAndVerify("all media pages")
+            #expect(allMediaIDs.count >= 2_400, "all 2,400 media items in data source")
+            #expect(Set(initialIDs).isSubset(of: Set(allMediaIDs)), "initial page ids remain present after loading all pages")
+
+            // Trigger a read-again on the full 2,400-item gallery.
+            let targetCandidate = controller.listedForTest.first { !$0.isPinned && $0.media?.state == .ready }
+            let target = try #require(targetCandidate)
+            let appliesBefore = controller.readAgainAppliesForTest.count
+            model.setGalleryPinned(true, item: target, in: chat)
+            try await until(controller, "read-again lands at 2,400 items", each: {
+                controller.view.layoutIfNeeded()
+                controller.collectionView.layoutIfNeeded()
+            }) {
+                !controller.readingForTest
+                    && controller.readAgainAppliesForTest.count > appliesBefore
+                    && controller.listedForTest.contains { $0.id == target.id && $0.isPinned }
+            }
+            let afterReloadIDs = collectAndVerify("after read-again")
+            #expect(Set(afterReloadIDs) == Set(allMediaIDs), "read-again preserves every media item's Int id")
+
+            // Switch to Links.
+            controller.pickForTest(.links)
+            try await until(controller, "links tab is listed", each: {
+                controller.view.layoutIfNeeded()
+                controller.collectionView.layoutIfNeeded()
+            }) {
+                controller.selectedTab == .links && !controller.readingForTest
+                    && !controller.listedForTest.isEmpty
+                    && controller.listedForTest.allSatisfy { $0.link != nil }
+            }
+            let linksIDs = collectAndVerify("links tab")
+            #expect(!linksIDs.isEmpty, "links tab lists gallery items")
+            #expect(Set(linksIDs).isDisjoint(with: Set(allMediaIDs)), "links items never share Int ids with media items")
+
+            // Switch back to Media.
+            controller.pickForTest(.media)
+            try await until(controller, "media tab returns", each: {
+                controller.view.layoutIfNeeded()
+                controller.collectionView.layoutIfNeeded()
+            }) {
+                controller.selectedTab == .media && !controller.readingForTest
+                    && controller.listedForTest.count >= 2_400
+            }
+            let backToMediaIDs = collectAndVerify("back to media tab")
+            #expect(backToMediaIDs == afterReloadIDs, "returning to Media preserves every .gallery Int id")
         }
     }
 

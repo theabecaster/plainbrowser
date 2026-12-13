@@ -1430,7 +1430,11 @@ final class ChatGalleryPresentationTests: XCTestCase {
             controller.onViewerPresentForTest = { [weak controller] insideAnimation in
                 sawPresent = true
                 presentInsideAnimation = insideAnimation
-                snapshotHadPinAtPresent = controller?.itemIdentifiersForTest(in: .pinned(.media)).contains(.gallery(pinItem.id)) == true
+                snapshotHadPinAtPresent = controller.flatMap { controller in
+                    controller.galleryIDs.existingID(for: pinItem.id).map {
+                        controller.itemIdentifiersForTest(in: .pinned(.media)).contains(.gallery($0))
+                    }
+                } == true
             }
 
             let movesBefore = controller.pinMovesAppliedForTest

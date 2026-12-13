@@ -391,6 +391,61 @@ import UIKit
             Self.report("earlier.shown", count, wait)
         }
     }
+
+    /// `MessagesFixtureModel.holdsHidden(in:)` mirrors `MessagesServiceModel.holdsHidden(in:)`:
+    /// worked out when the history changes so `hiddenModelChanged()` does not walk a plain
+    /// history on every arrival, `true` when any message is hidden or quotes a hidden one, and
+    /// `nil` whenever the adapter would treat it as unknown (Hide Media on, or no history).
+    @Test func theFixtureAnswersWhetherItsHistoryHoldsHiddenLikeTheAdapter() {
+        let model = MessagesFixtureModel(.standard, sendDelay: .seconds(600))
+        // Plain history from init and after replacing with a plain history: false.
+        #expect(model.holdsHidden(in: conversation) == false)
+        let plain = Self.history(60)
+        model.replaceHistory(plain, in: conversation)
+        #expect(model.holdsHidden(in: conversation) == false)
+
+        // Arrival into a plain history (incremental append via send, and sliding replacement): still false.
+        _ = model.send(text: "On my way", card: nil, replyingTo: nil, in: conversation)
+        #expect(model.holdsHidden(in: conversation) == false)
+        let incoming = ChatMessage(
+            id: UUID(), sender: Self.people[0], isOwn: false, text: "Almost there",
+            date: MessagesFixtureModel.referenceNow.addingTimeInterval(30)
+        )
+        model.replaceHistory(Array(plain.dropFirst()) + [incoming], in: conversation)
+        #expect(model.holdsHidden(in: conversation) == false)
+
+        // With a hidden message (replaced or marked via `setHidden`): true.
+        var withHidden = plain
+        withHidden[10].isHidden = true
+        model.replaceHistory(withHidden, in: conversation)
+        #expect(model.holdsHidden(in: conversation) == true)
+
+        model.replaceHistory(plain, in: conversation)
+        #expect(model.holdsHidden(in: conversation) == false)
+        model.setHidden(true, message: plain[0].id, in: conversation)
+        #expect(model.holdsHidden(in: conversation) == true)
+        model.setHidden(false, message: plain[0].id, in: conversation)
+        #expect(model.holdsHidden(in: conversation) == false)
+
+        // With a hidden quote alone: true.
+        var withHiddenQuote = plain
+        withHiddenQuote[5].quote = ChatQuote(messageID: UUID(), author: "Ivy Tran", text: "Secret", isHidden: true)
+        model.replaceHistory(withHiddenQuote, in: conversation)
+        #expect(model.holdsHidden(in: conversation) == true)
+
+        // Hide Media on (matching the adapter's `quotesAhead`, where `messages(in:)` hides quotes
+        // on the fly): nil, so the screen looks itself; turning it off restores the answer.
+        model.replaceHistory(plain, in: conversation)
+        model.setHidesMedia(true, for: conversation)
+        #expect(model.holdsHidden(in: conversation) == nil)
+        model.setHidesMedia(false, for: conversation)
+        #expect(model.holdsHidden(in: conversation) == false)
+
+        // Unknown or deleted conversation: nil.
+        #expect(model.holdsHidden(in: UUID()) == nil)
+        model.delete(conversation)
+        #expect(model.holdsHidden(in: conversation) == nil)
+    }
 }
 
 @MainActor

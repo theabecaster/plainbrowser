@@ -221,6 +221,8 @@ public actor CountdownEffectsRunner {
     }
 
     private func runOnePass() async {
+        defer { failedOpsThisPass.removeAll() }
+
         // Step 1: drain R5 waiting taps first (never overtaken by a queue step).
         await drainReadyWaitingTaps()
 
@@ -282,15 +284,43 @@ public actor CountdownEffectsRunner {
         for key in keys {
             guard !isKeyDeferredForWaitingTap(key), let input = snap.inputsByKey[key] else { continue }
             let inBudget = allowedReminders?.contains(key) ?? true
-            guard let work = CountdownEffects.effectWork(
-                input, snap.ctx, totalLiveCards: totalLive, config, scope: scope, inReminderBudget: inBudget
+            guard let work = nextRunnableWork(
+                for: input, ctx: snap.ctx, totalLive: totalLive,
+                scope: scope, inBudget: inBudget, skipCardStarts: skipCardStarts
             ) else { continue }
-            if skipCardStarts, case .begin(.cardStart, _) = work { continue }
-            guard !isWorkFailedThisPass(work) else { continue }
             await performStep(work, key: key, snap: &snap)
             return true
         }
         return false
+    }
+
+    /// Selects the next runnable work for `key`, skipping ops that already failed in this pass
+    /// without letting a failed reminder op (`remAdd`) starve independent `cardStep` work
+    /// (record write, local card start, ends, retime, redraw; §13.6).
+    private func nextRunnableWork(
+        for input: CountdownKeyInput, ctx: CountdownPhoneContext, totalLive: Int,
+        scope: CountdownScope, inBudget: Bool, skipCardStarts: Bool
+    ) -> CountdownWork? {
+        if let firstWork = CountdownEffects.effectWork(
+            input, ctx, totalLiveCards: totalLive, config, scope: .first, inReminderBudget: inBudget
+        ) {
+            return isWorkFailedThisPass(firstWork) ? nil : firstWork
+        }
+        guard scope == .pass else { return nil }
+        let desired = CountdownEffects.desired(
+            input, ctx, totalLiveCards: totalLive, config, inReminderBudget: inBudget
+        )
+        if let remWork = CountdownEffects.reminderStep(
+            input, desired, ctx, config, inReminderBudget: inBudget
+        ), !isWorkFailedThisPass(remWork) {
+            return remWork
+        }
+        if let cardWork = CountdownEffects.cardStep(input, desired, ctx, config),
+           !isWorkFailedThisPass(cardWork) {
+            if skipCardStarts, case .begin(.cardStart, _) = cardWork { return nil }
+            return cardWork
+        }
+        return nil
     }
 
     private func performStep(_ work: CountdownWork, key: String, snap: inout PassSnapshot) async {

@@ -271,4 +271,60 @@ import Testing
         #expect(received == .started(c1))
         _ = c2
     }
+
+    /// 7. A failed reminder add in a pass must not block independent card work (App Group record
+    /// write and local Live Activity start) for the same key; a later pass retries the add.
+    @Test func failedReminderAddStillStartsLocalCard() async throws {
+        let env = Self.makeEnv()
+        env.notifications.failNextAdd = true
+
+        await env.runner.runPassAndWait()
+
+        #expect(env.notifications.pendingSnapshot().isEmpty)
+        let refused = await env.runner.isStartRefused
+        #expect(refused == false)
+        let cards = env.activityKit.liveSnapshot()
+        #expect(cards.count == 1)
+        let card = try #require(cards.first)
+        #expect(env.facts.localState(for: "k1").verifiedCardIDs == [card.id])
+        #expect(env.recordStore.record(for: "k1")?.label == "I'm on")
+
+        // A later pass retries the failed reminder add without leaking per-pass failure guards.
+        await env.runner.runPassAndWait()
+        #expect(env.notifications.pendingSnapshot().count == 1)
+        #expect(env.activityKit.liveSnapshot().count == 1)
+    }
+
+    /// 8. When both reminder add and card start fail in the same pass, `startRefused` is set and
+    /// holds across non-foreground passes (which still retry the reminder) until `handleForeground`.
+    @Test func refusedCardStartWaitsForNextForeground() async {
+        let env = Self.makeEnv()
+        env.notifications.failNextAdd = true
+        env.activityKit.failNextStart = true
+
+        await env.runner.runPassAndWait()
+
+        #expect(env.notifications.pendingSnapshot().isEmpty)
+        #expect(env.activityKit.liveSnapshot().isEmpty)
+        #expect(env.recordStore.record(for: "k1") == nil)
+        let refusedAfterFail = await env.runner.isStartRefused
+        #expect(refusedAfterFail == true)
+
+        // A non-foreground trigger retries the reminder but keeps the refused card start suppressed.
+        await env.runner.handleDrained()
+        await env.runner.waitUntilIdle()
+
+        #expect(env.notifications.pendingSnapshot().count == 1)
+        #expect(env.activityKit.liveSnapshot().isEmpty)
+        let refusedAfterDrain = await env.runner.isStartRefused
+        #expect(refusedAfterDrain == true)
+
+        // Foreground clears `startRefused` and starts the local card.
+        await env.runner.handleForeground()
+        await env.runner.waitUntilIdle()
+
+        let refusedAfterForeground = await env.runner.isStartRefused
+        #expect(refusedAfterForeground == false)
+        #expect(env.activityKit.liveSnapshot().count == 1)
+    }
 }

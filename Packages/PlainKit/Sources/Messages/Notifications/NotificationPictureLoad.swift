@@ -37,9 +37,11 @@ public enum NotificationPictureLoad {
         }
     }
 
+    /// `sleep` is the deadline's clock, injected by a test.
     static func load(
         _ picture: NotificationPicture, api: URL, token: Data, client: String, transport: any MessagesTransport, folder: URL,
-        timeout: TimeInterval = NotificationChoices.pictureTimeout
+        timeout: TimeInterval = NotificationChoices.pictureTimeout,
+        sleep: @escaping @Sendable (TimeInterval) async -> Void = { try? await Task.sleep(for: .seconds($0)) }
     ) async -> URL? {
         // A race that never waits for the loser: a download that ignores its cancel still lets
         // the row go out on time.
@@ -55,7 +57,7 @@ public enum NotificationPictureLoad {
                 }
             }
             Task {
-                try? await Task.sleep(for: .seconds(timeout))
+                await sleep(timeout)
                 guard once.claim() else { return }
                 work.cancel()
                 done.resume(returning: nil)

@@ -458,8 +458,10 @@ final class SearchSheet: UIView, UIGestureRecognizerDelegate, UIScrollViewDelega
     }
 
     /// Keeps `rowsScroll.contentOffset.y` within its scrollable range, shifting leaving rows so
-    /// they stay put on screen.
+    /// they stay put on screen. Not while a finger holds the rows or they glide or bounce: the
+    /// scroll view settles itself.
     private func clampRowsOffset() {
+        guard !rowsScroll.isTracking, !rowsScroll.isDragging, !rowsScroll.isDecelerating else { return }
         let topOffset = -rowsScroll.adjustedContentInset.top
         let clamped = max(
             topOffset,

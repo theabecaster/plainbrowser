@@ -199,7 +199,10 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         pictures.onDecodeEventForTest = onDecodeEvent
         viewerPictures.onDecodeEventForTest = onDecodeEvent
         #endif
-        host?.galleryObserveVisit { [weak self] in self?.update() }
+        host?.galleryObserveVisit { [weak self] in
+            self?.revokeCoveredTickets()
+            self?.update()
+        }
         MessagesObservation.track(self) { [weak self] in self?.update() }
     }
 
@@ -234,6 +237,9 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             apply(animated: false)
             return
         }
+        // Synchronously invalidate any in-flight decode tickets for items covered by the live
+        // visit or model marks before detached decoders enter.
+        revokeCoveredTickets()
         // Read here so a change of members re-runs this (the Members row's faces are SwiftUI's own).
         _ = model.members(of: conversation).count
         let newRevision = model.galleryRevision(of: conversation)
@@ -726,6 +732,10 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
                 #endif
                 refuseHeld()
                 resumeListApplyWaiters()
+                pictures.cancelAll()
+                viewerPictures.cancelAll()
+                for ticket in linkTickets.values { ticket.invalidate() }
+                linkTickets = [:]
                 if !handingOff { host?.galleryNote([]) }
                 #if DEBUG
                 changedForTest()
@@ -766,7 +776,8 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         lease.revoke()
         resumeListApplyWaiters()
         pictures.cancelAll()
-        for ticket in linkTickets.values { ticket.cancel() }
+        viewerPictures.cancelAll()
+        for ticket in linkTickets.values { ticket.invalidate() }
         linkTickets = [:]
         for task in pageTasks.values { task.cancel() }
         pageTasks = [:]
@@ -794,6 +805,21 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         var query = ChatGalleryRules.query(item)
         query.isMarked = Self.isMarked(item, marks: model.summary(conversation)?.hiddenMessageIDs)
         return query
+    }
+
+    /// Synchronously revokes every outstanding decode ticket (tile stand-ins, tile pictures,
+    /// viewer full decodes, and link pictures) whose item is no longer allowed by the live visit
+    /// or no longer listed (chat-gallery design §6.2).
+    private func revokeCoveredTickets() {
+        pictures.invalidateDisallowedTickets()
+        viewerPictures.invalidateDisallowedTickets()
+        for (id, ticket) in Array(linkTickets) {
+            guard let item = byID[id], !(host?.galleryIsCovered(liveQuery(item)) ?? false) else {
+                linkTickets.removeValue(forKey: id)
+                ticket.invalidate()
+                continue
+            }
+        }
     }
 
     /// Whether the tab on show is being read again (or will be, once its page lands): an item
@@ -960,10 +986,12 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         var now: Date = Date()
     }
 
-    /// One section's items, applied to it alone (`ListPlan.steps`).
-    nonisolated struct SectionStep: Sendable {
-        var section: Section
-        var items: [Item]
+    /// One incremental step from the last applied snapshot (`ListPlan.steps`): inserting a new
+    /// section before an existing kept section (or at the end when `before` is nil), or setting a
+    /// section's items alone.
+    nonisolated enum SectionStep: Equatable, Sendable {
+        case insertSection(Section, before: Section?)
+        case setItems(Section, [Item])
     }
 
     /// The list worked out: the finished snapshot, the items it lists, and what left it.
@@ -986,11 +1014,12 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         /// The listed items on their way (a download, an upload): the only ones a transfer tick
         /// reads (review code-16).
         var loadingIDs: [String] = []
-        /// The change from the list last applied, section by section, when the sections are the
-        /// same or only appended at the end (a read again, a pin move, an older page): only the
-        /// sections that changed or joined are applied, each diffed alone, so a landing on a large
-        /// gallery never diffs the whole list on the main thread (lead: under a frame). Nil: the
-        /// whole snapshot is applied.
+        /// The incremental change from the list last applied, whenever every kept section keeps
+        /// its relative order (a read again, a pin move, an older page, or a new month inserted
+        /// before existing months): new sections are inserted at their positions and changed
+        /// sections apply their items in order, so a landing on a large gallery avoids a
+        /// whole-list pass on the main thread (lead: under a frame). Nil: the whole snapshot is
+        /// applied.
         var steps: [SectionStep]?
         /// Items whose content changed, drawn again in place (with `steps`).
         var redrawn: [Item] = []
@@ -1143,9 +1172,8 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             }
             // The current month (from `inputs.now`) is always present at the top of the months
             // even when empty (empty sections draw nothing: no header, zero insets), so the first
-            // message of the current month lands via section steps. A month newer than the current
-            // one cannot occur; a new current month after midnight while Info is open may stay a
-            // counted whole apply.
+            // message of the current month lands via section steps; a new month after midnight
+            // while Info is open inserts before the existing months via steps as well.
             let currentMonth = ChatGalleryRules.month(of: inputs.now)
             let currentSection = Section.month(tab, currentMonth)
             if !monthOrder.contains(currentSection) {
@@ -1162,9 +1190,9 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
                 snapshot.appendItems(pinnedItems.map { .gallery($0.id) }, toSection: .pinned(tab))
             }
             // Month sections that become empty stay in place as empty sections (no header, zero
-            // insets) until the next whole apply, while older months from later pages append at
-            // the end. A new current month after midnight while Info is open uses the fresh order
-            // (counted whole apply).
+            // insets) until the next whole apply, while new months (a new current month after
+            // midnight, a middle month, or an older month from a later page) merge into descending
+            // order so `steps(from:to:)` inserts them without a whole apply.
             let months: [Section]
             if let applied = inputs.applied {
                 let oldMonths = applied.sectionIdentifiers.filter {
@@ -1181,14 +1209,24 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
                     }
                     return true
                 }()
-                let addedOnlyAtEnd = monthOrder.suffix(added.count).elementsEqual(added)
-                let addedOlderWhenTrailingEmpty: Bool = {
-                    guard let firstAdded = added.first, let lastOld = oldMonths.last, grouped[lastOld] == nil,
-                          case .month(_, let addedMonth) = firstAdded, case .month(_, let oldestMonth) = lastOld else { return true }
-                    return addedMonth < oldestMonth
-                }()
-                if !oldMonths.isEmpty, keptInOrder, addedOnlyAtEnd, addedOlderWhenTrailingEmpty {
-                    months = oldMonths + added
+                if !oldMonths.isEmpty, keptInOrder {
+                    var merged = [Section]()
+                    merged.reserveCapacity(oldMonths.count + added.count)
+                    var oldIndex = 0, addedIndex = 0
+                    while oldIndex < oldMonths.count, addedIndex < added.count {
+                        if case .month(_, let addedMonth) = added[addedIndex],
+                           case .month(_, let oldMonth) = oldMonths[oldIndex],
+                           addedMonth > oldMonth {
+                            merged.append(added[addedIndex])
+                            addedIndex += 1
+                        } else {
+                            merged.append(oldMonths[oldIndex])
+                            oldIndex += 1
+                        }
+                    }
+                    merged.append(contentsOf: oldMonths[oldIndex...])
+                    merged.append(contentsOf: added[addedIndex...])
+                    months = merged
                 } else {
                     months = monthOrder
                 }
@@ -1245,34 +1283,63 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         return plan
     }
 
-    /// The section-by-section change from `old` to `new`, or nil when sections are removed,
-    /// reordered, or inserted before an existing one. Allowed: identical section lists, or `new`
-    /// equals `old` plus new sections appended at the end (empty sections kept).
+    /// The incremental change from `old` to `new`, or nil when sections are removed or
+    /// reordered. Any section in `new` not in `old` may appear at any position (before an
+    /// existing kept section or at the end) as long as the kept sections preserve their relative
+    /// order.
     /// Diffable lists hold each item once across every section, so an item moving between
     /// sections (a pin) cannot join its new section before it left its old one: first every
-    /// existing changed section drops what left it (and takes its new order), then each takes
-    /// what joins it and every appended section is added in order.
+    /// new section is inserted empty before its next kept section (or at the end), then every
+    /// existing changed section drops what left it (and takes its new order), and finally
+    /// each changed or new section takes what joins it.
     nonisolated static func steps(
         from old: NSDiffableDataSourceSnapshot<Section, Item>, to new: NSDiffableDataSourceSnapshot<Section, Item>
     ) -> [SectionStep]? {
         let oldSections = old.sectionIdentifiers, newSections = new.sectionIdentifiers
-        guard newSections.count >= oldSections.count,
-              newSections.prefix(oldSections.count).elementsEqual(oldSections) else { return nil }
+        guard newSections.count >= oldSections.count else { return nil }
+        var keptPositions = [Int]()
+        keptPositions.reserveCapacity(oldSections.count)
+        var searchStart = 0
+        for oldSection in oldSections {
+            guard let found = newSections[searchStart...].firstIndex(of: oldSection) else { return nil }
+            keptPositions.append(found)
+            searchStart = found + 1
+        }
+        var insertions = [SectionStep]()
+        var insertedSections = [Section]()
+        var prevKept = -1
+        for (keptIndex, pos) in keptPositions.enumerated() {
+            let anchor = oldSections[keptIndex]
+            if prevKept + 1 < pos {
+                for idx in (prevKept + 1)..<pos {
+                    let section = newSections[idx]
+                    insertions.append(.insertSection(section, before: anchor))
+                    insertedSections.append(section)
+                }
+            }
+            prevKept = pos
+        }
+        if prevKept + 1 < newSections.count {
+            for idx in (prevKept + 1)..<newSections.count {
+                let section = newSections[idx]
+                insertions.append(.insertSection(section, before: nil))
+                insertedSections.append(section)
+            }
+        }
         var leaving = [SectionStep](), joining = [SectionStep]()
         for section in oldSections {
             let was = old.itemIdentifiers(inSection: section), now = new.itemIdentifiers(inSection: section)
             guard was != now else { continue }
             let had = Set(was)
             let stays = now.filter(had.contains)
-            if stays != was { leaving.append(SectionStep(section: section, items: stays)) }
-            if stays != now { joining.append(SectionStep(section: section, items: now)) }
+            if stays != was { leaving.append(.setItems(section, stays)) }
+            if stays != now { joining.append(.setItems(section, now)) }
         }
-        for section in newSections.dropFirst(oldSections.count) {
-            // Emit even an empty appended section (e.g. `.pinned` with no pins) so
-            // `dataSource.apply(_:to:)` appends every new section in `new`'s exact order.
-            joining.append(SectionStep(section: section, items: new.itemIdentifiers(inSection: section)))
+        for section in insertedSections {
+            let items = new.itemIdentifiers(inSection: section)
+            if !items.isEmpty { joining.append(.setItems(section, items)) }
         }
-        return leaving + joining
+        return insertions + leaving + joining
     }
 
     @concurrent
@@ -1416,8 +1483,9 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         // with it, so the tile does not move under the closing preview (code-9), unless something
         // leaves the list (covered, gone), which goes at once.
         if moveWaiting, !plan.empty, (plan.basis == listApplies ? plan.left.isEmpty : Set(byID.keys).isSubset(of: plan.shownIDs)) { return }
+        var previousSnapshot = appliedSnapshot
         appliedKey = key
-        Self.releaseLater((byID, byMedia, appliedSnapshot, viewerItems, viewerIndex, viewerMediaIDs, plan.shownIDs))
+        Self.releaseLater((byID, byMedia, viewerItems, viewerIndex, viewerMediaIDs, plan.shownIDs))
         byID = plan.byID
         byMedia = plan.byMedia
         loadingIDs = plan.loadingIDs
@@ -1427,15 +1495,20 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         let steps = plan.basis == listApplies ? plan.steps : nil
         listApplies += 1
         appliedSnapshot = plan.snapshot
-        // An item that left (covered, gone): a decode queued for it does not start, and a tab
-        // change's crossfade still drawing the old list stops at once (independent review 2).
+        // An item that left (covered, gone): every outstanding decode ticket for it is revoked
+        // synchronously, queued work is dropped, and any tab crossfade stops at once
+        // (independent review 2).
         for item in plan.left {
-            if let media = item.media { pictures.cancel(media) }
-            linkTickets.removeValue(forKey: item.id)?.cancel()
+            if let media = item.media {
+                pictures.invalidateTickets(for: media.id)
+                viewerPictures.invalidateTickets(for: media.id)
+            }
+            linkTickets.removeValue(forKey: item.id)?.invalidate()
         }
         if !plan.left.isEmpty { collectionView.layer.removeAllAnimations() }
         shownItems = byID
         guard !plan.empty else {
+            Self.releaseLater(previousSnapshot)
             dataSource.apply(plan.snapshot, animatingDifferences: false)
             resumeListApplyWaiters()
             #if DEBUG
@@ -1450,19 +1523,64 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         let listStarted = ContinuousClock.now
         #endif
         if let steps {
-            // Only the sections that changed, each diffed alone; then what changed in place.
-            for (index, step) in steps.enumerated() {
-                var items = NSDiffableDataSourceSectionSnapshot<Item>()
-                items.append(step.items)
-                if index == steps.count - 1 {
-                    dataSource.apply(items, to: step.section, animatingDifferences: animated) { [weak self] in self?.listApplied() }
-                } else {
-                    dataSource.apply(items, to: step.section, animatingDifferences: animated)
+            let hasInteriorInsertion = steps.contains {
+                if case .insertSection(_, before: let anchor) = $0 { anchor != nil } else { false }
+            }
+            if hasInteriorInsertion, var base = previousSnapshot {
+                previousSnapshot = nil
+                // Insert new sections before their kept anchors (`insertSections(_:beforeSection:)`),
+                // then apply item updates in step order so no item is ever duplicated.
+                for step in steps {
+                    switch step {
+                    case .insertSection(let section, before: let anchor):
+                        if let anchor, base.indexOfSection(anchor) != nil {
+                            base.insertSections([section], beforeSection: anchor)
+                        } else {
+                            base.appendSections([section])
+                        }
+                    case .setItems(let section, let items):
+                        let existing = base.itemIdentifiers(inSection: section)
+                        if !existing.isEmpty { base.deleteItems(existing) }
+                        if !items.isEmpty { base.appendItems(items, toSection: section) }
+                    }
                 }
+                dataSource.apply(base, animatingDifferences: animated) { [weak self] in self?.listApplied() }
+                Self.releaseLater(base)
+            } else {
+                Self.releaseLater(previousSnapshot)
+                // Only the sections that changed or appended at the end, each diffed alone.
+                var trailing: [Section] = []
+                var trailingSet = Set<Section>()
+                var trailingItems: [Section: [Item]] = [:]
+                var existingSteps: [(section: Section, items: [Item])] = []
+                for step in steps {
+                    switch step {
+                    case .insertSection(let section, before: _):
+                        trailing.append(section)
+                        trailingSet.insert(section)
+                    case .setItems(let section, let items):
+                        if trailingSet.contains(section) {
+                            trailingItems[section] = items
+                        } else {
+                            existingSteps.append((section, items))
+                        }
+                    }
+                }
+                let sectionSteps = existingSteps + trailing.map { ($0, trailingItems[$0] ?? []) }
+                for (index, step) in sectionSteps.enumerated() {
+                    var items = NSDiffableDataSourceSectionSnapshot<Item>()
+                    items.append(step.items)
+                    if index == sectionSteps.count - 1 {
+                        dataSource.apply(items, to: step.section, animatingDifferences: animated) { [weak self] in self?.listApplied() }
+                    } else {
+                        dataSource.apply(items, to: step.section, animatingDifferences: animated)
+                    }
+                }
+                if sectionSteps.isEmpty { listApplied() }
             }
             redraw(plan.redrawn)
-            if steps.isEmpty { listApplied() }
         } else {
+            Self.releaseLater(previousSnapshot)
             // The whole snapshot draws again what changed, prepared cells included, and what
             // changed earlier while its cell was off screen.
             #if DEBUG
@@ -2036,9 +2154,15 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             }
             let image = await Task.detached(priority: .userInitiated) { () -> UIImage? in
                 // Covered or gone since it was scheduled: none.
-                guard !ticket.isCancelled else { return nil }
-                if let file, let image = ChatPictures.decode(.file(file), maxPixels: 132) { return image }
-                return thumb.flatMap { ChatPictures.decodeSmall($0, maxPixels: 132) }
+                guard ticket.isValid else { return nil }
+                let decoded: UIImage?
+                if let file, let full = ChatPictures.decode(.file(file), maxPixels: 132) {
+                    decoded = full
+                } else {
+                    decoded = thumb.flatMap { ChatPictures.decodeSmall($0, maxPixels: 132) }
+                }
+                guard ticket.isValid else { return nil }
+                return decoded
             }.value
             guard let self else { return }
             if self.linkTickets[id] === ticket { self.linkTickets[id] = nil }
@@ -2085,9 +2209,15 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         // A tile shown again without being configured again (UIKit keeps a cell that left by a
         // little): its picture, cancelled when it left (`didEndDisplaying`), starts again, and one
         // covered in the live visit clears its retained image before appearing.
-        if let cell = cell as? ChatGalleryTileCell, case .gallery(let id)? = dataSource.itemIdentifier(for: indexPath), let item = byID[id],
-           cell.cancelled || (item.media.map { !(pictures.mayStart?($0.id) ?? true) } ?? false) {
-            configureTile(cell, item)
+        if let cell = cell as? ChatGalleryTileCell, case .gallery(let id)? = dataSource.itemIdentifier(for: indexPath), let item = byID[id] {
+            let covered = item.media.map { !(pictures.mayStart?($0.id) ?? true) } ?? false
+            if covered, let media = item.media {
+                pictures.invalidateTickets(for: media.id)
+                viewerPictures.invalidateTickets(for: media.id)
+            }
+            if cell.cancelled || covered {
+                configureTile(cell, item)
+            }
         }
         // A link row kept by UIKit whose decode had stopped or skipped while covered asks again.
         if let cell = cell as? UICollectionViewListCell, case .gallery(let id)? = dataSource.itemIdentifier(for: indexPath),
@@ -2877,9 +3007,13 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         )
     }
     /// Override for the current clock used to reserve the current month section in `plan(_:)`.
-    var nowForTest: (() -> Date)?
-    /// While true, accepted media decodes (tile thumb, tile picture, viewer full) pause before
-    /// rechecking `mayStart` and entering the detached decoder.
+    var nowForTest: (@MainActor () -> Date)?
+    /// Live section identifiers in the collection view's diffable data source.
+    var sectionIdentifiersForTest: [Section] { dataSource.snapshot().sectionIdentifiers }
+    /// Live item identifiers for `section` in the collection view's diffable data source.
+    func itemIdentifiersForTest(in section: Section) -> [Item] { dataSource.snapshot().itemIdentifiers(inSection: section) }
+    /// While true, accepted media decodes (tile thumb, tile picture, viewer full) pause inside
+    /// their detached closures before checking `ticket.isValid` and entering the decoder.
     var holdsDecodesForTest: Bool {
         get { pictures.holdsDecodesForTest || viewerPictures.holdsDecodesForTest }
         set {
@@ -2917,6 +3051,14 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             thumb: (pictures.thumbDecodesRefusedForTest[mediaID] ?? 0) + (viewerPictures.thumbDecodesRefusedForTest[mediaID] ?? 0),
             load: (pictures.loadDecodesRefusedForTest[mediaID] ?? 0) + (viewerPictures.loadDecodesRefusedForTest[mediaID] ?? 0),
             viewerFull: (pictures.viewerFullDecodesRefusedForTest[mediaID] ?? 0) + (viewerPictures.viewerFullDecodesRefusedForTest[mediaID] ?? 0)
+        )
+    }
+    /// Decoded images cached/delivered for `mediaID` across the tiles' and viewer's loaders.
+    func imagesDeliveredForTest(_ mediaID: String) -> DecodeCountsForTest {
+        DecodeCountsForTest(
+            thumb: (pictures.thumbImagesDeliveredForTest[mediaID] ?? 0) + (viewerPictures.thumbImagesDeliveredForTest[mediaID] ?? 0),
+            load: (pictures.loadImagesDeliveredForTest[mediaID] ?? 0) + (viewerPictures.loadImagesDeliveredForTest[mediaID] ?? 0),
+            viewerFull: (pictures.viewerFullImagesDeliveredForTest[mediaID] ?? 0) + (viewerPictures.viewerFullImagesDeliveredForTest[mediaID] ?? 0)
         )
     }
     /// Active decode tasks in flight for `mediaID` across the tiles' and viewer's loaders.

@@ -4,6 +4,10 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **Chat Info gallery — Hide Media toggle race while visit note waits (NEW IN BRANCH, Codex round 3 on lane `chat-gallery`, not fixed):** turning Hide Media off and then back on while the first visit note waits can keep a gallery-only Show All grant, because both off-main note deliveries read the latest `hidesMedia` flag instead of the flag captured when each note was queued (`ChatInfoViewController.swift` `noteOffMain` / `enqueueNote`, `ConversationViewController+Hidden.swift` `noteGalleryItems(changed:removed:)`). Fix: carry the captured `hidesMedia` flag through filtering and delivery.
+
+- **Chat Info gallery — covered viewer video page leaves Play available (NEW IN BRANCH, Codex round 3 on lane `chat-gallery`, not fixed):** a viewer video page covered in the live visit while shown clears its picture, but the Play control stays visible/available without a live visit check (`MediaViewerController.swift`). Fix: stop playback, hide Play when covered, and ask the live visit before creating the player.
+
 - **Chat Info:** a group rename by another member while Info is open can be overwritten on close by the untouched initial name (`ChatInfoRows.swift:44–49`, `MessagesSheets.swift:80`); track whether the field was edited before submitting. Found by Codex review indep-14, pre-existing.
 
 - **Bar motion probe:** for a shared host without leads both reported label opacities are 0 while the shared reveal shows, so BarScrollMotionTests skips its visible-host checks then; with leads it pairs the stand-ins' opacity with the original labels' geometry. Report the visible shared drawing and its presentation geometry. (Codex, bar-scroll-followup final round 1, MINOR.)

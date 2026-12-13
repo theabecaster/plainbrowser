@@ -393,7 +393,9 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
 
     func collectionView(_ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
         guard let page = cell as? MediaViewerPage, items.indices.contains(indexPath.item) else { return }
-        if !(pictures.mayStart?(items[indexPath.item].media.id) ?? true) {
+        let mediaID = items[indexPath.item].media.id
+        if !(pictures.mayStart?(mediaID) ?? true) {
+            pictures.invalidateTickets(for: mediaID)
             page.clearCovered()
         }
     }
@@ -722,19 +724,21 @@ final class MediaViewerPage: UICollectionViewCell, UIScrollViewDelegate {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    /// The full picture's decode: cancelled when the page shows another item or leaves the
-    /// screen (the viewer closing on a covered item decodes nothing more).
+    /// The full picture's live authorization ticket: invalidated when the page shows another item,
+    /// leaves the screen, or its item is covered (the viewer decodes nothing more for covered items).
     private var fullTicket: DecodeTicket?
+    private var fullTicketMediaID: String?
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
-        if window == nil { fullTicket?.cancel() }
+        if window == nil { fullTicket?.invalidate() }
     }
 
     override func prepareForReuse() {
         super.prepareForReuse()
-        fullTicket?.cancel()
+        fullTicket?.invalidate()
         fullTicket = nil
+        fullTicketMediaID = nil
         shownKey = nil
         imageView.image = nil
         stop()
@@ -746,11 +750,12 @@ final class MediaViewerPage: UICollectionViewCell, UIScrollViewDelegate {
     var isZoomed: Bool { zoom.zoomScale > zoom.minimumZoomScale + 0.01 }
     var isPlaying: Bool { player != nil }
 
-    /// Clears any retained image and cancels full decode when a kept cell redisplays after the
+    /// Clears any retained image and invalidates full decode when a kept cell redisplays after the
     /// live visit covers its item before Info observes the change.
     func clearCovered() {
-        fullTicket?.cancel()
+        fullTicket?.invalidate()
         fullTicket = nil
+        fullTicketMediaID = nil
         shownKey = nil
         imageView.image = nil
     }
@@ -763,6 +768,7 @@ final class MediaViewerPage: UICollectionViewCell, UIScrollViewDelegate {
         imageView.accessibilityLabel = "\(video ? MessagesWording.video : MessagesWording.photo), \(item.sender)"
         let key = ChatMediaPictures.key(item.media)
         if !(pictures.mayStart?(item.media.id) ?? true) {
+            pictures.invalidateTickets(for: item.media.id)
             clearCovered()
         }
         guard shownKey != key else { return }
@@ -776,16 +782,20 @@ final class MediaViewerPage: UICollectionViewCell, UIScrollViewDelegate {
         setNeedsLayout()
         guard let file = item.media.file else { return }
         let maxPixels = Int(max(bounds.width, bounds.height) * 3 * CGFloat(FixedChoices.messagesViewerDoubleTapZoom) / 2)
-        fullTicket?.cancel()
+        if let old = fullTicket {
+            old.invalidate()
+            if let oldID = fullTicketMediaID { pictures.releaseTicket(old, for: oldID) }
+        }
         fullTicket = nil
-        guard pictures.mayStart?(item.media.id) ?? true else {
+        fullTicketMediaID = nil
+        guard let ticket = pictures.authorize(item.media.id) else {
             #if DEBUG
             pictures.noteViewerFullDecodeRefusedForTest(item.media.id)
             #endif
             return
         }
-        let ticket = DecodeTicket()
         fullTicket = ticket
+        fullTicketMediaID = item.media.id
         #if DEBUG
         pictures.noteViewerFullDecodeStartedForTest(item.media.id)
         pictures.noteDecodeActiveForTest(item.media.id, delta: 1)
@@ -793,13 +803,21 @@ final class MediaViewerPage: UICollectionViewCell, UIScrollViewDelegate {
         Task { [weak self] in
             #if DEBUG
             defer { pictures.noteDecodeActiveForTest(item.media.id, delta: -1) }
-            await pictures.waitIfHeldForTest(item.media.id, kind: .viewerFull)
             #endif
+            defer { pictures.releaseTicket(ticket, for: item.media.id) }
             // Gate (b): recheck permission on the main actor immediately before detached decode.
-            guard let self, self.shownKey == key, self.fullTicket === ticket, !ticket.isCancelled else { return }
+            guard let self, self.shownKey == key, self.fullTicket === ticket, ticket.isValid else {
+                if !ticket.isValid {
+                    #if DEBUG
+                    pictures.noteViewerFullDecodeRefusedForTest(item.media.id)
+                    #endif
+                }
+                return
+            }
             guard pictures.mayStart?(item.media.id) ?? true else {
-                ticket.cancel()
+                ticket.invalidate()
                 self.fullTicket = nil
+                self.fullTicketMediaID = nil
                 self.imageView.image = nil
                 #if DEBUG
                 pictures.noteViewerFullDecodeRefusedForTest(item.media.id)
@@ -807,23 +825,42 @@ final class MediaViewerPage: UICollectionViewCell, UIScrollViewDelegate {
                 return
             }
             let full = await Task.detached(priority: .userInitiated) { () -> UIImage? in
-                guard !ticket.isCancelled else { return nil }
+                #if DEBUG
+                await pictures.waitIfHeldOffMainForTest(item.media.id, kind: .viewerFull)
+                #endif
+                guard ticket.isValid else { return nil }
                 #if DEBUG
                 pictures.recordViewerFullDecoderEntryForTest(item.media.id)
                 #endif
-                return video ? await ChatMediaPictures.firstFrame(file, maxPixels: max(1200, maxPixels))
+                let decoded = video ? await ChatMediaPictures.firstFrame(file, maxPixels: max(1200, maxPixels))
                     : ChatPictures.decode(.file(file), maxPixels: max(1200, maxPixels))
+                guard ticket.isValid else { return nil }
+                return decoded
             }.value
             // Gate (c): recheck permission before assigning the decoded picture.
-            guard self.shownKey == key, self.fullTicket === ticket, !ticket.isCancelled else { return }
+            guard ticket.isValid else {
+                #if DEBUG
+                pictures.noteViewerFullDecodeRefusedForTest(item.media.id)
+                #endif
+                return
+            }
+            guard self.shownKey == key, self.fullTicket === ticket else { return }
             guard pictures.mayStart?(item.media.id) ?? true else {
+                ticket.invalidate()
+                self.fullTicket = nil
+                self.fullTicketMediaID = nil
                 self.imageView.image = nil
                 #if DEBUG
                 pictures.noteViewerFullDecodeRefusedForTest(item.media.id)
                 #endif
                 return
             }
-            if let full { self.imageView.image = full }
+            if let full {
+                self.imageView.image = full
+                #if DEBUG
+                pictures.noteViewerFullImageDeliveredForTest(item.media.id)
+                #endif
+            }
         }
     }
 
@@ -892,7 +929,7 @@ final class MediaViewerPage: UICollectionViewCell, UIScrollViewDelegate {
     /// Ends everything the page does now: its full picture's decode and its playback (the
     /// viewer's lease revoked: nothing more is decoded or played for what it held).
     func silence() {
-        fullTicket?.cancel()
+        fullTicket?.invalidate()
         stop()
     }
 

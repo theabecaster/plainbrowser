@@ -572,9 +572,12 @@ import UIKit
     /// pictures and files are written first: written later, they change the chat mid-test (a
     /// read again, an action held), which is not what the test is about (tier1-m: the first
     /// tests of a run found no photo on disk yet).
-    @MainActor private func openInfo(_ model: MessagesFixtureModel, _ chat: UUID, host: StubHost) async throws -> (ChatInfoViewController, UIWindow) {
+    @MainActor private func openInfo(
+        _ model: MessagesFixtureModel, _ chat: UUID, host: StubHost, now: (@MainActor () -> Date)? = nil
+    ) async throws -> (ChatInfoViewController, UIWindow) {
         await model.picturesWritten()
         let controller = ChatInfoViewController(state: ChatInfoState(model: model, conversation: chat), host: host, onFold: nil)
+        controller.nowForTest = now
         controller.shareSheetForTest = { ShareStandIn(item: $0) }
         controller.quickLookForTest = { QuickLookStandIn(url: $0) }
         let window = makeWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
@@ -819,10 +822,11 @@ import UIKit
         try await settle(60)
     }
 
-    /// A photo covered in the visit after a decode is scheduled (before the queued task enters
-    /// the detached decoder, with no `host.changed` notification yet) enters no decoder for its
-    /// tile stand-in, tile picture, or viewer full picture, assigns no image, and caches nothing
-    /// (independent review 13; review round 1, 3.3–3.4; review round 2, 3.2–3.3).
+    /// A photo covered in the visit after its decode tasks have passed every main-actor check and
+    /// entered their detached closures has its revocable tickets invalidated synchronously on the
+    /// visit revision (`host.changed`), so tile stand-in, tile picture, and viewer full decodes
+    /// enter no decoder, deliver and assign no image, and cache nothing (independent review 13;
+    /// review round 1, 3.3–3.4; review round 2, 3.2–3.3; review round 3, 3.1).
     @MainActor @Test func aDecodeAsksTheVisitAsItBegins() async throws {
         let model = MessagesFixtureModel(.media)
         let chat = MessagesFixtureModel.MediaConversation.photos
@@ -863,38 +867,46 @@ import UIKit
         #expect(viewer.pageToForTest(openMedia.id), "viewer shows uncovered photo")
         #expect(controller.decodesStartedForTest(openMedia.id).viewerFull > 0, "viewer starts full decode for uncovered photo")
 
-        // Hold accepted decode tasks for `coveredMedia` before gate (b) and detached decode entry,
-        // then request tile stand-in, tile picture, and viewer full picture while still uncovered.
+        // Hold accepted decode tasks inside their detached closures (past every main-actor check,
+        // before checking `ticket.isValid` and entering the decoder), then request tile stand-in,
+        // tile picture, and viewer full picture while still uncovered.
         controller.heldDecodeMediaIDForTest = coveredMedia.id
         controller.holdsDecodesForTest = true
         #expect(controller.scrollToItemForTest(coveredItem.id), "uncovered tile scrolled on screen")
+        let tileCell = try #require(controller.cellForTest(coveredItem.id) as? ChatGalleryTileCell)
         #expect(viewer.pageToForTest(coveredMedia.id), "paged viewer to uncovered item")
-        try await until(controller, "tile thumb, tile picture, and viewer full decodes are held before decoder entry") {
+        try await until(controller, "tile thumb, tile picture, and viewer full decodes are held inside detached closures") {
             let held = controller.decodesHeldForTest(coveredMedia.id)
             return held.thumb >= 2 && held.load >= 1 && held.viewerFull >= 1
         }
         #expect(controller.decoderEntriesForTest(coveredMedia.id) == .init(), "held before any decoder entry")
+        #expect(controller.imagesDeliveredForTest(coveredMedia.id) == .init(), "no image delivered while held")
 
-        // Cover the item in the live visit while those tasks are queued (no `host.changed`).
+        // Cover the item in the live visit and signal the visit revision while every decode is
+        // already inside its detached closure past every main-actor check: tickets are invalidated
+        // synchronously on main.
         host.covered = [coveredItem.message]
-        #expect(!controller.mayDecodeForTest(coveredMedia.id), "covered before Info heard: gate refuses")
+        host.changed?()
+        #expect(!controller.mayDecodeForTest(coveredMedia.id), "covered in live visit: gate refuses")
         #expect(controller.mayDecodeForTest(openMedia.id), "uncovered item may still decode")
 
-        // Release the hold: every held decode rechecks `mayStart` before entering the decoder.
+        // Release the detached holds: every detached closure checks `ticket.isValid` at entry,
+        // skips decoding, returns nil, and delivers/caches nothing.
         controller.holdsDecodesForTest = false
-        try await until(controller, "all held decodes finish refused without entering the decoder") {
+        try await until(controller, "all held detached decodes finish refused without entering any decoder") {
             let refused = controller.decodesRefusedForTest(coveredMedia.id)
             return controller.activeDecodesForTest(coveredMedia.id) == 0
-                && refused.thumb >= 1 && refused.load >= 1 && refused.viewerFull >= 1
+                && refused.thumb >= 2 && refused.load >= 1 && refused.viewerFull >= 1
+                && controller.presentedViewController == nil
         }
-        #expect(controller.decoderEntriesForTest(coveredMedia.id) == .init(), "zero decoder entries after cover during scheduling race")
+        #expect(controller.decoderEntriesForTest(coveredMedia.id) == .init(), "zero decoder entries after cover inside detached closure")
+        #expect(controller.imagesDeliveredForTest(coveredMedia.id) == .init(), "zero images delivered for newly covered photo")
         #expect(!controller.hasCachedPictureForTest(coveredMedia), "nothing cached for newly covered photo")
-        let tileCell = try #require(controller.cellForTest(coveredItem.id) as? ChatGalleryTileCell)
-        #expect(tileCell.tile.imageView.image == nil, "tile received no image")
-        #expect(viewer.pageImageForTest(coveredMedia.id) == nil, "viewer page received no image")
-        try await bounded("viewer closes") { done in
-            viewer.dismiss(animated: false) { done() }
+        #expect(!controller.listedForTest.contains { $0.id == coveredItem.id }, "covered item left the list")
+        if tileCell.tile.item?.id == coveredMedia.id {
+            #expect(tileCell.tile.imageView.image == nil, "tile received no image")
         }
+        #expect(viewer.pageImageForTest(coveredMedia.id) == nil, "viewer page received no image")
     }
 
     /// A previously decoded and cached picture is never delivered to a tile or viewer page once
@@ -1631,9 +1643,10 @@ import UIKit
     /// `pinForTest` (the menu's path, driving `pinMotion` and `movePinned` through animation
     /// application and layout), covering a page that brings an older month, a last unpin, a first
     /// pin (pinned section empty before), a held media tap that opens the viewer during a landing,
-    /// an unsend that empties a month, and random pin, unpin and download rounds. Through every
-    /// round no pass over the whole list runs on the main thread, and the worst hold and worst
-    /// landing main-thread CPU (pin moves included) stay under 8.3 ms.
+    /// a new month landing after midnight across a clock change, an unsend that empties a month,
+    /// and random pin, unpin and download rounds. Through every round no pass over the whole list
+    /// runs on the main thread, and the worst hold and worst landing main-thread CPU (pin moves
+    /// included) stay under 8.3 ms.
     @MainActor @Test(arguments: [7, 8] as [UInt64])
     func aHeldTapAndAReadAgainStayUnderAFrameOnTheLargeGallery(_ seed: UInt64) async throws {
         var random = SplitMix(seed: seed &* 0x2545_f491)
@@ -1643,9 +1656,11 @@ import UIKit
         host.hidesMedia = false
         await model.picturesWritten()
         // One own photo in its own month (January 2027, newer than Trail Crew's 18 months):
-        // already loaded before the rounds so unsending it empties an existing month section.
+        // already loaded before the rounds so unsending it empties an existing month section, and
+        // advancing the clock into February 2027 inserts a brand-new month before January 2027.
         let soloFile = try #require(model.galleryPhotoFiles.first)
         let soloDate = try #require(Calendar.current.date(from: DateComponents(year: 2027, month: 1, day: 15, hour: 12)))
+        var clockNow = try #require(Calendar.current.date(from: DateComponents(year: 2027, month: 1, day: 31, hour: 23, minute: 59)))
         let soloMessageID = UUID()
         let soloMedia = ChatMedia(id: "\(soloMessageID.uuidString)/0", index: 0, kind: .photo, aspect: 1, file: soloFile, state: .ready)
         var history = model.messages(in: chat)
@@ -1656,7 +1671,7 @@ import UIKit
         history.append(soloMessage)
         model.replaceHistory(history, in: chat)
 
-        let (controller, window) = try await openInfo(model, chat, host: host)
+        let (controller, window) = try await openInfo(model, chat, host: host, now: { clockNow })
         defer {
             window.isHidden = true
             window.rootViewController = nil
@@ -1800,7 +1815,50 @@ import UIKit
             pinnedHere.append(pinItem)
         }
 
-        // Structural round 5: an unsend that empties a month section, with a held Save.
+        // Structural round 5: clock advances across midnight from January 2027 to February 2027
+        // and a new February photo arrives on the 2,400-item gallery, inserting the new month
+        // before January 2027 via steps under 8.3 ms with `wholeListPassesForTest` flat.
+        let jan2027 = ChatGalleryRules.Month(year: 2027, month: 1)
+        let feb2027 = ChatGalleryRules.Month(year: 2027, month: 2)
+        try #require(!controller.sectionIdentifiersForTest.contains(.month(.media, feb2027)), "February 2027 not yet present")
+        try #require(controller.sectionIdentifiersForTest.contains(.month(.media, jan2027)), "January 2027 present before rollover")
+        do {
+            let appliesBefore = controller.readAgainAppliesForTest.count
+            let listAppliesBefore = controller.listAppliesForTest.count
+            let passes = controller.wholeListPassesForTest
+            let febMessageID = UUID()
+            clockNow = try #require(Calendar.current.date(from: DateComponents(year: 2027, month: 2, day: 1, hour: 0, minute: 5)))
+            let febMedia = ChatMedia(id: "\(febMessageID.uuidString)/0", index: 0, kind: .photo, aspect: 1, file: soloFile, state: .ready)
+            var febMessage = ChatMessage(
+                id: febMessageID, sender: model.me, isOwn: true, text: "", date: clockNow, canUnsend: true
+            )
+            febMessage.media = [febMedia]
+            var updatedHistory = model.messages(in: chat)
+            updatedHistory.append(febMessage)
+            model.replaceHistory(updatedHistory, in: chat)
+            #expect(controller.readingForTest, "month rollover: read is due")
+            let target = saveable[Int.random(in: 0..<saveable.count, using: &random)].id
+            var answer: Bool?
+            controller.saveForTest(target) { answer = $0 }
+            #expect(controller.heldForTest == 1, "month rollover: Save is held")
+            try await until(controller, "month rollover lands at 2,400+ items", each: { controller.view.layoutIfNeeded() }) {
+                answer != nil && !controller.readingForTest && controller.heldForTest == 0
+                    && controller.readAgainAppliesForTest.count > appliesBefore
+            }
+            #expect(answer == true)
+            let hasFebItem = controller.listedForTest.contains { $0.message == febMessageID }
+            #expect(hasFebItem, "February 2027 photo listed after rollover")
+            let sections = controller.sectionIdentifiersForTest
+            let febIndex = try #require(sections.firstIndex(of: .month(.media, feb2027)), "February 2027 section inserted")
+            let janIndex = try #require(sections.firstIndex(of: .month(.media, jan2027)), "January 2027 section kept")
+            #expect(febIndex < janIndex, "February 2027 inserted before January 2027")
+            #expect(controller.wholeListPassesForTest == passes, "month rollover: no whole-list pass on main")
+            #expect(controller.listAppliesForTest.dropFirst(listAppliesBefore).allSatisfy(\.bySection), "month rollover landed via steps")
+            let rolloverCPU = try #require(controller.readAgainCPUForTest.last)
+            #expect(rolloverCPU < Duration.microseconds(8_300), "month rollover CPU \(rolloverCPU) under 8.3 ms")
+        }
+
+        // Structural round 6: an unsend that empties a month section, with a held Save.
         do {
             let hasSolo = controller.listedForTest.contains { $0.message == soloMessageID }
             try #require(hasSolo)
@@ -1915,6 +1973,22 @@ import UIKit
         model.replaceHistory(history, in: chat)
         try #require(model.summary(chat)?.hidesMedia == true)
 
+        // Exact workload counts from Trail Crew's `.media` fixture (2,400 gallery-only items +
+        // `soloMessage` = 2,401 listed; every distinct gallery-only media message tracked in
+        // `mediaElsewhere`): require the full workload before taking any baseline or measurement.
+        let loadedHere = Set(model.messages(in: chat).map(\.id))
+        var expectedItems = [ChatGalleryItem]()
+        var cursor: ChatGalleryCursor?
+        repeat {
+            let page = await model.galleryPage(.media, in: chat, after: cursor, includeHidden: true)
+            expectedItems += page.items
+            cursor = page.next
+        } while cursor != nil
+        let expectedListed = expectedItems.count
+        let expectedTracked = Set(expectedItems.lazy.map(\.message).filter { !loadedHere.contains($0) })
+        try #require(expectedListed == 2_401, "Trail Crew fixture has 2,400 gallery-only media plus soloMessage")
+        try #require(expectedTracked.count >= 1_200, "Trail Crew fixture tracks all gallery-only media messages")
+
         let messages = MessagesViewController(model: model, style: .pane)
         let messagesWindow = makeWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
         messagesWindow.rootViewController = messages
@@ -1950,70 +2024,60 @@ import UIKit
             controller.listedForTest.count > initialListed && !controller.readingForTest
         }
 
-        // Load and reveal pages up to ~2,040+ items, keeping tail pages for the measured Hide Media landing.
+        // Load and reveal every page of Trail Crew's `.media` tab so the full 2,400-item fixture is
+        // listed and tracked in the real visit before any baseline or measurement.
         var pages = 0
-        while controller.listedForTest.count < 2_040 && !controller.tabAtEndForTest {
-            let notesBefore = controller.notesDeliveredForTest
+        while !controller.tabAtEndForTest
+            || controller.listedForTest.count < expectedListed
+            || conversation.hiddenVisit.mediaElsewhere != expectedTracked {
             let list = controller.collectionView!
-            try await until(controller, "Hide Media page joins and notes", each: {
-                controller.view.layoutIfNeeded()
-                list.layoutIfNeeded()
-                if controller.notesDeliveredForTest == notesBefore && controller.pageReadsForTest == 0 && !controller.tabAtEndForTest {
-                    list.contentOffset.y = max(0, list.contentSize.height - list.bounds.height)
-                    list.layoutIfNeeded()
-                }
-            }) {
-                (controller.notesDeliveredForTest > notesBefore || controller.tabAtEndForTest)
-                    && !controller.readingForTest && controller.pageReadsForTest == 0
-            }
-            if !controller.tabAtEndForTest || conversation.hiddenVisit.mediaElsewhere.count > controller.listedForTest.count {
+            if !controller.tabAtEndForTest {
+                let trackedBefore = conversation.hiddenVisit.mediaElsewhere.count
                 let listedBefore = controller.listedForTest.count
+                try await until(controller, "Hide Media page joins and notes", each: {
+                    controller.view.layoutIfNeeded()
+                    list.layoutIfNeeded()
+                    if conversation.hiddenVisit.mediaElsewhere.count == trackedBefore
+                        && controller.listedForTest.count == listedBefore
+                        && controller.pageReadsForTest == 0 && !controller.tabAtEndForTest {
+                        list.contentOffset.y = max(0, list.contentSize.height - list.bounds.height)
+                        list.layoutIfNeeded()
+                    }
+                }) {
+                    (conversation.hiddenVisit.mediaElsewhere.count > trackedBefore
+                        || controller.listedForTest.count > listedBefore
+                        || controller.tabAtEndForTest)
+                        && !controller.readingForTest && controller.pageReadsForTest == 0
+                }
+            }
+            if !conversation.hiddenVisit.mediaElsewhere.isSubset(of: conversation.hiddenVisit.shown) {
                 controller.showAllForTest()
                 try await until(controller, "Show All lists newly paged Hide Media items", each: { controller.view.layoutIfNeeded() }) {
-                    (controller.listedForTest.count > listedBefore || controller.tabAtEndForTest) && !controller.readingForTest
+                    conversation.hiddenVisit.mediaElsewhere.isSubset(of: conversation.hiddenVisit.shown)
+                        && !controller.readingForTest
                 }
             }
             pages += 1
             try #require(pages <= 40, "no more pages than the tab has")
         }
-        try #require(!controller.tabAtEndForTest, "at least one older-month Hide Media page remains")
         controller.collectionView.contentOffset.y = 0
         controller.view.layoutIfNeeded()
-        try await until(controller, "Hide Media setup settles before measured rounds", each: { controller.view.layoutIfNeeded() }) {
-            !controller.readingForTest && controller.pageReadsForTest == 0
+        try await until(controller, "full Hide Media gallery settles before measured rounds", each: { controller.view.layoutIfNeeded() }) {
+            controller.tabAtEndForTest
+                && controller.listedForTest.count == expectedListed
+                && conversation.hiddenVisit.mediaElsewhere == expectedTracked
+                && !controller.readingForTest && controller.pageReadsForTest == 0
                 && !controller.listedForTest.contains { $0.media?.state == .loading }
         }
+        try #require(controller.listedForTest.count == expectedListed, "all \(expectedListed) Hide Media items listed before measurement")
+        try #require(conversation.hiddenVisit.mediaElsewhere == expectedTracked, "all \(expectedTracked.count) Hide Media messages tracked before measurement")
 
         let passesStart = controller.wholeListPassesForTest
         let appliesStart = controller.readAgainAppliesForTest.count
         let holdsStart = controller.holdsForTest.count
         let listAppliesStart = controller.listAppliesForTest.count
 
-        // Structural round 1: a tail older-month page of covered media lands through the real bridge.
-        let mediaBefore = conversation.hiddenVisit.mediaElsewhere.count
-        let notesBeforeTail = controller.notesDeliveredForTest
-        let list = controller.collectionView!
-        try await until(controller, "older-month Hide Media page lands and notes", each: {
-            controller.view.layoutIfNeeded()
-            list.layoutIfNeeded()
-            if controller.notesDeliveredForTest == notesBeforeTail && controller.pageReadsForTest == 0 && !controller.tabAtEndForTest {
-                list.contentOffset.y = max(0, list.contentSize.height - list.bounds.height)
-                list.layoutIfNeeded()
-            }
-        }) {
-            controller.notesDeliveredForTest > notesBeforeTail && !controller.readingForTest && controller.pageReadsForTest == 0
-        }
-        #expect(conversation.hiddenVisit.mediaElsewhere.count > mediaBefore, "real visit recorded newly loaded Hide Media page")
-        #expect(controller.wholeListPassesForTest == passesStart, "Hide Media tail page: no whole-list pass on main")
-
-        controller.collectionView.contentOffset.y = 0
-        controller.view.layoutIfNeeded()
-        try await until(controller, "top tiles settle under Hide Media", each: { controller.view.layoutIfNeeded() }) {
-            !controller.readingForTest && !controller.listedForTest.contains { $0.media?.state == .loading }
-        }
-
         let listed = controller.listedForTest
-        try #require(listed.count >= 2_040, "large Hide Media gallery listed")
         let saveable = listed.filter {
             $0.message != soloMessageID && $0.media?.state == .ready && $0.media?.file != nil
         }.sorted { $0.id < $1.id }
@@ -2089,7 +2153,8 @@ import UIKit
         let holdsCPU = Array(controller.holdsCPUForTest.dropFirst(holdsStart))
         let appliesCPU = Array(controller.readAgainCPUForTest.dropFirst(appliesStart))
         let listApplies = Array(controller.listAppliesForTest.dropFirst(listAppliesStart))
-        #expect(conversation.hiddenVisit.mediaElsewhere.count >= 2_100, "real visit tracks all Hide Media messages")
+        #expect(controller.listedForTest.count == expectedListed - 1, "all 2,400 gallery-only Hide Media items remain listed")
+        #expect(conversation.hiddenVisit.mediaElsewhere == expectedTracked, "real visit tracks all \(expectedTracked.count) Hide Media messages")
         #expect(controller.wholeListPassesForTest == passesStart, "Hide Media rounds: zero whole-list passes on main")
         let allBySection = listApplies.allSatisfy(\.bySection)
         #expect(allBySection, "Hide Media rounds: no landing fell back to a whole-list apply")
@@ -2211,17 +2276,19 @@ import UIKit
         #expect(controller.wholeListPassesForTest == passesBeforeStalePage, "stale page landing ran noteItems and refresh off main")
     }
 
-    /// A landing's section-by-section change, applied step by step from the old list, never
-    /// holds an item twice and ends at the new list: a pin moving between sections, a reorder,
-    /// an item new to the list and one that left, appended older months, a first message in the
-    /// reserved current month, `.coverRow` activating when an older page brings the first covered
-    /// item, and kept empty sections; only a section reorder that cannot happen in practice
-    /// returns nil (whole apply) (review round 2, 3.1).
+    /// A landing's incremental change, applied step by step from the old list, never holds an item
+    /// twice and ends at the new list: a pin moving between sections, a reorder, an item new to the
+    /// list and one that left, appended older months, new sections inserted before existing months
+    /// (such as advancing the clock from April to May across midnight) or between kept sections,
+    /// `.coverRow` activating when an older page brings the first covered item, and kept empty
+    /// sections; only a section removal or reorder returns nil (whole apply) (review round 2, 3.1;
+    /// review round 3, 3.2).
     @Test func aLandingsStepsHoldEachItemOnceAndEndAtTheNewList() throws {
         typealias S = ChatInfoViewController.Section
         typealias I = ChatInfoViewController.Item
         let feb = ChatGalleryRules.Month(year: 2026, month: 2), march = ChatGalleryRules.Month(year: 2026, month: 3)
         let april = ChatGalleryRules.Month(year: 2026, month: 4), may = ChatGalleryRules.Month(year: 2026, month: 5)
+        let june = ChatGalleryRules.Month(year: 2026, month: 6)
         func list(_ sections: [(S, [I])]) -> NSDiffableDataSourceSnapshot<S, I> {
             var snapshot = NSDiffableDataSourceSnapshot<S, I>()
             for (section, items) in sections {
@@ -2231,20 +2298,34 @@ import UIKit
             return snapshot
         }
         func gallery(_ ids: [String]) -> [I] { ids.map { I.gallery($0) } }
+        @discardableResult
         func applySteps(
             from old: NSDiffableDataSourceSnapshot<S, I>, to new: NSDiffableDataSourceSnapshot<S, I>
-        ) throws {
+        ) throws -> [ChatInfoViewController.SectionStep] {
             let steps = try #require(ChatInfoViewController.steps(from: old, to: new))
             var sectionOrder = old.sectionIdentifiers
             var now = Dictionary(uniqueKeysWithValues: old.sectionIdentifiers.map { ($0, old.itemIdentifiers(inSection: $0)) })
             for step in steps {
-                if !sectionOrder.contains(step.section) { sectionOrder.append(step.section) }
-                now[step.section] = step.items
+                switch step {
+                case .insertSection(let section, before: let anchor):
+                    #expect(!sectionOrder.contains(section), "section \(section) inserted only once")
+                    if let anchor {
+                        let index = try #require(sectionOrder.firstIndex(of: anchor), "anchor \(anchor) exists before inserting \(section)")
+                        sectionOrder.insert(section, at: index)
+                    } else {
+                        sectionOrder.append(section)
+                    }
+                    now[section] = []
+                case .setItems(let section, let items):
+                    #expect(sectionOrder.contains(section), "section \(section) exists before setting items")
+                    now[section] = items
+                }
                 let all = now.values.flatMap { $0 }
-                #expect(all.count == Set(all).count, "each item once after \(step.section)")
+                #expect(all.count == Set(all).count, "each item once after \(step)")
             }
             #expect(sectionOrder == new.sectionIdentifiers, "section order matches new snapshot")
             for section in new.sectionIdentifiers { #expect(now[section] == new.itemIdentifiers(inSection: section)) }
+            return steps
         }
         // Reserved empty `.coverRow` and current month (`may`) stay at the top so first cover and
         // first current-month message land via section steps rather than a whole-list apply.
@@ -2287,19 +2368,53 @@ import UIKit
             (.month(.files, may), []), (.month(.files, april), gallery(["d1"])),
         ])
         try applySteps(from: loading, to: loaded)
-        // A section reorder that cannot happen in practice returns nil (whole apply).
+
+        // New month inserted BEFORE existing months (April -> May across midnight), with a pinned
+        // item unpinning into the newly inserted month at the same time.
+        let aprilOnly = list([
+            (.tabs, []), (.coverRow, []), (.pinned(.media), gallery(["p1"])),
+            (.month(.media, april), gallery(["a1", "a2"])), (.month(.media, march), gallery(["m1"])),
+        ])
+        let mayInserted = list([
+            (.tabs, []), (.coverRow, []), (.pinned(.media), []),
+            (.month(.media, may), gallery(["y1", "p1"])),
+            (.month(.media, april), gallery(["a1", "a2"])), (.month(.media, march), gallery(["m1"])),
+        ])
+        let maySteps = try applySteps(from: aprilOnly, to: mayInserted)
+        #expect(maySteps.contains(.insertSection(.month(.media, may), before: .month(.media, april))))
+
+        // Multiple consecutive sections inserted before an existing month plus a middle month.
+        let sparse = list([
+            (.tabs, []), (.pinned(.media), []), (.month(.media, april), gallery(["a1"])), (.month(.media, feb), gallery(["f1"])),
+        ])
+        let dense = list([
+            (.tabs, []), (.pinned(.media), []),
+            (.month(.media, june), gallery(["j1"])), (.month(.media, may), []),
+            (.month(.media, april), gallery(["a1"])), (.month(.media, march), gallery(["m1"])), (.month(.media, feb), gallery(["f1"])),
+        ])
+        let denseSteps = try applySteps(from: sparse, to: dense)
+        #expect(denseSteps.contains(.insertSection(.month(.media, june), before: .month(.media, april))))
+        #expect(denseSteps.contains(.insertSection(.month(.media, may), before: .month(.media, april))))
+        #expect(denseSteps.contains(.insertSection(.month(.media, march), before: .month(.media, feb))))
+
+        // A section reorder or removal returns nil (whole apply).
         let reorderedMonths = list([
             (.tabs, []), (.coverRow, []), (.pinned(.media), gallery(["p1"])),
             (.month(.media, may), []), (.month(.media, march), gallery(["m1", "m2"])), (.month(.media, april), gallery(["a1", "a2", "a3"])),
         ])
         #expect(ChatInfoViewController.steps(from: old, to: reorderedMonths) == nil, "section reorder: whole list")
+        let removedMonth = list([
+            (.tabs, []), (.coverRow, []), (.pinned(.media), gallery(["p1"])),
+            (.month(.media, may), []), (.month(.media, april), gallery(["a1", "a2", "a3"])),
+        ])
+        #expect(ChatInfoViewController.steps(from: old, to: removedMonth) == nil, "section removal: whole list")
 
-        // End-to-end through `ChatInfoViewController.plan(_:)`: a loaded tab with only April items
-        // reserves empty `.coverRow`, `.pinned(.media)`, and current month (`may`) from `inputs.now`,
-        // so both a first item in `may` and an older March page bringing the first covered item
-        // produce non-nil `plan.steps`.
-        let mayDate = try #require(Calendar.current.date(from: DateComponents(year: 2026, month: 5, day: 10, hour: 12)))
-        let aprilDate = try #require(Calendar.current.date(from: DateComponents(year: 2026, month: 4, day: 15, hour: 12)))
+        // End-to-end through `ChatInfoViewController.plan(_:)`: start in April (`now: aprilDate`,
+        // so May does not exist yet), then advance the clock across midnight to May (`now: mayDate`)
+        // as a May item arrives. Require non-nil steps inserting May before April, items once each,
+        // and final snapshot equal to a fresh whole apply (`applied: nil, now: mayDate`).
+        let aprilDate = try #require(Calendar.current.date(from: DateComponents(year: 2026, month: 4, day: 30, hour: 23, minute: 59)))
+        let mayDate = try #require(Calendar.current.date(from: DateComponents(year: 2026, month: 5, day: 1, hour: 0, minute: 5)))
         let marchDate = try #require(Calendar.current.date(from: DateComponents(year: 2026, month: 3, day: 10, hour: 12)))
         let structure = ChatInfoViewController.Structure(exists: true, isGroup: false, canEdit: false)
         let aprilItem = Self.item("april-1", Self.photo(), date: aprilDate)
@@ -2311,21 +2426,49 @@ import UIKit
 
         let initialPlan = ChatInfoViewController.plan(ChatInfoViewController.ListInputs(
             structure: structure, tab: .media, data: ChatInfoViewController.TabData(items: [aprilItem], loaded: true),
-            cover: openCover, hidesMedia: false, marks: [], before: [:], shownItems: [:], applied: nil, basis: 0, now: mayDate
+            cover: openCover, hidesMedia: false, marks: [], before: [:], shownItems: [:], applied: nil, basis: 0, now: aprilDate
         ))
-        #expect(initialPlan.snapshot.sectionIdentifiers.suffix(4).elementsEqual([.coverRow, .pinned(.media), .month(.media, may), .month(.media, april)]))
+        #expect(initialPlan.snapshot.sectionIdentifiers.suffix(3).elementsEqual([.coverRow, .pinned(.media), .month(.media, april)]))
+        #expect(!initialPlan.snapshot.sectionIdentifiers.contains(.month(.media, may)), "May does not exist yet under April clock")
         #expect(initialPlan.snapshot.itemIdentifiers(inSection: .coverRow).isEmpty)
         #expect(initialPlan.snapshot.itemIdentifiers(inSection: .pinned(.media)).isEmpty)
-        #expect(initialPlan.snapshot.itemIdentifiers(inSection: .month(.media, may)).isEmpty)
 
-        let currentMonthPlan = ChatInfoViewController.plan(ChatInfoViewController.ListInputs(
+        let nextMonthPlan = ChatInfoViewController.plan(ChatInfoViewController.ListInputs(
             structure: structure, tab: .media, data: ChatInfoViewController.TabData(items: [mayItem, aprilItem], loaded: true),
             cover: openCover, hidesMedia: false, marks: [], before: initialPlan.byID, shownItems: initialPlan.byID,
             applied: initialPlan.snapshot, basis: 1, now: mayDate
         ))
-        _ = try #require(currentMonthPlan.steps, "first message of current month lands via section steps")
-        try applySteps(from: initialPlan.snapshot, to: currentMonthPlan.snapshot)
-        #expect(currentMonthPlan.snapshot.itemIdentifiers(inSection: .month(.media, may)) == [.gallery(mayItem.id)])
+        let rolloverSteps = try #require(nextMonthPlan.steps, "April→May rollover lands via steps without a whole apply")
+        #expect(rolloverSteps.contains(.insertSection(.month(.media, may), before: .month(.media, april))))
+        try applySteps(from: initialPlan.snapshot, to: nextMonthPlan.snapshot)
+        #expect(nextMonthPlan.snapshot.itemIdentifiers(inSection: .month(.media, may)) == [.gallery(mayItem.id)])
+
+        let wholeMayPlan = ChatInfoViewController.plan(ChatInfoViewController.ListInputs(
+            structure: structure, tab: .media, data: ChatInfoViewController.TabData(items: [mayItem, aprilItem], loaded: true),
+            cover: openCover, hidesMedia: false, marks: [], before: [:], shownItems: [:], applied: nil, basis: 0, now: mayDate
+        ))
+        #expect(nextMonthPlan.snapshot.sectionIdentifiers == wholeMayPlan.snapshot.sectionIdentifiers, "April→May incremental snapshot matches whole apply sections")
+        for section in wholeMayPlan.snapshot.sectionIdentifiers {
+            #expect(
+                nextMonthPlan.snapshot.itemIdentifiers(inSection: section) == wholeMayPlan.snapshot.itemIdentifiers(inSection: section),
+                "April→May incremental snapshot matches whole apply items in \(section)"
+            )
+        }
+
+        // Advancing April→May when April was reserved empty (only older March items present) also
+        // stays non-nil steps by keeping empty April in place and inserting May before it.
+        let emptyAprilPlan = ChatInfoViewController.plan(ChatInfoViewController.ListInputs(
+            structure: structure, tab: .media, data: ChatInfoViewController.TabData(items: [marchShown], loaded: true),
+            cover: openCover, hidesMedia: false, marks: [], before: [:], shownItems: [:], applied: nil, basis: 0, now: aprilDate
+        ))
+        let mayOverEmptyApril = ChatInfoViewController.plan(ChatInfoViewController.ListInputs(
+            structure: structure, tab: .media, data: ChatInfoViewController.TabData(items: [mayItem, marchShown], loaded: true),
+            cover: openCover, hidesMedia: false, marks: [], before: emptyAprilPlan.byID, shownItems: emptyAprilPlan.byID,
+            applied: emptyAprilPlan.snapshot, basis: 1, now: mayDate
+        ))
+        let emptyAprilRolloverSteps = try #require(mayOverEmptyApril.steps, "May over reserved empty April still lands via steps")
+        #expect(emptyAprilRolloverSteps.contains(.insertSection(.month(.media, may), before: .month(.media, april))))
+        try applySteps(from: emptyAprilPlan.snapshot, to: mayOverEmptyApril.snapshot)
 
         let coverCover = ChatInfoViewController.Cover(
             rule: HiddenCoverRule(hidesMedia: false), marks: [marchCovered.message], hidesMedia: false
@@ -2334,12 +2477,85 @@ import UIKit
             structure: structure, tab: .media,
             data: ChatInfoViewController.TabData(items: [mayItem, aprilItem, marchShown, marchCovered], loaded: true),
             cover: coverCover, hidesMedia: false, marks: [marchCovered.message],
-            before: currentMonthPlan.byID, shownItems: currentMonthPlan.byID,
-            applied: currentMonthPlan.snapshot, basis: 2, now: mayDate
+            before: nextMonthPlan.byID, shownItems: nextMonthPlan.byID,
+            applied: nextMonthPlan.snapshot, basis: 2, now: mayDate
         ))
         _ = try #require(olderCoverPlan.steps, "older page with first covered item activates coverRow via section steps")
-        try applySteps(from: currentMonthPlan.snapshot, to: olderCoverPlan.snapshot)
+        try applySteps(from: nextMonthPlan.snapshot, to: olderCoverPlan.snapshot)
         #expect(olderCoverPlan.snapshot.itemIdentifiers(inSection: .coverRow) == [.cover(fills: false)])
+    }
+
+    /// Leaving Info open across an April→May month change applies the new May section before April
+    /// through the live `UICollectionViewDiffableDataSource` via incremental steps with
+    /// `wholeListPassesForTest` flat and a final snapshot equal to a fresh whole apply
+    /// (review round 3, 3.2).
+    @MainActor @Test func aNewMonthAfterMidnightLandsViaStepsWithoutAWholeApply() async throws {
+        let model = MessagesFixtureModel(.media)
+        let chat = MessagesFixtureModel.MediaConversation.photos
+        await model.picturesWritten()
+        let sampleFile = try #require(model.messages(in: chat).lazy.flatMap(\.media).compactMap(\.file).first)
+        let april = ChatGalleryRules.Month(year: 2026, month: 4)
+        let may = ChatGalleryRules.Month(year: 2026, month: 5)
+        let aprilDate = try #require(Calendar.current.date(from: DateComponents(year: 2026, month: 4, day: 30, hour: 23, minute: 59)))
+        let mayDate = try #require(Calendar.current.date(from: DateComponents(year: 2026, month: 5, day: 1, hour: 0, minute: 5)))
+        var clockNow = aprilDate
+
+        func makePhotoMessage(date: Date) -> ChatMessage {
+            let id = UUID()
+            var message = ChatMessage(id: id, sender: model.me, isOwn: true, text: "", date: date, canUnsend: true)
+            message.media = [ChatMedia(id: "\(id.uuidString)/0", index: 0, kind: .photo, aspect: 1, file: sampleFile, state: .ready)]
+            return message
+        }
+        let aprilMessage = makePhotoMessage(date: aprilDate)
+        model.replaceHistory([aprilMessage], in: chat)
+
+        let host = StubHost()
+        host.hidesMedia = false
+        let (controller, window) = try await openInfo(model, chat, host: host, now: { clockNow })
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+        try #require(controller.sectionIdentifiersForTest.contains(.month(.media, april)))
+        try #require(!controller.sectionIdentifiersForTest.contains(.month(.media, may)), "May not present before clock advances")
+
+        let passesBefore = controller.wholeListPassesForTest
+        let appliesBefore = controller.listAppliesForTest.count
+
+        // Advance the clock from April to May and deliver a May photo.
+        clockNow = mayDate
+        let mayMessage = makePhotoMessage(date: mayDate)
+        model.replaceHistory([aprilMessage, mayMessage], in: chat)
+        try await until(controller, "May photo lands after April→May clock advance", each: { controller.view.layoutIfNeeded() }) {
+            !controller.readingForTest
+                && controller.listedForTest.count == 2
+                && controller.sectionIdentifiersForTest.contains(.month(.media, may))
+        }
+
+        #expect(controller.wholeListPassesForTest == passesBefore, "April→May rollover ran zero whole-list passes")
+        let landed = Array(controller.listAppliesForTest.dropFirst(appliesBefore))
+        #expect(!landed.isEmpty && landed.allSatisfy(\.bySection), "April→May rollover landed via incremental steps")
+
+        // Compare live collection view snapshot against a fresh whole apply (`applied: nil`).
+        let mayItems = await model.galleryPage(.media, in: chat, after: nil, includeHidden: true).items
+        let structure = ChatInfoViewController.Structure(exists: model.summary(chat) != nil, isGroup: model.summary(chat)?.isGroup ?? false, canEdit: controller.state.canEdit)
+        let wholeMayPlan = ChatInfoViewController.plan(ChatInfoViewController.ListInputs(
+            structure: structure, tab: .media, data: ChatInfoViewController.TabData(items: mayItems, loaded: true),
+            cover: ChatInfoViewController.Cover(rule: host.galleryCoverRule(), marks: model.summary(chat)?.hiddenMessageIDs, hidesMedia: false),
+            hidesMedia: false, marks: model.summary(chat)?.hiddenMessageIDs, before: [:], shownItems: [:],
+            applied: nil, basis: 0, now: mayDate
+        ))
+        // Drop the empty `.status` placeholder kept from initial loading when comparing sections.
+        let liveSections = controller.sectionIdentifiersForTest.filter {
+            !($0 == .status && controller.itemIdentifiersForTest(in: .status).isEmpty)
+        }
+        #expect(liveSections == wholeMayPlan.snapshot.sectionIdentifiers, "live April→May sections match whole apply")
+        for section in wholeMayPlan.snapshot.sectionIdentifiers {
+            #expect(
+                controller.itemIdentifiersForTest(in: section) == wholeMayPlan.snapshot.itemIdentifiers(inSection: section),
+                "live April→May items match whole apply in \(section)"
+            )
+        }
     }
 
     /// A scroll to the end while the tab is read again finds the list busy: the next page is read

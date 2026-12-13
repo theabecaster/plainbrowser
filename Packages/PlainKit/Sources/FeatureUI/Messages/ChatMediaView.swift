@@ -37,6 +37,26 @@ final class ChatMediaPictures {
     private var queued: [(key: String, start: () -> Void)] = []
     /// Decodes started, for a test: the gallery decodes nothing while it is covered.
     private(set) var decodesStarted = 0
+    #if DEBUG
+    /// Decodes started and refused, by media id and kind, for tests.
+    private(set) var thumbDecodesStartedForTest: [String: Int] = [:]
+    private(set) var loadDecodesStartedForTest: [String: Int] = [:]
+    private(set) var viewerFullDecodesStartedForTest: [String: Int] = [:]
+    private(set) var thumbDecodesRefusedForTest: [String: Int] = [:]
+    private(set) var loadDecodesRefusedForTest: [String: Int] = [:]
+    private(set) var viewerFullDecodesRefusedForTest: [String: Int] = [:]
+    var onDecodeEventForTest: (() -> Void)?
+
+    func noteViewerFullDecodeStartedForTest(_ mediaID: String) {
+        viewerFullDecodesStartedForTest[mediaID, default: 0] += 1
+        onDecodeEventForTest?()
+    }
+
+    func noteViewerFullDecodeRefusedForTest(_ mediaID: String) {
+        viewerFullDecodesRefusedForTest[mediaID, default: 0] += 1
+        onDecodeEventForTest?()
+    }
+    #endif
 
     /// The decode's signpost: the chat's, or the gallery's (`messages.gallery.decode`).
     private let decodeSignpost: StaticString
@@ -64,6 +84,13 @@ final class ChatMediaPictures {
         if let image = thumbs.object(forKey: key) { return done(image) }
         guard let data = item.thumb else { return done(nil) }
         let ticketKey = "t|" + item.id
+        guard mayStart?(item.id) ?? true else {
+            #if DEBUG
+            thumbDecodesRefusedForTest[item.id, default: 0] += 1
+            onDecodeEventForTest?()
+            #endif
+            return done(nil)
+        }
         // One decode per stand-in however many ask: a second ask waits on the first's ticket.
         if thumbWaiting[ticketKey] != nil {
             thumbWaiting[ticketKey]?.append(done)
@@ -72,6 +99,10 @@ final class ChatMediaPictures {
         thumbWaiting[ticketKey] = [done]
         let ticket = DecodeTicket()
         tickets[ticketKey] = ticket
+        #if DEBUG
+        thumbDecodesStartedForTest[item.id, default: 0] += 1
+        onDecodeEventForTest?()
+        #endif
         Task { [weak self] in
             let image = await Task.detached(priority: .userInitiated) { () -> UIImage? in
                 guard !ticket.isCancelled else { return nil }
@@ -126,17 +157,28 @@ final class ChatMediaPictures {
                 // Nobody waits any more (cancelled before the decode began), or the owner says the
                 // picture may not be made now (covered since it was asked for, before the owner
                 // heard): none starts.
-                guard let self, self.waiting[key] != nil, self.mayStart?(item.id) ?? true else {
-                    if let self, self.waiting[key] != nil {
-                        ticket.cancel()
-                        if self.tickets[key] === ticket { self.tickets[key] = nil }
-                        for callback in self.waiting.removeValue(forKey: key) ?? [] { callback(nil) }
-                    }
+                guard let self, self.waiting[key] != nil else {
                     self?.running -= 1
                     self?.startQueued()
                     return
                 }
+                guard self.mayStart?(item.id) ?? true else {
+                    #if DEBUG
+                    self.loadDecodesRefusedForTest[item.id, default: 0] += 1
+                    self.onDecodeEventForTest?()
+                    #endif
+                    ticket.cancel()
+                    if self.tickets[key] === ticket { self.tickets[key] = nil }
+                    for callback in self.waiting.removeValue(forKey: key) ?? [] { callback(nil) }
+                    self.running -= 1
+                    self.startQueued()
+                    return
+                }
                 self.decodesStarted += 1
+                #if DEBUG
+                self.loadDecodesStartedForTest[item.id, default: 0] += 1
+                self.onDecodeEventForTest?()
+                #endif
                 let image = await Task.detached(priority: .userInitiated) { () -> UIImage? in
                     // Cancelled between here and the decode's start (a tile covered): none.
                     guard !ticket.isCancelled else { return nil }

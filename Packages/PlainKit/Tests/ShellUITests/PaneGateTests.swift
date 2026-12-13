@@ -162,8 +162,9 @@ import WebEngine
             url: postURL, platform: nil, authorName: nil, handle: nil,
             caption: nil, title: "Delayed Post", imageAspect: nil, isVideo: false, durationSeconds: nil
         )
-        let post = MessagesPost(conversation: UUID(), message: UUID(), card: card)
-        let controller = MessagesViewController(model: MessagesFixtureModel(.standard), style: .pane)
+        let model = MessagesFixtureModel(.standard)
+        let post = Self.sendPost(card: card, in: model)
+        let controller = MessagesViewController(model: model, style: .pane)
 
         // 1. User taps a card while the pane is at Narrow beside the page.
         let ticketBeforeFullWidth = browser.sidePaneUI.ticket()
@@ -225,8 +226,9 @@ import WebEngine
 
         browser.sidePaneUI.set(requested: true, section: .messages, cause: .user)
         let postURL = URL(string: "https://example.com/late-card-while-history")!
-        let controller = MessagesViewController(model: MessagesFixtureModel(.standard), style: .pane)
-        browser.messagesOpenPost(Self.makePost(url: postURL), from: controller, cause: .user)
+        let model = MessagesFixtureModel(.standard)
+        let controller = MessagesViewController(model: model, style: .pane)
+        browser.messagesOpenPost(Self.sendPost(url: postURL, in: model), from: controller, cause: .user)
         await opener.waitForRequestCount(1)
 
         // User switches the side pane to History while the card's app check awaits iOS.
@@ -1653,7 +1655,7 @@ import WebEngine
         #expect(browser.messagesUI.viewer.leavesWithMessages)
 
         // 2. Card B is tapped while Messages is open, then the user switches the pane to History.
-        browser.messagesOpenPost(Self.makePost(url: urlB), from: controller, cause: .user)
+        browser.messagesOpenPost(Self.sendPost(url: urlB, in: model), from: controller, cause: .user)
         await opener.waitForRequestCount(1)
 
         browser.sidePaneUI.set(requested: true, section: .history, cause: .user)
@@ -1830,7 +1832,7 @@ import WebEngine
         #expect(browser.isMessagesInPane)
 
         let controller = MessagesViewController(model: model, style: .pane)
-        let post = Self.makePost(url: URL(string: "https://example.com/same-card")!)
+        let post = Self.sendPost(url: URL(string: "https://example.com/same-card")!, in: model)
 
         // 1. First tap opens the post viewer beside Messages and settles to `.shown`.
         browser.messagesOpenPost(post, from: controller, cause: .user)
@@ -2064,7 +2066,7 @@ import WebEngine
         #expect(browser.sidePaneUI.section == .history && browser.sidePaneUI.takesOver)
 
         let postURL = URL(string: "https://example.com/gallery-stale-post")!
-        postOpener.openPost(Self.makePost(url: postURL))
+        postOpener.openPost(Self.sendPost(url: postURL, in: model))
         await appOpener.waitForRequestCount(1)
         appOpener.answerNext(false)
         await Self.waitUntil { !browser.messagesUI.isOfferingCardToApp }
@@ -2160,7 +2162,7 @@ import WebEngine
         #expect(browser.sidePaneUI.takesOver)
         let postOpener = takeLateOpener()
         let postURL = URL(string: "https://example.com/gallery-current-post")!
-        postOpener.openPost(Self.makePost(url: postURL))
+        postOpener.openPost(Self.sendPost(url: postURL, in: model))
         await appOpener.waitForRequestCount(1)
         appOpener.answerNext(false)
         await Self.waitUntil { !browser.messagesUI.isOfferingCardToApp }
@@ -2195,6 +2197,70 @@ import WebEngine
         #expect(!phone.isMessagesSurfaceOpen)
     }
     #endif
+
+    /// Covering or unsending a card while iOS checks its universal link opens nothing when the
+    /// negative answer arrives (review round 1, 3.1).
+    @MainActor @Test func aCardCoveredDuringItsAppCheckOpensNothing() async throws {
+        let opener = ControlledAppLinkOpener()
+        let previousOpener = AppLinkCenter.shared.opener
+        AppLinkCenter.shared.opener = opener
+        defer {
+            opener.answerAll(false)
+            AppLinkCenter.shared.opener = previousOpener
+        }
+
+        let browser = try Self.makeBrowser()
+        defer { browser.dismissPostViewer() }
+        browser.view.bounds = CGRect(x: 0, y: 0, width: 951, height: 669)
+        browser.duo.layout = DuoLayout(DuoLayoutInput(
+            pageArea: CGRect(x: 0, y: 24, width: 951, height: 645),
+            isRegularWidth: true, isRegularHeight: true, tabLayout: .above, requestedSidebar: .rail,
+            paneCount: 1, tabCount: 1, division: nil, isDivisionActive: false,
+            sidePaneOpen: true, sidePaneWidth: .narrow, sidePaneTakesOver: false
+        ))
+        let initialTab = browser.session.tabs.newTab(url: URL(string: "https://example.com/initial")!)
+        browser.show(initialTab)
+        let tabCountBefore = browser.session.tabs.entries(private: false).count
+
+        let model = MessagesFixtureModel(.standard)
+        let chat = MessagesFixtureModel.Conversation.ana
+        let controller = MessagesViewController(model: model, style: .pane)
+        controller.open(chat, animated: false)
+        browser.sidePaneUI.set(requested: true, section: .messages, cause: .user)
+
+        // 1. Hide the card's message while iOS checks its universal link.
+        let hiddenPost = Self.sendPost(url: URL(string: "https://example.com/covered-card")!, in: model, conversation: chat)
+        browser.messagesOpenPost(hiddenPost, from: controller, cause: .user)
+        await opener.waitForRequestCount(1)
+        model.setHidden(true, message: hiddenPost.message, in: chat)
+        opener.answerNext(false)
+        await Self.waitUntil { !browser.messagesUI.isOfferingCardToApp }
+        #expect(!browser.isShowingPostViewer)
+        #expect(browser.session.tabs.entries(private: false).count == tabCountBefore)
+        #expect(browser.currentTab === initialTab)
+
+        // 2. Unsend a card's message while iOS checks its universal link.
+        let unsentPost = Self.sendPost(url: URL(string: "https://example.com/unsent-card")!, in: model, conversation: chat)
+        browser.messagesOpenPost(unsentPost, from: controller, cause: .user)
+        await opener.waitForRequestCount(2)
+        model.unsend(unsentPost.message, in: chat)
+        opener.answerNext(false)
+        await Self.waitUntil { !browser.messagesUI.isOfferingCardToApp }
+        #expect(!browser.isShowingPostViewer)
+        #expect(browser.session.tabs.entries(private: false).count == tabCountBefore)
+        #expect(browser.currentTab === initialTab)
+
+        // 3. Turn Hide Media on while iOS checks its universal link.
+        let hidesMediaPost = Self.sendPost(url: URL(string: "https://example.com/hides-media-card")!, in: model, conversation: chat)
+        browser.messagesOpenPost(hidesMediaPost, from: controller, cause: .user)
+        await opener.waitForRequestCount(3)
+        model.setHidesMedia(true, for: chat)
+        opener.answerNext(false)
+        await Self.waitUntil { !browser.messagesUI.isOfferingCardToApp }
+        #expect(!browser.isShowingPostViewer)
+        #expect(browser.session.tabs.entries(private: false).count == tabCountBefore)
+        #expect(browser.currentTab === initialTab)
+    }
 
     // MARK: Back zoom — newer pane request still runs dev's opener and tab cleanup
 
@@ -2269,6 +2335,28 @@ import WebEngine
             caption: nil, title: title, imageAspect: nil, isVideo: false, durationSeconds: nil
         )
         return MessagesPost(conversation: UUID(), message: UUID(), card: card)
+    }
+
+    private static func sendPost(
+        card: PostCard,
+        in model: MessagesFixtureModel,
+        conversation: UUID = MessagesFixtureModel.Conversation.ana
+    ) -> MessagesPost {
+        let message = model.send(text: "", mentions: [], card: card, replyingTo: nil, in: conversation)
+        return MessagesPost(conversation: conversation, message: message, card: card)
+    }
+
+    private static func sendPost(
+        url: URL,
+        title: String = "Card Post",
+        in model: MessagesFixtureModel,
+        conversation: UUID = MessagesFixtureModel.Conversation.ana
+    ) -> MessagesPost {
+        let card = PostCard(
+            url: url, platform: nil, authorName: nil, handle: nil,
+            caption: nil, title: title, imageAspect: nil, isVideo: false, durationSeconds: nil
+        )
+        return sendPost(card: card, in: model, conversation: conversation)
     }
 
     private static func makeUnloadedBrowser() throws -> BrowserViewController {

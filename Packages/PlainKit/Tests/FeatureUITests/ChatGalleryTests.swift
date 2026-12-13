@@ -673,21 +673,139 @@ import UIKit
     }
 
     /// A photo the visit covers before Info hears of it (the visit's change reaches Info on a
-    /// later turn) has no picture made: each decode asks as it begins (independent review 13).
+    /// later turn) has no stand-in, tile, or viewer full-size picture made: each decode path asks
+    /// `mayStart` as it begins (independent review 13; review round 1, 3.3–3.4).
     @MainActor @Test func aDecodeAsksTheVisitAsItBegins() async throws {
-        let model = MessagesFixtureModel(.hidden)
-        let chat = MessagesFixtureModel.MediaConversation.ivy
+        let model = MessagesFixtureModel(.media)
+        let chat = MessagesFixtureModel.MediaConversation.photos
         let host = StubHost()
         host.hidesMedia = false
         let (controller, window) = try await openInfo(model, chat, host: host)
         defer { window.isHidden = true }
-        let item = try #require(controller.listedForTest.first { $0.media != nil })
-        let media = try #require(item.media)
-        #expect(controller.mayDecodeForTest(media.id), "listed and shown: its picture may be made")
+        let openItem = try #require(controller.listedForTest.first {
+            $0.media?.kind == .photo && $0.media?.state == .ready && $0.media?.file != nil && controller.cellForTest($0.id) != nil
+        })
+        let openMedia = try #require(openItem.media)
+        let coveredItem = try #require(
+            controller.listedForTest
+                .filter {
+                    $0.message != openItem.message && $0.media?.kind == .photo && $0.media?.state == .ready
+                        && $0.media?.file != nil && $0.media?.thumb != nil && controller.cellForTest($0.id) == nil
+                }
+                .min { $0.date < $1.date }
+        )
+        let coveredMedia = try #require(coveredItem.media)
+        #expect(controller.mayDecodeForTest(coveredMedia.id), "listed and shown: its picture may be made")
+        let before = controller.decodesStartedForTest(coveredMedia.id)
+        let attemptsBefore = controller.decodeAttemptsForTest(coveredMedia.id)
+        #expect(before == .init(), "below the fold: no decode started yet")
+
         // Covered in the visit; Info not told yet.
-        host.covered = [item.message]
-        #expect(!controller.mayDecodeForTest(media.id), "covered before Info heard: no picture")
+        host.covered = [coveredItem.message]
+        #expect(!controller.mayDecodeForTest(coveredMedia.id), "covered before Info heard: no picture")
         #expect(!controller.mayDecodeForTest("not-listed"), "never listed: no picture")
+        #expect(controller.mayDecodeForTest(openMedia.id), "uncovered item may still decode")
+
+        // Tile path: bring the covered tile on screen so `ChatMediaTile.show` asks thumb and load.
+        #expect(controller.scrollToItemForTest(coveredItem.id), "covered tile scrolled on screen")
+        try await until(controller, "tile thumb and picture decodes checked mayStart") {
+            let attempts = controller.decodeAttemptsForTest(coveredMedia.id)
+            return attempts.thumb > attemptsBefore.thumb && attempts.load > attemptsBefore.load
+        }
+        #expect(controller.decodesStartedForTest(coveredMedia.id) == before, "covered tile started neither stand-in nor tile picture decode")
+
+        // Viewer path: open on an uncovered photo and page to the still-listed covered photo.
+        #expect(controller.scrollToItemForTest(openItem.id))
+        controller.tapForTest(openItem.id)
+        try await until(controller, "the viewer opens") {
+            controller.viewerForTest != nil && !controller.leaseForTest.presenting
+        }
+        let viewer = try #require(controller.viewerForTest)
+        #expect(viewer.pageToForTest(openMedia.id), "viewer shows uncovered photo")
+        #expect(controller.decodesStartedForTest(openMedia.id).viewerFull > 0, "viewer starts full decode for uncovered photo")
+        #expect(viewer.pageToForTest(coveredMedia.id), "paged viewer to covered item")
+        try await until(controller, "viewer full decode checked mayStart") {
+            controller.decodeAttemptsForTest(coveredMedia.id).viewerFull > attemptsBefore.viewerFull
+        }
+        #expect(controller.decodesStartedForTest(coveredMedia.id) == before, "covered viewer page started no stand-in or full decode")
+        viewer.dismiss(animated: false)
+    }
+
+    /// A remote photo covered in the visit before Info observes the change neither starts
+    /// downloading nor gets marked requested when its tile scrolls on screen (review round 1, 3.2).
+    @MainActor @Test func aRemotePhotoCoveredBeforeInfoHearsDoesNotDownload() async throws {
+        let model = MessagesFixtureModel(.media)
+        let chat = MessagesFixtureModel.MediaConversation.photos
+        await model.picturesWritten()
+        var messages = model.messages(in: chat)
+        let targetIndex = try #require(messages.indices.first { messages[$0].media.contains { $0.kind == .photo } })
+        let mediaIndex = try #require(messages[targetIndex].media.firstIndex { $0.kind == .photo })
+        messages[targetIndex].media[mediaIndex].state = .remote
+        messages[targetIndex].media[mediaIndex].file = nil
+        let targetMessage = messages[targetIndex].id
+        model.replaceHistory(messages, in: chat)
+
+        let host = StubHost()
+        host.hidesMedia = false
+        let (controller, window) = try await openInfo(model, chat, host: host)
+        defer { window.isHidden = true }
+        let remotePhoto = try #require(controller.listedForTest.first {
+            $0.message == targetMessage && $0.media?.kind == .photo && $0.media?.state == .remote
+        })
+        #expect(controller.cellForTest(remotePhoto.id) == nil, "remote photo starts below the fold")
+        #expect(!model.galleryItemLoadsForTest.contains(remotePhoto.id))
+
+        // Covered in the visit without telling Info yet; scroll the tile on screen.
+        host.covered = [remotePhoto.message]
+        #expect(controller.scrollToItemForTest(remotePhoto.id), "remote photo scrolled on screen")
+        #expect(!model.galleryItemLoadsForTest.contains(remotePhoto.id), "covered photo must not auto-download")
+
+        // Uncover and re-display: since it was not marked requested while covered, it downloads now.
+        host.covered = []
+        controller.collectionView.contentOffset.y = 0
+        controller.collectionView.layoutIfNeeded()
+        #expect(controller.scrollToItemForTest(remotePhoto.id), "uncovered photo scrolled back on screen")
+        #expect(model.galleryItemLoadsForTest.contains(remotePhoto.id), "uncovered photo downloads once shown again")
+    }
+
+    /// The viewer's next page returns even when the page's list apply lands before the viewer
+    /// registers its continuation (review round 1, 3.5).
+    @MainActor @Test func theViewersNextPageArrivesWhenTheListAppliesFirst() async throws {
+        let model = MessagesFixtureModel(.gallery)
+        let chat = MessagesFixtureModel.GalleryConversation.crew
+        let host = StubHost()
+        host.hidesMedia = false
+        let (controller, window) = try await openInfo(model, chat, host: host)
+        defer { window.isHidden = true }
+        let firstPhoto = try #require(controller.listedForTest.first {
+            $0.isPinned && $0.media?.state == .ready && $0.media?.file != nil
+        })
+        controller.tapForTest(firstPhoto.id)
+        try await until(controller, "the viewer opens") {
+            controller.viewerForTest != nil && !controller.leaseForTest.presenting
+        }
+        let viewer = try #require(controller.viewerForTest)
+        let loadMore = try #require(viewer.loadMore)
+        let listedBefore = controller.listedForTest.count
+        let appliesBefore = controller.listAppliesCountForTest
+        // Hold nothing; let the page's list apply finish before the provider calls `nextListApply`.
+        controller.beforeViewerWaitsForApplyForTest = { [weak controller] in
+            guard let controller else { return }
+            try? await self.until(controller, "the page's apply landed first") {
+                controller.listAppliesCountForTest > appliesBefore && controller.listedForTest.count > listedBefore
+            }
+        }
+        var fresh: [MediaViewerItem]?
+        try await bounded("viewer's next page arrives without hanging", seconds: 5) { done in
+            Task { @MainActor in
+                fresh = await loadMore()
+                done()
+            }
+        }
+        let arrived = try #require(fresh)
+        #expect(!arrived.isEmpty, "the new page's photos arrived")
+        #expect(controller.listedForTest.count > listedBefore)
+        viewer.dismiss(animated: false)
     }
 
     /// Saves issued in a random run, and their answers.

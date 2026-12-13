@@ -643,6 +643,21 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
             break
         }
     }
+
+    #if DEBUG
+    /// Pages directly to `mediaID` and lays out its cell so `MediaViewerPage.show` runs.
+    @discardableResult
+    func pageToForTest(_ mediaID: String) -> Bool {
+        guard let target = items.firstIndex(where: { $0.media.id == mediaID }) else { return false }
+        view.layoutIfNeeded()
+        let step = pages.bounds.width
+        guard step > 0 else { return false }
+        index = target
+        pages.contentOffset.x = CGFloat(target) * step
+        pages.layoutIfNeeded()
+        return pages.cellForItem(at: IndexPath(item: target, section: 0)) != nil
+    }
+    #endif
 }
 
 /// One page of the viewer: the picture in a zooming scroll view, or a video's first frame with
@@ -734,8 +749,18 @@ final class MediaViewerPage: UICollectionViewCell, UIScrollViewDelegate {
         guard let file = item.media.file else { return }
         let maxPixels = Int(max(bounds.width, bounds.height) * 3 * CGFloat(FixedChoices.messagesViewerDoubleTapZoom) / 2)
         fullTicket?.cancel()
+        fullTicket = nil
+        guard pictures.mayStart?(item.media.id) ?? true else {
+            #if DEBUG
+            pictures.noteViewerFullDecodeRefusedForTest(item.media.id)
+            #endif
+            return
+        }
         let ticket = DecodeTicket()
         fullTicket = ticket
+        #if DEBUG
+        pictures.noteViewerFullDecodeStartedForTest(item.media.id)
+        #endif
         Task { [weak self] in
             let full = await Task.detached(priority: .userInitiated) { () -> UIImage? in
                 guard !ticket.isCancelled else { return nil }

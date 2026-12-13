@@ -602,7 +602,12 @@ extension MessagesEngine {
             await dropGonePins()
             var record = await knownSettings() ?? [:]
             for op in await pendingSettings() { Self.apply(op, to: &record) }
-            if Self.galleryPinCount((record["gallery_pins"] as? [String: Any]) ?? [:]) >= FixedChoices.messagesGalleryPinsSynced {
+            let currentPins = (record["gallery_pins"] as? [String: Any]) ?? [:]
+            let alreadySynced = (currentPins[chat] as? [String])?.contains(key) == true
+            if !alreadySynced && (
+                Self.galleryPinCount(currentPins) >= FixedChoices.messagesGalleryPinsSynced
+                || Self.galleryPinsBytes(currentPins, adding: key, to: chat) > FixedChoices.messagesGalleryPinsSyncedBytes
+            ) {
                 let kept = await store.attempt("messages.galleryPinLocalOnly") { db -> Bool in
                     guard try stillHere(db) else { return false }
                     let order = (try db.int("SELECT max(pinned_order) FROM gallery_pin") ?? 0) + 1
@@ -645,19 +650,48 @@ extension MessagesEngine {
         )
     }
 
+    /// The attachment position encoded by an attachment key (`<message>/a<position>`), or nil for
+    /// any other format.
+    nonisolated static func galleryAttachmentPosition(ofKey key: String, message: ID16) -> Int64? {
+        let prefix = message.uuidString + "/a"
+        guard key.hasPrefix(prefix) else { return nil }
+        let rest = key.dropFirst(prefix.count)
+        guard let position = Int64(rest), position >= 0, galleryKey(message: message, attachment: position) == key else { return nil }
+        return position
+    }
+
     /// Whether a pin of `key` names an item here now: its message, not unsent; for a link, its
     /// address still in the message's words as last read, with no edit waiting to be read (an
-    /// edit that took it out would otherwise leave a pin no item can unpin, independent review 9).
+    /// edit that took it out would otherwise leave a pin no item can unpin, independent review 9);
+    /// for an attachment, a matching media or file attachment row at that position.
     /// Asked again inside each write that keeps a pin.
     nonisolated static func galleryPinStillHere(chat: String, message: ID16, key: String, in db: Database) throws -> Bool {
-        guard let row = try db.int(
-            "SELECT m.id FROM message m JOIN conversation c ON c.id = m.conversation_id WHERE c.server_id = ? AND m.client_id = ? AND m.state != 4",
-            [chat, message.bytes]
+        guard let found = try Row.fetchOne(
+            db,
+            sql: "SELECT m.id, m.kind FROM message m JOIN conversation c ON c.id = m.conversation_id WHERE c.server_id = ? AND m.client_id = ? AND m.state != 4",
+            arguments: [chat, message.bytes]
         ) else { return false }
-        guard isGalleryLinkKey(key) else { return true }
-        guard try db.int("SELECT 1 FROM gallery_link_todo WHERE message_id = ?", [row]) == nil else { return false }
-        let urls = try Row.fetchAll(db, sql: "SELECT url FROM gallery_link WHERE message_id = ?", arguments: [row]).map { $0["url"] as String }
-        return urls.contains { galleryKey(message: message, link: $0) == key }
+        let row: Int64 = found["id"]
+        if isGalleryLinkKey(key) {
+            guard try db.int("SELECT 1 FROM gallery_link_todo WHERE message_id = ?", [row]) == nil else { return false }
+            let urls = try Row.fetchAll(db, sql: "SELECT url FROM gallery_link WHERE message_id = ?", arguments: [row]).map { $0["url"] as String }
+            return urls.contains { galleryKey(message: message, link: $0) == key }
+        }
+        guard let position = galleryAttachmentPosition(ofKey: key, message: message) else { return false }
+        let kind: Int64 = found["kind"]
+        if kind == StoredMessageKind.media.rawValue {
+            return try db.int(
+                "SELECT 1 FROM attachment WHERE message_id = ? AND position = ? AND kind IN (?, ?)",
+                [row, position, StoredAttachmentKind.photo.rawValue, StoredAttachmentKind.video.rawValue]
+            ) != nil
+        }
+        if kind == StoredMessageKind.file.rawValue {
+            return try db.int(
+                "SELECT 1 FROM attachment WHERE message_id = ? AND position = ? AND kind = ?",
+                [row, position, StoredAttachmentKind.file.rawValue]
+            ) != nil
+        }
+        return false
     }
 
     /// Unpins the pins of messages unsent or deleted since (`gallery_pin_gone`, filled by the
@@ -743,34 +777,92 @@ extension MessagesEngine {
         pins.values.reduce(0) { $0 + (($1 as? [String])?.count ?? 0) }
     }
 
-    /// Makes this phone's pins the record's. Pins kept on this phone only stay, after the
-    /// record's. The pins and unpins still `pending` go back on top, as this phone showed them
-    /// (review round 1: an older record applied meanwhile took a new pin away until the next
+    /// Makes this phone's pins the record's, preserving chronological order across synced and
+    /// phone-only pins (the order pinned on this phone, with the record's order for pins from
+    /// other phones). The pins and unpins still `pending` go back on top, as this phone showed
+    /// them (review round 1: an older record applied meanwhile took a new pin away until the next
     /// sync); mirrored, not applied to the record: at its limit a pin is this phone's alone, and
     /// `keepOverflow` settles that once the record answers. Returns the chats whose pins changed.
     nonisolated static func applyGalleryPins(_ pins: [String: [String]], pending: [SettingsOp] = [], in db: Database) throws -> Set<String> {
-        // In order, oldest first, as the record holds them: a reorder (a pin again on another
-        // phone) changes the tab's order too.
-        var had = [String: [String]]()
-        for r in try Row.fetchAll(db, sql: "SELECT conversation, item FROM gallery_pin WHERE local_only = 0 ORDER BY pinned_order") {
-            had[r["conversation"], default: []].append(r["item"])
+        struct PinKey: Hashable {
+            let chat: String
+            let item: String
         }
-        var changed = Set<String>()
-        for chat in Set(had.keys).union(pins.keys) where had[chat] ?? [] != pins[chat] ?? [] { changed.insert(chat) }
-        try db.execute(sql: "DELETE FROM gallery_pin WHERE local_only = 0")
-        var order: Int64 = 0
-        for (chat, items) in pins.sorted(by: { $0.key < $1.key }) {
-            for item in items {
-                order += 1
-                // A pin this phone kept alone that the record now holds is the account's.
-                try db.execute(
-                    sql: "INSERT OR REPLACE INTO gallery_pin (conversation, item, pinned_order, local_only) VALUES (?, ?, ?, 0)",
-                    arguments: [chat, item, order]
-                )
+        // In chronological order, oldest first: read both synced and phone-only rows before
+        // replacing so each pin keeps its relative chronological place across kinds.
+        var hadSynced = [String: [String]]()
+        var oldOrder = [PinKey: Int64]()
+        var localsByChat = [String: [(item: String, order: Int64)]]()
+        for r in try Row.fetchAll(db, sql: "SELECT conversation, item, pinned_order, local_only FROM gallery_pin ORDER BY pinned_order") {
+            let chat: String = r["conversation"]
+            let item: String = r["item"]
+            let order: Int64 = r["pinned_order"]
+            let localOnly = (r["local_only"] as Int64) == 1
+            oldOrder[PinKey(chat: chat, item: item)] = order
+            if localOnly {
+                localsByChat[chat, default: []].append((item, order))
+            } else {
+                hadSynced[chat, default: []].append(item)
             }
         }
-        // Phone-only pins keep their place after the account's.
-        try db.execute(sql: "UPDATE gallery_pin SET pinned_order = pinned_order + ? WHERE local_only = 1", arguments: [order])
+        var changed = Set<String>()
+        for chat in Set(hadSynced.keys).union(pins.keys) where hadSynced[chat] ?? [] != pins[chat] ?? [] { changed.insert(chat) }
+
+        struct MergedPin {
+            let chat: String
+            let item: String
+            let localOnly: Bool
+            let rank: Int64
+            let indexInChat: Int
+        }
+        var merged = [MergedPin]()
+        for chat in Set(pins.keys).union(localsByChat.keys).sorted() {
+            let synced = pins[chat] ?? []
+            let syncedSet = Set(synced)
+            // A pin this phone kept alone that the record now holds is the account's.
+            let locals = (localsByChat[chat] ?? []).filter { !syncedSet.contains($0.item) }
+            // Keep the record's order for synced pins; each synced pin's rank is at least its
+            // predecessor's (so a remote reorder moves it forward) and uses its prior local order
+            // when known (0 for an unseen remote pin so it precedes existing phone-only pins).
+            var floor: Int64 = 0
+            var syncedRanked = [(item: String, rank: Int64)]()
+            syncedRanked.reserveCapacity(synced.count)
+            for item in synced {
+                let rank = max(floor, oldOrder[PinKey(chat: chat, item: item)] ?? 0)
+                floor = rank
+                syncedRanked.append((item, rank))
+            }
+            var i = 0, j = 0, index = 0
+            while i < syncedRanked.count && j < locals.count {
+                if syncedRanked[i].rank <= locals[j].order {
+                    merged.append(MergedPin(chat: chat, item: syncedRanked[i].item, localOnly: false, rank: syncedRanked[i].rank, indexInChat: index))
+                    i += 1
+                } else {
+                    merged.append(MergedPin(chat: chat, item: locals[j].item, localOnly: true, rank: locals[j].order, indexInChat: index))
+                    j += 1
+                }
+                index += 1
+            }
+            while i < syncedRanked.count {
+                merged.append(MergedPin(chat: chat, item: syncedRanked[i].item, localOnly: false, rank: syncedRanked[i].rank, indexInChat: index))
+                i += 1
+                index += 1
+            }
+            while j < locals.count {
+                merged.append(MergedPin(chat: chat, item: locals[j].item, localOnly: true, rank: locals[j].order, indexInChat: index))
+                j += 1
+                index += 1
+            }
+        }
+        merged.sort { ($0.rank, $0.chat, $0.indexInChat) < ($1.rank, $1.chat, $1.indexInChat) }
+
+        try db.execute(sql: "DELETE FROM gallery_pin")
+        for (offset, entry) in merged.enumerated() {
+            try db.execute(
+                sql: "INSERT OR REPLACE INTO gallery_pin (conversation, item, pinned_order, local_only) VALUES (?, ?, ?, ?)",
+                arguments: [entry.chat, entry.item, Int64(offset + 1), entry.localOnly ? 1 : 0]
+            )
+        }
         for op in pending {
             guard case .galleryPin(let chat, let item, let on) = op else { continue }
             // In the order they were made: a pin kept on this phone alone is pending too.

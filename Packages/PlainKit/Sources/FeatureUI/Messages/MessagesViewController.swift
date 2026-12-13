@@ -425,6 +425,24 @@ public final class MessagesViewController: UIViewController, ConversationHost, C
 
     // MARK: The post zoom
 
+    /// Whether `post` may still open now (after an app-link check): its chat still has the
+    /// message, not unsent or deleted, still carrying a card, and not covered by the chat's
+    /// hidden visit now.
+    public func postStillOpenable(_ post: MessagesPost) -> Bool {
+        guard let summary = model.summary(post.conversation),
+              let message = model.messages(in: post.conversation).first(where: { $0.id == post.message }),
+              message.kind == .message,
+              message.card != nil else { return false }
+        let marked = summary.hiddenMessageIDs.contains(message.id)
+        let carriesMedia = HiddenMessages.carriesMedia(message)
+        if let open = conversation, open.conversationID == post.conversation {
+            if open.hiddenState.isCovered(id: message.id, isHidden: marked, carriesMedia: carriesMedia) { return false }
+            if summary.hidesMedia, carriesMedia, !open.hiddenState.shownIDs.contains(message.id) { return false }
+            return true
+        }
+        return !(marked || (summary.hidesMedia && carriesMedia))
+    }
+
     /// Gets `message`'s card on screen, opening its conversation at it when another screen
     /// shows. False when the conversation or the message is gone: the page then fades.
     public func preparePost(conversation id: UUID, message: UUID, reveal: Bool) -> Bool {

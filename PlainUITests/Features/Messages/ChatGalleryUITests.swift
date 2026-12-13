@@ -137,7 +137,10 @@ final class ChatGalleryUITests: XCTestCase {
         let first = links.firstMatch
         let end = Date().addingTimeInterval(5)
         while !(first.label == label && (first.value as? String ?? "").contains("Pinned")), Date() < end { pause(0.2) }
-        XCTAssertEqual(first.label, label, "the pinned link shows first")
+        XCTAssertTrue(
+            first.label == label && (first.value as? String ?? "").contains("Pinned"),
+            "the pinned link shows first with its pin mark (label: \(first.label), value: \(first.value as? String ?? ""))"
+        )
     }
 
     /// Files pin too: hold a file, Pin, and it shows first with the pin's mark; Unpin puts it

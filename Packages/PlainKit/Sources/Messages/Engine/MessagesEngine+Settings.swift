@@ -110,9 +110,12 @@ extension MessagesEngine {
             let had = items.contains(item)
             items.removeAll { $0 == item }
             if on {
-                // A pin again moves it to the newest; past the limit a new one stays on the
-                // phone that made it (`local_only`, `keepGalleryPinOverflow`).
-                guard had || Self.galleryPinCount(pins) < FixedChoices.messagesGalleryPinsSynced else { break }
+                // A pin again moves it to the newest; past the count or byte limit a new one stays
+                // on the phone that made it (`local_only`, `keepOverflow`).
+                guard had || (
+                    Self.galleryPinCount(pins) < FixedChoices.messagesGalleryPinsSynced
+                    && Self.galleryPinsBytes(pins, adding: item, to: conversation) <= FixedChoices.messagesGalleryPinsSyncedBytes
+                ) else { break }
                 items.append(item)
             }
             pins[conversation] = items.isEmpty ? nil : items
@@ -123,6 +126,50 @@ extension MessagesEngine {
     /// How many hidden marks a record holds, every chat's.
     nonisolated static func hiddenMarkCount(_ hidden: [String: Any]) -> Int {
         hidden.values.reduce(0) { $0 + (($1 as? [String])?.count ?? 0) }
+    }
+
+    /// Serialized UTF-8 bytes of a JSON string with `.withoutEscapingSlashes` (including quotes).
+    private nonisolated static func jsonStringBytes(_ string: String) -> Int {
+        var bytes = 2
+        for b in string.utf8 {
+            if b == 0x22 || b == 0x5C {
+                bytes += 2
+            } else if b < 0x20 {
+                bytes += (b == 0x08 || b == 0x09 || b == 0x0A || b == 0x0C || b == 0x0D) ? 2 : 6
+            } else {
+                bytes += 1
+            }
+        }
+        return bytes
+    }
+
+    /// Serialized JSON bytes of `{"gallery_pins": pins}` (cheap byte sum matching `settingsData`).
+    nonisolated static func galleryPinsBytes(_ pins: [String: Any]) -> Int {
+        var bytes = 19 // {"gallery_pins":{}}
+        var chats = 0
+        for (chat, raw) in pins {
+            guard let items = raw as? [String], !items.isEmpty else { continue }
+            if chats > 0 { bytes += 1 }
+            chats += 1
+            bytes += jsonStringBytes(chat) + 3 // :[]
+            for (index, item) in items.enumerated() {
+                if index > 0 { bytes += 1 }
+                bytes += jsonStringBytes(item)
+            }
+        }
+        return bytes
+    }
+
+    /// Serialized JSON bytes of `{"gallery_pins": pins}` if `item` (not already present in
+    /// `pins[conversation]`) were added to `conversation`.
+    nonisolated static func galleryPinsBytes(_ pins: [String: Any], adding item: String, to conversation: String) -> Int {
+        let current = galleryPinsBytes(pins)
+        let existing = (pins[conversation] as? [String]) ?? []
+        if !existing.isEmpty {
+            return current + 1 + jsonStringBytes(item)
+        }
+        let hasOtherChat = pins.values.contains { ($0 as? [String])?.isEmpty == false }
+        return current + (hasOtherChat ? 1 : 0) + jsonStringBytes(conversation) + 3 + jsonStringBytes(item)
     }
 
     nonisolated static func settingsJSON(_ data: Data?) -> [String: Any] {

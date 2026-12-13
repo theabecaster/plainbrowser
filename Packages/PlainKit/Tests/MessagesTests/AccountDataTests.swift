@@ -235,6 +235,19 @@ import Testing
         MessagesEngine.galleryKey(message: try #require(ID16(uuidString: message)), attachment: 0)
     }
 
+    private func sendFile(_ name: String, from device: TestDevice, in conversation: String) async throws -> String {
+        let url = FileManager.default.temporaryDirectory.appending(path: "plain-account-test-\(UUID().uuidString)-\(name)")
+        try Data("hello \(name)".utf8).write(to: url)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let id = Identifiers.makeClientID(nowMs: await device.engine.nowMs).uuidString
+        let ok = await device.engine.send(
+            OutgoingMessage(attachments: [OutgoingAttachment(kind: .file, file: url, name: name)]),
+            id: id, sentAt: Date(), conversationID: conversation
+        )
+        #expect(ok)
+        return id
+    }
+
     /// Two phones pin at once while the record is held: one write loses the race, reads the
     /// record again and goes on top (a conflict), so both pins are the account's, on both phones
     /// and on a new one (the pins outlive a reinstall through the account, review code-9).
@@ -242,11 +255,15 @@ import Testing
         let ana1 = try await signUp("ana")
         let ben = try await signUp("ben")
         let chat = try await dm(ana1, with: "ben")
-        let a = await ana1.send("first", in: chat)
-        let b = await ana1.send("second", in: chat)
-        try await eventually("ben has them") { await ben.texts(in: chat).count == 2 }
+        let a = try await sendFile("first.txt", from: ana1, in: chat)
+        let b = try await sendFile("second.txt", from: ana1, in: chat)
+        try await eventually("ben has them", seconds: 30) {
+            await ben.engine.galleryPage(.files, conversationID: chat, after: nil, includeHidden: true).items.count == 2
+        }
         let ana2 = try await phone(of: ana1, name: "ana")
-        try await eventually("ana2 has them") { await ana2.texts(in: chat).count == 2 }
+        try await eventually("ana2 has them", seconds: 30) {
+            await ana2.engine.galleryPage(.files, conversationID: chat, after: nil, includeHidden: true).items.count == 2
+        }
         let ka = try galleryKey(a), kb = try galleryKey(b)
 
         await server.hold("/v1/account/settings")
@@ -281,11 +298,13 @@ import Testing
         let ana1 = try await signUp("ana")
         let ben = try await signUp("ben")
         let chat = try await dm(ana1, with: "ben")
-        let x = await ana1.send("one more", in: chat)
-        let y = await ana1.send("and another", in: chat)
-        let z = await ana1.send("a third", in: chat)
-        let w = await ana1.send("a fourth", in: chat)
-        try await eventually("ben has them") { await ben.texts(in: chat).count == 4 }
+        let x = try await sendFile("one.txt", from: ana1, in: chat)
+        let y = try await sendFile("two.txt", from: ana1, in: chat)
+        let z = try await sendFile("three.txt", from: ana1, in: chat)
+        let w = try await sendFile("four.txt", from: ana1, in: chat)
+        try await eventually("ben has them", seconds: 30) {
+            await ben.engine.galleryPage(.files, conversationID: chat, after: nil, includeHidden: true).items.count == 4
+        }
         let ana2 = try await phone(of: ana1, name: "ana")
         // The record full: pins of messages not here (kept, waiting for them).
         let full = (0..<FixedChoices.messagesGalleryPinsSynced).map { MessagesEngine.galleryKey(message: .random(), attachment: Int64($0 % 3)) }
@@ -346,14 +365,145 @@ import Testing
         let ana1 = try await signUp("ana")
         let ben = try await signUp("ben")
         let chat = try await dm(ana1, with: "ben")
-        let gone = await ana1.send("never mind", in: chat)
-        try await eventually("ben has it") { await ben.texts(in: chat).count == 1 }
+        let gone = try await sendFile("nevermind.txt", from: ana1, in: chat)
+        try await eventually("ben has it", seconds: 30) {
+            await ben.engine.galleryPage(.files, conversationID: chat, after: nil, includeHidden: true).items.count == 1
+        }
         try await ana1.engine.unsend(messageID: gone, conversationID: chat)
         try await eventually("unsent") { await ana1.texts(in: chat) == ["<unsent>"] }
         let key = try galleryKey(gone)
         #expect(await ana1.engine.setGalleryPinned(true, key: key, conversationID: chat) == false)
         #expect(await galleryPins(ana1).isEmpty)
         #expect(await settingsPending(ana1) == false)
+        await stop(ana1, ben)
+    }
+
+    /// 200 link pins across 200 chats with long keys stay within the serialized byte budget:
+    /// overflow stays local-only, the settings record seals without `tooLarge`, and later
+    /// unrelated settings still sync (review round 1, 3.6).
+    @Test func galleryPinByteBudgetKeepsOverflowLocalAndSyncsOtherSettings() async throws {
+        let ana1 = try await signUp("ana")
+        let ben = try await signUp("ben")
+        let chat = try await dm(ana1, with: "ben")
+        _ = await ana1.send("hello", in: chat)
+        try await eventually("ben has it") { await ben.texts(in: chat) == ["hello"] }
+        let ana2 = try await phone(of: ana1, name: "ana")
+        try await eventually("ana2 has the chat") { await ana2.probe.conversations.contains { $0.id == chat } }
+
+        // 200 long link keys spread across 200 distinct chats (~66 KB total if all synced,
+        // exceeding AccountData.settingsMaxBlobBytes).
+        let suffix = String(repeating: "a", count: 240)
+        let pairs: [(chat: String, key: String)] = (0..<FixedChoices.messagesGalleryPinsSynced).map { _ in
+            (ID16.random().uuidString, "\(ID16.random().uuidString)/l\(suffix)")
+        }
+        #expect(await ana1.engine.noteSettings(pairs.map { MessagesEngine.SettingsOp.galleryPin($0.chat, $0.key, true) }))
+        try await eventually("settings write succeeds and drains pending", seconds: 30) {
+            await settingsPending(ana1) == false
+        }
+        let pins1 = await galleryPins(ana1)
+        let synced = pins1.filter { $0.value == 0 }
+        let localOnly = pins1.filter { $0.value == 1 }
+        #expect(pins1.count == pairs.count, "all 200 pins retained locally or synced")
+        #expect(!synced.isEmpty, "pins fitting the byte budget synced")
+        #expect(!localOnly.isEmpty, "pins past the byte budget stayed local-only")
+        let syncedByChat = pairs.reduce(into: [String: [String]]()) { dict, pair in
+            if synced[pair.key] != nil { dict[pair.chat, default: []].append(pair.key) }
+        }
+        #expect(MessagesEngine.galleryPinsBytes(syncedByChat) <= FixedChoices.messagesGalleryPinsSyncedBytes)
+        try await eventually("ana2 mirrored the synced subset") {
+            await galleryPins(ana2) == synced
+        }
+        // An unrelated setting written afterward still syncs cleanly.
+        try await ana1.engine.setReadReceipts(false)
+        try await eventually("read receipts synced to ana2") { await ana2.engine.readReceipts() == false }
+        #expect(await settingsPending(ana1) == false)
+        await stop(ana1, ana2, ben)
+    }
+
+    /// An attachment pin is refused when the message has no matching media or file attachment at
+    /// that position (plain text, card message, out-of-range position, malformed suffix; review
+    /// round 1, 3.7).
+    @Test func anAttachmentPinOfAMissingAttachmentIsRefused() async throws {
+        let ana1 = try await signUp("ana")
+        let ben = try await signUp("ben")
+        let chat = try await dm(ana1, with: "ben")
+        let plain = await ana1.send("just words", in: chat)
+        let cardID = Identifiers.makeClientID(nowMs: await ana1.engine.nowMs).uuidString
+        #expect(await ana1.engine.send(
+            OutgoingMessage(text: "", card: MessageCard(url: URL(string: "https://example.com/post")!, title: "Post")),
+            id: cardID, sentAt: Date(), conversationID: chat
+        ))
+        let fileMsg = try await sendFile("note.txt", from: ana1, in: chat)
+        let fileID = try #require(ID16(uuidString: fileMsg))
+
+        #expect(await ana1.engine.setGalleryPinned(true, key: try galleryKey(plain), conversationID: chat) == false)
+        #expect(await ana1.engine.setGalleryPinned(true, key: try galleryKey(cardID), conversationID: chat) == false)
+        #expect(await ana1.engine.setGalleryPinned(true, key: MessagesEngine.galleryKey(message: fileID, attachment: 1), conversationID: chat) == false)
+        #expect(await ana1.engine.setGalleryPinned(true, key: fileID.uuidString + "/a00", conversationID: chat) == false)
+        #expect(await ana1.engine.setGalleryPinned(true, key: fileID.uuidString + "/x0", conversationID: chat) == false)
+        #expect(await galleryPins(ana1).isEmpty)
+        #expect(await settingsPending(ana1) == false)
+
+        // The real attachment at position 0 is accepted.
+        let validKey = try galleryKey(fileMsg)
+        #expect(await ana1.engine.setGalleryPinned(true, key: validKey, conversationID: chat) == true)
+        try await eventually("valid pin settled") {
+            let pending = await settingsPending(ana1)
+            return !pending && (await galleryPins(ana1)) == [validKey: 0]
+        }
+        await stop(ana1, ben)
+    }
+
+    /// After reaching the cap, a newer synced pin made after freeing a slot sorts ahead of an
+    /// older local-only pin in the gallery's pinned order across sync rounds (review round 1, 3.8).
+    @Test func aNewerSyncedPinSortsAheadOfAnOlderLocalOnlyPin() async throws {
+        let ana1 = try await signUp("ana")
+        let ben = try await signUp("ben")
+        let chat = try await dm(ana1, with: "ben")
+        let older = try await sendFile("older.txt", from: ana1, in: chat)
+        let newer = try await sendFile("newer.txt", from: ana1, in: chat)
+        try await eventually("ben has both files", seconds: 30) {
+            await ben.engine.galleryPage(.files, conversationID: chat, after: nil, includeHidden: true).items.count == 2
+        }
+
+        // Fill the synced cap.
+        let full = (0..<FixedChoices.messagesGalleryPinsSynced).map {
+            MessagesEngine.galleryKey(message: .random(), attachment: Int64($0 % 3))
+        }
+        #expect(await ana1.engine.noteSettings(full.map { MessagesEngine.SettingsOp.galleryPin(chat, $0, true) }))
+        try await eventually("cap synced") {
+            let pending = await settingsPending(ana1)
+            return !pending && (await galleryPins(ana1)).count == full.count
+        }
+
+        // Pin `older` at cap: becomes local-only.
+        let kOlder = try galleryKey(older), kNewer = try galleryKey(newer)
+        #expect(await ana1.engine.setGalleryPinned(true, key: kOlder, conversationID: chat))
+        try await eventually("older settled local-only") {
+            let pending = await settingsPending(ana1)
+            return !pending && (await galleryPins(ana1))[kOlder] == 1
+        }
+
+        // Free one slot and pin `newer`: becomes synced.
+        #expect(await ana1.engine.setGalleryPinned(false, key: full[0], conversationID: chat))
+        try await eventually("slot freed") {
+            let pending = await settingsPending(ana1)
+            return !pending && (await galleryPins(ana1))[full[0]] == nil
+        }
+        #expect(await ana1.engine.setGalleryPinned(true, key: kNewer, conversationID: chat))
+        try await eventually("newer settled synced") {
+            let pending = await settingsPending(ana1)
+            return !pending && (await galleryPins(ana1))[kNewer] == 0
+        }
+        #expect(await galleryPins(ana1)[kOlder] == 1)
+
+        // Gallery's pinned order is newest first (`ORDER BY pinned_order DESC`): newer ahead of older.
+        let pinned = await ana1.engine.galleryPinned(.files, conversationID: chat, includeHidden: true).map(\.key)
+        #expect(pinned == [kNewer, kOlder], "newer synced pin sorts ahead of older local-only pin")
+        // Order survives another sync round cleanly.
+        await ana1.engine.syncSettings()
+        let pinnedAfter = await ana1.engine.galleryPinned(.files, conversationID: chat, includeHidden: true).map(\.key)
+        #expect(pinnedAfter == [kNewer, kOlder])
         await stop(ana1, ben)
     }
 

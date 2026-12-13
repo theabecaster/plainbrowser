@@ -191,6 +191,11 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         }
         pictures.mayStart = mayStart
         viewerPictures.mayStart = mayStart
+        #if DEBUG
+        let onDecodeEvent: () -> Void = { [weak self] in self?.changedForTest() }
+        pictures.onDecodeEventForTest = onDecodeEvent
+        viewerPictures.onDecodeEventForTest = onDecodeEvent
+        #endif
         host?.galleryObserveVisit { [weak self] in self?.update() }
         MessagesObservation.track(self) { [weak self] in self?.update() }
     }
@@ -1127,8 +1132,10 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         #endif
     }
 
-    /// Waits for the list's next apply (or Info's end).
-    private func nextListApply() async {
+    /// Waits for the list's next apply after `before` (or Info's end); returns at once if an
+    /// apply has already landed since `before` or Info has closed.
+    private func nextListApply(after before: Int) async {
+        guard !closed, listApplies == before else { return }
         await withCheckedContinuation { listApplyWaiters.append($0) }
     }
 
@@ -1704,9 +1711,11 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         let ahead = collectionView.bounds.height * FixedChoices.messagesGalleryPageAhead
         if collectionView.contentSize.height - cell.frame.maxY < ahead { loadMore(selectedTab) }
         // A photo not here starts by itself when its tile shows (design §6); a video or a file
-        // waits for its tap. Only listed items have cells: a covered one never downloads.
+        // waits for its tap. Only listed items have cells, and the live visit is asked before
+        // starting (and before marking requested) in case it covered the item before Info heard.
         if case .gallery(let id)? = dataSource.itemIdentifier(for: indexPath), let item = byID[id], let media = item.media,
-           media.kind == .photo, media.state == .remote, requested.insert(id).inserted {
+           media.kind == .photo, media.state == .remote, !(host?.galleryIsCovered(liveQuery(item)) ?? false),
+           requested.insert(id).inserted {
             Signposts.signposter.emitEvent(Signposts.messagesLoadMedia, "gallery-auto")
             model.loadGalleryItem(item, in: conversation)
         }
@@ -1861,11 +1870,15 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
                     // No page to read now: the tab's end, or a read again under way.
                     // A photo or video still downloading (or not asked for yet) may join later.
                     let coming = self.byID.values.contains { $0.media?.state == .loading || $0.media?.state == .remote }
-                    return self.tabs[.media]?.next == nil && self.tabs[.media]?.loading != true && !coming ? nil : []
+                    return self.tabs[.media]?.next == nil && self.tabs[.media]?.loading != true && !self.planning && !coming ? nil : []
                 }
+                let beforeApply = self.listApplies
                 guard await task.value else { continue }
+                #if DEBUG
+                await self.beforeViewerWaitsForApplyForTest?()
+                #endif
                 // The page's items join the viewer once the list has applied them.
-                await self.nextListApply()
+                await self.nextListApply(after: beforeApply)
                 let fresh = Self.after(delivered, in: self.viewerOrder())
                 if !fresh.isEmpty {
                     delivered.ids.formUnion(fresh.map(\.media.id))
@@ -2331,6 +2344,42 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     var viewerForTest: MediaViewerController? { presentedViewController as? MediaViewerController }
     /// Whether a picture of this photo or video may be made now (asked as each decode begins).
     func mayDecodeForTest(_ mediaID: String) -> Bool { pictures.mayStart?(mediaID) ?? true }
+    /// Decode counts by kind, for tests.
+    nonisolated struct DecodeCountsForTest: Equatable, Sendable {
+        var thumb = 0
+        var load = 0
+        var viewerFull = 0
+    }
+    /// Started decodes for `mediaID` across the tiles' and viewer's picture loaders.
+    func decodesStartedForTest(_ mediaID: String) -> DecodeCountsForTest {
+        DecodeCountsForTest(
+            thumb: (pictures.thumbDecodesStartedForTest[mediaID] ?? 0) + (viewerPictures.thumbDecodesStartedForTest[mediaID] ?? 0),
+            load: (pictures.loadDecodesStartedForTest[mediaID] ?? 0) + (viewerPictures.loadDecodesStartedForTest[mediaID] ?? 0),
+            viewerFull: (pictures.viewerFullDecodesStartedForTest[mediaID] ?? 0) + (viewerPictures.viewerFullDecodesStartedForTest[mediaID] ?? 0)
+        )
+    }
+    /// Decode attempts (started or refused) for `mediaID` across the tiles' and viewer's loaders.
+    func decodeAttemptsForTest(_ mediaID: String) -> DecodeCountsForTest {
+        let started = decodesStartedForTest(mediaID)
+        return DecodeCountsForTest(
+            thumb: started.thumb + (pictures.thumbDecodesRefusedForTest[mediaID] ?? 0) + (viewerPictures.thumbDecodesRefusedForTest[mediaID] ?? 0),
+            load: started.load + (pictures.loadDecodesRefusedForTest[mediaID] ?? 0) + (viewerPictures.loadDecodesRefusedForTest[mediaID] ?? 0),
+            viewerFull: started.viewerFull + (pictures.viewerFullDecodesRefusedForTest[mediaID] ?? 0) + (viewerPictures.viewerFullDecodesRefusedForTest[mediaID] ?? 0)
+        )
+    }
+    /// Scrolls `id`'s cell on screen and lays out the list so UIKit configures and displays it.
+    @discardableResult
+    func scrollToItemForTest(_ id: String) -> Bool {
+        guard let indexPath = dataSource.indexPath(for: .gallery(id)) else { return false }
+        collectionView.scrollToItem(at: indexPath, at: .centeredVertically, animated: false)
+        view.layoutIfNeeded()
+        collectionView.layoutIfNeeded()
+        return collectionView.cellForItem(at: indexPath) != nil
+    }
+    /// Count of list applies completed so far.
+    var listAppliesCountForTest: Int { listApplies }
+    /// Test hook run in the viewer's page provider right after `task.value` and before `nextListApply`.
+    var beforeViewerWaitsForApplyForTest: (@MainActor () async -> Void)?
     /// What the last Share did: presented, or why not.
     private(set) var shareOutcomeForTest = ""
     /// A page was asked for while the tab on show is read again, and waits for its landing.

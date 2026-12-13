@@ -4,6 +4,8 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **Chat Info:** a group rename by another member while Info is open can be overwritten on close by the untouched initial name (`ChatInfoRows.swift:44–49`, `MessagesSheets.swift:80`); track whether the field was edited before submitting. Found by Codex review indep-14, pre-existing.
+
 - **Bar motion probe:** for a shared host without leads both reported label opacities are 0 while the shared reveal shows, so BarScrollMotionTests skips its visible-host checks then; with leads it pairs the stand-ins' opacity with the original labels' geometry. Report the visible shared drawing and its presentation geometry. (Codex, bar-scroll-followup final round 1, MINOR.)
 
 - **Address pill collapse test:** in `aPrivateHebrewSearchCrossesOverWhole` (`Packages/PlainKit/Tests/ShellUITests/AddressPillCollapseTests.swift`), the short-word mutation asserts only that the band check fails. Also assert that coverage stays at or above 80% and the longest missing run is above 1, so it proves the run bound catches the gap on its own. (Codex review, MINOR, 2026-12-12.)

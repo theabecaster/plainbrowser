@@ -105,6 +105,10 @@ public final class MessagesFixtureModel: MessagesUIModel {
     @ObservationIgnored public internal(set) var galleryReads = 0
     /// One-item reads (the gallery's gate), for tests.
     @ObservationIgnored public internal(set) var galleryItemReads = 0
+    #if DEBUG
+    /// Gallery item ids passed to `loadGalleryItem`, in order, for tests.
+    @ObservationIgnored public internal(set) var galleryItemLoadsForTest: [String] = []
+    #endif
     /// Tests: told when a one-item read is held (`holdsGalleryReads`).
     @ObservationIgnored var itemReadHeld: (() -> Void)?
     /// Tests: while true, each gallery read waits before it answers (a read under way a test can

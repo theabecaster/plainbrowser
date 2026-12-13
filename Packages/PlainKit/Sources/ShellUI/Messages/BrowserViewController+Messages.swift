@@ -1151,7 +1151,7 @@ extension BrowserViewController {
             self.messagesUI.debugOfferAnswers += 1
             self.updateDebugCardOffers()
             #endif
-            guard !opened, let controller else { return }
+            guard !opened, let controller, controller.postStillOpenable(post) else { return }
             self.messagesOpenPostInPlain(post, from: controller, cause: deferredCause)
         }
     }

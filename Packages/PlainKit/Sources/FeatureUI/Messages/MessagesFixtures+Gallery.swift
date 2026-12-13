@@ -124,6 +124,9 @@ extension MessagesFixtureModel {
     }
 
     public func loadGalleryItem(_ item: ChatGalleryItem, in conversation: UUID) {
+        #if DEBUG
+        galleryItemLoadsForTest.append(item.id)
+        #endif
         if history[conversation]?.contains(where: { $0.id == item.message }) == true {
             load(item.message, item: item.index, in: conversation)
             return

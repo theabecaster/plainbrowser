@@ -22,7 +22,7 @@ final class ChatSendScrollTests: XCTestCase {
         XCTAssertTrue(history.waitFor(timeout: 30), "the long group opens")
         let field = app.textViews["chat.composer.field"].firstMatch
         XCTAssertTrue(field.waitFor(timeout: 10))
-        tap(field, in: app)
+        focus(field, in: app)
         XCTAssertTrue(app.keyboards.firstMatch.waitFor(timeout: 5), "the keyboard comes up")
         pause(1)
         for number in 1...3 {
@@ -32,7 +32,7 @@ final class ChatSendScrollTests: XCTestCase {
             top.press(forDuration: 0.05, thenDragTo: lower, withVelocity: .slow, thenHoldForDuration: 0.1)
             pause(0.6)
             let text = "Sent while reading \(number)"
-            if !app.keyboards.firstMatch.exists { tap(field, in: app) }
+            focus(field, in: app)
             field.typeText(text)
             app.buttons["chat.composer.send"].firstMatch.tap()
             // Scoped to the history: the chats list behind the conversation shows the same text in its row (duo-outer, 2026-12-13).
@@ -55,7 +55,7 @@ final class ChatSendScrollTests: XCTestCase {
         XCTAssertTrue(history.waitFor(timeout: 30), "the long group opens")
         let field = app.textViews["chat.composer.field"].firstMatch
         XCTAssertTrue(field.waitFor(timeout: 10))
-        tap(field, in: app)
+        focus(field, in: app)
         let keyboard = app.keyboards.firstMatch
         XCTAssertTrue(keyboard.waitFor(timeout: 5), "the keyboard comes up")
         pause(1)
@@ -79,7 +79,7 @@ final class ChatSendScrollTests: XCTestCase {
         let changes = fields["changes"] ?? 0, drift = fields["drift"] ?? .infinity
         XCTAssertGreaterThanOrEqual(changes, 1, "no message came in under the finger: \(report)")
         XCTAssertLessThanOrEqual(drift, 0.5, "the history moved under the finger: \(report)")
-        if !keyboard.exists { tap(field, in: app) }
+        focus(field, in: app)
         let text = "Sent after the drag"
         field.typeText(text)
         attachState("state-before-send", app, field: field)
@@ -168,7 +168,7 @@ final class ChatSendScrollTests: XCTestCase {
         let report = try stillPresses(["-PlainMessagesDesign", "standard", "-PlainMessagesOpen", "conversation:0", "-PlainAnimationSpeed", "0.1"], count: 6) { app, press in
             let history = app.descendants(matching: .any).matching(identifier: "chat.messages").firstMatch
             let field = app.textViews["chat.composer.field"].firstMatch
-            if !app.keyboards.firstMatch.exists { self.tap(field, in: app) }
+            self.focus(field, in: app)
             let text = "Still \(Int.random(in: 100...999))"
             field.typeText(text)
             let send = app.buttons["chat.composer.send"].firstMatch
@@ -269,11 +269,11 @@ final class ChatSendScrollTests: XCTestCase {
         XCTAssertTrue(history.waitFor(timeout: 30), "the long group opens")
         let field = app.textViews["chat.composer.field"].firstMatch
         XCTAssertTrue(field.waitFor(timeout: 10))
-        tap(field, in: app)
+        focus(field, in: app)
         XCTAssertTrue(app.keyboards.firstMatch.waitFor(timeout: 10), "the keyboard comes up")
         let top = history.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35))
         top.press(forDuration: 0.05, thenDragTo: history.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.55)), withVelocity: .slow, thenHoldForDuration: 0.1)
-        if !app.keyboards.firstMatch.exists { tap(field, in: app) }
+        focus(field, in: app)
         field.typeText("On my way, five minutes")
         let send = app.buttons["chat.composer.send"].firstMatch
         let before = XCUIScreen.main.screenshot()
@@ -302,7 +302,7 @@ final class ChatSendScrollTests: XCTestCase {
         XCTAssertTrue(history.waitFor(timeout: 30), "the long group opens")
         let field = app.textViews["chat.composer.field"].firstMatch
         XCTAssertTrue(field.waitFor(timeout: 10))
-        tap(field, in: app)
+        focus(field, in: app)
         XCTAssertTrue(app.keyboards.firstMatch.waitFor(timeout: 5), "the keyboard comes up")
         pause(1)
         let options = XCTMeasureOptions()
@@ -320,7 +320,7 @@ final class ChatSendScrollTests: XCTestCase {
             // Up past the top of the page of 60: the next page is asked for.
             for _ in 0..<3 { history.swipeDown(velocity: .fast) }
             pause(0.8)
-            if !app.keyboards.firstMatch.exists { tap(field, in: app) }
+            focus(field, in: app)
             let text = "Signposts \(number)"
             field.typeText(text)
             app.buttons["chat.composer.send"].firstMatch.tap()
@@ -361,6 +361,26 @@ final class ChatSendScrollTests: XCTestCase {
             "\(label): bubble sits above the visible history (\(bubbleFrame), history top at \(historyFrame.minY))",
             file: file, line: line
         )
+    }
+
+    /// Gives the composer field keyboard focus, retrying up to four coordinate taps. On a wide
+    /// window the start page's search sheet takes the first tap on the side pane
+    /// (`SearchSheet.swift:628`, an app bug queued separately), so the field may need a second tap.
+    private func focus(
+        _ field: XCUIElement, in app: XCUIApplication,
+        file: StaticString = #filePath, line: UInt = #line
+    ) {
+        if (field.value(forKey: "hasKeyboardFocus") as? Bool) == true { return }
+        for _ in 0..<4 {
+            tap(field, in: app)
+            let deadline = Date().addingTimeInterval(1.5)
+            while Date() < deadline {
+                if (field.value(forKey: "hasKeyboardFocus") as? Bool) == true { return }
+                pause(0.1)
+            }
+            if (field.value(forKey: "hasKeyboardFocus") as? Bool) == true { return }
+        }
+        XCTFail("the composer field never took keyboard focus", file: file, line: line)
     }
 
     /// A tap at the field's place on screen. In the matrix's resizable window (the Duo's inner

@@ -3917,30 +3917,40 @@ import Testing
         let tokenBRaw = try #require(Base64URL.decode(tokenB))
         let tokenBID = try #require(AccountLifecycle.tokenID(of: tokenBRaw))
 
-        // Hold the lifecycle gate, then race two confirmations and a cancel for the same pending switch.
+        // Hold the lifecycle gate, let the first confirmation claim `pendingSwitch` and park at
+        // the gate, then launch a duplicate confirmation and a racing cancel before releasing it.
         let acquired = await phone.engine.enterLifecycleGate()
         try #require(acquired)
         var gateHeld = true
         let signOutsBefore = await phaseServer.exact("POST /v1/auth/sign-out")
 
         let confirm1 = Task { try await phone.engine.confirmAccountSwitch() }
-        let confirm2 = Task { try await phone.engine.confirmAccountSwitch() }
-        let cancelRace = Task { await phone.engine.cancelAccountSwitch() }
+        var confirm2: Task<Void, any Error>?
+        var cancelRace: Task<Void, Never>?
 
         do {
-            try await eventually("exactly one confirmation claimed pendingSwitch and parked at gate") {
+            try await eventually("first confirmation claimed pendingSwitch and parked at gate") {
                 let waiting = await phone.engine.lifecycleGateWaiters.count == 1
                 let claimed = await phone.engine.pendingSwitch == nil
-                return waiting && claimed
+                let claiming = await phone.engine.claimingSwitches[pendingB.id] != nil
+                return waiting && claimed && claiming
             }
+            let second = Task { try await phone.engine.confirmAccountSwitch() }
+            let cancel = Task { await phone.engine.cancelAccountSwitch() }
+            confirm2 = second
+            cancelRace = cancel
+            try await within("second confirmation returns without error") { try await second.value }
+            try await within("racing cancel returns cleanly") { await cancel.value }
+            #expect(await phone.engine.lifecycleGateWaiters.count == 1)
+            #expect(await phone.engine.claimingSwitches[pendingB.id]?.cancelled == true)
         } catch {
             if gateHeld {
                 gateHeld = false
                 await phone.engine.leaveLifecycleGate()
             }
             confirm1.cancel()
-            confirm2.cancel()
-            cancelRace.cancel()
+            confirm2?.cancel()
+            cancelRace?.cancel()
             await phone.probe.stop()
             throw error
         }
@@ -3949,8 +3959,6 @@ import Testing
         await phone.engine.leaveLifecycleGate()
 
         try await within("first confirmation finishes") { try await confirm1.value }
-        try await within("second confirmation returns without error") { try await confirm2.value }
-        try await within("racing cancel returns cleanly") { await cancelRace.value }
 
         try await within("ben sets handle after single adoption") {
             try await phone.engine.setHandle("ben")
@@ -4603,5 +4611,613 @@ import Testing
 
         try await recovered.engine.closeForTest()
         await recovered.probe.stop()
+    }
+
+    // MARK: Review round 3 lifecycle and revocation fixes (C1, C4/A4, A3, C6/A5)
+
+    /// C1 (hole 3): an older `active` status answer (from either an initial ask or a retry) for
+    /// seq 1 while a newer obligation (seq 2) waits must NOT trigger the bare-401 fallback to end
+    /// the session; the older caller does nothing and seq 2 performs its own ask and applies its
+    /// own answer (e.g. `device_removed`).
+    @Test(.timeLimit(.minutes(2)))
+    func anOlderActiveStatusAnswerNeverEndsSessionUnderneathANewerObligation() async throws {
+        // 1. Initial status ask for seq 1 returns `active` while seq 2 waits -> seq 2 asks and applies `device_removed`.
+        do {
+            let phaseServer = FakeServer()
+            let phone = await TestDevice.make(
+                transport: phaseServer, baseURL: Self.base, secret: "x",
+                sleep: { _ in await Task.yield() },
+                cloud: InMemorySecretStore()
+            )
+            try await phone.signUp(name: "ana", handle: "ana")
+            let deviceID = try #require(await phone.engine.own?.device)
+            try await phone.engine.closeForTest()
+
+            let statusBefore = await phaseServer.exact("GET /v1/account/status")
+            await phaseServer.holdAnswers("/v1/account/status")
+            await phaseServer.refuse("GET /v1/queue", times: 1, status: 401, code: "session_invalid")
+            let drain1 = Task { await phone.engine.drainQueue() }
+            var drain2: Task<Bool, Never>?
+
+            do {
+                try await eventually("seq 1 initial active answer held") {
+                    let waiting = await phaseServer.answersWaiting("/v1/account/status") == 1
+                    let seq = await phone.engine.revocationSeq == 1
+                    let state = await phone.engine.revocationState == .asking(seq: 1, failures: 0, .bare401)
+                    return waiting && seq && state
+                }
+                await phaseServer.stopHoldingAnswers("/v1/account/status")
+                await phaseServer.endSessions(of: [deviceID], except: nil, reason: "device_removed")
+                await phaseServer.refuse("GET /v1/queue", times: 1, status: 401, code: "session_invalid")
+
+                let second = Task { await phone.engine.drainQueue() }
+                drain2 = second
+                try await eventually("seq 2 waiting behind seq 1 initial ask") {
+                    let seq = await phone.engine.revocationSeq == 2
+                    let state = await phone.engine.revocationState == .owed(seq: 2, failures: 0, .bare401)
+                    return seq && state
+                }
+
+                await phaseServer.releaseAnswers("/v1/account/status")
+                _ = try await within("first drain finishes without bare-ending session") { await drain1.value }
+                _ = try await within("second drain asks status for seq 2 and applies removed") { await second.value }
+            } catch {
+                await phaseServer.releaseAnswers("/v1/account/status")
+                drain1.cancel()
+                drain2?.cancel()
+                await phone.probe.stop()
+                throw error
+            }
+
+            try await eventually("session ends with device_removed from seq 2") {
+                let engineEnded = await phone.engine.accountState == .signInAgain
+                let probeEnded = await phone.probe.account == .signInAgain
+                return engineEnded && probeEnded
+            }
+            #expect(await phaseServer.exact("GET /v1/account/status") - statusBefore == 2)
+            #expect(await phone.engine.endNotice == .removed)
+            #expect(await phone.probe.sessionEnd == .removed)
+            #expect(await phone.engine.token == nil)
+            #expect(await phone.engine.active == false)
+            #expect(await phone.engine.streamTask == nil)
+
+            await phone.probe.stop()
+        }
+
+        // 2. Retry for seq 1 returns `active` while seq 2 waits -> seq 1 retry does nothing and seq 2 applies `device_removed`.
+        do {
+            let phaseServer = FakeServer()
+            let retryGate = SleepGate()
+            let revocationSleeps = Sleeps()
+            let recordRevocationSleep: @Sendable (TimeInterval) async -> Void = { seconds in
+                revocationSleeps.record(seconds)
+                await retryGate.wait()
+            }
+            let phone = await TestDevice.make(
+                transport: phaseServer, baseURL: Self.base, secret: "x",
+                sleep: { _ in await Task.yield() },
+                revocationSleep: recordRevocationSleep,
+                cloud: InMemorySecretStore()
+            )
+            try await phone.signUp(name: "ana", handle: "ana")
+            let deviceID = try #require(await phone.engine.own?.device)
+            try await phone.engine.closeForTest()
+
+            let statusBefore = await phaseServer.exact("GET /v1/account/status")
+            var drain2: Task<Bool, Never>?
+            do {
+                await phaseServer.refuse("GET /v1/queue", times: 1, status: 401, code: "session_invalid")
+                await phaseServer.refuse("GET /v1/account/status", times: 1, status: 503, code: "unavailable")
+                _ = try await within("initial drain schedules seq 1 retry after 503") {
+                    await phone.engine.drainQueue()
+                }
+                try await eventually("seq 1 retry parked on sleep gate") {
+                    await retryGate.isWaiting
+                }
+                #expect(await phaseServer.exact("GET /v1/account/status") - statusBefore == 1)
+                #expect(await phone.engine.revocationState == .owed(seq: 1, failures: 1, .bare401))
+
+                await phaseServer.holdAnswers("/v1/account/status")
+                await retryGate.release()
+                try await eventually("seq 1 retry active answer held") {
+                    let waiting = await phaseServer.answersWaiting("/v1/account/status") == 1
+                    let count = await phaseServer.exact("GET /v1/account/status") - statusBefore == 2
+                    let state = await phone.engine.revocationState == .asking(seq: 1, failures: 1, .bare401)
+                    return waiting && count && state
+                }
+
+                await phaseServer.stopHoldingAnswers("/v1/account/status")
+                await phaseServer.endSessions(of: [deviceID], except: nil, reason: "device_removed")
+                await phaseServer.refuse("GET /v1/queue", times: 1, status: 401, code: "session_invalid")
+
+                let second = Task { await phone.engine.drainQueue() }
+                drain2 = second
+                try await eventually("seq 2 waiting behind seq 1 retry") {
+                    let seq = await phone.engine.revocationSeq == 2
+                    let state = await phone.engine.revocationState == .owed(seq: 2, failures: 1, .bare401)
+                    return seq && state
+                }
+
+                await phaseServer.releaseAnswers("/v1/account/status")
+                _ = try await within("second drain asks status for seq 2 and applies removed") { await second.value }
+            } catch {
+                await retryGate.release()
+                await phaseServer.releaseAnswers("/v1/account/status")
+                drain2?.cancel()
+                await phone.probe.stop()
+                throw error
+            }
+
+            try await eventually("session ends with device_removed from seq 2 after seq 1 retry active") {
+                let engineEnded = await phone.engine.accountState == .signInAgain
+                let probeEnded = await phone.probe.account == .signInAgain
+                return engineEnded && probeEnded
+            }
+            #expect(await phaseServer.exact("GET /v1/account/status") - statusBefore == 3)
+            #expect(await phone.engine.endNotice == .removed)
+            #expect(await phone.probe.sessionEnd == .removed)
+            #expect(await phone.engine.token == nil)
+            #expect(revocationSleeps.all.count == 1)
+
+            await phone.probe.stop()
+        }
+    }
+
+    /// C4 / A4 (cross-account): an ownerless `profile-photo.jpg` surviving with no `session.json`
+    /// and no `pending-folder-erase` marker is treated at boot and adoption as an owed folder erase
+    /// that blocks store open and adoption until verified cleared, so B never shows A's photo.
+    @Test(.timeLimit(.minutes(2)))
+    func ownerlessProfilePhotoWithoutSessionFileIsClearedBeforeNextAccountAdopts() async throws {
+        let phaseServer = FakeServer()
+        let directory = FileManager.default.temporaryDirectory.appending(path: "plain-c4-ownerless-photo-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let secrets = InMemorySecretStore()
+        let cloud = InMemorySecretStore()
+        let phone = await TestDevice.make(
+            transport: phaseServer, baseURL: Self.base, secret: "x", secrets: secrets,
+            directory: directory, cloud: cloud, keyWait: 0.1
+        )
+        try await phone.signUp(name: "ana", handle: "ana")
+        let accountA = try #require(ID16(uuidString: await phone.accountID))
+        let photoA = Data([0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 0x4A, 0x46, 0x49, 0x46, 0x09, 0x08, 0x07, 0x06])
+        try await within("set A profile photo") {
+            try await phone.engine.setProfile(MessagesProfile(name: "Ana", photoJPEG: photoA))
+        }
+        try await eventually("A profile photo emitted") {
+            await phone.probe.profile.photoJPEG == photoA
+        }
+        let profilePhotoFile = directory.appending(path: "profile-photo.jpg")
+        #expect(FileManager.default.fileExists(atPath: profilePhotoFile.path))
+        try await phone.engine.closeForTest()
+        await phone.probe.stop()
+
+        // Leave ONLY `profile-photo.jpg` on disk: no `session.json`, no store files, no markers,
+        // and no `.session` Keychain item.
+        for name in ["session.json", "pending-folder-erase", "pending-deletes.json"] + MessagesEngine.storeFileNames {
+            try? FileManager.default.removeItem(at: directory.appending(path: name))
+        }
+        try? secrets.delete(.session)
+        #expect(!FileManager.default.fileExists(atPath: directory.appending(path: "session.json").path))
+        #expect(!FileManager.default.fileExists(atPath: directory.appending(path: "pending-folder-erase").path))
+        #expect(FileManager.default.fileExists(atPath: profilePhotoFile.path))
+
+        // 1. While removing the surviving photo fails, boot treats it as an owed folder erase and
+        // blocks store open and B's adoption without ever loading A's photo.
+        let blocked = await TestDevice.make(
+            transport: phaseServer, baseURL: Self.base, secret: "x", secrets: secrets,
+            directory: directory, cloud: cloud, keyWait: 0.1
+        )
+        await blocked.engine.setProfilePhotoRemoveFails(true)
+        await blocked.engine.boot()
+        #expect(await blocked.engine.accountState == .signedOut)
+        #expect(await blocked.engine.hasPendingFolderErase() == true)
+        #expect(await blocked.engine.ownPhoto() == nil)
+        await #expect(throws: MessagesError.server(code: "keychain")) {
+            _ = try await blocked.engine.openStore()
+        }
+        await #expect(throws: MessagesError.server(code: "keychain")) {
+            try await blocked.engine.signInForDevelopment(name: "ben")
+        }
+        #expect(await blocked.engine.session == nil)
+        #expect(await blocked.probe.profile.photoJPEG == nil)
+        #expect(FileManager.default.fileExists(atPath: profilePhotoFile.path))
+        try await blocked.engine.closeForTest()
+        await blocked.probe.stop()
+
+        // Remove the marker written by the failed erase above so the next test exercises direct
+        // boot/adoption with STILL no marker and ONLY `profile-photo.jpg` surviving.
+        try? FileManager.default.removeItem(at: directory.appending(path: "pending-folder-erase"))
+        #expect(!FileManager.default.fileExists(atPath: directory.appending(path: "pending-folder-erase").path))
+
+        // 2. Direct adoption after boot (without calling `checkEndedAccount()` first) verifies
+        // clearance of the ownerless photo before writing B's session; B never shows A's photo.
+        let directAdopt = await TestDevice.make(
+            transport: phaseServer, baseURL: Self.base, secret: "x", secrets: secrets,
+            directory: directory, cloud: cloud, keyWait: 0.1
+        )
+        await directAdopt.engine.boot()
+        #expect(await directAdopt.engine.hasPendingFolderErase() == true)
+        await #expect(throws: MessagesError.server(code: "keychain")) {
+            _ = try await directAdopt.engine.openStore()
+        }
+        try await within("ben adopts after ownerless photo is cleared") {
+            try await directAdopt.signUp(name: "ben", handle: "ben")
+        }
+        let accountB = try #require(ID16(uuidString: await directAdopt.accountID))
+        #expect(accountB != accountA)
+        #expect(await directAdopt.engine.accountState.isReady)
+        #expect(await directAdopt.engine.hasPendingFolderErase() == false)
+        #expect(!FileManager.default.fileExists(atPath: profilePhotoFile.path))
+        #expect(await directAdopt.engine.ownPhoto() == nil)
+        #expect(await directAdopt.probe.profile.photoJPEG == nil)
+        #expect(await directAdopt.probe.profileWhenReady?.photoJPEG == nil)
+
+        try await directAdopt.engine.closeForTest()
+        await directAdopt.probe.stop()
+    }
+
+    /// C4 / A4: failing to write `pending-folder-erase` durably during Sign Out aborts the `.erase`
+    /// step before touching ownership evidence (keeping the session, store, and photo intact) per
+    /// the planner's failure policy, and prevents an account switch until marker persistence succeeds.
+    @Test(.timeLimit(.minutes(2)))
+    func signOutWithFailedFolderEraseMarkerWriteKeepsSessionAndBlocksSwitch() async throws {
+        // 1. Live Sign Out: `.keepPending` commits, `.erase` fails on marker write and keeps the session.
+        do {
+            let phaseServer = FakeServer()
+            let directory = FileManager.default.temporaryDirectory.appending(path: "plain-c4-signout-marker-live-\(UUID().uuidString)")
+            defer { try? FileManager.default.removeItem(at: directory) }
+
+            let secrets = InMemorySecretStore()
+            let cloud = InMemorySecretStore()
+            let phone = await TestDevice.make(
+                transport: phaseServer, baseURL: Self.base, secret: "x", secrets: secrets,
+                directory: directory, cloud: cloud, keyWait: 0.1
+            )
+            try await phone.signUp(name: "ana", handle: "ana")
+            let accountA = try #require(ID16(uuidString: await phone.accountID))
+            let tokenA = try #require(await phone.engine.token)
+            let tokenARaw = try #require(try secrets.read(.session))
+            let tokenAID = try #require(AccountLifecycle.tokenID(of: tokenARaw))
+            let photoA = Data([0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 0x4A, 0x46, 0x49, 0x46, 0x0A, 0x0B, 0x0C, 0x0D])
+            try await within("set A profile photo") {
+                try await phone.engine.setProfile(MessagesProfile(name: "Ana", photoJPEG: photoA))
+            }
+            let sessionFile = directory.appending(path: "session.json")
+            let storeFile = directory.appending(path: "messages.sqlite")
+            let profilePhotoFile = directory.appending(path: "profile-photo.jpg")
+            #expect(FileManager.default.fileExists(atPath: sessionFile.path))
+            #expect(FileManager.default.fileExists(atPath: storeFile.path))
+            #expect(FileManager.default.fileExists(atPath: profilePhotoFile.path))
+            try await phone.engine.closeForTest()
+
+            await phone.engine.setPendingFolderEraseWriteFails(true)
+            try await within("sign out with failing folder-erase marker write") {
+                try await phone.engine.signOut()
+            }
+            // `.erase` aborted before removing any ownership evidence: A's session and files stay.
+            #expect(await phone.engine.session?.accountID == accountA.uuidString)
+            #expect(await phone.engine.token == tokenA)
+            #expect(FileManager.default.fileExists(atPath: sessionFile.path))
+            #expect(FileManager.default.fileExists(atPath: storeFile.path))
+            #expect(FileManager.default.fileExists(atPath: profilePhotoFile.path))
+            #expect(try secrets.read(.session) == tokenARaw)
+            #expect(await phone.engine.pendingSignOutIDs().contains(tokenAID))
+
+            // Switching to B while marker writes still fail aborts at `.erase` and never exposes A's photo.
+            await #expect(throws: MessagesError.differentAccount) {
+                try await phone.engine.signInForDevelopment(name: "ben")
+            }
+            await #expect(throws: MessagesError.server(code: "keychain")) {
+                try await phone.engine.confirmAccountSwitch()
+            }
+            #expect(await phone.engine.session?.accountID == accountA.uuidString)
+            #expect(FileManager.default.fileExists(atPath: sessionFile.path))
+            await phone.engine.cancelAccountSwitch()
+
+            // Once marker writes recover, `.start` finishes the interrupted Sign Out cleanly and B
+            // signs up with no surviving photo from A.
+            await phone.engine.setPendingFolderEraseWriteFails(false)
+            try await within("start finishes interrupted sign-out after marker writes recover") {
+                await phone.engine.checkEndedAccount()
+            }
+            #expect(await phone.engine.session == nil)
+            #expect(await phone.engine.accountState == .signedOut)
+            #expect(!FileManager.default.fileExists(atPath: sessionFile.path))
+            #expect(!FileManager.default.fileExists(atPath: storeFile.path))
+            #expect(!FileManager.default.fileExists(atPath: profilePhotoFile.path))
+            #expect(await phone.engine.pendingSignOutIDs().isEmpty)
+
+            try await phone.engine.closeForTest()
+            await phone.probe.stop()
+
+            let ben = await TestDevice.make(
+                transport: phaseServer, baseURL: Self.base, secret: "x", secrets: secrets,
+                directory: directory, cloud: cloud, keyWait: 0.1
+            )
+            try await within("ben signs up cleanly after interrupted sign-out clears") {
+                try await ben.signUp(name: "ben", handle: "ben")
+            }
+            #expect(await ben.accountID != accountA.uuidString)
+            #expect(await ben.engine.ownPhoto() == nil)
+            #expect(await ben.probe.profile.photoJPEG == nil)
+            #expect(await ben.probe.profileWhenReady?.photoJPEG == nil)
+
+            try await ben.engine.closeForTest()
+            await ben.probe.stop()
+        }
+
+        // 2. Invalid Sign Out (`.abort` policy on `.erase`): marker write failure throws and keeps session.
+        do {
+            let phaseServer = FakeServer()
+            let directory = FileManager.default.temporaryDirectory.appending(path: "plain-c4-signout-marker-invalid-\(UUID().uuidString)")
+            defer { try? FileManager.default.removeItem(at: directory) }
+
+            let secrets = InMemorySecretStore()
+            let cloud = InMemorySecretStore()
+            let phone = await TestDevice.make(
+                transport: phaseServer, baseURL: Self.base, secret: "x", secrets: secrets,
+                directory: directory, cloud: cloud, keyWait: 0.1
+            )
+            try await phone.signUp(name: "ana", handle: "ana")
+            let accountA = try #require(ID16(uuidString: await phone.accountID))
+            try await phone.engine.closeForTest()
+            await phone.engine.handleSessionError(
+                APIError.http(status: 401, code: "session_invalid", body: Data(), retryAfter: nil)
+            )
+            #expect(await phone.engine.accountState == .signInAgain)
+
+            let sessionFile = directory.appending(path: "session.json")
+            await phone.engine.setPendingFolderEraseWriteFails(true)
+            await #expect(throws: MessagesError.server(code: "keychain")) {
+                try await phone.engine.signOut()
+            }
+            #expect(await phone.engine.session?.accountID == accountA.uuidString)
+            #expect(await phone.engine.accountState == .signInAgain)
+            #expect(FileManager.default.fileExists(atPath: sessionFile.path))
+
+            try await phone.engine.closeForTest()
+            await phone.probe.stop()
+        }
+    }
+
+    /// A3 (F1): a transient read failure of `pending-folder-erase` while a stale Delete Account
+    /// answer arrives for a same-account successor must NOT create `localErased = false` debt,
+    /// must read the marker only once (shared between planner and executor), and must never erase
+    /// the successor after the read failure clears.
+    @Test(.timeLimit(.minutes(2)))
+    func aTransientFolderEraseMarkerReadFailureDuringStaleDeleteNeverErasesSameAccountSuccessor() async throws {
+        let phaseServer = FakeServer()
+        let directory = FileManager.default.temporaryDirectory.appending(path: "plain-a3-unreadable-marker-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let secrets = InMemorySecretStore()
+        let cloud = InMemorySecretStore()
+        let phone = await TestDevice.make(
+            transport: phaseServer, baseURL: Self.base, secret: "x", secrets: secrets,
+            directory: directory, cloud: cloud, keyWait: 0.1
+        )
+        try await phone.signUp(name: "ana", handle: "ana")
+        let accountA = try #require(ID16(uuidString: await phone.accountID))
+        let store1 = try #require(await phone.engine.store)
+        try await store1.write { db in
+            try db.setEngineValue("test.a3SuccessorMarker", Data("survived-a3".utf8))
+        }
+        try await phone.engine.closeForTest()
+
+        await phaseServer.answerRaw("/v1/account/delete", Data("{}".utf8))
+        await phaseServer.holdAnswers("/v1/account/delete")
+        let deleteA = Task { try await phone.engine.deleteAccount() }
+
+        let token2: String
+        let token2Raw: Data
+        let deviceKey2: Bytes32
+        let prekeys2: Set<ID16>
+        let allowKeyDelete = Flag()
+        let readsBeforeStaleAnswer: Int
+
+        do {
+            try await eventually("A3: stale deleteAccount answer held") {
+                await phaseServer.answersWaiting("/v1/account/delete") == 1
+            }
+            try await within("A3: same-account re-sign-in") {
+                try await phone.engine.signInForDevelopment(name: "ana")
+            }
+            try await eventually("A3: same-account successor ready") {
+                await phone.probe.account.isReady
+            }
+            token2 = try #require(await phone.engine.token)
+            token2Raw = try #require(try secrets.read(.session))
+            deviceKey2 = try #require(try secrets.deviceKey()?.publicKey)
+            prekeys2 = try Set(secrets.prekeyIDs())
+
+            // Pause Keychain account-key deletion so the recorded PendingDelete stays on disk for inspection.
+            let gateDelete: @Sendable (SecretItem) -> Bool = { item in
+                switch item {
+                case .accountKey(let id) where id == accountA,
+                     .syncedAccountKey(let id, _) where id == accountA:
+                    return !allowKeyDelete.isSet
+                default:
+                    return false
+                }
+            }
+            cloud.refusesDelete = gateDelete
+            await phone.engine.setPendingFolderEraseReadFails(true)
+            readsBeforeStaleAnswer = await phone.engine.pendingFolderEraseReads
+        } catch {
+            cloud.refusesDelete = nil
+            await phone.engine.setPendingFolderEraseReadFails(false)
+            await phaseServer.releaseAnswers("/v1/account/delete")
+            deleteA.cancel()
+            await phone.probe.stop()
+            throw error
+        }
+
+        await phaseServer.releaseAnswers("/v1/account/delete")
+        try await within("A3: stale deleteAccount finishes under transient marker read failure") {
+            try await deleteA.value
+        }
+
+        // Planner and executor must share ONE single read of `pending-folder-erase` and never
+        // manufacture `localErased = false` debt against the successor.
+        #expect(await phone.engine.pendingFolderEraseReads - readsBeforeStaleAnswer == 1)
+        #expect(
+            try await phone.engine.readPendingDeletes()[accountA]
+                == AccountLifecycle.PendingDelete(scope: .accountOnly, localErased: true, secretsDeleted: false)
+        )
+        #expect(await phone.engine.accountState.isReady)
+        #expect(await phone.probe.account.isReady)
+
+        // Transient marker read failure clears: recovery, activation, and restart never erase successor.
+        await phone.engine.setPendingFolderEraseReadFails(false)
+        #expect(await phone.engine.hasPendingFolderErase() == false)
+        await phone.engine.checkEndedAccount()
+        #expect(await phone.engine.accountState.isReady)
+        #expect(await phone.engine.token == token2)
+        #expect(await phone.engine.store != nil)
+
+        try await phone.engine.closeForTest()
+        await phone.probe.stop()
+
+        let restarted = await TestDevice.make(
+            transport: phaseServer, baseURL: Self.base, secret: "x", secrets: secrets,
+            directory: directory, cloud: cloud, keyWait: 0.1
+        )
+        await restarted.engine.boot()
+        await restarted.engine.checkEndedAccount()
+        #expect(await restarted.engine.accountState.isReady)
+        #expect(await restarted.engine.token == token2)
+        #expect(await restarted.engine.store != nil)
+
+        allowKeyDelete.set()
+        await restarted.engine.setActive(true)
+        try await eventually("A3: account-only secret debt finishes without erasing successor") {
+            let empty = (try? await restarted.engine.readPendingDeletes().isEmpty) == true
+            let connected = await restarted.probe.connection == .connected
+            return empty && connected
+        }
+
+        let sessionFile = directory.appending(path: "session.json")
+        let storeFile = directory.appending(path: "messages.sqlite")
+        #expect(await restarted.engine.accountState.isReady)
+        #expect(await restarted.probe.account.isReady)
+        #expect(await restarted.engine.endNotice == nil)
+        #expect(await restarted.probe.sessionEnd == nil)
+        #expect(await restarted.engine.token == token2)
+        #expect(FileManager.default.fileExists(atPath: sessionFile.path))
+        #expect(FileManager.default.fileExists(atPath: storeFile.path))
+        #expect(try secrets.read(.session) == token2Raw)
+        #expect(try secrets.deviceKey()?.publicKey == deviceKey2)
+        #expect(try Set(secrets.prekeyIDs()) == prekeys2)
+        let restartedStore = try #require(await restarted.engine.store)
+        let marker = try await restartedStore.read { db in try db.engineValue("test.a3SuccessorMarker") }
+        #expect(marker == Data("survived-a3".utf8))
+
+        cloud.refusesDelete = nil
+        try await restarted.engine.closeForTest()
+        await restarted.probe.stop()
+    }
+
+    /// C6 / A5 (hole 1): releasing a held 401 (or other authenticated refusal) on a stream connect
+    /// AFTER backgrounding cancelled the stream task (while leaving the account session live) must
+    /// still handle the refusal for the originating session: revoking the joined key on 401 and
+    /// consuming the refusal body cancellation-independently for `handleSessionError`.
+    @Test(.timeLimit(.minutes(2)))
+    func aHeldStream401ReleasedAfterBackgroundCancellationStillRevokesJoinedKey() async throws {
+        // 1. Held bare 401 on a scan-joined phone released after `setActive(false)` revokes the
+        // joined key so a subsequent same-account sign-in can never reuse it.
+        do {
+            let phaseServer = FakeServer()
+            let directory = FileManager.default.temporaryDirectory.appending(path: "plain-c6-cancelled-401-\(UUID().uuidString)")
+            defer { try? FileManager.default.removeItem(at: directory) }
+
+            let (owner, joined, account) = try await joinedPhoneByScan(directory: directory, on: phaseServer)
+            let joinedDevice = try #require(await joined.engine.own?.device)
+            let joinedPublicKey = try #require(try joined.secrets.localAccountKey(account)?.key.publicKey)
+            #expect(try joined.secrets.localAccountKey(account)?.provenance == .joined)
+            #expect(await joined.engine.session?.joinCheckpointKey == joinedPublicKey.hex)
+
+            let oldStream = try await holdNextStreamConnect(joined, on: phaseServer)
+            let enrollsBefore = await phaseServer.exact("POST /v1/devices")
+
+            do {
+                await phaseServer.endSessions(of: [joinedDevice], except: nil, reason: "device_removed")
+                // Backgrounding cancels `oldStream` while leaving the account session live.
+                await joined.engine.setActive(false)
+                #expect(await joined.engine.streamTask == nil)
+                #expect(await joined.engine.token != nil)
+
+                // Release the held 401 connect into the already-cancelled stream task.
+                await phaseServer.release("GET /v1/events")
+                try await awaitTask("cancelled stream handles already-received 401", oldStream)
+            } catch {
+                await phaseServer.release("GET /v1/events")
+                oldStream.cancel()
+                await joined.probe.stop()
+                try await owner.engine.closeForTest()
+                await owner.probe.stop()
+                throw error
+            }
+
+            #expect(try joined.secrets.read(.localAccountKey(account)) == nil)
+            #expect(await joined.engine.session?.joinCheckpointVersion == nil)
+            #expect(await joined.engine.session?.joinCheckpointHash == nil)
+            #expect(await joined.engine.session?.joinCheckpointKey == nil)
+            #expect(await joined.engine.session?.joinRevoked == joinedPublicKey.hex)
+            #expect(await joined.engine.holdsJoinedKey() == false)
+            #expect(await joined.engine.ownAccountKey(account) == nil)
+
+            // Same-account sign-in afterwards must not enroll using the revoked joined key.
+            try await within("same-account sign-in after cancelled-stream 401 asks for key") {
+                try await joined.engine.signInForDevelopment(name: "ana")
+            }
+            try await eventually("new sign-in asks for key instead of reusing joined key") {
+                await joined.probe.setupStep == .keyMissing
+            }
+            #expect(await phaseServer.exact("POST /v1/devices") == enrollsBefore)
+
+            try await joined.engine.closeForTest()
+            await joined.probe.stop()
+            try await owner.engine.closeForTest()
+            await owner.probe.stop()
+        }
+
+        // 2. Held non-200 refusal (`403 account_banned`) released after `setActive(false)` consumes
+        // its JSON error body cancellation-independently and applies `handleSessionError`.
+        do {
+            let phaseServer = FakeServer()
+            let phone = await TestDevice.make(
+                transport: phaseServer, baseURL: Self.base, secret: "x", cloud: InMemorySecretStore()
+            )
+            try await phone.signUp(name: "ana", handle: "ana")
+            let oldStream = try await holdNextStreamConnect(phone, on: phaseServer)
+
+            do {
+                await phaseServer.ban("ana", rule: 7)
+                await phaseServer.refuse("GET /v1/events", times: 1, status: 403, code: "account_banned")
+                await phone.engine.setActive(false)
+                #expect(await phone.engine.streamTask == nil)
+                #expect(await phone.engine.token != nil)
+
+                await phaseServer.release("GET /v1/events")
+                try await awaitTask("cancelled stream handles already-received 403 account_banned", oldStream)
+            } catch {
+                await phaseServer.release("GET /v1/events")
+                oldStream.cancel()
+                await phone.probe.stop()
+                throw error
+            }
+
+            try await eventually("banned state and rule applied from cancelled stream refusal") {
+                let engineBanned = await phone.engine.accountState == .banned
+                let probeBanned = await phone.probe.account == .banned
+                let ruleLoaded = await phone.engine.session?.bannedRule == 7
+                return engineBanned && probeBanned && ruleLoaded
+            }
+            #expect(await phone.engine.session?.banned == true)
+
+            try await phone.engine.closeForTest()
+            await phone.probe.stop()
+        }
     }
 }

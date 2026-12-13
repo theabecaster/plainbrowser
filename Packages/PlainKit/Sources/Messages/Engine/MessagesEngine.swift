@@ -314,6 +314,16 @@ actor MessagesEngine: MessagesBackend {
     /// sign-outs are exercised even when `.listOrphan` cannot write the list.
     var pendingSignOutsWriteFails = false
     func setPendingSignOutsWriteFails(_ value: Bool) { pendingSignOutsWriteFails = value }
+    /// Tests: writing `pending-folder-erase` fails, so durable marker failure before erase is
+    /// exercised (C4/A4).
+    var pendingFolderEraseWriteFails = false
+    func setPendingFolderEraseWriteFails(_ value: Bool) { pendingFolderEraseWriteFails = value }
+    /// Tests: reading `pending-folder-erase` throws, so uncertain marker state during stale
+    /// deletion is exercised (A3).
+    var pendingFolderEraseReadFails = false
+    func setPendingFolderEraseReadFails(_ value: Bool) { pendingFolderEraseReadFails = value }
+    /// Tests: counts `readPendingFolderErase()` calls to verify planner and executor share one read (A3).
+    var pendingFolderEraseReads = 0
     var store: SessionStore? {
         get { scope?.store }
         set { scope?.store = newValue }
@@ -1449,6 +1459,11 @@ actor MessagesEngine: MessagesBackend {
         cachedPendingFolderErase = (try? readPendingFolderErase()) ?? true
         let data = sessionURL.flatMap { try? Data(contentsOf: $0) } ?? memorySession
         current.stored = data.flatMap { try? JSONDecoder().decode(StoredSession.self, from: $0) }
+        // Treat ownerless Messages files (profile-photo.jpg, store, attachments with no session
+        // file) as an owed folder erase at boot so adoption and store open verify clearance (C4/A4).
+        if current.stored == nil, localFilesState().anyPresent {
+            cachedPendingFolderErase = true
+        }
         let pendingDelete = current.stored.flatMap { ID16(uuidString: $0.accountID) }.map {
             if let record = cachedPendingDeletes[$0] { return !(record.scope == .accountOnly && record.localErased) }
             return false
@@ -1568,10 +1583,10 @@ actor MessagesEngine: MessagesBackend {
             // A Sign Out keeps its token as pending before it erases anything: a session whose token
             // is pending was being signed out when the app stopped, so the erase finishes now.
             if signingOut {
-                // An erase the vault cannot back yet erases nothing (review rx-code16): the session
-                // counts as ended, so its token is never used again, and the next start, sign-in or
-                // Sign Out sweeps it and finishes.
-                if !runLifecycleSync(.signOut) {
+                // An erase the vault cannot back yet (or whose folder-erase marker could not be
+                // written) erases nothing (review rx-code16, C4/A4): the session counts as ended,
+                // so its token is never used again, and the next start, sign-in or Sign Out finishes.
+                if !runLifecycleSync(.signOut) || current.stored != nil {
                     current.stored?.invalid = true
                     Self.$bound.withValue(current.key) { saveSession() }
                 }

@@ -25,13 +25,15 @@ extension MessagesEngine {
 
     var ownPhotoURL: URL? { config.directory?.appending(path: "profile-photo.jpg") }
 
-    /// The photo, read from its file the first time it is asked for.
+    /// The photo, read from its file the first time it is asked for (only for a live session
+    /// with stored ownership, never an ownerless file while signed out, C4/A4).
     func ownPhoto() -> Data? {
-        if !profilePhotoLoaded {
-            profilePhotoLoaded = true
-            profilePhoto = ownPhotoURL.flatMap { try? Data(contentsOf: $0) }
+        guard let s = scope, s.stored != nil else { return nil }
+        if !s.profilePhotoLoaded {
+            s.profilePhotoLoaded = true
+            s.profilePhoto = ownPhotoURL.flatMap { try? Data(contentsOf: $0) }
         }
-        return profilePhoto
+        return s.profilePhoto
     }
 
     func storePhoto(_ data: Data?) {

@@ -463,11 +463,18 @@ public enum AccountLifecycle {
         return true
     }
 
-    /// True when a pending deletion or an incomplete non-delete folder erase still owes local file
-    /// erasure in Messages' folder, or when either marker could not be read (design §13 [r30, r31], C6/A5).
+    /// True when Messages' folder contains account-owned files (`session.json`, store files,
+    /// `Attachments`, or `profile-photo.jpg`) with no loaded session owning them (C4/A4).
+    public static func hasOwnerlessLocalFiles(in state: State) -> Bool {
+        state.session == nil && state.localFiles.anyPresent
+    }
+
+    /// True when a pending deletion, an incomplete non-delete folder erase, or ownerless local
+    /// Messages files still owe verified local erasure in Messages' folder, or when either marker
+    /// could not be read (design §13 [r30, r31], C6/A5, C4/A4).
     public static func hasPendingFolderErase(in state: State) -> Bool {
         guard !state.unreadable.contains(.pendingDeletes), !state.unreadable.contains(.pendingFolderErase) else { return true }
-        if state.pendingFolderErase { return true }
+        if state.pendingFolderErase || hasOwnerlessLocalFiles(in: state) { return true }
         return state.pendingDeletes.contains { account, record in
             !isLocallyErased(for: account, record: record, in: state)
         }
@@ -571,7 +578,8 @@ public enum AccountLifecycle {
 
         let interruptedSignOut = (wipingVault || sessionIsPendingDelete) ? nil : interruptedSignOutTokenID(in: state)
         let eraseInterruptedSignOut = interruptedSignOut != nil && !u.contains(.vault) && !u.contains(.check)
-        let pendingFolderErase = !u.contains(.pendingFolderErase) && state.pendingFolderErase
+        let ownerlessLocalFiles = hasOwnerlessLocalFiles(in: state)
+        let pendingFolderErase = !u.contains(.pendingFolderErase) && (state.pendingFolderErase || ownerlessLocalFiles)
         let unknownFolderErase = u.contains(.pendingFolderErase)
         let unknownIfSigningOut = !wipingVault && !sessionIsPendingDelete && interruptedSignOut == nil
             && state.session != nil && !u.contains(.sessionItem) && state.sessionItemTokenID != nil
@@ -871,12 +879,13 @@ public enum AccountLifecycle {
             // debt and delete only `account`'s secrets and vault entries without touching the
             // current session (F1). An existing incomplete local erase (`localErased == false`)
             // keeps its false bit (C1); when no prior incomplete record exists and a successor
-            // session owns the folder (including a same-account successor), record
-            // `localErased = true` (C5).
+            // session is present (with the folder marker absent or unreadable), record
+            // `localErased = true` so uncertain marker state never manufactures fresh erase debt
+            // against the successor (C5, A3). If the marker really exists on disk, it tracks
+            // folder erasure independently once readable.
             let alreadyIncomplete = state.pendingDeletes[account]?.localErased == false
             let successorOwnsFolder = state.session != nil
-                && !state.pendingFolderErase
-                && !state.unreadable.contains(.pendingFolderErase)
+                && (state.unreadable.contains(.pendingFolderErase) || !state.pendingFolderErase)
             let staleLocalErased = !alreadyIncomplete && (
                 successorOwnsFolder || isLocallyErased(
                     for: account,
@@ -916,7 +925,8 @@ public enum AccountLifecycle {
 
             let interruptedSignOut = interruptedSignOutTokenID(in: state)
             let eraseInterruptedSignOut = interruptedSignOut != nil && !u.contains(.vault) && !u.contains(.check)
-            let pendingFolderErase = !u.contains(.pendingFolderErase) && state.pendingFolderErase
+            let ownerlessLocalFiles = hasOwnerlessLocalFiles(in: state)
+            let pendingFolderErase = !u.contains(.pendingFolderErase) && (state.pendingFolderErase || ownerlessLocalFiles)
             let unknownFolderErase = u.contains(.pendingFolderErase)
             let erasePendingFolder = !eraseInterruptedSignOut && pendingFolderErase && !u.contains(.sessionItem)
                 && (state.sessionItemTokenID == nil || (!u.contains(.vault) && !u.contains(.check)))
@@ -1176,7 +1186,7 @@ public enum AccountLifecycle {
                 onFailure: .abort
             ))
             epoch += 1
-        } else if eraseOldAccount || interruptedSignOut != nil || state.pendingFolderErase {
+        } else if eraseOldAccount || interruptedSignOut != nil || state.pendingFolderErase || hasOwnerlessLocalFiles(in: state) {
             steps.append(PlannedStep(
                 .erase(deleteAccountKey: false, expected: eraseExpectation(for: state)),
                 onFailure: .abort

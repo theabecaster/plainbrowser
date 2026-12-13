@@ -1840,6 +1840,9 @@ extension MessagesEngine {
             } catch {
                 throw MessagesError.server(code: "keychain")
             }
+            guard let erasedKey = driver.replacedKey() else {
+                return current.key
+            }
             let removal = driver.capturedDeviceRemoval()
             var joined: JoinedLeftovers?
             if let joinedKey, let unsaved = driver.signOutUnsaved(), let held {
@@ -1850,7 +1853,7 @@ extension MessagesEngine {
                     Task { await self.retryPendingSignOut(removing: removal, sending: joined) }
                 }
             }
-            return driver.replacedKey() ?? current.key
+            return erasedKey
         }
     }
 
@@ -2472,9 +2475,9 @@ extension MessagesEngine {
         }
     }
 
-    /// True while a deleted account or an incomplete non-delete folder erase still owes local file
-    /// erasure in Messages' folder (or when either marker cannot be read), so `openStore()` and
-    /// enrollment refuse (design §13 [r31], C6/A5).
+    /// True while a deleted account, an incomplete non-delete folder erase, or ownerless local
+    /// Messages files still owe local file erasure in Messages' folder (or when either marker
+    /// cannot be read), so `openStore()` and enrollment refuse (design §13 [r31], C6/A5, C4/A4).
     func hasPendingFolderErase() -> Bool {
         let pendingFolderErase: Bool
         do {
@@ -2490,7 +2493,6 @@ extension MessagesEngine {
         } catch {
             return true
         }
-        guard !pendingDeletes.isEmpty else { return false }
         let state = AccountLifecycle.State(
             session: storedSessionSnapshot(),
             pendingDeletes: pendingDeletes,
@@ -2646,6 +2648,9 @@ extension MessagesEngine {
             driver.setCapturedDeviceRemoval(Self.$bound.withValue(current.key) { deviceRemoval(key: driver.signOutJoinedKey) })
         }
         let state = lifecycleState()
+        driver.setPlannedPendingFolderErase(
+            state.unreadable.contains(.pendingFolderErase) ? nil : state.pendingFolderErase
+        )
         return try AccountLifecycle.executeLocalPrefix(
             state: state,
             event: event,
@@ -2738,10 +2743,12 @@ extension MessagesEngine {
             } else {
                 let verifiedLocalErased: Bool
                 if localErased, expectedEpoch == nil {
-                    let pendingFolderErase = (try? readPendingFolderErase()) ?? true
-                    if scope == .accountOnly, current.stored != nil, !pendingFolderErase {
-                        // Stale delete answer with no prior incomplete record while a successor
-                        // session (different account or same-account re-sign-in) owns the folder (F1, C5).
+                    // Use the single `pending-folder-erase` read captured in `lifecycleState()`
+                    // for the planner (no second independent read that can disagree, A3). Never
+                    // manufacture fresh local-erase debt from an unreadable marker when a
+                    // successor session owns the folder (F1, C5, A3).
+                    let markerPresent = driver.plannedPendingFolderErase() == true
+                    if scope == .accountOnly, current.stored != nil, !markerPresent {
                         verifiedLocalErased = true
                     } else {
                         let checkState = AccountLifecycle.State(
@@ -2901,15 +2908,12 @@ extension MessagesEngine {
 
         case .erase(let deleteAccountKey, let expected, let checkSessionItem, let pendingDeleteAccounts):
             try revalidateErase(expected, deleteAccountKey: deleteAccountKey, checkSessionItem: checkSessionItem)
-            // Persist an outstanding folder-erase obligation before relinquishing ownership so a
-            // crash or file-removal failure during an account switch or erase blocks subsequent
-            // store opening and adoption until clearance is verified (C6/A5).
-            if pendingDeleteAccounts.isEmpty, current.stored != nil || localFilesState().anyPresent {
-                if checkSessionItem {
-                    try savePendingFolderErase(true)
-                } else {
-                    try? savePendingFolderErase(true)
-                }
+            // Persist an outstanding folder-erase obligation durably BEFORE removing any ownership
+            // evidence for every erase that leaves the folder (Sign Out, switch, delete). If the
+            // marker write fails, abort the erase step (keeping the session) per the planner's
+            // failure policy (C4/A4, C6/A5).
+            if current.stored != nil || localFilesState().anyPresent {
+                try savePendingFolderErase(true)
             }
             // Only an account-deletion erase carries a session-end notice (e.g. `.accountDeleted`),
             // and never when finishing an interrupted deletion on restart (`allowEraseNotice == false`).
@@ -2917,9 +2921,6 @@ extension MessagesEngine {
             let (erasedKey, filesRemoved) = performEraseLocal(deleteAccountKey: deleteAccountKey, notice: notice)
             driver.setReplacedKey(erasedKey)
             guard filesRemoved, !localFilesState().anyPresent else {
-                if pendingDeleteAccounts.isEmpty {
-                    try? savePendingFolderErase(true)
-                }
                 throw CocoaError(.fileWriteUnknown)
             }
             if !pendingDeleteAccounts.isEmpty {
@@ -3104,6 +3105,9 @@ extension MessagesEngine {
             }
             driver.setAllowEraseNotice(true)
             let state = self.lifecycleState()
+            driver.setPlannedPendingFolderErase(
+                state.unreadable.contains(.pendingFolderErase) ? nil : state.pendingFolderErase
+            )
             return AccountLifecycle.runAnsweredSync(
                 id: id,
                 word: word,
@@ -3167,6 +3171,9 @@ extension MessagesEngine {
             }
             let effectiveWord = self.vaultGeneration == ticket.generation ? confirmation.word : nil
             let state = self.lifecycleState()
+            driver.setPlannedPendingFolderErase(
+                state.unreadable.contains(.pendingFolderErase) ? nil : state.pendingFolderErase
+            )
             AccountLifecycle.runSignOutConfirmedSync(
                 id: ticket.id,
                 word: effectiveWord,
@@ -3198,6 +3205,8 @@ extension MessagesEngine {
     private var pendingFolderEraseURL: URL? { config.directory?.appending(path: "pending-folder-erase") }
 
     func readPendingFolderErase() throws -> Bool {
+        pendingFolderEraseReads += 1
+        if pendingFolderEraseReadFails { throw CocoaError(.fileReadUnknown) }
         guard let url = pendingFolderEraseURL else { return memoryPendingFolderErase }
         do {
             _ = try Data(contentsOf: url)
@@ -3208,6 +3217,7 @@ extension MessagesEngine {
     }
 
     private func savePendingFolderErase(_ owed: Bool) throws {
+        if owed, pendingFolderEraseWriteFails { throw CocoaError(.fileWriteUnknown) }
         guard let url = pendingFolderEraseURL, let directory = config.directory else {
             memoryPendingFolderErase = owed
             cachedPendingFolderErase = owed
@@ -3461,24 +3471,39 @@ extension MessagesEngine {
         case stale
     }
 
+    /// True only when `seq` is still the latest revocation obligation on the live session `s`,
+    /// was not superseded by a live HTTP 200 stream connect or newer clearing event, and the
+    /// session is still active. Gates returning and acting on `.confirmedActive` (C1/hole 3).
+    func canConfirmActive(session s: AccountSession, token: String, seq: UInt64) -> Bool {
+        s.live
+            && s.token == token
+            && s.revocationSeq == seq
+            && seq > s.streamConfirmedThrough
+            && s.revocationClearedThrough <= seq
+            && s.revocation == .none
+            && s.stored?.invalid == false
+            && s.stored?.banned == false
+            && !updateRequired
+    }
+
     /// Resolves a bare 401 `session_invalid` or a revoked stream via `GET /v1/account/status`,
     /// single flight per session (design §6). Revokes any joined key synchronously before any
     /// await. Only cancellation before the ask returns `.unreachable`; once the ask is under way,
     /// callers receive the computed outcome.
     @discardableResult
     func resolveRevocation(trigger: AccountSession.Trigger) async -> RevocationOutcome {
-        await resolveRevocation(trigger: trigger, retrySeq: nil)
+        await resolveRevocationWithSequence(trigger: trigger, retrySeq: nil).outcome
     }
 
-    private func resolveRevocation(
+    func resolveRevocationWithSequence(
         trigger: AccountSession.Trigger,
-        retrySeq: UInt64?
-    ) async -> RevocationOutcome {
-        guard let s = scope, let token = s.token else { return .stale }
+        retrySeq: UInt64? = nil
+    ) async -> (outcome: RevocationOutcome, confirmedSeq: UInt64?) {
+        guard let s = scope, let token = s.token else { return (.stale, nil) }
         if retrySeq == nil {
             revokeJoinedKey(reason: nil)
         }
-        guard !Task.isCancelled else { return .unreachable }
+        guard !Task.isCancelled else { return (.unreachable, nil) }
 
         let targetSeq: UInt64
         if let retrySeq {
@@ -3486,7 +3511,7 @@ extension MessagesEngine {
                   owedSeq >= retrySeq,
                   owedSeq > s.revocationClearedThrough
             else {
-                return .supersededActive
+                return (.supersededActive, nil)
             }
             targetSeq = owedSeq
         } else {
@@ -3508,30 +3533,44 @@ extension MessagesEngine {
 
         while true {
             if s.stored?.invalid == true || s.stored?.banned == true || updateRequired {
-                return .ended
+                return (.ended, nil)
             }
-            guard s.live, s.token == token else { return .stale }
+            guard s.live, s.token == token else { return (.stale, nil) }
             if targetSeq <= s.revocationClearedThrough {
-                return .supersededActive
+                return (.supersededActive, nil)
             }
             if let existing = s.revocationTask {
                 if existing.seq >= targetSeq {
-                    return await existing.task.value.outcome
+                    let result = await existing.task.value
+                    if result.outcome == .confirmedActive {
+                        guard s.live, s.token == token else { return (.stale, nil) }
+                        if s.stored?.invalid == true || s.stored?.banned == true || updateRequired {
+                            return (.ended, nil)
+                        }
+                        guard let confirmedSeq = result.confirmedSeq,
+                              confirmedSeq >= targetSeq,
+                              canConfirmActive(session: s, token: token, seq: confirmedSeq)
+                        else {
+                            return (.supersededActive, nil)
+                        }
+                        return (.confirmedActive, confirmedSeq)
+                    }
+                    return (result.outcome, nil)
                 }
                 // A task is running for an OLDER obligation (`existing.seq < targetSeq`): wait for
                 // it to finish without joining its `.supersededActive` / `.confirmedActive` answer,
                 // then either accept the retry it scheduled for `targetSeq` or issue a fresh ask (C2/A4).
                 let oldResult = await existing.task.value
-                if oldResult.outcome == .ended { return .ended }
+                if oldResult.outcome == .ended { return (.ended, nil) }
                 if s.stored?.invalid == true || s.stored?.banned == true || updateRequired {
-                    return .ended
+                    return (.ended, nil)
                 }
-                guard s.live, s.token == token else { return .stale }
+                guard s.live, s.token == token else { return (.stale, nil) }
                 if targetSeq <= s.revocationClearedThrough {
-                    return .supersededActive
+                    return (.supersededActive, nil)
                 }
                 if let retriedSeq = oldResult.scheduledRetryForSeq, retriedSeq >= targetSeq {
-                    return .unreachable
+                    return (.unreachable, nil)
                 }
                 if Task.isCancelled {
                     if case .owed(let owedSeq, let failures, let owedTrigger) = s.revocation,
@@ -3541,7 +3580,7 @@ extension MessagesEngine {
                     {
                         scheduleRevocationRetry(seq: owedSeq, failures: max(failures, 1), trigger: owedTrigger)
                     }
-                    return .unreachable
+                    return (.unreachable, nil)
                 }
                 continue
             }
@@ -3577,7 +3616,20 @@ extension MessagesEngine {
             s.revocationTask = (seq: askSeq, task: task)
             let result = await task.value
             if s.live, s.revocationTask?.task == task { s.revocationTask = nil }
-            return result.outcome
+            if result.outcome == .confirmedActive {
+                guard s.live, s.token == token else { return (.stale, nil) }
+                if s.stored?.invalid == true || s.stored?.banned == true || updateRequired {
+                    return (.ended, nil)
+                }
+                guard let confirmedSeq = result.confirmedSeq,
+                      confirmedSeq >= targetSeq,
+                      canConfirmActive(session: s, token: token, seq: confirmedSeq)
+                else {
+                    return (.supersededActive, nil)
+                }
+                return (.confirmedActive, confirmedSeq)
+            }
+            return (result.outcome, nil)
         }
     }
 
@@ -3625,7 +3677,12 @@ extension MessagesEngine {
                 if s.stored?.banned == true || s.stored?.invalid == true || updateRequired {
                     return .init(outcome: .ended, scheduledRetryForSeq: nil)
                 }
-                return .init(outcome: supersededByStream ? .supersededActive : .confirmedActive, scheduledRetryForSeq: nil)
+                // Never confirm active if a live stream connect or a newer revocation obligation
+                // superseded this ask (C1/hole 3): let the newer waiter run its own ask.
+                if supersededByStream || !canConfirmActive(session: s, token: token, seq: seq) {
+                    return .init(outcome: .supersededActive, scheduledRetryForSeq: nil)
+                }
+                return .init(outcome: .confirmedActive, scheduledRetryForSeq: nil, confirmedSeq: seq)
             } else {
                 if let currentSeq = s.revocation.seq, currentSeq <= seq {
                     s.revocation = .none
@@ -3755,9 +3812,12 @@ extension MessagesEngine {
               owedSeq >= seq,
               owedSeq > s.revocationClearedThrough
         else { return }
-        let outcome = await resolveRevocation(trigger: owedTrigger, retrySeq: owedSeq)
-        if owedTrigger == .bare401, outcome == .confirmedActive, s.live, s.token == token,
-           let stored = s.stored, !stored.invalid, !stored.banned, !updateRequired
+        let resolution = await resolveRevocationWithSequence(trigger: owedTrigger, retrySeq: owedSeq)
+        if owedTrigger == .bare401,
+           resolution.outcome == .confirmedActive,
+           let confirmedSeq = resolution.confirmedSeq,
+           confirmedSeq >= owedSeq,
+           canConfirmActive(session: s, token: token, seq: confirmedSeq)
         {
             handleSessionError(APIError.http(status: 401, code: "session_invalid", body: Data(), retryAfter: nil), token: token)
         }
@@ -3881,6 +3941,9 @@ final class LifecycleDriver: AccountLifecycleExecutor, Sendable {
         var allowEraseNotice = true
         var lastStatusEndReason: MessagesSessionEnd?
         var isSignOut = false
+        /// Single `pending-folder-erase` read shared by `lifecycleState()` and the executor for
+        /// this local turn: `true` present, `false` absent, `nil` unreadable (A3).
+        var plannedPendingFolderErase: Bool? = false
     }
 
     let engine: MessagesEngine
@@ -4030,6 +4093,14 @@ final class LifecycleDriver: AccountLifecycleExecutor, Sendable {
 
     func isSignOut() -> Bool {
         runState.withLock { $0.isSignOut }
+    }
+
+    func setPlannedPendingFolderErase(_ value: Bool?) {
+        runState.withLock { $0.plannedPendingFolderErase = value }
+    }
+
+    func plannedPendingFolderErase() -> Bool? {
+        runState.withLock { $0.plannedPendingFolderErase }
     }
 
     func saveSignOutLeftoversIfNeeded(id: ID16, engine: isolated MessagesEngine) {

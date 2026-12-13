@@ -99,13 +99,13 @@ extension MessagesEngine {
             var statusChecked = false
             do {
                 let (response, chunks) = try await config.transport.stream(for: request)
-                if Task.isCancelled { break }
                 if response.statusCode == 200 {
-                    guard let s = scope, s.live, s.streamRun == run, s.token == token else { break }
+                    guard !Task.isCancelled, let s = scope, s.live, s.streamRun == run, s.token == token else { break }
                     openedAt = nowMs
                     // A 200 stream connect from the current, uncancelled run confirms the session
                     // was live as of `connectRevocationSeq`: clear only obligations with seq <=
                     // that capture (C2/A4).
+                    s.streamConfirmedThrough = max(s.streamConfirmedThrough, connectRevocationSeq)
                     s.revocationClearedThrough = max(s.revocationClearedThrough, connectRevocationSeq)
                     if let seq = s.revocation.seq, seq <= connectRevocationSeq {
                         s.revocation = .none
@@ -130,8 +130,23 @@ extension MessagesEngine {
                     }
                     end = await readStream(chunks)
                 } else {
-                    var body = Data()
-                    for try await chunk in chunks { body.append(chunk) }
+                    // An already-received refusal for the still-live originating session (or a
+                    // global 426) must still be handled even if backgrounding cancelled this stream
+                    // task before or during body consumption (C6/A5, hole 1). Revoke any joined key
+                    // synchronously on HTTP 401 before awaiting, and drain the small error body in
+                    // an uncancelled task so `AsyncThrowingStream` does not discard buffered bytes
+                    // before parsing.
+                    if response.statusCode == 401, let s = scope, s.live, s.token == token {
+                        revokeJoinedKey(reason: nil)
+                    }
+                    let readBody = LifecycleGateContext.$heldEngines.withValue([]) {
+                        Task<Data, any Error> {
+                            var data = Data()
+                            for try await chunk in chunks { data.append(chunk) }
+                            return data
+                        }
+                    }
+                    let body = (try? await readBody.value) ?? Data()
                     let error = MessagesAPI.error(status: response.statusCode, data: body, response: response)
                     if let outcome = await resolveBareSessionInvalid(error, token: token) {
                         statusChecked = true
@@ -163,7 +178,7 @@ extension MessagesEngine {
                         if response.statusCode == 401 { end = .revoked }
                         // A cursor above the server's head: the device's queue started again (a
                         // restore). The store's cursor goes back so nothing is skipped.
-                        if error.code == "ack_ahead" { await resetQueueCursor() }
+                        if !Task.isCancelled, error.code == "ack_ahead" { await resetQueueCursor() }
                     }
                 }
             } catch {
@@ -282,18 +297,26 @@ extension MessagesEngine {
 
     /// A bare 401 `session_invalid` has no reason; revokes any joined key synchronously, asks
     /// `/v1/account/status` first because clean-up and the notice depend on it, and falls back to
-    /// `handleSessionError` only when status explicitly applies as active. Returns nil for any
-    /// other error.
+    /// `handleSessionError` only when status explicitly applies as active for the still-latest
+    /// obligation sequence (C1/hole 3). Returns nil for any other error.
     func resolveBareSessionInvalid(_ error: APIError, token: String) async -> RevocationOutcome? {
         guard error.status == 401, error.code == "session_invalid", Self.endReason(error) == nil else { return nil }
         guard let s = scope, s.token == token else { return .stale }
         revokeJoinedKey(reason: nil)
         guard !Task.isCancelled else { return .unreachable }
-        let outcome = await resolveRevocation(trigger: .bare401)
-        if outcome == .confirmedActive, s.live, s.token == token, let stored = s.stored, !stored.invalid, !stored.banned, !updateRequired {
-            handleSessionError(error, token: token)
+        let resolution = await resolveRevocationWithSequence(trigger: .bare401)
+        guard resolution.outcome == .confirmedActive else { return resolution.outcome }
+        guard s.live, s.token == token else { return .stale }
+        if s.stored?.invalid == true || s.stored?.banned == true || updateRequired {
+            return .ended
         }
-        return outcome
+        guard let confirmedSeq = resolution.confirmedSeq,
+              canConfirmActive(session: s, token: token, seq: confirmedSeq)
+        else {
+            return .supersededActive
+        }
+        handleSessionError(error, token: token)
+        return .confirmedActive
     }
 
     /// Pages the queue to its head. False when the server could not be reached.

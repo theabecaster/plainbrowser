@@ -901,6 +901,34 @@ import Testing
             .init(.recordPendingDelete(account: Self.a, scope: .accountOnly, localErased: false, expectedEpoch: nil), onFailure: .abort),
             .init(.deleteEverything(account: Self.a, scope: .accountOnly), onFailure: .continueAndOwe),
         ])
+
+        // A3 (F1): an unreadable `pending-folder-erase` marker during a stale Delete Account answer
+        // never manufactures fresh `localErased = false` debt against a same-account (or
+        // different-account) successor when no prior incomplete record exists, while preserving an
+        // existing incomplete record's false bit.
+        var sameAccountUnreadableMarker = sameAccountSuccessor
+        sameAccountUnreadableMarker.unreadable = [.pendingFolderErase]
+        #expect(AccountLifecycle.plan(sameAccountUnreadableMarker, .deleteAccount(account: Self.a, askedGeneration: 1)) == [
+            .init(.recordPendingDelete(account: Self.a, scope: .accountOnly, localErased: true, expectedEpoch: nil), onFailure: .abort),
+            .init(.deleteEverything(account: Self.a, scope: .accountOnly), onFailure: .continueAndOwe),
+        ])
+        var sameAccountIncompleteUnreadableMarker = sameAccountIncomplete
+        sameAccountIncompleteUnreadableMarker.unreadable = [.pendingFolderErase]
+        #expect(AccountLifecycle.plan(sameAccountIncompleteUnreadableMarker, .deleteAccount(account: Self.a, askedGeneration: 1)) == [
+            .init(.recordPendingDelete(account: Self.a, scope: .accountOnly, localErased: false, expectedEpoch: nil), onFailure: .abort),
+            .init(.deleteEverything(account: Self.a, scope: .accountOnly), onFailure: .continueAndOwe),
+        ])
+        let otherAccountUnreadableMarker = AccountLifecycle.State(
+            session: .init(account: Self.b, tokenID: Self.t2, invalid: false, fileNamesSessionItem: true),
+            sessionItemTokenID: Self.t2,
+            localFiles: .init(sessionFilePresent: true, sessionFileAccount: Self.b, storeFilesPresent: true),
+            unreadable: [.pendingFolderErase],
+            sessionEpoch: 3
+        )
+        #expect(AccountLifecycle.plan(otherAccountUnreadableMarker, .deleteAccount(account: Self.a, askedGeneration: 1)) == [
+            .init(.recordPendingDelete(account: Self.a, scope: .accountOnly, localErased: true, expectedEpoch: nil), onFailure: .abort),
+            .init(.deleteEverything(account: Self.a, scope: .accountOnly), onFailure: .continueAndOwe),
+        ])
     }
 
     @Test(.timeLimit(.minutes(2)))
@@ -1008,6 +1036,50 @@ import Testing
             AccountLifecycle.plan(unreadableMarker, .confirmSwitch(to: Self.b, tokenID: Self.t2))
                 == [.init(.fail(.unreadableState), onFailure: .abort)]
         )
+
+        // C4 / A4: ownerless Messages files (`profile-photo.jpg`, store, or attachments with no
+        // session file and no `pending-folder-erase` marker) are treated as an owed folder erase
+        // that blocks store open, retries on `.start`, and runs `.erase(..., onFailure: .abort)`
+        // before `.writeSession` on adoption.
+        for ownerlessFiles in [
+            AccountLifecycle.LocalFiles(profilePhotoPresent: true),
+            AccountLifecycle.LocalFiles(storeFilesPresent: true),
+        ] {
+            let ownerless = AccountLifecycle.State(
+                session: nil,
+                pendingFolderErase: false,
+                localFiles: ownerlessFiles,
+                sessionEpoch: 2
+            )
+            #expect(AccountLifecycle.hasOwnerlessLocalFiles(in: ownerless))
+            #expect(AccountLifecycle.hasPendingFolderErase(in: ownerless))
+            #expect(AccountLifecycle.owed(ownerless) == [
+                .init(
+                    .erase(
+                        deleteAccountKey: false,
+                        expected: .init(account: nil, sessionItemTokenID: nil, sessionFileTokenID: nil, sessionEpoch: 2)
+                    ),
+                    onFailure: .continueAndOwe
+                ),
+            ])
+            let adoptOwnerless = AccountLifecycle.plan(ownerless, .signIn(account: Self.b, tokenID: Self.t2))
+            let ownerlessEraseIdx = adoptOwnerless.firstIndex {
+                $0 == .init(
+                    .erase(
+                        deleteAccountKey: false,
+                        expected: .init(account: nil, sessionItemTokenID: nil, sessionFileTokenID: nil, sessionEpoch: 2)
+                    ),
+                    onFailure: .abort
+                )
+            }
+            let ownerlessWriteIdx = adoptOwnerless.firstIndex {
+                $0.step == .writeSession(account: Self.b, tokenID: Self.t2, expectedEpoch: 3)
+            }
+            #expect(ownerlessEraseIdx != nil && ownerlessWriteIdx != nil)
+            if let ownerlessEraseIdx, let ownerlessWriteIdx {
+                #expect(ownerlessEraseIdx < ownerlessWriteIdx)
+            }
+        }
     }
 
     @Test func startWithAccountOnlyDebtAndOtherAccountsProofNeverWipesVault() {
@@ -1979,6 +2051,7 @@ private final class HarnessDriver: AccountLifecycleExecutor, @unchecked Sendable
     private var startFreshTokensValue: [Data]?
     private var startFreshProofIDsAtReadValue: Set<ID16> = []
     private var erasedLiveTokenIDValue: ID16?
+    private var plannedPendingFolderEraseValue: Bool? = false
 
     init(
         harness: ModelHarness,
@@ -2077,6 +2150,14 @@ private final class HarnessDriver: AccountLifecycleExecutor, @unchecked Sendable
 
     func erasedLiveTokenID() -> ID16? {
         lock.withLock { erasedLiveTokenIDValue }
+    }
+
+    func setPlannedPendingFolderErase(_ value: Bool?) {
+        lock.withLock { plannedPendingFolderEraseValue = value }
+    }
+
+    func plannedPendingFolderErase() -> Bool? {
+        lock.withLock { plannedPendingFolderEraseValue }
     }
 }
 
@@ -2704,6 +2785,9 @@ private actor ModelHarness {
                 guard self.sessionEpoch == expected else { throw MessagesError.server(code: "superseded") }
             }
             let state = self.lifecycleState()
+            driver.setPlannedPendingFolderErase(
+                state.unreadable.contains(.pendingFolderErase) ? nil : state.pendingFolderErase
+            )
             let steps = AccountLifecycle.plan(state, event)
             let (local, rest) = AccountLifecycle.splitAtNetwork(steps)
             for planned in local {
@@ -2831,6 +2915,9 @@ private actor ModelHarness {
                 && (try? self.vault.check()).flatMap({ $0 }) == snapshot.check
             let word = AccountLifecycle.resolveStatusWord(from: reply, isActiveCheck: isActiveCheck)
             let state = self.lifecycleState()
+            driver.setPlannedPendingFolderErase(
+                state.unreadable.contains(.pendingFolderErase) ? nil : state.pendingFolderErase
+            )
             return AccountLifecycle.runAnsweredSync(
                 id: id,
                 word: word,
@@ -2905,6 +2992,9 @@ private actor ModelHarness {
             }
             let effectiveWord = self.vaultGeneration == ticket.generation ? confirmation.word : nil
             let state = self.lifecycleState()
+            driver.setPlannedPendingFolderErase(
+                state.unreadable.contains(.pendingFolderErase) ? nil : state.pendingFolderErase
+            )
             AccountLifecycle.runSignOutConfirmedSync(
                 id: ticket.id,
                 word: effectiveWord,
@@ -2973,7 +3063,8 @@ private actor ModelHarness {
             } else {
                 let verifiedLocalErased: Bool
                 if localErased, expectedEpoch == nil {
-                    if scope == .accountOnly, session != nil, !durablePendingFolderErase {
+                    let markerPresent = driver.plannedPendingFolderErase() == true
+                    if scope == .accountOnly, session != nil, !markerPresent {
                         verifiedLocalErased = true
                     } else {
                         let storedSession: AccountLifecycle.State.Session? = session.map {
@@ -3134,7 +3225,7 @@ private actor ModelHarness {
 
         case .erase(let deleteAccountKey, let expected, let checkSessionItem, let pendingDeleteAccounts):
             try revalidateErase(expected, deleteAccountKey: deleteAccountKey, checkSessionItem: checkSessionItem)
-            if pendingDeleteAccounts.isEmpty, session != nil || localFiles().anyPresent {
+            if session != nil || localFiles().anyPresent {
                 durablePendingFolderErase = true
             }
             let wasLiveToken: ID16? = if !deleteAccountKey, let s = session, !s.invalid {

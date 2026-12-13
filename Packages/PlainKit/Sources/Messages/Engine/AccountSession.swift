@@ -281,16 +281,30 @@ final class AccountSession {
     }
 
     /// Result of one single-flight revocation ask task, carrying the obligation sequence for which
-    /// an inconclusive failure already scheduled a retry (C2/A4).
+    /// an inconclusive failure already scheduled a retry (C2/A4) or which earned `.confirmedActive`
+    /// (C1).
     struct RevocationTaskResult: Equatable, Sendable {
         let outcome: MessagesEngine.RevocationOutcome
         let scheduledRetryForSeq: UInt64?
+        let confirmedSeq: UInt64?
+
+        init(
+            outcome: MessagesEngine.RevocationOutcome,
+            scheduledRetryForSeq: UInt64?,
+            confirmedSeq: UInt64? = nil
+        ) {
+            self.outcome = outcome
+            self.scheduledRetryForSeq = scheduledRetryForSeq
+            self.confirmedSeq = confirmedSeq
+        }
     }
 
     /// Monotonic sequence number for revocation obligations on this session (C2/A4).
     var revocationSeq: UInt64 = 0
     /// Highest obligation sequence superseded by a live HTTP 200 stream connect or applied status.
     var revocationClearedThrough: UInt64 = 0
+    /// Highest obligation sequence proven live by an HTTP 200 stream connect from the current run.
+    var streamConfirmedThrough: UInt64 = 0
     var revocation: Revocation = .none
     var revocationTask: (seq: UInt64, task: Task<RevocationTaskResult, Never>)?
     var revocationRetry: (seq: UInt64, task: Task<Void, Never>)?

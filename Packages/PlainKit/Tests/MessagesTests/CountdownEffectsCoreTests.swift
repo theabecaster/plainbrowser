@@ -822,6 +822,17 @@ import Testing
         let local = CountdownLocalState(seenDrainByCardID: [pushed.id: 3])
 
         // 1. Deleted conversation (fold gone): ends via 13.4#7 with NO drain wait (and beats 13.4#8end).
+        // Lead ruling A — matches the executable model's observable outcome:
+        // - `Model/Reducer.swift:467-481` stores `.deleteThrough` on `.member(.deleteConversation, p)`
+        //   without clearing `stored & 1` and removes reminders at once via `removeFirst`.
+        // - `Model/World.swift:450, 470` (`foldEvents`) therefore keeps `f.held = true` with
+        //   `f.deleted = true` (also documented in `ProductMapping.swift:22-23`), while SQLite's
+        //   `clearConversation` deletes the `message`/`countdown` rows and reports `deletedKeys`.
+        // - `Model/Derived.swift:148-156, 177-181` makes `answerable`, `eligible`, `wants`, and
+        //   `cardKept` false, so `Model/Effects.swift:218-222` (row 7, `if f.held, !mine.isEmpty`)
+        //   ends the pushed card immediately with `13.4#7` without waiting for a queue read (row 8
+        //   at `Model/Effects.swift:208-210` does not apply because `f.held == true`), and
+        //   `Model/Effects.swift:166, 189` removes reminders and delivered rows.
         let deletedInput = CountdownKeyInput(
             key: "k1", fold: nil, local: local, liveCards: [pushed], conversationDeleted: true
         )
@@ -833,6 +844,19 @@ import Testing
         #expect(deletedAfterDrain == [CountdownDesired.CardEnd(id: pushed.id, rule: CountdownEffectsRule.cardNotKept)])
 
         // 2. Blocked sender (fold gone): ends via 13.4#7 with NO drain wait.
+        // Lead ruling A — matches the executable model's observable outcome:
+        // - `Model/Reducer.swift:713-718, 874-911` records `.block` in `stored`, sets
+        //   `phones[p].blocked = true` (line 907) without clearing `stored & 1`, and removes
+        //   reminders at once via `removeFirst`.
+        // - `Model/World.swift:450, 474` (`foldEvents`) keeps `f.held = true` for a countdown this
+        //   phone held; in production `EngineCountdownFacts.swift:605-658` populates `blockedKeys`
+        //   only from known/held rows (`countdown`/`countdown_known`/`countdown_event`), never for
+        //   never-seen unmatched pushed cards (which still wait for row 8, case 4 below).
+        // - `Model/Derived.swift:148-156, 177-181` makes `answerable`, `eligible`, `wants`, and
+        //   `cardKept` false, so `Model/Effects.swift:218-222` (row 7) ends the pushed card
+        //   immediately with `13.4#7` without waiting for a queue read, `Model/Effects.swift:166, 189`
+        //   removes reminders and delivered rows, and `Model/Properties.swift:266-270`
+        //   (`blockReachesEveryPhone`) asserts no card, reminder, or delivered row remains.
         let blockedInput = CountdownKeyInput(
             key: "k1", fold: nil, local: local, liveCards: [pushed], senderBlocked: true
         )

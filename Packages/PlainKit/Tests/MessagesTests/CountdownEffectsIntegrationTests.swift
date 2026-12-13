@@ -1961,9 +1961,25 @@ import Testing
         }
 
         let inTask = Task { await runner.handleAnswer(.going, for: key, fromRow: false) }
-        var iter1 = entered1.makeAsyncIterator()
-        let nextCont1 = await iter1.next()
+        let nextCont1Raw = try await awaitBounded("Part 1 Ben In enters beforeEngineAnswerHook") {
+            var iter1 = entered1.makeAsyncIterator()
+            return await iter1.next()
+        }
+        guard let nextCont1 = nextCont1Raw else {
+            inTask.cancel()
+            await runner.stop()
+            await phone.engine.setActive(false)
+            await ana.engine.setActive(false)
+            return
+        }
         let release1 = try #require(nextCont1)
+        var released1 = false
+        defer {
+            if !released1 {
+                release1.yield()
+                release1.finish()
+            }
+        }
         baseFacts.setBeforeEngineAnswerHook(nil)
 
         let epochBefore = await baseFacts.snapshot().sessionEpoch
@@ -1974,10 +1990,31 @@ import Testing
             return acc.isReady && ep > epochBefore
         }
 
+        released1 = true
         release1.yield()
         release1.finish()
-        await inTask.value
-        await runner.waitUntilIdle()
+        let inFinished = try await awaitBounded("Part 1 Ben inTask finishes after epoch switch") {
+            await withTaskCancellationHandler {
+                await inTask.value
+            } onCancel: {
+                inTask.cancel()
+            }
+        }
+        guard inFinished != nil else {
+            await runner.stop()
+            await phone.engine.setActive(false)
+            await ana.engine.setActive(false)
+            return
+        }
+        let part1Idle = try await awaitBounded("Part 1 runner idle after epoch switch") {
+            await runner.waitUntilIdle()
+        }
+        guard part1Idle != nil else {
+            await runner.stop()
+            await phone.engine.setActive(false)
+            await ana.engine.setActive(false)
+            return
+        }
 
         let benAfterEpochSwitch = await countdown(phone, id, in: group)
         #expect(benAfterEpochSwitch?.myAnswer == nil)
@@ -1985,7 +2022,51 @@ import Testing
         #expect(anaAfterEpochSwitch?.answers.isEmpty == true)
 
         // Part 2: stall Can't between acceptance and `recordAnswer`, then switch accounts from Ben
-        // to Cy on the same phone; nothing is recorded in Cy's store or sent under Cy.
+        // to Cy on the same phone and give Cy the EXACT same conversation (`group`) and message
+        // key (`id` / `key`) with Cy's own In answer, pending reminder, live card, and App Group
+        // record (so ONLY the ownership/session-epoch check keeps Ben's stalled op from touching
+        // Cy). Assert Cy's reminder, card, record, and answer are completely untouched.
+        struct SeededCountdownRow: Sendable {
+            let seq: Int64
+            let sentAt: Int64
+            let serverAt: Int64
+            let body: String?
+            let senderAccount: String
+            let clientIDBytes: Data
+            let durationS: Int64
+            let line: Int64?
+        }
+        let benStore = await phone.engine.store
+        let benStoreUnwrapped = try #require(benStore)
+        let countdownClientID = try #require(ID16(uuidString: id))
+        let benRowOpt: SeededCountdownRow? = try await benStoreUnwrapped.read { db in
+            guard let row = try Row.fetchOne(
+                db,
+                sql: """
+                    SELECT m.seq, m.sent_at, m.server_at, m.body, d.sender_account, d.client_id, d.duration_s, d.line
+                    FROM countdown d
+                    JOIN message m ON m.id = d.message_id
+                    WHERE d.client_id = ?
+                    LIMIT 1
+                    """,
+                arguments: [countdownClientID.bytes]
+            ),
+                  let seq = row["seq"] as Int64?,
+                  let serverAt = row["server_at"] as Int64?
+            else { return nil }
+            return SeededCountdownRow(
+                seq: seq,
+                sentAt: row["sent_at"] as Int64,
+                serverAt: serverAt,
+                body: row["body"] as String?,
+                senderAccount: row["sender_account"] as String,
+                clientIDBytes: row["client_id"] as Data,
+                durationS: row["duration_s"] as Int64,
+                line: row["line"] as Int64?
+            )
+        }
+        let benRow = try #require(benRowOpt)
+
         let gate2 = OneShotGate()
         let (entered2, entered2Cont) = AsyncStream<AsyncStream<Void>.Continuation>.makeStream()
         stallingFacts.setBeforeAnswerHook { _, _, _ in
@@ -1995,38 +2076,182 @@ import Testing
             entered2Cont.finish()
             for await _ in releaseStream { break }
         }
+        defer { stallingFacts.setBeforeAnswerHook(nil) }
 
         let cantTask = Task { await runner.handleCant(key: key, fromRow: false) }
-        var iter2 = entered2.makeAsyncIterator()
-        let nextCont2 = await iter2.next()
+        let nextCont2Raw = try await awaitBounded("Part 2 Ben Can't enters beforeAnswerHook") {
+            var iter2 = entered2.makeAsyncIterator()
+            return await iter2.next()
+        }
+        guard let nextCont2 = nextCont2Raw else {
+            cantTask.cancel()
+            await runner.stop()
+            await phone.engine.setActive(false)
+            await ana.engine.setActive(false)
+            return
+        }
         let release2 = try #require(nextCont2)
+        var released2 = false
+        defer {
+            if !released2 {
+                release2.yield()
+                release2.finish()
+            }
+        }
         stallingFacts.setBeforeAnswerHook(nil)
 
         try await phone.engine.signOut()
         try await phone.signUp(name: "cy", handle: "cy")
         await phone.engine.setActive(true)
-        try await eventually("cy signed in on phone") {
+        try await eventually("cy signed in and connected on phone") {
             let acc = await phone.probe.account
-            return acc.isReady
+            let conn = await phone.probe.connection
+            return acc.isReady && conn == .connected
+        }
+        let signOutIdle = try await awaitBounded("Ben sign-out settles before seeding Cy") {
+            await runner.waitUntilIdle()
+        }
+        guard signOutIdle != nil else {
+            await runner.stop()
+            await phone.engine.setActive(false)
+            await ana.engine.setActive(false)
+            return
         }
 
-        release2.yield()
-        release2.finish()
-        await cantTask.value
-        await runner.waitUntilIdle()
+        // Add Cy to the SAME conversation (`group`) and give Cy the SAME countdown message (`id` /
+        // `key`) with Cy's own In answer, pending reminder, live card, and App Group record.
+        let cyAccountID = await phone.accountID
+        _ = try await ana.engine.openConversation(withAccount: cyAccountID)
+        try await ana.engine.changeGroup(conversationID: group, change: .add([cyAccountID]))
+        try await eventually("group reaches Cy") {
+            let convs = await phone.probe.conversations
+            return convs.contains { $0.id == group }
+        }
 
         let cyStore = await phone.engine.store
         let cyStoreUnwrapped = try #require(cyStore)
-        let cyReactions = try await cyStoreUnwrapped.read { db in
-            try Int.fetchOne(db, sql: "SELECT count(*) FROM reaction") ?? 0
+        let anaAccountStr = await ana.accountID
+        let anaAccountID = try #require(ID16(uuidString: anaAccountStr))
+        try await cyStoreUnwrapped.write { db in
+            guard let convRow = try db.int("SELECT id FROM conversation WHERE server_id = ?", [group]) else {
+                throw MessagesError.notFound
+            }
+            try db.execute(sql: "UPDATE conversation SET state = 0 WHERE id = ?", arguments: [convRow])
+            let authorRow = try db.contactID(anaAccountID, nowMs: UInt64(max(0, benRow.sentAt)))
+            try db.execute(
+                sql: """
+                    INSERT INTO message (conversation_id, author_id, client_id, seq, sort_key, membership_version, sent_at, server_at, kind, state, body)
+                    VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?)
+                    """,
+                arguments: [
+                    convRow, authorRow, benRow.clientIDBytes, benRow.seq, benRow.seq,
+                    benRow.sentAt, benRow.serverAt, StoredMessageKind.text.rawValue,
+                    StoredMessageState.received.rawValue, benRow.body,
+                ]
+            )
+            let msgRow = db.lastInsertedRowID
+            try db.execute(
+                sql: """
+                    INSERT INTO countdown (message_id, conversation_id, sender_account, client_id, duration_s, line, void)
+                    VALUES (?, ?, ?, ?, ?, ?, 0)
+                    """,
+                arguments: [
+                    msgRow, convRow, benRow.senderAccount, benRow.clientIDBytes, benRow.durationS, benRow.line,
+                ]
+            )
+        }
+        let cyCountdownSeeded = await countdown(phone, id, in: group)
+        #expect(cyCountdownSeeded?.phase == .running)
+        #expect(cyCountdownSeeded?.key == key)
+
+        // Answer In directly on the engine (`answerSeq == nil`) so `countdownAnswerSeqByKey` cannot
+        // mask a missing ownership/session-epoch check when Ben's stalled Can't resumes.
+        try await phone.engine.answerCountdown(.going, messageID: id, conversationID: group)
+        try await eventually("Ana sees Cy's In answer and Cy's outbox drains") {
+            let item = await countdown(ana, id, in: group)
+            let pendingOutboxOpt = try? await cyStoreUnwrapped.read { db in
+                try Int.fetchOne(db, sql: "SELECT count(*) FROM outbox WHERE kind = 3") ?? 0
+            }
+            let pendingOutbox = pendingOutboxOpt ?? 1
+            return item?.answers.count == 1 && item?.answers.first?.answer == .going && pendingOutbox == 0
+        }
+        let cyArmedPass = try await awaitBounded("Cy pass arms reminder and starts live card") {
+            await runner.runPassAndWait()
+        }
+        guard cyArmedPass != nil else {
+            await runner.stop()
+            await phone.engine.setActive(false)
+            await ana.engine.setActive(false)
+            return
+        }
+
+        let cySnapBefore = await baseFacts.snapshot()
+        let cyTag = try #require(cySnapBefore.signedInAccountTag)
+        let cyPendingBefore = notifications.pendingSnapshot()
+        let cyCardsBefore = activityKit.liveSnapshot()
+        let cyRecordBefore = recordStore.record(for: key)
+        #expect(cyPendingBefore.count == 1)
+        #expect(cyPendingBefore.first?.key == key)
+        #expect(cyPendingBefore.first?.accountTag == cyTag)
+        #expect(cyCardsBefore.count == 1)
+        #expect(cyCardsBefore.first?.key == key)
+        #expect(cyCardsBefore.first?.accountTag == cyTag)
+        #expect(cyRecordBefore?.accountTag == cyTag)
+        #expect(cySnapBefore.localByKey[key]?.rem == .armed)
+        #expect(cySnapBefore.localByKey[key]?.stopMark == false)
+
+        // Release Ben's stalled Can't: ownership/session-epoch check must drop it completely without
+        // touching Cy's reminder, live card, App Group record, local state, or In answer.
+        released2 = true
+        release2.yield()
+        release2.finish()
+        let cantFinished = try await awaitBounded("Part 2 Ben cantTask finishes after release") {
+            await withTaskCancellationHandler {
+                await cantTask.value
+            } onCancel: {
+                cantTask.cancel()
+            }
+        }
+        guard cantFinished != nil else {
+            await runner.stop()
+            await phone.engine.setActive(false)
+            await ana.engine.setActive(false)
+            return
+        }
+        let postCantIdle = try await awaitBounded("Part 2 runner idle after Ben cantTask") {
+            await runner.waitUntilIdle()
+        }
+        guard postCantIdle != nil else {
+            await runner.stop()
+            await phone.engine.setActive(false)
+            await ana.engine.setActive(false)
+            return
+        }
+
+        let cyPendingAfter = notifications.pendingSnapshot()
+        let cyCardsAfter = activityKit.liveSnapshot()
+        let cyRecordAfter = recordStore.record(for: key)
+        let cySnapAfter = await baseFacts.snapshot()
+        let cyCountdownAfter = await countdown(phone, id, in: group)
+        let cyReactionAnswers: [String?] = try await cyStoreUnwrapped.read { db in
+            try Row.fetchAll(db, sql: "SELECT answer FROM reaction").map { $0["answer"] as String? }
         }
         let cyOutboxReactions = try await cyStoreUnwrapped.read { db in
             try Int.fetchOne(db, sql: "SELECT count(*) FROM outbox WHERE kind = 3") ?? 0
         }
-        #expect(cyReactions == 0)
-        #expect(cyOutboxReactions == 0)
         let anaFinal = await countdown(ana, id, in: group)
-        #expect(anaFinal?.answers.isEmpty == true)
+
+        #expect(cyPendingAfter == cyPendingBefore)
+        #expect(cyCardsAfter == cyCardsBefore)
+        #expect(cyRecordAfter == cyRecordBefore)
+        #expect(cySnapAfter.localByKey[key]?.rem == .armed)
+        #expect(cySnapAfter.localByKey[key]?.stopMark == false)
+        #expect(cyCountdownAfter?.myAnswer == .going)
+        #expect(cyReactionAnswers == [CountdownAnswer.going.rawValue])
+        #expect(cyOutboxReactions == 0)
+        #expect(anaFinal?.answers.count == 1)
+        #expect(anaFinal?.answers.first?.answer == .going)
+        #expect(anaFinal?.answers.first?.person.handle == "cy")
 
         await runner.stop()
         await phone.engine.setActive(false)
@@ -2303,9 +2528,15 @@ import Testing
         await runner2.stop()
     }
 
-    /// L2 r2 G3b: flooding ADJACENT identical stop events coalesces them within the buffer bound
-    /// (same case, same value / key set), while non-adjacent repeated stops (and adjacent stops
-    /// with different key sets) are all kept in order without ever dropping a stop.
+    /// L2 r2 G3b / L2 I2 #3:
+    /// 1. Adjacent identical stop events coalesce without overflowing.
+    /// 2. Below the cap, non-adjacent repeated stops (and adjacent stops with different key sets)
+    ///    are kept in order.
+    /// 3. Flooding non-adjacent stops (alternating stop events for different keys, and
+    ///    stop/chat-open/stop for one key) past `countdownEffectsBufferLimit` sets
+    ///    `needsFullReconcile`, keeps `pendingCountdownEffects.count <= limit + distinctSignOutTags`
+    ///    at every step, and after attach leaves every flooded key in the exact state an in-order
+    ///    replay gives (cards ended, reminders gone).
     @Test func longStopOnlyStreamCoalescesWithinBufferBound() async throws {
         let server = FakeServer()
         let ben = await TestDevice.make(
@@ -2317,7 +2548,7 @@ import Testing
         #expect(bound > 0)
 
         let floodCount = bound + 40
-        // Flood ADJACENT identical stops of every kind well past `bound`.
+        // 1. Flood ADJACENT identical stops of every kind well past `bound`.
         for _ in 0..<floodCount {
             await ben.engine.notifyCountdownHide(key: "h-0")
         }
@@ -2359,7 +2590,8 @@ import Testing
             .signOut(accountTag: nil),
         ])
 
-        // Non-adjacent repeated stops (and adjacent stops with different key sets) are all kept in order.
+        // 2. Non-adjacent repeated stops (and adjacent stops with different key sets) below the
+        //    cap are all kept in order.
         let ben2 = await TestDevice.make(
             transport: server, baseURL: Pair.base, secret: "x", secrets: InMemorySecretStore(),
             sleep: CountdownEngineTests.fastSleep
@@ -2390,6 +2622,343 @@ import Testing
             .deleteConversation(keys: ["d1"]),
             .hide(key: "k1"),
         ])
+
+        // 3a. Flood ONLY stop / chat-open / stop for one key (0 sign-out tags) past
+        //     `countdownEffectsBufferLimit`: sets `needsFullReconcile` and stays <= `limit` at
+        //     every single step.
+        let chatStopDev = await TestDevice.make(
+            transport: server, baseURL: Pair.base, secret: "x", secrets: InMemorySecretStore(),
+            sleep: CountdownEngineTests.fastSleep
+        )
+        let chatStopLimit = await chatStopDev.engine.countdownEffectsBufferLimit
+        for _ in 0..<(chatStopLimit / 2 + 20) {
+            await chatStopDev.engine.notifyCountdownLeave(keys: ["k-chat-only"])
+            let count1 = await chatStopDev.engine.pendingCountdownEffects.count
+            #expect(count1 <= chatStopLimit)
+
+            await chatStopDev.engine.notifyCountdownChatOpen(conversationID: "c-chat-only")
+            let count2 = await chatStopDev.engine.pendingCountdownEffects.count
+            #expect(count2 <= chatStopLimit)
+
+            await chatStopDev.engine.notifyCountdownLeave(keys: ["k-chat-only"])
+            let count3 = await chatStopDev.engine.pendingCountdownEffects.count
+            #expect(count3 <= chatStopLimit)
+        }
+        let chatStopNeedsReconcile = await chatStopDev.engine.needsFullReconcile
+        let chatStopBufferedCount = await chatStopDev.engine.pendingCountdownEffects.count
+        #expect(chatStopNeedsReconcile == true)
+        #expect(chatStopBufferedCount <= chatStopLimit)
+
+        // 3b. Flood alternating non-adjacent stops across different keys AND stop/chat-open/stop
+        //     for one key AND alternating sign-outs past `countdownEffectsBufferLimit`, asserting
+        //     `needsFullReconcile` and `count <= limit + distinctSignOutTags` at every step, then
+        //     attach and verify every flooded key matches an in-order replay (cards ended,
+        //     reminders gone).
+        let nowMs: UInt64 = 10_000_000
+        let signedInTag = "acctSignedIn"
+        let oldTagA = "acctOldA"
+        let oldTagB = "acctOldB"
+
+        struct StopFloodHarness {
+            let device: TestDevice
+            let notifications: FakeNotificationCenter
+            let recordStore: FakeRecordStore
+            let activityKit: FakeActivityKit
+            let facts: FakeFactsSource
+            let runner: CountdownEffectsRunner
+        }
+
+        func makeStopFloodHarness() async throws -> StopFloodHarness {
+            let device = await TestDevice.make(
+                transport: server, baseURL: Pair.base, secret: "x", secrets: InMemorySecretStore(),
+                sleep: CountdownEngineTests.fastSleep
+            )
+            let clock = FakeClock(serverNowMs: nowMs, sampled: true, bootSession: 1)
+            let notifications = FakeNotificationCenter(clock: clock)
+            let recordStore = FakeRecordStore()
+            let activityKit = FakeActivityKit(clock: clock, recordStore: recordStore)
+            let facts = FakeFactsSource(initial: CountdownFactsSnapshot(
+                signedInAccountTag: signedInTag, isForeground: true, drainsCompleted: 1
+            ))
+            facts.setCatchUpHandler { _ in false }
+            let runner = CountdownEffectsRunner(
+                notifications: notifications,
+                activityKit: activityKit,
+                recordStore: recordStore,
+                clock: clock,
+                lock: CountdownEffectLock(),
+                facts: facts,
+                scheduleBoundaryTimer: false
+            )
+            let ctx = CountdownPhoneContext(
+                signedInAccountTag: signedInTag, signOutOpenForAccountTag: nil,
+                serverNowMs: nowMs, wallNowMs: nowMs, bootSession: 1,
+                isForeground: true, unlocked: true, notifAuth: true, laAuth: true,
+                showPreviewsAlways: true, startRefused: false, drainsCompleted: 1, openConversationID: nil
+            )
+
+            let ownStopSpecs: [(key: String, conv: String, label: String, offsetMs: UInt64)] = [
+                ("k-leave-a", "c-leave-a", "Leave A", 600_000),
+                ("k-leave-b", "c-leave-b", "Leave B", 610_000),
+                ("k-block-a", "c-block-a", "Block A", 620_000),
+                ("k-block-b", "c-block-b", "Block B", 630_000),
+                ("k-delete-a", "c-delete-a", "Delete A", 640_000),
+                ("k-delete-b", "c-delete-b", "Delete B", 650_000),
+                ("k-chat-stop", "c-chat-stop", "Chat Stop", 660_000),
+                ("k-keep", "c-keep", "Keep Active", 700_000),
+            ]
+            var nextRev = 0
+            for spec in ownStopSpecs {
+                let fold = Self.makeFold(
+                    key: spec.key, conversationID: spec.conv, label: spec.label,
+                    startServerMs: nowMs - 60_000, endServerMs: nowMs + spec.offsetMs, answer: .going
+                )
+                facts.setFold(fold)
+                nextRev += 1
+                let rec = CountdownEffects.computeRecord(fold, ctx, rev: nextRev)
+                let rev = nextRev
+                try await recordStore.update { revCounter, records in
+                    revCounter = rev
+                    records[fold.key] = rec
+                }
+                let cardID = "card-\(fold.key)"
+                activityKit.seedCard(CountdownCardSnapshot(
+                    id: cardID, key: fold.key, accountTag: signedInTag, isPushed: true,
+                    content: CountdownCardContent(endServerMs: fold.endServerMs, zero: false, stamp: 10),
+                    appliedStamp: 10, staleWallMs: fold.endServerMs, drawn: rec
+                ))
+                try await notifications.add(CountdownReminderPayload(
+                    id: CountdownEffects.reminderID(accountTag: signedInTag, key: fold.key),
+                    key: fold.key, accountTag: signedInTag, fireServerMs: fold.endServerMs,
+                    intervalSeconds: Double(spec.offsetMs) / 1_000.0,
+                    redacted: false, endServerMs: fold.endServerMs,
+                    title: fold.title, subtitle: CountdownWords.now, body: fold.label,
+                    isMine: false, conversationID: fold.conversationID, thread: fold.thread,
+                    senderAccountID: fold.senderAccountID, seq: fold.seq
+                ))
+                facts.setLocalState(
+                    CountdownLocalState(
+                        rem: .armed, remFireServerMs: fold.endServerMs, remRedacted: false,
+                        verificationEndServerMs: fold.endServerMs, seenCardIDs: [cardID],
+                        seenBoot: 1, seenDrainByCardID: [cardID: 1]
+                    ),
+                    for: fold.key
+                )
+            }
+
+            // Delivered reminder row on `c-chat-stop` for the stop/chat-open/stop key.
+            let chatRowID = CountdownEffects.reminderID(accountTag: signedInTag, key: "k-chat-stop-row")
+            try await notifications.add(CountdownReminderPayload(
+                id: chatRowID, key: "k-chat-stop-row", accountTag: signedInTag,
+                fireServerMs: nowMs - 5_000, intervalSeconds: 1, redacted: false,
+                endServerMs: nowMs - 5_000, title: "Ana", subtitle: CountdownWords.now,
+                body: "Chat Stop Row", isMine: false, conversationID: "c-chat-stop",
+                thread: nil, senderAccountID: "s1", seq: 2
+            ))
+            let firedChatRow = notifications.fire(id: chatRowID)
+            #expect(firedChatRow == true)
+            let chatRowFold = Self.makeFold(
+                key: "k-chat-stop-row", conversationID: "c-chat-stop", label: "Chat Stop Row",
+                startServerMs: nowMs - 600_000, endServerMs: nowMs - 5_000, answer: .going
+            )
+            facts.setFold(chatRowFold)
+            facts.setLocalState(
+                CountdownLocalState(
+                    rem: .consumed, remFireServerMs: chatRowFold.endServerMs,
+                    verificationEndServerMs: chatRowFold.endServerMs,
+                    seenBoot: 1, deliveredEndServerMs: chatRowFold.endServerMs
+                ),
+                for: "k-chat-stop-row"
+            )
+
+            // Seed foreign signed-out artifacts for two distinct sign-out tags.
+            for (tag, key, conv) in [(oldTagA, "k-signout-a", "c-old-a"), (oldTagB, "k-signout-b", "c-old-b")] {
+                nextRev += 1
+                let rev = nextRev
+                let rec = CountdownRecordContent(
+                    rev: rev, accountTag: tag, key: key, conversationID: conv, messageID: "m-\(key)",
+                    words: .full, label: "Old \(tag)", senderName: "Ana", startServerMs: nowMs - 60_000,
+                    selection: .going, buttons: true, serverMinusWallMs: 0, goingNames: [], isMine: false
+                )
+                try await recordStore.update { revCounter, records in
+                    revCounter = rev
+                    records[key] = rec
+                }
+                activityKit.seedCard(CountdownCardSnapshot(
+                    id: "card-\(key)", key: key, accountTag: tag, isPushed: true,
+                    content: CountdownCardContent(endServerMs: nowMs + 500_000, zero: false, stamp: 10),
+                    appliedStamp: 10, staleWallMs: nowMs + 500_000, drawn: rec
+                ))
+                try await notifications.add(CountdownReminderPayload(
+                    id: CountdownEffects.reminderID(accountTag: tag, key: key),
+                    key: key, accountTag: tag, fireServerMs: nowMs + 500_000,
+                    intervalSeconds: 500, redacted: false, endServerMs: nowMs + 500_000,
+                    title: "Ana", subtitle: CountdownWords.now, body: "Old \(tag)",
+                    isMine: false, conversationID: conv, thread: nil, senderAccountID: "s-old", seq: 1
+                ))
+            }
+
+            return StopFloodHarness(
+                device: device, notifications: notifications, recordStore: recordStore,
+                activityKit: activityKit, facts: facts, runner: runner
+            )
+        }
+
+        let overflowH = try await makeStopFloodHarness()
+        let replayH = try await makeStopFloodHarness()
+        let limit = await overflowH.device.engine.countdownEffectsBufferLimit
+        #expect(limit == bound)
+        await replayH.device.engine.setCountdownEffectsBufferLimit(limit * 4 + 200)
+
+        // Apply durable stop state to both harnesses before flooding detached stop triggers.
+        for h in [overflowH, replayH] {
+            h.facts.mutate { s in
+                for k in ["k-leave-a", "k-leave-b", "k-chat-stop"] {
+                    s.foldsByKey.removeValue(forKey: k)
+                    s.leftKeys.insert(k)
+                }
+                for k in ["k-block-a", "k-block-b"] {
+                    s.foldsByKey[k]?.senderBlocked = true
+                    s.foldsByKey[k]?.isSuppressed = true
+                    s.blockedKeys.insert(k)
+                }
+                for (k, c) in [("k-delete-a", "c-delete-a"), ("k-delete-b", "c-delete-b")] {
+                    s.foldsByKey.removeValue(forKey: k)
+                    s.deletedKeys.insert(k)
+                    s.deletedConversationIDs.insert(c)
+                }
+            }
+        }
+
+        var distinctSignOutTags = Set<String>()
+        func checkOverflowBound(signOutTagCount: Int) async {
+            let count = await overflowH.device.engine.pendingCountdownEffects.count
+            #expect(count <= limit + signOutTagCount)
+        }
+
+        // Interleave alternating sign-outs before and after non-adjacent stop floods.
+        for tag in [oldTagA, oldTagB] {
+            distinctSignOutTags.insert(tag)
+            await overflowH.device.engine.notifyCountdownSignOut(accountTag: tag)
+            await replayH.device.engine.notifyCountdownSignOut(accountTag: tag)
+            await checkOverflowBound(signOutTagCount: distinctSignOutTags.count)
+        }
+
+        // Flood alternating non-adjacent stops for different keys past `limit`.
+        let rounds = limit / 6 + 10
+        for _ in 0..<rounds {
+            await overflowH.device.engine.notifyCountdownLeave(keys: ["k-leave-a"])
+            await replayH.device.engine.notifyCountdownLeave(keys: ["k-leave-a"])
+            await checkOverflowBound(signOutTagCount: distinctSignOutTags.count)
+
+            await overflowH.device.engine.notifyCountdownBlock(keys: ["k-block-a"])
+            await replayH.device.engine.notifyCountdownBlock(keys: ["k-block-a"])
+            await checkOverflowBound(signOutTagCount: distinctSignOutTags.count)
+
+            await overflowH.device.engine.notifyCountdownDeleteConversation(keys: ["k-delete-a"])
+            await replayH.device.engine.notifyCountdownDeleteConversation(keys: ["k-delete-a"])
+            await checkOverflowBound(signOutTagCount: distinctSignOutTags.count)
+
+            await overflowH.device.engine.notifyCountdownLeave(keys: ["k-leave-b"])
+            await replayH.device.engine.notifyCountdownLeave(keys: ["k-leave-b"])
+            await checkOverflowBound(signOutTagCount: distinctSignOutTags.count)
+
+            await overflowH.device.engine.notifyCountdownBlock(keys: ["k-block-b"])
+            await replayH.device.engine.notifyCountdownBlock(keys: ["k-block-b"])
+            await checkOverflowBound(signOutTagCount: distinctSignOutTags.count)
+
+            await overflowH.device.engine.notifyCountdownDeleteConversation(keys: ["k-delete-b"])
+            await replayH.device.engine.notifyCountdownDeleteConversation(keys: ["k-delete-b"])
+            await checkOverflowBound(signOutTagCount: distinctSignOutTags.count)
+        }
+
+        // Also flood non-adjacent stop / chat-open / stop for one key (`k-chat-stop`) plus
+        // repeated alternating sign-outs after overflow.
+        for _ in 0..<12 {
+            await overflowH.device.engine.notifyCountdownLeave(keys: ["k-chat-stop"])
+            await replayH.device.engine.notifyCountdownLeave(keys: ["k-chat-stop"])
+            await checkOverflowBound(signOutTagCount: distinctSignOutTags.count)
+
+            await overflowH.device.engine.notifyCountdownChatOpen(conversationID: "c-chat-stop")
+            await replayH.device.engine.notifyCountdownChatOpen(conversationID: "c-chat-stop")
+            await checkOverflowBound(signOutTagCount: distinctSignOutTags.count)
+
+            await overflowH.device.engine.notifyCountdownLeave(keys: ["k-chat-stop"])
+            await replayH.device.engine.notifyCountdownLeave(keys: ["k-chat-stop"])
+            await checkOverflowBound(signOutTagCount: distinctSignOutTags.count)
+        }
+        for tag in [oldTagA, oldTagB] {
+            distinctSignOutTags.insert(tag)
+            await overflowH.device.engine.notifyCountdownSignOut(accountTag: tag)
+            await replayH.device.engine.notifyCountdownSignOut(accountTag: tag)
+            await checkOverflowBound(signOutTagCount: distinctSignOutTags.count)
+        }
+
+        let overflowFlagBefore = await overflowH.device.engine.needsFullReconcile
+        let replayFlagBefore = await replayH.device.engine.needsFullReconcile
+        let overflowCountBefore = await overflowH.device.engine.pendingCountdownEffects.count
+        #expect(overflowFlagBefore == true)
+        #expect(replayFlagBefore == false)
+        #expect(overflowCountBefore <= limit + distinctSignOutTags.count)
+
+        // Attach both runners and wait until delivery, sign-outs, and passes settle.
+        let overflowEngine = overflowH.device.engine
+        let replayEngine = replayH.device.engine
+        let overflowRunner = overflowH.runner
+        let replayRunner = replayH.runner
+        await overflowEngine.attachCountdownEffects(overflowRunner)
+        await replayEngine.attachCountdownEffects(replayRunner)
+
+        let overflowSettled = try await awaitBounded("stop-flood overflow attach settles") { () async -> Void in
+            let delivery = await overflowEngine.countdownDeliveryTask
+            await delivery?.value
+            let signOutTask = await overflowEngine.lastCountdownSignOutTask
+            await signOutTask?.value
+            await overflowRunner.waitUntilIdle()
+        }
+        guard overflowSettled != nil else {
+            await overflowRunner.stop()
+            await replayRunner.stop()
+            return
+        }
+        let replaySettled = try await awaitBounded("stop-flood in-order replay attach settles") { () async -> Void in
+            let delivery = await replayEngine.countdownDeliveryTask
+            await delivery?.value
+            let signOutTask = await replayEngine.lastCountdownSignOutTask
+            await signOutTask?.value
+            await replayRunner.waitUntilIdle()
+        }
+        guard replaySettled != nil else {
+            await overflowRunner.stop()
+            await replayRunner.stop()
+            return
+        }
+
+        let overflowFlagAfter = await overflowEngine.needsFullReconcile
+        #expect(overflowFlagAfter == false)
+
+        let overflowCardKeys = overflowH.activityKit.liveSnapshot().map { $0.key }.sorted()
+        let replayCardKeys = replayH.activityKit.liveSnapshot().map { $0.key }.sorted()
+        let overflowPendingKeys = overflowH.notifications.pendingSnapshot().map { $0.key }.sorted()
+        let replayPendingKeys = replayH.notifications.pendingSnapshot().map { $0.key }.sorted()
+        let overflowDeliveredKeys = overflowH.notifications.deliveredSnapshot().map { $0.key }.sorted()
+        let replayDeliveredKeys = replayH.notifications.deliveredSnapshot().map { $0.key }.sorted()
+        let overflowRecordKeys = overflowH.recordStore.snapshot().records.keys.sorted()
+        let replayRecordKeys = replayH.recordStore.snapshot().records.keys.sorted()
+
+        // Every flooded key has its card ended, reminder gone, delivered row gone, and record gone,
+        // matching the in-order replay identically (only `k-keep` survives).
+        #expect(overflowCardKeys == ["k-keep"])
+        #expect(overflowCardKeys == replayCardKeys)
+        #expect(overflowPendingKeys == ["k-keep"])
+        #expect(overflowPendingKeys == replayPendingKeys)
+        #expect(overflowDeliveredKeys.isEmpty)
+        #expect(overflowDeliveredKeys == replayDeliveredKeys)
+        #expect(overflowRecordKeys == ["k-keep"])
+        #expect(overflowRecordKeys == replayRecordKeys)
+
+        await overflowRunner.stop()
+        await replayRunner.stop()
     }
 
     /// L2 r2 G2 (end-to-end with real `MessagesEngine` + `EngineCountdownFacts`): In then Can't on

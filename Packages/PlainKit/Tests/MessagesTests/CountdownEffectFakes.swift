@@ -25,21 +25,87 @@ private final class Locked<Value>: @unchecked Sendable {
     }
 }
 
-private final class OnceContinuation<T: Sendable>: @unchecked Sendable {
-    private let box: Locked<CheckedContinuation<T, any Error>?>
-    init(_ continuation: CheckedContinuation<T, any Error>) { self.box = Locked(continuation) }
-    func resume(with result: Result<T, any Error>) { box.withLock { c in defer { c = nil }; return c }?.resume(with: result) }
+private final class CancelableThrowingContinuation<T: Sendable>: @unchecked Sendable {
+    private struct BoxState {
+        var continuation: CheckedContinuation<T, any Error>?
+        var pending: Result<T, any Error>?
+        var done = false
+    }
+    private let state = Locked(BoxState())
+
+    var isDone: Bool { state.withLock { $0.done } }
+
+    func attach(_ continuation: CheckedContinuation<T, any Error>) {
+        let immediate: Result<T, any Error>? = state.withLock { s in
+            if let pending = s.pending {
+                s.pending = nil
+                s.done = true
+                return pending
+            }
+            s.continuation = continuation
+            return nil
+        }
+        if let immediate {
+            continuation.resume(with: immediate)
+        }
+    }
+
+    func resume(with result: Result<T, any Error>) {
+        let cont: CheckedContinuation<T, any Error>? = state.withLock { s in
+            guard !s.done else { return nil }
+            s.done = true
+            if let existing = s.continuation {
+                s.continuation = nil
+                return existing
+            }
+            s.pending = result
+            return nil
+        }
+        cont?.resume(with: result)
+    }
+}
+
+private final class CancelableVoidContinuation: @unchecked Sendable {
+    private struct BoxState {
+        var continuation: CheckedContinuation<Void, Never>?
+        var done = false
+    }
+    private let state = Locked(BoxState())
+
+    var isDone: Bool { state.withLock { $0.done } }
+
+    func attach(_ continuation: CheckedContinuation<Void, Never>) {
+        let immediate: Bool = state.withLock { s in
+            if s.done { return true }
+            s.continuation = continuation
+            return false
+        }
+        if immediate {
+            continuation.resume()
+        }
+    }
+
+    func resume() {
+        let cont: CheckedContinuation<Void, Never>? = state.withLock { s in
+            guard !s.done else { return nil }
+            s.done = true
+            let existing = s.continuation
+            s.continuation = nil
+            return existing
+        }
+        cont?.resume()
+    }
 }
 
 /// Shared FIFO controllable call queue for `FakeNotificationCenter` and `FakeActivityKit`:
 /// supports deferring async/sync calls, applying by index, reordering, dropping, and crash orphaning.
 final class FakeCallQueue<Call: Sendable>: @unchecked Sendable {
-    private struct Entry { var call: Call; var run: @Sendable () -> Void; var fail: (@Sendable (any Error) -> Void)? }
+    private struct Entry { var id: UUID = UUID(); var call: Call; var run: @Sendable () -> Void; var fail: (@Sendable (any Error) -> Void)? }
     private struct State {
         var deferCalls = false, entries: [Entry] = []
-        var waiters: [(minCount: Int, continuation: CheckedContinuation<Void, Never>)] = []
-        mutating func popReadyWaiters() -> [CheckedContinuation<Void, Never>] {
-            let ready = waiters.filter { entries.count >= $0.minCount }.map(\.continuation)
+        var waiters: [(id: UUID, minCount: Int, box: CancelableVoidContinuation)] = []
+        mutating func popReadyWaiters() -> [CancelableVoidContinuation] {
+            let ready = waiters.filter { entries.count >= $0.minCount }.map(\.box)
             waiters.removeAll { entries.count >= $0.minCount }
             return ready
         }
@@ -52,22 +118,40 @@ final class FakeCallQueue<Call: Sendable>: @unchecked Sendable {
 
     func submit<T: Sendable>(_ call: Call, perform: @escaping @Sendable () throws -> T) async throws -> T {
         guard deferCalls else { return try perform() }
-        return try await withCheckedThrowingContinuation { continuation in
-            let box = OnceContinuation(continuation)
-            let ready = state.withLock { s -> [CheckedContinuation<Void, Never>] in
-                s.entries.append(Entry(
-                    call: call,
-                    run: { box.resume(with: Result { try perform() }) },
-                    fail: { box.resume(with: .failure($0)) }
-                ))
-                return s.popReadyWaiters()
+        let entryID = UUID()
+        let box = CancelableThrowingContinuation<T>()
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                box.attach(continuation)
+                if Task.isCancelled {
+                    box.resume(with: .failure(CancellationError()))
+                    return
+                }
+                let ready = state.withLock { s -> [CancelableVoidContinuation] in
+                    guard !box.isDone else { return [] }
+                    s.entries.append(Entry(
+                        id: entryID,
+                        call: call,
+                        run: {
+                            guard !box.isDone else { return }
+                            box.resume(with: Result { try perform() })
+                        },
+                        fail: { box.resume(with: .failure($0)) }
+                    ))
+                    return s.popReadyWaiters()
+                }
+                ready.forEach { $0.resume() }
             }
-            ready.forEach { $0.resume() }
+        } onCancel: {
+            state.withLock { s in
+                s.entries.removeAll { $0.id == entryID }
+            }
+            box.resume(with: .failure(CancellationError()))
         }
     }
 
     func submitSync(_ call: Call, perform: @escaping @Sendable () -> Void) {
-        let ready: [CheckedContinuation<Void, Never>]? = state.withLock { s in
+        let ready: [CancelableVoidContinuation]? = state.withLock { s in
             guard s.deferCalls else { return nil }
             s.entries.append(Entry(call: call, run: perform, fail: nil))
             return s.popReadyWaiters()
@@ -76,12 +160,27 @@ final class FakeCallQueue<Call: Sendable>: @unchecked Sendable {
     }
 
     func waitForCalls(atLeast minCount: Int = 1) async {
-        await withCheckedContinuation { continuation in
-            let immediate = state.withLock { s -> Bool in
-                if s.entries.count >= minCount { return true }
-                s.waiters.append((minCount: minCount, continuation: continuation)); return false
+        let waiterID = UUID()
+        let box = CancelableVoidContinuation()
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                box.attach(continuation)
+                if Task.isCancelled {
+                    box.resume()
+                    return
+                }
+                let immediate = state.withLock { s -> Bool in
+                    if s.entries.count >= minCount || box.isDone { return true }
+                    s.waiters.append((id: waiterID, minCount: minCount, box: box))
+                    return false
+                }
+                if immediate { box.resume() }
             }
-            if immediate { continuation.resume() }
+        } onCancel: {
+            state.withLock { s in
+                s.waiters.removeAll { $0.id == waiterID }
+            }
+            box.resume()
         }
     }
 
@@ -855,16 +954,11 @@ final class FakeCountdownEnvironment: @unchecked Sendable {
     }
 }
 
-private enum BoundedRaceResult<T: Sendable>: Sendable {
-    case finished(T)
-    case timedOut
-    case cancelled
-}
-
 private final class BoundedAwaitGate<T: Sendable>: @unchecked Sendable {
     enum Outcome: Sendable {
         case value(T)
         case failure(any Error)
+        case timedOut
         case cancelled
     }
 
@@ -878,6 +972,7 @@ private final class BoundedAwaitGate<T: Sendable>: @unchecked Sendable {
             let immediate: Outcome? = {
                 lock.lock(); defer { lock.unlock() }
                 if let pending {
+                    self.pending = nil
                     done = true
                     return pending
                 }
@@ -906,9 +1001,11 @@ private final class BoundedAwaitGate<T: Sendable>: @unchecked Sendable {
     }
 }
 
-/// Awaits `operation` with a time bound using structured concurrency (a task group racing the
-/// operation against a sleep). If the bound expires, records a test failure naming `label`,
-/// cancels what it can, and returns `nil` instead of hanging.
+/// Awaits `operation` with a hard time bound by racing two unstructured tasks (`operation` and a
+/// timer) against a single shared continuation (`BoundedAwaitGate`), cancelling whichever side
+/// loses without waiting for an operation that ignores cancellation. If the bound expires, reports
+/// a timeout naming `label` (recording a test failure via `Issue.record` unless `onTimeout` is
+/// supplied) and returns `nil` instead of hanging.
 @discardableResult
 func awaitBounded<T: Sendable>(
     _ label: String,
@@ -917,50 +1014,50 @@ func awaitBounded<T: Sendable>(
     seconds: Double = 10,
     fileID: String = #fileID,
     line: Int = #line,
+    onTimeout: (@Sendable (String) -> Void)? = nil,
     _ operation: @escaping @Sendable () async throws -> T
 ) async throws -> T? {
-    try await withThrowingTaskGroup(of: BoundedRaceResult<T>.self) { group in
-        group.addTask {
-            let gate = BoundedAwaitGate<T>()
-            let runner = Task {
-                do {
-                    let value = try await operation()
-                    gate.finish(.value(value))
-                } catch {
-                    gate.finish(.failure(error))
-                }
-            }
-            let outcome = await withTaskCancellationHandler {
-                await gate.wait()
-            } onCancel: {
-                runner.cancel()
-                gate.finish(.cancelled)
-            }
-            switch outcome {
-            case .value(let value):
-                return .finished(value)
-            case .failure(let error):
-                throw error
-            case .cancelled:
-                return .cancelled
-            }
+    try Task.checkCancellation()
+    let gate = BoundedAwaitGate<T>()
+    let opTask = Task {
+        do {
+            let value = try await operation()
+            gate.finish(.value(value))
+        } catch {
+            gate.finish(.failure(error))
         }
-        group.addTask {
+    }
+    let timerTask = Task {
+        do {
             try await Task.sleep(for: .seconds(seconds))
-            return .timedOut
+            gate.finish(.timedOut)
+        } catch {
+            // Cancelled before the bound elapsed.
         }
-        while let first = try await group.next() {
-            group.cancelAll()
-            switch first {
-            case .finished(let value):
-                return value
-            case .timedOut:
-                Issue.record("Timed out after \(seconds)s waiting for \(label) (\(fileID):\(line))")
-                return nil
-            case .cancelled:
-                throw CancellationError()
-            }
+    }
+    let outcome = await withTaskCancellationHandler {
+        await gate.wait()
+    } onCancel: {
+        opTask.cancel()
+        timerTask.cancel()
+        gate.finish(.cancelled)
+    }
+    opTask.cancel()
+    timerTask.cancel()
+    switch outcome {
+    case .value(let value):
+        return value
+    case .failure(let error):
+        throw error
+    case .timedOut:
+        let message = "Timed out after \(seconds)s waiting for \(label) (\(fileID):\(line))"
+        if let onTimeout {
+            onTimeout(message)
+        } else {
+            Issue.record("\(message)")
         }
         return nil
+    case .cancelled:
+        throw CancellationError()
     }
 }

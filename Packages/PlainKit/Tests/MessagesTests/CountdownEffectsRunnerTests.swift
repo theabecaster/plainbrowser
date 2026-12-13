@@ -1797,12 +1797,25 @@ import Testing
         // in flight, BEFORE `facts.recordAnswer` is called.
         let env1 = Self.makeEnv()
         env1.facts.mutate { s in s.sessionEpoch = 1 }
-        await env1.runner.runPassAndWait()
+        let initPass1 = try await awaitBounded("B1 subcase 1 initial pass") {
+            await env1.runner.runPassAndWait()
+        }
+        guard initPass1 != nil else { return }
         #expect(env1.activityKit.liveSnapshot().count == 1)
 
         env1.activityKit.deferCalls = true
+        defer {
+            env1.activityKit.deferCalls = false
+            env1.activityKit.orphanPendingContinuations()
+        }
         let cantTask = Task { await env1.runner.handleCant(key: "k1") }
-        await env1.activityKit.waitForQueuedCalls(atLeast: 1)
+        let endQueued = try await awaitBounded("B1 subcase 1 card end queued") {
+            await env1.activityKit.waitForQueuedCalls(atLeast: 1)
+        }
+        guard endQueued != nil else {
+            cantTask.cancel()
+            return
+        }
 
         // Switch phone to acctB holding the same running countdown key `k1`.
         env1.facts.mutate { s in
@@ -1811,13 +1824,25 @@ import Testing
             s.foldsByKey["k1"] = Self.sampleFold(key: "k1", answer: nil)
             s.localByKey = [:]
         }
-        #expect(env1.activityKit.applyNextCall())
+        let appliedEnd = env1.activityKit.applyNextCall()
+        #expect(appliedEnd == true)
         env1.activityKit.deferCalls = false
-        await cantTask.value
-        await env1.runner.waitUntilIdle()
+        let cantDone = try await awaitBounded("B1 subcase 1 cantTask completes") {
+            await withTaskCancellationHandler {
+                await cantTask.value
+            } onCancel: {
+                cantTask.cancel()
+            }
+        }
+        guard cantDone != nil else { return }
+        let idle1 = try await awaitBounded("B1 subcase 1 runner idle") {
+            await env1.runner.waitUntilIdle()
+        }
+        guard idle1 != nil else { return }
 
         #expect(env1.facts.recordedAnswers.isEmpty)
-        #expect(env1.facts.currentSnapshot().foldsByKey["k1"]?.effectiveAnswer == nil)
+        let answerAfterSub1 = env1.facts.currentSnapshot().foldsByKey["k1"]?.effectiveAnswer
+        #expect(answerAfterSub1 == nil)
 
         // Subcase 2: In and Can't switch from acctA (epoch 1) to acctB (epoch 2) AFTER runner
         // enters `facts.recordAnswer` (proving `expectedOwnership` is carried into `recordAnswer`).
@@ -1836,11 +1861,25 @@ import Testing
                 enteredCont.finish()
                 for await _ in releaseStream { break }
             }
+            defer { env2.facts.setBeforeAnswerHook(nil) }
 
             let tapTask = Task { await env2.runner.handleAnswer(tappedAnswer, for: "k1") }
-            var iter = entered.makeAsyncIterator()
-            let nextCont = await iter.next()
+            let nextContRaw = try await awaitBounded("B1 subcase 2 enters beforeAnswerHook") {
+                var iter = entered.makeAsyncIterator()
+                return await iter.next()
+            }
+            guard let nextCont = nextContRaw else {
+                tapTask.cancel()
+                return
+            }
             let release = try #require(nextCont)
+            var released = false
+            defer {
+                if !released {
+                    release.yield()
+                    release.finish()
+                }
+            }
             env2.facts.setBeforeAnswerHook(nil)
 
             env2.facts.mutate { s in
@@ -1849,13 +1888,25 @@ import Testing
                 s.foldsByKey["k1"] = Self.sampleFold(key: "k1", answer: nil)
                 s.localByKey = [:]
             }
+            released = true
             release.yield()
             release.finish()
-            await tapTask.value
-            await env2.runner.waitUntilIdle()
+            let tapDone = try await awaitBounded("B1 subcase 2 tapTask completes") {
+                await withTaskCancellationHandler {
+                    await tapTask.value
+                } onCancel: {
+                    tapTask.cancel()
+                }
+            }
+            guard tapDone != nil else { return }
+            let idle2 = try await awaitBounded("B1 subcase 2 runner idle") {
+                await env2.runner.waitUntilIdle()
+            }
+            guard idle2 != nil else { return }
 
             #expect(env2.facts.recordedAnswers.isEmpty)
-            #expect(env2.facts.currentSnapshot().foldsByKey["k1"]?.effectiveAnswer == nil)
+            let answerAfterSub2 = env2.facts.currentSnapshot().foldsByKey["k1"]?.effectiveAnswer
+            #expect(answerAfterSub2 == nil)
         }
     }
 
@@ -3445,5 +3496,103 @@ import Testing
         #expect(stopMarkAfterCant == true)
 
         await runner.stop()
+    }
+
+    /// L2 I2 #1 pin: `awaitBounded` with a 0.2 s bound returns within 2 s and reports a timeout
+    /// even when the operation waits on a continuation nobody resumes and ignores cancellation;
+    /// and every checked continuation in `FakeCallQueue` (`waitForCalls`, `submit`) honours task
+    /// cancellation instead of waiting forever.
+    @Test func awaitBoundedFiresOnUncancellableWait() async throws {
+        final class ContinuationHoldBox: @unchecked Sendable {
+            private let lock = NSLock()
+            private var continuation: CheckedContinuation<Void, Never>?
+            func store(_ cont: CheckedContinuation<Void, Never>) {
+                lock.lock(); defer { lock.unlock() }
+                continuation = cont
+            }
+            func releaseForCleanup() {
+                let cont: CheckedContinuation<Void, Never>? = {
+                    lock.lock(); defer { lock.unlock() }
+                    defer { continuation = nil }
+                    return continuation
+                }()
+                cont?.resume()
+            }
+        }
+        final class TimeoutMessageBox: @unchecked Sendable {
+            private let lock = NSLock()
+            private var message: String?
+            func record(_ text: String) {
+                lock.lock(); defer { lock.unlock() }
+                message = text
+            }
+            func value() -> String? {
+                lock.lock(); defer { lock.unlock() }
+                return message
+            }
+        }
+
+        // 1. Uncancellable continuation nobody resumes: `awaitBounded` fires at 0.2 s and returns
+        //    within 2 s without waiting for the stuck operation, reporting the timeout.
+        let holdBox = ContinuationHoldBox()
+        let timeoutBox = TimeoutMessageBox()
+        defer { holdBox.releaseForCleanup() }
+
+        let clock = ContinuousClock()
+        let start = clock.now
+        let result: Int? = try await awaitBounded(
+            "uncancellable-wait",
+            seconds: 0.2,
+            onTimeout: { message in timeoutBox.record(message) }
+        ) {
+            await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+                holdBox.store(cont)
+            }
+            return 42
+        }
+        let elapsed = start.duration(to: clock.now)
+
+        #expect(result == nil)
+        #expect(elapsed < .seconds(2))
+        let reportedMessage = timeoutBox.value()
+        #expect(reportedMessage != nil)
+        let namesLabel = reportedMessage?.contains("uncancellable-wait") ?? false
+        #expect(namesLabel == true)
+
+        // 2. `FakeCallQueue.waitForCalls` honours task cancellation instead of hanging forever.
+        let queue = FakeCallQueue<Int>()
+        queue.deferCalls = true
+        let waitTask = Task {
+            await queue.waitForCalls(atLeast: 1)
+        }
+        try await Task.sleep(for: .milliseconds(10))
+        let cancelWaitDone = try await awaitBounded("waitForCalls returns on cancel", seconds: 2) {
+            waitTask.cancel()
+            await waitTask.value
+            return true
+        }
+        #expect(cancelWaitDone == true)
+
+        // 3. `FakeCallQueue.submit` honours task cancellation while suspended and throws `CancellationError`.
+        let submitTask = Task { () async -> Bool in
+            do {
+                _ = try await queue.submit(1) { 99 }
+                return false
+            } catch is CancellationError {
+                return true
+            } catch {
+                return false
+            }
+        }
+        let submitQueued = try await awaitBounded("submit suspends on deferred queue", seconds: 2) {
+            await queue.waitForCalls(atLeast: 1)
+            return true
+        }
+        #expect(submitQueued == true)
+        let cancelSubmitDone = try await awaitBounded("submit throws CancellationError on cancel", seconds: 2) {
+            submitTask.cancel()
+            return await submitTask.value
+        }
+        #expect(cancelSubmitDone == true)
     }
 }

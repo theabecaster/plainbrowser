@@ -202,6 +202,7 @@ final class SearchSheet: UIView, UIGestureRecognizerDelegate, UIScrollViewDelega
         tint.backgroundColor = isPrivate ? Palette.privateSheetTint : Palette.sheetTint
         messagesButton.isPrivate = isPrivate
         messagesButton.setNeedsUpdateConfiguration()
+        messagesButton.applyConfigurationHandler()
     }
 
     /// Draws the Messages button's selected face, unread dot and VoiceOver value from state (`applyMessagesEntry`).
@@ -241,15 +242,18 @@ final class SearchSheet: UIView, UIGestureRecognizerDelegate, UIScrollViewDelega
         card.addSubview(grabber)
 
         messagesButton.configurationUpdateHandler = { button in
+            guard var configuration = button.configuration else { return }
             let barButton = button as? BarButton
             let isPrivate = barButton?.isPrivate == true
             if barButton?.isActive == true {
-                button.configuration?.baseForegroundColor = isPrivate ? Palette.privateAccent : Palette.accentOnPaper
+                configuration.baseForegroundColor = isPrivate ? Palette.privateAccent : Palette.accentOnPaper
             } else {
-                button.configuration?.baseForegroundColor = isPrivate ? Palette.privateGlyph : Palette.ink
+                configuration.baseForegroundColor = isPrivate ? Palette.privateGlyph : Palette.ink
             }
-            button.configuration?.imageColorTransformer = nil
+            configuration.imageColorTransformer = nil
+            button.configuration = configuration
         }
+        messagesButton.applyConfigurationHandler()
         messagesButton.addAction(UIAction { [weak self] _ in self?.onMessages() }, for: .primaryActionTriggered)
         messagesButton.isHidden = true
         messagesButton.alpha = 0

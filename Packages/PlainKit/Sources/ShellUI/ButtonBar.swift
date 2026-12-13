@@ -127,6 +127,9 @@ final class ButtonBar: UIView {
             button.accessibilityLabel = kind.title
             button.accessibilityIdentifier = kind.identifier
             button.isEnabled = false
+            if kind == .messages {
+                button.configurationUpdateHandler = { button in ButtonBar.applyGlassButtonLook(button) }
+            }
             // The glyphs keep their size at every text size: a long press shows them large, each
             // with its own viewer while it has no menu (`BarButton.menu`).
             LargeContent.show(button, title: kind.title, image: UIImage(systemName: kind.symbol))
@@ -511,15 +514,19 @@ final class ButtonBar: UIView {
                     button.configuration?.imageColorTransformer = nil
                 }
             } else {
-                button.configurationUpdateHandler = { button in
-                    // The glass's own tint, or the accent while Messages is on screen.
-                    let active = (button as? BarButton)?.isActive == true
-                    button.configuration?.baseForegroundColor = active ? Palette.accentOnGlass : nil
-                    button.configuration?.imageColorTransformer = nil
-                }
+                button.configurationUpdateHandler = { button in ButtonBar.applyGlassButtonLook(button) }
             }
             button.setNeedsUpdateConfiguration()
         }
+    }
+
+    /// The glass's own tint, or the accent while Messages is on screen.
+    private static func applyGlassButtonLook(_ button: UIButton) {
+        guard var configuration = button.configuration else { return }
+        let active = (button as? BarButton)?.isActive == true
+        configuration.baseForegroundColor = active ? Palette.accentOnGlass : nil
+        configuration.imageColorTransformer = nil
+        button.configuration = configuration
     }
 
     /// The soft ground under the capsules: off on the top band, whose glass already keeps the
@@ -554,6 +561,24 @@ final class BarButton: MenuReportingButton {
     private var dot: UnreadDot?
     /// Messages is on screen: the glyph in the accent (`ButtonBar.setMessages`).
     var isActive = false
+    /// Guards against re-entrant runs when `configurationUpdateHandler` is applied synchronously.
+    private var isApplyingConfigurationHandler = false
+
+    /// Runs `configurationUpdateHandler` now so `configuration` reflects `isActive` and
+    /// `isPrivate` immediately: UIKit's base `updateConfiguration()` does not invoke
+    /// `configurationUpdateHandler`, and `setNeedsUpdateConfiguration()` defers until the next
+    /// update pass.
+    func applyConfigurationHandler() {
+        guard !isApplyingConfigurationHandler, let handler = configurationUpdateHandler else { return }
+        isApplyingConfigurationHandler = true
+        defer { isApplyingConfigurationHandler = false }
+        handler(self)
+    }
+
+    override func updateConfiguration() {
+        super.updateConfiguration()
+        applyConfigurationHandler()
+    }
 
     /// A button whose hold opens a menu (Back with history, Forward, Tabs, New Tab) has no
     /// large-content viewer, neither its own nor one on the bar: at the accessibility
@@ -598,12 +623,14 @@ final class BarButton: MenuReportingButton {
     /// Draws Messages' face on this button: bubbles (filled in the accent while selected), unread
     /// red dot, large-content image and VoiceOver value ("3 unread").
     func applyMessagesFace(selected: Bool, unread: MessagesUnread) {
+        let activeChanged = isActive != selected
+        if activeChanged { isActive = selected }
         let image = UIImage(glyph: selected ? .messagesShown : .messages)
         if configuration?.image != image { configuration?.image = image }
         LargeContent.set(self, title: PageButton.messages.title, image: image)
-        if isActive != selected {
-            isActive = selected
+        if activeChanged {
             setNeedsUpdateConfiguration()
+            applyConfigurationHandler()
         }
         let traits: UIAccessibilityTraits = selected ? [.button, .selected] : .button
         if accessibilityTraits != traits { accessibilityTraits = traits }

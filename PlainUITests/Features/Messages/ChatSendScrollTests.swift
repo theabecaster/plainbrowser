@@ -49,7 +49,7 @@ final class ChatSendScrollTests: XCTestCase {
     /// went or sprang back, the next send shows whole above the field.
     func testAKeyboardDragWithAnArrivalUnderTheFingerThenASendShows() throws {
         let app = XCUIApplication.introSeen()
-        app.launchArguments += ["-PlainMessagesDesign", "scroll", "-PlainMessagesOpen", "conversation:0", "-PlainReportHoldDrift"]
+        app.launchArguments += ["-PlainMessagesDesign", "scrollQuietAfterSend", "-PlainMessagesOpen", "conversation:0", "-PlainReportHoldDrift"]
         app.launch()
         let history = app.descendants(matching: .any).matching(identifier: "chat.messages").firstMatch
         XCTAssertTrue(history.waitFor(timeout: 30), "the long group opens")
@@ -88,22 +88,28 @@ final class ChatSendScrollTests: XCTestCase {
             .matching(NSPredicate(format: "identifier == %@ AND label CONTAINS %@", "chat.bubble.own", text))
             .firstMatch
         XCTAssertTrue(bubble.waitFor(timeout: 5), "its bubble is there")
-        // Someone writes every 1.5 s in this group and each arrival lifts the sent bubble a row,
-        // so its place is checked when the send has settled, before the next arrival can lift it
-        // off a short screen.
-        let settleDeadline = Date().addingTimeInterval(2)
-        var previousFrame = bubble.frame
+        // Arrivals stop at the send in this world, so a settled bubble is where the send put it.
+        let settleDeadline = Date().addingTimeInterval(3)
+        var frame = bubble.frame
+        var settledFrame: CGRect?
         while Date() < settleDeadline {
             pause(0.15)
             let currentFrame = bubble.frame
-            let settled = abs(currentFrame.minX - previousFrame.minX) <= 0.5
-                && abs(currentFrame.minY - previousFrame.minY) <= 0.5
-                && abs(currentFrame.width - previousFrame.width) <= 0.5
-                && abs(currentFrame.height - previousFrame.height) <= 0.5
-            if settled { break }
-            previousFrame = currentFrame
+            let settled = abs(currentFrame.minX - frame.minX) <= 0.5
+                && abs(currentFrame.minY - frame.minY) <= 0.5
+                && abs(currentFrame.width - frame.width) <= 0.5
+                && abs(currentFrame.height - frame.height) <= 0.5
+            frame = currentFrame
+            if settled {
+                settledFrame = currentFrame
+                break
+            }
         }
-        assertBubbleAboveComposer(bubble, in: history, above: field, label: text)
+        if let settledFrame {
+            assertBubbleAboveComposer(settledFrame, in: history, above: field, label: text)
+        } else {
+            XCTFail("the sent bubble never settled: last frame \(frame)")
+        }
         XCTAssertEqual(
             history.descendants(matching: .any)
                 .matching(NSPredicate(format: "identifier == %@ AND label CONTAINS %@", "chat.bubble.own", text))
@@ -331,7 +337,13 @@ final class ChatSendScrollTests: XCTestCase {
         _ bubble: XCUIElement, in history: XCUIElement, above field: XCUIElement, label: String,
         file: StaticString = #filePath, line: UInt = #line
     ) {
-        let bubbleFrame = bubble.frame
+        assertBubbleAboveComposer(bubble.frame, in: history, above: field, label: label, file: file, line: line)
+    }
+
+    private func assertBubbleAboveComposer(
+        _ bubbleFrame: CGRect, in history: XCUIElement, above field: XCUIElement, label: String,
+        file: StaticString = #filePath, line: UInt = #line
+    ) {
         let historyFrame = history.frame
         let fieldFrame = field.frame
         XCTAssertLessThanOrEqual(

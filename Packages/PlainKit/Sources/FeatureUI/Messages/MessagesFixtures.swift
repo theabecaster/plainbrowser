@@ -83,6 +83,11 @@ public final class MessagesFixtureModel: MessagesUIModel {
         /// at a time near the top and slides as messages come in, as the service's store does
         /// (`MessagesThread`). For the conversation's scroll measures and the send's UI test.
         case scroll
+        #if DEBUG
+        /// The same long group, whose arrivals stop at the person's first send, so a send's
+        /// placement is checked with nothing coming in after it (chat-send-scroll, Codex r4).
+        case scrollQuietAfterSend
+        #endif
         /// The same long group with all 3,000 messages read, as after reading to the top: every
         /// message that comes in slides the whole window. The scroll perf test's worst case.
         case scrollDeep
@@ -118,6 +123,9 @@ public final class MessagesFixtureModel: MessagesUIModel {
     private var draftMentionList: [UUID: [ChatComposerMention]] = [:]
     /// What a person sent while their key change waited, shown on Accept, by conversation.
     private var held: [UUID: [UUID: [ChatMessage]]] = [:]
+    #if DEBUG
+    @ObservationIgnored private let scenario: Scenario
+    #endif
     /// Fixed "now": captures do not change from run to run. Sends use the real clock.
     @ObservationIgnored private let now: Date
     /// How long a made-up send takes to leave and to arrive.
@@ -127,6 +135,9 @@ public final class MessagesFixtureModel: MessagesUIModel {
     @ObservationIgnored private var picturesTask: Task<Void, Never>?
 
     public init(_ scenario: Scenario = .standard, now: Date = MessagesFixtureModel.referenceNow, sendDelay: Duration = .milliseconds(600)) {
+        #if DEBUG
+        self.scenario = scenario
+        #endif
         self.now = now
         self.sendDelay = sendDelay
         me = ChatPerson(id: Self.id(0), name: "Abe", handle: "abe")
@@ -149,7 +160,12 @@ public final class MessagesFixtureModel: MessagesUIModel {
             buildPreviews()
             return
         }
-        if scenario == .scroll || scenario == .scrollDeep {
+        #if DEBUG
+        let isScroll = scenario == .scroll || scenario == .scrollQuietAfterSend || scenario == .scrollDeep
+        #else
+        let isScroll = scenario == .scroll || scenario == .scrollDeep
+        #endif
+        if isScroll {
             keepsWholeHistory = scenario == .scrollDeep
             buildScroll(deep: scenario == .scrollDeep)
             return
@@ -224,7 +240,11 @@ public final class MessagesFixtureModel: MessagesUIModel {
         if visible, mentionPlays, conversation == Conversation.runClub, mentionPlay == nil { playMention() }
         if !visible, arrivalPlays, arrivalPlay == nil { playArrival() }
         if conversation == Conversation.longGroup, windows[conversation] != nil {
+            #if DEBUG
+            if visible, scrollPlay == nil, !scrollArrivalsStopped { playScrollArrivals() }
+            #else
             if visible, scrollPlay == nil { playScrollArrivals() }
+            #endif
             if !visible { scrollPlay?.cancel(); scrollPlay = nil }
         }
     }
@@ -483,6 +503,9 @@ public final class MessagesFixtureModel: MessagesUIModel {
 
     @discardableResult
     public func send(text raw: String, mentions picked: [ChatComposerMention], card: PostCard?, replyingTo: UUID?, in conversation: UUID) -> UUID {
+        #if DEBUG
+        stopScrollArrivalsIfNeeded(in: conversation)
+        #endif
         let (text, mentions) = mentioned(raw, picked, in: conversation)
         let id = UUID()
         let quote = replyingTo.flatMap { original in
@@ -536,6 +559,9 @@ public final class MessagesFixtureModel: MessagesUIModel {
 
     @discardableResult
     public func send(text: String, mentions: [ChatComposerMention], attachments: [ChatAttachmentDraft], replyingTo: UUID?, in conversation: UUID) -> [UUID] {
+        #if DEBUG
+        stopScrollArrivalsIfNeeded(in: conversation)
+        #endif
         // The fixtures show what was picked at once; the UI lane fills uploads in (transfer).
         let media = attachments.filter { $0.kind != .file }
         var ids: [UUID] = []
@@ -845,10 +871,25 @@ public final class MessagesFixtureModel: MessagesUIModel {
     @ObservationIgnored private var scrollPlay: Task<Void, Never>?
     /// The `scrollDeep` scenario: the earlier pages are never let go (`dropEarlier`).
     @ObservationIgnored private var keepsWholeHistory = false
+    #if DEBUG
+    /// Set once the first own send in `Conversation.longGroup` stops `scrollPlay`
+    /// (`scrollQuietAfterSend`), so visibility changes do not restart arrivals.
+    @ObservationIgnored private var scrollArrivalsStopped = false
+
+    private func stopScrollArrivalsIfNeeded(in conversation: UUID) {
+        guard scenario == .scrollQuietAfterSend, conversation == Conversation.longGroup else { return }
+        scrollArrivalsStopped = true
+        scrollPlay?.cancel()
+        scrollPlay = nil
+    }
+    #endif
 
     /// A busy group: while it shows, someone writes every 1.5 s (up to 400 messages), so scrolls
     /// and sends meet messages coming in, and the window slides under them as the store's does.
     private func playScrollArrivals() {
+        #if DEBUG
+        guard !scrollArrivalsStopped else { return }
+        #endif
         let conversation = Conversation.longGroup
         let voices = friends
         let lines = ["Coming?", "Leaving now", "Haha yes", "Look at this view, the whole valley is clear today and you can see the lake."]
@@ -856,6 +897,9 @@ public final class MessagesFixtureModel: MessagesUIModel {
             for index in 0..<400 {
                 try? await Task.sleep(for: .milliseconds(1500))
                 guard let self, !Task.isCancelled, !voices.isEmpty else { return }
+                #if DEBUG
+                guard !self.scrollArrivalsStopped else { return }
+                #endif
                 let sender = voices[index % voices.count]
                 let message = ChatMessage(id: UUID(), sender: sender, isOwn: false, text: lines[index % lines.count], date: Date())
                 self.appendMessage(message, to: conversation)

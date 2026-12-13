@@ -1697,9 +1697,10 @@ import Testing
 
                 await phaseServer.release("GET /v1/events")
                 try await within("retry \(attempt) reaches queue after status \(body)") {
-                    while await phaseServer.waitingCount("GET /v1/queue") == 0
-                        && (await phone.engine.streamTask) != nil
-                    {
+                    while true {
+                        let waiting = await phaseServer.waitingCount("GET /v1/queue")
+                        let streaming = await phone.engine.streamTask != nil
+                        guard waiting == 0 && streaming else { break }
                         if await phaseServer.waitingCount("GET /v1/account/status") > 0 {
                             await phaseServer.answerStatus(body)
                             await phaseServer.releaseNext("GET /v1/account/status")
@@ -1796,9 +1797,10 @@ import Testing
 
                 await phaseServer.release("GET /v1/events")
                 try await within("attempt \(attempt) backed off to queue") {
-                    while await phaseServer.waitingCount("GET /v1/queue") == 0
-                        && (await phone.engine.streamTask) != nil
-                    {
+                    while true {
+                        let waiting = await phaseServer.waitingCount("GET /v1/queue")
+                        let streaming = await phone.engine.streamTask != nil
+                        guard waiting == 0 && streaming else { break }
                         if await phaseServer.waitingCount("GET /v1/account/status") > 0 {
                             clock.advance(FixedChoices.messagesStreamStableAfter + 1)
                             await phaseServer.releaseNext("GET /v1/account/status")
@@ -3730,7 +3732,7 @@ import Testing
         let acquired = await phone.engine.enterLifecycleGate()
         try #require(acquired)
         var gateHeld = true
-        let gateID = phone.engine.lifecycleGateID
+        let gateID = await phone.engine.lifecycleGateID
         let confirmB = Task { try await phone.engine.confirmAccountSwitch() }
 
         let accountC: ID16

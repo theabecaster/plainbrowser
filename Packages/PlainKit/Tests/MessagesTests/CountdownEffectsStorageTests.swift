@@ -789,7 +789,7 @@ import Testing
             try db.execute(
                 sql: """
                     INSERT INTO message (conversation_id, author_id, client_id, sort_key, membership_version, sent_at, server_at, kind, state, body)
-                    VALUES (?, ?, ?, 2, 2, 1, ?, NULL, 0, 0, 'Outgoing')
+                    VALUES (?, ?, ?, 2, 1, ?, NULL, 0, 0, 'Outgoing')
                     """,
                 arguments: [conv, author, outgoingClient.bytes, Int64(clamping: now - 10 * MessagesRules.dayMs)]
             )

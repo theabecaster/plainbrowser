@@ -977,20 +977,48 @@ public struct ShareSession: Sendable {
     }
 
     /// Why this signed-in session cannot send: what the app wrote in the session file, no session
-    /// token (the app deleted it when the server ended the session), or this extension's own mark
-    /// of a refusal from the server for this very session and token (`MessagesSessionEndMark`).
+    /// token (the app deleted it when the server ended the session), this sheet's in-memory latch,
+    /// or this extension's own mark of a refusal from the server for this very session and token
+    /// (`MessagesSessionEndMark`). An unreadable mark never reads as active; an in-memory heard
+    /// end still wins (checked before the mark in `readEnded`).
     func ended(_ session: MessagesSessionFile) -> MessagesSessionFile.Ended? {
-        if let ended = session.ended { return ended }
-        guard case .present(let token) = secrets.readThreeWay(.session) else { return .signInAgain }
-        if let ended = heard.ended(for: session, token: token) { return ended }
-        guard let mark = MessagesSessionEndMark.read(environment.files.sessionEndMark), mark.applies(to: session, token: token) else { return nil }
-        return mark.ended
+        switch readEnded(session) {
+        case .present(let ended): return ended
+        case .absent: return nil
+        case .unreadable: return .signInAgain
+        }
     }
 
     private enum CurrentSessionCheck {
         case active(MessagesSessionFile)
         case ended(ShareFailure)
         case unreadable
+        case unreadableMark(MessagesSessionFile, token: Data)
+    }
+
+    /// When `session-ended` cannot be read (and no end was latched in memory yet), asks the server
+    /// whether this session has ended instead of proceeding blindly or dropping a real ban/end.
+    /// If the server confirms `.banned` or `.signInAgain`, latches it in `heard` so this and every
+    /// later pick stops even if the mark still cannot be written; otherwise returns `nil` so the
+    /// caller stays fail-closed (`.needsPlain`) without discarding kept records.
+    private func checkUnreadableMarkStatus(session: MessagesSessionFile, token: Data) async -> MessagesSessionFile.Ended? {
+        let api = MessagesAPI(
+            baseURL: environment.api, clientHeader: clientHeader, transport: transport,
+            timeout: ShareSendChoices.requestTimeout
+        )
+        let ended: MessagesSessionFile.Ended?
+        do {
+            let status: AuthWire.Status = try await api.call("GET", "/v1/account/status", token: Base64URL.encode(token))
+            ended = status.state == "banned" ? .banned : nil
+        } catch {
+            ended = ShareSender.ended(by: error.code)
+        }
+        if let ended {
+            let mark = MessagesSessionEndMark(generation: session.generation, token: token, ended: ended)
+            heard.set(mark)
+            mark.publish(in: environment.files)
+        }
+        return ended
     }
 
     /// Sends to each pick, itself: one record per recipient, durable before anything leaves, then
@@ -1031,13 +1059,32 @@ public struct ShareSession: Sendable {
             guard session.signedIn, session.accountID != nil, session.deviceID != nil else {
                 return .ended(.signedOut)
             }
-            switch readEnded(session) {
-            case .present(let ended):
+            if let ended = session.ended {
                 return .ended(ended == .banned ? .banned : .signedOut)
+            }
+            let token: Data
+            switch secrets.readThreeWay(.session) {
+            case .present(let raw):
+                token = raw
+            case .absent:
+                return .ended(.signedOut)
+            case .unreadable:
+                return .unreadable
+            }
+            if let ended = heard.ended(for: session, token: token) {
+                return .ended(ended == .banned ? .banned : .signedOut)
+            }
+            switch MessagesSessionEndMark.readThreeWay(environment.files.sessionEndMark) {
+            case .present(let mark):
+                if mark.applies(to: session, token: token) {
+                    return .ended(mark.ended == .banned ? .banned : .signedOut)
+                }
             case .absent:
                 break
             case .unreadable:
-                return .unreadable
+                return targets.allSatisfy({ $0.session == session })
+                    ? .unreadableMark(session, token: token)
+                    : .ended(.signedOut)
             }
             return targets.allSatisfy({ $0.session == session }) ? .active(session) : .ended(.signedOut)
         }
@@ -1049,6 +1096,14 @@ public struct ShareSession: Sendable {
             kept.discardAll()
             return ShareResult(sent: [], failed: targets.map { .init(target: $0, reason: reason) })
         case .unreadable:
+            return ShareResult(sent: [], failed: targets.map { .init(target: $0, reason: .needsPlain) })
+        case .unreadableMark(let candidate, let token):
+            let ended = await checkUnreadableMarkStatus(session: candidate, token: token)
+            if let ended {
+                let reason: ShareFailure = ended == .banned ? .banned : .signedOut
+                kept.discardAll()
+                return ShareResult(sent: [], failed: targets.map { .init(target: $0, reason: reason) })
+            }
             return ShareResult(sent: [], failed: targets.map { .init(target: $0, reason: .needsPlain) })
         }
         // A conversation that left the snapshot since the sheet opened is gone. Only a snapshot
@@ -1071,6 +1126,16 @@ public struct ShareSession: Sendable {
                     continue
                 case .unreadable:
                     result.failed.append(.init(target: target, reason: .needsPlain))
+                    continue
+                case .unreadableMark(let candidate, let token):
+                    let ended = await checkUnreadableMarkStatus(session: candidate, token: token)
+                    if let ended {
+                        let reason: ShareFailure = ended == .banned ? .banned : .signedOut
+                        kept.take(target.id)?.discard()
+                        result.failed.append(.init(target: target, reason: reason))
+                    } else {
+                        result.failed.append(.init(target: target, reason: .needsPlain))
+                    }
                     continue
                 }
             }

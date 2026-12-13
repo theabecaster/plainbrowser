@@ -8376,6 +8376,17 @@ import Testing
                     .appending(path: "plain-r12-c-sweep-\(UUID().uuidString)")
                 defer { try? FileManager.default.removeItem(at: directory) }
 
+                let oldSecrets = InMemorySecretStore()
+                let old = await TestDevice.make(
+                    transport: phaseServer, baseURL: Self.base, secret: "x", secrets: oldSecrets,
+                    cloud: InMemorySecretStore(), keyWait: 0.1
+                )
+                try await old.signUp(name: "ben", handle: "ben")
+                let pendingRaw = try #require(try oldSecrets.read(.session))
+                let pendingID = try #require(PendingSignOuts.id(of: pendingRaw))
+                try await old.engine.closeForTest()
+                await old.probe.stop()
+
                 let secrets = InMemorySecretStore()
                 defer { secrets.refusesRead = nil }
                 let cloud = InMemorySecretStore()
@@ -8384,8 +8395,6 @@ import Testing
                     directory: directory, cloud: cloud, keyWait: 0.1
                 )
                 try await phone.signUp(name: "ana", handle: "ana")
-                let pendingRaw = Crypto.random32()
-                let pendingID = try #require(PendingSignOuts.id(of: pendingRaw))
                 try secrets.write(.signOutToken(pendingID), pendingRaw)
                 try PendingSignOuts.write([pendingID], in: directory)
 

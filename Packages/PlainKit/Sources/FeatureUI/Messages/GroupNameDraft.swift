@@ -11,6 +11,7 @@ struct GroupNameDraft: Equatable {
 
     mutating func follow(_ title: String) {
         self.title = title
+        if text.trimmingCharacters(in: .whitespacesAndNewlines) == title { edited = false }
         if !edited { text = title }
     }
 

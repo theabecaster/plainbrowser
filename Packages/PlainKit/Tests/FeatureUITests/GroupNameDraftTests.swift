@@ -99,4 +99,18 @@ import Testing
 
         #expect(draft.outgoing(title: "Trip", isGroup: true) == "Rome")
     }
+
+    @Test func titleCatchingUpToDraftEndsTheEdit() {
+        var draft = GroupNameDraft()
+        draft.follow("Trip")
+        draft.edit("Rome")
+
+        #expect(draft.outgoing(title: "Trip", isGroup: true) == "Rome")
+        draft.refocus()
+        draft.follow("Rome")
+        draft.follow("Lisbon")
+
+        #expect(draft.text == "Lisbon")
+        #expect(draft.outgoing(title: "Lisbon", isGroup: true) == nil)
+    }
 }

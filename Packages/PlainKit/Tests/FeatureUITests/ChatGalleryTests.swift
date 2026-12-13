@@ -2693,6 +2693,327 @@ import UIKit
         }
     }
 
+    /// On a large Media gallery, visible cells (and accessible pinned/month headers) sorted in
+    /// VoiceOver's section-then-item order read row by row in layout direction, and every month
+    /// header sits above the first tile of its section — both at the top and after scrolling to
+    /// the middle of the content.
+    @MainActor @Test func theGridKeepsReadingOrderForVoiceOver() async throws {
+        let model = MessagesFixtureModel(.gallery)
+        let chat = MessagesFixtureModel.GalleryConversation.crew
+        let host = StubHost()
+        host.hidesMedia = false
+
+        try await withEmbeddedInfo(model, chat, host: host) { controller, _ in
+            let list = controller.collectionView!
+            _ = try #require(list.collectionViewLayout as? ChatGalleryGridLayout, "Media tab uses ChatGalleryGridLayout")
+
+            @MainActor func nonEmptyMonthSections() -> [Int] {
+                controller.sectionIdentifiersForTest.enumerated().compactMap { index, section in
+                    guard case .month(.media, _) = section, !controller.itemIdentifiersForTest(in: section).isEmpty else { return nil }
+                    return index
+                }
+            }
+
+            var pages = 0
+            while (controller.listedForTest.count < 720 || nonEmptyMonthSections().count < 4) && !controller.tabAtEndForTest {
+                let before = controller.listedForTest.count
+                controller.view.layoutIfNeeded()
+                list.layoutIfNeeded()
+                list.contentOffset.y = max(0, list.contentSize.height - list.bounds.height)
+                list.layoutIfNeeded()
+                try await until(controller, "media page joins", each: {
+                    controller.view.layoutIfNeeded()
+                    list.layoutIfNeeded()
+                }) {
+                    controller.listedForTest.count > before || controller.tabAtEndForTest
+                }
+                pages += 1
+                try #require(pages <= 40, "no more pages than the tab has")
+            }
+
+            let minOffsetY = -list.adjustedContentInset.top
+            list.contentOffset.y = minOffsetY
+            controller.view.layoutIfNeeded()
+            list.layoutIfNeeded()
+            try await until(controller, "media gallery settles", each: {
+                controller.view.layoutIfNeeded()
+                list.layoutIfNeeded()
+            }) {
+                !controller.readingForTest && controller.pageReadsForTest == 0
+                    && !controller.listedForTest.contains { $0.media?.state == .loading }
+            }
+            controller.view.layoutIfNeeded()
+            list.layoutIfNeeded()
+
+            let monthSections = nonEmptyMonthSections()
+            try #require(monthSections.count >= 2, "multiple non-empty month sections loaded")
+
+            @MainActor func checkReadingOrder(_ label: String) throws -> Set<Int> {
+                let sections = controller.sectionIdentifiersForTest
+                let isRTL = list.traitCollection.layoutDirection == .rightToLeft
+                var elements: [(section: Int, isHeader: Bool, item: Int, frame: CGRect)] = []
+                var visibleTileCount = 0
+
+                for indexPath in list.indexPathsForVisibleItems {
+                    guard let cell = list.cellForItem(at: indexPath), !cell.isHidden else { continue }
+                    let frame = cell.superview === list ? cell.frame : list.convert(cell.bounds, from: cell)
+                    elements.append((section: indexPath.section, isHeader: false, item: indexPath.item, frame: frame))
+                    if sections.indices.contains(indexPath.section) {
+                        switch sections[indexPath.section] {
+                        case .pinned(.media), .month(.media, _):
+                            visibleTileCount += 1
+                        default:
+                            break
+                        }
+                    }
+                }
+
+                var visibleMonthHeaders = Set<Int>()
+                for indexPath in list.indexPathsForVisibleSupplementaryElements(ofKind: UICollectionView.elementKindSectionHeader) {
+                    guard sections.indices.contains(indexPath.section) else { continue }
+                    guard let header = list.supplementaryView(
+                        forElementKind: UICollectionView.elementKindSectionHeader, at: indexPath
+                    ), !header.isHidden else { continue }
+                    let headerFrame = header.superview === list ? header.frame : list.convert(header.bounds, from: header)
+                    switch sections[indexPath.section] {
+                    case .pinned(.media):
+                        if header.isAccessibilityElement || header.accessibilityTraits.contains(.header) {
+                            elements.append((section: indexPath.section, isHeader: true, item: indexPath.item, frame: headerFrame))
+                        }
+                    case .month(.media, _):
+                        visibleMonthHeaders.insert(indexPath.section)
+                        if header.isAccessibilityElement || header.accessibilityTraits.contains(.header) {
+                            elements.append((section: indexPath.section, isHeader: true, item: indexPath.item, frame: headerFrame))
+                        }
+                        let firstTilePath = IndexPath(item: 0, section: indexPath.section)
+                        let firstTileFrame: CGRect?
+                        if let firstCell = list.cellForItem(at: firstTilePath) {
+                            firstTileFrame = firstCell.superview === list ? firstCell.frame : list.convert(firstCell.bounds, from: firstCell)
+                        } else {
+                            firstTileFrame = list.layoutAttributesForItem(at: firstTilePath)?.frame
+                        }
+                        let tileFrame = try #require(firstTileFrame, "\(label): first tile frame for month section \(indexPath.section)")
+                        #expect(
+                            headerFrame.maxY <= tileFrame.minY + 0.5,
+                            "\(label): month header \(indexPath.section) maxY (\(headerFrame.maxY)) sits above first tile minY (\(tileFrame.minY))"
+                        )
+                        #expect(
+                            headerFrame.minY < tileFrame.minY,
+                            "\(label): month header \(indexPath.section) starts above its first tile"
+                        )
+                    default:
+                        continue
+                    }
+                }
+
+                #expect(visibleTileCount >= 4, "\(label): media tiles are visible")
+                elements.sort { lhs, rhs in
+                    if lhs.section != rhs.section { return lhs.section < rhs.section }
+                    if lhs.isHeader != rhs.isHeader { return lhs.isHeader }
+                    return lhs.item < rhs.item
+                }
+
+                for index in 1..<elements.count {
+                    let prev = elements[index - 1]
+                    let next = elements[index]
+                    let sameRow = abs(next.frame.minY - prev.frame.minY) <= 0.5
+                    if sameRow {
+                        if isRTL {
+                            #expect(
+                                next.frame.minX < prev.frame.minX,
+                                "\(label): RTL same-row (\(next.section), \(next.item)) minX \(next.frame.minX) < (\(prev.section), \(prev.item)) minX \(prev.frame.minX)"
+                            )
+                        } else {
+                            #expect(
+                                next.frame.minX > prev.frame.minX,
+                                "\(label): LTR same-row (\(next.section), \(next.item)) minX \(next.frame.minX) > (\(prev.section), \(prev.item)) minX \(prev.frame.minX)"
+                            )
+                        }
+                    } else {
+                        #expect(
+                            next.frame.minY > prev.frame.minY,
+                            "\(label): later (\(next.section), \(next.item)) minY \(next.frame.minY) > (\(prev.section), \(prev.item)) minY \(prev.frame.minY)"
+                        )
+                    }
+                }
+                return visibleMonthHeaders
+            }
+
+            // Every loaded non-empty month header's layout frame sits above its section's first tile.
+            for sectionIndex in monthSections {
+                let headerAttrs = try #require(
+                    list.layoutAttributesForSupplementaryElement(
+                        ofKind: UICollectionView.elementKindSectionHeader,
+                        at: IndexPath(item: 0, section: sectionIndex)
+                    ),
+                    "month header attributes for section \(sectionIndex)"
+                )
+                let firstTileAttrs = try #require(
+                    list.layoutAttributesForItem(at: IndexPath(item: 0, section: sectionIndex)),
+                    "first tile attributes for section \(sectionIndex)"
+                )
+                #expect(
+                    headerAttrs.frame.maxY <= firstTileAttrs.frame.minY + 0.5,
+                    "month header \(sectionIndex) sits above its first tile"
+                )
+                #expect(
+                    headerAttrs.frame.minY < firstTileAttrs.frame.minY,
+                    "month header \(sectionIndex) starts above its first tile"
+                )
+            }
+
+            var seenMonthHeaders = try checkReadingOrder("top")
+
+            let maxOffsetY = max(minOffsetY, list.contentSize.height - list.bounds.height + list.adjustedContentInset.bottom)
+            list.contentOffset.y = minOffsetY + (maxOffsetY - minOffsetY) / 2
+            controller.view.layoutIfNeeded()
+            list.layoutIfNeeded()
+            seenMonthHeaders.formUnion(try checkReadingOrder("middle"))
+
+            // Also place a middle month's header and first tiles on screen to check live header order there.
+            let middleMonth = monthSections[monthSections.count / 2]
+            let middleHeaderAttrs = try #require(
+                list.layoutAttributesForSupplementaryElement(
+                    ofKind: UICollectionView.elementKindSectionHeader,
+                    at: IndexPath(item: 0, section: middleMonth)
+                ),
+                "middle month header attributes"
+            )
+            list.contentOffset.y = min(maxOffsetY, max(minOffsetY, middleHeaderAttrs.frame.minY - 200))
+            controller.view.layoutIfNeeded()
+            list.layoutIfNeeded()
+            let boundaryHeaders = try checkReadingOrder("middle month boundary")
+            seenMonthHeaders.formUnion(boundaryHeaders)
+            #expect(boundaryHeaders.contains(middleMonth), "middle month header view is visible and checked")
+            #expect(!seenMonthHeaders.isEmpty, "checked live month header views")
+        }
+    }
+
+    /// `ChatGalleryGridLayout` answers `scrollToItem` and `layoutAttributesForItem(at:)` accurately
+    /// for a pinned item, a first-month item, and an item deep in a later loaded page, placing each
+    /// cell fully inside the visible inset bounds and clear of the tabs bar and section headers.
+    @MainActor @Test func theGridScrollsToAnItemAndJumpsToIt() async throws {
+        let model = MessagesFixtureModel(.gallery)
+        let chat = MessagesFixtureModel.GalleryConversation.crew
+        let host = StubHost()
+        host.hidesMedia = false
+
+        try await withEmbeddedInfo(model, chat, host: host) { controller, _ in
+            let list = controller.collectionView!
+            _ = try #require(list.collectionViewLayout as? ChatGalleryGridLayout, "Media tab uses ChatGalleryGridLayout")
+
+            @MainActor func nonEmptyMonthSections() -> [Int] {
+                controller.sectionIdentifiersForTest.enumerated().compactMap { index, section in
+                    guard case .month(.media, _) = section, !controller.itemIdentifiersForTest(in: section).isEmpty else { return nil }
+                    return index
+                }
+            }
+
+            var pages = 0
+            while (controller.listedForTest.count < 720 || nonEmptyMonthSections().count < 4) && !controller.tabAtEndForTest {
+                let before = controller.listedForTest.count
+                controller.view.layoutIfNeeded()
+                list.layoutIfNeeded()
+                list.contentOffset.y = max(0, list.contentSize.height - list.bounds.height)
+                list.layoutIfNeeded()
+                try await until(controller, "media page joins", each: {
+                    controller.view.layoutIfNeeded()
+                    list.layoutIfNeeded()
+                }) {
+                    controller.listedForTest.count > before || controller.tabAtEndForTest
+                }
+                pages += 1
+                try #require(pages <= 40, "no more pages than the tab has")
+            }
+
+            list.contentOffset.y = -list.adjustedContentInset.top
+            controller.view.layoutIfNeeded()
+            list.layoutIfNeeded()
+            try await until(controller, "media gallery settles", each: {
+                controller.view.layoutIfNeeded()
+                list.layoutIfNeeded()
+            }) {
+                !controller.readingForTest && controller.pageReadsForTest == 0
+                    && !controller.listedForTest.contains { $0.media?.state == .loading }
+            }
+            controller.view.layoutIfNeeded()
+            list.layoutIfNeeded()
+
+            let sections = controller.sectionIdentifiersForTest
+            @MainActor func galleryTarget(label: String, sectionIndex: Int, itemIndex: Int) throws -> (label: String, id: String, indexPath: IndexPath) {
+                let items = controller.itemIdentifiersForTest(in: sections[sectionIndex])
+                try #require(items.indices.contains(itemIndex), "\(label): item \(itemIndex) exists")
+                var intID: Int?
+                if case .gallery(let value) = items[itemIndex] { intID = value }
+                let resolvedIntID = try #require(intID, "\(label): expected .gallery item")
+                let id = try #require(controller.galleryIDs.string(for: resolvedIntID), "\(label): interned id resolves")
+                return (label: label, id: id, indexPath: IndexPath(item: itemIndex, section: sectionIndex))
+            }
+
+            let pinnedSectionIndex = try #require(sections.firstIndex(of: .pinned(.media)), "pinned media section exists")
+            let pinnedTarget = try galleryTarget(label: "pinned", sectionIndex: pinnedSectionIndex, itemIndex: 0)
+
+            let monthSectionIndices = nonEmptyMonthSections()
+            let firstMonthSectionIndex = try #require(monthSectionIndices.first, "first non-empty month section exists")
+            let firstMonthTarget = try galleryTarget(label: "first month", sectionIndex: firstMonthSectionIndex, itemIndex: 0)
+
+            var monthItems: [(id: String, indexPath: IndexPath)] = []
+            for sectionIndex in monthSectionIndices {
+                let items = controller.itemIdentifiersForTest(in: sections[sectionIndex])
+                for itemIndex in items.indices {
+                    if case .gallery(let intID) = items[itemIndex], let id = controller.galleryIDs.string(for: intID) {
+                        monthItems.append((id: id, indexPath: IndexPath(item: itemIndex, section: sectionIndex)))
+                    }
+                }
+            }
+            try #require(monthItems.count > MessagesFixtureModel.galleryPageSize * 2, "later pages are loaded")
+            let deepPick = monthItems.dropFirst(MessagesFixtureModel.galleryPageSize * 2)
+                .first { $0.indexPath.section > firstMonthSectionIndex }
+                ?? monthItems[monthItems.count / 2]
+            let deepTarget = (label: "deep later page", id: deepPick.id, indexPath: deepPick.indexPath)
+
+            let targets = [deepTarget, pinnedTarget, firstMonthTarget]
+            var onScreenFrames: [(label: String, indexPath: IndexPath, frame: CGRect)] = []
+
+            for target in targets {
+                #expect(controller.scrollToItemForTest(target.id), "\(target.label): scrollToItemForTest returns true")
+                let cell = try #require(controller.cellForTest(target.id), "\(target.label): cell is on screen")
+                let cellFrame = cell.superview === list ? cell.frame : list.convert(cell.bounds, from: cell)
+                let visibleRect = list.bounds.inset(by: list.adjustedContentInset)
+                #expect(
+                    visibleRect.insetBy(dx: -0.5, dy: -0.5).contains(cellFrame),
+                    "\(target.label): cell frame \(cellFrame) lies inside visible bounds \(visibleRect)"
+                )
+                if let tabsBar = list.subviews.first(where: { $0 is ChatGalleryTabsBar }), !tabsBar.isHidden {
+                    let tabsOverlap = cellFrame.intersection(tabsBar.frame)
+                    #expect(
+                        tabsOverlap.isNull || tabsOverlap.isEmpty || tabsOverlap.height <= 0.5,
+                        "\(target.label): cell frame \(cellFrame) is not under tabs bar \(tabsBar.frame)"
+                    )
+                }
+                for headerPath in list.indexPathsForVisibleSupplementaryElements(ofKind: UICollectionView.elementKindSectionHeader) {
+                    guard let header = list.supplementaryView(
+                        forElementKind: UICollectionView.elementKindSectionHeader, at: headerPath
+                    ), !header.isHidden else { continue }
+                    let headerFrame = header.superview === list ? header.frame : list.convert(header.bounds, from: header)
+                    let headerOverlap = cellFrame.intersection(headerFrame)
+                    #expect(
+                        headerOverlap.isNull || headerOverlap.isEmpty || headerOverlap.height <= 0.5,
+                        "\(target.label): cell frame \(cellFrame) is not under header \(headerFrame) at section \(headerPath.section)"
+                    )
+                }
+                let liveAttrs = try #require(list.layoutAttributesForItem(at: target.indexPath), "\(target.label): layout attributes exist")
+                #expect(liveAttrs.frame == cellFrame, "\(target.label): layoutAttributesForItem matches cell frame on screen")
+                onScreenFrames.append((label: target.label, indexPath: target.indexPath, frame: cellFrame))
+            }
+
+            for entry in onScreenFrames {
+                let attrs = try #require(list.layoutAttributesForItem(at: entry.indexPath), "\(entry.label): layout attributes exist after jumps")
+                #expect(attrs.frame == entry.frame, "\(entry.label): layoutAttributesForItem matches recorded on-screen cell frame")
+            }
+        }
+    }
+
     /// A read-again at 2,400 items joins its pages off the main thread and releases the replaced
     /// `TabData` off the main thread via `releaseLater(_:)`.
     @MainActor @Test func aReadAgainJoinsPagesAndFreesTheOldListOffMain() async throws {

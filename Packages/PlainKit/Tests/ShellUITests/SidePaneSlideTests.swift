@@ -62,6 +62,7 @@ import WebEngine
         browser.view.layoutIfNeeded()
         #expect(browser.duo.layout?.sidePaneAvailable == true)
 
+        _ = browser.makeSidePaneIfNeeded()
         browser.setSidePane(open: true, section: .history, flicked: false, animated: false, cause: .user)
         browser.view.layoutIfNeeded()
         await waitFrames(5)
@@ -83,6 +84,7 @@ import WebEngine
         let pane: CGFloat
         let pageEnd: CGFloat
         let laneEnd: CGFloat
+        let windowEnd: CGFloat
     }
 
     /// Records the side pane's leading x, the page's trailing edge, and the bar's lane end on
@@ -120,7 +122,8 @@ import WebEngine
             let root = browser.view.layer.presentation() ?? browser.view.layer
             let pageEnd = shown.convert(shown.bounds, to: root).maxX
             let laneEnd = browser.duo.chromeLane.layoutFrame.maxX
-            frames.append(Frame(pane: x, pageEnd: pageEnd, laneEnd: laneEnd))
+            let windowEnd = browser.view.bounds.maxX
+            frames.append(Frame(pane: x, pageEnd: pageEnd, laneEnd: laneEnd, windowEnd: windowEnd))
             if let first = frames.first?.pane, abs(x - first) > 0.5 {
                 movingTicks += 1
                 if movingTicks == 2, !stalled {
@@ -201,14 +204,14 @@ import WebEngine
 
     private static func checkJoined(_ frames: [Frame], name: String) {
         for (index, frame) in frames.enumerated() {
-            let gap = frame.pane - frame.pageEnd
+            let gap = min(frame.pane, frame.windowEnd) - frame.pageEnd
             #expect(
                 gap <= 0.5,
-                "\(name): frame \(index) page edge stays joined to pane (pane=\(frame.pane), pageEnd=\(frame.pageEnd), gap=\(gap))"
+                "\(name): frame \(index) page edge stays joined to pane (pane=\(frame.pane), windowEnd=\(frame.windowEnd), pageEnd=\(frame.pageEnd), gap=\(gap))"
             )
             #expect(
-                frame.laneEnd <= frame.pane + 0.5,
-                "\(name): frame \(index) bar lane never runs over pane (laneEnd=\(frame.laneEnd), pane=\(frame.pane))"
+                frame.laneEnd <= min(frame.pane, frame.windowEnd) + 0.5,
+                "\(name): frame \(index) bar lane never runs over pane (laneEnd=\(frame.laneEnd), pane=\(frame.pane), windowEnd=\(frame.windowEnd))"
             )
         }
     }

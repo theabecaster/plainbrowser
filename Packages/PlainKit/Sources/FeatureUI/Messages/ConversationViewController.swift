@@ -142,6 +142,14 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     /// Counts changes of what rows are laid out for (the width, the text size): a measure made for
     /// another never shows.
     private var layoutEpoch = 0
+    /// The `layoutEpoch` and `inputsVersion` of the rows currently shown: the send-tail fast path
+    /// runs only when nothing about width, text size, or row inputs changed since those rows.
+    private var shownLayoutEpoch = -1
+    var shownInputsVersion = -1
+    /// The messages currently showing a `.delivery` footer or a `.waitingForAccept` line in `rows`
+    /// (`ChatRowsPlan`), so the send-tail fast path includes them when a new send clears them.
+    private var lastDeliveryMessage: UUID?
+    private var lastHeldLineMessage: UUID?
     /// Counts changes of the state a measure was told how to show the history with: the hidden
     /// visit (a show, Hide Again, the visit's end), a quote's message covered, a Retry's state,
     /// the piles opened as grids, the edits shown. A measure takes the version as it begins with
@@ -308,9 +316,11 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     /// while keeping the first-rows window on open at `FixedChoices.messagesMeasureWindow`).
     private(set) var lastShownAt: ContinuousClock.Instant?
     var measureWindowForTests: Int?
-    /// Tests: how many measures ran on the main thread vs off it (`measure`).
+    /// Tests: how many measures ran on the main thread vs off it (`measure`), and how many
+    /// own-send tails were measured on the main thread before the window's measure returned.
     private(set) var onMainMeasuresForTests = 0
     private(set) var offMainMeasuresForTests = 0
+    private(set) var sendTailMeasuresForTests = 0
     /// Tests: whether the last completed measure actually ran on the main thread (recorded inside
     /// the measure work itself rather than when picking the branch).
     private(set) var lastMeasureRanOnMainForTests: Bool?
@@ -1042,7 +1052,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             let timeline = ChatTimeline(messages: recent, isGroup: group, now: now, retrying: retrying, failedAgain: failedAgain, acceptName: acceptName)
             apply(ChatMeasurer.measure(
                 timeline.rows, width: width, isGroup: group, fonts: fonts, expanded: expanded, editsShown: editsShown, cache: &measureCache
-            ), expanded: expanded)
+            ), expanded: expanded, epoch: layoutEpoch, inputs: inputsVersion)
             // The first rows of a history longer than `messagesMeasureWindow` are its newest
             // window only: the whole history follows off the main thread.
             guard messages.count > firstWindow else {
@@ -1060,12 +1070,23 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             let timeline = ChatTimeline(messages: messages, isGroup: group, now: now, retrying: retrying, failedAgain: failedAgain, acceptName: acceptName)
             apply(ChatMeasurer.measure(
                 timeline.rows, width: width, isGroup: group, fonts: fonts, expanded: expanded, editsShown: editsShown, cache: &measureCache
-            ), expanded: expanded)
+            ), expanded: expanded, epoch: layoutEpoch, inputs: inputsVersion)
             shownGeneration = generation
             if settleWatched(Self.watched(watchedIDs, in: messages)) {
                 measure(measuredMessages, width: measuredWidth)
             }
             return
+        } else if let splice = measureSendTail(
+            messages, width: width, isGroup: group, now: now, retrying: retrying, failedAgain: failedAgain,
+            acceptName: acceptName, expanded: expanded, editsShown: editsShown
+        ) {
+            // The user's own new send(s) at the end show in the same frame from a short tail
+            // measure; the whole-window measure still runs off the main thread below and lands
+            // with the same shape (`shownGeneration` stays for that measure so it is never stale).
+            #if DEBUG
+            sendTailMeasuresForTests += 1
+            #endif
+            apply(splice)
         }
         // One at a time: a newer change measures when this one is back (`measureQueued`).
         guard !measureInFlight else {
@@ -1139,7 +1160,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                     self.measureQueued = true
                 } else {
                     self.shownGeneration = generation
-                    self.apply(plan)
+                    self.apply(plan, epoch: epoch, inputs: inputs)
                     // A Retry that settled changes its footer: measured again below. Judged only
                     // while what this measure began with still stands: a Retry's wait that ended
                     // as its rows showed made "Couldn't send" since, and a "Sending" seen before it
@@ -1183,40 +1204,243 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     }
     #endif
 
+    /// Rows measured on the main thread for the user's own new send(s) at the end of `messages`:
+    /// replaces `rows[from...]` in place while the whole-window measure runs off the main thread.
+    private struct TailSplice {
+        /// First index in `rows` replaced (existing tail + any leading separator of its first
+        /// message, plus the brand-new send rows).
+        let from: Int
+        /// First index of the brand-new rows (`rows.count` before the splice), so `.appended`
+        /// rises only the new message(s).
+        let appendedFrom: Int
+        let rows: [ChatRowLayout]
+        let heights: [CGFloat]
+        let freshCount: Int
+        let freshNewest: UUID
+        let freshOwn: UUID
+        let expanded: Set<UUID>
+    }
+
+    /// Either a full measured plan (`ChatRowsPlan`) or a send-tail splice applied in place.
+    private enum ApplyChange {
+        case plan(ChatRowsPlan)
+        case tail(TailSplice)
+    }
+
+    private static func matchesShownMessage(_ row: ChatRowLayout, _ message: ChatMessage) -> Bool {
+        switch row.row {
+        case .bubble(_, let bubble): bubble.message == message
+        case .keyChange(_, let shown): shown == message
+        case .notice(_, let text): message.kind == .notice && text == message.text
+        case .separator: false
+        }
+    }
+
+    /// When `messages` is exactly the user's own new send(s) added at the end of what is already
+    /// shown, measures only the affected tail on the main thread and returns the splice to apply
+    /// before the off-main whole-window measure finishes. Returns nil whenever the change cannot
+    /// be decided cheaply or matched to the whole-window measure's rows.
+    private func measureSendTail(
+        _ messages: [ChatMessage], width: CGFloat, isGroup: Bool, now: Date, retrying: Set<UUID>, failedAgain: Set<UUID>,
+        acceptName: String?, expanded: Set<UUID>, editsShown: Set<UUID>
+    ) -> TailSplice? {
+        guard !sendsInFlight.isEmpty, !messages.isEmpty,
+              layoutEpoch == shownLayoutEpoch, inputsVersion == shownInputsVersion,
+              !menuHoldsRows, coverMovesRunning == 0, rowsAfterMenu == nil,
+              coverMoves.isEmpty, hiddenAnchor == nil, !animateNextLayout else { return nil }
+
+        let limit = FixedChoices.messagesSendTailLimit
+        // Count the brand-new own send(s) at the end: each is in `sendsInFlight`, not yet in
+        // `indexByMessage`, and an ordinary own message (so `lastOwn` moves to the end).
+        var addedCount = 0
+        var addedIDs: Set<UUID> = []
+        var addsHeld = false
+        var scan = messages.count - 1
+        while scan >= 0 {
+            let message = messages[scan]
+            guard sendsInFlight.contains(message.id), indexByMessage[message.id] == nil else { break }
+            guard message.isOwn, message.kind == .message else { return nil }
+            addedCount += 1
+            guard addedCount <= limit else { return nil }
+            addedIDs.insert(message.id)
+            if message.delivery == .waitingForAccept && message.notDeliveredTo.isEmpty { addsHeld = true }
+            scan -= 1
+        }
+        guard addedCount > 0, addedIDs.count == addedCount else { return nil }
+
+        let oldCount = messages.count - addedCount
+        // Every earlier message must already be shown (O(1) count + boundary spot checks; no walk
+        // of the history).
+        guard oldCount == indexByMessage.count else { return nil }
+
+        let tailStart: Int
+        let contextStart: Int
+        let spliceFrom: Int
+        if oldCount == 0 {
+            guard rows.isEmpty else { return nil }
+            tailStart = 0
+            contextStart = 0
+            spliceFrom = 0
+        } else {
+            guard !rows.isEmpty,
+                  let firstMessage = messages.first, rows.first?.id.message == firstMessage.id,
+                  let firstRow = indexByMessage[firstMessage.id], rows.indices.contains(firstRow),
+                  let lastShownRow = rows.last, lastShownRow.id.part == .message,
+                  lastShownRow.id.message == messages[oldCount - 1].id,
+                  indexByMessage[messages[oldCount - 1].id] == rows.count - 1 else { return nil }
+            if oldCount > 2 {
+                let mid = oldCount / 2
+                guard let midRow = indexByMessage[messages[mid].id], midRow > firstRow, midRow < rows.count - 1 else { return nil }
+            }
+
+            // Room for existing messages in the suffix (keeping one context message before
+            // `tailStart` when `tailStart > 0` so `ChatTimeline` sees the exact `previous`).
+            let maxExisting = limit - addedCount - (oldCount > 1 ? 1 : 0)
+            guard maxExisting >= 1 else { return nil }
+            let earliestExisting = max(0, oldCount - maxExisting)
+
+            // Re-measure at least the last shown message (its run-end tail/avatar can change),
+            // plus any nearby message whose `.delivery` or `.waitingForAccept` footer will clear.
+            var start = oldCount - 1
+            if let prevDelivery = lastDeliveryMessage, indexByMessage[prevDelivery] != nil {
+                guard let found = (earliestExisting..<oldCount).reversed().first(where: { messages[$0].id == prevDelivery }) else {
+                    return nil
+                }
+                start = min(start, found)
+            }
+            if addsHeld, let prevHeld = lastHeldLineMessage, indexByMessage[prevHeld] != nil {
+                guard let found = (earliestExisting..<oldCount).reversed().first(where: { messages[$0].id == prevHeld }) else {
+                    return nil
+                }
+                start = min(start, found)
+            }
+            tailStart = start
+            contextStart = max(0, tailStart - 1)
+            guard messages.count - contextStart <= limit else { return nil }
+
+            guard let tailMsgRow = indexByMessage[messages[tailStart].id], rows.indices.contains(tailMsgRow) else { return nil }
+            let hasLeadingSeparator = tailMsgRow > 0
+                && rows[tailMsgRow - 1].id == ChatTimeline.RowID(message: messages[tailStart].id, part: .separator)
+            spliceFrom = hasLeadingSeparator ? tailMsgRow - 1 : tailMsgRow
+
+            // Confirm every message in `contextStart..<oldCount` stands in the same order in `rows`,
+            // and `messages[contextStart]` (whose rows are kept untouched) matches what is shown.
+            var previousRow = -1
+            for index in contextStart..<oldCount {
+                let message = messages[index]
+                guard let rowIndex = indexByMessage[message.id], rows.indices.contains(rowIndex), rowIndex > previousRow else { return nil }
+                if index == contextStart, contextStart < tailStart {
+                    guard rowIndex == spliceFrom - 1, Self.matchesShownMessage(rows[rowIndex], message) else { return nil }
+                }
+                previousRow = rowIndex
+            }
+        }
+
+        let interval = Signposts.signposter.beginInterval(Signposts.messagesMeasure, "tail \(messages.count - tailStart)")
+        defer { Signposts.signposter.endInterval(Signposts.messagesMeasure, interval) }
+
+        let suffix = Array(messages[contextStart..<messages.count])
+        let timeline = ChatTimeline(
+            messages: suffix, isGroup: isGroup, now: now, retrying: retrying, failedAgain: failedAgain, acceptName: acceptName
+        )
+        let firstTailMessage = messages[tailStart].id
+        guard let timelineStart = timeline.rows.firstIndex(where: { $0.id.message == firstTailMessage }) else { return nil }
+        let tailTimelineRows = timeline.rows[timelineStart...]
+
+        // The re-measured existing rows must keep the exact same row ids (including whether
+        // `messages[tailStart]` has a leading separator), and every extra row must belong to the
+        // new send(s). If a leading separator would appear or disappear, skip the fast path.
+        let replacedCount = rows.count - spliceFrom
+        guard tailTimelineRows.count > replacedCount else { return nil }
+        for offset in 0..<replacedCount {
+            let row = tailTimelineRows[tailTimelineRows.index(tailTimelineRows.startIndex, offsetBy: offset)]
+            guard row.id == rows[spliceFrom + offset].id else { return nil }
+        }
+        let appendedSliceStart = tailTimelineRows.index(tailTimelineRows.startIndex, offsetBy: replacedCount)
+        for row in tailTimelineRows[appendedSliceStart...] {
+            guard addedIDs.contains(row.id.message) else { return nil }
+        }
+        guard let newest = messages.last?.id else { return nil }
+
+        let afterBubble = spliceFrom > 0 ? rows[spliceFrom - 1].row.isBubble : false
+        let measured = ChatMeasurer.measureTail(
+            tailTimelineRows, startsAtFirstRow: spliceFrom == 0, afterBubble: afterBubble, width: width, isGroup: isGroup, fonts: fonts,
+            expanded: expanded, editsShown: editsShown, cache: &measureCache, updateCache: !measureInFlight
+        )
+        return TailSplice(
+            from: spliceFrom, appendedFrom: rows.count, rows: measured, heights: measured.map(\.height),
+            freshCount: addedCount, freshNewest: newest, freshOwn: newest, expanded: expanded
+        )
+    }
+
     /// Shows rows measured here and now (a short history, the first rows, rows a menu held): the
     /// plan is worked out on the main thread.
     /// - Parameter expanded: the piles of photos measured open (none known: rows a menu held).
-    private func apply(_ new: [ChatRowLayout], expanded: Set<UUID> = []) {
+    private func apply(_ new: [ChatRowLayout], expanded: Set<UUID> = [], epoch: Int? = nil, inputs: Int? = nil) {
         var plan = ChatRowsPlan.make(old: rows, new: new, basis: rowsVersion)
         #if DEBUG
         if hasShownFirstRows, !worksHere(plan.indexByMessage.count) { longPlansMadeHereForTests += 1 }
         #endif
         plan.expanded = expanded
-        apply(plan)
+        apply(plan, epoch: epoch, inputs: inputs)
+    }
+
+    private func apply(_ plan: ChatRowsPlan, epoch: Int? = nil, inputs: Int? = nil) {
+        apply(.plan(plan), epoch: epoch, inputs: inputs)
+    }
+
+    private func apply(_ splice: TailSplice) {
+        apply(.tail(splice))
     }
 
     /// Shows newly measured rows, keeping what is on screen where it is: rows added at the end
     /// arrive from below (and the view follows them when it follows the newest message), rows
     /// added above leave the view on the same message, and a change in place only updates the rows
     /// on screen. Where the view goes is `place`'s and `mover`'s (`settle`).
-    private func apply(_ plan: ChatRowsPlan) {
-        // Worked out against rows that changed since (a cover put in place): worked out again.
-        var plan = plan
-        if plan.basis != rowsVersion {
-            #if DEBUG
-            if !worksHere(plan.indexByMessage.count) { longPlansMadeHereForTests += 1 }
-            #endif
-            let expanded = plan.expanded
-            plan = ChatRowsPlan.make(old: rows, new: plan.rows, basis: rowsVersion)
-            plan.expanded = expanded
+    private func apply(_ initialChange: ApplyChange, epoch: Int? = nil, inputs: Int? = nil) {
+        let change: ApplyChange
+        let newCount: Int
+        let shape: ChatRowsPlan.Shape
+        let freshCount: Int
+        let freshNewest: UUID?
+        let freshOwn: UUID?
+        let expanded: Set<UUID>
+        let resolvedPlan: ChatRowsPlan?
+        switch initialChange {
+        case .plan(var plan):
+            // Worked out against rows that changed since (a cover put in place): worked out again.
+            if plan.basis != rowsVersion {
+                #if DEBUG
+                if !worksHere(plan.indexByMessage.count) { longPlansMadeHereForTests += 1 }
+                #endif
+                let planExpanded = plan.expanded
+                plan = ChatRowsPlan.make(old: rows, new: plan.rows, basis: rowsVersion)
+                plan.expanded = planExpanded
+            }
+            change = .plan(plan)
+            newCount = plan.rows.count
+            shape = plan.shape
+            freshCount = plan.freshCount
+            freshNewest = plan.freshNewest
+            freshOwn = plan.freshOwn
+            expanded = plan.expanded
+            resolvedPlan = plan
+        case .tail(let splice):
+            change = .tail(splice)
+            newCount = splice.from + splice.rows.count
+            shape = .appended(from: splice.appendedFrom)
+            freshCount = splice.freshCount
+            freshNewest = splice.freshNewest
+            freshOwn = splice.freshOwn
+            expanded = splice.expanded
+            resolvedPlan = nil
         }
-        let new = plan.rows
         #if DEBUG
         // Under the person's hold, the row at the eye must stay where it is through the change.
         let heldRow = hold != nil ? rowAtTheEye() : nil
         defer { if let heldRow { noteHoldDrift(from: heldRow) } }
         #endif
-        let interval = Signposts.signposter.beginInterval(Signposts.messagesApply, "\(new.count)")
+        let interval = Signposts.signposter.beginInterval(Signposts.messagesApply, "\(newCount)")
         #if DEBUG
         let started = ContinuousClock.now
         #endif
@@ -1234,7 +1458,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         // the rows that are there and reloads nothing.
         // While a cover moves no row comes or goes either: a reload would hand its cell to another
         // row and snap the move to its end (Codex round 54); they come when it has ended.
-        if menuHoldsRows || coverMovesRunning > 0, hasShownFirstRows, plan.shape != .same {
+        if let plan = resolvedPlan, menuHoldsRows || coverMovesRunning > 0, hasShownFirstRows, shape != .same {
+            let new = plan.rows
             // Under a move, not a menu: the rows that stay take their change now, inside the
             // move (an edit, Hide Again: carried, `carryMove`); only rows that come or go wait
             // (Codex round 55). A cover's move lasts a moment and comes from a tap: this walk of
@@ -1259,7 +1484,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             Self.swap(&rowsAfterMenu, nil)
             rowsAfterMenuMessages = 0
         }
-        let old = rows
+        let oldFirstRow = rows.first?.id
         // Covers that move with this layout (Hide, Show): only a change in place animates them.
         let moves = coverMoves
         coverMoves = [:]
@@ -1268,7 +1493,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         if hasShownFirstRows { pauseGlide() }
         // A group's faces where they stand now, before the rows change: those that move glide
         // from here (group-seen).
-        let facesBefore = hasShownFirstRows && isGroup ? seenFaces(old) : [:]
+        let facesBefore = hasShownFirstRows && isGroup ? seenFaces(rows) : [:]
         // The rows on screen and how far each top is above the view's: what the eye is on stays
         // put whatever changes above it. The first of them still there after the change holds the
         // place (the top one may be the oldest message, gone as the window slid).
@@ -1277,8 +1502,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         if hasShownFirstRows {
             let top = collectionView.contentOffset.y, bottom = top + collectionView.bounds.height
             if var index = layout.firstIndex(below: top) {
-                while index < old.count, let frame = layout.frame(at: index), frame.minY < bottom {
-                    if old[index].id.part == .message { anchors.append((old[index].id.message, top - frame.minY)) }
+                while index < rows.count, let frame = layout.frame(at: index), frame.minY < bottom {
+                    if rows[index].id.part == .message { anchors.append((rows[index].id.message, top - frame.minY)) }
                     index += 1
                 }
             }
@@ -1288,7 +1513,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         // everything up: the owner's "weird scroll up"). Also when a message arrives in the same
         // change: the new one waits below, under the jump button.
         var pinned: (id: ChatTimeline.RowID, offset: CGFloat)?
-        if let id = hiddenAnchor, plan.freshOwn == nil, hasShownFirstRows, let index = indexByMessage[id], old.indices.contains(index),
+        if let id = hiddenAnchor, freshOwn == nil, hasShownFirstRows, let index = indexByMessage[id], rows.indices.contains(index),
            let frame = layout.frame(at: index) {
             // Where the eye sees it: mid-way through another row's move the drawn place is not
             // the model's yet.
@@ -1300,7 +1525,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                 rowHeight = drawn.frame.height
             }
             if rowTop + rowHeight > top, rowTop < top + collectionView.bounds.height {
-                pinned = (old[index].id, top - rowTop)
+                pinned = (rows[index].id, top - rowTop)
             }
         }
         hiddenAnchor = nil
@@ -1310,13 +1535,13 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         // Someone's message comes in while the message the user just showed or hid stays where
         // it is: the view reads on from there, and Jump to Latest counts it. The user's own
         // message is followed.
-        if pinned != nil, hold == nil, followsNewest, plan.freshNewest != nil, plan.freshOwn == nil { place = .reading }
+        if pinned != nil, hold == nil, followsNewest, freshNewest != nil, freshOwn == nil { place = .reading }
         /// Puts the message the user just showed or hid where the eye saw it; otherwise the first
         /// anchored row still there back where it was. Under the finger the offset is kept as it
         /// is, past an end too (a rubber band): only what changed above moves it.
         func restoreAnchor() {
             let limit = max(0, layout.contentHeight - collectionView.bounds.height)
-            if let pinned, let index = plan.indexByMessage[pinned.id.message], new.indices.contains(index), new[index].id == pinned.id,
+            if let pinned, let index = indexByMessage[pinned.id.message], rows.indices.contains(index), rows[index].id == pinned.id,
                let frame = layout.frame(at: index) {
                 setOffset(Self.pinnedOffset(
                     rowTop: frame.minY, rowHeight: frame.height, offset: pinned.offset, visible: collectionView.bounds.height, limit: limit
@@ -1324,7 +1549,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                 return
             }
             for anchor in anchors {
-                guard let index = plan.indexByMessage[anchor.message], let frame = layout.frame(at: index) else { continue }
+                guard let index = indexByMessage[anchor.message], let frame = layout.frame(at: index) else { continue }
                 let kept = frame.minY + anchor.offset
                 setOffset(userScrolls ? kept : min(limit, max(0, kept)))
                 return
@@ -1332,37 +1557,77 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         }
         /// The view where `place` and `mover` say: following and free, at the newest message;
         /// otherwise the row under the eye stays put. A message the user just showed or hid stays
-        /// where the eye saw it, at the end too; left above the end, the view reads on from there.
+        /// where the eye saw it, at the end too; still near the end, the view settles to the newest
+        /// message so it stays following; left above the end, the view reads on from there.
         func settle() {
             if mayMove, followsNewest, pinned == nil { return setOffset(followOffset()) }
             restoreAnchor()
-            if pinned != nil, mayMove, followsNewest, !isNearEnd { place = .reading }
+            if pinned != nil, mayMove, followsNewest {
+                if isNearEnd { setOffset(followOffset()) } else { place = .reading }
+            }
         }
-        Self.swap(&rows, new)
-        rowsVersion += 1
+        switch change {
+        case .plan(let plan):
+            Self.swap(&rows, plan.rows)
+            rowsVersion += 1
+            // Accept worked once the engine shows its row settled: the haptic says so then.
+            if keyAccepts.confirm(plan.keyChanges) {
+                Haptic.success.play(in: view)
+            }
+            indexByMessage = plan.indexByMessage
+            // The messages that move, worked out with the rows (off the main thread in a long
+            // history): only those on screen are watched, so a message coming in costs the rows in
+            // view here, not every photo still on its way (Codex review on 4e1ca7328).
+            moving = plan.moving
+            lastDeliveryMessage = plan.lastDeliveryMessage
+            lastHeldLineMessage = plan.lastHeldLineMessage
+            if let epoch { shownLayoutEpoch = epoch }
+            if let inputs { shownInputsVersion = inputs }
+        case .tail(let splice):
+            for index in splice.from..<rows.count {
+                guard rows[index].id.part == .message else { continue }
+                let id = rows[index].id.message
+                indexByMessage.removeValue(forKey: id)
+                moving.remove(id)
+                if lastDeliveryMessage == id { lastDeliveryMessage = nil }
+                if lastHeldLineMessage == id { lastHeldLineMessage = nil }
+            }
+            rows.removeSubrange(splice.from..<rows.count)
+            rows.append(contentsOf: splice.rows)
+            for (offset, row) in splice.rows.enumerated() {
+                let index = splice.from + offset
+                if row.id.part == .message { indexByMessage[row.id.message] = index }
+                if case .bubble(_, let bubble) = row.row {
+                    if Self.moves(bubble.message) { moving.insert(bubble.message.id) }
+                    switch bubble.status {
+                    case .delivery: lastDeliveryMessage = bubble.message.id
+                    case .waitingForAccept(_, showsLine: true): lastHeldLineMessage = bubble.message.id
+                    default: break
+                    }
+                }
+            }
+            rowsVersion += 1
+        }
         // The rows' places before this change serve only this change's own move.
         defer { layout.forgetBefore() }
-        // Accept worked once the engine shows its row settled: the haptic says so then.
-        if keyAccepts.confirm(plan.keyChanges) {
-            Haptic.success.play(in: view)
-        }
-        indexByMessage = plan.indexByMessage
-        // The messages that move, worked out with the rows (off the main thread in a long
-        // history): only those on screen are watched, so a message coming in costs the rows in
-        // view here, not every photo still on its way (Codex review on 4e1ca7328).
-        moving = plan.moving
         watchVisibleTransfers()
         // Messages that came in below what stayed (a send, someone's, the user's own from another
         // device), wherever the rows put them (an earlier page comes in above the first kept row).
-        if hasShownFirstRows, let newest = plan.freshNewest {
-            arrived(plan.freshCount, newest: newest, own: plan.freshOwn)
+        if hasShownFirstRows, let newest = freshNewest {
+            arrived(freshCount, newest: newest, own: freshOwn)
         }
         // Whether the view follows the newest message with nothing else moving it.
         let follows = mayMove && followsNewest
         let width = measuredWidth
-        /// The rows' heights and tops, worked out with the plan.
+        /// The rows' heights and tops, worked out with the plan (or spliced in place for a send's
+        /// tail).
         func setRowsLayout() {
-            layout.setLayout(heights: plan.heights, tops: plan.tops, rowsHeight: plan.rowsHeight, width: width)
+            switch change {
+            case .plan(let plan):
+                layout.setLayout(heights: plan.heights, tops: plan.tops, rowsHeight: plan.rowsHeight, width: width)
+            case .tail(let splice):
+                layout.replaceTail(from: splice.from, heights: splice.heights, width: width)
+            }
         }
 
         if !hasShownFirstRows {
@@ -1383,7 +1648,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                 Signposts.signposter.endInterval(Signposts.messagesOpenConversation, openInterval)
                 self.openInterval = nil
             }
-        } else if plan.shape == .same {
+        } else if let plan = resolvedPlan, shape == .same {
             setRowsLayout()
             // Rows that changed shape (a cover closing or opening) in cells UIKit keeps off
             // screen take the new one before a scroll brings them back (`reconfigureKept`).
@@ -1466,6 +1731,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                     // leaving one: the message drawn twice (Hide Again, Duo inner screen).
                     settle()
                     self.collectionView.layoutIfNeeded()
+                    if self.mayMove, self.followsNewest { self.setOffset(self.followOffset()) }
                     for cell in rowsMoving { cell.settleCover() }
                     // Cells the scroll brought in are there before the faces wait in them.
                     if glide != nil { self.collectionView.layoutIfNeeded() }
@@ -1501,9 +1767,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                 settle()
                 reconfigureVisible()
             }
-        } else if case .appended(let from) = plan.shape {
+        } else if case .appended(let from) = shape {
             // Appended: new messages at the end.
-            let added = (from..<new.count).map { IndexPath(item: $0, section: 0) }
+            let added = (from..<rows.count).map { IndexPath(item: $0, section: 0) }
             // No batch update: the rows are placed at once, then what is on screen glides from
             // where it was and the new rows rise in from the composer. (UIKit's own insert
             // animation left rows behind when a reload followed it within the same moment, as
@@ -1511,7 +1777,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             let before = collectionView.contentOffset.y
             // The bubble ended a moment ago and someone's message is here: it becomes the message.
             let senders = Set(added.compactMap { index -> UUID? in
-                if case .bubble(_, let bubble) = new[index.item].row, !bubble.message.isOwn { bubble.message.sender.id } else { nil }
+                if case .bubble(_, let bubble) = rows[index.item].row, !bubble.message.isOwn { bubble.message.sender.id } else { nil }
             })
             // Its typing ended just before (the usual order), or everyone still shown as typing
             // is who just wrote (the message came first).
@@ -1628,11 +1894,11 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         checkFollow("rows")
         lastSeenDistance = distanceFromEnd
         endSendIntervalIfShown()
-        if let earlierInterval, plan.firstRow != old.first?.id {
+        if let earlierInterval, rows.first?.id != oldFirstRow {
             self.earlierInterval = nil
             Signposts.signposter.endInterval(Signposts.messagesLoadEarlier, earlierInterval)
         }
-        shownExpanded = plan.expanded
+        shownExpanded = expanded
         // Under a still finger nothing moves the history: an animation of the offset UIKit runs
         // after the change stops where it is (the busy group at 073293dc2: after each change of
         // rows under a still press, UIKit's scroll animation moved the offset 1 to 22 pt a frame,
@@ -2870,7 +3136,13 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         let sent = model.send(text: body, mentions: mentions, card: card, replyingTo: replyingTo?.id, in: conversationID)
         sendsInFlight.insert(sent)
         followSend(sent)
-        if hiddenVisit.mayShow || hiddenVisit.showsAny || hidesMedia { hiddenVisit.sent([sent]) }
+        if hiddenVisit.mayShow || hiddenVisit.showsAny || hidesMedia {
+            // `sentHere` governs only the new send itself (never an already-shown row), so keep
+            // `shownInputsVersion` aligned when no earlier input change is still unmeasured.
+            let synced = shownInputsVersion == inputsVersion
+            hiddenVisit.sent([sent])
+            if synced { shownInputsVersion = inputsVersion }
+        }
         replyingTo = nil
         composer.clearContext()
         composer.reset()
@@ -2931,7 +3203,11 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         let ids = model.send(text: message.text, mentions: message.mentions, attachments: attachments, replyingTo: replyingTo?.id, in: conversationID)
         sendsInFlight.formUnion(ids)
         if let last = ids.last { followSend(last) }
-        if hiddenVisit.mayShow || hiddenVisit.showsAny || hidesMedia { hiddenVisit.sent(ids) }
+        if hiddenVisit.mayShow || hiddenVisit.showsAny || hidesMedia {
+            let synced = shownInputsVersion == inputsVersion
+            hiddenVisit.sent(ids)
+            if synced { shownInputsVersion = inputsVersion }
+        }
         replyingTo = nil
         composer.clearContext()
         composer.reset()

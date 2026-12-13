@@ -2624,6 +2624,133 @@ import UIKit
             "n=\(count): unexpected trailing rows after the window measure settled"
         )
     }
+
+    /// The send-tail fast path produces the exact same row ids, kinds and heights as the
+    /// whole-window off-main measure that follows it, with zero offset shift when the window's
+    /// measure lands — both for a send continuing the last run and for a send starting a new
+    /// day/time group past `FixedChoices.messagesTimeBreakSeconds`.
+    @Test(.timeLimit(.minutes(1)))
+    func theSentMessagesFastRowsMatchTheWindowsMeasure() async throws {
+        typealias TailRow = (id: ChatTimeline.RowID, kind: String, height: CGFloat)
+        func kind(of row: ChatTimeline.Row) -> String {
+            switch row {
+            case .separator: "separator"
+            case .notice: "notice"
+            case .bubble: "bubble"
+            case .keyChange: "keyChange"
+            }
+        }
+        func tailSnapshot(in controller: ConversationViewController, from start: Int) throws -> [TailRow] {
+            try (start..<controller.rows.count).map { index in
+                let row = controller.rows[index]
+                let frame = try #require(controller.layout.frame(at: index))
+                #expect(abs(frame.height - row.height) < 0.01, "layout frame height \(frame.height) disagreed with row height \(row.height) at \(index)")
+                return (id: row.id, kind: kind(of: row.row), height: row.height)
+            }
+        }
+
+        for startsNewGroup in [false, true] {
+            let label = startsNewGroup ? "newGroup" : "sameRun"
+            var messages = history(60)
+            // Message 59 is the user's own: give it a `.delivered` footer so the send must clear
+            // its footer and update its run-end state identically in both paths.
+            messages[59].delivery = .delivered
+            if startsNewGroup {
+                // Strictly older than `FixedChoices.messagesTimeBreakSeconds` before any `Date()`
+                // a send creates, so `ChatTimeline` inserts a time/day separator for the send.
+                let base = min(Date(), MessagesFixtureModel.referenceNow)
+                let lastDate = base.addingTimeInterval(-(FixedChoices.messagesTimeBreakSeconds + 600))
+                for index in messages.indices {
+                    messages[index].date = lastDate.addingTimeInterval(-90 * Double(messages.count - 1 - index))
+                }
+            } else {
+                // Past `Date()` and the fixture clock, and away from midnight, so
+                // `MessagesFixtureModel.send`'s `max(Date(), newest + 1)` lands 1 s after
+                // `messages[59]` on the same day.
+                var anchor = max(Date(), MessagesFixtureModel.referenceNow).addingTimeInterval(300)
+                if !Calendar.current.isDate(anchor, inSameDayAs: anchor.addingTimeInterval(60)) {
+                    anchor = anchor.addingTimeInterval(120)
+                }
+                for index in messages.indices {
+                    messages[index].date = anchor.addingTimeInterval(-30 * Double(messages.count - 1 - index))
+                }
+            }
+            let lastBeforeID = messages[59].id
+
+            let screen = try await open(messages)
+            let controller = screen.controller
+            try await settle(screen) {
+                !$0.controller.measureInFlight && $0.controller.indexByMessage[messages[0].id] != nil
+            }
+            let tailMeasuresBefore = controller.sendTailMeasuresForTests
+
+            // Hold the off-main whole-window measure until after the fast rows are recorded.
+            let gate = MeasureGate()
+            controller.measureBarrierForTests = { await gate.hold() }
+            defer {
+                gate.release()
+                controller.measureBarrierForTests = nil
+            }
+
+            let sentID = try #require(send(screen, startsNewGroup ? "Catching up later" : "Right behind you"))
+            await gate.untilReached()
+            controller.view.layoutIfNeeded()
+
+            #expect(
+                controller.sendTailMeasuresForTests == tailMeasuresBefore + 1,
+                "\(label): expected the send-tail fast path to run once before the window measure"
+            )
+            let tailStart = try #require(controller.indexByMessage[lastBeforeID])
+            try #require(controller.indexByMessage[sentID] != nil, "\(label): sent message did not show before the gate opened")
+            let fastTail = try tailSnapshot(in: controller, from: tailStart)
+            let hasSentSeparator = fastTail.contains {
+                $0.id == ChatTimeline.RowID(message: sentID, part: .separator) && $0.kind == "separator"
+            }
+            #expect(
+                hasSentSeparator == startsNewGroup,
+                "\(label): expected separator=\(startsNewGroup) for the sent message, got \(fastTail.map { "\($0.id.part):\($0.kind)" })"
+            )
+
+            let offsetBeforeGate = screen.list.contentOffset.y
+            var windowApplies = 0
+            var maxOffsetShift: CGFloat = 0
+            controller.onRowsShownForTests = { controller in
+                windowApplies += 1
+                maxOffsetShift = max(maxOffsetShift, abs(controller.collectionView.contentOffset.y - offsetBeforeGate))
+            }
+            defer { controller.onRowsShownForTests = nil }
+
+            gate.release()
+            controller.measureBarrierForTests = nil
+            try await settle(screen) {
+                !$0.controller.measureInFlight
+                    && !$0.controller.measureQueuedForTests
+                    && $0.controller.rows.last?.id.message == sentID
+            }
+
+            #expect(windowApplies >= 1, "\(label): whole-window off-main measure never applied")
+            #expect(
+                maxOffsetShift < 0.01,
+                "\(label): offset shifted by \(maxOffsetShift) pt when the window measure applied"
+            )
+            #expect(
+                abs(screen.list.contentOffset.y - offsetBeforeGate) < 0.01,
+                "\(label): final offset \(screen.list.contentOffset.y) differed from fast-path offset \(offsetBeforeGate)"
+            )
+            let settledTailStart = try #require(controller.indexByMessage[lastBeforeID])
+            #expect(settledTailStart == tailStart, "\(label): tail start moved from \(tailStart) to \(settledTailStart)")
+            let windowTail = try tailSnapshot(in: controller, from: settledTailStart)
+            #expect(
+                windowTail.count == fastTail.count,
+                "\(label): fast-path tail count \(fastTail.count) disagreed with whole-window count \(windowTail.count)"
+            )
+            for (offset, (fast, full)) in zip(fastTail, windowTail).enumerated() {
+                #expect(fast.id == full.id, "\(label)[\(offset)]: fast id \(fast.id) != window id \(full.id)")
+                #expect(fast.kind == full.kind, "\(label)[\(offset)]: fast kind \(fast.kind) != window kind \(full.kind)")
+                #expect(fast.height == full.height, "\(label)[\(offset)]: fast height \(fast.height) != window height \(full.height)")
+            }
+        }
+    }
 }
 
 @MainActor

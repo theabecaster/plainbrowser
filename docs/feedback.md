@@ -44,6 +44,20 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   the real-finger UI checks stop on drag and skip frames whose rows changed; the throw and
   replacement-glide package tests drive UIKit's delegate calls instead of a real deceleration.
 
+- **Messages: a send under Hide Media costs more with history (lead, chat-send-scroll, 2026-12-13,
+  perf follow-up for the hidden-visit-index lane):** `aSendShowsUnderHideMedia` on test Mac 1
+  (d86da70b7): 16.55 ms of main-thread CPU per send at 60 messages, 68.90 ms at 3,000 (4.16x).
+  Under Hide Media `HiddenVisit.touches` is always true, so `hiddenModelChanged` walks the whole
+  loaded history on every change (covers, header word, rehidden check). Without Hide Media the send
+  is flat (14.30 vs 15.61 ms). Fix with the hidden-visit index: answer "anything hidden or carrying
+  media here" without the walk. Picked up by the end-of-plan perf loop.
+
+- **Messages: smaller chat-send-scroll review points (Codex round 2 on 73ed6d045..510b4bb73,
+  2026-12-13, polish):** MessagesAdapterTests count the visible/typing calls to the service but do
+  not assert the exact number when two screens show one chat; and a lease that is no longer active
+  (its screen gone without `endLease`) can keep the thread from trimming earlier pages until the
+  thread goes. Assert the exact calls; let an orphaned lease expire with its screen.
+
 - **Site Comments: empty-page paging budget stops before a visible page (lead, comment-mentions
   review round 55, 2026-12-12):** Automatic top-level paging stops after its page budget when the
   first seven pages contain only blocked authors and a later page holds a visible comment, so the

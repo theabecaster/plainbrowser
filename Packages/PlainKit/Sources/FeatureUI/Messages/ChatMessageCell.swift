@@ -1363,6 +1363,25 @@ final class ChatCollectionLayout: UICollectionViewLayout {
         invalidateLayout()
     }
 
+    /// Replaces heights and tops from `start` to the end in place (a send's tail on the main
+    /// thread): nothing before `start` is walked or copied.
+    func replaceTail(from start: Int, heights tailHeights: [CGFloat], width: CGFloat) {
+        forgetBefore()
+        let clamped = min(max(0, start), heights.count)
+        var y: CGFloat = clamped == 0 ? 0 : (clamped < tops.count ? tops[clamped] : rowsHeight)
+        heights.removeSubrange(clamped..<heights.count)
+        tops.removeSubrange(clamped..<tops.count)
+        for height in tailHeights {
+            tops.append(y)
+            heights.append(height)
+            y += height
+        }
+        self.width = width
+        rowsHeight = y
+        total = y + footer + Self.bottomPadding
+        invalidateLayout()
+    }
+
     /// The first row whose bottom is past `y` (binary search), or nil past the last row.
     func firstIndex(below y: CGFloat) -> Int? {
         guard !heights.isEmpty else { return nil }

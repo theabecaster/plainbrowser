@@ -496,11 +496,12 @@ nonisolated enum ChatMeasurer {
         if cache.width != width || cache.category != fonts.category || cache.isGroup != isGroup {
             cache = ChatMeasureCache(width: width, category: fonts.category, isGroup: isGroup)
         }
-        var kept = [ChatMeasureCache.Key: ChatRowLayout](minimumCapacity: rows.count)
+        let capacity = rows.count + FixedChoices.messagesSendTailLimit * 2
+        var kept = [ChatMeasureCache.Key: ChatRowLayout](minimumCapacity: capacity)
         var misses = 0
         var previousWasBubble = false
         var layouts = [ChatRowLayout]()
-        layouts.reserveCapacity(rows.count)
+        layouts.reserveCapacity(capacity)
         for (index, row) in rows.enumerated() {
             let key = ChatMeasureCache.Key(
                 row: row, isFirst: index == 0, afterBubble: previousWasBubble,
@@ -522,6 +523,43 @@ nonisolated enum ChatMeasurer {
         }
         cache.layouts = kept
         cache.misses = misses
+        return layouts
+    }
+
+    /// Measures a tail slice of rows starting after an already-measured prefix, reusing `cache`
+    /// without rebuilding it (a send's own tail on the main thread). When `updateCache` is true
+    /// (no off-main measure shares `cache`), newly measured rows are stored in place so the
+    /// whole-window measure that follows hits them.
+    static func measureTail(
+        _ rows: ArraySlice<ChatTimeline.Row>, startsAtFirstRow: Bool, afterBubble: Bool, width: CGFloat, isGroup: Bool, fonts: ChatFonts,
+        expanded: Set<UUID> = [], editsShown: Set<UUID> = [], cache: inout ChatMeasureCache, updateCache: Bool
+    ) -> [ChatRowLayout] {
+        let cacheMatches = cache.width == width && cache.category == fonts.category && cache.isGroup == isGroup
+        var previousWasBubble = afterBubble
+        var isFirst = startsAtFirstRow
+        var layouts = [ChatRowLayout]()
+        layouts.reserveCapacity(rows.count)
+        for row in rows {
+            let key = ChatMeasureCache.Key(
+                row: row, isFirst: isFirst, afterBubble: previousWasBubble,
+                expanded: row.messageID.map(expanded.contains) ?? false, editsShown: row.messageID.map(editsShown.contains) ?? false
+            )
+            let layout: ChatRowLayout
+            if cacheMatches, let known = cache.layouts[key] {
+                layout = known
+            } else {
+                layout = measure(
+                    row, isFirst: key.isFirst, afterBubble: key.afterBubble, width: width, isGroup: isGroup, fonts: fonts,
+                    expanded: key.expanded, editsShown: key.editsShown
+                )
+                if cacheMatches, updateCache {
+                    cache.layouts[key] = layout
+                }
+            }
+            layouts.append(layout)
+            isFirst = false
+            previousWasBubble = row.isBubble
+        }
         return layouts
     }
 

@@ -22,7 +22,8 @@ extension Signposts {
     public static let messagesOpenConversation: StaticString = "messages.openConversation"
     /// Event: a conversation left (Back, the edge swipe).
     public static let messagesLeaveConversation: StaticString = "messages.leaveConversation"
-    /// Interval: one window of a conversation measured off the main thread (message: the count).
+    /// Interval: one window of a conversation measured off the main thread (message: the count),
+    /// or a send's tail measured on the main thread ("tail N").
     public static let messagesMeasure: StaticString = "messages.measure"
     /// Interval: measured rows shown on the main thread (message: the row count): the diff, the
     /// layout's heights, the cells. What one arrival, a send or an earlier page costs a frame.

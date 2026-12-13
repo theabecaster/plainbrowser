@@ -127,8 +127,10 @@ extension ConversationViewController {
             rowsAfterMenu = held
         }
         if !changed.isEmpty {
-            // A plan worked out against the rows before their covers is worked out again.
+            // A plan worked out against the rows before their covers is worked out again, and the
+            // send-tail fast path waits until the replacement measure lands.
             rowsVersion += 1
+            shownInputsVersion = -1
             reconfigureVisible()
             // A cell UIKit keeps off screen covers too, so no scroll brings the message back.
             reconfigureKept(changed)

@@ -1,4 +1,5 @@
 #if os(iOS)
+import BrowserCore
 import CoreGraphics
 import Foundation
 
@@ -50,20 +51,36 @@ nonisolated struct ChatRowsPlan: @unchecked Sendable {
     var expanded: Set<UUID> = []
     /// The first and last row ids, for the earlier page's signpost.
     var firstRow: ChatTimeline.RowID?
+    /// The message currently showing a `.delivery` footer (`ChatTimeline.Status.delivery`), if any:
+    /// a new own send clears it, so the send-tail fast path includes it when nearby.
+    var lastDeliveryMessage: UUID?
+    /// The message currently showing a `.waitingForAccept` line (`showsLine == true`), if any: a
+    /// new held send clears its line, so the send-tail fast path includes it when nearby.
+    var lastHeldLineMessage: UUID?
 
     /// Works out the plan for showing `new` where `old` shows now.
     static func make(old: [ChatRowLayout], new: [ChatRowLayout], basis: Int) -> ChatRowsPlan {
+        let capacity = new.count + FixedChoices.messagesSendTailLimit * 2
         var heights: [CGFloat] = []
-        heights.reserveCapacity(new.count)
+        heights.reserveCapacity(capacity)
         var tops: [CGFloat] = []
-        tops.reserveCapacity(new.count)
+        tops.reserveCapacity(capacity)
         var y: CGFloat = 0
         var index: [UUID: Int] = [:]
-        index.reserveCapacity(new.count)
+        index.reserveCapacity(capacity)
         var keyChanges: [UUID: Bool] = [:]
         var moving: Set<UUID> = []
+        var lastDeliveryMessage: UUID?
+        var lastHeldLineMessage: UUID?
         for (i, row) in new.enumerated() {
-            if case .bubble(_, let bubble) = row.row, ConversationViewController.moves(bubble.message) { moving.insert(bubble.message.id) }
+            if case .bubble(_, let bubble) = row.row {
+                if ConversationViewController.moves(bubble.message) { moving.insert(bubble.message.id) }
+                switch bubble.status {
+                case .delivery: lastDeliveryMessage = bubble.message.id
+                case .waitingForAccept(_, showsLine: true): lastHeldLineMessage = bubble.message.id
+                default: break
+                }
+            }
             tops.append(y)
             heights.append(row.height)
             y += row.height
@@ -72,7 +89,8 @@ nonisolated struct ChatRowsPlan: @unchecked Sendable {
         }
         var plan = ChatRowsPlan(
             rows: new, heights: heights, tops: tops, rowsHeight: y, indexByMessage: index, basis: basis, shape: .other,
-            keyChanges: keyChanges, moving: moving, firstRow: new.first?.id
+            keyChanges: keyChanges, moving: moving, firstRow: new.first?.id,
+            lastDeliveryMessage: lastDeliveryMessage, lastHeldLineMessage: lastHeldLineMessage
         )
         let sameIDs = old.count == new.count && zip(old, new).allSatisfy { $0.id == $1.id }
         if sameIDs {

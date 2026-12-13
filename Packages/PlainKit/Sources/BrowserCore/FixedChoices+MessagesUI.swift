@@ -118,6 +118,13 @@ extension FixedChoices {
     /// so every arrival measures off the main thread; the first rows on open still measure on it,
     /// `messagesMeasureWindow`.
     public static let messagesMeasureOnMainLimit = 0
+    /// Most messages in the trailing suffix measured on the main thread when the user sends
+    /// (`ConversationViewController.measureSendTail`), so the user's own bubble shows in the same
+    /// frame at any history size while keeping main-thread work bounded and flat in history size
+    /// (lead, 2026-12-13). Twelve covers a send (or a full attachment batch), the last shown
+    /// message (and any nearby own footer that clears), and one message of grouping/separator
+    /// context before them.
+    public static let messagesSendTailLimit = 12
     /// A tap on a quote of a message older than what is loaded reads back this many pages
     /// (`MessagesThread.pageSize` each, about 600 messages) looking for it before it says the
     /// original is not available: weeks of a busy chat, without reading a whole history.

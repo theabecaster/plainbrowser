@@ -833,6 +833,8 @@ import Testing
         private let log: OrderLog
         private let watchedChatOpenKey: String
         private let watchedChatOpenLabel: String
+        private let lock = NSLock()
+        private var chatOpenedAtSignOut: Bool?
 
         init(
             base: FakeFactsSource,
@@ -844,6 +846,16 @@ import Testing
             self.log = log
             self.watchedChatOpenKey = watchedChatOpenKey
             self.watchedChatOpenLabel = watchedChatOpenLabel
+        }
+
+        var watchedChatOpenedAtSignOut: Bool? {
+            lock.lock(); defer { lock.unlock() }
+            return chatOpenedAtSignOut
+        }
+
+        private func recordChatOpenedAtSignOut(_ value: Bool) {
+            lock.lock(); defer { lock.unlock() }
+            chatOpenedAtSignOut = value
         }
 
         func snapshot() async -> CountdownFactsSnapshot {
@@ -859,6 +871,9 @@ import Testing
         }
 
         func setSignOutOpen(for accountTag: String) async throws {
+            // Capture `watchedChatOpenKey.chatOpened` as Sign Out begins (before Sign Out removes
+            // the delivered row and erases account local state per lead ruling A).
+            recordChatOpenedAtSignOut(base.localState(for: watchedChatOpenKey).chatOpened)
             log.append("signOut:\(accountTag)")
             try await base.setSignOutOpen(for: accountTag)
         }
@@ -1124,16 +1139,32 @@ import Testing
         #expect(baseFacts.currentSnapshot().signOutOpenForAccountTag == nil)
         #expect(baseFacts.localState(for: "k2").chatOpened == false)
 
+        // Hold background passes across the replay-to-sign-out handoff so a pass scheduled by
+        // `hide:k1` / `chatOpen:c2` cannot remove `k2`'s row and clear `k2.chatOpened` before
+        // `setSignOutOpen` runs and captures it.
+        await runner.setPassesHeld(true)
+
         // Release #1 and wait for the serialized replay + live sign-out to complete.
         releaseFirst.yield()
         releaseFirst.finish()
         let signOutTaskRaw = await ben.engine.lastCountdownSignOutTask
         let signOutTask = try #require(signOutTaskRaw)
         await signOutTask.value
+        await runner.setPassesHeld(false)
         await runner.waitUntilIdle()
 
         #expect(orderLog.snapshot() == ["hide:k1", "chatOpen:c2", "signOut:acctA"])
-        #expect(baseFacts.localState(for: "k2").chatOpened == true)
+        // Ordering proof: buffered `chatOpen(c2)` had already marked `k2.chatOpened == true` at
+        // the moment live `signOut(acctA)` began.
+        #expect(recordingFacts.watchedChatOpenedAtSignOut == true)
+        // Lead ruling A (2026-12-13: nothing about the account survives Sign Out on the device)
+        // and `CountdownEffects.reconciled` (`CountdownEffects.swift:1010-1013`): once Sign Out
+        // removes `k2`'s delivered row and completes, `k2`'s row/card local state is cleared.
+        #expect(baseFacts.localState(for: "k2").chatOpened == false)
+        #expect(baseFacts.localState(for: "k2").seenCardIDs.isEmpty)
+        #expect(baseFacts.localState(for: "k2").seenDrainByCardID.isEmpty)
+        #expect(baseFacts.currentSnapshot().signedInAccountTag == nil)
+        #expect(baseFacts.currentSnapshot().signOutOpenForAccountTag == nil)
         #expect(notifications.pendingSnapshot().isEmpty)
         #expect(notifications.deliveredSnapshot().isEmpty)
         #expect(activityKit.liveSnapshot().isEmpty)

@@ -250,16 +250,75 @@ import Testing
     /// L2 r1 F2: `mapPhoneAsOtherAccount` keeps R's foreign App Group record, open sign-out,
     /// pending request, delivered row, and live cards alongside `"other"`'s own real held fold and
     /// local state on the SAME key `mainKey`, so any leak or same-key collision fails immediately.
+    ///
+    /// Reachability rule (`Model/Reducer.swift:418-419, 697-712, 1421-1428`; `Model/Effects.swift:247`):
+    /// in the executable model, `.signOut` is only enabled while `account == .r && !signOutOpen` and
+    /// `.signOutFinish` atomically clears `record = nil`, `account = .none`, and `signOutOpen = false`
+    /// before `.signIn(_, .other)` is enabled, so `account == .other && signOutOpen == true` is
+    /// unreachable. Build the full five-artifact state via a reachable `Explorer.drive` prefix instead
+    /// of hand-mutating unreachable fields, then run both the full differential check on the reachable
+    /// model state and `checkOtherAccountIsolation` under `"other"` on the same key.
     @Test("L2 r1 F2: other-account isolation preserves foreign record, open sign-out, and second-account state")
-    func otherAccountMappingKeepsForeignArtifactsAndRealSecondAccountState() {
+    func otherAccountMappingKeepsForeignArtifactsAndRealSecondAccountState() throws {
         var cfg = Config()
         cfg.strayStart = true
         cfg.budget = ExplorerTests.walkBudget
-        let (_, seed, _) = Explorer.seeds(cfg)[2] // "p0 in": armed reminder + live local card + App Group record
+        let (_, seed, seedPrefix) = Explorer.seeds(cfg)[2] // "p0 in": armed reminder + live local card + App Group record
+
+        // Reachable walk prefix producing all five foreign R artifacts on p0 simultaneously:
+        // 1. Sample skew -1 at t=1 and tick to t=2 so p0 starts a replace (`.remRemove` -> `.remAdd`).
+        // 2. Open `.signOut(0)` right before the chained `.remAdd` submits its `.add`, then `.crash(0)`
+        //    so the orphaned `[.remove, .add]` remain queued in `nCalls` (`removalsOut == 1`).
+        // 3. Tick to t=3 and `.fire(0)` the old request under R1(1) (`deliveredRow == .full`), then
+        //    apply both orphaned `nCalls` (`.remove` then `.add`) so p0 holds a pending request, a
+        //    delivered row, an open sign-out, R's App Group record, and R's live local card at once.
+        let goals: [Explorer.Goal] = [
+            .event(.tick),
+            .event(.sample(0, -1)),
+            .event(.tick),
+            .event(.appStep(0)),
+            .event(.appStep(0)),
+            .event(.appStep(0)),
+            .event(.signOut(0)),
+            .event(.appStep(0)),
+            .event(.crash(0)),
+            .event(.tick),
+            .event(.fire(0)),
+            .event(.nApply(0)),
+            .event(.nApply(0)),
+        ]
+
         var w = seed
-        w.phones[0].account = .other
-        w.phones[0].signOutOpen = true
-        w.phones[0].deliveredRow = .full
+        var trace = seedPrefix
+        var step = 0
+        var cov = Coverage()
+        var stats = Stats()
+        var mismatch: Mismatch?
+        var report = Report(name: "F2-other-account")
+
+        let drove = Explorer.drive(&w, cfg, goals: goals, cov: &cov, label: "F2-other-account") { hook in
+            let ok = observePrefixHook(
+                hook, cfg: cfg, label: "F2-other-account", checkTolerance: true,
+                step: &step, trace: &trace, mismatch: &mismatch, stats: &stats
+            )
+            if ok, case .after(let updated, _) = hook {
+                Explorer.check(updated, cfg, trace, eventual: false, into: &report)
+            }
+            return ok
+        }
+        #expect(drove)
+        #expect(mismatch == nil, "\(mismatch?.description ?? "")")
+        Explorer.check(w, cfg, trace, eventual: true, into: &report)
+        #expect(report.failures.isEmpty, "\(report)")
+
+        // Confirm the reachable state holds all five R artifacts simultaneously.
+        let ph = w.phones[0]
+        #expect(ph.account == .r)
+        #expect(ph.signOutOpen == true)
+        #expect(ph.record != nil)
+        #expect(ph.request != nil && w.pending(0))
+        #expect(ph.deliveredRow == .full)
+        #expect(!ph.cards.isEmpty)
 
         let otherBundle = ProductMapping.mapPhoneAsOtherAccount(w, phone: 0, cfg)
         #expect(otherBundle.ctx.signedInAccountTag == ProductMapping.accountTagOther)
@@ -272,12 +331,76 @@ import Testing
         #expect(otherBundle.main.fold?.label == "OtherL")
         #expect(otherBundle.main.fold?.held == true)
 
-        var stats = Stats()
-        let mismatch = compareState(
-            w, phone: 0, cfg: cfg, label: "F2-other-account", rngSeed: 0,
-            walkIndex: 0, stepIndex: 0, trace: [], checkTolerance: false, stats: &stats
+        // With `"other"` signed in while R's sign-out is open, `effectWork(.pass, .pending)` must
+        // skip R's open-sign-out branch and remove the foreign delivered row first via `reminderStep`.
+        let cardOrder = ph.cards.map(\.id)
+        let clockShift = w.now(0).map { $0 - w.server.now } ?? 0
+        let otherPassWork = ProductMapping.productEffectWork(
+            otherBundle, scope: .pass, reach: .pending, cardOrder: cardOrder, clockShift: clockShift
         )
+        #expect(otherPassWork == .rowRemove(rule: CountdownEffectsRule.signOutRowRemoved))
+
+        // Full model-vs-product comparison on the reachable state, plus explicit multi-account
+        // isolation checks under `"other"` on the same key (both with and without foreign signOutOpen).
+        let stateMismatch = compareState(
+            w, phone: 0, cfg: cfg, label: "F2-other-account", rngSeed: 0,
+            walkIndex: 0, stepIndex: step, trace: trace, checkTolerance: true, stats: &stats
+        )
+        #expect(stateMismatch == nil, "\(stateMismatch?.description ?? "")")
+
+        func checkIsolation(_ state: World, label: String, stepIndex: Int, trace: [Ev]) {
+            let cards = state.phones[0].cards.map(\.id)
+            func makeFail(_ check: String, _ model: String, _ product: String) -> Mismatch {
+                Mismatch(
+                    walkLabel: label, rngSeed: 0, walkIndex: 0, stepIndex: stepIndex,
+                    phone: 0, check: check, modelOutput: model, productOutput: product, trace: trace
+                )
+            }
+            for foreignSignOutOpen in [false, true] {
+                let m = checkOtherAccountIsolation(
+                    state, phone: 0, cfg: cfg, cardOrder: cards,
+                    foreignSignOutOpen: foreignSignOutOpen, fail: makeFail
+                )
+                #expect(m == nil, "\(m?.description ?? "")")
+            }
+        }
+        checkIsolation(w, label: "F2-other-account", stepIndex: step, trace: trace)
+
+        // Also drive reachable no-card variants (background -> `deleteRecord`, foreground -> `writeRecord`
+        // overwriting R's foreign record on the same key) so `checkOtherAccountIsolation`'s
+        // `otherMainD.ends.isEmpty` foreign-record `cardStep` branch is exercised too.
+        let cardID = try #require(ph.cards.first?.id)
+        var wNoCards = w
+        var noCardsTrace = trace
+        var noCardsCov = cov
+        var noCardsStep = step
+        let swiped = Explorer.drive(&wNoCards, cfg, goals: [.event(.swipe(0, cardID))], cov: &noCardsCov, label: "F2-other-account-swipe") { hook in
+            observePrefixHook(
+                hook, cfg: cfg, label: "F2-other-account-swipe", checkTolerance: true,
+                step: &noCardsStep, trace: &noCardsTrace, mismatch: &mismatch, stats: &stats
+            )
+        }
+        #expect(swiped)
         #expect(mismatch == nil, "\(mismatch?.description ?? "")")
+        Explorer.check(wNoCards, cfg, noCardsTrace, eventual: true, into: &report)
+        #expect(report.failures.isEmpty, "\(report)")
+        checkIsolation(wNoCards, label: "F2-other-account-no-cards-bg", stepIndex: noCardsStep, trace: noCardsTrace)
+
+        var wNoCardsFg = wNoCards
+        var fgTrace = noCardsTrace
+        var fgCov = noCardsCov
+        var fgStep = noCardsStep
+        let launched = Explorer.drive(&wNoCardsFg, cfg, goals: [.event(.launch(0))], cov: &fgCov, label: "F2-other-account-launch") { hook in
+            observePrefixHook(
+                hook, cfg: cfg, label: "F2-other-account-launch", checkTolerance: true,
+                step: &fgStep, trace: &fgTrace, mismatch: &mismatch, stats: &stats
+            )
+        }
+        #expect(launched)
+        #expect(mismatch == nil, "\(mismatch?.description ?? "")")
+        Explorer.check(wNoCardsFg, cfg, fgTrace, eventual: true, into: &report)
+        #expect(report.failures.isEmpty, "\(report)")
+        checkIsolation(wNoCardsFg, label: "F2-other-account-no-cards-fg", stepIndex: fgStep, trace: fgTrace)
     }
 
     /// L2 r1 F3: product `recordResult` checks derive `pending`, `fired`, and `rang` strictly from

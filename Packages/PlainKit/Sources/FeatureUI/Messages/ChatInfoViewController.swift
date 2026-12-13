@@ -932,6 +932,8 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
                 pinMoving = false
                 moveWaiting = false
                 afterMenuCloses = nil
+                deferredListApplied = false
+                needsPageEndCheck = false
                 #if DEBUG
                 pinActionElapsedForTest = nil
                 pinMovePhasesForTest = [:]
@@ -977,6 +979,8 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         pinMotion = nil
         pinMoveTurn += 1
         pinMoving = false
+        deferredListApplied = false
+        needsPageEndCheck = false
         #if DEBUG
         pinActionElapsedForTest = nil
         pinMovePhasesForTest = [:]
@@ -2005,6 +2009,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         #if DEBUG
         let listStarted = ContinuousClock.now
         #endif
+        needsPageEndCheck = false
         if let steps {
             #if DEBUG
             let namedStepSections = Set(steps.map { step -> Section in
@@ -2081,6 +2086,8 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
                     Self.releaseLater(base)
                 }
             } else {
+                applyingSectionSteps = true
+                deferredListApplied = false
                 for (index, step) in sectionSteps.enumerated() {
                     let items = measurePhase(.steps) {
                         var snapshot = NSDiffableDataSourceSectionSnapshot<Item>()
@@ -2089,13 +2096,24 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
                     }
                     measurePhase(.apply) {
                         if index == sectionSteps.count - 1 {
-                            dataSource.apply(items, to: step.section, animatingDifferences: animated) { [weak self] in self?.listApplied() }
+                            dataSource.apply(items, to: step.section, animatingDifferences: animated) { [weak self] in
+                                guard let self else { return }
+                                if self.applyingSectionSteps {
+                                    self.deferredListApplied = true
+                                } else {
+                                    self.listApplied()
+                                }
+                            }
                         } else {
                             dataSource.apply(items, to: step.section, animatingDifferences: animated)
                         }
                     }
                 }
-                if sectionSteps.isEmpty { listApplied() }
+                applyingSectionSteps = false
+                if sectionSteps.isEmpty || deferredListApplied {
+                    deferredListApplied = false
+                    listApplied()
+                }
             }
             measurePhase(.redraw) {
                 redraw(plan.redrawn)
@@ -2152,9 +2170,45 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
                 configureLine(cell, item)
             }
         }
+        if needsPageEndCheck {
+            measurePhase(.deferred) { checkPageEndIfNeeded() }
+        }
         #if DEBUG
         changedForTest()
         #endif
+    }
+
+    /// True while `applyPlan` is applying multi-section `sectionSteps`: intermediate snapshots lack
+    /// trailing sections or joining items, so `willDisplay` and `scrollViewDidScroll` defer their
+    /// page-end check until the full set of steps finishes (`listApplied`).
+    private var applyingSectionSteps = false
+    /// Records a synchronous `listApplied` callback from the final section step so it runs right
+    /// after `applyingSectionSteps` clears.
+    private var deferredListApplied = false
+    /// A gallery cell appeared (or the list scrolled) while `applyingSectionSteps` was true and
+    /// more pages remain: re-check against the final content height in `listApplied()`.
+    private var needsPageEndCheck = false
+
+    private func checkPageEndIfNeeded() {
+        guard needsPageEndCheck else { return }
+        needsPageEndCheck = false
+        guard !closed, !applyingSectionSteps, tabs[selectedTab]?.next != nil else { return }
+        let ahead = collectionView.bounds.height * FixedChoices.messagesGalleryPageAhead
+        let contentHeight = max(collectionView.contentSize.height, collectionView.collectionViewLayout.collectionViewContentSize.height)
+        guard ahead > 0, contentHeight > 0 else { return }
+        if (collectionView.isDragging || collectionView.isDecelerating),
+           contentHeight - (collectionView.contentOffset.y + collectionView.bounds.height) < ahead {
+            loadMore(selectedTab)
+            return
+        }
+        for indexPath in collectionView.indexPathsForVisibleItems {
+            guard case .gallery? = dataSource.itemIdentifier(for: indexPath),
+                  let cell = collectionView.cellForItem(at: indexPath) else { continue }
+            if contentHeight - cell.frame.maxY < ahead {
+                loadMore(selectedTab)
+                return
+            }
+        }
     }
 
     /// Waits for the list's next apply after `before` (or Info's end); returns at once if an
@@ -2982,8 +3036,15 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         // Near the end, the next page: also past a run of covered pages, where no new cell
         // comes on screen to ask (review round 3).
         guard scrollView.isDragging || scrollView.isDecelerating else { return }
+        if applyingSectionSteps {
+            if tabs[selectedTab]?.next != nil { needsPageEndCheck = true }
+            return
+        }
         let ahead = scrollView.bounds.height * FixedChoices.messagesGalleryPageAhead
-        if scrollView.contentSize.height - (scrollView.contentOffset.y + scrollView.bounds.height) < ahead { loadMore(selectedTab) }
+        if ahead > 0, scrollView.contentSize.height > 0,
+           scrollView.contentSize.height - (scrollView.contentOffset.y + scrollView.bounds.height) < ahead {
+            loadMore(selectedTab)
+        }
     }
 
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
@@ -3047,9 +3108,18 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         }
         // The next page is asked for two screens ahead (only for gallery items: covered tabs
         // page via `readOnIfNothingShows` up to `messagesGalleryCoveredReads`, then wait for scroll).
+        // Defer while multi-section steps are mid-apply so intermediate snapshots missing trailing
+        // sections do not trigger a premature `loadMore` against a short `contentSize.height`.
         if case .gallery? = dataSource.itemIdentifier(for: indexPath) {
-            let ahead = collectionView.bounds.height * FixedChoices.messagesGalleryPageAhead
-            if collectionView.contentSize.height - cell.frame.maxY < ahead { loadMore(selectedTab) }
+            if applyingSectionSteps {
+                if tabs[selectedTab]?.next != nil { needsPageEndCheck = true }
+            } else {
+                let ahead = collectionView.bounds.height * FixedChoices.messagesGalleryPageAhead
+                if ahead > 0, collectionView.contentSize.height > 0,
+                   collectionView.contentSize.height - cell.frame.maxY < ahead {
+                    loadMore(selectedTab)
+                }
+            }
         }
         // A photo not here starts by itself when its tile shows (design §6); a video or a file
         // waits for its tap. Only listed items have cells, and the live visit is asked before

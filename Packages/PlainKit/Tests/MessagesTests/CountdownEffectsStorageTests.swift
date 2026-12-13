@@ -566,9 +566,13 @@ import Testing
     private func makePerson(
         _ name: String,
         server: FakeServer,
-        secrets: InMemorySecretStore = InMemorySecretStore()
+        secrets: InMemorySecretStore = InMemorySecretStore(),
+        directory: URL? = nil
     ) async throws -> (device: TestDevice, secrets: InMemorySecretStore) {
-        let d = await TestDevice.make(transport: server, baseURL: Pair.base, secret: "x", secrets: secrets, sleep: Self.fastSleep)
+        let d = await TestDevice.make(
+            transport: server, baseURL: Pair.base, secret: "x", secrets: secrets,
+            directory: directory, sleep: Self.fastSleep
+        )
         try await d.signUp(name: name, handle: name)
         await d.engine.setActive(true)
         try await eventually("stream") {
@@ -1052,5 +1056,257 @@ import Testing
         #expect(staleWrite == false)
         let finalSnap = await recordStore.readAll()
         #expect(finalSnap.records.isEmpty)
+    }
+
+    /// L2 r2 F3 (#4): an in-flight `CountdownAccountEffectsStore` save (`recordConsumed` /
+    /// `recordGoneBoot`) or `EngineCountdownFacts.saveLocalState` started before Sign Out must be
+    /// dropped if Sign Out completes before it commits — no history for that account may exist on
+    /// disk afterwards.
+    @Test func inFlightEffectsSaveAfterCompletedSignOutCreatesNoHistoryOnDisk() async throws {
+        let base = FileManager.default.temporaryDirectory.appending(path: "plain-cd-f3-\(UUID().uuidString)", directoryHint: .isDirectory)
+        let storeDir = base.appending(path: "store", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: storeDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: base) }
+
+        let t0: UInt64 = 10_000_000
+        let effectsURL = CountdownAccountEffectsStore.fileURL(forStoreDirectory: storeDir)
+        let effectsStore = CountdownAccountEffectsStore(storeDirectory: storeDir)
+
+        // Subcase 1: direct `recordConsumed` & `recordGoneBoot` in flight when Sign Out completes.
+        let (entered1, entered1Cont) = AsyncStream<AsyncStream<Void>.Continuation>.makeStream()
+        effectsStore.setBeforeRecordWriteHook {
+            let (releaseStream, releaseCont) = AsyncStream<Void>.makeStream()
+            entered1Cont.yield(releaseCont)
+            for await _ in releaseStream { break }
+        }
+
+        let consumedTask = Task {
+            await effectsStore.recordConsumed(key: "k-inflight-consumed", accountTag: "acctA", nowMs: t0)
+        }
+        let goneTask = Task {
+            await effectsStore.recordGoneBoot(key: "k-inflight-gone", boot: 1, accountTag: "acctA", nowMs: t0)
+        }
+
+        var iter1 = entered1.makeAsyncIterator()
+        let nextRelA = await iter1.next()
+        let relA = try #require(nextRelA)
+        let nextRelB = await iter1.next()
+        let relB = try #require(nextRelB)
+        entered1Cont.finish()
+        effectsStore.setBeforeRecordWriteHook(nil)
+
+        // Complete Sign Out while both saves are in flight.
+        try await effectsStore.setSignOutOpen(for: "acctA")
+        try await effectsStore.completeSignOut(for: "acctA")
+        #expect(!FileManager.default.fileExists(atPath: effectsURL.path))
+
+        // Let both in-flight saves finish; generation fence must drop both writes.
+        relA.yield(); relA.finish()
+        relB.yield(); relB.finish()
+        await consumedTask.value
+        await goneTask.value
+
+        let hasAfterDirect = await effectsStore.hasEntry(for: "acctA")
+        #expect(hasAfterDirect == false)
+        let reloadedDirect = CountdownAccountEffectsStore(storeDirectory: storeDir)
+        let entryAfterDirect = await reloadedDirect.entry(for: "acctA", nowMs: t0)
+        #expect(entryAfterDirect.consumed.isEmpty && entryAfterDirect.goneBoot.isEmpty && !entryAfterDirect.signOutOpen)
+        #expect(!FileManager.default.fileExists(atPath: effectsURL.path))
+
+        // Subcase 2: `EngineCountdownFacts.saveLocalState` in flight between SQLite save and
+        // `effectsStore` write when real `engine.signOut()` + `completeSignOut` finishes.
+        let server = FakeServer()
+        let benDir = base.appending(path: "ben", directoryHint: .isDirectory)
+        let benPair = try await makePerson("ben", server: server, directory: benDir)
+        let ben = benPair.device
+        let benEffectsURL = CountdownAccountEffectsStore.fileURL(forStoreDirectory: benDir)
+        let benClock = FakeClock(serverNowMs: t0, sampled: true, bootSession: 1)
+        let benFacts = EngineCountdownFacts(engine: ben.engine, clock: benClock)
+        let snapBefore = await benFacts.snapshot()
+        let benTag = try #require(snapBefore.signedInAccountTag)
+
+        let (entered2, entered2Cont) = AsyncStream<AsyncStream<Void>.Continuation>.makeStream()
+        benFacts.setBeforeEffectsStoreWriteHook {
+            let (releaseStream, releaseCont) = AsyncStream<Void>.makeStream()
+            entered2Cont.yield(releaseCont)
+            entered2Cont.finish()
+            for await _ in releaseStream { break }
+        }
+
+        let saveTask = Task {
+            await benFacts.saveLocalState(
+                CountdownLocalState(rem: .consumed, goneBoot: 1),
+                for: "k-engine-inflight",
+                accountTag: benTag,
+                expectedGeneration: snapBefore.effectsGeneration
+            )
+        }
+        var iter2 = entered2.makeAsyncIterator()
+        let nextRel2 = await iter2.next()
+        let rel2 = try #require(nextRel2)
+        benFacts.setBeforeEffectsStoreWriteHook(nil)
+
+        try await ben.engine.signOut()
+        try await ben.engine.countdownEffectsStore.completeSignOut(for: benTag)
+        #expect(!FileManager.default.fileExists(atPath: benEffectsURL.path))
+
+        rel2.yield(); rel2.finish()
+        await saveTask.value
+
+        let hasBenAfter = await ben.engine.countdownEffectsStore.hasEntry(for: benTag)
+        #expect(hasBenAfter == false)
+        #expect(!FileManager.default.fileExists(atPath: benEffectsURL.path))
+        let benReloaded = CountdownAccountEffectsStore(storeDirectory: benDir)
+        let benEntry = await benReloaded.entry(for: benTag, nowMs: t0)
+        #expect(benEntry.consumed.isEmpty && benEntry.goneBoot.isEmpty && !benEntry.signOutOpen)
+        await ben.engine.setActive(false)
+    }
+
+    /// L2 r2 F4b (#5): `SystemCountdownRecordStore.removeRecordsForSignOut` propagates filesystem
+    /// delete/write errors (never silently swallowing them) and deletes/verifies cleanly on retry.
+    @Test func systemRecordStoreSignOutDeleteThrowsOnFailureAndSucceedsOnRetry() async throws {
+        final class FaultToggle: @unchecked Sendable {
+            private let lock = NSLock()
+            var failRemove = true
+            var failWrite = false
+            func shouldFailRemove() -> Bool { lock.withLock { failRemove } }
+            func shouldFailWrite() -> Bool { lock.withLock { failWrite } }
+            func setFailRemove(_ v: Bool) { lock.withLock { failRemove = v } }
+            func setFailWrite(_ v: Bool) { lock.withLock { failWrite = v } }
+        }
+        struct SimulatedIOError: Error {}
+
+        let tempDir = FileManager.default.temporaryDirectory.appending(path: "plain-cd-f4b-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let fileURL = tempDir.appending(path: "countdowns.json")
+        let fault = FaultToggle()
+        let store = SystemCountdownRecordStore(
+            url: fileURL,
+            writeFile: { data, url in
+                if fault.shouldFailWrite() { throw SimulatedIOError() }
+                try data.write(to: url, options: [.atomic])
+            },
+            removeFile: { url in
+                if fault.shouldFailRemove() { throw SimulatedIOError() }
+                try FileManager.default.removeItem(at: url)
+            }
+        )
+
+        let recA = CountdownRecordContent(
+            rev: 1, accountTag: "acctA", key: "kA", conversationID: "c1", messageID: "m1",
+            words: .full, label: "Dinner", senderName: "Ana", startServerMs: 1_700_000_000_000,
+            selection: .going, buttons: true, serverMinusWallMs: 0, goingNames: [], isMine: false
+        )
+        let recB = CountdownRecordContent(
+            rev: 2, accountTag: "acctB", key: "kB", conversationID: "c2", messageID: "m2",
+            words: .full, label: "Lunch", senderName: "Ben", startServerMs: 1_700_000_000_000,
+            selection: .going, buttons: true, serverMinusWallMs: 0, goingNames: [], isMine: false
+        )
+        await store.write(revCounter: 2, records: ["kA": recA, "kB": recB])
+
+        // Partial delete (keeping acctB) fails when writeFile fails and preserves disk file.
+        fault.setFailWrite(true)
+        var threwWrite = false
+        do {
+            try await store.removeRecordsForSignOut(signOutTag: "acctA", keepingAccountTag: nil)
+        } catch let err as SystemCountdownRecordStore.SignOutDeleteError {
+            threwWrite = (err == .writeFailed)
+        }
+        #expect(threwWrite == true)
+        let afterFailedPartial = await store.readAll()
+        #expect(afterFailedPartial.records.keys.sorted() == ["kA", "kB"])
+
+        // Retry after write recovers: acctA gone, acctB preserved.
+        fault.setFailWrite(false)
+        try await store.removeRecordsForSignOut(signOutTag: "acctA", keepingAccountTag: nil)
+        let afterPartialRetry = await store.readAll()
+        #expect(afterPartialRetry.records.keys.sorted() == ["kB"])
+
+        // Full file removal (wildcard sign-out while signed out) fails when removeFile fails.
+        var threwDelete = false
+        do {
+            try await store.removeRecordsForSignOut(
+                signOutTag: CountdownAccountEffectsStore.anyAccountSignOutTag, keepingAccountTag: nil
+            )
+        } catch let err as SystemCountdownRecordStore.SignOutDeleteError {
+            threwDelete = (err == .deleteFailed)
+        }
+        #expect(threwDelete == true)
+        #expect(FileManager.default.fileExists(atPath: fileURL.path))
+
+        // Retry after remove recovers: file is deleted and verified absent.
+        fault.setFailRemove(false)
+        try await store.removeRecordsForSignOut(
+            signOutTag: CountdownAccountEffectsStore.anyAccountSignOutTag, keepingAccountTag: nil
+        )
+        #expect(!FileManager.default.fileExists(atPath: fileURL.path))
+    }
+
+    /// L2 r2 F5 (data loss): legacy consumed history (`<dir>.countdowns.json`) must NOT be deleted
+    /// until the migrated data is durably written and read-back verified in `<dir>.countdown-effects.json`.
+    /// When the new write fails (or reading legacy fails), the legacy file remains intact and a later
+    /// retry migrates all history without loss; if Sign Out happens first, Ruling A erases it.
+    @Test func legacyMigrationKeepsLegacyFileOnWriteFailureAndRetriesWithoutDataLoss() async throws {
+        let base = FileManager.default.temporaryDirectory.appending(path: "plain-cd-f5-\(UUID().uuidString)", directoryHint: .isDirectory)
+        let storeDir = base.appending(path: "store", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: storeDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: base) }
+
+        let t0: UInt64 = 10_000_000
+        let legacyURL = CountdownAccountEffectsStore.legacyTombstonesURL(forStoreDirectory: storeDir)
+        let effectsURL = CountdownAccountEffectsStore.fileURL(forStoreDirectory: storeDir)
+        let legacyJSON = """
+            {"consumed":{"k_legacy_one":\(t0 + 120_000),"k_legacy_two":\(t0 + 240_000)}}
+            """
+        try Data(legacyJSON.utf8).write(to: legacyURL, options: .atomic)
+
+        let sqlStore = try MessagesStore.open(directory: storeDir)
+        defer { sqlStore.close() }
+        let effectsStore = CountdownAccountEffectsStore(storeDirectory: storeDir)
+
+        // 1. Force the new effects file write to fail: both `entry(for:)` and `recordConsumed`
+        //    must keep `legacyURL` intact on disk so history is never lost.
+        effectsStore.setFailWrites(true)
+        let duringFailure = await effectsStore.entry(for: "acctA", nowMs: t0)
+        #expect(duringFailure.consumed.keys.sorted() == ["k_legacy_one", "k_legacy_two"])
+        #expect(FileManager.default.fileExists(atPath: legacyURL.path))
+        #expect(!FileManager.default.fileExists(atPath: effectsURL.path))
+
+        await effectsStore.recordConsumed(key: "k_new", accountTag: "acctA", nowMs: t0)
+        #expect(FileManager.default.fileExists(atPath: legacyURL.path))
+        #expect(!FileManager.default.fileExists(atPath: effectsURL.path))
+
+        // 2. Once writes succeed, a fresh store instance reads the surviving legacy file, durably
+        //    writes and verifies `<dir>.countdown-effects.json`, and only then deletes `legacyURL`.
+        let recoveredStore = CountdownAccountEffectsStore(storeDirectory: storeDir)
+        let migrated = await recoveredStore.entry(for: "acctA", nowMs: t0)
+        #expect(migrated.consumed.keys.sorted() == ["k_legacy_one", "k_legacy_two"])
+        #expect(FileManager.default.fileExists(atPath: effectsURL.path))
+        #expect(!FileManager.default.fileExists(atPath: legacyURL.path))
+
+        // Re-reading from a third fresh instance proves history is durably stored in the new file.
+        let verifiedStore = CountdownAccountEffectsStore(storeDirectory: storeDir)
+        let verified = await verifiedStore.entry(for: "acctA", nowMs: t0)
+        #expect(verified.consumed.keys.sorted() == ["k_legacy_one", "k_legacy_two"])
+
+        // 3. Corrupt/unreadable legacy file is kept on read failure (never deleted blindly) and
+        //    erased if Sign Out runs first per Lead Ruling A.
+        let storeDir2 = base.appending(path: "store2", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: storeDir2, withIntermediateDirectories: true)
+        let sqlStore2 = try MessagesStore.open(directory: storeDir2)
+        defer { sqlStore2.close() }
+        let legacyURL2 = CountdownAccountEffectsStore.legacyTombstonesURL(forStoreDirectory: storeDir2)
+        try Data("{not-valid-json".utf8).write(to: legacyURL2, options: .atomic)
+
+        let store2 = CountdownAccountEffectsStore(storeDirectory: storeDir2)
+        let badRead = await store2.entry(for: "acctA", nowMs: t0)
+        #expect(badRead.consumed.isEmpty)
+        #expect(FileManager.default.fileExists(atPath: legacyURL2.path))
+
+        // Sign-out before migration erases the legacy file along with everything else (Ruling A).
+        try await store2.setSignOutOpen(for: "acctA")
+        #expect(!FileManager.default.fileExists(atPath: legacyURL2.path))
+        try await store2.completeSignOut(for: "acctA")
     }
 }

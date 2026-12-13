@@ -312,12 +312,20 @@ extension MessagesEngine {
     }
 
     /// Saves one key's `CountdownLocalState` and its card rows in one SQLite transaction, off the
-    /// main thread, only while the open store still belongs to `accountTag`.
-    func saveCountdownLocalState(_ state: CountdownLocalState, for key: String, accountTag: String, nowMs: UInt64? = nil) async {
+    /// main thread, only while the open store still belongs to `accountTag` and Sign Out has not
+    /// opened for it. Returns `true` only when the write committed for `accountTag` (L2 r2 F3).
+    @discardableResult
+    func saveCountdownLocalState(_ state: CountdownLocalState, for key: String, accountTag: String, nowMs: UInt64? = nil) async -> Bool {
         await boot()
         guard let store, let account = own?.account, !accountTag.isEmpty, !key.isEmpty,
-              CountdownAccountTag.make(account: account, readingFrom: config.secrets) == accountTag
-        else { return }
-        try? await CountdownLocalStore.save(state, for: key, accountTag: accountTag, nowMs: nowMs, in: store)
+              CountdownAccountTag.make(account: account, readingFrom: config.secrets) == accountTag,
+              !countdownEffectsStore.isSignOutOpenSync(for: accountTag)
+        else { return false }
+        do {
+            try await CountdownLocalStore.save(state, for: key, accountTag: accountTag, nowMs: nowMs, in: store)
+            return true
+        } catch {
+            return false
+        }
     }
 }

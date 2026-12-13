@@ -1055,11 +1055,10 @@ actor MessagesEngine: MessagesBackend {
             // removed this device or replaced the key: its checkpoint goes now, whether or not
             // its note or its delete above worked (a locked phone, a full disk: review adv24).
             if reason == .replaced || reason == .removed { session?.dropJoinCheckpoint() }
-            let signOutTag = session.flatMap { ID16(uuidString: $0.accountID) }
+            let computedTag = session.flatMap { ID16(uuidString: $0.accountID) }
                 .flatMap { CountdownAccountTag.make(account: $0, readingFrom: config.secrets) }
-            if let signOutTag, !signOutTag.isEmpty {
-                try? countdownEffectsStore.openSignOutSync(for: signOutTag)
-            }
+            let signOutTag = (computedTag?.isEmpty == false) ? computedTag! : CountdownAccountEffectsStore.anyAccountSignOutTag
+            try? countdownEffectsStore.openSignOutSync(for: signOutTag)
             session?.invalid = true
             session?.ended = reason
             endNotice = reason
@@ -1094,11 +1093,10 @@ actor MessagesEngine: MessagesBackend {
                 if asksRule, session?.bannedRule == nil { Task { _ = try? await self.banRule() } }
                 return
             }
-            let signOutTag = session.flatMap { ID16(uuidString: $0.accountID) }
+            let computedTag = session.flatMap { ID16(uuidString: $0.accountID) }
                 .flatMap { CountdownAccountTag.make(account: $0, readingFrom: config.secrets) }
-            if let signOutTag, !signOutTag.isEmpty {
-                try? countdownEffectsStore.openSignOutSync(for: signOutTag)
-            }
+            let signOutTag = (computedTag?.isEmpty == false) ? computedTag! : CountdownAccountEffectsStore.anyAccountSignOutTag
+            try? countdownEffectsStore.openSignOutSync(for: signOutTag)
             session?.banned = true
             saveSession()
             stopLoops()

@@ -200,6 +200,11 @@ public protocol CountdownRecordStoreLike: Sendable {
     func update<T: Sendable>(
         _ transform: @Sendable (_ revCounter: inout Int, _ records: inout [String: CountdownRecordContent]) -> T
     ) async -> T
+    /// Atomically removes every App Group record matching `signOutTag` (for wildcard `*`, every
+    /// record not belonging to `keepingAccountTag`; for a specific tag, that tag and legacy
+    /// untagged records), persists or deletes the file, and verifies on disk — throwing on any
+    /// failure so sign-out stays open and retries (L2 r2 F4a, F4b).
+    func removeRecordsForSignOut(signOutTag: String, keepingAccountTag: String?) async throws
     /// Whether the App Group container is readable (first-unlock status; `true` in L2).
     func isUnlocked() async -> Bool
 }
@@ -214,7 +219,13 @@ public extension CountdownRecordStoreLike {
     func removeRecords(forAccountTag accountTag: String) async -> Bool {
         await update { revCounter, records in
             let beforeCount = records.count
-            records = records.filter { $0.value.accountTag != accountTag && !$0.value.accountTag.isEmpty }
+            records = records.filter { _, rec in
+                !CountdownEffects.matchesSignOutTarget(
+                    artifactAccountTag: rec.accountTag,
+                    signOutTag: accountTag,
+                    signedInAccountTag: nil
+                )
+            }
             revCounter += 1
             return records.count != beforeCount
         }

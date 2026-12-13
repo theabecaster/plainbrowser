@@ -11,16 +11,40 @@ import PlainShared
 // (generic view). Zero output calls (V5).
 
 public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
+    /// Failures surfaced when sign-out cannot durably delete or verify App Group records (L2 r2 F4b).
+    public enum SignOutDeleteError: Error, Equatable, Sendable {
+        case readFailed
+        case writeFailed
+        case deleteFailed
+        case verificationFailed
+    }
+
     public nonisolated let url: URL?
     private let readFile: @Sendable (URL) throws -> Data
+    private let writeFile: @Sendable (Data, URL) throws -> Void
+    private let removeFile: @Sendable (URL) throws -> Void
     private var lastRevCounter: Int = 0
 
     public init(
         url: URL? = CountdownActivityRecords.fileURL,
-        readFile: @escaping @Sendable (URL) throws -> Data = { try Data(contentsOf: $0) }
+        readFile: @escaping @Sendable (URL) throws -> Data = { try Data(contentsOf: $0) },
+        writeFile: @escaping @Sendable (Data, URL) throws -> Void = { data, url in
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            #if os(iOS)
+            let options: Data.WritingOptions = [.atomic, .completeFileProtectionUntilFirstUserAuthentication]
+            #else
+            let options: Data.WritingOptions = [.atomic]
+            #endif
+            try data.write(to: url, options: options)
+        },
+        removeFile: @escaping @Sendable (URL) throws -> Void = { url in
+            try FileManager.default.removeItem(at: url)
+        }
     ) {
         self.url = url
         self.readFile = readFile
+        self.writeFile = writeFile
+        self.removeFile = removeFile
     }
 
     public func readAll() async -> (revCounter: Int, records: [String: CountdownRecordContent]) {
@@ -43,6 +67,99 @@ public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
             writeSync(revCounter: rev, records: records)
         }
         return result
+    }
+
+    public func removeRecordsForSignOut(signOutTag: String, keepingAccountTag: String?) async throws {
+        guard !signOutTag.isEmpty else { return }
+        guard let url else {
+            lastRevCounter += 1
+            return
+        }
+        guard FileManager.default.fileExists(atPath: url.path) else {
+            lastRevCounter += 1
+            return
+        }
+        let isWildcard = CountdownAccountEffectsStore.isWildcardSignOutTag(signOutTag)
+        let keepTag = keepingAccountTag.flatMap { $0.isEmpty ? nil : $0 }
+
+        // Fail closed when wildcard sign-out runs while signed out: delete the file directly,
+        // even if its contents are unreadable or corrupt, throwing if deletion fails (L2 r2 F4a/b).
+        if isWildcard, keepTag == nil {
+            do {
+                try removeFile(url)
+            } catch {
+                throw SignOutDeleteError.deleteFailed
+            }
+            if FileManager.default.fileExists(atPath: url.path) {
+                throw SignOutDeleteError.verificationFailed
+            }
+            lastRevCounter += 1
+            return
+        }
+
+        let data: Data
+        do {
+            data = try readFile(url)
+        } catch {
+            throw SignOutDeleteError.readFailed
+        }
+        let decoded: [String: CountdownActivityRecord]
+        do {
+            decoded = try JSONDecoder().decode([String: CountdownActivityRecord].self, from: data)
+        } catch {
+            do {
+                try removeFile(url)
+            } catch {
+                throw SignOutDeleteError.deleteFailed
+            }
+            if FileManager.default.fileExists(atPath: url.path) {
+                throw SignOutDeleteError.verificationFailed
+            }
+            lastRevCounter += 1
+            return
+        }
+        let maxRev = decoded.values.map(\.rev).max() ?? 0
+        if maxRev > lastRevCounter { lastRevCounter = maxRev }
+
+        let filtered = decoded.filter { _, rec in
+            !CountdownEffects.matchesSignOutTarget(
+                artifactAccountTag: rec.accountTag,
+                signOutTag: signOutTag,
+                signedInAccountTag: keepTag
+            )
+        }
+        if filtered.isEmpty {
+            do {
+                try removeFile(url)
+            } catch {
+                throw SignOutDeleteError.deleteFailed
+            }
+            if FileManager.default.fileExists(atPath: url.path) {
+                throw SignOutDeleteError.verificationFailed
+            }
+            lastRevCounter += 1
+            return
+        }
+
+        do {
+            let encoded = try JSONEncoder().encode(filtered)
+            try writeFile(encoded, url)
+        } catch {
+            throw SignOutDeleteError.writeFailed
+        }
+        guard let readBackData = try? readFile(url),
+              let readBack = try? JSONDecoder().decode([String: CountdownActivityRecord].self, from: readBackData),
+              !readBack.values.contains(where: {
+                  CountdownEffects.matchesSignOutTarget(
+                      artifactAccountTag: $0.accountTag,
+                      signOutTag: signOutTag,
+                      signedInAccountTag: keepTag
+                  )
+              })
+        else {
+            throw SignOutDeleteError.verificationFailed
+        }
+        lastRevCounter += 1
     }
 
     private func readAllSync() -> (revCounter: Int, records: [String: CountdownRecordContent]) {
@@ -85,7 +202,7 @@ public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
         if revCounter > lastRevCounter { lastRevCounter = revCounter }
         guard let url else { return }
         if records.isEmpty {
-            try? FileManager.default.removeItem(at: url)
+            try? removeFile(url)
             return
         }
         var encoded: [String: CountdownActivityRecord] = [:]
@@ -111,13 +228,7 @@ public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
             )
         }
         guard let data = try? JSONEncoder().encode(encoded) else { return }
-        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        #if os(iOS)
-        let options: Data.WritingOptions = [.atomic, .completeFileProtectionUntilFirstUserAuthentication]
-        #else
-        let options: Data.WritingOptions = [.atomic]
-        #endif
-        try? data.write(to: url, options: options)
+        try? writeFile(data, url)
     }
 
     /// Returns `false` when `countdowns.json` exists on disk but cannot be read due to file data

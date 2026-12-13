@@ -10,12 +10,65 @@ import PlainSQLite
 
 /// Engine-backed facts source consumed by `CountdownEffectsRunner`.
 public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
+    private final class HookBox: @unchecked Sendable {
+        private let lock = NSLock()
+        private var beforeEngineAnswerHook: (@Sendable () async -> Void)?
+        private var beforeEffectsStoreWriteHook: (@Sendable () async -> Void)?
+        private var hiddenKeys: Set<String> = []
+
+        func getBeforeEngineAnswerHook() -> (@Sendable () async -> Void)? {
+            lock.lock(); defer { lock.unlock() }
+            return beforeEngineAnswerHook
+        }
+
+        func setBeforeEngineAnswerHook(_ hook: (@Sendable () async -> Void)?) {
+            lock.lock(); defer { lock.unlock() }
+            beforeEngineAnswerHook = hook
+        }
+
+        func getBeforeEffectsStoreWriteHook() -> (@Sendable () async -> Void)? {
+            lock.lock(); defer { lock.unlock() }
+            return beforeEffectsStoreWriteHook
+        }
+
+        func setBeforeEffectsStoreWriteHook(_ hook: (@Sendable () async -> Void)?) {
+            lock.lock(); defer { lock.unlock() }
+            beforeEffectsStoreWriteHook = hook
+        }
+
+        func isHidden(for key: String) -> Bool {
+            lock.lock(); defer { lock.unlock() }
+            return hiddenKeys.contains(key)
+        }
+
+        func replaceHidden(from foldsByKey: [String: CountdownFoldSnapshot]) {
+            lock.lock(); defer { lock.unlock() }
+            hiddenKeys = Set(foldsByKey.compactMap { $0.value.isHidden ? $0.key : nil })
+        }
+
+        func clearHidden() {
+            lock.lock(); defer { lock.unlock() }
+            hiddenKeys.removeAll()
+        }
+    }
+
     private let engine: MessagesEngine
     private let effectsStore: CountdownAccountEffectsStore
     private let clock: any CountdownClockLike
     private let ensureTagSecret: Bool
     private let foregroundProvider: (@Sendable () async -> Bool)?
     private let openConversationProvider: (@Sendable () async -> String?)?
+    private let hooks = HookBox()
+
+    /// Test-only hook invoked after DB lookup and immediately before `engine.answerCountdown(...)`.
+    func setBeforeEngineAnswerHook(_ hook: (@Sendable () async -> Void)?) {
+        hooks.setBeforeEngineAnswerHook(hook)
+    }
+
+    /// Test-only hook invoked in `saveLocalState` after SQLite write and before `effectsStore` write.
+    func setBeforeEffectsStoreWriteHook(_ hook: (@Sendable () async -> Void)?) {
+        hooks.setBeforeEffectsStoreWriteHook(hook)
+    }
 
     init(
         engine: MessagesEngine,
@@ -76,6 +129,7 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
               let store = engineCtx.store,
               let ownAccount = engineCtx.ownAccount
         else {
+            hooks.clearHidden()
             let signOutOpen = await effectsStore.openSignOutAccountTag(preferred: nil)
             return CountdownFactsSnapshot(
                 signedInAccountTag: nil,
@@ -105,11 +159,13 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
             )
         }
         let storeResult = rawStoreResult ?? StoreReadResult()
+        hooks.replaceHidden(from: storeResult.foldsByKey)
 
         if let sampledServerNow, storeResult.hasUnstampedKnown || storeResult.hasExpiredKnown {
             try? await CountdownLocalStore.stampAndPruneKnown(nowMs: sampledServerNow, in: store)
         }
         let effectsNowMs = sampledServerNow ?? wallNowMs
+        let effectsGen = effectsStore.generation(for: accountTag)
         let accountEffects = await effectsStore.entry(for: accountTag, nowMs: effectsNowMs)
         let signOutOpen = await effectsStore.openSignOutAccountTag(preferred: accountTag)
 
@@ -135,20 +191,32 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
             localByKey: mergedLocal,
             leftKeys: storeResult.leftKeys,
             sessionEpoch: engineCtx.sessionEpoch,
-            drainStartGeneration: engineCtx.drainStartGeneration
+            drainStartGeneration: engineCtx.drainStartGeneration,
+            effectsGeneration: effectsGen
         )
     }
 
-    public func saveLocalState(_ state: CountdownLocalState, for key: String, accountTag: String?) async {
+    public func saveLocalState(
+        _ state: CountdownLocalState,
+        for key: String,
+        accountTag: String?,
+        expectedGeneration: UInt64?
+    ) async {
         guard let tag = accountTag, !tag.isEmpty, !key.isEmpty else { return }
+        let writeGen = expectedGeneration ?? effectsStore.generation(for: tag)
+        guard effectsStore.generation(for: tag) == writeGen else { return }
         let sampledServerNow = clock.sampledServerNowMs()
         let effectsNowMs = sampledServerNow ?? clock.wallNowMs()
-        await engine.saveCountdownLocalState(state, for: key, accountTag: tag, nowMs: sampledServerNow)
+        let savedToEngine = await engine.saveCountdownLocalState(state, for: key, accountTag: tag, nowMs: sampledServerNow)
+        guard savedToEngine else { return }
+        if let hook = hooks.getBeforeEffectsStoreWriteHook() {
+            await hook()
+        }
         if state.rem == .consumed {
-            await effectsStore.recordConsumed(key: key, accountTag: tag, nowMs: effectsNowMs)
+            await effectsStore.recordConsumed(key: key, accountTag: tag, nowMs: effectsNowMs, expectedGeneration: writeGen)
         }
         if let goneBoot = state.goneBoot, goneBoot == clock.bootSession {
-            await effectsStore.recordGoneBoot(key: key, boot: goneBoot, accountTag: tag, nowMs: effectsNowMs)
+            await effectsStore.recordGoneBoot(key: key, boot: goneBoot, accountTag: tag, nowMs: effectsNowMs, expectedGeneration: writeGen)
         }
     }
 
@@ -160,11 +228,24 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
         try await effectsStore.completeSignOut(for: accountTag)
     }
 
-    public func recordAnswer(_ answer: CountdownAnswer?, for key: String, fromRow: Bool) async -> CountdownAnswerOutcome {
+    public func recordAnswer(
+        _ answer: CountdownAnswer?,
+        for key: String,
+        fromRow: Bool,
+        expectedOwnership: CountdownOpOwnership?
+    ) async -> CountdownAnswerOutcome {
         let engineCtx = await engine.countdownEffectsContext(ensureTagSecret: ensureTagSecret)
-        guard engineCtx.signedInAccountTag != nil,
+        guard let currentTag = engineCtx.signedInAccountTag,
+              !currentTag.isEmpty,
               let store = engineCtx.store,
               let ownAccount = engineCtx.ownAccount
+        else {
+            return .ignoredNotAnswerable
+        }
+        let ownership = expectedOwnership ?? CountdownOpOwnership(accountTag: currentTag, sessionEpoch: engineCtx.sessionEpoch)
+        guard ownership.hasAccount,
+              ownership.accountTag == currentTag,
+              ownership.sessionEpoch == engineCtx.sessionEpoch
         else {
             return .ignoredNotAnswerable
         }
@@ -173,8 +254,8 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
         if target == nil, fromRow {
             await engine.countdownCatchUp()
             let freshCtx = await engine.countdownEffectsContext(ensureTagSecret: ensureTagSecret)
-            guard freshCtx.signedInAccountTag == engineCtx.signedInAccountTag,
-                  freshCtx.sessionEpoch == engineCtx.sessionEpoch,
+            guard freshCtx.signedInAccountTag == ownership.accountTag,
+                  freshCtx.sessionEpoch == ownership.sessionEpoch,
                   let freshStore = freshCtx.store,
                   let freshOwn = freshCtx.ownAccount
             else {
@@ -198,9 +279,20 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
             return .ignoredLate
         }
 
+        if let hook = hooks.getBeforeEngineAnswerHook() {
+            await hook()
+        }
+
         do {
-            try await engine.answerCountdown(answer, messageID: target.messageID, conversationID: target.conversationID)
+            try await engine.answerCountdown(
+                answer,
+                messageID: target.messageID,
+                conversationID: target.conversationID,
+                expectedOwnership: ownership
+            )
             return .accepted
+        } catch MessagesError.notSignedIn {
+            return .ignoredNotAnswerable
         } catch {
             if let sampledNow = clock.sampledServerNowMs(), sampledNow >= state.end {
                 return .ignoredLate
@@ -215,6 +307,10 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
 
     public func requestCatchUp() async -> Bool {
         await engine.runCountdownCatchUp()
+    }
+
+    public func isFoldHiddenSync(for key: String) -> Bool {
+        hooks.isHidden(for: key)
     }
 
     /// Builds `CountdownPhoneContext` from `snapshot`, `clock`, and notification/Live Activity

@@ -217,8 +217,29 @@ public enum CountdownEffects {
     /// True when an account is signed in and no sign-out intent is open for it (ports
     /// `Derived.signedInR`, §13.6).
     static func signedIn(_ ctx: CountdownPhoneContext) -> Bool {
-        guard let tag = ctx.signedInAccountTag, !tag.isEmpty else { return false }
+        guard let tag = ctx.signedInAccountTag, !tag.isEmpty,
+              !CountdownAccountEffectsStore.isWildcardSignOutTag(tag)
+        else { return false }
         return ctx.signOutOpenForAccountTag != tag
+    }
+
+    /// True when an artifact tagged with `artifactAccountTag` (card, pending reminder, delivered
+    /// row, or App Group record) is targeted for removal by `signOutTag`. For the fail-closed
+    /// wildcard `*` (recorded when the signing-out account's tag could not be computed), every
+    /// artifact that does not belong to `signedInAccountTag` matches (L2 r2 F4a / #5).
+    public static func matchesSignOutTarget(
+        artifactAccountTag: String?,
+        signOutTag: String,
+        signedInAccountTag: String?
+    ) -> Bool {
+        let normalizedArtifact = artifactAccountTag.flatMap { $0.isEmpty ? nil : $0 }
+        if CountdownAccountEffectsStore.isWildcardSignOutTag(signOutTag) {
+            guard let signedIn = signedInAccountTag, !signedIn.isEmpty,
+                  !CountdownAccountEffectsStore.isWildcardSignOutTag(signedIn)
+            else { return true }
+            return normalizedArtifact != signedIn
+        }
+        return normalizedArtifact == signOutTag || normalizedArtifact == nil
     }
 
     /// Running on this phone: held, state `.running`, sampled clock, and `serverNow < end` (ports
@@ -533,12 +554,25 @@ public enum CountdownEffects {
             return stopStep(input, reach: reach)
         case .first, .pass:
             if let a = owedAtOnce(input, ctx, cfg, reach: .pending) { return .now(a) }
-            // Sign-out's open intent (§13.3 Sign-out): removals (including legacy 2-part IDs), then cards.
+            // Sign-out's open intent (§13.3 Sign-out; L2 r2 F4a): removals (including legacy 2-part
+            // IDs and fail-closed wildcard cleanups), then cards.
             if let signOutTag = ctx.signOutOpenForAccountTag, !signOutTag.isEmpty,
-               ctx.signedInAccountTag == nil || ctx.signedInAccountTag == signOutTag {
+               CountdownAccountEffectsStore.isWildcardSignOutTag(signOutTag)
+                || ctx.signedInAccountTag == nil
+                || ctx.signedInAccountTag == signOutTag {
                 let signOutPending = isPending(input)
-                    && (input.pendingRequest?.accountTag == signOutTag || input.pendingRequest?.accountTag == nil)
-                let signOutRow = input.deliveredRow.map { $0.accountTag == signOutTag || $0.accountTag == nil } ?? false
+                    && matchesSignOutTarget(
+                        artifactAccountTag: input.pendingRequest?.accountTag,
+                        signOutTag: signOutTag,
+                        signedInAccountTag: ctx.signedInAccountTag
+                    )
+                let signOutRow = input.deliveredRow.map {
+                    matchesSignOutTarget(
+                        artifactAccountTag: $0.accountTag,
+                        signOutTag: signOutTag,
+                        signedInAccountTag: ctx.signedInAccountTag
+                    )
+                } ?? false
                 if signOutPending || signOutRow {
                     let id = (signOutPending ? input.pendingRequest?.id : nil)
                         ?? (signOutRow ? input.deliveredRow?.id : nil)
@@ -548,7 +582,13 @@ public enum CountdownEffects {
                         rule: CountdownRemoval.signOut.rule
                     )
                 }
-                if let c = input.liveCards.first(where: { $0.accountTag == signOutTag || $0.accountTag == nil }) {
+                if let c = input.liveCards.first(where: {
+                    matchesSignOutTarget(
+                        artifactAccountTag: $0.accountTag,
+                        signOutTag: signOutTag,
+                        signedInAccountTag: ctx.signedInAccountTag
+                    )
+                }) {
                     return .begin(.cardEnd(key: c.key, cardID: c.id, stop: false), rule: CountdownEffectsRule.signOutEnd)
                 }
             }
@@ -1087,18 +1127,18 @@ public enum CountdownEffects {
         local.rem = new
     }
 
+    /// True only when both tags are present and name different accounts (legacy `nil` tags are
+    /// reconciled with the current session so upgrades clean them up safely).
+    static func isForeignAccount(_ tag: String?, _ ctx: CountdownPhoneContext) -> Bool {
+        guard let signedIn = ctx.signedInAccountTag, !signedIn.isEmpty, let tag else { return false }
+        return tag != signedIn
+    }
+
     // MARK: Private Helpers
 
     private static func belongsToSignedInAccount(_ tag: String?, _ ctx: CountdownPhoneContext) -> Bool {
         guard let signedIn = ctx.signedInAccountTag, !signedIn.isEmpty else { return false }
         return tag == signedIn
-    }
-
-    /// True only when both tags are present and name different accounts (legacy `nil` tags are
-    /// reconciled with the current session so upgrades clean them up safely).
-    private static func isForeignAccount(_ tag: String?, _ ctx: CountdownPhoneContext) -> Bool {
-        guard let signedIn = ctx.signedInAccountTag, !signedIn.isEmpty, let tag else { return false }
-        return tag != signedIn
     }
 
     private static func saturatingAdd(_ a: UInt64, _ b: UInt64) -> UInt64 {

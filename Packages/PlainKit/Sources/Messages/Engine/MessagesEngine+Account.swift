@@ -2750,13 +2750,20 @@ extension MessagesEngine {
     /// and `deleteEverything` are separate planned steps in `AccountLifecycle`.
     private func performEraseLocal(deleteAccountKey: Bool, notice: MessagesSessionEnd? = nil) throws {
         let account = session.flatMap { ID16(uuidString: $0.accountID) }
-        // Capture the accountTag BEFORE deleteDeviceItems() removes `.countdownTagKey`.
-        let signOutTag = account.flatMap { CountdownAccountTag.make(account: $0, readingFrom: config.secrets) }
-        // Durably write and read back the open sign-out intent (erasing prior consumed, goneBoot,
-        // and any legacy file) BEFORE any destructive lifecycle step (L2 r1 #5; Ruling A, 2026-12-13).
-        if let signOutTag, !signOutTag.isEmpty {
-            try countdownEffectsStore.openSignOutSync(for: signOutTag)
+        // Capture the accountTag BEFORE deleteDeviceItems() removes `.countdownTagKey`. When the
+        // tag cannot be computed, fail closed by recording the durable wildcard sign-out intent so
+        // cleanup still removes every card, reminder, and App Group record not belonging to a
+        // signed-in account (L2 r2 F4a / #5).
+        let computedTag = account.flatMap { CountdownAccountTag.make(account: $0, readingFrom: config.secrets) }
+        let signOutTag: String
+        if let computedTag, !computedTag.isEmpty {
+            signOutTag = computedTag
+        } else {
+            signOutTag = CountdownAccountEffectsStore.anyAccountSignOutTag
         }
+        // Durably write and read back the open sign-out intent (erasing prior consumed, goneBoot,
+        // and any legacy file) BEFORE any destructive lifecycle step (L2 r1 #5; L2 r2 F4a; Ruling A).
+        try countdownEffectsStore.openSignOutSync(for: signOutTag)
         // The next account registers its push token afresh (Neon review C #2).
         pushSentKey = nil
         stopLoops()
@@ -2921,11 +2928,15 @@ extension MessagesEngine {
         let banned = status.state == "banned"
         if session?.banned != banned || session?.bannedRule != (banned ? status.rule : nil) {
             let becameBanned = banned && session?.banned != true
-            let signOutTag = becameBanned
-                ? session.flatMap { ID16(uuidString: $0.accountID) }.flatMap { CountdownAccountTag.make(account: $0, readingFrom: config.secrets) }
-                : nil
-            if let signOutTag, !signOutTag.isEmpty {
-                try? countdownEffectsStore.openSignOutSync(for: signOutTag)
+            let signOutTag: String?
+            if becameBanned {
+                let computed = session.flatMap { ID16(uuidString: $0.accountID) }
+                    .flatMap { CountdownAccountTag.make(account: $0, readingFrom: config.secrets) }
+                let resolved = (computed?.isEmpty == false) ? computed! : CountdownAccountEffectsStore.anyAccountSignOutTag
+                signOutTag = resolved
+                try? countdownEffectsStore.openSignOutSync(for: resolved)
+            } else {
+                signOutTag = nil
             }
             session?.banned = banned
             session?.bannedRule = banned ? status.rule : nil

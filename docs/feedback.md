@@ -45,6 +45,17 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   and `Properties.swift` (~775–777) is sticky across later successful adds and could excuse an
   unrelated consumed transition; scope it to the request generation with a mutation test in the
   next model round.
+- **Countdowns effects runner, L2 review round 2 leftovers (not stop-rule class, lead 2026-12-13):**
+  - Catch-up reads run inside the serial pass and the activity event consumer, so a slow network
+    can delay later card ends (they still happen). Move the catch-up off the pass.
+  - Row 8 sighting takes a drain generation from a later snapshot, and drains outside the two
+    notifying callers do not trigger reconciliation; a stray card can end one drain late.
+  - A key deferred on its lock stops the continuation pass for other unfinished keys until the
+    next trigger.
+  - A redraw echo that arrives before the update call returns can mark the card redraw-pending
+    again before `lastDrawn` is recorded: one extra redraw, no wrong content.
+  - Every touched receive batch sends the countdown trigger twice (after commit and after the
+    network work). Harmless, the runner coalesces; drop the second one.
 
 - **Site Comments: empty-page paging budget stops before a visible page (lead, comment-mentions
   review round 55, 2026-12-12):** Automatic top-level paging stops after its page budget when the

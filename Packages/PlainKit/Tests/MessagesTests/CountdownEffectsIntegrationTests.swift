@@ -2,6 +2,7 @@ import BrowserCore
 import Foundation
 @testable import Messages
 import MessagesCore
+import PlainSQLite
 import Testing
 
 /// End-to-end integration tests driving the real `MessagesEngine` + `EngineCountdownFacts` +
@@ -772,8 +773,13 @@ import Testing
             await base.snapshot()
         }
 
-        func saveLocalState(_ state: CountdownLocalState, for key: String, accountTag: String?) async {
-            await base.saveLocalState(state, for: key, accountTag: accountTag)
+        func saveLocalState(
+            _ state: CountdownLocalState,
+            for key: String,
+            accountTag: String?,
+            expectedGeneration: UInt64?
+        ) async {
+            await base.saveLocalState(state, for: key, accountTag: accountTag, expectedGeneration: expectedGeneration)
         }
 
         func setSignOutOpen(for accountTag: String) async throws {
@@ -784,7 +790,12 @@ import Testing
             try await base.completeSignOut(for: accountTag)
         }
 
-        func recordAnswer(_ answer: CountdownAnswer?, for key: String, fromRow: Bool) async -> CountdownAnswerOutcome {
+        func recordAnswer(
+            _ answer: CountdownAnswer?,
+            for key: String,
+            fromRow: Bool,
+            expectedOwnership: CountdownOpOwnership?
+        ) async -> CountdownAnswerOutcome {
             let hook: BeforeAnswerHook? = {
                 lock.lock(); defer { lock.unlock() }
                 return beforeAnswerHook
@@ -792,12 +803,16 @@ import Testing
             if let hook {
                 await hook(answer, key, fromRow)
             }
-            return await base.recordAnswer(answer, for: key, fromRow: fromRow)
+            return await base.recordAnswer(answer, for: key, fromRow: fromRow, expectedOwnership: expectedOwnership)
         }
 
         @discardableResult
         func requestCatchUp() async -> Bool {
             await base.requestCatchUp()
+        }
+
+        func isFoldHiddenSync(for key: String) -> Bool {
+            base.isFoldHiddenSync(for: key)
         }
     }
 
@@ -862,9 +877,14 @@ import Testing
             await base.snapshot()
         }
 
-        func saveLocalState(_ state: CountdownLocalState, for key: String, accountTag: String?) async {
+        func saveLocalState(
+            _ state: CountdownLocalState,
+            for key: String,
+            accountTag: String?,
+            expectedGeneration: UInt64?
+        ) async {
             let wasOpened = base.localState(for: key).chatOpened
-            await base.saveLocalState(state, for: key, accountTag: accountTag)
+            await base.saveLocalState(state, for: key, accountTag: accountTag, expectedGeneration: expectedGeneration)
             if key == watchedChatOpenKey, !wasOpened, state.chatOpened {
                 log.append(watchedChatOpenLabel)
             }
@@ -882,13 +902,22 @@ import Testing
             try await base.completeSignOut(for: accountTag)
         }
 
-        func recordAnswer(_ answer: CountdownAnswer?, for key: String, fromRow: Bool) async -> CountdownAnswerOutcome {
-            await base.recordAnswer(answer, for: key, fromRow: fromRow)
+        func recordAnswer(
+            _ answer: CountdownAnswer?,
+            for key: String,
+            fromRow: Bool,
+            expectedOwnership: CountdownOpOwnership?
+        ) async -> CountdownAnswerOutcome {
+            await base.recordAnswer(answer, for: key, fromRow: fromRow, expectedOwnership: expectedOwnership)
         }
 
         @discardableResult
         func requestCatchUp() async -> Bool {
             await base.requestCatchUp()
+        }
+
+        func isFoldHiddenSync(for key: String) -> Bool {
+            base.isFoldHiddenSync(for: key)
         }
     }
 
@@ -1684,6 +1713,270 @@ import Testing
         #expect(!FileManager.default.fileExists(atPath: effectsURL.path))
 
         await runner.stop()
+        await ana.engine.setActive(false)
+    }
+
+    // MARK: L2 Review Round 2 — Part F (F1, F4a) Real-Engine Regression Tests
+
+    /// L2 r2 F1 (B1): through the real `MessagesEngine` + `EngineCountdownFacts` + runner:
+    /// 1. When session epoch changes AFTER `EngineCountdownFacts.recordAnswer` looked up the
+    ///    target and right before `MessagesEngine.answerCountdown`, the actor-turn ownership check
+    ///    refuses to write or send the answer even though the countdown is still running in SQLite.
+    /// 2. When the phone switches from account A (Ben) to account B (Cy) between Can't acceptance
+    ///    and `recordAnswer`, nothing is recorded or sent under Cy.
+    @Test func accountSwitchOrEpochChangeBeforeEngineRecordAnswerRefusesWriteAndSend() async throws {
+        let tempDir = FileManager.default.temporaryDirectory.appending(path: "plain-cd-f1-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let server = FakeServer()
+        let anaPair = try await makePerson("ana", server: server)
+        let benDir = tempDir.appending(path: "phone", directoryHint: .isDirectory)
+        let benPair = try await makePerson("ben", server: server, directory: benDir)
+        let ana = anaPair.device, phone = benPair.device
+        let group = try await makeGroup(of: ana, with: [phone])
+
+        let baseNowMs = await phone.engine.serverNowMs
+        let clock = FakeClock(serverNowMs: baseNowMs, sampled: true, bootSession: 1)
+        let notifications = FakeNotificationCenter(clock: clock)
+        let recordStore = FakeRecordStore()
+        let activityKit = FakeActivityKit(clock: clock, recordStore: recordStore)
+        let baseFacts = EngineCountdownFacts(engine: phone.engine, clock: clock, isForeground: { true })
+        let stallingFacts = StallingEngineFacts(base: baseFacts)
+        let runner = CountdownEffectsRunner(
+            notifications: notifications, activityKit: activityKit, recordStore: recordStore,
+            clock: clock, lock: CountdownEffectLock(), facts: stallingFacts, scheduleBoundaryTimer: false
+        )
+        await phone.engine.attachCountdownEffects(runner)
+
+        let id = await sendCountdown(ana, "Ready", seconds: 600, in: group)
+        try await eventually("countdown reaches Ben") {
+            let item = await countdown(phone, id, in: group)
+            return item?.phase == .running
+        }
+        let cdRaw = await countdown(phone, id, in: group)
+        let cd = try #require(cdRaw)
+        let key = cd.key
+
+        // Part 1: stall right before `engine.answerCountdown` (after DB target lookup succeeded),
+        // then re-sign in so `sessionEpoch` advances while the same SQLite store still holds the
+        // running countdown. The engine actor must refuse to record or send the answer.
+        let gate1 = OneShotGate()
+        let (entered1, entered1Cont) = AsyncStream<AsyncStream<Void>.Continuation>.makeStream()
+        baseFacts.setBeforeEngineAnswerHook {
+            guard gate1.claim() else { return }
+            let (releaseStream, releaseCont) = AsyncStream<Void>.makeStream()
+            entered1Cont.yield(releaseCont)
+            entered1Cont.finish()
+            for await _ in releaseStream { break }
+        }
+
+        let inTask = Task { await runner.handleAnswer(.going, for: key, fromRow: false) }
+        var iter1 = entered1.makeAsyncIterator()
+        let nextCont1 = await iter1.next()
+        let release1 = try #require(nextCont1)
+        baseFacts.setBeforeEngineAnswerHook(nil)
+
+        let epochBefore = await baseFacts.snapshot().sessionEpoch
+        try await phone.engine.signInForDevelopment(name: "ben")
+        try await eventually("ben re-enrolled with new epoch") {
+            let acc = await phone.probe.account
+            let ep = await baseFacts.snapshot().sessionEpoch
+            return acc.isReady && ep > epochBefore
+        }
+
+        release1.yield()
+        release1.finish()
+        await inTask.value
+        await runner.waitUntilIdle()
+
+        let benAfterEpochSwitch = await countdown(phone, id, in: group)
+        #expect(benAfterEpochSwitch?.myAnswer == nil)
+        let anaAfterEpochSwitch = await countdown(ana, id, in: group)
+        #expect(anaAfterEpochSwitch?.answers.isEmpty == true)
+
+        // Part 2: stall Can't between acceptance and `recordAnswer`, then switch accounts from Ben
+        // to Cy on the same phone; nothing is recorded in Cy's store or sent under Cy.
+        let gate2 = OneShotGate()
+        let (entered2, entered2Cont) = AsyncStream<AsyncStream<Void>.Continuation>.makeStream()
+        stallingFacts.setBeforeAnswerHook { _, _, _ in
+            guard gate2.claim() else { return }
+            let (releaseStream, releaseCont) = AsyncStream<Void>.makeStream()
+            entered2Cont.yield(releaseCont)
+            entered2Cont.finish()
+            for await _ in releaseStream { break }
+        }
+
+        let cantTask = Task { await runner.handleCant(key: key, fromRow: false) }
+        var iter2 = entered2.makeAsyncIterator()
+        let nextCont2 = await iter2.next()
+        let release2 = try #require(nextCont2)
+        stallingFacts.setBeforeAnswerHook(nil)
+
+        try await phone.engine.signOut()
+        try await phone.signUp(name: "cy", handle: "cy")
+        await phone.engine.setActive(true)
+        try await eventually("cy signed in on phone") {
+            let acc = await phone.probe.account
+            return acc.isReady
+        }
+
+        release2.yield()
+        release2.finish()
+        await cantTask.value
+        await runner.waitUntilIdle()
+
+        let cyStore = await phone.engine.store
+        let cyStoreUnwrapped = try #require(cyStore)
+        let cyReactions = try await cyStoreUnwrapped.read { db in
+            try Int.fetchOne(db, sql: "SELECT count(*) FROM reaction") ?? 0
+        }
+        let cyOutboxReactions = try await cyStoreUnwrapped.read { db in
+            try Int.fetchOne(db, sql: "SELECT count(*) FROM outbox WHERE kind = 3") ?? 0
+        }
+        #expect(cyReactions == 0)
+        #expect(cyOutboxReactions == 0)
+        let anaFinal = await countdown(ana, id, in: group)
+        #expect(anaFinal?.answers.isEmpty == true)
+
+        await runner.stop()
+        await phone.engine.setActive(false)
+        await ana.engine.setActive(false)
+    }
+
+    /// L2 r2 F4a (#5): when `.countdownTagKey` cannot be read (so `accountTag` cannot be computed
+    /// at Sign Out), `performEraseLocal` still persists a durable fail-closed wildcard (`*`) sign-out
+    /// intent BEFORE store removal; a crash/restart recovers it, removes every card, pending/delivered
+    /// reminder, and App Group record not belonging to a signed-in account, and deletes the effects
+    /// file once clean. Also verifies a newly signed-in account's own artifacts survive wildcard cleanup.
+    @Test func signOutWithoutComputableTagPersistsWildcardIntentAndCleansUpOnRestart() async throws {
+        let tempDir = FileManager.default.temporaryDirectory.appending(path: "plain-cd-f4a-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let server = FakeServer()
+        let anaPair = try await makePerson("ana", server: server)
+        let benDir = tempDir.appending(path: "ben", directoryHint: .isDirectory)
+        let benPair = try await makePerson("ben", server: server, directory: benDir)
+        let ana = anaPair.device, ben = benPair.device
+        let group = try await makeGroup(of: ana, with: [ben])
+
+        let baseNowMs = await ben.engine.serverNowMs
+        let clock = FakeClock(serverNowMs: baseNowMs, sampled: true, bootSession: 1)
+        let notifications = FakeNotificationCenter(clock: clock)
+        let recordStore = FakeRecordStore()
+        let activityKit = FakeActivityKit(clock: clock, recordStore: recordStore)
+        let effectsStore = CountdownAccountEffectsStore(storeDirectory: benDir)
+        let facts = EngineCountdownFacts(
+            engine: ben.engine, effectsStore: effectsStore, clock: clock, isForeground: { true }
+        )
+        let runner = CountdownEffectsRunner(
+            notifications: notifications, activityKit: activityKit, recordStore: recordStore,
+            clock: clock, lock: CountdownEffectLock(), facts: facts, scheduleBoundaryTimer: false
+        )
+        await ben.engine.attachCountdownEffects(runner)
+
+        let id = await sendCountdown(ana, "Dinner", seconds: 600, in: group)
+        try await eventually("countdown arrives") {
+            let item = await countdown(ben, id, in: group)
+            return item?.phase == .running
+        }
+        let cdRaw = await countdown(ben, id, in: group)
+        let cd = try #require(cdRaw)
+        await runner.handleAnswer(.going, for: cd.key, fromRow: false)
+        await runner.waitUntilIdle()
+
+        let benAccountStr = await ben.accountID
+        let benAccountID = try #require(ID16(uuidString: benAccountStr))
+        let benTag = try #require(CountdownAccountTag.make(account: benAccountID, readingFrom: benPair.secrets))
+        let effectsURL = CountdownAccountEffectsStore.fileURL(forStoreDirectory: benDir)
+        await effectsStore.recordConsumed(key: "k-old-consumed", accountTag: benTag, nowMs: baseNowMs)
+        // Add a legacy 2-part reminder too.
+        try await notifications.add(CountdownReminderPayload(
+            id: "countdown.legacyStray", key: "legacyStray", accountTag: "", fireServerMs: baseNowMs + 300_000,
+            intervalSeconds: 300, redacted: false, endServerMs: baseNowMs + 300_000,
+            title: "Ana", subtitle: "Now", body: "Legacy", isMine: false,
+            conversationID: group, thread: nil, senderAccountID: "s1", seq: 1
+        ))
+        #expect(notifications.pendingSnapshot().count == 2)
+        #expect(activityKit.liveSnapshot().count == 1)
+        #expect(recordStore.record(for: cd.key) != nil)
+
+        // Detach runner to simulate crash right after `performEraseLocal`, and make
+        // `.countdownTagKey` unreadable so `signOutTag` cannot be computed at Sign Out.
+        await ben.engine.attachCountdownEffects(nil)
+        await runner.stop()
+        benPair.secrets.refusesRead = { $0 == .countdownTagKey }
+
+        struct OnDiskFile: Decodable {
+            var accounts: [String: CountdownAccountEffectsEntry]
+        }
+        final class WildcardProbe: @unchecked Sendable {
+            private let lock = NSLock()
+            var sawWildcardOpen = false
+            var sawPriorConsumedErased = false
+
+            func record(wildcardOpen: Bool, consumedErased: Bool) {
+                lock.lock(); defer { lock.unlock() }
+                sawWildcardOpen = wildcardOpen
+                sawPriorConsumedErased = consumedErased
+            }
+
+            func snapshot() -> (wildcardOpen: Bool, consumedErased: Bool) {
+                lock.lock(); defer { lock.unlock() }
+                return (sawWildcardOpen, sawPriorConsumedErased)
+            }
+        }
+        let probe = WildcardProbe()
+        await ben.engine.setBeforeRemoveStoreFiles {
+            let decoded: OnDiskFile? = (try? Data(contentsOf: effectsURL)).flatMap {
+                try? JSONDecoder().decode(OnDiskFile.self, from: $0)
+            }
+            let wildcardOpen = decoded?.accounts[CountdownAccountEffectsStore.anyAccountSignOutTag]?.signOutOpen == true
+            let consumedErased = decoded?.accounts[benTag] == nil
+            probe.record(wildcardOpen: wildcardOpen, consumedErased: consumedErased)
+        }
+
+        try await ben.engine.signOut()
+        benPair.secrets.refusesRead = nil
+        await ben.engine.setActive(false)
+
+        let probed = probe.snapshot()
+        #expect(probed.wildcardOpen == true)
+        #expect(probed.consumedErased == true)
+
+        // Fresh process after crash sees the durable wildcard sign-out intent and removes every
+        // leftover card, pending reminder, legacy reminder, and App Group record, then closes cleanly.
+        let ben2 = await TestDevice.make(
+            transport: server, baseURL: Pair.base, secret: "x", secrets: benPair.secrets,
+            directory: benDir, sleep: CountdownEngineTests.fastSleep
+        )
+        await ben2.engine.boot()
+        let effectsStore2 = CountdownAccountEffectsStore(storeDirectory: benDir)
+        let openTagOnRestart = await effectsStore2.openSignOutAccountTag()
+        #expect(openTagOnRestart == CountdownAccountEffectsStore.anyAccountSignOutTag)
+
+        let facts2 = EngineCountdownFacts(
+            engine: ben2.engine, effectsStore: effectsStore2, clock: clock, isForeground: { true }
+        )
+        let runner2 = CountdownEffectsRunner(
+            notifications: notifications, activityKit: activityKit, recordStore: recordStore,
+            clock: clock, lock: CountdownEffectLock(), facts: facts2, scheduleBoundaryTimer: false
+        )
+        await ben2.engine.attachCountdownEffects(runner2)
+        await runner2.handleLaunch()
+        await runner2.waitUntilIdle()
+
+        #expect(notifications.pendingSnapshot().isEmpty)
+        #expect(notifications.deliveredSnapshot().isEmpty)
+        #expect(activityKit.liveSnapshot().isEmpty)
+        #expect(recordStore.snapshot().records.isEmpty)
+        let openAfterCleanup = await effectsStore2.openSignOutAccountTag()
+        #expect(openAfterCleanup == nil)
+        #expect(!FileManager.default.fileExists(atPath: effectsURL.path))
+
+        await runner2.stop()
+        await ben2.engine.setActive(false)
         await ana.engine.setActive(false)
     }
 }

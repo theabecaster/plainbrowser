@@ -379,10 +379,33 @@ extension MessagesEngine {
     /// notification Plain may have just been launched in the background and not hold the message
     /// yet: the queue is read once first (as Reply does), never a guess (§5.2).
     func answerCountdown(_ answer: CountdownAnswer?, messageID: String, conversationID: String) async throws {
+        try await answerCountdown(
+            answer, messageID: messageID, conversationID: conversationID, expectedOwnership: nil
+        )
+    }
+
+    /// Ownership-fenced countdown answer (L2 r2 F1 / B1): verifies `expectedOwnership` inside the
+    /// `MessagesEngine` actor in the exact same turn that executes `store.write` (zero `await`
+    /// between the ownership check and `store.write`), refusing to record or enqueue under a
+    /// switched account or session epoch.
+    func answerCountdown(
+        _ answer: CountdownAnswer?,
+        messageID: String,
+        conversationID: String,
+        expectedOwnership: CountdownOpOwnership?
+    ) async throws {
         await boot()
+        if let expectedOwnership, !matchesCountdownOwnership(expectedOwnership) {
+            throw MessagesError.notSignedIn
+        }
         if let conversation = ID16(uuidString: conversationID), let store,
            (try? await store.read({ db in try Self.messageRef(messageID, conversation: conversation, in: db) })) == nil, token != nil {
             _ = await drainQueue()
+        }
+        // Re-verify ownership in the exact same actor turn that calls `store.write` so `store` and
+        // `own` are guaranteed to still belong to `expectedOwnership` (L2 r2 F1 / B1).
+        if let expectedOwnership, !matchesCountdownOwnership(expectedOwnership) {
+            throw MessagesError.notSignedIn
         }
         guard let store, let own, let conversation = ID16(uuidString: conversationID) else { throw MessagesError.notSignedIn }
         let now = nowMs
@@ -416,8 +439,27 @@ extension MessagesEngine {
             return nil
         }
         if let outcome { throw outcome }
+        if let expectedOwnership, !matchesCountdownOwnership(expectedOwnership) {
+            throw MessagesError.notSignedIn
+        }
         emit(.messagesChanged(conversationID: conversationID))
         wakeOutbox()
+    }
+
+    private func matchesCountdownOwnership(_ expected: CountdownOpOwnership) -> Bool {
+        guard expected.hasAccount,
+              let expectedTag = expected.accountTag,
+              currentBatchEpoch == expected.sessionEpoch,
+              let account = own?.account,
+              store != nil,
+              session?.enrolled == true,
+              session?.invalid == false,
+              session?.banned == false,
+              token != nil,
+              !countdownEffectsStore.isSignOutOpenSync(for: expectedTag)
+        else { return false }
+        let currentTag = CountdownAccountTag.make(account: account, readingFrom: config.secrets)
+        return currentTag == expectedTag
     }
 }
 
@@ -688,11 +730,10 @@ extension MessagesEngine {
         case .hide(let key):
             await runner.handleHide(key: key)
         case .signOut(let accountTag):
-            if let accountTag, !accountTag.isEmpty {
-                await runner.handleSignOut(accountTag: accountTag)
-            } else {
-                await runner.schedulePass()
-            }
+            let targetTag = (accountTag?.isEmpty == false)
+                ? accountTag!
+                : CountdownAccountEffectsStore.anyAccountSignOutTag
+            await runner.handleSignOut(accountTag: targetTag)
             await runner.waitUntilIdle()
         case .block(let keys):
             await runner.handleBlock(keys: keys)
@@ -900,6 +941,12 @@ public enum CountdownChoices {
     /// Domain-separation prefix prepended to the account ID when computing `accountTag` with the
     /// per-install `.countdownTagKey` secret (§13.3; lead ruling 2026-12-13).
     public static let accountTagDomain = "plain.countdown.account-tag.v1"
+    /// Reserved wildcard sign-out key written when the signing-out account's `accountTag` cannot
+    /// be computed (e.g. `.countdownTagKey` unreadable or missing). `"*"` lies outside the
+    /// base64url alphabet `[A-Za-z0-9_-]` so it can never collide with a real account tag, and
+    /// directs fail-closed cleanup of every card, pending/delivered reminder, and App Group record
+    /// not belonging to a currently signed-in account (L2 r2 F4a / #5).
+    public static let wildcardSignOutTag = "*"
     /// Maximum pending countdown effects buffered on `MessagesEngine` while no runner is attached
     /// or while attach replay is draining; large enough for startup bursts without growing
     /// unboundedly when detached, while stop events are never dropped on overflow (L2 r1 #15).

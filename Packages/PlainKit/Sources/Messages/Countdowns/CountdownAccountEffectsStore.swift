@@ -51,6 +51,15 @@ public struct CountdownAccountEffectsEntry: Codable, Hashable, Sendable {
 /// Per-account durable countdown effects file store (`<dir>.countdown-effects.json`), executing
 /// all disk I/O off the main thread.
 public actor CountdownAccountEffectsStore {
+    /// Reserved key for a durable sign-out intent persisted when the signing-out account's
+    /// `accountTag` cannot be computed (L2 r2 F4a / #5).
+    public static let anyAccountSignOutTag = CountdownChoices.wildcardSignOutTag
+
+    /// True when `tag` is the fail-closed wildcard sign-out key (`anyAccountSignOutTag`).
+    public static func isWildcardSignOutTag(_ tag: String) -> Bool {
+        tag == anyAccountSignOutTag
+    }
+
     /// Persistence failures surfaced when writing or verifying durable sign-out state (L2 r1 #5).
     public enum PersistenceError: Error, Equatable, Sendable {
         case writeFailed
@@ -94,6 +103,10 @@ public actor CountdownAccountEffectsStore {
         private let lock = NSLock()
         private var memoryFile = StoreFile()
         private var failWrites = false
+        private var nextGeneration: UInt64 = 0
+        private var accountGenerations: [String: UInt64] = [:]
+        private var globalGeneration: UInt64 = 0
+        private var beforeRecordWriteHook: (@Sendable () async -> Void)?
 
         func withLock<R>(_ body: (inout StoreFile, Bool) throws -> R) rethrows -> R {
             lock.lock()
@@ -101,10 +114,53 @@ public actor CountdownAccountEffectsStore {
             return try body(&memoryFile, failWrites)
         }
 
+        func withGenerationLock<R>(
+            _ body: (
+                _ memoryFile: inout StoreFile,
+                _ failWrites: Bool,
+                _ currentGeneration: (String) -> UInt64,
+                _ bumpGeneration: (String) -> Void
+            ) throws -> R
+        ) rethrows -> R {
+            lock.lock()
+            defer { lock.unlock() }
+            return try body(
+                &memoryFile,
+                failWrites,
+                { tag in max(self.accountGenerations[tag] ?? 0, self.globalGeneration) },
+                { tag in
+                    self.nextGeneration &+= 1
+                    if CountdownAccountEffectsStore.isWildcardSignOutTag(tag) {
+                        self.globalGeneration = self.nextGeneration
+                    } else {
+                        self.accountGenerations[tag] = self.nextGeneration
+                    }
+                }
+            )
+        }
+
+        func generation(for accountTag: String) -> UInt64 {
+            lock.lock()
+            defer { lock.unlock() }
+            return max(accountGenerations[accountTag] ?? 0, globalGeneration)
+        }
+
         func setFailWrites(_ value: Bool) {
             lock.lock()
             defer { lock.unlock() }
             failWrites = value
+        }
+
+        func getBeforeRecordWriteHook() -> (@Sendable () async -> Void)? {
+            lock.lock()
+            defer { lock.unlock() }
+            return beforeRecordWriteHook
+        }
+
+        func setBeforeRecordWriteHook(_ hook: (@Sendable () async -> Void)?) {
+            lock.lock()
+            defer { lock.unlock() }
+            beforeRecordWriteHook = hook
         }
     }
 
@@ -136,22 +192,52 @@ public actor CountdownAccountEffectsStore {
         legacyURL = storeDirectory.map(Self.legacyTombstonesURL(forStoreDirectory:))
     }
 
-    /// Test-only fault injection: causes sign-out intent writes to fail with `.writeFailed`.
+    /// Test-only fault injection: causes writes to fail with `.writeFailed`.
     nonisolated func setFailWrites(_ value: Bool) {
         storage.setFailWrites(value)
     }
 
+    /// Test-only hook invoked inside `recordConsumed` / `recordGoneBoot` after capturing the
+    /// caller's generation and before acquiring the storage lock to persist (L2 r2 F3).
+    nonisolated func setBeforeRecordWriteHook(_ hook: (@Sendable () async -> Void)?) {
+        storage.setBeforeRecordWriteHook(hook)
+    }
+
+    /// Current in-memory per-account generation counter, bumped whenever Sign Out opens or
+    /// completes so an in-flight save started before Sign Out cannot recreate erased history
+    /// afterwards (L2 r2 F3 / #4).
+    public nonisolated func generation(for accountTag: String) -> UInt64 {
+        guard !accountTag.isEmpty else { return 0 }
+        return storage.generation(for: accountTag)
+    }
+
     /// Reads the non-expired effects entry for `accountTag`, migrating legacy consumed keys once
-    /// ONLY for the signed-in account when its store is present and no sign-out is open.
+    /// ONLY for the signed-in account when its store is present and no sign-out is open. Order:
+    /// read legacy -> write new -> read back/verify -> delete legacy (L2 r2 F5).
     public func entry(for accountTag: String, nowMs: UInt64) -> CountdownAccountEffectsEntry {
         guard !accountTag.isEmpty else { return CountdownAccountEffectsEntry() }
         return storage.withLock { memoryFile, failWrites in
             var file = Self.loadFileLossy(url: url, memoryFile: memoryFile)
-            if migrateLegacyIfEligible(&file, accountTag: accountTag, nowMs: nowMs) {
-                try? Self.persistFileChecked(
-                    file, url: url, memoryFile: &memoryFile, failWrites: failWrites,
-                    verify: { $0 == file }
-                )
+            if let migratedKeys = prepareLegacyMigration(&file, accountTag: accountTag, nowMs: nowMs) {
+                do {
+                    try Self.persistFileChecked(
+                        file, url: url, memoryFile: &memoryFile, failWrites: failWrites,
+                        verify: { readBack in
+                            if migratedKeys.isEmpty {
+                                return readBack.accounts == file.accounts
+                            }
+                            guard let readEntry = readBack.accounts[accountTag] else { return false }
+                            return readBack.legacyMigrated
+                                && migratedKeys.allSatisfy { key, until in
+                                    (readEntry.consumed[key] ?? 0) >= until
+                                }
+                        }
+                    )
+                    deleteLegacyFileAfterVerifiedPersist()
+                } catch {
+                    // Write or read-back verification failed: keep the legacy file on disk for
+                    // later retry while honoring the read history in this snapshot (L2 r2 F5).
+                }
             }
             return Self.pruned(file.accounts[accountTag] ?? CountdownAccountEffectsEntry(), nowMs: nowMs)
         }
@@ -167,13 +253,24 @@ public actor CountdownAccountEffectsStore {
     }
 
     /// Marks `key` as consumed for `accountTag` with the 2-day `CountdownChoices.effectsRecordTTLMs`
-    /// TTL. Ignored once Sign Out has opened for `accountTag` (lead ruling 2026-12-13).
-    public func recordConsumed(key: String, accountTag: String, nowMs: UInt64) {
-        guard !accountTag.isEmpty, !key.isEmpty else { return }
-        storage.withLock { memoryFile, failWrites in
+    /// TTL. Ignored once Sign Out has opened or completed since `expectedGeneration` (lead ruling
+    /// 2026-12-13; L2 r2 F3 / #4).
+    public func recordConsumed(
+        key: String,
+        accountTag: String,
+        nowMs: UInt64,
+        expectedGeneration: UInt64? = nil
+    ) async {
+        guard !accountTag.isEmpty, !Self.isWildcardSignOutTag(accountTag), !key.isEmpty else { return }
+        let readGeneration = expectedGeneration ?? storage.generation(for: accountTag)
+        if let hook = storage.getBeforeRecordWriteHook() {
+            await hook()
+        }
+        storage.withGenerationLock { memoryFile, failWrites, currentGeneration, _ in
+            guard currentGeneration(accountTag) == readGeneration else { return }
             var file = Self.loadFileLossy(url: url, memoryFile: memoryFile)
             guard file.accounts[accountTag]?.signOutOpen != true else { return }
-            _ = migrateLegacyIfEligible(&file, accountTag: accountTag, nowMs: nowMs)
+            let migratedKeys = prepareLegacyMigration(&file, accountTag: accountTag, nowMs: nowMs)
             var entry = Self.pruned(file.accounts[accountTag] ?? CountdownAccountEffectsEntry(), nowMs: nowMs)
             let until = Self.saturatingAdd(nowMs, CountdownChoices.effectsRecordTTLMs)
             if let existing = entry.consumed[key] {
@@ -182,21 +279,50 @@ public actor CountdownAccountEffectsStore {
                 entry.consumed[key] = until
             }
             file.accounts[accountTag] = entry
-            try? Self.persistFileChecked(
-                file, url: url, memoryFile: &memoryFile, failWrites: failWrites,
-                verify: { $0.accounts[accountTag]?.consumed[key] != nil }
-            )
+            do {
+                try Self.persistFileChecked(
+                    file, url: url, memoryFile: &memoryFile, failWrites: failWrites,
+                    verify: { readBack in
+                        guard let readEntry = readBack.accounts[accountTag],
+                              readEntry.consumed[key] != nil
+                        else { return false }
+                        if let migratedKeys {
+                            return migratedKeys.allSatisfy { mKey, mUntil in
+                                (readEntry.consumed[mKey] ?? 0) >= mUntil
+                            }
+                        }
+                        return true
+                    }
+                )
+                if migratedKeys != nil {
+                    deleteLegacyFileAfterVerifiedPersist()
+                }
+            } catch {
+                // Keep the legacy file untouched when persisting the new file fails (L2 r2 F5).
+            }
         }
     }
 
     /// Records a per-boot card disappearance for `(accountTag, key)` with the 2-day TTL.
-    /// Ignored once Sign Out has opened for `accountTag` (lead ruling 2026-12-13).
-    public func recordGoneBoot(key: String, boot: Int64, accountTag: String, nowMs: UInt64) {
-        guard !accountTag.isEmpty, !key.isEmpty else { return }
-        storage.withLock { memoryFile, failWrites in
+    /// Ignored once Sign Out has opened or completed since `expectedGeneration` (lead ruling
+    /// 2026-12-13; L2 r2 F3 / #4).
+    public func recordGoneBoot(
+        key: String,
+        boot: Int64,
+        accountTag: String,
+        nowMs: UInt64,
+        expectedGeneration: UInt64? = nil
+    ) async {
+        guard !accountTag.isEmpty, !Self.isWildcardSignOutTag(accountTag), !key.isEmpty else { return }
+        let readGeneration = expectedGeneration ?? storage.generation(for: accountTag)
+        if let hook = storage.getBeforeRecordWriteHook() {
+            await hook()
+        }
+        storage.withGenerationLock { memoryFile, failWrites, currentGeneration, _ in
+            guard currentGeneration(accountTag) == readGeneration else { return }
             var file = Self.loadFileLossy(url: url, memoryFile: memoryFile)
             guard file.accounts[accountTag]?.signOutOpen != true else { return }
-            _ = migrateLegacyIfEligible(&file, accountTag: accountTag, nowMs: nowMs)
+            let migratedKeys = prepareLegacyMigration(&file, accountTag: accountTag, nowMs: nowMs)
             var entry = Self.pruned(file.accounts[accountTag] ?? CountdownAccountEffectsEntry(), nowMs: nowMs)
             let until = Self.saturatingAdd(nowMs, CountdownChoices.effectsRecordTTLMs)
             if let existing = entry.goneBoot[key], existing.boot == boot {
@@ -205,10 +331,27 @@ public actor CountdownAccountEffectsStore {
                 entry.goneBoot[key] = CountdownGoneBootRecord(boot: boot, untilMs: until)
             }
             file.accounts[accountTag] = entry
-            try? Self.persistFileChecked(
-                file, url: url, memoryFile: &memoryFile, failWrites: failWrites,
-                verify: { $0.accounts[accountTag]?.goneBoot[key]?.boot == boot }
-            )
+            do {
+                try Self.persistFileChecked(
+                    file, url: url, memoryFile: &memoryFile, failWrites: failWrites,
+                    verify: { readBack in
+                        guard let readEntry = readBack.accounts[accountTag],
+                              readEntry.goneBoot[key]?.boot == boot
+                        else { return false }
+                        if let migratedKeys {
+                            return migratedKeys.allSatisfy { mKey, mUntil in
+                                (readEntry.consumed[mKey] ?? 0) >= mUntil
+                            }
+                        }
+                        return true
+                    }
+                )
+                if migratedKeys != nil {
+                    deleteLegacyFileAfterVerifiedPersist()
+                }
+            } catch {
+                // Keep the legacy file untouched when persisting the new file fails (L2 r2 F5).
+            }
         }
     }
 
@@ -217,14 +360,24 @@ public actor CountdownAccountEffectsStore {
     /// lead ruling 2026-12-13). Must only be called off the main thread (e.g. `MessagesEngine`).
     nonisolated func openSignOutSync(for accountTag: String) throws {
         guard !accountTag.isEmpty else { return }
-        try storage.withLock { memoryFile, failWrites in
+        try storage.withGenerationLock { memoryFile, failWrites, _, bumpGeneration in
             var file = try Self.loadFileChecked(url: url, memoryFile: memoryFile)
-            // Erase consumed & goneBoot immediately so ONLY the open sign-out intent persists
-            // across sign-out steps (crash safety), and remove any legacy consumed file so a
-            // subsequent account can never import it (lead ruling 2026-12-13).
-            if let legacyURL, FileManager.default.fileExists(atPath: legacyURL.path) {
-                try? FileManager.default.removeItem(at: legacyURL)
+            let hadLegacyFile = legacyURL.map { FileManager.default.fileExists(atPath: $0.path) } ?? false
+            if hadLegacyFile {
                 file.legacyMigrated = true
+            }
+            if Self.isWildcardSignOutTag(accountTag) {
+                // Tag could not be computed: fail closed per Ruling A by erasing consumed and
+                // goneBoot across all entries (keeping only any already-open sign-out intents)
+                // and recording the wildcard sign-out intent so cleanup removes every artifact
+                // not belonging to a signed-in account (L2 r2 F4a / #5).
+                for (existingTag, existingEntry) in file.accounts {
+                    if existingEntry.signOutOpen {
+                        file.accounts[existingTag] = CountdownAccountEffectsEntry(signOutOpen: true, consumed: [:], goneBoot: [:])
+                    } else {
+                        file.accounts.removeValue(forKey: existingTag)
+                    }
+                }
             }
             let openOnly = CountdownAccountEffectsEntry(signOutOpen: true, consumed: [:], goneBoot: [:])
             file.accounts[accountTag] = openOnly
@@ -232,6 +385,12 @@ public actor CountdownAccountEffectsStore {
                 file, url: url, memoryFile: &memoryFile, failWrites: failWrites,
                 verify: { $0.accounts[accountTag] == openOnly }
             )
+            // Erase any legacy consumed file after sign-out intent is durably open so a subsequent
+            // account can never import it (lead ruling 2026-12-13).
+            if hadLegacyFile {
+                deleteLegacyFileAfterVerifiedPersist()
+            }
+            bumpGeneration(accountTag)
         }
     }
 
@@ -246,11 +405,8 @@ public actor CountdownAccountEffectsStore {
     /// legacy file, deletes `<dir>.countdown-effects.json` when empty, and reads back to verify.
     public func completeSignOut(for accountTag: String) throws {
         guard !accountTag.isEmpty else { return }
-        try storage.withLock { memoryFile, failWrites in
+        try storage.withGenerationLock { memoryFile, failWrites, _, bumpGeneration in
             var file = try Self.loadFileChecked(url: url, memoryFile: memoryFile)
-            if let legacyURL, FileManager.default.fileExists(atPath: legacyURL.path) {
-                try? FileManager.default.removeItem(at: legacyURL)
-            }
             file.accounts.removeValue(forKey: accountTag)
             if file.accounts.isEmpty {
                 file.legacyMigrated = false
@@ -259,18 +415,35 @@ public actor CountdownAccountEffectsStore {
                 file, url: url, memoryFile: &memoryFile, failWrites: failWrites,
                 verify: { $0.accounts[accountTag] == nil }
             )
+            deleteLegacyFileAfterVerifiedPersist()
+            if !Self.isWildcardSignOutTag(accountTag) {
+                bumpGeneration(accountTag)
+            }
         }
     }
 
     /// Returns an account tag whose `signOutOpen` intent is currently open (`preferred` first if
-    /// open, otherwise the lexicographically smallest open tag), or `nil` when none is open.
+    /// open, then the fail-closed wildcard `*` if open, otherwise the lexicographically smallest
+    /// open tag), or `nil` when none is open.
     public func openSignOutAccountTag(preferred: String? = nil) -> String? {
         storage.withLock { memoryFile, _ in
             let file = Self.loadFileLossy(url: url, memoryFile: memoryFile)
             if let preferred, !preferred.isEmpty, file.accounts[preferred]?.signOutOpen == true {
                 return preferred
             }
+            if file.accounts[Self.anyAccountSignOutTag]?.signOutOpen == true {
+                return Self.anyAccountSignOutTag
+            }
             return file.accounts.filter { $0.value.signOutOpen }.keys.sorted().first
+        }
+    }
+
+    /// Synchronously checks whether a sign-out intent is currently open for `accountTag`
+    /// (off the main thread, e.g. inside `MessagesEngine` actor ownership checks).
+    nonisolated func isSignOutOpenSync(for accountTag: String) -> Bool {
+        guard !accountTag.isEmpty else { return false }
+        return storage.withLock { memoryFile, _ in
+            Self.loadFileLossy(url: url, memoryFile: memoryFile).accounts[accountTag]?.signOutOpen == true
         }
     }
 
@@ -325,23 +498,27 @@ public actor CountdownAccountEffectsStore {
         guard verify(readBack) else { throw PersistenceError.readbackMismatch }
     }
 
-    /// Imports unexpired `consumed` keys from legacy `<dir>.countdowns.json` once ONLY for the
-    /// currently signed-in account (never after store removal and never when a sign-out is open),
-    /// deleting the legacy file so another account can never inherit it (lead ruling 2026-12-13).
-    private nonisolated func migrateLegacyIfEligible(_ file: inout StoreFile, accountTag: String, nowMs: UInt64) -> Bool {
-        guard !file.legacyMigrated, let legacyURL else { return false }
-        guard !file.accounts.values.contains(where: \.signOutOpen) else { return false }
-        guard FileManager.default.fileExists(atPath: legacyURL.path) else { return false }
+    /// Reads and merges unexpired `consumed` keys from legacy `<dir>.countdowns.json` into `file`
+    /// WITHOUT deleting the legacy file yet (L2 r2 F5). Callers must durably write and read-back
+    /// verify the new effects store first, and only then call `deleteLegacyFileAfterVerifiedPersist()`.
+    /// On any read or decode failure returns `nil` so the legacy file stays intact for retry.
+    private nonisolated func prepareLegacyMigration(
+        _ file: inout StoreFile,
+        accountTag: String,
+        nowMs: UInt64
+    ) -> [String: UInt64]? {
+        guard !file.legacyMigrated, let legacyURL else { return nil }
+        guard !Self.isWildcardSignOutTag(accountTag) else { return nil }
+        guard !file.accounts.values.contains(where: \.signOutOpen) else { return nil }
+        guard FileManager.default.fileExists(atPath: legacyURL.path) else { return nil }
         if let storeDirectory {
             let dbPath = storeDirectory.appending(path: "messages.sqlite").path
-            guard FileManager.default.fileExists(atPath: dbPath) else { return false }
+            guard FileManager.default.fileExists(atPath: dbPath) else { return nil }
         }
-        file.legacyMigrated = true
-        defer { try? FileManager.default.removeItem(at: legacyURL) }
         guard let data = try? Data(contentsOf: legacyURL),
               let legacy = try? JSONDecoder().decode(LegacyTombstones.self, from: data)
         else {
-            return true
+            return nil
         }
         let valid = legacy.consumed.filter { $0.value > nowMs }
         if !valid.isEmpty {
@@ -355,7 +532,13 @@ public actor CountdownAccountEffectsStore {
             }
             file.accounts[accountTag] = entry
         }
-        return true
+        file.legacyMigrated = true
+        return valid
+    }
+
+    private nonisolated func deleteLegacyFileAfterVerifiedPersist() {
+        guard let legacyURL, FileManager.default.fileExists(atPath: legacyURL.path) else { return }
+        try? FileManager.default.removeItem(at: legacyURL)
     }
 
     private nonisolated static func pruned(_ entry: CountdownAccountEffectsEntry, nowMs: UInt64) -> CountdownAccountEffectsEntry {

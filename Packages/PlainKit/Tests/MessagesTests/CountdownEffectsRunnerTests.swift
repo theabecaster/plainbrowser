@@ -1360,4 +1360,446 @@ import Testing
         #expect(env.recordStore.snapshot().records.isEmpty)
         #expect(env.facts.signOutCompletions == [Self.account])
     }
+
+    /// L2 r2 F1 (B1): switching accounts between tap acceptance and `facts.recordAnswer` (both
+    /// during Can't's stop fast-path before `recordAnswer` is called and inside `recordAnswer`
+    /// itself for Can't and In) drops the stale `OpOwnership` so nothing is recorded under B.
+    @Test func accountSwitchBetweenAcceptanceAndRecordAnswerDropsUnderAccountB() async throws {
+        // Subcase 1: Can't switches from acctA (epoch 1) to acctB (epoch 2) while stop card-end is
+        // in flight, BEFORE `facts.recordAnswer` is called.
+        let env1 = Self.makeEnv()
+        env1.facts.mutate { s in s.sessionEpoch = 1 }
+        await env1.runner.runPassAndWait()
+        #expect(env1.activityKit.liveSnapshot().count == 1)
+
+        env1.activityKit.deferCalls = true
+        let cantTask = Task { await env1.runner.handleCant(key: "k1") }
+        await env1.activityKit.waitForQueuedCalls(atLeast: 1)
+
+        // Switch phone to acctB holding the same running countdown key `k1`.
+        env1.facts.mutate { s in
+            s.signedInAccountTag = "acctB"
+            s.sessionEpoch = 2
+            s.foldsByKey["k1"] = Self.sampleFold(key: "k1", answer: nil)
+            s.localByKey = [:]
+        }
+        #expect(env1.activityKit.applyNextCall())
+        env1.activityKit.deferCalls = false
+        await cantTask.value
+        await env1.runner.waitUntilIdle()
+
+        #expect(env1.facts.recordedAnswers.isEmpty)
+        #expect(env1.facts.currentSnapshot().foldsByKey["k1"]?.effectiveAnswer == nil)
+
+        // Subcase 2: In and Can't switch from acctA (epoch 1) to acctB (epoch 2) AFTER runner
+        // enters `facts.recordAnswer` (proving `expectedOwnership` is carried into `recordAnswer`).
+        for tappedAnswer in [CountdownAnswer.going, CountdownAnswer.out] {
+            let env2 = Self.makeEnv()
+            env2.facts.mutate { s in
+                s.sessionEpoch = 1
+                s.foldsByKey["k1"] = Self.sampleFold(key: "k1", answer: nil)
+            }
+            let gate = OneShotGate()
+            let (entered, enteredCont) = AsyncStream<AsyncStream<Void>.Continuation>.makeStream()
+            env2.facts.setBeforeAnswerHook { _, _, _ in
+                guard gate.claim() else { return }
+                let (releaseStream, releaseCont) = AsyncStream<Void>.makeStream()
+                enteredCont.yield(releaseCont)
+                enteredCont.finish()
+                for await _ in releaseStream { break }
+            }
+
+            let tapTask = Task { await env2.runner.handleAnswer(tappedAnswer, for: "k1") }
+            var iter = entered.makeAsyncIterator()
+            let nextCont = await iter.next()
+            let release = try #require(nextCont)
+            env2.facts.setBeforeAnswerHook(nil)
+
+            env2.facts.mutate { s in
+                s.signedInAccountTag = "acctB"
+                s.sessionEpoch = 2
+                s.foldsByKey["k1"] = Self.sampleFold(key: "k1", answer: nil)
+                s.localByKey = [:]
+            }
+            release.yield()
+            release.finish()
+            await tapTask.value
+            await env2.runner.waitUntilIdle()
+
+            #expect(env2.facts.recordedAnswers.isEmpty)
+            #expect(env2.facts.currentSnapshot().foldsByKey["k1"]?.effectiveAnswer == nil)
+        }
+    }
+
+    /// L2 r2 F2 (B2): switching accounts while the op intent is being persisted (`saveLocalState`)
+    /// aborts before `notifications.add` or `activityKit.start` is ever called (0 attempts, no
+    /// pending reminder, no live card), while keeping post-call undo intact.
+    @Test func accountSwitchDuringIntentWritePreventsAddAndStartCalls() async {
+        // Subcase 1: switch during `remAdd` intent persistence -> zero `notifications.add` calls.
+        let envAdd = Self.makeEnv()
+        envAdd.activityKit.setActivitiesEnabled(false)
+        envAdd.facts.mutate { s in s.sessionEpoch = 1 }
+        envAdd.facts.setOnSaveLocalHook { local, _, _ in
+            if case .arming = local.rem {
+                envAdd.facts.mutate { s in
+                    s.signedInAccountTag = "acctB"
+                    s.sessionEpoch = 2
+                    s.foldsByKey = [:]
+                    s.localByKey = [:]
+                }
+            }
+        }
+        await envAdd.runner.runPassAndWait()
+
+        #expect(envAdd.notifications.addAttempts == 0)
+        #expect(envAdd.notifications.pendingSnapshot().isEmpty)
+
+        // Subcase 2: switch during `cardStart` intent persistence -> zero `activityKit.start` calls.
+        let envStart = Self.makeEnv()
+        envStart.notifications.setSettings(CountdownNotificationSettings(authorizationAllowed: false, showPreviewsAlways: true))
+        envStart.facts.mutate { s in s.sessionEpoch = 1 }
+        envStart.facts.setOnSaveLocalHook { local, _, _ in
+            if local.startIntentCardID != nil {
+                envStart.facts.mutate { s in
+                    s.signedInAccountTag = "acctB"
+                    s.sessionEpoch = 2
+                    s.foldsByKey = [:]
+                    s.localByKey = [:]
+                }
+            }
+        }
+        await envStart.runner.runPassAndWait()
+
+        #expect(envStart.activityKit.startAttempts == 0)
+        #expect(envStart.activityKit.liveSnapshot().isEmpty)
+    }
+
+    /// L2 r2 F4a & F4b (#5):
+    /// 1. Wildcard sign-out (`*`) removes every card, pending/delivered reminder, and App Group
+    ///    record that does not belong to a currently signed-in account while keeping a newly
+    ///    signed-in account's own artifacts intact.
+    /// 2. A failed App Group record delete must NOT complete sign-out: the durable intent stays
+    ///    open across passes and relaunch and completes only once deletion succeeds.
+    @Test func wildcardSignOutFailsClosedAndFailedRecordDeleteKeepsSignOutOpenUntilRetry() async throws {
+        // Part 1 (F4a): wildcard sign-out while account B is signed in removes A's & legacy
+        // artifacts while preserving B's own reminder, card, and App Group record.
+        let envWild = FakeCountdownEnvironment(accountTag: "acctB", serverNowMs: Self.nowMs)
+        let foldB = Self.sampleFold(key: "kB", conversationID: "cB")
+        envWild.facts.setFold(foldB)
+        await envWild.runner.runPassAndWait()
+        let bRemID = CountdownEffects.reminderID(accountTag: "acctB", key: "kB")
+        let bCardID = try #require(envWild.activityKit.liveSnapshot().first?.id)
+
+        // Seed leftover artifacts from an unsigned-out account A plus an untagged legacy reminder.
+        let aRemID = CountdownEffects.reminderID(accountTag: "acctA", key: "kA")
+        try await envWild.notifications.add(CountdownReminderPayload(
+            id: aRemID, key: "kA", accountTag: "acctA", fireServerMs: Self.nowMs + 300_000,
+            intervalSeconds: 300, redacted: false, endServerMs: Self.nowMs + 300_000,
+            title: "Ana", subtitle: "Now", body: "Leftover A", isMine: false,
+            conversationID: "cA", thread: nil, senderAccountID: "s1", seq: 1
+        ))
+        try await envWild.notifications.add(CountdownReminderPayload(
+            id: "countdown.legacyA", key: "legacyA", accountTag: "", fireServerMs: Self.nowMs + 300_000,
+            intervalSeconds: 300, redacted: false, endServerMs: Self.nowMs + 300_000,
+            title: "Ana", subtitle: "Now", body: "Legacy", isMine: false,
+            conversationID: "cA", thread: nil, senderAccountID: "s1", seq: 2
+        ))
+        envWild.activityKit.seedCard(CountdownCardSnapshot(
+            id: "card-a", key: "kA", accountTag: "acctA", isPushed: false,
+            content: CountdownCardContent(endServerMs: Self.nowMs + 300_000, zero: false, stamp: 10),
+            appliedStamp: 10, staleWallMs: Self.nowMs + 300_000
+        ))
+        await envWild.recordStore.update { rev, records in
+            rev += 1
+            records["kA"] = CountdownRecordContent(
+                rev: rev, accountTag: "acctA", key: "kA", conversationID: "cA", messageID: "mA",
+                words: .full, label: "Secret A", senderName: "Ana", startServerMs: Self.nowMs,
+                selection: .going, buttons: true, serverMinusWallMs: 0, goingNames: [], isMine: false
+            )
+        }
+
+        // Open wildcard sign-out intent and run a pass.
+        envWild.facts.mutate { s in s.signOutOpenForAccountTag = CountdownAccountEffectsStore.anyAccountSignOutTag }
+        await envWild.runner.runPassAndWait()
+
+        #expect(envWild.notifications.pendingSnapshot().map(\.id) == [bRemID])
+        #expect(envWild.activityKit.liveSnapshot().map(\.id) == [bCardID])
+        #expect(envWild.recordStore.record(for: "kA") == nil)
+        #expect(envWild.recordStore.record(for: "kB")?.accountTag == "acctB")
+        #expect(envWild.facts.currentSnapshot().signOutOpenForAccountTag == nil)
+        #expect(envWild.facts.signOutCompletions == [CountdownAccountEffectsStore.anyAccountSignOutTag])
+
+        // Part 2 (F4b): failed App Group record delete keeps sign-out open across passes and
+        // relaunch until deletion succeeds.
+        let envFail = Self.makeEnv()
+        await envFail.runner.runPassAndWait()
+        #expect(envFail.recordStore.record(for: "k1") != nil)
+        #expect(envFail.notifications.pendingSnapshot().count == 1)
+        #expect(envFail.activityKit.liveSnapshot().count == 1)
+
+        envFail.recordStore.failDeletes = true
+        await envFail.runner.handleSignOut(accountTag: Self.account)
+        await envFail.runner.waitUntilIdle()
+
+        // Reminders & cards are gone, but record delete failed -> sign-out MUST stay open!
+        #expect(envFail.notifications.pendingSnapshot().isEmpty)
+        #expect(envFail.activityKit.liveSnapshot().isEmpty)
+        #expect(envFail.recordStore.record(for: "k1") != nil)
+        #expect(envFail.facts.currentSnapshot().signOutOpenForAccountTag == Self.account)
+        #expect(envFail.facts.signOutCompletions.isEmpty)
+
+        // Relaunch while deletion still fails -> still stays open without completing.
+        let runner2 = await envFail.simulateProcessRelaunch()
+        await runner2.handleLaunch()
+        await runner2.waitUntilIdle()
+        #expect(envFail.facts.currentSnapshot().signOutOpenForAccountTag == Self.account)
+        #expect(envFail.facts.signOutCompletions.isEmpty)
+
+        // Once App Group deletion recovers, the next pass deletes the record and completes sign-out.
+        envFail.recordStore.failDeletes = false
+        await runner2.handleLaunch()
+        await runner2.waitUntilIdle()
+        #expect(envFail.recordStore.snapshot().records.isEmpty)
+        #expect(envFail.facts.currentSnapshot().signOutOpenForAccountTag == nil)
+        #expect(envFail.facts.signOutCompletions == [Self.account])
+    }
+
+    /// Lead pin for L2 r2 F4: when account B is signed in with a live card, pending reminder,
+    /// delivered reminder row, and App Group record, an open wildcard (`*`) sign-out intent from
+    /// an earlier account whose tag could not be computed removes every foreign artifact of
+    /// account A and closes cleanly without touching any of account B's artifacts (same IDs, same
+    /// record rev).
+    @Test func wildcardSignOutNeverTouchesSignedInAccountArtifacts() async throws {
+        let env = FakeCountdownEnvironment(accountTag: "acctB", serverNowMs: Self.nowMs)
+        let foldB = Self.sampleFold(
+            key: "kB", conversationID: "cB", label: "B active",
+            endServerMs: Self.nowMs + 600_000, answer: .going
+        )
+        let foldBRow = Self.sampleFold(
+            key: "kB-row", conversationID: "cB-row", label: "B rang",
+            endServerMs: Self.nowMs - 10_000, answer: .going
+        )
+        env.facts.setFold(foldB)
+        env.facts.setFold(foldBRow)
+
+        // Establish B's delivered reminder row on `kB-row` (within settle window), plus B's
+        // pending reminder, live card, and App Group record on `kB`.
+        let bRemID = CountdownEffects.reminderID(accountTag: "acctB", key: "kB")
+        let bRowID = CountdownEffects.reminderID(accountTag: "acctB", key: "kB-row")
+        try await env.notifications.add(CountdownReminderPayload(
+            id: bRowID, key: "kB-row", accountTag: "acctB", fireServerMs: foldBRow.endServerMs,
+            intervalSeconds: 1, redacted: false, endServerMs: foldBRow.endServerMs,
+            title: foldBRow.title, subtitle: CountdownWords.now, body: foldBRow.label, isMine: false,
+            conversationID: foldBRow.conversationID, thread: foldBRow.thread,
+            senderAccountID: foldBRow.senderAccountID, seq: foldBRow.seq
+        ))
+        #expect(env.notifications.fire(id: bRowID))
+        await env.runner.runPassAndWait()
+
+        let bCardBefore = try #require(env.activityKit.liveSnapshot().first)
+        #expect(env.activityKit.liveSnapshot().count == 1)
+        #expect(bCardBefore.key == "kB" && bCardBefore.accountTag == "acctB")
+        let bRemBefore = try #require(env.notifications.pendingSnapshot().first)
+        #expect(env.notifications.pendingSnapshot().map(\.id) == [bRemID])
+        let bRowBefore = try #require(env.notifications.deliveredSnapshot().first)
+        #expect(env.notifications.deliveredSnapshot().map(\.id) == [bRowID])
+        let bRecBefore = try #require(env.recordStore.record(for: "kB"))
+        #expect(bRecBefore.accountTag == "acctB")
+        #expect(env.facts.localState(for: "kB").rem == .armed)
+        #expect(env.facts.localState(for: "kB-row").rem == .consumed)
+
+        // Seed foreign artifacts of account A: live cards (on both A's key and B's key), pending
+        // reminder, delivered reminder row, and App Group record.
+        let aRemID = CountdownEffects.reminderID(accountTag: "acctA", key: "kA")
+        let aRowID = CountdownEffects.reminderID(accountTag: "acctA", key: "kA-row")
+        try await env.notifications.add(CountdownReminderPayload(
+            id: aRemID, key: "kA", accountTag: "acctA", fireServerMs: Self.nowMs + 300_000,
+            intervalSeconds: 300, redacted: false, endServerMs: Self.nowMs + 300_000,
+            title: "Ana", subtitle: CountdownWords.now, body: "Foreign pending A", isMine: false,
+            conversationID: "cA", thread: nil, senderAccountID: "s1", seq: 1
+        ))
+        try await env.notifications.add(CountdownReminderPayload(
+            id: aRowID, key: "kA-row", accountTag: "acctA", fireServerMs: Self.nowMs - 5_000,
+            intervalSeconds: 1, redacted: false, endServerMs: Self.nowMs - 5_000,
+            title: "Ana", subtitle: CountdownWords.now, body: "Foreign delivered A", isMine: false,
+            conversationID: "cA-row", thread: nil, senderAccountID: "s1", seq: 2
+        ))
+        #expect(env.notifications.fire(id: aRowID))
+        env.activityKit.seedCard(CountdownCardSnapshot(
+            id: "card-a", key: "kA", accountTag: "acctA", isPushed: false,
+            content: CountdownCardContent(endServerMs: Self.nowMs + 300_000, zero: false, stamp: 10),
+            appliedStamp: 10, staleWallMs: Self.nowMs + 300_000
+        ))
+        env.activityKit.seedCard(CountdownCardSnapshot(
+            id: "card-a-shared", key: "kB", accountTag: "acctA", isPushed: true,
+            content: CountdownCardContent(endServerMs: Self.nowMs + 600_000, zero: false, stamp: 11),
+            appliedStamp: 11, staleWallMs: Self.nowMs + 600_000
+        ))
+        await env.recordStore.update { rev, records in
+            rev += 1
+            records["kA"] = CountdownRecordContent(
+                rev: rev, accountTag: "acctA", key: "kA", conversationID: "cA", messageID: "mA",
+                words: .full, label: "Secret A", senderName: "Ana", startServerMs: Self.nowMs,
+                selection: .going, buttons: true, serverMinusWallMs: 0, goingNames: [], isMine: false
+            )
+        }
+
+        #expect(env.notifications.pendingSnapshot().map(\.id).sorted() == [aRemID, bRemID].sorted())
+        #expect(env.notifications.deliveredSnapshot().map(\.id).sorted() == [aRowID, bRowID].sorted())
+        #expect(env.activityKit.liveSnapshot().map(\.id).sorted() == ["card-a", "card-a-shared", bCardBefore.id].sorted())
+        #expect(env.recordStore.record(for: "kA")?.accountTag == "acctA")
+        #expect(env.recordStore.record(for: "kB") == bRecBefore)
+
+        env.activityKit.clearUpdateCalls()
+        env.recordStore.clearWrittenRecords()
+
+        // Open wildcard "*" sign-out intent from an earlier account whose tag could not be
+        // computed, then run the passes to idle.
+        env.facts.mutate { s in s.signOutOpenForAccountTag = CountdownChoices.wildcardSignOutTag }
+        await env.runner.runPassAndWait()
+
+        // Every foreign artifact of account A is gone, and every artifact of signed-in account B
+        // (live card, pending reminder, delivered row, App Group record) is untouched with the
+        // same IDs and same record rev.
+        let cardsAfter = env.activityKit.liveSnapshot()
+        #expect(cardsAfter == [bCardBefore])
+        #expect(cardsAfter.map(\.id) == [bCardBefore.id])
+        #expect(env.activityKit.updateCalls.isEmpty)
+
+        let pendingAfter = env.notifications.pendingSnapshot()
+        #expect(pendingAfter == [bRemBefore])
+        #expect(pendingAfter.map(\.id) == [bRemID])
+
+        let deliveredAfter = env.notifications.deliveredSnapshot()
+        #expect(deliveredAfter == [bRowBefore])
+        #expect(deliveredAfter.map(\.id) == [bRowID])
+        #expect(!env.notifications.removedDeliveredIdentifiers.contains(bRowID))
+
+        #expect(env.recordStore.record(for: "kA") == nil)
+        let bRecAfter = try #require(env.recordStore.record(for: "kB"))
+        #expect(bRecAfter == bRecBefore)
+        #expect(bRecAfter.rev == bRecBefore.rev)
+        #expect(bRecAfter.accountTag == "acctB")
+        #expect(env.recordStore.snapshot().records.keys.sorted() == ["kB"])
+        #expect(env.recordStore.writtenRecords.isEmpty)
+
+        // B's durable local state stayed intact and the "*" sign-out intent closed cleanly.
+        #expect(env.facts.localState(for: "kB").rem == .armed)
+        #expect(env.facts.localState(for: "kB").verifiedCardIDs == [bCardBefore.id])
+        #expect(env.facts.localState(for: "kB").goneBoot == nil)
+        #expect(env.facts.localState(for: "kB-row").rem == .consumed)
+        #expect(env.facts.currentSnapshot().signOutOpenForAccountTag == nil)
+        #expect(env.facts.signOutCompletions == [CountdownChoices.wildcardSignOutTag])
+    }
+
+    /// L2 r2 F6 (#13, label leak): when Hide lands between building a record write (`.full` words)
+    /// and committing inside `recordStore.update(_:)` — even before `revCounter` advances — the
+    /// atomic transform drops the stale write so a hidden countdown's label, sender, and going names
+    /// never reach the App Group again until explicitly unhidden.
+    @Test func hideBetweenBuildingAndWritingRecordStaysRedactedUntilUnhidden() async throws {
+        // Subcase 1: `.writeRecord` paused right before `recordStore.update(_:)` while Hide flips
+        // `fold.isHidden = true` in facts (without advancing `revCounter`).
+        let envPass = FakeCountdownEnvironment(accountTag: Self.account, serverNowMs: Self.nowMs)
+        envPass.notifications.setSettings(CountdownNotificationSettings(authorizationAllowed: false, showPreviewsAlways: true))
+        var fold1 = Self.sampleFold(key: "k1", label: "Secret Dinner", answer: nil)
+        fold1.isMine = true
+        fold1.senderName = "Ana"
+        fold1.goingNames = ["Ben", "Cy"]
+        envPass.facts.setFold(fold1)
+
+        let gate1 = OneShotGate()
+        let (entered1, entered1Cont) = AsyncStream<AsyncStream<Void>.Continuation>.makeStream()
+        envPass.recordStore.setBeforeUpdateHook {
+            guard gate1.claim() else { return }
+            let (releaseStream, releaseCont) = AsyncStream<Void>.makeStream()
+            entered1Cont.yield(releaseCont)
+            entered1Cont.finish()
+            for await _ in releaseStream { break }
+        }
+
+        let passTask = Task { await envPass.runner.runPassAndWait() }
+        var iter1 = entered1.makeAsyncIterator()
+        let next1 = await iter1.next()
+        let release1 = try #require(next1)
+        envPass.recordStore.setBeforeUpdateHook(nil)
+
+        // Hide lands in facts right before the atomic update transform runs (revCounter unchanged).
+        envPass.facts.mutate { s in s.foldsByKey["k1"]?.isHidden = true }
+        envPass.recordStore.clearWrittenRecords()
+
+        release1.yield()
+        release1.finish()
+        await passTask.value
+        await envPass.runner.waitUntilIdle()
+
+        // No `.full` record ever reached the App Group after Hide.
+        #expect(envPass.recordStore.writtenRecords.filter { $0.words == .full }.isEmpty)
+        if let stored = envPass.recordStore.record(for: "k1") {
+            #expect(stored.words == .redacted)
+            #expect(stored.label == nil)
+            #expect(stored.senderName == nil)
+            #expect(stored.goingNames.isEmpty)
+        }
+
+        // Subcase 2: live card with existing record; a pass builds a `.full` `.writeRecord` update
+        // (new goingNames) and pauses before `recordStore.update(_:)`; Hide lands and redacts the
+        // record; resuming the stale `.writeRecord` leaves the stored record redacted and never
+        // writes `.full` words after Hide.
+        let envLive = FakeCountdownEnvironment(accountTag: Self.account, serverNowMs: Self.nowMs)
+        var fold2 = Self.sampleFold(key: "k1", label: "Secret Launch", answer: .going)
+        fold2.isMine = false
+        fold2.senderName = "Ana"
+        fold2.goingNames = ["Ben"]
+        envLive.facts.setFold(fold2)
+        await envLive.runner.runPassAndWait()
+        #expect(envLive.recordStore.record(for: "k1")?.words == .full)
+
+        // Mutate goingNames so the next pass schedules a `.writeRecord` with `.full` words.
+        envLive.facts.mutate { s in s.foldsByKey["k1"]?.goingNames = ["Ben", "Cy"] }
+
+        let gate2 = OneShotGate()
+        let (entered2, entered2Cont) = AsyncStream<AsyncStream<Void>.Continuation>.makeStream()
+        envLive.recordStore.setBeforeUpdateHook {
+            guard gate2.claim() else { return }
+            let (releaseStream, releaseCont) = AsyncStream<Void>.makeStream()
+            entered2Cont.yield(releaseCont)
+            entered2Cont.finish()
+            for await _ in releaseStream { break }
+        }
+
+        let passTask2 = Task { await envLive.runner.runPassAndWait() }
+        var iter2 = entered2.makeAsyncIterator()
+        let next2 = await iter2.next()
+        let release2 = try #require(next2)
+        envLive.recordStore.setBeforeUpdateHook(nil)
+
+        envLive.facts.mutate { s in s.foldsByKey["k1"]?.isHidden = true }
+        await envLive.runner.handleHide(key: "k1")
+        let afterHide = try #require(envLive.recordStore.record(for: "k1"))
+        #expect(afterHide.words == .redacted)
+        #expect(afterHide.label == nil && afterHide.senderName == nil && afterHide.goingNames.isEmpty)
+
+        envLive.recordStore.clearWrittenRecords()
+        release2.yield()
+        release2.finish()
+        await passTask2.value
+        await envLive.runner.waitUntilIdle()
+
+        let finalHidden = try #require(envLive.recordStore.record(for: "k1"))
+        #expect(finalHidden.words == .redacted)
+        #expect(finalHidden.label == nil)
+        #expect(finalHidden.senderName == nil)
+        #expect(finalHidden.goingNames.isEmpty)
+        #expect(envLive.recordStore.writtenRecords.filter { $0.words == .full }.isEmpty)
+
+        // Subcase 3: explicit Unhide cleanly restores `.full` words once `isHidden` becomes `false`.
+        envLive.facts.mutate { s in s.foldsByKey["k1"]?.isHidden = false }
+        await envLive.runner.handleHide(key: "k1")
+        await envLive.runner.waitUntilIdle()
+        let afterUnhide = try #require(envLive.recordStore.record(for: "k1"))
+        #expect(afterUnhide.words == .full)
+        #expect(afterUnhide.label == "Secret Launch")
+        #expect(afterUnhide.senderName == "Ana")
+        #expect(afterUnhide.goingNames == ["Ben", "Cy"])
+    }
 }

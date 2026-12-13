@@ -443,24 +443,9 @@ final class AddressPill: UIView {
         if addressField.showsCompletion { addressField.setNeedsLayout() }
         // The small pill's host follows a host, or a resting fit, that changed under it
         // (`prepareWideHost`): a narrower rest (Forward's slot) can make the two drawings differ.
-        let scaleRelayout = needsScaleRelayout
-        needsScaleRelayout = false
         if wideHostShown || collapseOutset > 0 {
-            if scaleRelayout {
-                UIView.performWithoutAnimation {
-                    if wideHostShown { hostLabel.transform = .identity }
-                    glass.layoutIfNeeded()
-                    glass.contentView.updateConstraintsIfNeeded()
-                    glass.contentView.layoutIfNeeded()
-                }
-            } else {
-                glass.contentView.layoutIfNeeded()
-            }
-            applyHostWidening(hostWidening, wideWidth: wideHostWidth)
-        } else if scaleRelayout {
-            glass.layoutIfNeeded()
-            glass.contentView.updateConstraintsIfNeeded()
             glass.contentView.layoutIfNeeded()
+            applyHostWidening(hostWidening, wideWidth: wideHostWidth)
         }
     }
 
@@ -533,39 +518,14 @@ final class AddressPill: UIView {
         setNeedsLayout()
     }
 
-    /// Whether a display-scale change needs a full relayout of `hostLabel` (at identity transform)
-    /// and a fresh widening pass on the new pixel grid (`displayScaleChanged`).
-    private var needsScaleRelayout = false
-
     /// The display's scale changed (a window moved to another screen): drop the cached crossover
-    /// geometry, share and wide-host fit, update every existing host label's traits, backing scale
-    /// and fit before Auto Layout runs, invalidate any reveals, and lay the pill and its glass
-    /// content out on the new pixel grid (`layoutSubviews` then re-applies any active widening).
+    /// geometry, share and wide-host fit and lay the pill and its glass content out on the new
+    /// pixel grid (`layoutSubviews` then re-applies any active widening).
     private func displayScaleChanged() {
         crossoverGeometry = nil
         hostShareKey = nil
         wideHostKey = nil
-        formChoice = nil
-        leadFit = nil
-        privateFit = nil
-        plainWidth = nil
-        shortestMeasured = nil
-        wholeMeasured = nil
-        needsScaleRelayout = true
-        glass.updateTraitsIfNeeded()
-        glass.contentView.updateTraitsIfNeeded()
-        for subview in glass.contentView.subviews {
-            subview.updateTraitsIfNeeded()
-            if let label = subview as? HostLabel {
-                label.syncDisplayScale(redrawIfUnchanged: true)
-                label.invalidateIntrinsicContentSize()
-                label.setNeedsLayout()
-            } else if let reveal = subview as? HostReveal {
-                reveal.invalidate()
-            }
-        }
-        glass.setNeedsLayout()
-        glass.contentView.setNeedsUpdateConstraints()
+        hostLabel.invalidateIntrinsicContentSize()
         glass.contentView.setNeedsLayout()
         setNeedsLayout()
     }
@@ -575,8 +535,6 @@ final class AddressPill: UIView {
     private lazy var wideHost: HostLabel = {
         let label = Self.wideHostLabel()
         glass.contentView.insertSubview(label, aboveSubview: hostLabel)
-        label.updateTraitsIfNeeded()
-        label.syncDisplayScale(redrawIfUnchanged: false)
         return label
     }()
     /// What the two drawings share (the host, or all of the line) is drawn once through the
@@ -592,11 +550,9 @@ final class AddressPill: UIView {
     private lazy var wideHostTail: HostLabel = {
         let label = Self.wideHostLabel()
         label.drawsPlain = true
-        glass.contentView.insertSubview(label, aboveSubview: wideHost)
-        label.updateTraitsIfNeeded()
-        label.syncDisplayScale(redrawIfUnchanged: false)
         // Never shown: a trait that redraws it has the pill copy it again on its next layout.
         label.onTraitRedraw = { [weak self] in self?.hostDrawingChanged() }
+        glass.contentView.insertSubview(label, aboveSubview: wideHost)
         return label
     }()
     private lazy var hostReveal: HostReveal = {
@@ -621,20 +577,16 @@ final class AddressPill: UIView {
     }()
     private lazy var restingLead: HostLabel = {
         let label = Self.wideHostLabel()
-        glass.contentView.insertSubview(label, aboveSubview: hostLabel)
-        label.updateTraitsIfNeeded()
-        label.syncDisplayScale(redrawIfUnchanged: false)
         label.onTraitRedraw = { [weak self] in self?.hostDrawingChanged() }
+        glass.contentView.insertSubview(label, aboveSubview: hostLabel)
         return label
     }()
     /// The small pill's drawing up to the shared part, standing in for `wideHost` (drawn whole,
     /// for the rest after the crossover) while the two cross over.
     private lazy var wideLead: HostLabel = {
         let label = Self.wideHostLabel()
-        glass.contentView.insertSubview(label, aboveSubview: wideHost)
-        label.updateTraitsIfNeeded()
-        label.syncDisplayScale(redrawIfUnchanged: false)
         label.onTraitRedraw = { [weak self] in self?.hostDrawingChanged() }
+        glass.contentView.insertSubview(label, aboveSubview: wideHost)
         return label
     }()
     private static func wideHostLabel() -> HostLabel {
@@ -658,10 +610,9 @@ final class AddressPill: UIView {
     private var crossoverGeometry: CrossoverGeometry?
     /// Whether the pill currently shows a search query rather than a host (`display(url:)`).
     private var isSearchQuery = false
-    /// What `wideHost` was fitted from: the resting label's text, the room, the font, whether the
-    /// resting label draws its text whole (a narrower rest can draw the same text smaller), the
-    /// resting label's height and the display scale.
-    private var wideHostKey: (text: NSAttributedString?, room: CGFloat, font: UIFont?, restWhole: Bool, restHeight: CGFloat, scale: CGFloat)?
+    /// What `wideHost` was fitted from: the resting label's text, the room, the font, and whether
+    /// the resting label draws its text whole (a narrower rest can draw the same text smaller).
+    private var wideHostKey: (text: NSAttributedString?, room: CGFloat, font: UIFont?, restWhole: Bool)?
     /// The small pill's drawing differs from the resting one (`prepareWideHost`).
     private var wideHostDiffers = false
     private var wideHostShown = false
@@ -714,11 +665,6 @@ final class AddressPill: UIView {
         // its label (`HostLabel.drawnTrailingInset`).
         let content = glass.contentView.bounds.width, lead = hostLeading.constant
         // Centred in the glass as it is now, on the resting host's line.
-        if wideHost.bounds.height != hostLabel.bounds.height {
-            wideHost.bounds.size.height = hostLabel.bounds.height
-            wideHost.layoutIfNeeded()
-            wideHost.setNeedsDisplay()
-        }
         let wideCenter = CGPoint(x: content / 2, y: hostLabel.center.y)
         if wideHost.center != wideCenter { wideHost.center = wideCenter }
         let restHalf = rest / 2 - hostLabel.drawnTrailingInset, wideHalf = wide / 2 - wideHost.drawnTrailingInset
@@ -796,11 +742,7 @@ final class AddressPill: UIView {
             wideHostTail.part = .from(share.wide)
             for (label, model) in [(restingLead, hostLabel), (self.wideLead, wideHost), (wideHostTail, wideHost)] {
                 // Exactly where the label each stands for is, whatever resized the glass since.
-                if label.bounds != model.bounds {
-                    label.bounds = model.bounds
-                    label.layoutIfNeeded()
-                    label.setNeedsDisplay()
-                }
+                if label.bounds != model.bounds { label.bounds = model.bounds }
                 if label.center != model.center { label.center = model.center }
                 label.layer.displayIfNeeded()
             }
@@ -817,7 +759,6 @@ final class AddressPill: UIView {
                 if reveal.center != label.center { reveal.center = label.center }
                 let loaded = reveal.source
                 if loaded == nil || loaded?.label != ObjectIdentifier(label) || loaded?.generation != label.drawGeneration
-                    || loaded?.scale != label.contentScaleFactor || loaded?.size != label.bounds.size
                     || loaded?.from != from || loaded?.to != to {
                     reveal.load(label, from: from, to: to)
                 }
@@ -1110,28 +1051,19 @@ final class AddressPill: UIView {
         // Drawn whole where it rests: no fit (smaller or faded) for a host, and for a plain label
         // (a search's words) its text inside the label, which otherwise cuts it.
         let restWhole = hostLabel.fit == nil && (hostLabel.hostLength != nil || plainTextWidth() <= ceil(hostLabel.bounds.width) + 0.5)
-        let restHeight = hostLabel.bounds.height
-        let displayScale = traitCollection.displayScale
         if let key = wideHostKey, key.text === hostLabel.attributedText, key.room == room, key.font == hostLabel.font,
-           key.restWhole == restWhole, key.restHeight == restHeight, key.scale == displayScale { return }
-        wideHostKey = (hostLabel.attributedText, room, hostLabel.font, restWhole, restHeight, displayScale)
-        var text: NSAttributedString?
-        var natural: CGFloat = 0
-        traitCollection.performAsCurrent {
-            text = hostText(room: room)
-            if let text, text.length > 0 { natural = Self.width(of: text, font: hostLabel.font) }
-        }
-        guard let text, text.length > 0 else {
+           key.restWhole == restWhole { return }
+        wideHostKey = (hostLabel.attributedText, room, hostLabel.font, restWhole)
+        guard let text = hostText(room: room), text.length > 0 else {
             wideHostDiffers = false
             return
         }
         // The same drawing: the same text, drawn whole at its size where it rests.
         wideHostDiffers = !((hostLabel.attributedText.map { text.isEqual(to: $0) } ?? false) && restWhole)
         guard wideHostDiffers else { return }
+        let natural = Self.width(of: text, font: hostLabel.font)
         let size = CGSize(width: min(natural, room), height: hostLabel.bounds.height)
         let content = glass.contentView.bounds
-        let center = CGPoint(x: content.midX, y: hostLabel.center.y)
-        let wideBounds = CGRect(origin: .zero, size: size)
         for label in [wideHost, wideLead, wideHostTail] {
             label.font = hostLabel.font
             label.textColor = hostLabel.textColor
@@ -1139,12 +1071,7 @@ final class AddressPill: UIView {
             label.attributedText = text
             label.hostLength = hostLabel.hostLength
             label.transform = .identity
-            if label.bounds != wideBounds {
-                label.bounds = wideBounds
-                label.layoutIfNeeded()
-                label.setNeedsDisplay()
-            }
-            label.center = center
+            label.frame = CGRect(x: content.midX - size.width / 2, y: hostLabel.center.y - size.height / 2, width: size.width, height: size.height)
         }
         // The resting drawing, to stand in for the resting label while the two cross over.
         restingLead.font = hostLabel.font
@@ -1153,11 +1080,7 @@ final class AddressPill: UIView {
         restingLead.attributedText = hostLabel.attributedText
         restingLead.hostLength = hostLabel.hostLength
         restingLead.transform = .identity
-        if restingLead.bounds != hostLabel.bounds {
-            restingLead.bounds = hostLabel.bounds
-            restingLead.layoutIfNeeded()
-            restingLead.setNeedsDisplay()
-        }
+        restingLead.bounds = hostLabel.bounds
         restingLead.center = hostLabel.center
         hostShareKey = nil
         crossoverGeometry = nil
@@ -2983,47 +2906,6 @@ final class HostLabel: UILabel {
         watchTraits()
     }
 
-    /// The display scale this label's `contentScaleFactor` was last synced to, so manual test
-    /// overrides of `contentScaleFactor` on an unchanged display scale are preserved.
-    private var syncedDisplayScale: CGFloat = 0
-
-    override func didMoveToWindow() {
-        super.didMoveToWindow()
-        guard let window else { return }
-        // `registerForTraitChanges` does not fire on initial hierarchy entry, and `UIView` defaults
-        // `contentScaleFactor` to `window.screen.scale` rather than an overridden `displayScale`.
-        // Read the window's scale without resolving `self`'s other traits early, so font and
-        // content-size traits still resolve on layout.
-        window.updateTraitsIfNeeded()
-        let scale = window.traitCollection.displayScale
-        if scale > 0 { syncDisplayScale(to: scale, redrawIfUnchanged: false) }
-    }
-
-    /// Aligns the label's backing scale with `scale` (its trait collection's display scale by
-    /// default). Called on window attachment (`didMoveToWindow`), layout (if a superview overrides
-    /// `displayScale`), and display-scale changes (`watchTraits`, `AddressPill.displayScaleChanged`).
-    func syncDisplayScale(to scale: CGFloat? = nil, redrawIfUnchanged: Bool) {
-        let target = scale ?? traitCollection.displayScale
-        let scaleChanged = target > 0 && target != syncedDisplayScale
-        if scaleChanged {
-            syncedDisplayScale = target
-            if contentScaleFactor != target {
-                contentScaleFactor = target
-                invalidateIntrinsicContentSize()
-                setNeedsLayout()
-            }
-        } else if target > 0, redrawIfUnchanged, contentScaleFactor != target {
-            contentScaleFactor = target
-            invalidateIntrinsicContentSize()
-            setNeedsLayout()
-        }
-        guard scaleChanged || redrawIfUnchanged else { return }
-        lastFit = nil
-        lastShape = nil
-        partText = nil
-        setNeedsDisplay()
-    }
-
     /// Every trait that changes the line's pixels draws it again: it is this label's own drawing
     /// (`Canvas`), not UIKit's, so nothing else would (and a copy of it, `snapshot`, follows).
     /// A new screen's scale (a window moved to another display) is the label's scale and theirs.
@@ -3033,7 +2915,15 @@ final class HostLabel: UILabel {
             UITraitPreferredContentSizeCategory.self, UITraitDisplayScale.self, UITraitDisplayGamut.self, UITraitUserInterfaceLevel.self,
         ]
         registerForTraitChanges(traits) { (label: HostLabel, _) in
-            label.syncDisplayScale(redrawIfUnchanged: true)
+            let scale = label.traitCollection.displayScale
+            if scale > 0, label.contentScaleFactor != scale {
+                label.contentScaleFactor = scale
+                label.invalidateIntrinsicContentSize()
+            }
+            label.lastFit = nil
+            label.lastShape = nil
+            label.partText = nil
+            label.setNeedsDisplay()
             label.onTraitRedraw?()
         }
     }
@@ -3222,20 +3112,18 @@ final class HostLabel: UILabel {
     /// own layout, which draws it; Core Text sets an attachment with no width).
     func caretX(_ index: Int) -> CGFloat? {
         guard let drawing, index >= 0, index <= drawing.text.length else { return nil }
-        var x: CGFloat = 0
-        traitCollection.performAsCurrent {
-            let storage = NSTextStorage(attributedString: drawing.text)
-            let layout = NSLayoutManager()
-            let container = NSTextContainer(size: CGSize(width: CGFloat.greatestFiniteMagnitude, height: .greatestFiniteMagnitude))
-            container.lineFragmentPadding = 0
-            layout.addTextContainer(container)
-            storage.addLayoutManager(layout)
-            layout.ensureLayout(for: container)
-            if index == drawing.text.length {
-                x = layout.usedRect(for: container).maxX
-            } else {
-                x = layout.location(forGlyphAt: layout.glyphIndexForCharacter(at: index)).x
-            }
+        let storage = NSTextStorage(attributedString: drawing.text)
+        let layout = NSLayoutManager()
+        let container = NSTextContainer(size: CGSize(width: CGFloat.greatestFiniteMagnitude, height: .greatestFiniteMagnitude))
+        container.lineFragmentPadding = 0
+        layout.addTextContainer(container)
+        storage.addLayoutManager(layout)
+        layout.ensureLayout(for: container)
+        let x: CGFloat
+        if index == drawing.text.length {
+            x = layout.usedRect(for: container).maxX
+        } else {
+            x = layout.location(forGlyphAt: layout.glyphIndexForCharacter(at: index)).x
         }
         return lineOrigin + x * drawing.scale
     }
@@ -3327,27 +3215,23 @@ final class HostLabel: UILabel {
     var lineShape: LineShape? {
         guard let text = attributedText, text.length > 0 else { return nil }
         if let last = lastShape, last.text === text, last.font == font { return last.shape }
-        var made: LineShape?
-        traitCollection.performAsCurrent {
-            let line = CTLineCreateWithAttributedString(scaled(text, by: 1))
-            var glyphs: [LineShape.Glyph] = []
-            for run in CTLineGetGlyphRuns(line) as? [CTRun] ?? [] {
-                let count = CTRunGetGlyphCount(run)
-                guard count > 0 else { continue }
-                var indices = [CFIndex](repeating: 0, count: count)
-                var positions = [CGPoint](repeating: .zero, count: count)
-                var ids = [CGGlyph](repeating: 0, count: count)
-                let all = CFRange(location: 0, length: count)
-                CTRunGetStringIndices(run, all, &indices)
-                CTRunGetPositions(run, all, &positions)
-                CTRunGetGlyphs(run, all, &ids)
-                for i in 0..<count { glyphs.append(.init(index: indices[i], glyph: ids[i], x: positions[i].x)) }
-            }
-            glyphs.sort { ($0.index, $0.x) < ($1.index, $1.x) }
-            made = LineShape(line: line, width: CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil)), glyphs: glyphs,
-                             glyphStarts: Set(glyphs.map(\.index)))
+        let line = CTLineCreateWithAttributedString(scaled(text, by: 1))
+        var glyphs: [LineShape.Glyph] = []
+        for run in CTLineGetGlyphRuns(line) as? [CTRun] ?? [] {
+            let count = CTRunGetGlyphCount(run)
+            guard count > 0 else { continue }
+            var indices = [CFIndex](repeating: 0, count: count)
+            var positions = [CGPoint](repeating: .zero, count: count)
+            var ids = [CGGlyph](repeating: 0, count: count)
+            let all = CFRange(location: 0, length: count)
+            CTRunGetStringIndices(run, all, &indices)
+            CTRunGetPositions(run, all, &positions)
+            CTRunGetGlyphs(run, all, &ids)
+            for i in 0..<count { glyphs.append(.init(index: indices[i], glyph: ids[i], x: positions[i].x)) }
         }
-        guard let shape = made else { return nil }
+        glyphs.sort { ($0.index, $0.x) < ($1.index, $1.x) }
+        let shape = LineShape(line: line, width: CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil)), glyphs: glyphs,
+                              glyphStarts: Set(glyphs.map(\.index)))
         lastShape = (text, font, shape)
         return shape
     }
@@ -3355,32 +3239,27 @@ final class HostLabel: UILabel {
 
     private func makeFit(room: CGFloat) -> Fit? {
         guard let hostLength, let text = attributedText, text.length > 0, room > 0 else { return nil }
-        var made: Fit?
-        traitCollection.performAsCurrent {
-            let whole = scaled(text, by: 1)
-            let natural = whole.size().width
-            let line = Self.line(of: whole)
-            let leadLength = max(0, text.length - hostLength)
-            func leadWidth(_ scale: CGFloat) -> CGFloat {
-                leadLength > 0 ? ceil(whole.attributedSubstring(from: NSRange(location: 0, length: leadLength)).size().width * scale) : 0
-            }
-            guard ceil(natural) > ceil(room) + 0.5 else {
-                made = Fit(text: whole, width: ceil(natural), inkWidth: natural, height: line.height, baseline: line.baseline,
-                           leadWidth: leadWidth(1), scale: 1, fades: false, natural: natural)
-                return
-            }
-            let least = CGFloat(FixedChoices.pillHostMinimumScale)
-            // The full-size text drawn scaled (`drawText`), so its width is exactly proportional:
-            // the largest hundredth that fits, at least the smallest size.
-            var scale = max(least, (room / natural * 100).rounded(.down) / 100)
-            while ceil(natural * scale) > ceil(room) + 0.5, scale > least {
-                scale = max(least, ((scale - 0.01) * 100).rounded() / 100)
-            }
-            let width = ceil(natural * scale)
-            made = Fit(text: whole, width: width, inkWidth: natural * scale, height: line.height * scale, baseline: line.baseline * scale,
-                       leadWidth: leadWidth(scale), scale: scale, fades: width > ceil(room) + 0.5, natural: natural)
+        let whole = scaled(text, by: 1)
+        let natural = whole.size().width
+        let line = Self.line(of: whole)
+        let leadLength = max(0, text.length - hostLength)
+        func leadWidth(_ scale: CGFloat) -> CGFloat {
+            leadLength > 0 ? ceil(whole.attributedSubstring(from: NSRange(location: 0, length: leadLength)).size().width * scale) : 0
         }
-        return made
+        guard ceil(natural) > ceil(room) + 0.5 else {
+            return Fit(text: whole, width: ceil(natural), inkWidth: natural, height: line.height, baseline: line.baseline,
+                       leadWidth: leadWidth(1), scale: 1, fades: false, natural: natural)
+        }
+        let least = CGFloat(FixedChoices.pillHostMinimumScale)
+        // The full-size text drawn scaled (`drawText`), so its width is exactly proportional:
+        // the largest hundredth that fits, at least the smallest size.
+        var scale = max(least, (room / natural * 100).rounded(.down) / 100)
+        while ceil(natural * scale) > ceil(room) + 0.5, scale > least {
+            scale = max(least, ((scale - 0.01) * 100).rounded() / 100)
+        }
+        let width = ceil(natural * scale)
+        return Fit(text: whole, width: width, inkWidth: natural * scale, height: line.height * scale, baseline: line.baseline * scale,
+                   leadWidth: leadWidth(scale), scale: scale, fades: width > ceil(room) + 0.5, natural: natural)
     }
 
     /// One line of `text` as `draw(at:)` sets it: its height as UIKit measures it (the height a
@@ -3415,7 +3294,6 @@ final class HostLabel: UILabel {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        syncDisplayScale(redrawIfUnchanged: false)
         // The pill keeps the label's drawing through its morph (`contentMode`): a new width
         // needs a new drawing only here, where the fit depends on it.
         if bounds.size != laidOutSize {
@@ -3649,13 +3527,8 @@ final class HostReveal: UIView {
     private let rest = CALayer()
     /// The image the strips show, its frame in this view's points, and its scale.
     private var image: (image: CGImage, frame: CGRect, scale: CGFloat)?
-    /// The label drawing the generation, scale and size the image was made from (`HostLabel.drawGeneration`).
-    private(set) var source: (label: ObjectIdentifier, generation: Int, scale: CGFloat, size: CGSize, from: CGFloat, to: CGFloat)?
-
-    /// Drops the cached source so the next `applyHostWidening` reloads the snapshot.
-    func invalidate() {
-        source = nil
-    }
+    /// The label drawing the generation the image was made from (`HostLabel.drawGeneration`).
+    private(set) var source: (label: ObjectIdentifier, generation: Int, from: CGFloat, to: CGFloat)?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -3671,7 +3544,7 @@ final class HostReveal: UIView {
     func load(_ label: HostLabel, from: CGFloat, to: CGFloat) {
         guard let (image, frame) = label.snapshot() else { return }
         self.image = (image, frame, label.contentScaleFactor)
-        source = (ObjectIdentifier(label), label.drawGeneration, label.contentScaleFactor, label.bounds.size, from, to)
+        source = (ObjectIdentifier(label), label.drawGeneration, from, to)
         #if DEBUG
         loadsForTest += 1
         #endif

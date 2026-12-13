@@ -1330,9 +1330,16 @@ import UIKit
             window.isReadyForCommentMention = true
             window.actions = 1
             script.window = window
+            // Wire a chat recorder directly on the new window (Codex round 62, items 1 and 2).
+            var windowChats: [String?] = []
+            window.onChat = { id in
+                windowChats.append(id)
+                script.chats.append(id ?? "Messages")
+            }
             script.gate.open()
             try await settled(route)
             #expect(window.opened.isEmpty, "\(caughtUp): must not open over the person's work")
+            #expect(windowChats.isEmpty, "\(caughtUp): cancelled, not the chat path")
             #expect(script.chats.isEmpty, "\(caughtUp): cancelled, not the chat path")
         }
     }
@@ -1369,6 +1376,8 @@ import UIKit
             let route = CommentMentionRoute(script.environment())
             route.take(tap(), sceneID: "scene-1")
             try await eventually("\(caughtUp): catching up") { script.log == ["catchUp"] }
+            // Advance fallback's count before disconnect so a tap-time baseline would fail (Codex round 62, items 1 and 2).
+            fallback.actions += 1
             tappedConnected = false
             script.gate.open()
             try await settled(route)

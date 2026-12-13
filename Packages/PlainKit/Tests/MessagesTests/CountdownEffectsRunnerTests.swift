@@ -54,7 +54,8 @@ import Testing
         #expect(card.accountTag == Self.account)
         #expect(env.facts.localState(for: "k1").verifiedCardIDs == [card.id])
         #expect(env.recordStore.record(for: "k1")?.label == "I'm on")
-        #expect(await env.runner.scheduledBoundaryServerMs != nil)
+        let boundary = await env.runner.scheduledBoundaryServerMs
+        #expect(boundary != nil)
     }
 
     /// 2. Can't removes the pending reminder at once without the lock, ends the live card first,
@@ -89,13 +90,15 @@ import Testing
         await env.activityKit.waitForQueuedCalls(atLeast: 1)
 
         #expect(env.notifications.pendingSnapshot().count == 1)
-        #expect(await env.runner.isLocalStartInFlight(for: "k1") == true)
+        let inFlight = await env.runner.isLocalStartInFlight(for: "k1")
+        #expect(inFlight == true)
 
         // Can't arrives while local start is in flight: reminder goes at once; Can't waits.
         await env.runner.handleCant(key: "k1")
 
         #expect(env.notifications.pendingSnapshot().isEmpty)
-        #expect(await env.runner.waitingTapCount(for: "k1") == 1)
+        let waitingCount = await env.runner.waitingTapCount(for: "k1")
+        #expect(waitingCount == 1)
         #expect(env.facts.localState(for: "k1").stopMark == false)
         #expect(env.rulesHit.contains(CountdownEffectsRule.cantFirstRemoval))
         #expect(env.rulesHit.contains(CountdownEffectsRule.tapWaitsForStart))
@@ -106,7 +109,8 @@ import Testing
         await env.runner.waitUntilIdle()
 
         // Waiting Can't drained first, set stopMark, and ended the newly landed card.
-        #expect(await env.runner.waitingTapCount(for: "k1") == 0)
+        let waitingAfter = await env.runner.waitingTapCount(for: "k1")
+        #expect(waitingAfter == 0)
         #expect(env.facts.localState(for: "k1").stopMark == true)
         #expect(env.activityKit.liveSnapshot().isEmpty)
         #expect(env.recordStore.record(for: "k1") == nil)
@@ -122,21 +126,24 @@ import Testing
         defer { try? FileManager.default.removeItem(at: tempDir) }
         let directLock = CountdownEffectLock(lockDirectory: tempDir)
         let directKey = CountdownEffectLock.lockKey(accountTag: Self.account, key: "k1")
-        let entered = AsyncStream<Void>.makeStream()
-        let release = AsyncStream<Void>.makeStream()
+        let (enteredStream, enteredCont) = AsyncStream<AsyncStream<Void>.Continuation>.makeStream()
         let holder = Task {
             try await directLock.withLock(key: directKey) {
-                entered.continuation.yield()
-                for await _ in release.stream { break }
+                let (releaseStream, releaseCont) = AsyncStream<Void>.makeStream()
+                enteredCont.yield(releaseCont)
+                enteredCont.finish()
+                for await _ in releaseStream { break }
             }
         }
-        for await _ in entered.stream { break }
+        var enteredIter = enteredStream.makeAsyncIterator()
+        let nextCont = await enteredIter.next()
+        let releaseCont = try #require(nextCont)
         #expect(directLock.isLocked(key: directKey))
         await #expect(throws: CountdownEffectLock.Failure.timedOut) {
             try await directLock.withLock(key: directKey, deadlineMs: 25) {}
         }
-        release.continuation.yield()
-        release.continuation.finish()
+        releaseCont.yield()
+        releaseCont.finish()
         try await holder.value
         #expect(!directLock.isLocked(key: directKey))
 
@@ -228,12 +235,14 @@ import Testing
 
         #expect(env.notifications.pendingSnapshot().isEmpty)
         #expect(env.activityKit.liveSnapshot().isEmpty)
-        #expect(await env.runner.isStartRefused == true)
+        let refusedBefore = await env.runner.isStartRefused
+        #expect(refusedBefore == true)
 
         await env.runner.handleForeground()
         await env.runner.waitUntilIdle()
 
-        #expect(await env.runner.isStartRefused == false)
+        let refusedAfter = await env.runner.isStartRefused
+        #expect(refusedAfter == false)
         #expect(env.notifications.pendingSnapshot().count == 1)
         #expect(env.activityKit.liveSnapshot().count == 1)
 

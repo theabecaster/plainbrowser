@@ -59,8 +59,6 @@ public actor CountdownEffectsRunner {
         func input(for key: String) -> CountdownKeyInput { inputsByKey[key] ?? CountdownKeyInput(key: key) }
     }
 
-    private struct StartOutcome: Sendable { var card: CountdownCardSnapshot; var readback: CountdownCardSnapshot? }
-
     private let notifications: any NotificationCenterLike, activityKit: any ActivityKitLike
     private let recordStore: any CountdownRecordStoreLike, clock: any CountdownClockLike
     private let lock: CountdownEffectLock, facts: any CountdownFactsSource
@@ -102,7 +100,7 @@ public actor CountdownEffectsRunner {
 
     public func startObservingActivityEvents() {
         eventsTask?.cancel()
-        let stream = activityKit.events()
+        nonisolated(unsafe) let stream = activityKit.events()
         eventsTask = Task { [weak self] in
             for await event in stream {
                 guard let self, !Task.isCancelled else { return }
@@ -182,9 +180,12 @@ public actor CountdownEffectsRunner {
         switch event {
         case .started(let card):
             emitEvent(Signposts.messagesCountdownActivityStart, card.isPushed ? "push" : "local")
-            if card.isPushed, (await facts.snapshot()).foldsByKey[card.key]?.held != true,
-               catchUpRequestedCardIDs.insert(card.id).inserted {
-                await facts.requestCatchUp()
+            if card.isPushed {
+                let snap = await facts.snapshot()
+                if snap.foldsByKey[card.key]?.held != true,
+                   catchUpRequestedCardIDs.insert(card.id).inserted {
+                    await facts.requestCatchUp()
+                }
             }
         case .stateChanged: break
         case .contentUpdated(let card): redrawPendingCardIDs.insert(card.id)
@@ -250,8 +251,13 @@ public actor CountdownEffectsRunner {
                 let work: CountdownWork = .begin(.cardEnd(key: evict.key, cardID: evict.cardID, stop: false), rule: evict.rule)
                 if !isWorkFailedThisPass(work) { await performStep(work, key: evict.key, snap: &snap); stepCount += 1; continue }
             }
-            if await runNextStep(in: snap.keys, snap: &snap, scope: .pass, allowedReminders: allowedReminders, skipCardStarts: true)
-                || await runNextStep(in: CountdownEffects.cardStartOrder(allInputs, snap.ctx, config), snap: &snap, scope: .pass, allowedReminders: allowedReminders) {
+            let ranPassStep = await runNextStep(in: snap.keys, snap: &snap, scope: .pass, allowedReminders: allowedReminders, skipCardStarts: true)
+            if ranPassStep {
+                stepCount += 1
+                continue
+            }
+            let ranCardStart = await runNextStep(in: CountdownEffects.cardStartOrder(allInputs, snap.ctx, config), snap: &snap, scope: .pass, allowedReminders: allowedReminders)
+            if ranCardStart {
                 stepCount += 1
                 continue
             }
@@ -697,79 +703,45 @@ public actor CountdownEffectsRunner {
         }
     }
 
-    /// Unified G13 scaffold for locked ops: fresh snapshot -> intent write -> outside call ->
-    /// read-back & persist -> caller's post-add / post-start / chained check.
-    private func executeLockedOp<Prepared: Sendable, Result: Sendable>(
-        key: String, freshReadBack: Bool = true, useFreshAccountTag: Bool = false,
-        prepare: @Sendable (isolated CountdownEffectsRunner, PassSnapshot, CountdownKeyInput, inout CountdownLocalState) -> (Prepared, Bool)?,
-        beforeCall: (@Sendable (isolated CountdownEffectsRunner, Prepared) -> Void)? = nil,
-        call: @Sendable (Prepared) async -> Result?,
-        afterCall: (@Sendable (isolated CountdownEffectsRunner, Prepared) -> Void)? = nil,
-        onAbort: (@Sendable (isolated CountdownEffectsRunner, Prepared, inout CountdownLocalState) -> Bool)? = nil,
-        readBack: @Sendable (isolated CountdownEffectsRunner, PassSnapshot, CountdownKeyInput, inout CountdownLocalState, Prepared, Result) -> Void
-    ) async -> (snap: PassSnapshot, input: CountdownKeyInput, local: CountdownLocalState, prepared: Prepared, result: Result)? {
+    /// Locked reminder add (G13): fresh snapshot -> intent write -> outside call -> read-back &
+    /// persist -> post-add second check (§13.3).
+    private func executeRemAddUnderLock(_ initialPayload: CountdownReminderPayload, rule: String, key: String) async {
         let freshSnap = await captureSnapshot(), freshInput = freshSnap.input(for: key)
         var local = freshInput.local
-        guard let (prepared, saveIntent) = prepare(self, freshSnap, freshInput, &local) else { return nil }
-        if saveIntent { await facts.saveLocalState(local, for: key, accountTag: freshSnap.ctx.signedInAccountTag) }
-        beforeCall?(self, prepared)
-        let result = await call(prepared)
-        afterCall?(self, prepared)
-        guard let result else {
-            if let onAbort, onAbort(self, prepared, &local) {
-                await facts.saveLocalState(local, for: key, accountTag: freshSnap.ctx.signedInAccountTag)
-            }
-            return nil
+        guard freshSnap.inputsByKey[key] != nil, !local.stopMark, !local.nseMark else { return }
+        guard let payload = recomputeAddPayload(initialPayload, input: freshInput, ctx: freshSnap.ctx) else {
+            failedOpsThisPass.insert(.remAdd(key)); return
         }
-        let postSnap = freshReadBack ? await captureSnapshot() : freshSnap
-        var postInput = freshReadBack ? (postSnap.inputsByKey[key] ?? CountdownKeyInput(key: key, local: local)) : freshInput
-        var postLocal = freshReadBack ? postInput.local : local
-        readBack(self, postSnap, postInput, &postLocal, prepared, result)
-        await facts.saveLocalState(postLocal, for: key, accountTag: useFreshAccountTag ? freshSnap.ctx.signedInAccountTag : postSnap.ctx.signedInAccountTag)
+        CountdownEffects.recordIntent(&local, op: .remAdd(payload), fold: freshInput.fold)
+        await facts.saveLocalState(local, for: key, accountTag: freshSnap.ctx.signedInAccountTag)
+        removedPendingIDsThisPass.remove(payload.id)
+        adjustInFlightAdd(key: key, unredacted: !payload.redacted, delta: 1)
+        let failed: Bool
+        do { try await notifications.add(payload); failed = false } catch { failed = true }
+        adjustInFlightAdd(key: key, unredacted: !payload.redacted, delta: -1)
+        removedPendingIDsThisPass.remove(payload.id)
+
+        let postSnap = await captureSnapshot()
+        var postInput = postSnap.inputsByKey[key] ?? CountdownKeyInput(key: key, local: local)
+        var postLocal = postInput.local
+        let landed = CountdownEffects.isPending(postInput)
+        let fired = CountdownEffects.firedEvidence(postInput, postSnap.ctx)
+        CountdownEffects.recordResult(&postLocal, result: .added(pending: landed, failed: failed, fired: fired), byOp: true)
+        await facts.saveLocalState(postLocal, for: key, accountTag: postSnap.ctx.signedInAccountTag)
         postInput.local = postLocal
-        return (postSnap, postInput, postLocal, prepared, result)
-    }
 
-    private func executeRemAddUnderLock(_ initialPayload: CountdownReminderPayload, rule: String, key: String) async {
-        let notif = notifications
-        guard let done = await executeLockedOp(
-            key: key,
-            prepare: { runner, snap, input, local -> (CountdownReminderPayload, Bool)? in
-                guard snap.inputsByKey[key] != nil, !local.stopMark, !local.nseMark else { return nil }
-                guard let payload = runner.recomputeAddPayload(initialPayload, input: input, ctx: snap.ctx) else {
-                    runner.failedOpsThisPass.insert(.remAdd(key)); return nil
-                }
-                CountdownEffects.recordIntent(&local, op: .remAdd(payload), fold: input.fold)
-                return (payload, true)
-            },
-            beforeCall: { runner, payload in
-                runner.removedPendingIDsThisPass.remove(payload.id)
-                runner.adjustInFlightAdd(key: key, unredacted: !payload.redacted, delta: 1)
-            },
-            call: { payload -> Bool? in do { try await notif.add(payload); return false } catch { return true } },
-            afterCall: { runner, payload in
-                runner.adjustInFlightAdd(key: key, unredacted: !payload.redacted, delta: -1)
-                runner.removedPendingIDsThisPass.remove(payload.id)
-            },
-            readBack: { _, postSnap, postInput, postLocal, _, failed in
-                let landed = CountdownEffects.isPending(postInput)
-                let fired = CountdownEffects.firedEvidence(postInput, postSnap.ctx)
-                CountdownEffects.recordResult(&postLocal, result: .added(pending: landed, failed: failed, fired: fired), byOp: true)
-            }
-        ) else { return }
-
-        if CountdownEffects.isPending(done.input) {
+        if CountdownEffects.isPending(postInput) {
             let tag = everArmedKeys.insert(key).inserted ? CountdownEffectsRule.armed : CountdownEffectsRule.rearmed
             emit(Signposts.messagesCountdownReminder, rule: tag)
-        } else if done.result {
+        } else if failed {
             failedOpsThisPass.insert(.remAdd(key))
         } else {
             emit(Signposts.messagesCountdownReminder, rule: rule)
         }
         // Post-add second check (§13.3).
-        if case .now(let atOnce)? = CountdownEffects.effectWork(done.input, done.snap.ctx, totalLiveCards: 0, config, scope: .atOnce, reach: .pending) {
+        if case .now(let atOnce)? = CountdownEffects.effectWork(postInput, postSnap.ctx, totalLiveCards: 0, config, scope: .atOnce, reach: .pending) {
             emit(Signposts.messagesCountdownAtOnce, rule: atOnce.why.afterAddRule)
-            await removeAtOnce(atOnce, input: done.input, ctx: done.snap.ctx, record: true, emitSignpost: false)
+            await removeAtOnce(atOnce, input: postInput, ctx: postSnap.ctx, record: true, emitSignpost: false)
         }
     }
 
@@ -777,27 +749,23 @@ public actor CountdownEffectsRunner {
         key: String, id: String, readback: CountdownReadback, stop: Bool, delivered: Bool,
         andThen: CountdownReminderPayload?, rule: String
     ) async {
-        let notif = notifications
         let op: CountdownOpKind = .remRemove(key: key, id: id, readback: readback, stop: stop, delivered: delivered, andThen: andThen)
-        guard let done = await executeLockedOp(
-            key: key, freshReadBack: false,
-            prepare: { _, snap, input, local -> (Bool, Bool)? in
-                CountdownEffects.recordIntent(&local, op: op, fold: input.fold)
-                return (CountdownEffects.firedEvidence(input, snap.ctx), true)
-            },
-            beforeCall: { runner, _ in
-                runner.markAndRemoveNotifications(pendingID: id, deliveredID: delivered ? id : nil)
-                runner.emit(Signposts.messagesCountdownReminder, rule: rule)
-            },
-            call: { _ -> [CountdownDeliveredRowSnapshot]? in await notif.deliveredNotifications() },
-            readBack: { runner, _, _, postLocal, sawFire, deliveredList in
-                let postDelivered = deliveredList.contains { $0.key == key && !runner.removedDeliveredIDsThisPass.contains($0.id) }
-                CountdownEffects.recordResult(&postLocal, result: .removed(readback, fired: sawFire, rang: postDelivered), byOp: true)
-                if stop { postLocal.stopRemoveOpen = false }
-            }
-        ) else { return }
+        let freshSnap = await captureSnapshot(), freshInput = freshSnap.input(for: key)
+        var local = freshInput.local
+        CountdownEffects.recordIntent(&local, op: op, fold: freshInput.fold)
+        let sawFire = CountdownEffects.firedEvidence(freshInput, freshSnap.ctx)
+        await facts.saveLocalState(local, for: key, accountTag: freshSnap.ctx.signedInAccountTag)
+        markAndRemoveNotifications(pendingID: id, deliveredID: delivered ? id : nil)
+        emit(Signposts.messagesCountdownReminder, rule: rule)
 
-        if let nextPayload = andThen, done.local.rem == .none {
+        let deliveredList = await notifications.deliveredNotifications()
+        var postLocal = local
+        let postDelivered = deliveredList.contains { $0.key == key && !removedDeliveredIDsThisPass.contains($0.id) }
+        CountdownEffects.recordResult(&postLocal, result: .removed(readback, fired: sawFire, rang: postDelivered), byOp: true)
+        if stop { postLocal.stopRemoveOpen = false }
+        await facts.saveLocalState(postLocal, for: key, accountTag: freshSnap.ctx.signedInAccountTag)
+
+        if let nextPayload = andThen, postLocal.rem == .none {
             await executeRemAddUnderLock(nextPayload, rule: CountdownEffectsRule.add, key: key)
         }
     }
@@ -805,19 +773,24 @@ public actor CountdownEffectsRunner {
     private func executeCardEndUnderLock(
         key: String, cardID: String, stop: Bool, rule: String, fallbackCards: [CountdownCardSnapshot]
     ) async {
-        let ak = activityKit
-        _ = await executeLockedOp(
-            key: key,
-            prepare: { runner, snap, _, local -> (Int64, Bool)? in
-                let saveIntent = !local.endingCardIDs.contains(cardID)
-                if saveIntent { local.endingCardIDs.append(cardID) }
-                return (runner.endStamp(for: cardID, in: snap.liveCards, fallback: fallbackCards), saveIntent)
-            },
-            beforeCall: { runner, _ in runner.emit(Signposts.messagesCountdownActivityEnd, rule: rule) },
-            call: { stamp -> Bool? in do { try await ak.end(cardID: cardID, timestampSeconds: stamp); return true } catch { return nil } },
-            onAbort: { runner, _, _ in runner.failedOpsThisPass.insert(.cardEnd(cardID)); return false },
-            readBack: { _, _, _, postLocal, _, _ in Self.clearCardTracking(cardID, in: &postLocal, clearStopEnd: stop) }
-        )
+        let freshSnap = await captureSnapshot(), freshInput = freshSnap.input(for: key)
+        var local = freshInput.local
+        let saveIntent = !local.endingCardIDs.contains(cardID)
+        if saveIntent { local.endingCardIDs.append(cardID) }
+        let stamp = endStamp(for: cardID, in: freshSnap.liveCards, fallback: fallbackCards)
+        if saveIntent { await facts.saveLocalState(local, for: key, accountTag: freshSnap.ctx.signedInAccountTag) }
+        emit(Signposts.messagesCountdownActivityEnd, rule: rule)
+        do {
+            try await activityKit.end(cardID: cardID, timestampSeconds: stamp)
+        } catch {
+            failedOpsThisPass.insert(.cardEnd(cardID))
+            return
+        }
+        let postSnap = await captureSnapshot()
+        let postInput = postSnap.inputsByKey[key] ?? CountdownKeyInput(key: key, local: local)
+        var postLocal = postInput.local
+        Self.clearCardTracking(cardID, in: &postLocal, clearStopEnd: stop)
+        await facts.saveLocalState(postLocal, for: key, accountTag: postSnap.ctx.signedInAccountTag)
     }
 
     private func executeCardStartUnderLock(
@@ -828,47 +801,47 @@ public actor CountdownEffectsRunner {
                 dirty = true
             }
         }
-        let ak = activityKit, onRuleHit = self.onRuleHit
-        guard let done = await executeLockedOp(
-            key: key, useFreshAccountTag: true,
-            prepare: { runner, snap, _, local -> (CountdownActivityStartRequest, Bool)? in
-                guard snap.inputsByKey[key] != nil, let accountTag = snap.ctx.signedInAccountTag, !accountTag.isEmpty, !local.stopMark else { return nil }
-                runner.localStartInFlightKeys.insert(key); local.startIntentCardID = key
-                return (CountdownActivityStartRequest(
-                    accountTag: accountTag, key: key, endServerMs: endServerMs, staleWallMs: staleWallMs, initialStamp: verificationStamp - 1
-                ), true)
-            },
-            call: { req -> StartOutcome? in
-                guard let started = try? await ak.start(req) else { return nil }
-                Self.emitSignpost(Signposts.messagesCountdownActivityStart, rule: rule, onRuleHit: onRuleHit)
-                let verify = CountdownCardContent(endServerMs: endServerMs, zero: false, stamp: verificationStamp)
-                let readback = try? await ak.update(cardID: started.id, content: verify, staleWallMs: staleWallMs, timestampSeconds: verificationStamp)
-                return StartOutcome(card: started, readback: readback)
-            },
-            onAbort: { runner, _, local in runner.startRefused = true; runner.failedOpsThisPass.insert(.cardStart(key)); local.startIntentCardID = nil; return true },
-            readBack: { runner, postSnap, _, postLocal, _, outcome in
-                let id = outcome.card.id, verified = outcome.readback?.content.stamp == verificationStamp
-                if verified, !postLocal.verifiedCardIDs.contains(id) { postLocal.verifiedCardIDs.append(id) }
-                runner.emit(Signposts.messagesCountdownActivityStart, rule: verified ? CountdownEffectsRule.cardVerified : CountdownEffectsRule.cardUnverified)
-                if postLocal.seenBoot != postSnap.ctx.bootSession { postLocal.seenCardIDs = []; postLocal.seenBoot = postSnap.ctx.bootSession }
-                if !postLocal.seenCardIDs.contains(id) { postLocal.seenCardIDs.append(id) }
-                postLocal.seenDrainByCardID[id] = postSnap.ctx.drainsCompleted
-                postLocal.startIntentCardID = nil
-            }
-        ) else { return }
+        let freshSnap = await captureSnapshot(), freshInput = freshSnap.input(for: key)
+        var local = freshInput.local
+        guard freshSnap.inputsByKey[key] != nil, let accountTag = freshSnap.ctx.signedInAccountTag, !accountTag.isEmpty, !local.stopMark else { return }
+        localStartInFlightKeys.insert(key); local.startIntentCardID = key
+        let req = CountdownActivityStartRequest(
+            accountTag: accountTag, key: key, endServerMs: endServerMs, staleWallMs: staleWallMs, initialStamp: verificationStamp - 1
+        )
+        await facts.saveLocalState(local, for: key, accountTag: freshSnap.ctx.signedInAccountTag)
+
+        guard let started = try? await activityKit.start(req) else {
+            startRefused = true; failedOpsThisPass.insert(.cardStart(key)); local.startIntentCardID = nil
+            await facts.saveLocalState(local, for: key, accountTag: freshSnap.ctx.signedInAccountTag)
+            return
+        }
+        emit(Signposts.messagesCountdownActivityStart, rule: rule)
+        let verify = CountdownCardContent(endServerMs: endServerMs, zero: false, stamp: verificationStamp)
+        let readback = try? await activityKit.update(cardID: started.id, content: verify, staleWallMs: staleWallMs, timestampSeconds: verificationStamp)
+
+        let postSnap = await captureSnapshot()
+        var postInput = postSnap.inputsByKey[key] ?? CountdownKeyInput(key: key, local: local)
+        var postLocal = postInput.local
+        let id = started.id, verified = readback?.content.stamp == verificationStamp
+        if verified, !postLocal.verifiedCardIDs.contains(id) { postLocal.verifiedCardIDs.append(id) }
+        emit(Signposts.messagesCountdownActivityStart, rule: verified ? CountdownEffectsRule.cardVerified : CountdownEffectsRule.cardUnverified)
+        if postLocal.seenBoot != postSnap.ctx.bootSession { postLocal.seenCardIDs = []; postLocal.seenBoot = postSnap.ctx.bootSession }
+        if !postLocal.seenCardIDs.contains(id) { postLocal.seenCardIDs.append(id) }
+        postLocal.seenDrainByCardID[id] = postSnap.ctx.drainsCompleted
+        postLocal.startIntentCardID = nil
+        await facts.saveLocalState(postLocal, for: key, accountTag: accountTag)
+        postInput.local = postLocal
 
         // Post-start check under the SAME lock (R5 / §13.3).
-        let startedCard = done.result.card, accountTag = done.prepared.accountTag
-        let d = CountdownEffects.desired(done.input, done.snap.ctx, totalLiveCards: done.snap.totalLiveCards, config)
-        guard d.ends.contains(where: { $0.id == startedCard.id && $0.rule == CountdownEffectsRule.cardWrongAccountOrStop }) else { return }
-        var postLocal = done.local
-        if !postLocal.endingCardIDs.contains(startedCard.id) {
-            postLocal.endingCardIDs.append(startedCard.id)
+        let d = CountdownEffects.desired(postInput, postSnap.ctx, totalLiveCards: postSnap.totalLiveCards, config)
+        guard d.ends.contains(where: { $0.id == started.id && $0.rule == CountdownEffectsRule.cardWrongAccountOrStop }) else { return }
+        if !postLocal.endingCardIDs.contains(started.id) {
+            postLocal.endingCardIDs.append(started.id)
             await facts.saveLocalState(postLocal, for: key, accountTag: accountTag)
         }
         emit(Signposts.messagesCountdownActivityEnd, rule: CountdownEffectsRule.cardWrongAccountOrStop)
-        try? await activityKit.end(cardID: startedCard.id, timestampSeconds: CountdownEffects.endStampSeconds(for: done.result.readback ?? startedCard, config))
-        await updateLocal(postLocal, for: key, accountTag: accountTag) { Self.clearCardTracking(startedCard.id, in: &$0, clearStopEnd: false) }
+        try? await activityKit.end(cardID: started.id, timestampSeconds: CountdownEffects.endStampSeconds(for: readback ?? started, config))
+        await updateLocal(postLocal, for: key, accountTag: accountTag) { Self.clearCardTracking(started.id, in: &$0, clearStopEnd: false) }
     }
 
     private func recomputeAddPayload(

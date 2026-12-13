@@ -17,15 +17,19 @@ public struct CountdownFactsSnapshot: Hashable, Sendable {
     public var signedInAccountTag: String?, signOutOpenForAccountTag: String?
     public var isForeground: Bool, drainsCompleted: Int, openConversationID: String?
     public var foldsByKey: [String: CountdownFoldSnapshot], localByKey: [String: CountdownLocalState]
+    /// Countdown keys whose conversation the signed-in account has left, even when no fold is held
+    /// on this phone (§13.4 row 8left, lead ruling 2026-12-13).
+    public var leftKeys: Set<String>
 
     public init(
         signedInAccountTag: String? = nil, signOutOpenForAccountTag: String? = nil,
         isForeground: Bool = true, drainsCompleted: Int = 0, openConversationID: String? = nil,
-        foldsByKey: [String: CountdownFoldSnapshot] = [:], localByKey: [String: CountdownLocalState] = [:]
+        foldsByKey: [String: CountdownFoldSnapshot] = [:], localByKey: [String: CountdownLocalState] = [:],
+        leftKeys: Set<String> = []
     ) {
         self.signedInAccountTag = signedInAccountTag; self.signOutOpenForAccountTag = signOutOpenForAccountTag
         self.isForeground = isForeground; self.drainsCompleted = drainsCompleted; self.openConversationID = openConversationID
-        self.foldsByKey = foldsByKey; self.localByKey = localByKey
+        self.foldsByKey = foldsByKey; self.localByKey = localByKey; self.leftKeys = leftKeys
     }
 }
 
@@ -75,7 +79,7 @@ public actor CountdownEffectsRunner {
     /// Runner-tracked awaiting `notifications.add` calls and per-pass anti-spin guards.
     private var inFlightAdds: [String: (total: Int, unredacted: Int)] = [:]
     private var removedPendingIDsThisPass = Set<String>(), removedDeliveredIDsThisPass = Set<String>()
-    private var failedOpsThisPass = Set<FailedOpKey>()
+    private var failedOpCountsThisPass: [FailedOpKey: Int] = [:]
     private var signOutInterval: OSSignpostIntervalState?
 
     public init(
@@ -182,7 +186,10 @@ public actor CountdownEffectsRunner {
             emitEvent(Signposts.messagesCountdownActivityStart, card.isPushed ? "push" : "local")
             if card.isPushed {
                 let snap = await facts.snapshot()
-                if snap.foldsByKey[card.key]?.held != true,
+                let fold = snap.foldsByKey[card.key]
+                let left = snap.leftKeys.contains(card.key)
+                    || (fold.map { !$0.member || ($0.isMine && $0.senderLeft) } ?? false)
+                if fold?.held != true, !left,
                    catchUpRequestedCardIDs.insert(card.id).inserted {
                     await facts.requestCatchUp()
                 }
@@ -221,7 +228,7 @@ public actor CountdownEffectsRunner {
     }
 
     private func runOnePass() async {
-        defer { failedOpsThisPass.removeAll() }
+        defer { failedOpCountsThisPass.removeAll() }
 
         // Step 1: drain R5 waiting taps first (never overtaken by a queue step).
         await drainReadyWaitingTaps()
@@ -381,7 +388,8 @@ public actor CountdownEffectsRunner {
                 key: key, fold: factsSnap.foldsByKey[key], local: factsSnap.localByKey[key] ?? CountdownLocalState(),
                 pendingRequest: pending, deliveredRow: delivered, liveCards: keyCards, record: records[key],
                 inFlightNotifications: inFlight, addCallbackPending: false,
-                redrawPendingCardIDs: redrawPendingCardIDs.intersection(Set(keyCards.map(\.id)))
+                redrawPendingCardIDs: redrawPendingCardIDs.intersection(Set(keyCards.map(\.id))),
+                conversationLeft: factsSnap.leftKeys.contains(key)
             )
         }
         let allLiveIDs = Set(liveCards.map(\.id))
@@ -412,7 +420,7 @@ public actor CountdownEffectsRunner {
                     else { onRuleHit?(rule) }
                 }
             }
-            if input.fold?.held != true {
+            if input.fold?.held != true, !CountdownEffects.conversationLeft(input) {
                 for card in input.liveCards where card.isPushed && catchUpRequestedCardIDs.insert(card.id).inserted {
                     await facts.requestCatchUp()
                 }
@@ -598,10 +606,12 @@ public actor CountdownEffectsRunner {
             switch work {
             case .now(let atOnce):
                 await removeAtOnce(atOnce, input: input, ctx: snap.ctx, record: true, emitSignpost: true)
-                await updateLocal(input.local, for: key, accountTag: snap.ctx.signedInAccountTag) { $0.stopRemoveOpen = false }
+                let latestLocal = (await facts.snapshot()).localByKey[key] ?? input.local
+                await updateLocal(latestLocal, for: key, accountTag: snap.ctx.signedInAccountTag) { $0.stopRemoveOpen = false }
             case .begin(.cardEnd(_, let cardID, _), _):
                 try? await activityKit.end(cardID: cardID, timestampSeconds: endStamp(for: cardID, in: snap.liveCards))
-                await updateLocal(input.local, for: key, accountTag: snap.ctx.signedInAccountTag) {
+                let latestLocal = (await facts.snapshot()).localByKey[key] ?? input.local
+                await updateLocal(latestLocal, for: key, accountTag: snap.ctx.signedInAccountTag) {
                     Self.clearCardTracking(cardID, in: &$0, clearStopEnd: true)
                 }
             default: break stopLoop
@@ -727,8 +737,10 @@ public actor CountdownEffectsRunner {
             emit(Signposts.messagesCountdownActivityUpdate, rule: rule)
             do {
                 _ = try await activityKit.update(cardID: cardID, content: content, staleWallMs: staleWallMs, timestampSeconds: stamp)
+                failedOpCountsThisPass.removeValue(forKey: .cardRedraw(cardID))
             } catch {
-                redrawPendingCardIDs.insert(cardID); failedOpsThisPass.insert(.cardRedraw(cardID))
+                redrawPendingCardIDs.insert(cardID)
+                failedOpCountsThisPass[.cardRedraw(cardID), default: 0] += 1
             }
         }
     }
@@ -738,9 +750,10 @@ public actor CountdownEffectsRunner {
     private func executeRemAddUnderLock(_ initialPayload: CountdownReminderPayload, rule: String, key: String) async {
         let freshSnap = await captureSnapshot(), freshInput = freshSnap.input(for: key)
         var local = freshInput.local
-        guard freshSnap.inputsByKey[key] != nil, !local.stopMark, !local.nseMark else { return }
+        guard freshSnap.inputsByKey[key] != nil, !local.stopMark, !local.nseMark, local.rem != .consumed else { return }
         guard let payload = recomputeAddPayload(initialPayload, input: freshInput, ctx: freshSnap.ctx) else {
-            failedOpsThisPass.insert(.remAdd(key)); return
+            failedOpCountsThisPass[.remAdd(key)] = CountdownChoices.maxOpFailuresPerPass
+            return
         }
         CountdownEffects.recordIntent(&local, op: .remAdd(payload), fold: freshInput.fold)
         await facts.saveLocalState(local, for: key, accountTag: freshSnap.ctx.signedInAccountTag)
@@ -761,10 +774,11 @@ public actor CountdownEffectsRunner {
         postInput.local = postLocal
 
         if CountdownEffects.isPending(postInput) {
+            failedOpCountsThisPass.removeValue(forKey: .remAdd(key))
             let tag = everArmedKeys.insert(key).inserted ? CountdownEffectsRule.armed : CountdownEffectsRule.rearmed
             emit(Signposts.messagesCountdownReminder, rule: tag)
         } else if failed {
-            failedOpsThisPass.insert(.remAdd(key))
+            failedOpCountsThisPass[.remAdd(key), default: 0] += 1
         } else {
             emit(Signposts.messagesCountdownReminder, rule: rule)
         }
@@ -812,8 +826,9 @@ public actor CountdownEffectsRunner {
         emit(Signposts.messagesCountdownActivityEnd, rule: rule)
         do {
             try await activityKit.end(cardID: cardID, timestampSeconds: stamp)
+            failedOpCountsThisPass.removeValue(forKey: .cardEnd(cardID))
         } catch {
-            failedOpsThisPass.insert(.cardEnd(cardID))
+            failedOpCountsThisPass[.cardEnd(cardID), default: 0] += 1
             return
         }
         let postSnap = await captureSnapshot()
@@ -841,7 +856,9 @@ public actor CountdownEffectsRunner {
         await facts.saveLocalState(local, for: key, accountTag: freshSnap.ctx.signedInAccountTag)
 
         guard let started = try? await activityKit.start(req) else {
-            startRefused = true; failedOpsThisPass.insert(.cardStart(key)); local.startIntentCardID = nil
+            startRefused = true
+            failedOpCountsThisPass[.cardStart(key)] = CountdownChoices.maxOpFailuresPerPass
+            local.startIntentCardID = nil
             await facts.saveLocalState(local, for: key, accountTag: freshSnap.ctx.signedInAccountTag)
             return
         }
@@ -879,7 +896,7 @@ public actor CountdownEffectsRunner {
     ) -> CountdownReminderPayload? {
         var payload = initial
         guard let n = ctx.serverNowMs, let fold = input.fold else { return payload }
-        let nextStepMs: UInt64 = config.dueWindowMs > 0 ? config.dueWindowMs : 1
+        let nextStepMs: UInt64 = max(1, config.lateGraceStepMs)
         let intervalMs: UInt64, fireServerMs: UInt64
         if n < fold.endServerMs {
             intervalMs = fold.endServerMs - n; fireServerMs = fold.endServerMs
@@ -935,17 +952,19 @@ public actor CountdownEffectsRunner {
     }
 
     private func resetPassGuards() {
-        failedOpsThisPass.removeAll(); removedPendingIDsThisPass.removeAll(); removedDeliveredIDsThisPass.removeAll()
+        failedOpCountsThisPass.removeAll(); removedPendingIDsThisPass.removeAll(); removedDeliveredIDsThisPass.removeAll()
     }
 
     private func isWorkFailedThisPass(_ work: CountdownWork) -> Bool {
+        let opKey: FailedOpKey
         switch work {
-        case .begin(.remAdd(let p), _): failedOpsThisPass.contains(.remAdd(p.key))
-        case .begin(.cardStart(let key, _, _, _), _): failedOpsThisPass.contains(.cardStart(key))
-        case .begin(.cardEnd(_, let id, _), _): failedOpsThisPass.contains(.cardEnd(id))
-        case .begin(.cardRedraw(_, let id, _, _, _), _): failedOpsThisPass.contains(.cardRedraw(id))
-        default: false
+        case .begin(.remAdd(let p), _): opKey = .remAdd(p.key)
+        case .begin(.cardStart(let key, _, _, _), _): opKey = .cardStart(key)
+        case .begin(.cardEnd(_, let id, _), _): opKey = .cardEnd(id)
+        case .begin(.cardRedraw(_, let id, _, _, _), _): opKey = .cardRedraw(id)
+        default: return false
         }
+        return (failedOpCountsThisPass[opKey] ?? 0) >= CountdownChoices.maxOpFailuresPerPass
     }
 
     private func adjustInFlightAdd(key: String, unredacted: Bool, delta: Int) {

@@ -320,6 +320,15 @@ public enum CountdownEffects {
         return input.liveCards.filter { $0.key == input.key && $0.accountTag == tag }
     }
 
+    /// True when the signed-in account has left this countdown's conversation, known from either
+    /// the conversation-level `conversationLeft` input (valid for unheld keys too) or the fold's
+    /// membership / `senderLeft` flags (§13.4 row 8left, lead ruling 2026-12-13).
+    static func conversationLeft(_ input: CountdownKeyInput) -> Bool {
+        if input.conversationLeft { return true }
+        guard let f = input.fold else { return false }
+        return !f.member || (f.isMine && f.senderLeft)
+    }
+
     /// Plain may start a local card: `CardKept(pushed: false)`, sampled clock (G2), running with at
     /// least `minLeadCardMs` left, foreground, Live Activities enabled, not refused since last
     /// foreground, no card of this countdown live, and fewer than `maxActivities` cards live on the
@@ -327,7 +336,8 @@ public enum CountdownEffects {
     static func cardStartable(
         _ input: CountdownKeyInput, totalLiveCards: Int, _ ctx: CountdownPhoneContext, _ cfg: CountdownEffectsConfig
     ) -> Bool {
-        guard cardKept(input, pushed: false, ctx, cfg),
+        guard !conversationLeft(input),
+              cardKept(input, pushed: false, ctx, cfg),
               let n = ctx.serverNowMs,
               let f = input.fold
         else { return false }
@@ -433,6 +443,15 @@ public enum CountdownEffects {
         // Row 8a: missing/wrong account, signed out, or stop mark on this countdown.
         for c in input.liveCards where !belongsToSignedInAccount(c.accountTag, ctx) || (c.key == input.key && input.local.stopMark) {
             appendEnd(c.id, CountdownEffectsRule.cardWrongAccountOrStop)
+        }
+
+        // Row 8left (lead ruling 2026-12-13): a card (pushed or local, stray or not) for a
+        // conversation the signed-in account has left ends at the first pass with no wait for a
+        // read or check, winning over row 8's keep-until-read and over row 7.
+        if conversationLeft(input) {
+            for c in input.liveCards where belongsToSignedInAccount(c.accountTag, ctx) {
+                appendEnd(c.id, CountdownEffectsRule.cardConversationLeft)
+            }
         }
 
         // Row 8: unmatched pushed card ends once a full queue drain begun after Plain first saw it
@@ -629,12 +648,12 @@ public enum CountdownEffects {
                   let f = input.fold, let accountTag = ctx.signedInAccountTag
             else { return nil }
             let graceEnd = saturatingAdd(f.endServerMs, cfg.lateReminderGraceMs)
-            let nextStepMs: UInt64 = cfg.dueWindowMs > 0 ? cfg.dueWindowMs : 1
+            let nextStepMs: UInt64 = max(1, cfg.lateGraceStepMs)
             if late {
                 // Late grace (§13.3 step 4): ring once at the next moment within grace, else remove
                 // as consumed. Checked before budget eviction so past-grace consumes properly.
                 if fv > n {
-                    if fv >= graceEnd || saturatingAdd(n, nextStepMs) >= graceEnd {
+                    if saturatingAdd(n, nextStepMs) >= graceEnd {
                         return remove(.pastGrace, id: req.id)
                     }
                     if !inReminderBudget && !dueNow {
@@ -778,7 +797,7 @@ public enum CountdownEffects {
             var endServerMs: UInt64
         }
         var candidates: [Candidate] = []
-        let nextStepMs: UInt64 = cfg.dueWindowMs > 0 ? cfg.dueWindowMs : 1
+        let nextStepMs: UInt64 = max(1, cfg.lateGraceStepMs)
 
         for input in inputs {
             guard let f = input.fold else { continue }
@@ -795,7 +814,7 @@ public enum CountdownEffects {
                     if redacted && !req.redacted && dueNow { continue }
                     if late, let n = ctx.serverNowMs, let fv = fireViewServerMs(req, ctx), fv > n {
                         let graceEnd = saturatingAdd(f.endServerMs, cfg.lateReminderGraceMs)
-                        if fv >= graceEnd || saturatingAdd(n, nextStepMs) >= graceEnd { continue }
+                        if saturatingAdd(n, nextStepMs) >= graceEnd { continue }
                     }
                     candidates.append(Candidate(key: input.key, isDue: dueNow, endServerMs: f.endServerMs))
                 }

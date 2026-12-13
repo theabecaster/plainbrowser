@@ -253,6 +253,13 @@ extension World {
         // Round 12: the countdown too (held, end): the oracle's replay, never the reducer's fold.
         let acct = replay(ph.stored, cfg)
         let f = acct
+        // Lead ruling 2026-12-13: a user who left a chat never keeps a live card for it (pushed or
+        // local, held or not, stray or not; rule 13.4#8left).
+        if !acct.member {
+            for c in ph.cards where c.a == .r {
+                fail("leftChatNoCard", "card \(c.id) is live after R left the chat")
+            }
+        }
         // A block this phone stored, made here or on another phone of the account, ends its
         // reminder, row and cards for the sender's countdown (§13.6, G11). Only for a countdown
         // it holds: a card of one it does not hold is unmatched, kept until a read (row 8).
@@ -372,10 +379,11 @@ extension World {
         // S blocked R: R's face is dropped from S's card and reminder (P7).
         let names: Ans = f.answer.isInOrLate && !sender.blockedR ? f.answer : .none
         // S left the chat: a cut on S's devices that a rejoin does not lift (P16, R40).
+        // Lead ruling 2026-12-13: holds for unheld folds too (including a provisional card).
         let live = f.held && f.state == .running && !f.void && !f.senderLeft
         if f.senderLeft {
             if sender.request != nil { fail("senderLeavesNoEffects", "S's reminder stays after S left the chat") }
-            if sender.card.map({ !$0.provisional }) == true { fail("senderLeavesNoEffects", "S's card stays after S left the chat") }
+            if sender.card != nil { fail("senderLeavesNoEffects", "S's card stays after S left the chat") }
         }
         if let r = sender.request {
             if !live { fail("senderReminderOnlyWhileWanted", "S's reminder is pending for a countdown not running") }
@@ -520,7 +528,18 @@ extension World {
             default: break
             }
         }
-        guard mask & 1 != 0 else { return r }
+        guard mask & 1 != 0 else {
+            // Leaving a chat is a conversation-level fact known even when the countdown is not held
+            // (lead ruling 2026-12-13); keep every other replay field default.
+            for i in server.log.indices.dropFirst() where mask & (1 << UInt64(i)) != 0 {
+                switch server.log[i].kind {
+                case .leave: r.member = false
+                case .rejoin: r.member = true
+                default: break
+                }
+            }
+            return r
+        }
         r.held = true
         r.running = true
         r.end = server.log[0].at + cfg.duration

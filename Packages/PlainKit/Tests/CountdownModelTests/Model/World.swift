@@ -434,7 +434,19 @@ struct Fold: Hashable, Sendable {
 
 func foldEvents(_ log: [SEvent], stored: UInt64, _ cfg: Config, endDelta: Int = 0) -> Fold {
     var f = Fold()
-    guard stored & 1 != 0 else { return f }
+    if stored & 1 == 0 {
+        // Leaving a chat is a conversation-level fact known whether or not this phone holds the
+        // countdown message (lead ruling 2026-12-13); every other fold field stays default.
+        for i in 1..<log.count where stored & (1 << UInt64(i)) != 0 {
+            switch log[i].kind {
+            case .leave: f.member = false
+            case .rejoin: f.member = true
+            case .senderLeave: f.senderLeft = true
+            default: break
+            }
+        }
+        return f
+    }
     f.held = true
     f.void = cfg.voidCountdown
     f.end = log[0].at + cfg.duration + endDelta

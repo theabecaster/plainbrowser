@@ -29,6 +29,7 @@ enum Rules {
         ("6", .branch("13.4#6")),
         ("7", .branch("13.4#7")),
         ("8a", .branch("13.4#8a")),
+        ("8left", .branch("13.4#8left")),
         ("8", .branch("13.4#8")),
         ("9", .outside("room needs three cards of different countdowns; the model has one countdown (CR.extraLocalCardsEnded)")),
         ("10", .branch("13.4#10")),

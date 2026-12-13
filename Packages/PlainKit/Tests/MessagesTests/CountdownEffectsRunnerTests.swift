@@ -228,12 +228,14 @@ import Testing
     @Test func fakeFailureAndEventKnobsBehaveDeterministically() async {
         let env = Self.makeEnv()
 
-        // Fail both add and start on the first pass; foreground clears startRefused and recovers.
+        // A transient add failure is retried within the same pass (matching the model:
+        // Reducer.swift:1651-1661, Effects.swift:182, 314), while a refused card start sets
+        // startRefused until foreground clears it.
         env.notifications.failNextAdd = true
         env.activityKit.failNextStart = true
         await env.runner.runPassAndWait()
 
-        #expect(env.notifications.pendingSnapshot().isEmpty)
+        #expect(env.notifications.pendingSnapshot().count == 1)
         #expect(env.activityKit.liveSnapshot().isEmpty)
         let refusedBefore = await env.runner.isStartRefused
         #expect(refusedBefore == true)
@@ -272,11 +274,12 @@ import Testing
         _ = c2
     }
 
-    /// 7. A failed reminder add in a pass must not block independent card work (App Group record
-    /// write and local Live Activity start) for the same key; a later pass retries the add.
+    /// 7. Persistent reminder add failures in a pass must not block independent card work (App
+    /// Group record write and local Live Activity start) for the same key; a later pass retries
+    /// once the OS error clears.
     @Test func failedReminderAddStillStartsLocalCard() async throws {
         let env = Self.makeEnv()
-        env.notifications.failNextAdd = true
+        env.notifications.failAllAdds = true
 
         await env.runner.runPassAndWait()
 
@@ -289,17 +292,19 @@ import Testing
         #expect(env.facts.localState(for: "k1").verifiedCardIDs == [card.id])
         #expect(env.recordStore.record(for: "k1")?.label == "I'm on")
 
-        // A later pass retries the failed reminder add without leaking per-pass failure guards.
+        // Once the persistent OS error clears, a later pass retries the reminder add cleanly.
+        env.notifications.failAllAdds = false
         await env.runner.runPassAndWait()
         #expect(env.notifications.pendingSnapshot().count == 1)
         #expect(env.activityKit.liveSnapshot().count == 1)
     }
 
-    /// 8. When both reminder add and card start fail in the same pass, `startRefused` is set and
-    /// holds across non-foreground passes (which still retry the reminder) until `handleForeground`.
+    /// 8. When reminder adds persistently fail and card start fails in the same pass, `startRefused`
+    /// is set and holds across non-foreground passes (which still retry the reminder) until
+    /// `handleForeground`.
     @Test func refusedCardStartWaitsForNextForeground() async {
         let env = Self.makeEnv()
-        env.notifications.failNextAdd = true
+        env.notifications.failAllAdds = true
         env.activityKit.failNextStart = true
 
         await env.runner.runPassAndWait()
@@ -310,7 +315,8 @@ import Testing
         let refusedAfterFail = await env.runner.isStartRefused
         #expect(refusedAfterFail == true)
 
-        // A non-foreground trigger retries the reminder but keeps the refused card start suppressed.
+        // A non-foreground trigger retries the reminder once OS adds recover, keeping card start suppressed.
+        env.notifications.failAllAdds = false
         await env.runner.handleDrained()
         await env.runner.waitUntilIdle()
 
@@ -326,5 +332,45 @@ import Testing
         let refusedAfterForeground = await env.runner.isStartRefused
         #expect(refusedAfterForeground == false)
         #expect(env.activityKit.liveSnapshot().count == 1)
+    }
+
+    /// 9. Regression for step C property walk failure (`seed:pushed-live | injectFailure |
+    /// swipe(push-1) | tap(k1, in, row:false)`): a transient `notifications.add` failure when the
+    /// user taps In must be retried in the same pass (matching the model: `Reducer.swift:1651-1661`,
+    /// `Effects.swift:182, 314`, `Properties.swift:227-233, 291-293`), leaving the reminder armed.
+    @Test func transientAddFailureAfterPushedSwipeAndTapRetriesToArm() async {
+        let fold = Self.sampleFold(answer: nil)
+        let env = Self.makeEnv(fold: fold)
+
+        // seed:pushed-live — pushed card live, unanswered (not yet armable).
+        let content = CountdownCardContent(endServerMs: fold.endServerMs, zero: false, stamp: 101)
+        let pushed = env.activityKit.deliverPushToStart(
+            accountTag: Self.account, key: "k1", content: content, staleWallMs: fold.endServerMs
+        )
+        await env.runner.handleActivityEvent(.started(pushed))
+        await env.runner.waitUntilIdle()
+        #expect(env.notifications.pendingSnapshot().isEmpty)
+        #expect(env.activityKit.liveSnapshot().map(\.id) == [pushed.id])
+
+        // injectFailure — arms one-shot failNextAdd while no reminder add is owed yet.
+        env.notifications.failNextAdd = true
+        await env.runner.runPassAndWait()
+        #expect(env.notifications.failNextAdd == true)
+
+        // swipe(push-1) — sets goneBoot for this boot; still unanswered, failNextAdd still armed.
+        #expect(env.activityKit.swipe(cardID: pushed.id))
+        await env.runner.handleActivityEvent(.stateChanged(cardID: pushed.id, key: "k1", dismissedOrEnded: true))
+        await env.runner.waitUntilIdle()
+        #expect(env.facts.localState(for: "k1").goneBoot == env.clock.bootSession)
+        #expect(env.activityKit.liveSnapshot().isEmpty)
+
+        // tap(k1, in, row:false) — first add hits the transient failure and must retry to arm.
+        await env.runner.handleAnswer(.going, for: "k1", fromRow: false)
+        await env.runner.waitUntilIdle()
+
+        #expect(env.notifications.failNextAdd == false)
+        #expect(env.notifications.pendingSnapshot().map(\.key) == ["k1"])
+        #expect(env.facts.localState(for: "k1").rem == .armed)
+        #expect(env.activityKit.liveSnapshot().isEmpty)
     }
 }

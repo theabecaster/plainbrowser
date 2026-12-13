@@ -1132,7 +1132,7 @@ a late extension may end a card at the earlier settle, which is at or after the 
 
 **The card steps of a pass, in this order:** (1) forget cards seen in an earlier boot session (row
 12); (2) resolve every open `ending`, a stop's included (G13: one no longer live is Plain's own end, never gone), then record as gone every card seen live in this one that is no longer live and that Plain did
-not end or begin to end (row 11); (3) end what must go: first every card of row 8a (another account, no account, a stop mark), then a local card under a pushed one (row 3), extra pushed
+not end or begin to end (row 11); (3) end what must go: first every card of row 8a (another account, no account, a stop mark), then every card of row 8left (a conversation the signed-in account has left, held or not, pushed or local), then a local card under a pushed one (row 3), extra pushed
 cards of one countdown (row 14), every matched card whose `CardKept` fails (row 7), and unmatched
 pushed cards only by row 8 (a card is matched by its key **and** its `a`; a card without `a`, which no
 build of this plan makes, cannot be tied to an account and is ended by row 8a) (no other rule reads them: their countdown is not known yet), and
@@ -1152,6 +1152,7 @@ written; (7) re-time local cards (row 5) and redraw by the redraw rule (row 4).
 | 6 | live (push) | the server's +5 or zero | the server | live, re-timed |
 | 7 | live | `CardKept` stops holding (§13.6) | Plain (background allowed) | **none** again (Plain's own end, immediate dismissal, never gone): a local card may start later while `CardStartable` (Can't then In, unmute then In, room again) |
 | 8a | live (any) | its `a` is missing or is not the signed-in account's `accountTag`, no account is signed in, or its `(a, c)` has a stop mark (§13.7; a stop on a countdown not read yet included) | Plain | ended at once, before any matching, online or not (Plain's own end, none; P11) |
+| 8left | live (any) | its `a` is the signed-in account's and that account has left the conversation (held or not, pushed or local, stray or not) | Plain | ended at the first pass, before row 8's keep-until-read and row 7, with no wait for a read or check (Plain's own end, none; lead ruling 2026-12-13) |
 | 8 | live (push) | its `a` is the signed-in account's and its key matches no countdown this phone holds for that account | Plain | kept, until a queue read that **started after Plain first saw the card** has finished by reaching the queue's head (a read that fails, times out or stops early does not count, so an offline phone keeps the card); then ended by Plain if still unmatched (none, L9). Such a card owes that read: Plain starts one for it even when it already holds every event and no tap waits (model round 11) |
 | 9 | live | more than 2 cards are live on this phone | Plain | Plain ends **its own local** cards, latest end first (ties: the greater key first), until 2 are live or none of its own is left (each back to none); a pushed card is never ended for room (L2) |
 | 10 | live (push) | the server's end (cancel, replace, unsend, settle, the sender's ban or deletion) | the server | gone (row 11) |

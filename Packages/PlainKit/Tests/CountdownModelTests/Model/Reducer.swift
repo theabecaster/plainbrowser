@@ -234,9 +234,11 @@ extension World {
     /// is owed for it, whether or not the phone already holds every event.
     func cardOwesRead(_ p: Int, _ cfg: Config) -> Bool {
         let ph = phones[p]
-        let held = fold(p, cfg).held
+        let f = fold(p, cfg)
+        // A card for a chat the signed-in account has left ends at once by 13.4#8left, with no read.
+        if ph.account == .r && !f.member { return false }
         return ph.cards.contains { c in
-            c.pushed && c.a == ph.account && (c.stray || !held) && (c.seenLc.map { $0 > ph.fullReadLc } ?? false)
+            c.pushed && c.a == ph.account && (c.stray || !f.held) && (c.seenLc.map { $0 > ph.fullReadLc } ?? false)
         }
     }
 
@@ -1569,10 +1571,10 @@ extension World {
         case .cardEnd(let id, _):
             // Ghost, from the trace: an unmatched pushed card is ended only by row 8 after a
             // qualifying read (one that began at or after the lc Plain first saw it, and reached
-            // its head), by row 8a, by a stop or by sign-out (§13.4 step 3).
+            // its head), by row 8a, by row 8left (left chat), by a stop or by sign-out (§13.4 step 3).
             if let c = phones[p].cards.first(where: { $0.id == id }), c.pushed, c.stray || !fold(p, cfg).held,
                phones[p].trace.fullReadDone < (c.traceSeenLc ?? Int.max),
-               !["13.4#8a", "signOut.end", "13.7.queueClosesStop"].contains(rule) {
+               !["13.4#8a", "13.4#8left", "signOut.end", "13.7.queueClosesStop"].contains(rule) {
                 phones[p].trace.unmatchedEndedEarly = true
             }
             phones[p].ending.append(id)
@@ -1805,7 +1807,7 @@ extension World {
             return nil
         }
         if c.provisional {
-            if server.failed || (!knowsAccepted && n >= c.e) { return .some(nil) }
+            if server.failed || f.senderLeft || (!knowsAccepted && n >= c.e) { return .some(nil) }
             if knowsAccepted { return .some(SenderCard(e: f.end, provisional: false, faces: senderNames(cfg))) }
             return nil
         }

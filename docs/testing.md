@@ -198,6 +198,19 @@ seeds) run only with `PLAIN_SLOW_TESTS=1`. Tier 3 sets it; tiers 1 and 2 leave i
   holds this Mac's single slot or a simulator slot, so other lanes do not wait behind it.
 - A change to the model runs tier 1 as usual (smoke). Before the model lane is called ready, it
   runs the full cap once on its final commit, the same way: one build job on test Mac 2.
+- `DifferentialTests` (`Packages/PlainKit/Tests/CountdownModelTests/DifferentialTests.swift`, with
+  `ProductMapping.swift`) proves the shipping countdown core (`Sources/Messages/Countdowns/`)
+  against the model on the same seeded random walks and prefixes used by `ExplorerTests`, following
+  the same `PLAIN_COUNTDOWN_MODEL` cap (smoke by default, `full` under `check.sh --all`). At every
+  visited state for every phone it compares `desired`, `effectWork` across all five scopes and three
+  reaches, `owedAtOnce`, `stopStep`, and every `recordIntent` / `recordResult` / `reconciled`
+  transition, plus asserts that the product's 2 s tolerance never changes a whole-tick decision and
+  that every pure-core rule reached by the model is emitted by the product on the same state. Three
+  approved departures exist (lead, 2026-12-13): row 8's drain-counter stand-in (`drainsCompleted`
+  mapped from `fullReadLc >= seenLc`), ending a local card on Delete Conversation when the product
+  no longer holds the message (mapped with `held: true, deleted: true` so both emit `13.4#7`), and
+  the edit rule `edit.deliveredRowGoes` (the model has no edits, so it never triggers on model
+  states).
 
 ## CI
 

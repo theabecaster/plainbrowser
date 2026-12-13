@@ -195,6 +195,14 @@ extension World {
         for c in ph.cards where c.a != ph.account || ph.account != .r || (c.a == .r && !c.stray && ph.stopMark) {
             d.ends.append(.init(id: c.id, rule: "13.4#8a"))
         }
+        // Row 8left (lead ruling 2026-12-13): a card (pushed or local, stray or not) for a
+        // conversation the signed-in account has left ends at the first pass with no wait for a
+        // read or check, winning over row 8's keep-until-read and over row 7.
+        if ph.account == .r, !f.member {
+            for c in ph.cards where c.a == .r {
+                d.ends.append(.init(id: c.id, rule: "13.4#8left"))
+            }
+        }
         // Row 8: an unmatched pushed card is kept until a queue read that began after Plain first
         // saw it has reached the head (its start lc at least the card's `seenLc`); then it ends.
         for c in ph.cards where c.pushed && (c.stray || !f.held) && ph.fullReadLc >= (c.seenLc ?? Int.max) {

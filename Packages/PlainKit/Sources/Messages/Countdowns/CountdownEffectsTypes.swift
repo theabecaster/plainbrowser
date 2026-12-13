@@ -45,6 +45,7 @@ public enum CountdownEffectsRule {
     public static let cardLocalRetimed = "13.4#5"
     public static let cardNotKept = "13.4#7"
     public static let cardWrongAccountOrStop = "13.4#8a"
+    public static let cardConversationLeft = "13.4#8left"
     public static let cardUnmatchedEnded = "13.4#8end"
     public static let cardRoomEvicted = "13.4#9"
     public static let cardGoneForBoot = "13.4#11"
@@ -231,6 +232,9 @@ public struct CountdownEffectsConfig: Hashable, Sendable {
     public var stampMarginSeconds: Int64
     public var endStampOffsetSeconds: Int64
     public var stopFastPathDeadlineMs: UInt64
+    /// Minimum next-moment interval for a late-grace reminder replace (§13.3 step 4; defaults to
+    /// `dueWindowMs`, decoupled so whole-tick differential testing can vary tolerance independently).
+    public var lateGraceStepMs: UInt64
 
     public init(
         settleAfterMs: UInt64 = UInt64(CountdownChoices.settleSeconds) * 1_000,
@@ -242,7 +246,8 @@ public struct CountdownEffectsConfig: Hashable, Sendable {
         maxActivities: Int = CountdownChoices.maxActivities,
         stampMarginSeconds: Int64 = CountdownChoices.stampMarginSeconds,
         endStampOffsetSeconds: Int64 = CountdownChoices.endStampOffsetSeconds,
-        stopFastPathDeadlineMs: UInt64 = CountdownChoices.stopFastPathDeadlineMs
+        stopFastPathDeadlineMs: UInt64 = CountdownChoices.stopFastPathDeadlineMs,
+        lateGraceStepMs: UInt64 = CountdownChoices.dueWindowMs
     ) {
         self.settleAfterMs = settleAfterMs
         self.lateReminderGraceMs = lateReminderGraceMs
@@ -254,6 +259,7 @@ public struct CountdownEffectsConfig: Hashable, Sendable {
         self.stampMarginSeconds = stampMarginSeconds
         self.endStampOffsetSeconds = endStampOffsetSeconds
         self.stopFastPathDeadlineMs = stopFastPathDeadlineMs
+        self.lateGraceStepMs = lateGraceStepMs
     }
 
     public static let `default` = CountdownEffectsConfig()
@@ -699,6 +705,9 @@ struct CountdownKeyInput: Hashable, Sendable {
     /// Live card IDs that must be redrawn once on the first pass after launch or a failed redraw
     /// (model `Phone.redrawPending`, §13.4 row 4).
     var redrawPendingCardIDs: Set<String> = []
+    /// True when the signed-in account has left this countdown's conversation, even when the
+    /// countdown message itself is not held on this phone (§13.4 row 8left, lead ruling 2026-12-13).
+    var conversationLeft: Bool = false
 }
 
 /// What the countdown's effects on a phone should be now (ports model `Desired`, `Effects.swift`;

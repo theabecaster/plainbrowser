@@ -677,6 +677,9 @@ public enum CountdownChoices {
     /// Offset added to a card's stamp `w` when Plain ends it, placing the end above every update
     /// a countdown can receive over its 8-hour lifetime without reading a clock (§13.4 Writers).
     public static let endStampOffsetSeconds: Int64 = 10 * 365 * 86_400
+    /// A system call that fails is tried again at most this many times in one countdown pass, so a
+    /// lasting iOS error never spins the pass; the next trigger tries again.
+    public static let maxOpFailuresPerPass = 3
 }
 
 /// Once-only records that outlive a sign-out (§14.8 R29): consumed reminders and dismissed cards

@@ -612,4 +612,123 @@ import Testing
         let got = CountdownEffects.desired(c.input, c.ctx, totalLiveCards: 0, Self.cfg)
         #expect(got.request == .none(c.expected, atOnce: c.atOnce))
     }
+
+    /// Pins differential finding #1 (`Effects.swift` lines 329–335): inside the late grace, a
+    /// pending request whose stale `fireView` is already at or past `end + grace` is STILL replaced
+    /// via `13.3.graceReplace` (never prematurely consumed as `13.3.pastGrace`) as long as
+    /// `now + lateGraceStepMs < end + grace`, and stays eligible in `reminderBudgetAllowedKeys`.
+    @Test func lateGraceReplacesWhenFireViewPastGraceButRoomRemains() {
+        let ctx = Self.context()
+        let lateFold = Self.fold(endServerMs: Self.nowMs - 10_000)
+        // graceEnd = nowMs + 50_000; fireView = nowMs + 80_000 >= graceEnd, yet nowMs + 2_000 < graceEnd.
+        let req = Self.request(fireWallMs: Self.wallMs + 80_000, endServerMs: lateFold.endServerMs)
+        let input = CountdownKeyInput(key: "k1", fold: lateFold, local: CountdownLocalState(rem: .armed), pendingRequest: req)
+        let d = CountdownEffects.desired(input, ctx, totalLiveCards: 0, Self.cfg)
+        #expect(d.request == .ring(redacted: false, late: true))
+        if case .begin(.remRemove(_, _, .fired, false, false, let next?), rule: let rule)? = CountdownEffects.reminderStep(input, d, ctx, Self.cfg) {
+            #expect(rule == CountdownEffectsRule.graceReplace && next.fireServerMs == Self.nowMs + Self.cfg.lateGraceStepMs)
+        } else {
+            Issue.record("expected graceReplace when n + lateGraceStepMs < end + grace")
+        }
+        #expect(CountdownEffects.reminderBudgetAllowedKeys([input], ctx, Self.cfg).contains("k1"))
+    }
+
+    /// Pins differential finding #2: `lateGraceStepMs` independently sets the late-grace next step
+    /// and `pastGrace` cutoff even when `dueWindowMs` is 0 (exact whole-tick tolerance).
+    @Test func lateGraceStepIsIndependentOfDueWindowTolerance() {
+        let exactCfg = CountdownEffectsConfig(
+            settleAfterMs: 3_000, lateReminderGraceMs: 2_000, minLeadReminderMs: 1_000, minLeadCardMs: 1_000,
+            dueWindowMs: 0, lateGraceStepMs: 1_000
+        )
+        let ctx = Self.context()
+        // end = now - 1_000, graceEnd = now + 1_000: n + lateGraceStepMs (1_000) >= graceEnd -> pastGrace.
+        let atCutoffFold = Self.fold(endServerMs: Self.nowMs - 1_000)
+        let req = Self.request(fireWallMs: Self.wallMs + 2_000, endServerMs: atCutoffFold.endServerMs)
+        let atCutoff = CountdownKeyInput(key: "k1", fold: atCutoffFold, local: CountdownLocalState(rem: .armed), pendingRequest: req)
+        let dCutoff = CountdownEffects.desired(atCutoff, ctx, totalLiveCards: 0, exactCfg)
+        #expect(
+            CountdownEffects.reminderStep(atCutoff, dCutoff, ctx, exactCfg)
+                == .begin(.remRemove(key: "k1", id: req.id, readback: .consumed, stop: false, delivered: true, andThen: nil), rule: CountdownEffectsRule.pastGrace)
+        )
+
+        // end = now, graceEnd = now + 2_000: n + 1_000 < graceEnd -> graceReplace at now + 1_000.
+        let withRoomFold = Self.fold(endServerMs: Self.nowMs)
+        let withRoom = CountdownKeyInput(key: "k1", fold: withRoomFold, local: CountdownLocalState(rem: .armed), pendingRequest: req)
+        let dRoom = CountdownEffects.desired(withRoom, ctx, totalLiveCards: 0, exactCfg)
+        if case .begin(.remRemove(_, _, .fired, false, false, let next?), rule: let rule)? = CountdownEffects.reminderStep(withRoom, dRoom, ctx, exactCfg) {
+            #expect(rule == CountdownEffectsRule.graceReplace && next.fireServerMs == Self.nowMs + 1_000)
+        } else {
+            Issue.record("expected graceReplace at now + lateGraceStepMs")
+        }
+    }
+
+    /// Pins §13.4 row `8left` (lead ruling 2026-12-13): any card (pushed or local, held or unheld)
+    /// for a conversation the signed-in account has left ends at the first pass with rule
+    /// `13.4#8left`, winning over row 8 keep-until-read / `13.4#8end` and row 7 `13.4#7`, while
+    /// row `8a` (wrong account or stop mark) still wins over `13.4#8left`.
+    @Test func conversationLeftEndsCardsAtOnce() {
+        let ctx = Self.context(drainsCompleted: 3)
+        let unsampledCtx = Self.context(serverNowMs: nil, drainsCompleted: 3)
+        let pushed = Self.card(id: "p-1", isPushed: true)
+        let local = Self.card(id: "l-1", isPushed: false)
+        let localState = CountdownLocalState(seenDrainByCardID: [pushed.id: 3], verifiedCardIDs: [local.id])
+        let expectedEnds = [
+            CountdownDesired.CardEnd(id: pushed.id, rule: CountdownEffectsRule.cardConversationLeft),
+            CountdownDesired.CardEnd(id: local.id, rule: CountdownEffectsRule.cardConversationLeft),
+        ]
+
+        // 1. Held recipient (`member == false`), pushed & local -> `13.4#8left` (wins over row 7 & row 3).
+        let heldRecipient = CountdownKeyInput(
+            key: "k1", fold: Self.fold(held: true, member: false), local: localState, liveCards: [pushed, local]
+        )
+        let dHeldRecipient = CountdownEffects.desired(heldRecipient, ctx, totalLiveCards: 2, Self.cfg)
+        #expect(dHeldRecipient.ends == expectedEnds && dHeldRecipient.start == false)
+
+        // 2. Held sender (`isMine && senderLeft`), pushed & local -> `13.4#8left`.
+        let heldSender = CountdownKeyInput(
+            key: "k1", fold: Self.fold(held: true, isMine: true, senderLeft: true, effectiveAnswer: nil, selectionAnswer: nil),
+            local: localState, liveCards: [pushed, local]
+        )
+        #expect(CountdownEffects.desired(heldSender, ctx, totalLiveCards: 2, Self.cfg).ends == expectedEnds)
+
+        // 3. Unheld (`fold == nil`, `conversationLeft == true`), pushed & local -> `13.4#8left`
+        //    with no wait for a drain (even unsampled) and winning over `13.4#8end` after a drain.
+        let unheldNilFold = CountdownKeyInput(
+            key: "k1", fold: nil, local: localState, liveCards: [pushed, local], conversationLeft: true
+        )
+        #expect(CountdownEffects.desired(unheldNilFold, ctx, totalLiveCards: 2, Self.cfg).ends == expectedEnds)
+        #expect(CountdownEffects.desired(unheldNilFold, unsampledCtx, totalLiveCards: 2, Self.cfg).ends == expectedEnds)
+        #expect(CountdownEffects.desired(unheldNilFold, Self.context(drainsCompleted: 4), totalLiveCards: 2, Self.cfg).ends == expectedEnds)
+
+        // 4. Unheld folds (`held == false`) with `!member` or `isMine && senderLeft` -> `13.4#8left`.
+        let unheldRecipient = CountdownKeyInput(
+            key: "k1", fold: Self.fold(held: false, member: false), local: localState, liveCards: [pushed, local]
+        )
+        let unheldSender = CountdownKeyInput(
+            key: "k1", fold: Self.fold(held: false, isMine: true, senderLeft: true, effectiveAnswer: nil, selectionAnswer: nil),
+            local: localState, liveCards: [pushed, local]
+        )
+        #expect(CountdownEffects.desired(unheldRecipient, ctx, totalLiveCards: 2, Self.cfg).ends == expectedEnds)
+        #expect(CountdownEffects.desired(unheldSender, ctx, totalLiveCards: 2, Self.cfg).ends == expectedEnds)
+
+        // 5. Row 8a (wrong account or stop mark) still takes precedence over `13.4#8left`.
+        let foreign = Self.card(id: "p-foreign", accountTag: "acctB", isPushed: true)
+        let withForeign = CountdownKeyInput(
+            key: "k1", fold: nil, local: localState, liveCards: [foreign, pushed], conversationLeft: true
+        )
+        #expect(
+            CountdownEffects.desired(withForeign, ctx, totalLiveCards: 2, Self.cfg).ends == [
+                CountdownDesired.CardEnd(id: foreign.id, rule: CountdownEffectsRule.cardWrongAccountOrStop),
+                CountdownDesired.CardEnd(id: pushed.id, rule: CountdownEffectsRule.cardConversationLeft),
+            ]
+        )
+        let withStop = CountdownKeyInput(
+            key: "k1", fold: nil, local: CountdownLocalState(stopMark: true, seenDrainByCardID: [pushed.id: 3]),
+            liveCards: [pushed], conversationLeft: true
+        )
+        #expect(
+            CountdownEffects.desired(withStop, ctx, totalLiveCards: 1, Self.cfg).ends
+                == [CountdownDesired.CardEnd(id: pushed.id, rule: CountdownEffectsRule.cardWrongAccountOrStop)]
+        )
+    }
 }

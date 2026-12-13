@@ -15435,6 +15435,16 @@ edge-case table with its three review rounds: docs/research/chat-timer-plan.md.
     its due window is 2 s (`World.swift` `dueWindow`); product times are millisecond readings from
     iOS and the server that never land exactly equal. Values Plain stores itself are compared
     exactly.
+  - **A failed system call retries in the same pass, at most 3 times:** the model retries a failed
+    reminder add, card redraw or card end at once and forever (`Reducer.swift` `instantWork`); Plain
+    caps it at `CountdownChoices.maxOpFailuresPerPass` per pass so a lasting iOS error cannot spin,
+    and the next trigger tries again. A refused card start still waits for the next foreground, as
+    in the model.
+  - **A card for a chat you left ends at once (model change, lead ruling 2026-12-13):** leaving is
+    known for every countdown in the chat, held or not, so a push-to-start that arrives after you
+    left (iOS may start it before Plain runs) is ended at the next launch or wake, rule 13.4#8left,
+    instead of waiting for a read under row 8. A user who left never keeps a live card for that
+    chat.
 
 ## Share sheet: a card sized to its content (owner, 2026-12-09, share-sheet-design)
 

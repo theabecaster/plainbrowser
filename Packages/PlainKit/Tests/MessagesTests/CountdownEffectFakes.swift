@@ -191,7 +191,7 @@ final class FakeNotificationCenter: NotificationCenterLike, HasFakeCallQueue, @u
         var settings = CountdownNotificationSettings(authorizationAllowed: true, showPreviewsAlways: true)
         var pendingByID: [String: CountdownRequestSnapshot] = [:]
         var deliveredList: [CountdownDeliveredRowSnapshot] = [], hiddenRings: [CountdownDeliveredRowSnapshot] = []
-        var failNextAdd = false, delayListShowingRing = false
+        var failNextAdd = false, failAllAdds = false, delayListShowingRing = false
         var rings = 0, firedIDs: [String] = [], droppedIDs: [String] = [], removalsSubmitted = 0
         mutating func replaceDelivered(_ row: CountdownDeliveredRowSnapshot) {
             deliveredList.removeAll { $0.id == row.id }; deliveredList.append(row)
@@ -203,6 +203,7 @@ final class FakeNotificationCenter: NotificationCenterLike, HasFakeCallQueue, @u
     init(clock: FakeClock, dueWindowMs: UInt64 = CountdownChoices.dueWindowMs) { self.clock = clock; self.dueWindowMs = dueWindowMs }
 
     var failNextAdd: Bool { get { state.withLock { $0.failNextAdd } } set { state.withLock { $0.failNextAdd = newValue } } }
+    var failAllAdds: Bool { get { state.withLock { $0.failAllAdds } } set { state.withLock { $0.failAllAdds = newValue } } }
     var delayListShowingRing: Bool { get { state.withLock { $0.delayListShowingRing } } set { state.withLock { $0.delayListShowingRing = newValue } } }
     var rings: Int { state.withLock { $0.rings } }
     var firedIDs: [String] { state.withLock { $0.firedIDs } }
@@ -217,6 +218,7 @@ final class FakeNotificationCenter: NotificationCenterLike, HasFakeCallQueue, @u
     func add(_ payload: CountdownReminderPayload) async throws {
         try await calls.submit(.add(payload)) { [self] in
             try state.withLock { s in
+                if s.failAllAdds { throw FakeError.addFailed }
                 if s.failNextAdd { s.failNextAdd = false; throw FakeError.addFailed }
                 guard s.settings.authorizationAllowed else { throw FakeError.addFailed }
                 let wallNow = clock.wallNowMs()

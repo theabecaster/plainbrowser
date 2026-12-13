@@ -335,6 +335,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     var sendSignpostOpen: Bool { sendInterval != nil }
     /// Tests: whether this screen may move the history now (no hold and no glide).
     var mayMoveForTests: Bool { mayMove }
+    /// Tests: where the history stands while following the newest message (`followOffset`).
+    var followOffsetForTests: CGFloat { followOffset() }
     /// Tests: rows stopped mid-glide under a finger, until it lifts.
     var frozenRowsForTests: [ChatTimeline.RowID: CGAffineTransform] { frozenRows }
     /// Tests: whether a newer measure waits for the one off the main thread (`measure`).

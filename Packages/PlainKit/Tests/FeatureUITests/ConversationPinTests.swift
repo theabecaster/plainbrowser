@@ -499,8 +499,8 @@ import UIKit
     }
 
     /// A message comes in while the finger drags near the end, and the window slides (its oldest
-    /// message leaves above): the rows under the finger stay put; let go near the end, the message
-    /// shows over the composer.
+    /// message leaves above): the rows under the finger stay put; let go 30 pt up, the view stays
+    /// where it was let go, and Jump to Latest shows the message that came in below.
     @Test func anArrivalUnderTheFingerMovesNothingUntilTheRelease() async throws {
         let screen = try await open(history(60))
         let list = screen.list
@@ -513,11 +513,17 @@ import UIKit
         try await settle(screen, until: lastRowIs(theirs.id))
         let shift = try moved(screen, eye)
         #expect(abs(shift) < 0.5, "the row under the finger moved \(shift) pt: \(describe(screen))")
+        let letGo = list.contentOffset.y
         screen.controller.scrollViewDidEndDragging(list, willDecelerate: false)
-        #expect(screen.controller.followsNewest, "let go where the end was: the view follows again (\(describe(screen)))")
         landGlide(screen)
-        try await settle(screen) { abs($0.distanceFromEnd) < 0.5 }
-        #expect(shows(screen, theirs.id), "\(describe(screen))")
+        try await settle(screen) { !$0.controller.scrollAnimates }
+        #expect(!screen.controller.followsNewest, "let go 30 pt up, the view reads where it was let go: \(describe(screen))")
+        #expect(abs(list.contentOffset.y - letGo) < 0.5, "let go at \(letGo), the view moved to \(list.contentOffset.y): \(describe(screen))")
+        #expect(screen.controller.newBelowCount >= 1, "the arrival counts as new below (\(screen.controller.newBelowCount)): \(describe(screen))")
+        #expect(
+            screen.controller.jumpButton.alpha > 0.5 && screen.controller.jumpButton.isUserInteractionEnabled,
+            "Jump to Latest should show (alpha \(screen.controller.jumpButton.alpha), enabled \(screen.controller.jumpButton.isUserInteractionEnabled)): \(describe(screen))"
+        )
     }
 
     /// Reading further up with the finger down, the keyboard comes back up (an interactive
@@ -535,6 +541,108 @@ import UIKit
         #expect(abs(shift) < 0.5, "the row under the finger moved \(shift) pt: \(describe(screen))")
         screen.controller.scrollViewDidEndDragging(list, willDecelerate: false)
         #expect(!screen.controller.followsNewest && !screen.controller.scrollAnimates, "\(describe(screen))")
+    }
+
+    /// At the bottom of a chat, a slow drag up by 26 pt (less than
+    /// `FixedChoices.messagesFollowDistance`) stays where it is let go and stops following,
+    /// rather than gliding back to the newest message.
+    @Test func aSlowDragUpFromTheBottomStaysWhereItIsLetGo() async throws {
+        let screen = try await open(history(60))
+        let list = screen.list
+        let bottom = list.contentOffset.y
+        try #require(screen.controller.layout.contentHeight > list.bounds.height + 200, "history taller than the view: \(describe(screen))")
+        try #require(screen.controller.followsNewest, "opens following at the bottom: \(describe(screen))")
+        let releaseOffset = bottom - 26
+        screen.controller.scrollViewWillBeginDragging(list)
+        list.contentOffset.y = releaseOffset
+        screen.controller.scrollViewDidScroll(list)
+        screen.controller.scrollViewDidEndDragging(list, willDecelerate: false)
+        landGlide(screen)
+        try await settle(screen) { !$0.controller.scrollAnimates }
+        #expect(abs(list.contentOffset.y - releaseOffset) < 0.5, "slow drag up 26 pt should stay at \(releaseOffset): \(describe(screen))")
+        #expect(!screen.controller.followsNewest, "slow drag up 26 pt should stop following: \(describe(screen))")
+    }
+
+    /// Repeated slow 26 pt drags up from the bottom add up instead of each one gliding back to the
+    /// end: five such drags leave the history 130 pt above where it started, not following.
+    @Test func repeatedSlowDragsUpFromTheBottomAddUp() async throws {
+        let screen = try await open(history(60))
+        let list = screen.list
+        let bottom = list.contentOffset.y
+        try #require(screen.controller.layout.contentHeight > list.bounds.height + 200, "history taller than the view: \(describe(screen))")
+        try #require(screen.controller.followsNewest, "opens following at the bottom: \(describe(screen))")
+        for _ in 0..<5 {
+            screen.controller.scrollViewWillBeginDragging(list)
+            list.contentOffset.y -= 26
+            screen.controller.scrollViewDidScroll(list)
+            screen.controller.scrollViewDidEndDragging(list, willDecelerate: false)
+            landGlide(screen)
+            try await settle(screen) { !$0.controller.scrollAnimates }
+        }
+        let expected = bottom - 130
+        #expect(abs(list.contentOffset.y - expected) < 0.5, "five 26 pt drags up should end at \(expected): \(describe(screen))")
+        #expect(!screen.controller.followsNewest, "after five slow drags up, the view should not follow: \(describe(screen))")
+    }
+
+    /// Reading well above the end (300 pt up), a drag down toward the newest message that stops a
+    /// hair short (10 pt) still follows and settles at `followOffset`.
+    @Test func aDragDownThatStopsAHairShortOfTheEndStillFollows() async throws {
+        let screen = try await open(history(60))
+        let list = screen.list
+        try #require(screen.controller.layout.contentHeight > list.bounds.height + 400, "history taller than the view: \(describe(screen))")
+        scroll(screen, toDistanceFromEnd: 300)
+        landGlide(screen)
+        try await settle(screen) { !$0.controller.scrollAnimates }
+        try #require(!screen.controller.followsNewest, "reading 300 pt above the end: \(describe(screen))")
+        let bottom = screen.controller.followOffsetForTests
+        screen.controller.scrollViewWillBeginDragging(list)
+        list.contentOffset.y = max(0, bottom - 10)
+        screen.controller.scrollViewDidScroll(list)
+        screen.controller.scrollViewDidEndDragging(list, willDecelerate: false)
+        landGlide(screen)
+        try await settle(screen) { !$0.controller.scrollAnimates }
+        #expect(screen.controller.followsNewest, "a drag down stopping 10 pt short of the end should still follow: \(describe(screen))")
+        #expect(
+            abs(list.contentOffset.y - screen.controller.followOffsetForTests) < 0.5,
+            "should rest at followOffset (\(screen.controller.followOffsetForTests)): \(describe(screen))"
+        )
+    }
+
+    /// At the bottom, beginning and ending a drag with no offset change keeps following at the
+    /// bottom.
+    @Test func aStillPressAtTheBottomKeepsFollowing() async throws {
+        let screen = try await open(history(60))
+        let list = screen.list
+        let bottom = list.contentOffset.y
+        try #require(screen.controller.followsNewest, "opens following at the bottom: \(describe(screen))")
+        screen.controller.scrollViewWillBeginDragging(list)
+        screen.controller.scrollViewDidEndDragging(list, willDecelerate: false)
+        landGlide(screen)
+        try await settle(screen) { !$0.controller.scrollAnimates }
+        #expect(screen.controller.followsNewest, "a still press at the bottom should keep following: \(describe(screen))")
+        #expect(
+            abs(list.contentOffset.y - bottom) < 0.5 && abs(list.contentOffset.y - screen.controller.followOffsetForTests) < 0.5,
+            "should stay at the bottom (\(bottom)): \(describe(screen))"
+        )
+    }
+
+    /// A resting thumb's small upward jitter (4 pt, under the touch slop) counts as a still press.
+    /// The view keeps following, so new messages still show over the composer.
+    @Test func aRestingThumbsJitterAtTheBottomKeepsFollowing() async throws {
+        let screen = try await open(history(60))
+        let list = screen.list
+        try #require(screen.controller.followsNewest, "opens following at the bottom: \(describe(screen))")
+        screen.controller.scrollViewWillBeginDragging(list)
+        list.contentOffset.y -= 4
+        screen.controller.scrollViewDidScroll(list)
+        screen.controller.scrollViewDidEndDragging(list, willDecelerate: false)
+        landGlide(screen)
+        try await settle(screen) { !$0.controller.scrollAnimates }
+        #expect(screen.controller.followsNewest, "a resting thumb's 4 pt jitter at the bottom should keep following: \(describe(screen))")
+        #expect(
+            abs(list.contentOffset.y - screen.controller.followOffsetForTests) < 0.5,
+            "should rest at followOffset (\(screen.controller.followOffsetForTests)): \(describe(screen))"
+        )
     }
 
     // MARK: A long chat

@@ -115,6 +115,7 @@ final class PendingAdmissions: Sendable {
     struct Handle: Sendable {
         let table: PendingAdmissions
         let client: ID16
+        let conversation: ID16
         let token: UInt64
 
         /// True only when cancellation won before commit was claimed (or the entry was retired).
@@ -151,7 +152,7 @@ final class PendingAdmissions: Sendable {
             s.entries[client] = Entry(token: token, conversation: conversation, state: .pending)
             return token
         }
-        return Handle(table: self, client: client, token: token)
+        return Handle(table: self, client: client, conversation: conversation, token: token)
     }
 
     func isCancelled(_ client: ID16, token: UInt64) -> Bool {

@@ -939,9 +939,13 @@ import UniformTypeIdentifiers
 
         let afterClaimEntered = Flag()
         let afterClaimRelease = BlockingGate()
+        let durableUndoEntered = Flag()
         await ana.engine.setAdmissionWriteAfterClaimForTest {
             afterClaimEntered.set()
             afterClaimRelease.wait()
+        }
+        await ana.engine.setDurableCancelSubmittedForTest {
+            durableUndoEntered.set()
         }
 
         let id = Identifiers.makeClientID(nowMs: await ana.engine.nowMs).uuidString
@@ -967,13 +971,14 @@ import UniformTypeIdentifiers
                 unsendFinished.set()
                 return ok
             }
-            // Undo must NOT complete via in-memory cancel once commit is claimed; it must wait
-            // on SQLite's writer queue for the normal durable committed-message path.
-            try await Task.sleep(for: .milliseconds(60))
+            // Undo must NOT complete via in-memory cancel once commit is claimed; wait for the
+            // explicit hook proving it entered SQLite's serialized durable committed-message path.
+            try await eventually("Undo entered durable path after claimCommit") { durableUndoEntered.isSet }
             #expect(!unsendFinished.isSet, "Undo after claimCommit must take the serialized durable path")
         } catch {
             afterClaimRelease.signal()
             await ana.engine.setAdmissionWriteAfterClaimForTest(nil)
+            await ana.engine.setDurableCancelSubmittedForTest(nil)
             unsendTask?.cancel()
             sendTask.cancel()
             await ana.probe.stop()
@@ -986,6 +991,7 @@ import UniformTypeIdentifiers
         let undone = try await within("durable undo completes after commit") { try await pendingUnsend.value }
         let outcome = try await within("send settles after commit") { await sendTask.value }
         await ana.engine.setAdmissionWriteAfterClaimForTest(nil)
+        await ana.engine.setDurableCancelSubmittedForTest(nil)
 
         #expect(undone == true)
         #expect(outcome == .stored, "committed admission must never return .cancelled")
@@ -1478,6 +1484,7 @@ import UniformTypeIdentifiers
         do {
             let afterClaimEntered = Flag()
             let afterClaimRelease = BlockingGate()
+            let durableDeleteEntered = Flag()
             let baseDir = (await pair.ana.engine.store?.directory) ?? pair.ana.engine.scratchFolder
             let scratchRoot = baseDir.appending(path: "scratch")
             await pair.ana.engine.setAdmissionWriteAfterClaimForTest {
@@ -1494,6 +1501,9 @@ import UniformTypeIdentifiers
                     }
                 }
             }
+            await pair.ana.engine.setDurableCancelSubmittedForTest {
+                durableDeleteEntered.set()
+            }
             let id = service.send(
                 OutgoingMessage(text: "retry-after-fail", attachments: [OutgoingAttachment(kind: .photo, file: picks.photo())]),
                 in: pair.conversation
@@ -1502,16 +1512,20 @@ import UniformTypeIdentifiers
                 try await eventually("admission paused after claim for failure test") { afterClaimEntered.isSet }
                 let bubble = try #require(thread.message(id))
                 service.deleteLocally(bubble)
-                #expect(thread.message(id) != nil)
-                try await Task.sleep(for: .milliseconds(30))
+                // Wait for the explicit hook proving Delete rejected in-memory cancel and entered
+                // the serialized durable delete path behind the held admission transaction.
+                try await eventually("Delete entered durable path after claimCommit") { durableDeleteEntered.isSet }
+                #expect(thread.message(id) != nil, "bubble must stay until backend confirms deletion")
             } catch {
                 afterClaimRelease.signal()
                 await pair.ana.engine.setAdmissionWriteAfterClaimForTest(nil)
+                await pair.ana.engine.setDurableCancelSubmittedForTest(nil)
                 await pair.stop()
                 throw error
             }
             afterClaimRelease.signal()
             await pair.ana.engine.setAdmissionWriteAfterClaimForTest(nil)
+            await pair.ana.engine.setDurableCancelSubmittedForTest(nil)
 
             // Durable delete sees no committed row (returns false), so bubble stays and `markUnsaved`
             // marks it `.failed`; Retry then delivers it cleanly.
@@ -1526,5 +1540,119 @@ import UniformTypeIdentifiers
         }
 
         await pair.stop()
+    }
+
+    /// A6: `boot()` waits for boot COMPLETION (distinct from the `booted` started flag) before
+    /// the store path runs, while `sendOutcome` registers its pending admission synchronously
+    /// before awaiting that boot barrier so Delete/Undo cancels cleanly during boot.
+    @Test(.timeLimit(.minutes(2)))
+    func sendWaitsForInProgressBootCompletionAndRegistersAdmissionBeforeBootBarrier() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "plain-a6-boot-barrier-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let server = FakeServer()
+        let anaSecrets = InMemorySecretStore()
+        let anaCloud = InMemorySecretStore()
+
+        let ana = await TestDevice.make(
+            transport: server, baseURL: Pair.base, secret: "x", secrets: anaSecrets, directory: directory, cloud: anaCloud
+        )
+        let ben = await TestDevice.make(
+            transport: server, baseURL: Pair.base, secret: "x", cloud: InMemorySecretStore()
+        )
+        try await ana.signUp(name: "ana", handle: "ana")
+        try await ben.signUp(name: "ben", handle: "ben")
+        await ana.engine.setActive(true)
+        await ben.engine.setActive(true)
+        try await eventually("both connected") {
+            let a = await ana.probe.connection, b = await ben.probe.connection
+            return a == .connected && b == .connected
+        }
+        let friend = try await ana.engine.lookUp(handle: "ben")
+        let dm = try await ana.engine.openConversation(withAccount: friend.id)
+        _ = await ana.send("hi", in: dm)
+        try await eventually("Ben has intro") { await ben.texts(in: dm).contains("hi") }
+        let persistedSecrets = ana.secrets
+        try await ana.engine.closeForTest()
+        try await ben.engine.closeForTest()
+        await ana.probe.stop()
+        await ben.probe.stop()
+
+        let cold = MessagesEngine(MessagesEngineConfiguration(
+            server: .dev, baseURL: Pair.base, directory: directory,
+            clientHeader: "ios/1/\(MessagesRules.protocolVersion)",
+            secrets: persistedSecrets, transport: server, devAuthSecret: "x"
+        ))
+        let bootGate = StageGate()
+        await cold.setBootBeforeStoreOpenHookForTest { await bootGate.hold() }
+
+        let bootTask = Task { await cold.boot() }
+        let nowMs = await cold.nowMs
+        let keepID = Identifiers.makeClientID(nowMs: nowMs).uuidString
+        let cancelID = Identifiers.makeClientID(nowMs: nowMs + 1).uuidString
+        let keepClient = try #require(ID16(uuidString: keepID))
+        let cancelClient = try #require(ID16(uuidString: cancelID))
+
+        var keepSendTask: Task<SendStoreOutcome, Never>?
+        var cancelSendTask: Task<SendStoreOutcome, Never>?
+
+        do {
+            try await eventually("boot paused after booted flag and before store open") { await bootGate.isHeld }
+            #expect(await cold.booted == true)
+            #expect(await cold.store == nil)
+
+            keepSendTask = Task {
+                await cold.sendOutcome(OutgoingMessage(text: "after-boot"), id: keepID, sentAt: Date(), conversationID: dm)
+            }
+            cancelSendTask = Task {
+                await cold.sendOutcome(OutgoingMessage(text: "cancel-during-boot"), id: cancelID, sentAt: Date(), conversationID: dm)
+            }
+            try await eventually("both sends registered admissions synchronously before boot barrier") {
+                await cold.pendingAdmissionCount == 2
+            }
+            #expect(await cold.store == nil, "sends must still wait on boot completion before opening the store")
+
+            let cancelled = try await within("delete cancels send awaiting boot completion") {
+                await cold.deleteLocallyOutcome(messageID: cancelID, conversationID: dm)
+            }
+            #expect(cancelled == true)
+            #expect(await cold.cancelledPendingAdmissionCount == 1)
+        } catch {
+            await bootGate.release()
+            await cold.setBootBeforeStoreOpenHookForTest(nil)
+            keepSendTask?.cancel()
+            cancelSendTask?.cancel()
+            await bootTask.value
+            try? await cold.closeForTest()
+            throw error
+        }
+
+        await bootGate.release()
+        await cold.setBootBeforeStoreOpenHookForTest(nil)
+        try await within("boot completes") { await bootTask.value }
+        let pendingKeep = try #require(keepSendTask)
+        let pendingCancel = try #require(cancelSendTask)
+        let keepOutcome = try await within("kept send completes after boot") {
+            await pendingKeep.value
+        }
+        let cancelOutcome = try await within("cancelled send exits after boot") {
+            await pendingCancel.value
+        }
+
+        #expect(keepOutcome == .stored)
+        #expect(cancelOutcome == .cancelled)
+        #expect(await cold.pendingAdmissionCount == 0)
+
+        let store = try #require(await cold.store)
+        let counts = try await store.read { db -> (Int64, Int64, Int64, Int64) in
+            let km = try db.int("SELECT count(*) FROM message WHERE client_id = ?", [keepClient.bytes]) ?? -1
+            let ko = try db.int("SELECT count(*) FROM outbox WHERE client_id = ?", [keepClient.bytes]) ?? -1
+            let cm = try db.int("SELECT count(*) FROM message WHERE client_id = ?", [cancelClient.bytes]) ?? -1
+            let co = try db.int("SELECT count(*) FROM outbox WHERE client_id = ?", [cancelClient.bytes]) ?? -1
+            return (km, ko, cm, co)
+        }
+        #expect(counts.0 == 1 && counts.1 == 1)
+        #expect(counts.2 == 0 && counts.3 == 0)
+
+        try await cold.closeForTest()
     }
 }

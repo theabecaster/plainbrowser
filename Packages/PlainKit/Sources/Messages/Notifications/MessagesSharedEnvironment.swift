@@ -87,8 +87,6 @@ public struct MessagesSharedFiles: Sendable {
     /// What the Share extension heard from the server about the session (`MessagesSessionEndMark`).
     public var sessionEndMark: URL { root.appending(path: "session-ended") }
     public var handoff: URL { root.appending(path: "Handoff", directoryHint: .isDirectory) }
-    /// One-time record of the account signed in before this build's first boot (`LegacyHandoffOwner`).
-    public var legacyHandoffOwner: URL { root.appending(path: "legacy-handoff-owner") }
 
     /// The snapshot, verified against the Keychain's snapshot key and the ids the session token
     /// carries; nil fails closed (protocol §14).
@@ -170,61 +168,6 @@ public struct MessagesSessionFile: Equatable, Sendable {
         let e = JSONEncoder()
         e.outputFormatting = [.sortedKeys]
         try DurableFile.publish(try e.encode(f), at: url)
-    }
-}
-
-/// `Messages/legacy-handoff-owner` (A6): written ONCE on the first boot of this build before any
-/// handoff import, recording the account id that was signed in before the update (or nil when
-/// signed out / erasing). Never changed afterwards. Legacy (no-provenance) handoff records are
-/// imported only when the live bound session's account equals this saved owner; in every other
-/// case they stay unimported on disk until normal record expiry removes them.
-public struct LegacyHandoffOwner: Equatable, Sendable {
-    public static let version: UInt64 = 1
-
-    public var accountID: ID16?
-
-    public init(accountID: ID16?) {
-        self.accountID = accountID
-    }
-
-    private struct File: Codable {
-        var v: UInt64
-        var account_id: String?
-    }
-
-    /// Nil when the file does not exist yet or cannot be decoded.
-    public static func read(_ url: URL) -> LegacyHandoffOwner? {
-        guard let data = try? Data(contentsOf: url),
-              let f = try? JSONDecoder().decode(File.self, from: data),
-              f.v == version
-        else { return nil }
-        if let raw = f.account_id {
-            guard let id = ID16(uuidString: raw) else { return nil }
-            return LegacyHandoffOwner(accountID: id)
-        }
-        return LegacyHandoffOwner(accountID: nil)
-    }
-
-    /// Writes the file once if it does not already exist on disk; never overwrites an existing
-    /// file. Returns the existing owner if already recorded, the newly recorded owner on durable
-    /// publish, or an empty owner (`accountID == nil`) if publishing fails (fail closed).
-    @discardableResult
-    public static func recordOnce(accountID: ID16?, at url: URL) -> LegacyHandoffOwner {
-        if let existing = read(url) { return existing }
-        // Never overwrite an already-present file (even if unreadable): fail closed with no owner.
-        guard !FileManager.default.fileExists(atPath: url.path) else {
-            return LegacyHandoffOwner(accountID: nil)
-        }
-        let owner = LegacyHandoffOwner(accountID: accountID)
-        let f = File(v: version, account_id: accountID?.uuidString)
-        let e = JSONEncoder()
-        e.outputFormatting = [.sortedKeys]
-        do {
-            try DurableFile.publish(try e.encode(f), at: url)
-            return owner
-        } catch {
-            return LegacyHandoffOwner(accountID: nil)
-        }
     }
 }
 

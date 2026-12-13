@@ -335,18 +335,12 @@ extension MessagesEngine: HandoffOutbox {
         generation: UInt64, accountID: String?, deviceID: String?,
         sealed: Data?, sent: HandoffRecord.Sent?, picture: HandoffRecord.Picture?
     ) async -> Bool {
-        guard let s = scope, let own = s.own else { return false }
-        if accountID == nil && deviceID == nil {
-            // Legacy (no-provenance) pre-update record (A6): allowed ONLY when this live bound
-            // session's account equals the one-time legacy handoff owner saved at first boot.
-            guard let legacyOwner = legacyHandoffOwnerAccount(), legacyOwner == own.account else { return false }
-        } else {
-            guard s.sharedGeneration == generation,
-                  let originAccount = accountID.flatMap(ID16.init(uuidString:)),
-                  let originDevice = deviceID.flatMap(ID16.init(uuidString:)),
-                  originAccount == own.account, originDevice == own.device
-            else { return false }
-        }
+        guard let s = scope, let own = s.own,
+              s.sharedGeneration == generation,
+              let originAccount = accountID.flatMap(ID16.init(uuidString:)),
+              let originDevice = deviceID.flatMap(ID16.init(uuidString:)),
+              originAccount == own.account, originDevice == own.device
+        else { return false }
         guard let client = ID16(uuidString: clientID), let conversation = ID16(uuidString: conversationID) else { return false }
         // Only a bundle that is this record's own, from this device, whole: any other is left out
         // and the outbox seals afresh under the same id (`id_reused` then says it had gone).
@@ -371,10 +365,14 @@ extension MessagesEngine: HandoffOutbox {
                 message.card?.imageThumb = nil
             }
         }
-        guard await store(
-            message, id: clientID, conversationID: conversationID, sealed: bundle == nil ? nil : sealed, answered: answered, uploaded: uploaded,
-            fromShare: true
-        )
+        // Pass already-parsed ids and `admission: nil` so idempotent handoff replay resolves
+        // durable identity directly and never registers a cancellable admission that could
+        // intercept Undo Send or Delete for an existing row (C3/A2, C7).
+        guard await storeParsedOutcome(
+            message, client: client, conversation: conversation, conversationID: conversationID,
+            sealed: bundle == nil ? nil : sealed, answered: answered, uploaded: uploaded,
+            fromShare: true, admission: nil
+        ) == .stored
         else { return false }
         guard let bundle, let sent, sent.seq > 0, let store else { return true }
         // The extension has the server's answer: the row this import just made (and only that

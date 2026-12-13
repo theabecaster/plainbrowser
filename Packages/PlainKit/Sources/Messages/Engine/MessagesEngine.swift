@@ -384,13 +384,9 @@ actor MessagesEngine: MessagesBackend {
 
     // Loops.
     var booted = false
+    /// True only once `bootOnce()` has finished opening the store and reconciling the session (A6).
+    private var bootCompleted = false
     private var bootTask: Task<Void, Never>?
-    /// One-time pre-update account owner fallback when neither `config.shared` nor `config.directory` exists (A6).
-    private var memoryLegacyHandoffOwnerRecorded = false
-    private var memoryLegacyHandoffOwner: ID16?
-    var legacyHandoffOwnerURL: URL? {
-        config.shared?.legacyHandoffOwner ?? config.directory?.appending(path: "legacy-handoff-owner")
-    }
     var active = false
     var streamTask: Task<Void, Never>? {
         get { scope?.streamTask }
@@ -764,9 +760,15 @@ actor MessagesEngine: MessagesBackend {
     /// before moving files or inserting rows.
     var admissionWriteAfterClaimForTest: (@Sendable () -> Void)?
     func setAdmissionWriteAfterClaimForTest(_ hook: (@Sendable () -> Void)?) { admissionWriteAfterClaimForTest = hook }
-    /// Tests only: called during a send's initial conversation or draft read before staging/writing.
+    /// Tests only: called during a send's initial conversation, draft, or store read before writing.
     var sendReadHookForTest: (@Sendable (SendReadStage) async -> Void)?
     func setSendReadHookForTest(_ hook: (@Sendable (SendReadStage) async -> Void)?) { sendReadHookForTest = hook }
+    /// Tests only: called synchronously right before Undo Send or local Delete submits its durable DB write.
+    var durableCancelSubmittedForTest: (@Sendable () -> Void)?
+    func setDurableCancelSubmittedForTest(_ hook: (@Sendable () -> Void)?) { durableCancelSubmittedForTest = hook }
+    /// Tests only: called in `bootOnce()` after `booted` becomes true and before opening the store.
+    var bootBeforeStoreOpenHookForTest: (@Sendable () async -> Void)?
+    func setBootBeforeStoreOpenHookForTest(_ hook: (@Sendable () async -> Void)?) { bootBeforeStoreOpenHookForTest = hook }
     /// Tests only: called inside `AttachmentCipher.openFile` after hashing the source and before creating its destination.
     var decryptBeforeCreateHook: (@Sendable () -> Void)?
     func setDecryptBeforeCreateHook(_ hook: (@Sendable () -> Void)?) { decryptBeforeCreateHook = hook }
@@ -1434,8 +1436,11 @@ actor MessagesEngine: MessagesBackend {
     /// enrolled. Runs once, on the first subscriber (never at launch: the service is made after
     /// the first frame).
     func boot() async {
+        // Fast path only after boot has COMPLETED (store open and session reconciliation finished),
+        // never while `bootOnce()` is still in progress (A6).
+        guard !bootCompleted else { return }
         // A second caller waits for the boot in progress (its store opening), never returns
-        // before it: a background launch's first call may be a notification's reply.
+        // before it: a background launch's first call may be a notification's reply or a send.
         if bootTask == nil {
             bootTask = MessagesEngine.$bound.withValue(nil) {
                 LifecycleGateContext.$heldEngines.withValue([]) {
@@ -1447,8 +1452,12 @@ actor MessagesEngine: MessagesBackend {
     }
 
     private func bootOnce() async {
-        guard !booted else { return }
+        guard !booted else {
+            bootCompleted = true
+            return
+        }
         booted = true
+        defer { bootCompleted = true }
         if let directory = config.directory {
             let scratch = directory.appending(path: "scratch")
             for name in (try? FileManager.default.contentsOfDirectory(atPath: scratch.path)) ?? [] where name.hasPrefix("staging-") {
@@ -1468,54 +1477,9 @@ actor MessagesEngine: MessagesBackend {
             if let record = cachedPendingDeletes[$0] { return !(record.scope == .accountOnly && record.localErased) }
             return false
         } ?? false
-        recordLegacyHandoffOwnerIfNeeded(pendingDelete: pendingDelete)
         endNotice = (pendingDelete || cachedPendingFolderErase) ? nil : current.stored?.ended
+        if let hook = bootBeforeStoreOpenHookForTest { await hook() }
         await reconcileSessionItem(duringBoot: true)
-    }
-
-    /// On the first boot of this build, records once the account id that was signed in before the
-    /// update (or nil when signed out / erasing) so legacy (no-provenance) handoff records are
-    /// imported only when the bound live session belongs to that same account (A6).
-    private func recordLegacyHandoffOwnerIfNeeded(pendingDelete: Bool) {
-        if let url = legacyHandoffOwnerURL {
-            if FileManager.default.fileExists(atPath: url.path) { return }
-            let owner = preUpdateLegacyHandoffAccount(pendingDelete: pendingDelete)
-            _ = LegacyHandoffOwner.recordOnce(accountID: owner, at: url)
-            return
-        }
-        guard !memoryLegacyHandoffOwnerRecorded else { return }
-        memoryLegacyHandoffOwnerRecorded = true
-        memoryLegacyHandoffOwner = preUpdateLegacyHandoffAccount(pendingDelete: pendingDelete)
-    }
-
-    private func preUpdateLegacyHandoffAccount(pendingDelete: Bool) -> ID16? {
-        guard !pendingDelete, !cachedPendingFolderErase else { return nil }
-        let shared = config.shared.flatMap { MessagesSessionFile.read($0.session) }
-        if let stored = current.stored {
-            if let tid = stored.tokenID, let id = Hex.decode(tid).flatMap(ID16.init),
-               pendingSignOutIDs().contains(id) || ((try? config.secrets.signOutTokenIDs()) ?? []).contains(id)
-            {
-                return nil
-            }
-            guard let storedID = ID16(uuidString: stored.accountID) else { return nil }
-            if let shared {
-                guard shared.signedIn else { return nil }
-                if let sharedID = shared.accountID, sharedID != storedID { return nil }
-            }
-            return storedID
-        }
-        // On disk, a missing `session.json` means signed out: never infer an owner from a leftover shared file.
-        if config.directory != nil { return nil }
-        // In-memory configuration with a pre-populated shared session file: trust it only when signed in.
-        guard let shared, shared.signedIn else { return nil }
-        return shared.accountID
-    }
-
-    func legacyHandoffOwnerAccount() -> ID16? {
-        if let url = legacyHandoffOwnerURL {
-            return LegacyHandoffOwner.read(url)?.accountID
-        }
-        return memoryLegacyHandoffOwner
     }
 
     /// Reads Keychain `.session` and reconciles it with the loaded session (design §7 F2).
@@ -2138,7 +2102,7 @@ actor MessagesEngine: MessagesBackend {
     }
 
     private func anySessionToken() async -> (SessionKey, String)? {
-        let wasBooted = booted
+        let wasBooted = bootCompleted
         await boot()
         if wasBooted { await reconcileSessionItem() }
         let key = Self.bound ?? current.key
@@ -2149,7 +2113,7 @@ actor MessagesEngine: MessagesBackend {
     }
 
     private func boundSessionToken() async -> (SessionKey, String)? {
-        let wasBooted = booted
+        let wasBooted = bootCompleted
         await boot()
         if wasBooted { await reconcileSessionItem() }
         let key = Self.bound ?? current.key
@@ -2167,8 +2131,8 @@ actor MessagesEngine: MessagesBackend {
 /// Where a round of `publishAll` is (its test hook).
 enum PublishStage: Sendable { case beforeRead, afterRead }
 
-/// Which initial read of an outgoing send is running (its test hook).
-enum SendReadStage: Sendable { case conversation, draft }
+/// Which initial read of an outgoing send or store path is running (its test hook).
+enum SendReadStage: Sendable { case conversation, draft, store }
 
 /// Whether the running task is inside a round of `publishAll`.
 enum PublishRound {

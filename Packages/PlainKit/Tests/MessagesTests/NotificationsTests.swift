@@ -614,9 +614,10 @@ import Testing
         #expect(FileManager.default.fileExists(atPath: saved.appending(path: "record.json").path))
     }
 
-    /// C7 / A6 (design §13 [r25]): records whose account or device differs at the same generation
-    /// are rejected and deleted immediately; pre-update legacy records without `account_id`/`device_id`
-    /// are never imported without a matching saved legacy owner and stay on disk until expiry.
+    /// C7 (design §13 [r25]): records whose account or device differs at the same generation
+    /// (or carrying explicit JSON null / malformed provenance) are rejected and deleted immediately;
+    /// pre-update legacy records omitting both `account_id` and `device_id` are never imported and
+    /// stay on disk until normal expiry removes them.
     @Test(.timeLimit(.minutes(2)))
     func handoffImportRejectsUnknownOrMismatchedProvenance() async throws {
         let w = try World()
@@ -627,6 +628,16 @@ import Testing
         )
         let parsedLegacy = try #require(HandoffRecord.parse(legacyJSON))
         #expect(parsedLegacy.accountID == nil && parsedLegacy.deviceID == nil && parsedLegacy.isLegacy && parsedLegacy.generation == 3)
+
+        let nullProvID = Identifiers.makeClientID(nowMs: Self.now)
+        let nullProvJSON = Data(
+            #"{"account_id":null,"client_id":"\#(nullProvID.uuidString)","conversation_id":"\#(w.dm.uuidString)","created_at":\#(Self.now),"device_id":null,"generation":3,"text":"null-prov","v":1}"#.utf8
+        )
+        #expect(HandoffRecord.parse(nullProvJSON) == nil)
+        let nullProvDir = store.directory.appending(path: nullProvID.uuidString, directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: nullProvDir, withIntermediateDirectories: true)
+        try nullProvJSON.write(to: nullProvDir.appending(path: HandoffStore.recordName))
+        try Data().write(to: nullProvDir.appending(path: HandoffStore.lockName))
 
         let legacyDir = store.directory.appending(path: legacyID.uuidString, directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: legacyDir, withIntermediateDirectories: true)
@@ -642,7 +653,7 @@ import Testing
             clientID: .random(), generation: 3, accountID: w.me.id, deviceID: w.ana.device,
             conversationID: w.dm, content: content, createdAt: Self.now
         ))
-        #expect(store.waitingCount == 3)
+        #expect(store.waitingCount == 4)
 
         let accountID = w.me.id
         let deviceID = w.me.device
@@ -655,9 +666,10 @@ import Testing
         }
         #expect(imported == 0)
         #expect(await seen.records.isEmpty)
-        // Known-provenance mismatches are deleted immediately; the legacy record stays until expiry.
+        // Known-provenance mismatches and explicit-null provenance are deleted immediately; the legacy record stays until expiry.
         #expect(store.waitingCount == 1)
         #expect(FileManager.default.fileExists(atPath: legacyDir.path))
+        #expect(!FileManager.default.fileExists(atPath: nullProvDir.path))
 
         // Past the 30-day record life, expiry removes the unimported legacy record.
         let expiredImport = try await within("expired legacy record removed at expiry") {

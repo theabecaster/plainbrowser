@@ -69,16 +69,16 @@ extension MessagesEngine {
     /// or admission; `.failed` when nothing was stored.
     /// - Parameter ranges: the caption's mentions (design §4.2), counted in `text`.
     func storeMedia(
-        _ message: OutgoingMessage, client: ID16, conversation: ID16, text: String, ranges: [MentionRange] = [],
-        admission existingAdmission: PendingAdmissions.Handle? = nil
+        _ message: OutgoingMessage, client: ID16, conversation: ID16, conversationID: String? = nil,
+        text: String, ranges: [MentionRange] = [],
+        admission: PendingAdmissions.Handle? = nil
     ) async -> SendStoreOutcome {
         guard let s = scope, let startStore = s.store, let own = s.own, let folder = attachmentsFolder(), let senderTs = Identifiers.clientIDTimestamp(client) else { return .failed }
-        let ownsAdmission = existingAdmission == nil
-        let admission = existingAdmission ?? s.pendingAdmissions.register(client: client, conversation: conversation)
-        defer { if ownsAdmission { admission.unregister() } }
-        if admission.isCancelled {
-            admission.unregister()
-            emit(.messagesChanged(conversationID: conversation.uuidString))
+        let conversationID = conversationID ?? conversation.uuidString
+        // Only genuinely new optimistic sends (`sendOutcome`) supply an admission handle (C3/A2).
+        if admission?.isCancelled == true {
+            admission?.unregister()
+            emit(.messagesChanged(conversationID: conversationID))
             return .cancelled
         }
         let attachments = message.attachments
@@ -104,9 +104,9 @@ extension MessagesEngine {
         // Read the draft's save time at send start so a draft typed while the copy runs is kept.
         if let hook = sendReadHookForTest { await hook(.draft) }
         guard s.live, startStore.sameLease(s.store) else { return .failed }
-        if admission.isCancelled {
-            admission.unregister()
-            emit(.messagesChanged(conversationID: conversation.uuidString))
+        if admission?.isCancelled == true {
+            admission?.unregister()
+            emit(.messagesChanged(conversationID: conversationID))
             return .cancelled
         }
         let draftRevision: Int64?
@@ -121,9 +121,9 @@ extension MessagesEngine {
             return .failed
         }
         guard s.live, startStore.sameLease(s.store) else { return .failed }
-        if admission.isCancelled {
-            admission.unregister()
-            emit(.messagesChanged(conversationID: conversation.uuidString))
+        if admission?.isCancelled == true {
+            admission?.unregister()
+            emit(.messagesChanged(conversationID: conversationID))
             return .cancelled
         }
         let staging = ensureStagingFolder(for: s, base: startStore.directory ?? scratchFolder)
@@ -152,10 +152,10 @@ extension MessagesEngine {
             removeStaged()
             return .failed
         }
-        if admission.isCancelled {
-            admission.unregister()
+        if admission?.isCancelled == true {
+            admission?.unregister()
             removeStaged()
-            emit(.messagesChanged(conversationID: conversation.uuidString))
+            emit(.messagesChanged(conversationID: conversationID))
             return .cancelled
         }
         let now = nowMs
@@ -170,11 +170,12 @@ extension MessagesEngine {
         let stored: Stored
         do {
             stored = try await writeStore.write { db -> Stored in
-                if admission.isCancelled { return .cancelled }
+                if admission?.isCancelled == true { return .cancelled }
                 guard let conversationRow = try db.conversationRowID(conversation) else { return .unknownConversation }
                 let me = try db.contactID(own.account, nowMs: now)
                 if try db.int("SELECT 1 FROM message WHERE conversation_id = ? AND author_id = ? AND client_id = ?", [conversationRow, me, client.bytes]) != nil
                     || db.int("SELECT 1 FROM replay WHERE sender_account = ? AND client_id = ?", [own.account.uuidString, client.bytes]) != nil
+                    || Self.isDeletedForMe(conversation, own.account, client, in: db)
                 { return .exists }
                 var reply: (client: ID16, author: ID16, row: Int64, authorContact: Int64)?
                 if let target = message.replyTo, let ref = try Self.replyRef(target, conversationRow: conversationRow, in: db) { reply = ref }
@@ -182,7 +183,9 @@ extension MessagesEngine {
                 // step before mutating, moving files, or inserting rows, rolling back if cancel won
                 // (C1/A1). Once `claimCommit()` succeeds, Undo/Delete must take the durable path.
                 beforeClaim?()
-                guard admission.claimCommit() else { throw AdmissionCancelled() }
+                if let admission {
+                    guard admission.claimCommit() else { throw AdmissionCancelled() }
+                }
                 afterClaim?()
                 try Self.replyAccepts(conversationRow: conversationRow, in: db)
                 var moved: [URL] = []
@@ -256,21 +259,21 @@ extension MessagesEngine {
             removeStaged()
             return .failed
         case .exists:
-            admission.unregister()
+            admission?.unregister()
             removeStaged()
             return .stored
         case .cancelled:
-            admission.unregister()
+            admission?.unregister()
             removeStaged()
             guard s.live else { return .failed }
-            emit(.messagesChanged(conversationID: conversation.uuidString))
+            emit(.messagesChanged(conversationID: conversationID))
             return .cancelled
         case .new:
             // Leave pending admission atomically right after commit, before any post-commit
             // suspension, so later Undo Send / Delete take the normal committed-message path.
             // Never return `.cancelled` once a row was committed (C1/A1).
-            let cancelRequested = admission.finishCommit()
-            admission.unregister()
+            let cancelRequested = admission?.finishCommit() ?? false
+            admission?.unregister()
             if cancelRequested {
                 // Undo Send / Delete arrived after `claimCommit()` and queued its durable DB write
                 // behind this commit; let it complete before publishing or starting transfers.
@@ -278,11 +281,11 @@ extension MessagesEngine {
             }
             guard s.live else { return .failed }
             if !cancelRequested {
-                emitTransfer(conversation: conversation.uuidString, message: client.uuidString, 0)
+                emitTransfer(conversation: conversationID, message: client.uuidString, 0)
             }
             await publishAll()
             guard s.live else { return .failed }
-            emit(.messagesChanged(conversationID: conversation.uuidString))
+            emit(.messagesChanged(conversationID: conversationID))
             if !cancelRequested {
                 await sendProfileIfNeeded(conversation, withMessage: true)
             }

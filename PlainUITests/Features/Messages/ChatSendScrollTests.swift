@@ -39,9 +39,7 @@ final class ChatSendScrollTests: XCTestCase {
             XCTAssertTrue(bubble.waitFor(timeout: 5), "\(text): its bubble is there")
             pause(0.8)
             shot("send-scroll-\(number)", app)
-            let historyBottom = history.frame.maxY
-            XCTAssertLessThanOrEqual(bubble.frame.maxY, historyBottom, "\(text): whole above the composer (\(bubble.frame), history bottom at \(historyBottom))")
-            XCTAssertGreaterThan(bubble.frame.minY, history.frame.minY, "\(text): on screen (\(bubble.frame))")
+            assertBubbleAboveComposer(bubble, in: history, above: field, label: text)
         }
     }
 
@@ -87,9 +85,7 @@ final class ChatSendScrollTests: XCTestCase {
         XCTAssertTrue(bubble.waitFor(timeout: 5), "its bubble is there")
         pause(0.8)
         shot("send-drag-sent", app)
-        let historyBottom = history.frame.maxY
-        XCTAssertLessThanOrEqual(bubble.frame.maxY, historyBottom, "whole above the composer (\(bubble.frame), history bottom at \(historyBottom))")
-        XCTAssertGreaterThan(bubble.frame.minY, history.frame.minY, "on screen (\(bubble.frame))")
+        assertBubbleAboveComposer(bubble, in: history, above: field, label: text)
     }
 
     /// A still finger stops the rows where the eye sees them (Codex reviews on 120de01ff and
@@ -265,6 +261,33 @@ final class ChatSendScrollTests: XCTestCase {
             XCTAssertTrue(bubble.waitFor(timeout: 5), "\(text): its bubble is there")
             pause(0.8)
         }
+    }
+
+    /// A just-sent bubble must sit wholly on screen above the composer: at or above both the
+    /// history's bottom edge and the top of the composer's text field, so a bubble tucked behind
+    /// the composer fails even if the history extends underneath it (Codex r2 on 510b4bb73).
+    private func assertBubbleAboveComposer(
+        _ bubble: XCUIElement, in history: XCUIElement, above field: XCUIElement, label: String,
+        file: StaticString = #filePath, line: UInt = #line
+    ) {
+        let bubbleFrame = bubble.frame
+        let historyFrame = history.frame
+        let fieldFrame = field.frame
+        XCTAssertLessThanOrEqual(
+            bubbleFrame.maxY, historyFrame.maxY,
+            "\(label): bubble extends past history bottom (\(bubbleFrame), history bottom at \(historyFrame.maxY))",
+            file: file, line: line
+        )
+        XCTAssertLessThanOrEqual(
+            bubbleFrame.maxY, fieldFrame.minY,
+            "\(label): bubble sits behind the composer's text field (\(bubbleFrame), field top at \(fieldFrame.minY))",
+            file: file, line: line
+        )
+        XCTAssertGreaterThan(
+            bubbleFrame.minY, historyFrame.minY,
+            "\(label): bubble sits above the visible history (\(bubbleFrame), history top at \(historyFrame.minY))",
+            file: file, line: line
+        )
     }
 
     /// A tap at the field's place on screen. In the matrix's resizable window (the Duo's inner

@@ -1362,6 +1362,193 @@ import UIKit
         #expect(!controller.openedHidden.contains(photoID), "the unloaded hidden photo is still counted open after the visit ended")
     }
 
+    /// In a chat with hidden messages, the person confirms a hidden visit, sends an ordinary text
+    /// message during that visit, starts editing their sent message and types unsaved changes, then
+    /// backgrounds the app (ending the visit): the edit must stay open with its unsaved text
+    /// intact instead of wiping their draft and kicking them out of edit mode (Codex r2 on
+    /// 510b4bb73: `endHiddenVisit` passes `hiddenVisit.shown` as `quoting` to `revoke`,
+    /// `HiddenVisit.sent` adds ordinary sends to `shown`, and `revoke` cancels composer reply/edit
+    /// context for `ids.union(quoting)`).
+    @Test(.timeLimit(.minutes(1)))
+    func endingAHiddenVisitKeepsTheEditOfAnOrdinaryMessageSentDuringIt() async throws {
+        var messages = history(60)
+        messages[55].isHidden = true
+        messages[55].text = "Hidden note"
+        let hiddenID = messages[55].id
+        let screen = try await open(messages)
+        let controller = screen.controller
+        try await settle(screen) { !$0.controller.measureInFlight }
+        #expect(controller.indexByMessage[hiddenID].map { controller.rows[$0].cover != nil } == true, "hidden message opens covered")
+
+        // Confirm the hidden visit and reveal the hidden message.
+        controller.hiddenVisit.confirm()
+        controller.showHidden(hiddenID)
+        try await settle(screen) { screen in
+            screen.controller.indexByMessage[hiddenID].map { screen.controller.rows[$0].cover == nil } == true
+                && !screen.controller.measureInFlight
+                && screen.controller.coverMovesRunning == 0
+        }
+
+        // Send an ordinary (non-hidden) text message during the visit.
+        let original = "Meet at the bridge at six"
+        let sentID = try #require(send(screen, original))
+        try await settle(screen) { screen in
+            screen.controller.rows.last?.id.message == sentID && !screen.controller.measureInFlight
+        }
+        try #require(shows(screen, sentID), "sent message is visible above the composer: \(describe(screen))")
+
+        // Start editing the ordinary sent message and type unsaved text.
+        let sentRow = try #require(controller.indexByMessage[sentID])
+        screen.list.layoutIfNeeded()
+        let cell = try #require(screen.list.cellForItem(at: IndexPath(item: sentRow, section: 0)) as? ChatMessageCell)
+        let editAction = try #require(
+            cell.accessibilityCustomActions?.first { $0.name == MessagesWording.edit },
+            "missing \(MessagesWording.edit) action on ordinary sent message"
+        )
+        #expect(editAction.actionHandler?(editAction) == true, "could not start \(MessagesWording.edit)")
+        controller.view.layoutIfNeeded()
+        func allViews(in view: UIView) -> [UIView] { view.subviews + view.subviews.flatMap(allViews) }
+        let contextRow = try #require(allViews(in: controller.composer).first { $0.accessibilityIdentifier == "chat.composer.context" })
+        try #require(controller.editingMessage?.id == sentID, "edit did not open for the sent message")
+        try #require(controller.composer.isEditingMessage, "composer did not enter edit mode")
+        try #require(controller.composer.text == original, "composer did not load the sent message's text")
+        try #require(!contextRow.isHidden, "composer did not show the edit bar")
+
+        let unsaved = "Meet at the bridge at seven instead"
+        controller.composer.text = unsaved
+        controller.view.layoutIfNeeded()
+        try #require(controller.composer.text == unsaved)
+
+        // End the visit (e.g. backgrounding the app): the hidden message covers, while the edit of
+        // the ordinary message sent during the visit must stay open with its unsaved text.
+        controller.endHiddenVisit("background")
+        controller.view.layoutIfNeeded()
+        #expect(controller.indexByMessage[hiddenID].map { controller.rows[$0].cover != nil } == true, "the hidden message should cover when the visit ends")
+        #expect(controller.editingMessage?.id == sentID, "ending the hidden visit cancelled the edit of an ordinary message sent during it")
+        #expect(controller.composer.isEditingMessage, "ending the hidden visit left edit mode for an ordinary message sent during it")
+        #expect(controller.composer.text == unsaved, "ending the hidden visit lost the unsaved edit text of an ordinary message")
+        #expect(!contextRow.isHidden, "ending the hidden visit hid the edit preview for an ordinary message")
+    }
+
+    /// In a windowed long chat, a revealed hidden message near the oldest edge slides out of the
+    /// loaded window as arrivals come in while its rows are still displayed on screen (or held in
+    /// `rowsAfterMenu` under an open message menu) waiting for the off-main replacement measure.
+    /// When the visit ends, every displayed row, visible cell, and held row of that message must
+    /// cover right away instead of staying readable until the replacement rows arrive (Codex r2 on
+    /// 510b4bb73: `revoke` covered `rows` and `rowsAfterMenu` only for `ids`, the loaded hidden
+    /// messages, leaving a slid-out revealed message in `quoting` alone uncovered).
+    @Test(.timeLimit(.minutes(1)), arguments: [false, true])
+    func aRevealedMessageThatSlidOutCoversAtOnceWhenTheVisitEnds(menuOpen: Bool) async throws {
+        var messages = history(260)
+        // Near the oldest edge of the window (index 1 so an arrival under a menu can hold it in
+        // `rowsAfterMenu` before later arrivals slide it out of the loaded window).
+        messages[1].isHidden = true
+        messages[1].text = "Hidden note near the oldest edge"
+        let targetID = messages[1].id
+        // Another hidden message well inside the window so the visit stays active after `targetID`
+        // slides out, matching a longer store history.
+        messages[259].isHidden = true
+        messages[259].text = "Another hidden note still loaded"
+        let stayingHiddenID = messages[259].id
+
+        let screen = try await open(messages)
+        let controller = screen.controller
+        try await settle(screen) {
+            !$0.controller.measureInFlight && $0.controller.indexByMessage[targetID] != nil
+        }
+        #expect(controller.indexByMessage[targetID].map { controller.rows[$0].cover != nil } == true, "hidden message opens covered")
+
+        // Confirm the visit and reveal the hidden messages.
+        controller.hiddenVisit.confirm()
+        controller.showAllHidden()
+        try await settle(screen) { screen in
+            screen.controller.indexByMessage[targetID].map { screen.controller.rows[$0].cover == nil } == true
+                && screen.controller.indexByMessage[stayingHiddenID].map { screen.controller.rows[$0].cover == nil } == true
+                && !screen.controller.measureInFlight
+                && screen.controller.coverMovesRunning == 0
+        }
+
+        // Scroll to the revealed hidden message near the oldest edge so its cell is visible.
+        let targetIndex = try #require(controller.indexByMessage[targetID])
+        let targetFrame = try #require(controller.layout.frame(at: targetIndex))
+        scroll(screen, toDistanceFromEnd: max(0, controller.layout.contentHeight - targetFrame.midY - screen.list.bounds.height / 2))
+        screen.list.layoutIfNeeded()
+        try #require(shows(screen, targetID), "revealed hidden message is on screen")
+        let visibleBefore = screen.list.visibleCells.compactMap { $0 as? ChatMessageCell }
+            .filter { $0.layout?.id.message == targetID && $0.layout?.id.part == .message }
+        try #require(!visibleBefore.isEmpty, "revealed hidden message has a visible cell")
+        try #require(
+            visibleBefore.allSatisfy { $0.layout?.cover == nil && $0.message?.isCovered == false && $0.debugCoverParts().cover == nil },
+            "visible cell should show uncovered before the visit ends"
+        )
+
+        var window = messages
+        if menuOpen {
+            // Open a message menu so an arrival populates `rowsAfterMenu` with `targetID` still
+            // uncovered in the held rows.
+            controller.holdRowsForTests()
+            let underMenu = incoming(95, text: "Arrival while menu is open")
+            window.append(underMenu)
+            screen.model.replaceHistory(window, in: conversation)
+            try await settle(screen) { screen in
+                !screen.controller.measureInFlight
+                    && (screen.controller.rowsAfterMenu?.contains { $0.id.message == underMenu.id } == true)
+            }
+            let heldBefore = (controller.rowsAfterMenu ?? []).filter { $0.id.message == targetID && $0.id.part == .message }
+            try #require(!heldBefore.isEmpty, "revealed hidden message should be held in rowsAfterMenu")
+            try #require(heldBefore.allSatisfy { $0.cover == nil }, "held row should start uncovered before the visit ends")
+        }
+
+        // Hold the replacement off-main measure so the slid-out message's rows stay displayed (and
+        // held in `rowsAfterMenu` when a menu is open) until the visit ends.
+        let gate = MeasureGate()
+        controller.measureBarrierForTests = { await gate.hold() }
+        defer {
+            gate.release()
+            controller.measureBarrierForTests = nil
+        }
+
+        let arrivals = [incoming(96, text: "First slide arrival"), incoming(97, text: "Second slide arrival")]
+        let slid = Array(window.dropFirst(2)) + arrivals
+        screen.model.replaceHistory(slid, in: conversation)
+        await gate.untilReached()
+        try #require(!screen.model.messages(in: conversation).contains { $0.id == targetID }, "target message slid out of the loaded window")
+        try #require(controller.measureInFlight, "replacement measure is held at the barrier")
+
+        // End the hidden visit while the replacement rows have not arrived: every displayed row,
+        // visible cell, and held row of the slid-out message must cover at once.
+        controller.endHiddenVisit("background")
+        screen.list.layoutIfNeeded()
+
+        let displayedRows = controller.rows.filter { $0.id.message == targetID && $0.id.part == .message }
+        try #require(!displayedRows.isEmpty, "displayed row of the slid-out message is still present while the measure waits")
+        #expect(
+            displayedRows.allSatisfy { $0.cover != nil },
+            "ending the hidden visit left a displayed row of the slid-out hidden message uncovered"
+        )
+        let visibleCells = screen.list.visibleCells.compactMap { $0 as? ChatMessageCell }
+            .filter { $0.layout?.id.message == targetID && $0.layout?.id.part == .message }
+        try #require(!visibleCells.isEmpty, "visible cell of the slid-out message is still on screen while the measure waits")
+        #expect(
+            visibleCells.allSatisfy { cell in
+                cell.layout?.cover != nil && cell.message?.isCovered == true && cell.debugCoverParts().cover != nil
+            },
+            "ending the hidden visit left a visible cell of the slid-out hidden message uncovered"
+        )
+        if menuOpen {
+            let heldRows = (controller.rowsAfterMenu ?? []).filter { $0.id.message == targetID && $0.id.part == .message }
+            try #require(!heldRows.isEmpty, "held row of the slid-out message is still in rowsAfterMenu while the menu is open")
+            #expect(
+                heldRows.allSatisfy { $0.cover != nil },
+                "ending the hidden visit left a row held in rowsAfterMenu of the slid-out hidden message uncovered"
+            )
+        }
+
+        gate.release()
+        controller.measureBarrierForTests = nil
+        try await settle(screen) { !$0.controller.measureInFlight }
+    }
+
     /// Reading far above the end of a long chat, the person reveals a hidden message and sends
     /// before that measure finishes; the replacement measure brings both the send and a window
     /// slide: the screen must follow the newest message and show the sent bubble above the
@@ -2220,7 +2407,10 @@ import UIKit
     /// Past `FixedChoices.messagesMeasureOnMainLimit` (just over the limit, a typical 60-message
     /// chat, and `FixedChoices.messagesMeasureWindow`), an arrival at the newest measures off the
     /// main thread, shows above the composer, keeps the place on `.newest`, and does not jump the
-    /// first visible message row (lead ruling, 2026-12-13).
+    /// first visible message row (lead ruling, 2026-12-13). Proves the actual thread inside the
+    /// detached measure work (`lastMeasureRanOnMainForTests`), not only dispatch counters, so a
+    /// regression that ran arrival measuring on the main thread and hitched scrolling cannot pass
+    /// falsely (Codex r2 on 510b4bb73).
     @Test(arguments: [FixedChoices.messagesMeasureOnMainLimit + 1, 60, FixedChoices.messagesMeasureWindow])
     func anArrivalInAChatJustOverTheOnMainLimitMeasuresOffTheMainThread(count: Int) async throws {
         let messages = history(count)
@@ -2229,6 +2419,7 @@ import UIKit
         try await settle(screen) {
             !$0.controller.measureInFlight && $0.controller.indexByMessage[messages[0].id] != nil
         }
+        try #require(controller.lastMeasureRanOnMainForTests == true, "open did not run on the main thread before the arrival")
         let top = screen.list.contentOffset.y
         let firstIndex = try #require(controller.rows.indices.first {
             controller.rows[$0].id.part == .message && (controller.layout.frame(at: $0)?.maxY ?? 0) > top
@@ -2254,6 +2445,7 @@ import UIKit
         }
         #expect(controller.offMainMeasuresForTests == offBefore + 1, "arrival past the on-main limit did not measure off the main thread")
         #expect(controller.onMainMeasuresForTests == onBefore, "arrival past the on-main limit measured on the main thread")
+        #expect(controller.lastMeasureRanOnMainForTests == false, "arrival past the on-main limit did not actually execute off the main thread")
         #expect(controller.lastContinuation > .zero, "off-main measure continuation did not run")
         #expect(shows(screen, theirs.id), "the arrival did not show: \(describe(screen))")
         #expect(controller.followsNewest, "the place did not stay .newest")
@@ -2268,6 +2460,7 @@ import UIKit
 
     /// Opening a chat measures its first rows (up to `FixedChoices.messagesMeasureWindow`) on the
     /// main thread so the first frame is never blank; longer histories measure the rest off it.
+    /// Confirms the actual thread via `lastMeasureRanOnMainForTests` (Codex r2 on 510b4bb73).
     @Test func theFirstRowsOnOpenMeasureOnTheMainThread() throws {
         for count in [60, FixedChoices.messagesMeasureWindow + 60] {
             let messages = history(count)
@@ -2282,6 +2475,7 @@ import UIKit
             defer { withExtendedLifetime(window) {} }
 
             #expect(controller.onMainMeasuresForTests == 1, "n=\(count): opening did not measure the first rows on the main thread")
+            #expect(controller.lastMeasureRanOnMainForTests == true, "n=\(count): opening did not actually run the first rows measure on the main thread")
             #expect(!controller.rows.isEmpty, "n=\(count): the first frame opened blank")
             let newest = try #require(messages.last?.id)
             #expect(controller.indexByMessage[newest] != nil, "n=\(count): the newest message did not show on the first frame")

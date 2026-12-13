@@ -311,6 +311,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     /// Tests: how many measures ran on the main thread vs off it (`measure`).
     private(set) var onMainMeasuresForTests = 0
     private(set) var offMainMeasuresForTests = 0
+    /// Tests: whether the last completed measure actually ran on the main thread (recorded inside
+    /// the measure work itself rather than when picking the branch).
+    private(set) var lastMeasureRanOnMainForTests: Bool?
     /// Tests: called after each set of rows shows.
     var onRowsShownForTests: ((ConversationViewController) -> Void)?
     /// Tests: where the last animated scroll of this screen was sent (a package test has no display
@@ -1024,6 +1027,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         if !hasShownFirstRows {
             #if DEBUG
             onMainMeasuresForTests += 1
+            lastMeasureRanOnMainForTests = true
             #endif
             let recent = Array(messages.suffix(firstWindow))
             let timeline = ChatTimeline(messages: recent, isGroup: group, now: now, retrying: retrying, failedAgain: failedAgain, acceptName: acceptName)
@@ -1042,6 +1046,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         } else if worksHere(messages.count) {
             #if DEBUG
             onMainMeasuresForTests += 1
+            lastMeasureRanOnMainForTests = true
             #endif
             let timeline = ChatTimeline(messages: messages, isGroup: group, now: now, retrying: retrying, failedAgain: failedAgain, acceptName: acceptName)
             apply(ChatMeasurer.measure(
@@ -1069,7 +1074,10 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         // the main thread with the measure (`ChatRowsPlan`).
         let shown = rows, basis = rowsVersion
         Task { [weak self] in
-            let (plan, cache, found, quoted) = await Task.detached(priority: .userInitiated) {
+            let measured = await Task.detached(priority: .userInitiated) {
+                #if DEBUG
+                let ranOnMain = ConversationViewController.isRunningOnMainThread()
+                #endif
                 let interval = Signposts.signposter.beginInterval(Signposts.messagesMeasure, "\(messages.count)")
                 defer { Signposts.signposter.endInterval(Signposts.messagesMeasure, interval) }
                 let timeline = ChatTimeline(messages: messages, isGroup: group, now: now, retrying: retrying, failedAgain: failedAgain, acceptName: acceptName)
@@ -1081,12 +1089,21 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                 plan.expanded = expanded
                 // The messages its replies quote, for a cover put on meanwhile.
                 let quoted = Set(messages.lazy.compactMap { $0.quote?.messageID })
-                return (plan, cache, ConversationViewController.watched(watchedIDs, in: messages), quoted)
+                let watched = ConversationViewController.watched(watchedIDs, in: messages)
+                #if DEBUG
+                return (plan: plan, cache: cache, found: watched, quoted: quoted, ranOnMain: ranOnMain)
+                #else
+                return (plan: plan, cache: cache, found: watched, quoted: quoted)
+                #endif
             }.value
+            let (plan, cache, found, quoted) = (measured.plan, measured.cache, measured.found, measured.quoted)
             #if DEBUG
             if let barrier = self?.measureBarrierForTests { await barrier() }
             #endif
             guard let self else { return Self.retire((plan.rows, cache)) }
+            #if DEBUG
+            self.lastMeasureRanOnMainForTests = measured.ranOnMain
+            #endif
             self.measureInFlight = false
             // Made before what may show changed: never shown, and made again below from the
             // history as it shows now.
@@ -1148,6 +1165,14 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         #endif
         releaseOffMain(value)
     }
+
+    #if DEBUG
+    /// Synchronous helper so the detached measure closure can read `Thread.isMainThread` under
+    /// Swift 6 strict concurrency without hopping to the main actor.
+    nonisolated private static func isRunningOnMainThread() -> Bool {
+        Thread.isMainThread
+    }
+    #endif
 
     /// Shows rows measured here and now (a short history, the first rows, rows a menu held): the
     /// plan is worked out on the main thread.

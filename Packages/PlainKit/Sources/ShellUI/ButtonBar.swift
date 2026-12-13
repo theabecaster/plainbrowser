@@ -455,17 +455,7 @@ final class ButtonBar: UIView {
     /// VoiceOver's value ("3 unread").
     func setMessages(selected: Bool, unread: MessagesUnread) {
         guard let button = buttons[.messages] as? BarButton else { return }
-        let image = UIImage(glyph: selected ? .messagesShown : .messages)
-        if button.configuration?.image != image { button.configuration?.image = image }
-        LargeContent.set(button, title: PageButton.messages.title, image: image)
-        if button.isActive != selected {
-            button.isActive = selected
-            button.setNeedsUpdateConfiguration()
-        }
-        let traits: UIAccessibilityTraits = selected ? [.button, .selected] : .button
-        if button.accessibilityTraits != traits { button.accessibilityTraits = traits }
-        button.setDot(unread.showsDot && !selected)
-        if button.accessibilityValue != unread.spoken { button.accessibilityValue = unread.spoken }
+        button.applyMessagesFace(selected: selected, unread: unread)
     }
 
     /// The glass tint: Paper, or Night while a private tab is on screen, drawn dark
@@ -583,6 +573,41 @@ final class BarButton: MenuReportingButton {
         } else if !shows, let viewer {
             removeInteraction(viewer)
         }
+    }
+
+    /// The Messages glyph's symbol configuration: two bubbles are wider than the other bar glyphs,
+    /// so a step smaller keeps every row balanced.
+    static let messagesSymbolConfiguration = UIImage.SymbolConfiguration(pointSize: 17, weight: .medium)
+
+    /// A Messages button matching the bar's look: glyph, symbol size, VoiceOver label, large-content
+    /// viewer and pointer highlight (shared by `SearchSheet`).
+    static func makeMessagesButton(identifier: String) -> BarButton {
+        var configuration = UIButton.Configuration.plain()
+        let image = UIImage(glyph: .messages)
+        configuration.image = image
+        configuration.preferredSymbolConfigurationForImage = messagesSymbolConfiguration
+        let button = BarButton(configuration: configuration)
+        button.accessibilityLabel = PageButton.messages.title
+        button.accessibilityIdentifier = identifier
+        LargeContent.show(button, title: PageButton.messages.title, image: image)
+        Pointer.highlight(button)
+        return button
+    }
+
+    /// Draws Messages' face on this button: bubbles (filled in the accent while selected), unread
+    /// red dot, large-content image and VoiceOver value ("3 unread").
+    func applyMessagesFace(selected: Bool, unread: MessagesUnread) {
+        let image = UIImage(glyph: selected ? .messagesShown : .messages)
+        if configuration?.image != image { configuration?.image = image }
+        LargeContent.set(self, title: PageButton.messages.title, image: image)
+        if isActive != selected {
+            isActive = selected
+            setNeedsUpdateConfiguration()
+        }
+        let traits: UIAccessibilityTraits = selected ? [.button, .selected] : .button
+        if accessibilityTraits != traits { accessibilityTraits = traits }
+        setDot(unread.showsDot && !selected)
+        if accessibilityValue != unread.spoken { accessibilityValue = unread.spoken }
     }
 
     /// The red dot at the symbol's top trailing corner while Messages has something unread.

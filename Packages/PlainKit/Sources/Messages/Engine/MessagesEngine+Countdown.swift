@@ -662,6 +662,21 @@ public enum CountdownChoices {
     public static let reminderBudget = 20
     /// At most this many Plain countdown Live Activities on a phone, the soonest ends (§14 L2).
     public static let maxActivities = 2
+    /// A reminder made late by a clock correction rings once within 60 s after the end, else is
+    /// removed as noise (§4.5, §13.3 step 4).
+    public static let lateReminderGraceMs: UInt64 = 60_000
+    /// A pending request 2 s or less ahead of firing is due and left untouched before the end;
+    /// also the fire-moment and clock-offset tolerance before replacing or redrawing (§13.3, §13.4).
+    public static let dueWindowMs: UInt64 = 2_000
+    /// How long a Can't stop waits for the effect lock before removing and ending without it,
+    /// well under a second so a stalled system call never holds a stop back (§13.7).
+    public static let stopFastPathDeadlineMs: UInt64 = 500
+    /// Margin above the wall clock for a local Live Activity's verification stamp `w`, so normal
+    /// start latency never makes the verification write older than the start (§13.4 Stamps).
+    public static let stampMarginSeconds: Int64 = 60
+    /// Offset added to a card's stamp `w` when Plain ends it, placing the end above every update
+    /// a countdown can receive over its 8-hour lifetime without reading a clock (§13.4 Writers).
+    public static let endStampOffsetSeconds: Int64 = 10 * 365 * 86_400
 }
 
 /// Once-only records that outlive a sign-out (§14.8 R29): consumed reminders and dismissed cards

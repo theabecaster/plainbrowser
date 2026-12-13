@@ -1,0 +1,654 @@
+import MessagesCore
+
+// Pure value types for the countdown effects decision core (docs/research/chat-timer-plan.md
+// §13.3, §13.4, §13.6, §13.7; ported from Packages/PlainKit/Tests/CountdownModelTests/Model/
+// World.swift, Effects.swift, Reducer.swift, Rules.swift). No I/O, no clocks, no system frameworks,
+// and no global mutable state.
+
+/// Exact rule tags from the executable countdown effects model (`Effects.swift`, `Reducer.swift`,
+/// `Rules.swift`), plus `editDeliveredRowGoes` outside the model (lead ruling 2026-12-13 #2).
+/// Emitted as signpost messages by the runner and asserted in tests.
+public enum CountdownEffectsRule {
+    public static let signOutLateAddRemoved = "signOut.lateAddRemoved"
+    public static let signOutRemove = "signOut.remove"
+    public static let signOutRowRemoved = "signOut.rowRemoved"
+    public static let signOutEnd = "signOut.end"
+    public static let nseMarkRemoves = "13.3.nseMarkRemoves"
+    public static let stopMarkRemoves = "13.3.stopMarkRemoves"
+    public static let wantsEndedRemoved = "13.3#3"
+    public static let consumedPendingRemoved = "13.3.consumedPendingRemoved"
+    public static let rangDuringAdd = "13.3.rangDuringAdd"
+    public static let pastGrace = "13.3.pastGrace"
+    public static let hiddenDueRemoved = "13.3.hiddenDueRemoved"
+    public static let hideAtOnce = "hide.atOnce"
+    public static let obsoleteRemoved = "13.3.obsoleteRemoved"
+    public static let obsoleteRemovedNoLock = "13.3.obsoleteRemovedNoLock"
+    public static let replace = "13.3#2"
+    public static let add = "13.3.add"
+    public static let armed = "13.3#1"
+    public static let consumedReadback = "13.3#5"
+    public static let rearmed = "13.3#7"
+    public static let graceReplace = "13.3.graceReplace"
+    public static let rowRemoved = "13.3.rowRemoved"
+    /// Outside the executable model (lead ruling 2026-12-13 #2): removes a delivered reminder row
+    /// when the countdown message's words were edited so a ring never shows changed wording.
+    public static let editDeliveredRowGoes = "edit.deliveredRowGoes"
+    public static let nseMarkAfterAdd = "13.3.nseMarkAfterAdd"
+    public static let stopMarkAfterAdd = "13.3.stopMarkAfterAdd"
+    public static let endMovedAfterAdd = "13.3.endMovedAfterAdd"
+    public static let wantsEndedAfterAdd = "13.3.wantsEndedAfterAdd"
+    public static let budgetEvicted = "13.3#4"
+    public static let cardStart = "13.4.start"
+    public static let cardVerified = "13.4#2"
+    public static let cardLocalUnderPushed = "13.4#3"
+    public static let cardRedraw = "13.4#4"
+    public static let cardLocalRetimed = "13.4#5"
+    public static let cardNotKept = "13.4#7"
+    public static let cardWrongAccountOrStop = "13.4#8a"
+    public static let cardUnmatchedEnded = "13.4#8end"
+    public static let cardRoomEvicted = "13.4#9"
+    public static let cardGoneForBoot = "13.4#11"
+    public static let cardSecondPushed = "13.4#14"
+    public static let cardUnverified = "13.4.unverified"
+    public static let cardUnverifiedEnded = "13.4.unverifiedEnded"
+    public static let firstRemoval = "13.9.firstRemoval"
+    public static let cantFirstRemoval = "13.7.firstRemoval"
+    public static let queueClosesStop = "13.7.queueClosesStop"
+    public static let stopDeadline = "13.7.stopDeadline"
+    public static let tapRedraw = "13.7.tapRedraw"
+    public static let cantEndsCardsFirst = "R5.cantEndsCardsFirst"
+    public static let tapWaitsForStart = "R5.tapWaitsForStart"
+}
+
+/// Parsed components of a countdown reminder notification identifier (`countdown.<accountTag>.<key>`
+/// or the legacy 2-part `countdown.<key>`; §13.3, lead ruling 2026-12-13 #6).
+public struct ParsedCountdownReminderID: Hashable, Sendable {
+    /// The account tag from `countdown.<accountTag>.<key>`, or `nil` for legacy `countdown.<key>`.
+    public var accountTag: String?
+    /// The countdown key (`CountdownBody.key`).
+    public var key: String
+    /// True when parsed from the legacy 2-part `countdown.<key>` format.
+    public var isLegacy: Bool { accountTag == nil }
+
+    public init(accountTag: String?, key: String) {
+        self.accountTag = accountTag
+        self.key = key
+    }
+}
+
+/// Text visibility on a Live Activity or delivered reminder row (ports model `Words`, `World.swift`;
+/// §13.4, §14.8 R17).
+public enum CountdownWordsVisibility: UInt8, Hashable, Sendable {
+    case generic
+    case full
+    case redacted
+}
+
+/// The App Group record a Live Activity's view reads (ports model `Record`, `World.swift`, G9;
+/// §13.4). Public so the app target's `ActivityKit` and record-store adapters can share it.
+public struct CountdownRecordContent: Hashable, Sendable {
+    public var rev: Int
+    public var accountTag: String
+    public var key: String
+    public var conversationID: String
+    public var messageID: String
+    public var words: CountdownWordsVisibility
+    public var label: String?
+    public var senderName: String?
+    public var startServerMs: UInt64
+    public var selection: CountdownAnswer?
+    public var buttons: Bool
+    public var serverMinusWallMs: Int64
+    public var goingNames: [String]
+    public var isMine: Bool
+
+    public init(
+        rev: Int,
+        accountTag: String,
+        key: String,
+        conversationID: String,
+        messageID: String,
+        words: CountdownWordsVisibility,
+        label: String?,
+        senderName: String?,
+        startServerMs: UInt64,
+        selection: CountdownAnswer?,
+        buttons: Bool,
+        serverMinusWallMs: Int64,
+        goingNames: [String],
+        isMine: Bool
+    ) {
+        self.rev = rev
+        self.accountTag = accountTag
+        self.key = key
+        self.conversationID = conversationID
+        self.messageID = messageID
+        self.words = words
+        self.label = label
+        self.senderName = senderName
+        self.startServerMs = startServerMs
+        self.selection = selection
+        self.buttons = buttons
+        self.serverMinusWallMs = serverMinusWallMs
+        self.goingNames = goingNames
+        self.isMine = isMine
+    }
+
+    /// Compares every displayed field ignoring `rev` (ports model `Derived.recordMatches`,
+    /// `Derived.swift`; §13.4 redraw rule). `offsetToleranceMs` allows ignoring sub-threshold clock
+    /// jitter (0 for exact model equality; `dueWindowMs` in the pass per §13.4's 2 s rule).
+    public func matchesIgnoringRev(_ other: CountdownRecordContent, offsetToleranceMs: Int64 = 0) -> Bool {
+        let offsetDiff: UInt64 = serverMinusWallMs >= other.serverMinusWallMs
+            ? UInt64(bitPattern: serverMinusWallMs &- other.serverMinusWallMs)
+            : UInt64(bitPattern: other.serverMinusWallMs &- serverMinusWallMs)
+        let tolerance = UInt64(max(0, offsetToleranceMs))
+        return accountTag == other.accountTag
+            && key == other.key
+            && conversationID == other.conversationID
+            && messageID == other.messageID
+            && words == other.words
+            && label == other.label
+            && senderName == other.senderName
+            && startServerMs == other.startServerMs
+            && selection == other.selection
+            && buttons == other.buttons
+            && offsetDiff <= tolerance
+            && goingNames == other.goingNames
+            && isMine == other.isMine
+    }
+}
+
+/// Content state carried by a Live Activity (ports model `Content` minus server-only `end`,
+/// `World.swift`; §13.4). Public for the app target's `ActivityKit` adapter.
+public struct CountdownCardContent: Hashable, Sendable {
+    public var endServerMs: UInt64
+    public var zero: Bool
+    public var stamp: Int64
+
+    public init(endServerMs: UInt64, zero: Bool, stamp: Int64) {
+        self.endServerMs = endServerMs
+        self.zero = zero
+        self.stamp = stamp
+    }
+}
+
+/// Snapshot of one live ActivityKit card (ports model `Card` non-ghost fields, `World.swift`;
+/// §13.4). Public for the app target's `ActivityKit` adapter.
+public struct CountdownCardSnapshot: Hashable, Sendable {
+    public var id: String
+    public var key: String
+    public var accountTag: String?
+    public var isPushed: Bool
+    public var content: CountdownCardContent
+    /// Newest stamp ActivityKit applied (model `Card.stamp`).
+    public var appliedStamp: Int64
+    /// Wall-clock `staleDate` currently on the card, ms (model `Card.staleWall`).
+    public var staleWallMs: UInt64?
+    /// Last App Group record drawn by the card (`nil` represents generic / no record).
+    public var drawn: CountdownRecordContent?
+    /// Wall-clock moment of the last draw, ms.
+    public var drawnWallMs: UInt64?
+    /// Whether the card was already stale when last drawn.
+    public var isStaleAtDraw: Bool
+
+    public init(
+        id: String,
+        key: String,
+        accountTag: String?,
+        isPushed: Bool,
+        content: CountdownCardContent,
+        appliedStamp: Int64,
+        staleWallMs: UInt64?,
+        drawn: CountdownRecordContent? = nil,
+        drawnWallMs: UInt64? = nil,
+        isStaleAtDraw: Bool = false
+    ) {
+        self.id = id
+        self.key = key
+        self.accountTag = accountTag
+        self.isPushed = isPushed
+        self.content = content
+        self.appliedStamp = appliedStamp
+        self.staleWallMs = staleWallMs
+        self.drawn = drawn
+        self.drawnWallMs = drawnWallMs
+        self.isStaleAtDraw = isStaleAtDraw
+    }
+}
+
+// MARK: - Internal Decision Types (Messages + MessagesTests)
+
+/// Timing and capacity bounds for the pure decision core (ports model `Config` timing fields,
+/// `World.swift`, plus multi-countdown limits from `CountdownChoices`; §13.3, §13.4, §13.6).
+struct CountdownEffectsConfig: Hashable, Sendable {
+    var settleAfterMs: UInt64
+    var lateReminderGraceMs: UInt64
+    var minLeadReminderMs: UInt64
+    var minLeadCardMs: UInt64
+    var dueWindowMs: UInt64
+    var reminderBudget: Int
+    var maxActivities: Int
+    var stampMarginSeconds: Int64
+    var endStampOffsetSeconds: Int64
+
+    static let `default` = CountdownEffectsConfig(
+        settleAfterMs: UInt64(CountdownChoices.settleSeconds) * 1_000,
+        lateReminderGraceMs: CountdownChoices.lateReminderGraceMs,
+        minLeadReminderMs: CountdownChoices.reminderMinLeadMs,
+        minLeadCardMs: CountdownChoices.activityMinLeadMs,
+        dueWindowMs: CountdownChoices.dueWindowMs,
+        reminderBudget: CountdownChoices.reminderBudget,
+        maxActivities: CountdownChoices.maxActivities,
+        stampMarginSeconds: CountdownChoices.stampMarginSeconds,
+        endStampOffsetSeconds: CountdownChoices.endStampOffsetSeconds
+    )
+}
+
+/// How a reminder removal is recorded when read back (ports model `Readback`, `Effects.swift`;
+/// §13.3 step 1).
+enum CountdownReadback: Hashable, Sendable {
+    /// Consumed when fired evidence holds (delivered row, fire moment past, or fired during call),
+    /// else none.
+    case fired
+    /// Consumed whatever the read-back says (late grace, NSE mark, already consumed or rung).
+    case consumed
+    /// Consumed only if it rang (delivered row present), else none (a stored +5 made it early).
+    case rang
+}
+
+/// Why no request may be pending, or why the pending one goes (ports model `Removal`,
+/// `Effects.swift`; §13.3 steps 1, 2, 4; §13.7; sign-out).
+enum CountdownRemoval: CaseIterable, Hashable, Sendable {
+    case notSignedIn
+    case signOut
+    case nseMark
+    case stopMark
+    case wantsEnded
+    case notHeld
+    case consumed
+    case rang
+    case pastGrace
+    /// A due (or clockless) request with words while the message is hidden (§13.3 step 2).
+    case hiddenDue
+    /// Words would show while the message is hidden: Hide acts at once (§13.9, R4).
+    case words
+    /// A stored +5 makes it ring before the end (inside the due window too; §13.3 step 4).
+    case early
+    /// The removal half of a replace (§13.3 step 4, including the late grace's next moment).
+    case replace
+
+    /// Ports model `Removal.readback` (`Effects.swift`, §13.3 step 1).
+    var readback: CountdownReadback {
+        switch self {
+        case .nseMark, .consumed, .rang, .pastGrace: .consumed
+        case .early: .rang
+        default: .fired
+        }
+    }
+
+    /// Whether the delivered row goes with the request (ports model `Removal.row`, `Effects.swift`).
+    var removesRow: Bool {
+        switch self {
+        case .notSignedIn, .consumed, .rang, .early, .words, .replace: false
+        default: true
+        }
+    }
+
+    /// Ports model `Removal.rule` (`Effects.swift`).
+    var rule: String {
+        switch self {
+        case .notSignedIn: CountdownEffectsRule.signOutLateAddRemoved
+        case .signOut: CountdownEffectsRule.signOutRemove
+        case .nseMark: CountdownEffectsRule.nseMarkRemoves
+        case .stopMark: CountdownEffectsRule.stopMarkRemoves
+        case .wantsEnded, .notHeld: CountdownEffectsRule.wantsEndedRemoved
+        case .consumed: CountdownEffectsRule.consumedPendingRemoved
+        case .rang: CountdownEffectsRule.rangDuringAdd
+        case .pastGrace: CountdownEffectsRule.pastGrace
+        case .hiddenDue: CountdownEffectsRule.hiddenDueRemoved
+        case .words: CountdownEffectsRule.hideAtOnce
+        case .early: CountdownEffectsRule.obsoleteRemoved
+        case .replace: CountdownEffectsRule.replace
+        }
+    }
+
+    /// Tag for the post-add check right after an add returns (ports model `Removal.afterAddRule`,
+    /// `Effects.swift`; §13.3 "checks the mark again after the add returns").
+    var afterAddRule: String {
+        switch self {
+        case .nseMark: CountdownEffectsRule.nseMarkAfterAdd
+        case .stopMark: CountdownEffectsRule.stopMarkAfterAdd
+        case .rang, .consumed: CountdownEffectsRule.rangDuringAdd
+        case .early: CountdownEffectsRule.endMovedAfterAdd
+        default: CountdownEffectsRule.wantsEndedAfterAdd
+        }
+    }
+}
+
+/// The reminder's durable local state (ports model `Rem`, `World.swift`; §13.3, G13).
+enum CountdownRemState: Hashable, Sendable {
+    case none
+    case arming(fireServerMs: UInt64)
+    case armed
+    case removing(decidedConsumed: Bool)
+    case consumed
+}
+
+/// A removal Plain makes at once, without the effect lock (ports model `AtOnce`, `Effects.swift`;
+/// §13.9).
+struct CountdownAtOnce: Hashable, Sendable {
+    var key: String
+    var why: CountdownRemoval
+    var request: Bool
+    var row: Bool
+}
+
+/// Snapshot of one pending local notification request (ports model `Request` non-ghost fields,
+/// `World.swift`; §13.3).
+struct CountdownRequestSnapshot: Hashable, Sendable {
+    var id: String
+    var key: String
+    /// Parsed account tag (`nil` for legacy 2-part `countdown.<key>`).
+    var accountTag: String?
+    /// Trigger's next fire date on this phone's wall clock, ms.
+    var fireWallMs: UInt64
+    /// Countdown end in server time that Plain computed this add for (`userInfo[endKey]`).
+    var endServerMs: UInt64
+    var redacted: Bool
+    /// True when the fire moment is inside the 2 s due window (model `Request.dueOpen`).
+    var dueOpen: Bool
+    var title: String
+    var subtitle: String
+    var body: String
+
+    init(
+        id: String,
+        key: String,
+        accountTag: String? = nil,
+        fireWallMs: UInt64,
+        endServerMs: UInt64,
+        redacted: Bool = false,
+        dueOpen: Bool = false,
+        title: String = "",
+        subtitle: String = "",
+        body: String = ""
+    ) {
+        self.id = id
+        self.key = key
+        self.accountTag = accountTag
+        self.fireWallMs = fireWallMs
+        self.endServerMs = endServerMs
+        self.redacted = redacted
+        self.dueOpen = dueOpen
+        self.title = title
+        self.subtitle = subtitle
+        self.body = body
+    }
+}
+
+/// Snapshot of one delivered countdown reminder row (ports model `Phone.deliveredRow` + `deliveredEnd`
+/// and delivered body for lead ruling 2026-12-13 #2; §13.3).
+struct CountdownDeliveredRowSnapshot: Hashable, Sendable {
+    var id: String
+    var key: String
+    /// Parsed account tag (`nil` for legacy 2-part `countdown.<key>`).
+    var accountTag: String?
+    var words: CountdownWordsVisibility
+    /// End time in server ms carried in the delivered row's `userInfo` (0 if absent).
+    var endServerMs: UInt64
+    /// Delivered notification body text (used for `edit.deliveredRowGoes`, lead ruling #2).
+    var body: String
+
+    init(
+        id: String,
+        key: String,
+        accountTag: String? = nil,
+        words: CountdownWordsVisibility = .full,
+        endServerMs: UInt64 = 0,
+        body: String = ""
+    ) {
+        self.id = id
+        self.key = key
+        self.accountTag = accountTag
+        self.words = words
+        self.endServerMs = endServerMs
+        self.body = body
+    }
+}
+
+/// In-flight notification calls for one key (ports model `Phone.nCalls` + `nseRemovalAt` queries,
+/// `World.swift` & `Effects.swift`).
+struct CountdownInFlightNotifications: Hashable, Sendable {
+    /// An add call is queued with iOS (and not yet applied).
+    var hasAddInFlight: Bool = false
+    /// An unredacted add call is queued with iOS with no removal queued after it.
+    var hasUnredactedAddInFlight: Bool = false
+    /// A removal call (app or NSE) is submitted and not yet applied (model `Phone.removalInFlight`).
+    var hasRemovalInFlight: Bool = false
+    /// The most recently submitted notification call for this key is a removal.
+    var lastCallIsRemoval: Bool = false
+}
+
+/// Durable + derived local state for one countdown key (ports non-ghost `Phone` fields,
+/// `World.swift`; §13.3, §13.4, §13.7).
+struct CountdownLocalState: Hashable, Sendable {
+    var rem: CountdownRemState = .none
+    var remFireServerMs: UInt64?
+    var remRedacted: Bool = false
+    var verificationEndServerMs: UInt64?
+    var stopMark: Bool = false
+    var stopRemoveOpen: Bool = false
+    var stopEndOpen: [String] = []
+    /// L3 NSE durable removal mark (real input field; caller sets `false` in L2 until L3).
+    var nseMark: Bool = false
+    var seenCardIDs: [String] = []
+    var seenBoot: Int64 = 0
+    /// Per card ID, the `drainsCompleted` count when Plain first saw the card (§13.4 row 8).
+    var seenDrainByCardID: [String: Int] = [:]
+    /// Boot session in which a seen card vanished without Plain's own end (§13.4 rows 11–12).
+    var goneBoot: Int64?
+    var endingCardIDs: [String] = []
+    var verifiedCardIDs: [String] = []
+    var startIntentCardID: String?
+    var deliveredEndServerMs: UInt64?
+    var chatOpened: Bool = false
+    var rowAnsweredNothing: Bool = false
+}
+
+/// Shared fold + display facts for one countdown (ports model `Fold` + account settings + sender
+/// phone fields, `World.swift`, `Derived.swift`; §13.1, §13.2, §13.6).
+struct CountdownFoldSnapshot: Hashable, Sendable {
+    /// Ports model `CState` (`World.swift`).
+    enum State: UInt8, Hashable, Sendable {
+        case running
+        case cancelled
+        case replaced
+        case unsent
+    }
+
+    var key: String
+    var conversationID: String
+    var messageID: String
+    var thread: String?
+    var title: String
+    var senderName: String
+    var senderAccountID: String
+    var isGroup: Bool
+    var label: String
+    var seq: UInt64
+    var startServerMs: UInt64
+    var endServerMs: UInt64
+    var state: State
+    var held: Bool
+    var void: Bool
+    var member: Bool
+    var deleted: Bool
+    var isMine: Bool
+    var provisional: Bool
+    var senderLeft: Bool
+    var goingNames: [String]
+    /// Effective answer (§13.2; model `Derived.effective`).
+    var effectiveAnswer: CountdownAnswer?
+    /// Selection shown on every surface (§13.7; model `Derived.selection`, journal-derived in L3).
+    var selectionAnswer: CountdownAnswer?
+    var isHidden: Bool
+    var isMuted: Bool
+    var senderBlocked: Bool
+    /// Suppressed by a leave or block cut without a lift (model `!lifted`, G11).
+    var isSuppressed: Bool
+    /// Chat history gap (§5.3, L3 input field; caller sets `false` until L3).
+    var historyIncomplete: Bool
+}
+
+/// Environment + phone-level inputs for one decision pass (ports phone-level `Phone` fields,
+/// `World.swift`, `Derived.swift`; §13.3, §13.4, §13.6, G2).
+struct CountdownPhoneContext: Hashable, Sendable {
+    /// Account tag of the signed-in account (`nil` when signed out).
+    var signedInAccountTag: String?
+    /// Account tag whose sign-out cleanup intent is currently open (`nil` when none).
+    var signOutOpenForAccountTag: String?
+    /// Monotonic server now in ms, or `nil` before the first server sample this boot (G2).
+    var serverNowMs: UInt64?
+    /// Wall clock now in ms (used only for clock offset, `staleDate`, and local card start stamp).
+    var wallNowMs: UInt64
+    /// Current OS boot session (per-boot `goneBoot` and `seenBoot`, §13.4 rows 11–12).
+    var bootSession: Int64
+    var isForeground: Bool
+    /// First-unlock status for App Group readability (L3 input field; caller sets `true` in L2).
+    var unlocked: Bool
+    var notifAuth: Bool
+    var laAuth: Bool
+    /// Lock Screen preview setting (`Show Previews == .always`, §14.8 R17).
+    var showPreviewsAlways: Bool
+    var startRefused: Bool
+    /// Monotonic count of completed full queue drains (§13.4 row 8).
+    var drainsCompleted: Int
+    var openConversationID: String?
+}
+
+/// Full per-key snapshot bundle passed into `CountdownEffects`.
+struct CountdownKeyInput: Hashable, Sendable {
+    var key: String
+    var fold: CountdownFoldSnapshot?
+    var local: CountdownLocalState = CountdownLocalState()
+    var pendingRequest: CountdownRequestSnapshot?
+    var deliveredRow: CountdownDeliveredRowSnapshot?
+    var liveCards: [CountdownCardSnapshot] = []
+    var record: CountdownRecordContent?
+    var inFlightNotifications: CountdownInFlightNotifications = CountdownInFlightNotifications()
+    /// True when an add op's callback arrived and its post-add check has not yet run (model
+    /// `callbackPending(p, add: true)`).
+    var addCallbackPending: Bool = false
+    /// Live card IDs that must be redrawn once on the first pass after launch or a failed redraw
+    /// (model `Phone.redrawPending`, §13.4 row 4).
+    var redrawPendingCardIDs: Set<String> = []
+}
+
+/// What the countdown's effects on a phone should be now (ports model `Desired`, `Effects.swift`;
+/// §13.3, §13.4).
+struct CountdownDesired: Hashable, Sendable {
+    /// Ports model `Desired.Request` (`Effects.swift`).
+    enum Request: Hashable, Sendable {
+        /// None may be pending. `atOnce`: a running Plain removes a pending one without the lock.
+        case none(CountdownRemoval, atOnce: Bool)
+        /// One ringing at the end with these words; `late`: inside the late grace (next moment).
+        case ring(redacted: Bool, late: Bool)
+        /// No clock sample yet (G2): pending stays and nothing is added; hidden words still go.
+        case unknown(redacted: Bool)
+    }
+
+    /// Ports model `Desired.CardEnd` (`Effects.swift`).
+    struct CardEnd: Hashable, Sendable {
+        var id: String
+        var rule: String
+    }
+
+    var request: Request = .unknown(redacted: false)
+    /// An add may be made when none is pending: Armable, record `.none`, no mark, within budget.
+    var add: Bool = false
+    /// The delivered row goes by this rule (`nil`: it may stay).
+    var rowGoesRule: String?
+    /// Cards Plain ends, in §13.4 step 3 order, each with its rule tag.
+    var ends: [CardEnd] = []
+    /// The App Group record is needed (a card is live or starts).
+    var needRecord: Bool = false
+    /// A local card starts (§13.4 row 2).
+    var start: Bool = false
+}
+
+/// What a trigger runs of the diff (ports model `Scope`, `Effects.swift`).
+enum CountdownScope: Hashable, Sendable {
+    /// The serial queue's pass: everything, in the order of §13.3 and §13.4.
+    case pass
+    /// Before the journal: removals owed at once, a sign-out's and a stop's open intents.
+    case first
+    /// A stop's open intents only (fast path; with `.owned`, its deadline).
+    case stop
+    /// Removals a running Plain owes at once, without the lock (§13.9).
+    case atOnce
+    /// A tap's or Hide's redraw (§13.7): a card that does not draw the current record.
+    case redraw
+}
+
+/// How far an at-once removal reaches (ports model `Reach`, `Effects.swift`).
+enum CountdownReach: Hashable, Sendable {
+    /// A request iOS holds (after any event; an add's second check).
+    case pending
+    /// Also an add on its way and a delivered row alone (person's action ending Wants, stop).
+    case owned
+    /// Hide: words (request, in-flight add, or row with words) as `owned`, the rest as `pending`.
+    case hide
+}
+
+/// Payload to schedule a local countdown reminder notification (§13.3 steps 3–4).
+struct CountdownReminderPayload: Hashable, Sendable {
+    var id: String
+    var key: String
+    var accountTag: String
+    var fireServerMs: UInt64
+    var intervalSeconds: Double
+    var redacted: Bool
+    var endServerMs: UInt64
+    var title: String
+    var subtitle: String
+    var body: String
+    var isMine: Bool
+    var conversationID: String
+    var thread: String?
+    var senderAccountID: String
+    var seq: UInt64
+}
+
+/// Outside call to execute under the effect lock (ports model `Op.Kind`, `World.swift`; G13).
+enum CountdownOpKind: Hashable, Sendable {
+    case remAdd(CountdownReminderPayload)
+    case remRemove(key: String, id: String, readback: CountdownReadback, stop: Bool, delivered: Bool, andThen: CountdownReminderPayload?)
+    case rowRemove(key: String, id: String)
+    case cardEnd(key: String, cardID: String, stop: Bool)
+    case cardStart(key: String, endServerMs: UInt64, staleWallMs: UInt64, verificationStamp: Int64)
+    case cardRedraw(key: String, cardID: String, content: CountdownCardContent, stamp: Int64, staleWallMs: UInt64)
+}
+
+/// Next unit of effect work returned by the pure diff (ports effects cases of model `Work`,
+/// `Reducer.swift` & `Effects.swift`; G14).
+enum CountdownWork: Hashable, Sendable {
+    case now(CountdownAtOnce)
+    case begin(CountdownOpKind, rule: String)
+    case writeRecord(key: String, content: CountdownRecordContent)
+    case deleteRecord(key: String)
+}
+
+/// Read-back result of a notification add or removal call (ports model `CallResult`,
+/// `Effects.swift`; §13.3 step 1, G13).
+enum CountdownCallResult: Hashable, Sendable {
+    case added(pending: Bool, failed: Bool, fired: Bool)
+    case removed(CountdownReadback, fired: Bool, rang: Bool)
+}
+
+/// Output of resolving open intents against the system's lists (ports model `Reducer.reconciled`,
+/// `Reducer.swift`; G13).
+struct CountdownReconcileOutput: Hashable, Sendable {
+    var local: CountdownLocalState
+    var changed: Bool
+    var rulesHit: [String]
+}

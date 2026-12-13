@@ -15414,6 +15414,23 @@ edge-case table with its three review rounds: docs/research/chat-timer-plan.md.
   Building starts when both Codex rounds are clean and C14 has passed; a Neon round runs when its
   quota is back, before the countdown ships.
 - Dependencies: none new (ActivityKit and AppIntents are Apple's).
+- **Effects port (lead rulings 2026-12-13).**
+  - **No pushed-card time "conflict" end:** under the model's L8, Plain never rewrites or ends a
+    pushed card for its time; it ends one only when `CardKept` fails or rows 8, 8a, 3 or 14 fire.
+  - **Delivered reminder row removed on edit:** kept as an explicit rule outside the model
+    (`edit.deliveredRowGoes`), so a ring never shows words the sender changed.
+  - **Swiped card suppressed per boot (rows 11–12):** a swiped card stays away only for the current
+    boot session; after a restart Plain may show it again, as the model proves safe.
+  - **No wall-clock fallback before the first server sample (G2):** a wrong clock must never arm a
+    reminder or start a card; reminders already scheduled with the system still fire offline after
+    a reboot because iOS holds them.
+  - **Card end time stays wall time unless the server already matches §5.3:** checked in the
+    wire-in step, with no server change in this lane.
+  - **Account-tagged reminder ids:** reminders use `countdown.<accountTag>.<key>` so two accounts
+    on one phone never collide; legacy `countdown.<key>` ids are recognised and removed at launch
+    and sign-out.
+  - **No fixed debounce sleeps before a countdown pass:** passes coalesce at the engine's batch
+    boundary, so a Can't acts at once.
 
 ## Share sheet: a card sized to its content (owner, 2026-12-09, share-sheet-design)
 

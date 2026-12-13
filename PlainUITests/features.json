@@ -769,7 +769,10 @@
         "Packages/PlainKit/Sources/FeatureUI/Messages/CountdownWording.swift",
         "Packages/PlainKit/Sources/FeatureUI/Messages/ConversationViewController+Countdown.swift",
         "Packages/PlainKit/Sources/MessagesCore/Countdown.swift",
-        "Packages/PlainKit/Sources/Messages/Engine/MessagesEngine+Countdown.swift"
+        "Packages/PlainKit/Sources/Messages/Engine/MessagesEngine+Countdown.swift",
+        "Packages/PlainKit/Sources/Messages/Countdowns/CountdownEffectsTypes.swift",
+        "Packages/PlainKit/Sources/Messages/Countdowns/CountdownEffects.swift",
+        "Packages/PlainKit/Tests/MessagesTests/CountdownEffectsCoreTests.swift"
       ],
       "classes": [
         "CountdownTests"

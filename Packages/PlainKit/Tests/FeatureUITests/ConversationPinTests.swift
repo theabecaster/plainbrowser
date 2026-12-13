@@ -73,7 +73,8 @@ import UIKit
         controller.view.layoutIfNeeded()
         let screen = Screen(controller: controller, model: model, window: window)
         try await settle(screen) { $0.controller.rowCount >= messages.count }
-        #expect(abs(screen.distanceFromEnd) < 0.5, "opens on the newest message: \(screen.distanceFromEnd) pt from the end")
+        let expectedOffset = max(0, screen.controller.layout.contentHeight - screen.list.bounds.height)
+        #expect(abs(screen.list.contentOffset.y - expectedOffset) < 0.5, "opens on the newest message: \(describe(screen))")
         return screen
     }
 
@@ -1979,8 +1980,9 @@ import UIKit
         messages.append(pile)
         let screen = try await open(messages)
         let pileHeight = try #require(screen.controller.rows.last?.height)
-        // A history this short is measured where it changes: the grid is there at once.
+        // The grid's rows are measured off the main thread, then the reveal glides to its top.
         screen.controller.openStackForTests(pile.id)
+        try await settle(screen) { $0.controller.lastScrollTarget != nil && !$0.controller.measureInFlight }
         let opened = "glide \(screen.controller.scrollAnimates) target \(screen.controller.lastScrollTarget ?? .nan) follows \(screen.controller.followsNewest) \(describe(screen))"
         // The glide to the grid's top lands; where the view stands is decided there.
         let target = try #require(screen.controller.lastScrollTarget)
@@ -2215,11 +2217,13 @@ import UIKit
         #expect(shows(screen, last.id), "\(describe(screen))")
     }
 
-    /// One message over `FixedChoices.messagesMeasureWindow`, at the newest: an arrival measures
-    /// off the main thread, shows above the composer, keeps the place on `.newest`, and shifts
-    /// the first visible message row by only the arriving row's height (lead ruling, 2026-12-13).
-    @Test func anArrivalInAChatJustOverTheMeasureWindowMeasuresOffTheMainThread() async throws {
-        let messages = history(FixedChoices.messagesMeasureWindow + 1)
+    /// Past `FixedChoices.messagesMeasureOnMainLimit` (just over the limit, a typical 60-message
+    /// chat, and `FixedChoices.messagesMeasureWindow`), an arrival at the newest measures off the
+    /// main thread, shows above the composer, keeps the place on `.newest`, and does not jump the
+    /// first visible message row (lead ruling, 2026-12-13).
+    @Test(arguments: [FixedChoices.messagesMeasureOnMainLimit + 1, 60, FixedChoices.messagesMeasureWindow])
+    func anArrivalInAChatJustOverTheOnMainLimitMeasuresOffTheMainThread(count: Int) async throws {
+        let messages = history(count)
         let screen = try await open(messages)
         let controller = screen.controller
         try await settle(screen) {
@@ -2233,6 +2237,7 @@ import UIKit
             id: controller.rows[firstIndex].id,
             onScreen: try #require(controller.layout.frame(at: firstIndex)).minY - top
         )
+        let offsetBefore = screen.list.contentOffset.y
         let onBefore = controller.onMainMeasuresForTests
         let offBefore = controller.offMainMeasuresForTests
 
@@ -2241,61 +2246,76 @@ import UIKit
             id: MessagesFixtureModel.id(70_095), sender: sender, isOwn: false, text: "Coffee after?",
             date: try #require(messages.last?.date).addingTimeInterval(90)
         )
-        screen.model.replaceHistory(Array(messages.dropFirst()) + [theirs], in: conversation)
+        let slides = count >= MessagesFixtureModel.windowPage
+        let next = slides ? Array(messages.dropFirst()) + [theirs] : messages + [theirs]
+        screen.model.replaceHistory(next, in: conversation)
         try await settle(screen) {
             $0.controller.rows.last?.id.message == theirs.id && !$0.controller.measureInFlight
         }
-        #expect(controller.offMainMeasuresForTests == offBefore + 1, "arrival over the measure window did not measure off the main thread")
-        #expect(controller.onMainMeasuresForTests == onBefore, "arrival over the measure window measured on the main thread")
+        #expect(controller.offMainMeasuresForTests == offBefore + 1, "arrival past the on-main limit did not measure off the main thread")
+        #expect(controller.onMainMeasuresForTests == onBefore, "arrival past the on-main limit measured on the main thread")
         #expect(controller.lastContinuation > .zero, "off-main measure continuation did not run")
         #expect(shows(screen, theirs.id), "the arrival did not show: \(describe(screen))")
         #expect(controller.followsNewest, "the place did not stay .newest")
-        #expect(abs(screen.distanceFromEnd) < 0.5, "not at the newest message: \(describe(screen))")
+        let expectedOffset = max(0, controller.layout.contentHeight - screen.list.bounds.height)
+        #expect(abs(screen.list.contentOffset.y - expectedOffset) < 0.5, "not at the newest message: \(describe(screen))")
         let theirsIndex = try #require(controller.indexByMessage[theirs.id])
         let theirsHeight = try #require(controller.layout.frame(at: theirsIndex)?.height)
+        let expectedShift: CGFloat = slides ? -theirsHeight : -(screen.list.contentOffset.y - offsetBefore)
         let shift = try moved(screen, firstVisible)
-        #expect(abs(shift + theirsHeight) < 0.5, "the first visible message row jumped by \(shift + theirsHeight) pt: \(describe(screen))")
+        #expect(abs(shift - expectedShift) < 0.5, "the first visible message row jumped by \(shift - expectedShift) pt: \(describe(screen))")
     }
 
-    /// Companion to `anArrivalInAChatJustOverTheMeasureWindowMeasuresOffTheMainThread`: a chat of
-    /// exactly `FixedChoices.messagesMeasureWindow` messages measures an arrival on the main
-    /// thread, shows the row, stays on `.newest`, and does not jump.
-    @Test func anArrivalInAChatAtTheMeasureWindowMeasuresOnTheMainThread() async throws {
-        let messages = history(FixedChoices.messagesMeasureWindow)
-        let screen = try await open(messages)
-        let controller = screen.controller
-        try await settle(screen) {
-            !$0.controller.measureInFlight && $0.controller.indexByMessage[messages[0].id] != nil
+    /// Opening a chat measures its first rows (up to `FixedChoices.messagesMeasureWindow`) on the
+    /// main thread so the first frame is never blank; longer histories measure the rest off it.
+    @Test func theFirstRowsOnOpenMeasureOnTheMainThread() throws {
+        for count in [60, FixedChoices.messagesMeasureWindow + 60] {
+            let messages = history(count)
+            let model = MessagesFixtureModel(.standard, sendDelay: .seconds(600))
+            model.replaceHistory(messages, in: conversation)
+            let controller = ConversationViewController(conversation: conversation, model: model, host: PinHost())
+            let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: Self.phoneHeight - Self.keyboard))
+            window.rootViewController = controller
+            window.isHidden = false
+            controller.view.frame = window.bounds
+            controller.view.layoutIfNeeded()
+            defer { withExtendedLifetime(window) {} }
+
+            #expect(controller.onMainMeasuresForTests == 1, "n=\(count): opening did not measure the first rows on the main thread")
+            #expect(!controller.rows.isEmpty, "n=\(count): the first frame opened blank")
+            let newest = try #require(messages.last?.id)
+            #expect(controller.indexByMessage[newest] != nil, "n=\(count): the newest message did not show on the first frame")
+            if count <= FixedChoices.messagesMeasureWindow {
+                #expect(controller.offMainMeasuresForTests == 0, "n=\(count): opening within messagesMeasureWindow queued an off-main measure")
+                #expect(controller.indexByMessage[messages[0].id] != nil, "n=\(count): every message within messagesMeasureWindow should show on open")
+            } else {
+                #expect(controller.offMainMeasuresForTests == 1, "n=\(count): opening past messagesMeasureWindow did not queue the whole history off the main thread")
+                #expect(controller.indexByMessage.count == FixedChoices.messagesMeasureWindow, "n=\(count): the first rows did not measure messagesMeasureWindow messages")
+            }
         }
-        let top = screen.list.contentOffset.y
-        let firstIndex = try #require(controller.rows.indices.first {
-            controller.rows[$0].id.part == .message && (controller.layout.frame(at: $0)?.maxY ?? 0) > top
-        })
-        let firstVisible = (
-            id: controller.rows[firstIndex].id,
-            onScreen: try #require(controller.layout.frame(at: firstIndex)).minY - top
-        )
+    }
+
+    /// Sending in a 60-message chat while reading a little above the end measures off the main
+    /// thread (`FixedChoices.messagesMeasureOnMainLimit`), brings the sent bubble above the
+    /// composer, and follows the newest message.
+    @Test func aSendInASixtyMessageChatWhileReadingAboveShowsAndFollows() async throws {
+        let screen = try await open(history(60))
+        let controller = screen.controller
+        scroll(screen, toDistanceFromEnd: 200)
+        #expect(!controller.followsNewest, "reading above the end")
         let onBefore = controller.onMainMeasuresForTests
         let offBefore = controller.offMainMeasuresForTests
 
-        let sender = messages.last?.sender == sam ? ivy : sam
-        let theirs = ChatMessage(
-            id: MessagesFixtureModel.id(70_096), sender: sender, isOwn: false, text: "Coffee after?",
-            date: try #require(messages.last?.date).addingTimeInterval(90)
-        )
-        screen.model.replaceHistory(Array(messages.dropFirst()) + [theirs], in: conversation)
+        let id = try #require(send(screen, "See you at the bridge"))
         try await settle(screen) {
-            $0.controller.rows.last?.id.message == theirs.id && !$0.controller.measureInFlight
+            $0.controller.rows.last?.id.message == id && !$0.controller.measureInFlight
         }
-        #expect(controller.onMainMeasuresForTests == onBefore + 1, "arrival at the measure window did not measure on the main thread")
-        #expect(controller.offMainMeasuresForTests == offBefore, "arrival at the measure window measured off the main thread")
-        #expect(shows(screen, theirs.id), "the arrival did not show: \(describe(screen))")
-        #expect(controller.followsNewest, "the place did not stay .newest")
+        #expect(controller.offMainMeasuresForTests >= offBefore + 1, "send in a 60-message chat did not measure off the main thread")
+        #expect(controller.onMainMeasuresForTests == onBefore, "send in a 60-message chat measured on the main thread")
+        #expect(shows(screen, id), "the sent message did not show above the composer: \(describe(screen))")
+        #expect(controller.followsNewest, "the view did not follow the newest message after send")
         #expect(abs(screen.distanceFromEnd) < 0.5, "not at the newest message: \(describe(screen))")
-        let theirsIndex = try #require(controller.indexByMessage[theirs.id])
-        let theirsHeight = try #require(controller.layout.frame(at: theirsIndex)?.height)
-        let shift = try moved(screen, firstVisible)
-        #expect(abs(shift + theirsHeight) < 0.5, "the first visible message row jumped by \(shift + theirsHeight) pt: \(describe(screen))")
+        #expect(!controller.sendSignpostOpen, "messages.send is still open")
     }
 }
 

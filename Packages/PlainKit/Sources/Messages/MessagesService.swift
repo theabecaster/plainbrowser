@@ -720,16 +720,15 @@ public final class MessagesThread {
         withMutation(keyPath: \.messages) { change(&storedMessages) }
     }
 
-    /// The store's messages, then the sends' bubbles as they are now. In a short window, here at
-    /// once. In a long one, off the main actor: the window and what the screen makes of it
-    /// (`derive`) are made there, and the main actor puts them in place (Codex review on
-    /// 72a3e659d: a send copied the 3,000 messages, and the adapter walked them, on the main
-    /// actor; class A of the chat-send-scroll lane). The line is the screen's own
-    /// (`FixedChoices.messagesMeasureWindow`): below it, the screen measures on the main thread
-    /// too, and a send shows in the same turn as before.
+    /// The store's messages, then the sends' bubbles as they are now. Within
+    /// `FixedChoices.messagesMeasureOnMainLimit`, here at once; above it, off the main actor: the
+    /// window and what the screen makes of it (`derive`) are made there, and the main actor puts
+    /// them in place (Codex review on 72a3e659d: a send copied the 3,000 messages, and the adapter
+    /// walked them, on the main actor; class A of the chat-send-scroll lane). With limit 0, every
+    /// non-empty window runs off the main actor.
     private func showOptimistic() {
         guard optimistic != shownOptimistic else { return }
-        if storedMessages.count <= FixedChoices.messagesMeasureWindow {
+        if storedMessages.count <= FixedChoices.messagesMeasureOnMainLimit {
             messages = Array(storedMessages.prefix(storedCount)) + optimistic
             shownOptimistic = optimistic
             return
@@ -1146,11 +1145,11 @@ public final class MessagesThread {
                 }
                 if optimistic != optimisticBefore {
                     // A send (or its failure) since this read began: the bubbles the store has go,
-                    // the new one stays. A long window is made again off the main actor with it
-                    // (a send never makes the main actor copy it); a short one here.
+                    // the new one stays. Past `FixedChoices.messagesMeasureOnMainLimit`, made again
+                    // off the main actor with it (a send never makes the main actor copy the window).
                     let stored = Set(optimisticBefore.lazy.map(\.id)).subtracting(stillWaiting.lazy.map(\.id))
                     optimistic.removeAll { stored.contains($0.id) }
-                    if merged.count > FixedChoices.messagesMeasureWindow {
+                    if merged.count > FixedChoices.messagesMeasureOnMainLimit {
                         releaseOffMain((merged, output, previous, last))
                         continue
                     }

@@ -330,6 +330,7 @@ final class ChatMessageCell: UICollectionViewCell {
 
         guard case .bubble(_, let bubble) = layout.row else {
             coverHeld = false
+            coverPending = false
             moveID = nil
             endRevealClip()
             heldChrome = []
@@ -439,6 +440,11 @@ final class ChatMessageCell: UICollectionViewCell {
                 if !moving { coverView.frame = placed(frame) }
                 coverView.setGlyphShown(true)
                 holdContent()
+                // Hold the drawn outline until the off-main covered layout arrives and `beginCover`
+                // starts the close: the cancelled reveal's completion can fire first and must not
+                // snap `coverView.frame` out to `coveredInPlace`.
+                moveID = nil
+                coverPending = true
             }
             if !coverHeld {
                 coverView.frame = placed(frame)
@@ -649,8 +655,9 @@ final class ChatMessageCell: UICollectionViewCell {
     /// outline (`holdShapeForMove`) while the cover's tint lifts off in a short crossfade
     /// (`Motion.suggestionFade`, the two contents of one place). One motion, nothing after it.
     func beginReveal() {
-        guard hasCoverView, layout?.cover != nil, !coverPending else { return }
+        guard hasCoverView, layout?.cover != nil else { return }
         coverHeld = true
+        coverPending = false
         revealing = true
         holdChrome()
         // A cover still closing (Hide Again a moment ago) opens again from where it is drawn,

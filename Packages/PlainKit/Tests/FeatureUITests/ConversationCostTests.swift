@@ -127,8 +127,8 @@ import UIKit
         let change = Self.milliseconds(screen.controller.lastModelChange)
         let apply = Self.milliseconds(screen.controller.lastContinuation)
         let transfers = Self.milliseconds(screen.controller.lastTransfers)
-        // A short history is measured and shown inside the change; a long one shows later.
-        return (count > FixedChoices.messagesMeasureWindow ? change + apply : change) + transfers
+        // Histories within the on-main limit measure inside the change; everything above shows later.
+        return (count > FixedChoices.messagesMeasureOnMainLimit ? change + apply : change) + transfers
     }
 
     /// The shape the owner asked for (lead, 2026-12-10): a message that comes in costs the main
@@ -234,18 +234,18 @@ import UIKit
         }
     }
 
-    /// A mid-size history (180 messages, two pages read up and a third) is measured on the main
-    /// thread so a message, a send above all, shows in the same moment as the change
-    /// (`FixedChoices.messagesMeasureWindow`, 200). The same arrivals measured off the main thread
-    /// instead (a window of 60): the main thread's time, and how long until the row shows (from
-    /// the model's change, the observation's hop included). Printed for the choice's record.
+    /// Every arrival measures off the main thread (`FixedChoices.messagesMeasureOnMainLimit`, 0;
+    /// lead ruling, 2026-12-13: on-main only where it keeps the main thread <= 4 ms per arrival on
+    /// test Mac 1). Compares a mid-size history (180 messages, two pages read up and a third)
+    /// forced onto the main thread against the off-main default: the main thread's time, and how
+    /// long until the row shows (from the model's change, the observation's hop included).
     @Test func aMessageComingInMidHistoryOnOrOffTheMainThread() async throws {
         let count = 180
-        for (mode, window) in [("on", nil), ("off", 60)] as [(String, Int?)] {
+        for (mode, limit) in [("on", count), ("off", nil)] as [(String, Int?)] {
             let all = Self.history(count + 5)
             var shown = Array(all.prefix(count))
             let screen = try await open(shown)
-            screen.controller.measureWindowForTests = window
+            screen.controller.measureWindowForTests = limit
             var main: [Double] = [], visible: [Double] = []
             for step in 0..<5 {
                 shown = Array(shown.dropFirst()) + [all[count + step]]
@@ -255,7 +255,7 @@ import UIKit
                 let shownAt = try #require(screen.controller.lastShownAt)
                 visible.append(Self.milliseconds(shownAt - start))
                 let change = Self.milliseconds(screen.controller.lastModelChange)
-                let apply = window == nil ? 0 : Self.milliseconds(screen.controller.lastContinuation)
+                let apply = mode == "off" ? Self.milliseconds(screen.controller.lastContinuation) : 0
                 main.append(change + apply + Self.milliseconds(screen.controller.lastTransfers))
             }
             Self.report("mid.\(mode).main", count, main)

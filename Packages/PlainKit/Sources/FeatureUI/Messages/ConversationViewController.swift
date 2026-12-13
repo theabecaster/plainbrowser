@@ -283,8 +283,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     /// The piles of photos the rows last shown were measured open with (`runWaiting`'s reveal).
     private var shownExpanded: Set<UUID> = []
     #if DEBUG
-    /// Tests: plans for a long history (over `FixedChoices.messagesMeasureWindow` rows) worked out
-    /// on the main thread. None should be: they are made with the measure, off it.
+    /// Tests: plans for a history past `FixedChoices.messagesMeasureOnMainLimit` worked out on
+    /// the main thread after the first rows. None should be: they are made with the measure, off it.
     private(set) var longPlansMadeHereForTests = 0
     /// Tests: measures back from off the main thread that never showed, and why (`voided`: what
     /// may show changed; `replanned`: other rows showed since its plan; `stale`: a newer one
@@ -303,9 +303,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     private(set) var lastContinuation: Duration = .zero
     /// Tests: the main thread's time for the last look at uploads and downloads (`updateTransfers`).
     private(set) var lastTransfers: Duration = .zero
-    /// Tests: when the last rows were shown, and a measuring window other than
-    /// `FixedChoices.messagesMeasureWindow` (the cost of measuring a mid-size history off the
-    /// main thread instead of on it).
+    /// Tests: when the last rows were shown, and an override for
+    /// `FixedChoices.messagesMeasureOnMainLimit` (forcing arrivals onto or off the main thread
+    /// while keeping the first-rows window on open at `FixedChoices.messagesMeasureWindow`).
     private(set) var lastShownAt: ContinuousClock.Instant?
     var measureWindowForTests: Int?
     /// Tests: how many measures ran on the main thread vs off it (`measure`).
@@ -871,8 +871,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     }
 
     /// The messages this screen watches (sends under way, Retries, those that failed again), as a
-    /// history has them: found from its newest back, with the measure (off the main thread for a
-    /// long history; on it, a short one of at most `FixedChoices.messagesMeasureWindow`).
+    /// history has them: found from its newest back, with the measure (off the main thread past
+    /// `FixedChoices.messagesMeasureOnMainLimit`; on it for the first rows on open).
     nonisolated static func watched(_ ids: Set<UUID>, in messages: [ChatMessage]) -> [UUID: Watched] {
         guard !ids.isEmpty else { return [:] }
         var found: [UUID: Watched] = [:]
@@ -973,23 +973,22 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     /// The messages' column: the view's width, capped on a wide screen.
     var columnWidth: CGFloat { min(collectionView.bounds.width, CGFloat(FixedChoices.messagesColumnMaxWidth)) }
 
-    /// The longest history measured and planned on the main thread
-    /// (`FixedChoices.messagesMeasureWindow`, or a test's).
-    private var measureWindow: Int {
+    /// The longest history whose arrivals are measured and planned on the main thread
+    /// (`FixedChoices.messagesMeasureOnMainLimit`, or a test's override).
+    private var measureOnMainLimit: Int {
         #if DEBUG
         if let measureWindowForTests { return measureWindowForTests }
         #endif
-        return FixedChoices.messagesMeasureWindow
+        return FixedChoices.messagesMeasureOnMainLimit
     }
 
-    /// Whether rows may be measured and planned here, on the main thread: only when both what
-    /// shows now and what will show are short. A plan walks the old rows as well as the new, and
-    /// the measure's cache lets go of the old rows' layouts, so a long history on either side is
-    /// worked out off the main thread with the measure (lead, 2026-12-11, class A: back at the
-    /// newest message after reading 3,000 up, the cut to one page planned against the 3,000 rows
-    /// and freed their layouts here).
+    /// Whether an arrival or update may be measured and planned here, on the main thread: only
+    /// when both what shows now and what will show are within `measureOnMainLimit`. A plan walks
+    /// the old rows as well as the new, and the measure's cache lets go of the old rows' layouts,
+    /// so anything past the limit on either side is worked out off the main thread with the
+    /// measure (lead, 2026-12-11, class A; 2026-12-13: limit 0, so every arrival measures off it).
     private func worksHere(_ newMessages: Int) -> Bool {
-        newMessages <= measureWindow && indexByMessage.count <= measureWindow && rowsAfterMenuMessages <= measureWindow
+        newMessages <= measureOnMainLimit && indexByMessage.count <= measureOnMainLimit && rowsAfterMenuMessages <= measureOnMainLimit
     }
 
     /// The one place a history-sized value this screen holds is replaced (rows, messages, the
@@ -1013,26 +1012,39 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         let retrying = Set(self.retrying.keys), failedAgain = self.failedAgain
         let watchedIDs = sendsInFlight.union(retrying).union(failedAgain)
         let acceptName = acceptName
-        let window = measureWindow
+        let firstWindow = FixedChoices.messagesMeasureWindow
         let expanded = expandedStacks, editsShown = editsShown
-        if !hasShownFirstRows || worksHere(messages.count) {
+        if !hasShownFirstRows {
             #if DEBUG
             onMainMeasuresForTests += 1
             #endif
-            let recent = Array(messages.suffix(window))
+            let recent = Array(messages.suffix(firstWindow))
             let timeline = ChatTimeline(messages: recent, isGroup: group, now: now, retrying: retrying, failedAgain: failedAgain, acceptName: acceptName)
             apply(ChatMeasurer.measure(
                 timeline.rows, width: width, isGroup: group, fonts: fonts, expanded: expanded, editsShown: editsShown, cache: &measureCache
             ), expanded: expanded)
-            // The whole history measured here (a short one): no measure from before shows over it.
-            // The first rows of a long one are its newest window only: the whole one follows.
-            guard messages.count > window else {
+            // The first rows of a history longer than `messagesMeasureWindow` are its newest
+            // window only: the whole history follows off the main thread.
+            guard messages.count > firstWindow else {
                 shownGeneration = generation
                 if settleWatched(Self.watched(watchedIDs, in: messages)) {
                     measure(measuredMessages, width: measuredWidth)
                 }
                 return
             }
+        } else if worksHere(messages.count) {
+            #if DEBUG
+            onMainMeasuresForTests += 1
+            #endif
+            let timeline = ChatTimeline(messages: messages, isGroup: group, now: now, retrying: retrying, failedAgain: failedAgain, acceptName: acceptName)
+            apply(ChatMeasurer.measure(
+                timeline.rows, width: width, isGroup: group, fonts: fonts, expanded: expanded, editsShown: editsShown, cache: &measureCache
+            ), expanded: expanded)
+            shownGeneration = generation
+            if settleWatched(Self.watched(watchedIDs, in: messages)) {
+                measure(measuredMessages, width: measuredWidth)
+            }
+            return
         }
         // One at a time: a newer change measures when this one is back (`measureQueued`).
         guard !measureInFlight else {
@@ -1131,7 +1143,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     private func apply(_ new: [ChatRowLayout], expanded: Set<UUID> = []) {
         var plan = ChatRowsPlan.make(old: rows, new: new, basis: rowsVersion)
         #if DEBUG
-        if !worksHere(plan.indexByMessage.count) { longPlansMadeHereForTests += 1 }
+        if hasShownFirstRows, !worksHere(plan.indexByMessage.count) { longPlansMadeHereForTests += 1 }
         #endif
         plan.expanded = expanded
         apply(plan)

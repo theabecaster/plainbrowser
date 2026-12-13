@@ -16504,6 +16504,22 @@ and performant bad message scrolling shows bad quality right off the bat."
   to 1.29x in all nine cases over two runs (931a2b80c, 7443e3576). One history walk on the main thread (building 3,000
   messages' rows, 12 to 16 ms) is past the bound for every arrival and the cut; each case prints
   its walk and whether the bound would see it.
+- **Measure on the main thread: never for an arrival (lead, 2026-12-13).** An arriving message
+  measures on the main thread only for histories whose on-main measure keeps the main thread at or
+  under 4 ms per arrival on test Mac 1; everything above measures off it, keeping the visible
+  result unchanged (no jump, earlier pages under the finger, a send above the composer). Measured
+  on test Mac 1 at `9141cbd53`
+  (`ConversationCostTests.theMainThreadsCostOfMeasuringOnItByHistorySize`, median of 7 interleaved
+  arrivals, main-thread ms on vs off): 10: 5.39 vs 2.74, 20: 13.77 vs 8.17 (noisy), 30: 6.76 vs
+  3.62, 40: 6.80 vs 4.79, 50: 5.90 vs 3.37, 60: 5.44 vs 3.04, 80: 5.70 vs 3.15, 100: 5.86 vs
+  5.81, 120: 7.19 vs 3.61, 150: 7.35 vs 1.99, 180: 9.46 vs 3.63; time until the row shows (on vs
+  off): 10: 5.43/5.26, 60: 5.57/4.40, 120: 7.26/7.07, 180: 9.69/7.41 ms (within a frame either
+  way; earlier at `73ed6d045`, 180 messages: 9.89 ms main / 10.15 ms visible on vs 3.11 / 9.55
+  off). No history size keeps the on-main measure at or under 4 ms, so
+  `FixedChoices.messagesMeasureOnMainLimit` is 0: every arrival (and every non-empty optimistic
+  send window in `MessagesThread`) runs off the main thread, while
+  `FixedChoices.messagesMeasureWindow` (200) stays for the first rows on open so a chat never
+  opens blank.
 - **What may show: one version of a measure's inputs (lead, 2026-12-11, after six Codex rounds
   in a row found new holes).** A measure off the main thread takes the history as it shows and
   what it was told about it: the hidden visit, the covers, the Retries' state. Each of those had

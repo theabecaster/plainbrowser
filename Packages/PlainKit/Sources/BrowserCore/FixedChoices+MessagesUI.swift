@@ -109,9 +109,15 @@ extension FixedChoices {
     /// shows slid out of it (messages came in meanwhile): past that, the screen's anchor gives
     /// way to the oldest message read, so a burst never keeps the window reading.
     public static let messagesLeaseRereads = 2
-    /// How many messages are measured in one go off the main thread (`messages.md` §8: "windows
-    /// of about 200 messages").
+    /// How many newest messages the first rows measure on the main thread when a conversation
+    /// opens (`messages.md` §8: "windows of about 200 messages"), so a chat never opens blank;
+    /// longer histories measure whole off the main thread right after.
     public static let messagesMeasureWindow = 200
+    /// Largest history whose arrivals measure on the main thread (lead, 2026-12-13: <= 4 ms on
+    /// test Mac 1; mac1 at 9141cbd53, on vs off: 10: 5.39/2.74, 60: 5.44/3.04, 180: 9.46/3.63 ms),
+    /// so every arrival measures off the main thread; the first rows on open still measure on it,
+    /// `messagesMeasureWindow`.
+    public static let messagesMeasureOnMainLimit = 0
     /// A tap on a quote of a message older than what is loaded reads back this many pages
     /// (`MessagesThread.pageSize` each, about 600 messages) looking for it before it says the
     /// original is not available: weeks of a busy chat, without reading a whole history.

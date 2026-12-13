@@ -136,7 +136,9 @@ struct HiddenRevealCaptionTests {
         // A tenth of the speed: the 0.32 s close takes about 3 s.
         window.layer.speed = 0.1
         let open = try #require(cell(photo.id, controller)?.debugRevealOutline().content, "the photo shows")
+        let closeBefore = controller.coverMoveCount
         controller.endHiddenVisit("hideAgain")
+        try await until("the close starts") { controller.coverMoveCount > closeBefore }
         let closed = try #require(cell(photo.id, controller)?.layout?.cover, "the photo is covered")
         // A third of the way closed: well under way, far from its end.
         try await until("the cover is closing") {
@@ -146,6 +148,7 @@ struct HiddenRevealCaptionTests {
         let closing = try #require(cell(photo.id, controller)?.debugRevealOutline().cover, "the cover is closing")
         try #require(closing.height > closed.height + 20, "sampled mid-close: drawn \(closing), closed \(closed)")
         // The visit ended with Hide Again; a phone with no passcode shows at once.
+        let movesBefore = controller.coverMoveCount
         controller.hiddenVisit.confirm()
         controller.showHidden(photo.id)
 
@@ -157,7 +160,7 @@ struct HiddenRevealCaptionTests {
                 smallest = min(smallest, shape.height)
                 if samples.count < 12 { samples.append("\(shape)") }
             }
-            started = started || controller.coverMovesRunning > 0
+            started = started || controller.coverMoveCount > movesBefore
             if started, controller.coverMovesRunning == 0 { break }
             try await tick()
         }
@@ -181,6 +184,7 @@ struct HiddenRevealCaptionTests {
         controller.hiddenVisit.confirm()
         window.layer.speed = 0.1
         controller.showHidden(photo.id)
+        try await until("the reveal is under way") { cell(photo.id, controller)?.message?.isCovered == false && controller.coverMovesRunning > 0 }
         let before = try #require(cell(photo.id, controller)?.debugRevealOutline().content, "the reveal is under way")
         // A third of the way open: well under way, far from its end.
         try await until("the outline is opening") {
@@ -229,6 +233,7 @@ struct HiddenRevealCaptionTests {
         controller.hiddenVisit.confirm()
         window.layer.speed = 0.1
         controller.showHidden(photo.id)
+        try await until("the reveal is under way") { cell(photo.id, controller)?.message?.isCovered == false && controller.coverMovesRunning > 0 }
         let before = try #require(cell(photo.id, controller)?.debugRevealOutline().content, "the reveal is under way")
         try await until("the outline is opening") {
             guard let drawn = cell(photo.id, controller)?.debugRevealOutline().outline else { return false }
@@ -267,19 +272,21 @@ struct HiddenRevealCaptionTests {
         controller.hiddenVisit.confirm()
         window.layer.speed = 0.1
         controller.showHidden(photo.id)
+        try await until("the reveal is under way") { cell(photo.id, controller)?.message?.isCovered == false && controller.coverMovesRunning > 0 }
         let open = try #require(cell(photo.id, controller)?.debugRevealOutline().content, "the reveal is under way")
         try await until("the outline is a third open") {
             guard let drawn = cell(photo.id, controller)?.debugRevealOutline().outline else { return false }
             return drawn.height > open.height / 3 && drawn.height < open.height * 2 / 3
         }
         let opening = try #require(cell(photo.id, controller)?.debugRevealOutline().outline, "the outline is opening")
+        let movesBefore = controller.coverMoveCount
         controller.endHiddenVisit("hideAgain")
 
         var largest: CGFloat = 0, started = false
         let clock = ContinuousClock(), end = clock.now.advanced(by: .seconds(30))
         while clock.now < end {
             if let cover = cell(photo.id, controller)?.debugRevealOutline().cover { largest = max(largest, cover.height) }
-            started = started || controller.coverMovesRunning > 0
+            started = started || controller.coverMoveCount > movesBefore
             if started, controller.coverMovesRunning == 0 { break }
             try await tick()
         }

@@ -2025,9 +2025,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         endSendIntervalIfShown()
         let shift = collectionView.contentOffset.y - before
         let cells = collectionView.visibleCells
-        let interval = Signposts.signposter.beginInterval(Signposts.messagesTypingBubble, "in")
         #if DEBUG
         if animationsOffForTests {
+            let interval = Signposts.signposter.beginInterval(Signposts.messagesTypingBubble, "in")
             UIView.performWithoutAnimation {
                 for cell in cells { cell.transform = .identity }
                 typingView.alpha = 1
@@ -2047,6 +2047,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             typingView.transform = CGAffineTransform(translationX: 0, y: shift)
             typingView.bubbleView.transform = typingView.foldedTransform()
         }
+        let interval = Signposts.signposter.beginInterval(Signposts.messagesTypingBubble, "in")
         Motion.animate(spring: Motion.contentSpring) {
             for cell in cells { cell.transform = .identity }
             self.typingView.alpha = 1

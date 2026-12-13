@@ -16395,3 +16395,28 @@ plainly named set per test slot on each Mac instead.
 - **Why:** deleting other phones' records from iCloud could remove live devices after restarts,
   clock skew or cache purges (found across review rounds on this lane).
 - **Cost:** dead `Device` records stay in iCloud, a few KB each, and are never shown.
+
+## Search sheet: rows scroll, Messages beside the field on an empty tab (owner, 2026-12-13)
+
+Replaces the "whole rows only" rule on the search sheet:
+
+- **Chosen (scrolling rows):** the rows sit in a vertical `UIScrollView` (`SearchRowsScrollView`,
+  `keyboardDismissMode = .none` so the rows scroll above the keyboard while the keyboard stays,
+  `delaysContentTouches = false`, cancelling touches on `SuggestionRow` controls) under the
+  fixed favorites strip and Browse for Me row, so every suggestion (up to `maxRows`) is laid out and
+  reachable. Pull-down-to-close (`.sheet` only) only begins at the top of the rows (with
+  `rowsScroll.panGestureRecognizer.require(toFail: pan)`), leaving rows fade in the scroll view's
+  content coordinates, and keystrokes reset `contentOffset` to the top without animation only when
+  the top row changes identity. Scrolling emits `Signposts.suggestionsScroll` once per drag begin.
+- **Why:** with "whole rows only" hiding rows cut by the keyboard, the owner saw only about three
+  suggestions while typing and could not reach the rest.
+- **Chosen (Messages in search):** `ControlRules.messagesInSearch` shows a 44 pt Messages button
+  (`search.messages`, reusing `BarButton`'s glyph, selected face, unread dot and VoiceOver face) at
+  the open field's trailing end inside the card (between the field and Cancel in `.dropdown`, using
+  trailing room only so the top-bar pill never resizes; Cancel hides first if both do not fit, then
+  Messages if it alone does not fit) on an empty tab while focused, decided once when the sheet
+  opens (including cold launch before `startSession` with no placeholder) and fading with the
+  sheet's progress. Tapping it closes the search sheet first (`dismissSearchSheet(.messages)`) and
+  opens Messages through `messagesEntryTapped(source: "search", cause: .user)`.
+- **Why:** on an empty tab with the keyboard up the bar is hidden under the keyboard, leaving
+  Messages unreachable from the start screen.

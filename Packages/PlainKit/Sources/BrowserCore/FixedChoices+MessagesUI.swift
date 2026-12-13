@@ -63,6 +63,12 @@ extension FixedChoices {
     /// About a line and its footer, so a finger that stops a hair short of the end still follows,
     /// and a person reading the message before the last does not have it pulled away.
     public static let messagesFollowDistance = 60.0
+    /// Upward movement during a drag up to this many points counts as a still press rather than a
+    /// scroll away from the newest message: a resting thumb jitters a few points, so the chat keeps
+    /// following through it; past this, the person meant to scroll up and the history rests where
+    /// they let go, even within `messagesFollowDistance` of the end. Around UIKit's own pan slop,
+    /// so a drag the scroll view recognizes as one is honoured.
+    public static let messagesDragSlop = 8.0
     /// The @ suggestions order members by who wrote last among this many of the newest messages:
     /// two pages, enough for any active group's recent voices, and a member who never wrote does
     /// not make a 3,000-message history be walked to its start on every message that comes in.

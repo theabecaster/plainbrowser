@@ -218,12 +218,14 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         var coasting = false
     }
     private struct Drag {
-        /// Whether the view followed when the drag began, the row that was last then and how far
-        /// its bottom was under the view's: let go with that row back within the follow distance
-        /// of where it was (whatever came in below or left meanwhile), the view follows again.
+        /// Whether the view followed when the drag began, the row that was last then, how far its
+        /// top was under the view's bottom (`under`), and the view's distance from the resting end
+        /// then (`startDistance`, fallback if that row is gone by the release): `decidePlace`
+        /// measures how far the drag moved away from the end against these.
         var followed: Bool
         var lastRow: ChatTimeline.RowID?
         var under: CGFloat
+        var startDistance: CGFloat
         /// The user sent during the drag: the release follows, to it.
         var sent: UUID?
         /// The newest message that came in below during the drag: a release that follows keeps it
@@ -2545,9 +2547,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         releaseIfOver()
     }
 
-    /// The hold as it begins: where the newest row stands now (`decidePlace`).
+    /// The hold as it begins: where the newest row and the resting end stand now (`decidePlace`).
     private func newDrag(followed: Bool) -> Drag {
-        var drag = Drag(followed: followed, lastRow: rows.last?.id, under: 0)
+        var drag = Drag(followed: followed, lastRow: rows.last?.id, under: 0, startDistance: scrollableDistanceFromEnd)
         drag.under = lastRowUnder(drag) ?? 0
         return drag
     }
@@ -2690,10 +2692,12 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         release(held)
     }
 
-    /// The person let the history go: where it rests decides the place. A move asked for under the
-    /// finger (a tap's jump, a grid) is their newest wish and runs first; otherwise, resting near
-    /// the end, the view settles on the newest message (what came in under the finger shows whole
-    /// over the composer); then what waited runs (`runWaiting`).
+    /// The person let the history go: where it rests decides the place (`decidePlace`). A move
+    /// asked for under the finger (a tap's jump, a grid) is their newest wish and runs first;
+    /// otherwise, when `decidePlace` leaves the view following, it glides to the newest message
+    /// (what came in under the finger shows whole over the composer), while a drag that moved away
+    /// past `FixedChoices.messagesDragSlop` rests where it was let go; then what waited runs
+    /// (`runWaiting`).
     private func release(_ held: Hold) {
         hold = nil
         thawRowMotion()
@@ -2716,16 +2720,26 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         runWaiting()
     }
 
-    /// Where a drag that is over leaves the place. Let go where the view followed when it began
-    /// (the row that was last then about as far under the view's bottom: what came in below
-    /// meanwhile, or left, does not count), or after a send during it: the view follows, to the
-    /// newest that came in, the send, or what it kept in sight before. Elsewhere at the end it
-    /// follows the end.
+    /// Where a drag that is over leaves the place. A send during the drag keeps following, to it.
+    /// Otherwise, upward movement away from the end of no more than `FixedChoices.messagesDragSlop`
+    /// counts as a still press (a resting thumb's jitter): a drag that started following keeps
+    /// following, to the newest that came in, the send, or what it kept in sight before. Past the
+    /// slop away from the end, the release rests where it was let go (`.reading`), even within
+    /// `FixedChoices.messagesFollowDistance` of the end. A drag that started reading and moved
+    /// toward the end (or stayed within the slop) follows if it rests near the end (`isNearEnd`).
     private func decidePlace(after drag: Drag) {
-        let back = drag.followed && lastRowUnder(drag).map { abs($0 - drag.under) < CGFloat(FixedChoices.messagesFollowDistance) } == true
-        if drag.sent != nil || back {
+        // Measure travel against the row that was last when the drag began (`lastRowUnder` minus
+        // `drag.under`, in points, positive when scrolled up toward older messages): arrivals or
+        // the typing bubble below leave that row's top unchanged, and rows coming or leaving above
+        // shift that row and the anchored offset equally, so neither reads as a drag. Fall back to
+        // the resting-end distance change only if that row is gone (deleted or evicted).
+        let away = lastRowUnder(drag).map { $0 - drag.under } ?? (scrollableDistanceFromEnd - drag.startDistance)
+        let slop = CGFloat(FixedChoices.messagesDragSlop)
+        if drag.sent != nil || (drag.followed && away <= slop) {
             let kept: UUID? = if case .newest(let shown) = place { shown } else { nil }
             place = .newest(shown: drag.newest ?? drag.sent ?? kept)
+        } else if away > slop {
+            place = .reading
         } else {
             place = isNearEnd ? .newest(shown: nil) : .reading
         }
@@ -2889,14 +2903,22 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         layout.contentHeight - collectionView.contentOffset.y - collectionView.bounds.height
     }
 
+    /// How far the scroll offset sits above the resting end of the history (0 for a history
+    /// shorter than the view at offset 0): matches `distanceFromEnd` once the history fills the
+    /// view, without treating a short history growing as movement away from the end.
+    private var scrollableDistanceFromEnd: CGFloat {
+        max(0, layout.contentHeight - collectionView.bounds.height) - collectionView.contentOffset.y
+    }
+
     private var isNearEnd: Bool { distanceFromEnd < CGFloat(FixedChoices.messagesFollowDistance) }
 
-    /// How far the bottom of the row that was last when the drag began is under the view's bottom
-    /// (nil once it is gone).
+    /// How far the top of the row that was last when the drag began is under the view's bottom
+    /// (nil once it is gone). Measured from `minY` rather than `maxY` so a reaction, edit, footer
+    /// or seen-face strip changing that row's height under the finger never reads as a scroll.
     private func lastRowUnder(_ drag: Drag) -> CGFloat? {
         guard let lastRow = drag.lastRow, lastRow.part == .message, let index = indexByMessage[lastRow.message],
               let frame = layout.frame(at: index) else { return nil }
-        return frame.maxY - (collectionView.contentOffset.y + collectionView.bounds.height)
+        return frame.minY - (collectionView.contentOffset.y + collectionView.bounds.height)
     }
 
     /// Where the view stands while it follows the newest message: the end, or the shown message's

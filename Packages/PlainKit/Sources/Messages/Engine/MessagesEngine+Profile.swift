@@ -47,17 +47,16 @@ extension MessagesEngine {
             profilePhotoReadFailuresRemaining -= 1
             return .unreadable
         }
-        do {
-            let data = try Data(contentsOf: url)
+        switch FileRead.bytes(at: url) {
+        case .present(let data):
             s.profilePhoto = data
             s.profilePhotoLoaded = true
             return .loaded(data)
-        } catch {
-            if Self.isNoSuchFile(error) {
-                s.profilePhoto = nil
-                s.profilePhotoLoaded = true
-                return .absent
-            }
+        case .absent:
+            s.profilePhoto = nil
+            s.profilePhotoLoaded = true
+            return .absent
+        case .unreadable:
             return .unreadable
         }
     }
@@ -90,18 +89,33 @@ extension MessagesEngine {
     }
 
     /// Removes `profile-photo.jpg` only when `current.key == expected` (erase path, design §5, A5).
-    /// Returns true when the file is absent afterwards.
+    /// Attempts removal directly (only a missing-file error counts as already removed) and
+    /// verifies absence through `FileRead.stat` (round 12). Returns true when absent afterwards.
     @discardableResult
     func removeProfilePhotoFile(expected: SessionKey) -> Bool {
         guard current.key == expected else { return false }
+        guard let url = ownPhotoURL else {
+            current.profilePhoto = nil
+            current.profilePhotoLoaded = true
+            return true
+        }
+        if profilePhotoRemoveFails {
+            if case .absent = FileRead.stat(at: url) {
+                current.profilePhoto = nil
+                current.profilePhotoLoaded = true
+                return true
+            }
+            return false
+        }
+        do {
+            try FileRead.removeIfPresent(at: url)
+        } catch {
+            return false
+        }
+        guard case .absent = FileRead.stat(at: url) else { return false }
         current.profilePhoto = nil
         current.profilePhotoLoaded = true
-        guard let url = ownPhotoURL else { return true }
-        if FileManager.default.fileExists(atPath: url.path) {
-            if profilePhotoRemoveFails { return false }
-            try? FileManager.default.removeItem(at: url)
-        }
-        return !FileManager.default.fileExists(atPath: url.path)
+        return true
     }
 
     var currentProfile: MessagesProfile {

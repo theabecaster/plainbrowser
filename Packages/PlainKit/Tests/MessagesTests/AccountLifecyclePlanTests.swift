@@ -1134,6 +1134,66 @@ import Testing
         })
     }
 
+    @Test(.timeLimit(.minutes(2)))
+    func unreadableLocalFilesBlockOpenEraseAndAdoptionWithoutClearingDebt() {
+        // Round 12 (A5): unreadable presence checks on store files or `profile-photo.jpg` must
+        // keep erase debt (`isLocallyErased == false`, `hasPendingFolderErase == true`), must NOT
+        // classify as ownerless or plan `.erase`/`.confirmLocalErased`, and must block adoption
+        // and destructive transitions with `.fail(.unreadableState)`.
+        for unreadableFiles in [
+            AccountLifecycle.LocalFiles(storeFilesUnreadable: true),
+            AccountLifecycle.LocalFiles(profilePhotoUnreadable: true),
+        ] {
+            let signedOut = AccountLifecycle.State(
+                session: nil,
+                pendingDeletes: [Self.a: .init(scope: .wholeVault, localErased: false, secretsDeleted: true)],
+                pendingFolderErase: true,
+                localFiles: unreadableFiles,
+                sessionEpoch: 2
+            )
+            #expect(!AccountLifecycle.hasOwnerlessLocalFiles(in: signedOut))
+            #expect(AccountLifecycle.hasPendingFolderErase(in: signedOut))
+            #expect(!AccountLifecycle.isLocallyErased(
+                for: Self.a,
+                record: .init(scope: .wholeVault, localErased: false, secretsDeleted: true),
+                in: signedOut
+            ))
+            #expect(AccountLifecycle.owed(signedOut).isEmpty)
+            #expect(
+                AccountLifecycle.plan(signedOut, .signIn(account: Self.b, tokenID: Self.t2))
+                    == [.init(.fail(.unreadableState), onFailure: .abort)]
+            )
+            #expect(
+                AccountLifecycle.plan(signedOut, .confirmSwitch(to: Self.b, tokenID: Self.t2))
+                    == [.init(.fail(.unreadableState), onFailure: .abort)]
+            )
+
+            let signedIn = AccountLifecycle.State(
+                session: .init(account: Self.a, tokenID: Self.t1, invalid: false, fileNamesSessionItem: true),
+                sessionItemTokenID: Self.t1,
+                localFiles: unreadableFiles,
+                sessionEpoch: 2
+            )
+            #expect(AccountLifecycle.hasPendingFolderErase(in: signedIn))
+            #expect(
+                AccountLifecycle.plan(signedIn, .signOut)
+                    == [.init(.fail(.unreadableState), onFailure: .abort)]
+            )
+            #expect(
+                AccountLifecycle.plan(signedIn, .endLocal)
+                    == [.init(.fail(.unreadableState), onFailure: .abort)]
+            )
+            #expect(
+                AccountLifecycle.plan(signedIn, .deleteAccount(account: Self.a, askedGeneration: 2))
+                    == [.init(.fail(.unreadableState), onFailure: .abort)]
+            )
+            #expect(
+                AccountLifecycle.plan(signedIn, .signOutConfirmed(tokenID: Self.t1, word: nil))
+                    == [.init(.fail(.unreadableState), onFailure: .abort)]
+            )
+        }
+    }
+
     @Test func startWithAccountOnlyDebtAndOtherAccountsProofNeverWipesVault() {
         // B is signed in with a kept proof `t3`; A has account-only secret debt after A's vault
         // entry was already removed. `owed` plans only `.deleteEverything(A, .accountOnly)` and

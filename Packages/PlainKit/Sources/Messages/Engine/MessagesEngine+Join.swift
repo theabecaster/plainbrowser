@@ -713,19 +713,19 @@ extension MessagesEngine {
         guard let url = forgetJoinedKeyURL else { return joinedToForgetInMemory }
         // Read, never asked whether it exists: a folder that cannot be searched says "no file",
         // and only a file that surely is not there means no notes (review final32).
-        let data: Data
-        do { data = try Data(contentsOf: url) } catch let error as CocoaError where error.code == .fileReadNoSuchFile { return [] }
-        guard let text = String(data: data, encoding: .utf8) else { throw CocoaError(.fileReadCorruptFile) }
-        return Set(text.split(separator: "\n").map(String.init))
+        return try FileRead.read(at: url) { data -> Set<String> in
+            guard let text = String(data: data, encoding: .utf8) else { throw CocoaError(.fileReadCorruptFile) }
+            return Set(text.split(separator: "\n").map(String.init))
+        }.valueOrAbsent() ?? []
     }
 
-    private func writeJoinedKeysToForget(_ accounts: Set<String>) throws {
+    func writeJoinedKeysToForget(_ accounts: Set<String>) throws {
         guard let url = forgetJoinedKeyURL else {
             joinedToForgetInMemory = accounts
             return
         }
         if accounts.isEmpty {
-            if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.removeItem(at: url) }
+            try FileRead.removeIfPresent(at: url)
             return
         }
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -999,15 +999,10 @@ extension MessagesEngine {
             throw CocoaError(.fileReadUnknown)
         }
         guard let url = forgetLocalKeyURL else { return [] }
-        let data: Data
-        do {
-            data = try Data(contentsOf: url)
-        } catch {
-            if Self.isNoSuchFile(error) { return [] }
-            throw error
-        }
-        guard let text = String(data: data, encoding: .utf8) else { throw CocoaError(.fileReadCorruptFile) }
-        return text.split(separator: "\n").compactMap { Hex.decode(String($0)).flatMap(ID16.init) }
+        return try FileRead.read(at: url) { data -> [ID16] in
+            guard let text = String(data: data, encoding: .utf8) else { throw CocoaError(.fileReadCorruptFile) }
+            return text.split(separator: "\n").compactMap { Hex.decode(String($0)).flatMap(ID16.init) }
+        }.valueOrAbsent() ?? []
     }
 
     /// The accounts whose keys wait here for a sign-out to reach the server.

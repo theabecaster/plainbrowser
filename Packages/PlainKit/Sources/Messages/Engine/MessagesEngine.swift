@@ -259,6 +259,7 @@ actor MessagesEngine: MessagesBackend {
         storeOpenUnreadable = false
         pendingDeletesUnreadable = false
         pendingFolderEraseUnreadable = false
+        localFilesUnreadable = false
         Self.$bound.withValue(new.key) {
             for conversation in shownTyping { emit(.typing(conversationID: conversation.uuidString, people: [])) }
             if new.joins.code != oldJoinCode { emit(.joinCode(new.joins.code)) }
@@ -1036,6 +1037,10 @@ actor MessagesEngine: MessagesBackend {
     /// True when `readPendingFolderErase()` threw at boot: folder-erase state is unknown, so boot
     /// stays blocked in `.loading` (never `.signedOut`) and `reconcileSessionItem()` retries.
     var pendingFolderEraseUnreadable = false
+    /// True when checking local store/attachments/photo presence failed at boot: folder state is
+    /// unknown, so boot stays blocked in `.loading` (never `.signedOut` or ownerless erase) and
+    /// `reconcileSessionItem()` retries (round 12, A5).
+    var localFilesUnreadable = false
     /// In-flight `reconcileSessionItem` task so concurrent callers share one reconciliation pass.
     var reconcileTask: Task<Void, Never>?
     /// The `(account, sessionKey)` last erased by a `deleteAccountKey: true` erase, so
@@ -1363,7 +1368,7 @@ actor MessagesEngine: MessagesBackend {
     var accountState: MessagesAccountState {
         guard booted else { return .loading }
         if updateRequired { return .updateRequired }
-        if sessionFileUnreadable || pendingDeletesUnreadable || pendingFolderEraseUnreadable { return .loading }
+        if sessionFileUnreadable || pendingDeletesUnreadable || pendingFolderEraseUnreadable || localFilesUnreadable { return .loading }
         guard let session else { return .signedOut }
         if cachedPendingFolderErase { return .signedOut }
         if let account = ID16(uuidString: session.accountID),
@@ -1436,16 +1441,27 @@ actor MessagesEngine: MessagesBackend {
     }
 
     /// Removes `session.json` and clears `memorySession` only when `current.key == expected`.
-    /// Returns true when the file is absent afterwards (design §5 [r1], §13 [r30]).
+    /// Attempts removal directly (only a missing-file error counts as already removed) and
+    /// verifies absence through `FileRead.stat` (design §5 [r1], §13 [r30], round 12).
     @discardableResult
     func removeSessionFile(expected: SessionKey) -> Bool {
         guard current.key == expected else { return false }
         if let sessionURL {
-            if FileManager.default.fileExists(atPath: sessionURL.path) {
-                if sessionFileRemoveFails { return false }
-                try? FileManager.default.removeItem(at: sessionURL)
+            if sessionFileRemoveFails {
+                switch FileRead.stat(at: sessionURL) {
+                case .absent:
+                    memorySession = nil
+                    return true
+                case .present, .unreadable:
+                    return false
+                }
             }
-            if FileManager.default.fileExists(atPath: sessionURL.path) { return false }
+            do {
+                try FileRead.removeIfPresent(at: sessionURL)
+            } catch {
+                return false
+            }
+            guard case .absent = FileRead.stat(at: sessionURL) else { return false }
             memorySession = nil
             return true
         }
@@ -1465,17 +1481,7 @@ actor MessagesEngine: MessagesBackend {
     }
 
     static func isNoSuchFile(_ error: any Error) -> Bool {
-        let nsError = error as NSError
-        if nsError.domain == NSCocoaErrorDomain && nsError.code == NSFileReadNoSuchFileError {
-            return true
-        }
-        if nsError.domain == NSPOSIXErrorDomain && nsError.code == Int(POSIXErrorCode.ENOENT.rawValue) {
-            return true
-        }
-        if let underlying = nsError.userInfo[NSUnderlyingErrorKey] as? NSError {
-            return isNoSuchFile(underlying)
-        }
-        return false
+        FileRead.isNoSuchFile(error)
     }
 
     /// Reads and decodes `session.json` (or `memorySession` when there is no folder), returning
@@ -1494,23 +1500,26 @@ actor MessagesEngine: MessagesBackend {
             }
             return .loaded(decoded)
         }
-        let data: Data
-        do {
-            data = try Data(contentsOf: sessionURL)
-        } catch {
-            return Self.isNoSuchFile(error) ? .absent : .unreadable
-        }
-        guard let decoded = try? JSONDecoder().decode(StoredSession.self, from: data),
-              ID16(uuidString: decoded.accountID) != nil
-        else {
+        switch FileRead.read(at: sessionURL, decode: { data -> StoredSession in
+            let decoded = try JSONDecoder().decode(StoredSession.self, from: data)
+            guard ID16(uuidString: decoded.accountID) != nil else {
+                throw CocoaError(.fileReadCorruptFile)
+            }
+            return decoded
+        }) {
+        case .absent:
+            return .absent
+        case .present(let decoded):
+            return .loaded(decoded)
+        case .unreadable:
             return .unreadable
         }
-        return .loaded(decoded)
     }
 
     /// Inspects Messages' folder for `session.json`, store files (`messages.sqlite`, sidecars,
-    /// `Attachments`), and `profile-photo.jpg` so `AccountLifecycle.owed` and `.erase` verify
-    /// complete folder absence (design §13 [r30, r31], A5, R4-C1/A1).
+    /// `Attachments`), and `profile-photo.jpg` via `FileRead.stat` so `AccountLifecycle.owed` and
+    /// `.erase` verify complete folder absence and fail closed on unreadable paths
+    /// (design §13 [r30, r31], A5, R4-C1/A1, round 12).
     func localFilesState(sessionFileRead: SessionFileRead? = nil) -> AccountLifecycle.LocalFiles {
         let read = sessionFileRead ?? readSessionFile()
         let sessionFilePresent: Bool
@@ -1527,20 +1536,39 @@ actor MessagesEngine: MessagesBackend {
             sessionFilePresent = true
             sessionFileAccount = nil
         }
-        let storeFilesPresent: Bool
+        var storeFilesPresent = false
+        var storeFilesUnreadable = false
         if let directory = config.directory {
-            storeFilesPresent = Self.storeFileNames.contains {
-                FileManager.default.fileExists(atPath: directory.appending(path: $0).path)
+            for name in Self.storeFileNames {
+                switch FileRead.stat(at: directory.appending(path: name)) {
+                case .present:
+                    storeFilesPresent = true
+                case .absent:
+                    break
+                case .unreadable:
+                    storeFilesUnreadable = true
+                }
             }
-        } else {
-            storeFilesPresent = false
         }
-        let profilePhotoPresent = ownPhotoURL.map { FileManager.default.fileExists(atPath: $0.path) } ?? false
+        var profilePhotoPresent = false
+        var profilePhotoUnreadable = false
+        if let photoURL = ownPhotoURL {
+            switch FileRead.stat(at: photoURL) {
+            case .present:
+                profilePhotoPresent = true
+            case .absent:
+                break
+            case .unreadable:
+                profilePhotoUnreadable = true
+            }
+        }
         return AccountLifecycle.LocalFiles(
             sessionFilePresent: sessionFilePresent,
             sessionFileAccount: sessionFileAccount,
             storeFilesPresent: storeFilesPresent,
-            profilePhotoPresent: profilePhotoPresent
+            profilePhotoPresent: profilePhotoPresent,
+            storeFilesUnreadable: storeFilesUnreadable,
+            profilePhotoUnreadable: profilePhotoUnreadable
         )
     }
 
@@ -1599,9 +1627,16 @@ actor MessagesEngine: MessagesBackend {
             sessionFileUnreadable = false
             // Treat ownerless Messages files (profile-photo.jpg, store, attachments with verified
             // absent session file) as an owed folder erase at boot so adoption and store open
-            // verify clearance (C4/A4, R4-C1/A1).
-            if localFilesState(sessionFileRead: .absent).anyPresent {
-                cachedPendingFolderErase = true
+            // verify clearance (C4/A4, R4-C1/A1). If presence checks fail, keep state unknown
+            // rather than classifying as ownerless or clear (round 12, A5).
+            let files = localFilesState(sessionFileRead: .absent)
+            if files.anyUnreadable {
+                localFilesUnreadable = true
+            } else {
+                localFilesUnreadable = false
+                if files.anyPresent {
+                    cachedPendingFolderErase = true
+                }
             }
         case .unreadable:
             // Unknown ownership: never classify as ownerless or plan an erase; block store open
@@ -1615,7 +1650,7 @@ actor MessagesEngine: MessagesBackend {
         } ?? false
         endNotice = (
             pendingDelete || cachedPendingFolderErase || sessionFileUnreadable
-                || pendingDeletesUnreadable || pendingFolderEraseUnreadable
+                || pendingDeletesUnreadable || pendingFolderEraseUnreadable || localFilesUnreadable
         ) ? nil : current.stored?.ended
         if let hook = bootBeforeStoreOpenHookForTest { await hook() }
         await reconcileSessionItem(duringBoot: true)
@@ -1634,6 +1669,7 @@ actor MessagesEngine: MessagesBackend {
         }
         guard duringBoot || sessionFileUnreadable || sessionItemUnreadable || deviceKeyUnreadable
             || storeOpenUnreadable || pendingDeletesUnreadable || pendingFolderEraseUnreadable
+            || localFilesUnreadable
         else { return }
         let task = MessagesEngine.$bound.withValue(nil) {
             LifecycleGateContext.$heldEngines.withValue([]) {
@@ -1648,6 +1684,7 @@ actor MessagesEngine: MessagesBackend {
     private func performReconcileSessionItem(duringBoot: Bool) async {
         let wasUnreadable = sessionFileUnreadable || sessionItemUnreadable || deviceKeyUnreadable
             || storeOpenUnreadable || pendingDeletesUnreadable || pendingFolderEraseUnreadable
+            || localFilesUnreadable
         let startKey = current.key
         if sessionFileUnreadable {
             guard !duringBoot else { return }
@@ -1657,7 +1694,13 @@ actor MessagesEngine: MessagesBackend {
             case .absent:
                 sessionFileUnreadable = false
                 current.stored = nil
-                if localFilesState(sessionFileRead: .absent).anyPresent {
+                let files = localFilesState(sessionFileRead: .absent)
+                if files.anyUnreadable {
+                    localFilesUnreadable = true
+                    return
+                }
+                localFilesUnreadable = false
+                if files.anyPresent {
                     cachedPendingFolderErase = true
                 }
             case .loaded(let stored):
@@ -1667,7 +1710,7 @@ actor MessagesEngine: MessagesBackend {
                     if let record = cachedPendingDeletes[$0] { return !(record.scope == .accountOnly && record.localErased) }
                     return false
                 } ?? false
-                endNotice = (pendingDelete || cachedPendingFolderErase || pendingDeletesUnreadable || pendingFolderEraseUnreadable) ? nil : stored.ended
+                endNotice = (pendingDelete || cachedPendingFolderErase || pendingDeletesUnreadable || pendingFolderEraseUnreadable || localFilesUnreadable) ? nil : stored.ended
             }
         }
         if pendingDeletesUnreadable {
@@ -1684,10 +1727,31 @@ actor MessagesEngine: MessagesBackend {
             do {
                 let markerPresent = try readPendingFolderErase()
                 pendingFolderEraseUnreadable = false
-                cachedPendingFolderErase = markerPresent
-                    || (current.stored == nil && !sessionFileUnreadable && localFilesState(sessionFileRead: .absent).anyPresent)
+                if current.stored == nil, !sessionFileUnreadable {
+                    let files = localFilesState(sessionFileRead: .absent)
+                    if files.anyUnreadable {
+                        localFilesUnreadable = true
+                        cachedPendingFolderErase = markerPresent
+                        return
+                    }
+                    localFilesUnreadable = false
+                    cachedPendingFolderErase = markerPresent || files.anyPresent
+                } else {
+                    cachedPendingFolderErase = markerPresent
+                }
             } catch {
                 return
+            }
+        }
+        if localFilesUnreadable {
+            guard !duringBoot else { return }
+            let files = localFilesState(sessionFileRead: current.stored == nil ? .absent : nil)
+            if files.anyUnreadable {
+                return
+            }
+            localFilesUnreadable = false
+            if current.stored == nil, !sessionFileUnreadable, files.anyPresent {
+                cachedPendingFolderErase = true
             }
         }
         if wasUnreadable, let stored = current.stored {
@@ -1914,16 +1978,22 @@ actor MessagesEngine: MessagesBackend {
     func removeStoreFiles(expected: SessionKey) -> Bool {
         guard current.key == expected else { return false }
         guard let directory = config.directory else { return true }
-        let names = Self.storeFileNames
-        let present = names.contains { FileManager.default.fileExists(atPath: directory.appending(path: $0).path) }
-        if present, storeFileRemoveFails { return false }
-        for name in names {
-            let url = directory.appending(path: name)
-            if FileManager.default.fileExists(atPath: url.path) {
-                try? FileManager.default.removeItem(at: url)
+        let urls = Self.storeFileNames.map { directory.appending(path: $0) }
+        if storeFileRemoveFails {
+            return urls.allSatisfy {
+                if case .absent = FileRead.stat(at: $0) { true } else { false }
             }
         }
-        return names.allSatisfy { !FileManager.default.fileExists(atPath: directory.appending(path: $0).path) }
+        for url in urls {
+            do {
+                try FileRead.removeIfPresent(at: url)
+            } catch {
+                return false
+            }
+        }
+        return urls.allSatisfy {
+            if case .absent = FileRead.stat(at: $0) { true } else { false }
+        }
     }
 
     // MARK: Lifecycle
@@ -1975,13 +2045,13 @@ actor MessagesEngine: MessagesBackend {
 
     var hasUnreadableBootState: Bool {
         sessionFileUnreadable || deviceKeyUnreadable || storeOpenUnreadable
-            || pendingDeletesUnreadable || pendingFolderEraseUnreadable
+            || pendingDeletesUnreadable || pendingFolderEraseUnreadable || localFilesUnreadable
     }
 
     /// Continues whatever the account's state needs: enrollment, then the loops.
     func resume() async {
         guard let s = scope, active, !updateRequired, !deviceKeyUnreadable, !storeOpenUnreadable,
-              !pendingDeletesUnreadable, !pendingFolderEraseUnreadable,
+              !pendingDeletesUnreadable, !pendingFolderEraseUnreadable, !localFilesUnreadable,
               let session = s.stored, !session.invalid, !session.banned, let token = s.token, session.handle != nil
         else { return }
         if !session.enrolled || s.store == nil {

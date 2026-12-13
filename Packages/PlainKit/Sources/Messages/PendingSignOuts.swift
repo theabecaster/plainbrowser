@@ -22,12 +22,7 @@ nonisolated enum PendingSignOuts {
     /// items); throws on I/O errors so unreadable files are never treated as absent.
     static func readChecked(in directory: URL) throws -> [ID16] {
         let url = directory.appending(path: fileName)
-        let data: Data
-        do {
-            data = try Data(contentsOf: url)
-        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
-            return []
-        }
+        guard let data = try FileRead.bytes(at: url).valueOrAbsent() else { return [] }
         guard let names = try? JSONDecoder().decode([String].self, from: data) else { return [] }
         return names.compactMap { Hex.decode($0).flatMap(ID16.init) }
     }
@@ -39,7 +34,7 @@ nonisolated enum PendingSignOuts {
     static func write(_ ids: [ID16], in directory: URL) throws {
         let url = directory.appending(path: fileName)
         if ids.isEmpty {
-            if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.removeItem(at: url) }
+            try FileRead.removeIfPresent(at: url)
             return
         }
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)

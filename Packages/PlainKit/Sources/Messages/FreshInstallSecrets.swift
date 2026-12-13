@@ -41,11 +41,16 @@ nonisolated final class FreshInstallSecrets: SecretStore, @unchecked Sendable {
     }
 
     /// The files an earlier build of this install left: the session file or the store.
-    private var hasInstallFiles: Bool {
+    /// Throws when a presence check fails (never treats an unreadable path as absent, which would
+    /// classify an update as a fresh install and wipe device Keychain items).
+    private func hasInstallFiles() throws -> Bool {
         guard let directory else { return false }
-        return ["session.json", "messages.sqlite"].contains {
-            FileManager.default.fileExists(atPath: directory.appending(path: $0).path)
+        for name in ["session.json", "messages.sqlite"] {
+            if try FileRead.exists(at: directory.appending(path: name)) {
+                return true
+            }
         }
+        return false
     }
 
     /// Throws while the deleted install's items cannot be handed on: nothing of this install reads
@@ -56,7 +61,7 @@ nonisolated final class FreshInstallSecrets: SecretStore, @unchecked Sendable {
         try Self.lock.withLock {
             guard !defaults.bool(forKey: Self.installedKey) else { return }
             // An update from a build before the mark: the session and keys are this install's.
-            if hasInstallFiles {
+            if try hasInstallFiles() {
                 defaults.set(true, forKey: Self.installedKey)
                 return
             }

@@ -6687,4 +6687,551 @@ import Testing
             #expect(!FileManager.default.fileExists(atPath: file.path))
         }
     }
+
+    // MARK: Round 12 Stage A: three-way FileRead primitive & LEAK group (rows 12–20)
+
+    private enum LeakGroupSite: CaseIterable, Sendable {
+        case sessionFileRemoval          // row 12 (+ row 32 readSessionFile)
+        case localFilesStorePresence     // row 13
+        case localFilesPhotoPresence     // row 14
+        case removeStoreFiles            // row 15
+        case removeProfilePhotoFile      // row 16
+        case freshInstallHasInstallFiles // row 17
+        case pendingSignOutsEmptyRemoval // row 18
+        case forgetJoinedKeyRemoval      // row 19
+        case trustSnapshotFailClosed     // row 20
+    }
+
+    /// Table-driven test for every LEAK group site (r12-inventory rows 12–20): inject `.unreadable`
+    /// via `FileRead.FaultSeam` at that one path, run the production flow reaching it, assert
+    /// nothing was erased, no marker was cleared, and no adoption succeeded; then clear the fault
+    /// and assert the flow completes.
+    @Test(.timeLimit(.minutes(2)))
+    func leakGroupUnreadableFaultPreservesStateAndRecovers() async throws {
+        let photoA = Data([0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 0x4A, 0x46, 0x49, 0x46, 0x0A, 0x0B, 0x0C, 0x0D])
+
+        for site in LeakGroupSite.allCases {
+            defer { FileRead.FaultSeam.clearAll() }
+
+            switch site {
+            case .sessionFileRemoval, .localFilesStorePresence, .localFilesPhotoPresence,
+                 .removeStoreFiles, .removeProfilePhotoFile:
+                let phaseServer = FakeServer()
+                let directory = FileManager.default.temporaryDirectory
+                    .appending(path: "plain-r12-leak-\(site)-\(UUID().uuidString)")
+                defer { try? FileManager.default.removeItem(at: directory) }
+
+                let secrets = InMemorySecretStore()
+                let cloud = InMemorySecretStore()
+                let phone = await TestDevice.make(
+                    transport: phaseServer, baseURL: Self.base, secret: "x", secrets: secrets,
+                    directory: directory, cloud: cloud, keyWait: 0.1
+                )
+                try await phone.signUp(name: "ana", handle: "ana")
+                try await within("save A profile photo for \(site)") {
+                    try await phone.engine.setProfile(MessagesProfile(name: "Ana", photoJPEG: photoA))
+                }
+                try await eventually("A profile synced for \(site)") {
+                    let syncing = await phone.engine.profileSyncing
+                    let photo = await phone.probe.profile.photoJPEG
+                    return !syncing && photo == photoA
+                }
+                try await phone.engine.closeForTest()
+
+                let sessionURL = directory.appending(path: "session.json")
+                let storeURL = directory.appending(path: "messages.sqlite")
+                let photoURL = directory.appending(path: "profile-photo.jpg")
+                let markerURL = directory.appending(path: "pending-folder-erase")
+                #expect(FileManager.default.fileExists(atPath: sessionURL.path))
+                #expect(FileManager.default.fileExists(atPath: storeURL.path))
+                #expect(FileManager.default.fileExists(atPath: photoURL.path))
+
+                let faultURL: URL = switch site {
+                case .sessionFileRemoval: sessionURL
+                case .localFilesStorePresence, .removeStoreFiles: storeURL
+                case .localFilesPhotoPresence, .removeProfilePhotoFile: photoURL
+                default: sessionURL
+                }
+
+                // Plant `pending-folder-erase` for removal/presence checks so we can verify the
+                // marker is never cleared while the path is unreadable.
+                let plantMarker = (site == .localFilesStorePresence || site == .localFilesPhotoPresence)
+                if plantMarker {
+                    try Data([1]).write(to: markerURL, options: [.atomic])
+                }
+
+                FileRead.FaultSeam.fail(faultURL)
+
+                let currentKey = await phone.engine.currentSessionKey
+                switch site {
+                case .sessionFileRemoval:
+                    #expect(await phone.engine.removeSessionFile(expected: currentKey) == false)
+                    #expect(FileManager.default.fileExists(atPath: sessionURL.path))
+                case .removeStoreFiles:
+                    #expect(await phone.engine.removeStoreFiles(expected: currentKey) == false)
+                    #expect(FileManager.default.fileExists(atPath: storeURL.path))
+                case .removeProfilePhotoFile:
+                    #expect(await phone.engine.removeProfilePhotoFile(expected: currentKey) == false)
+                    #expect(FileManager.default.fileExists(atPath: photoURL.path))
+                case .localFilesStorePresence:
+                    #expect(await phone.engine.localFilesState().storeFilesUnreadable == true)
+                case .localFilesPhotoPresence:
+                    #expect(await phone.engine.localFilesState().profilePhotoUnreadable == true)
+                default:
+                    break
+                }
+
+                // While faulted: `hasPendingFolderErase` stays true, `signOut` aborts without
+                // erasing anything, `checkEndedAccount` does not clear markers, and B cannot adopt.
+                #expect(await phone.engine.hasPendingFolderErase() == true)
+                await #expect(throws: MessagesError.server(code: "keychain")) {
+                    try await within("signOut blocked while \(site) unreadable") {
+                        try await phone.engine.signOut()
+                    }
+                }
+                await phone.engine.checkEndedAccount()
+                if plantMarker {
+                    await #expect(throws: MessagesError.server(code: "keychain")) {
+                        try await within("adopt B blocked while \(site) unreadable") {
+                            try await phone.engine.signInForDevelopment(name: "ben")
+                        }
+                    }
+                    #expect(FileManager.default.fileExists(atPath: markerURL.path))
+                } else {
+                    await #expect(throws: MessagesError.differentAccount) {
+                        try await within("switch prompt for B while \(site) unreadable") {
+                            try await phone.engine.signInForDevelopment(name: "ben")
+                        }
+                    }
+                    await #expect(throws: MessagesError.server(code: "keychain")) {
+                        try await within("confirmSwitch blocked while \(site) unreadable") {
+                            try await phone.engine.confirmAccountSwitch()
+                        }
+                    }
+                }
+
+                // Nothing was erased while faulted.
+                #expect(FileManager.default.fileExists(atPath: sessionURL.path))
+                #expect(FileManager.default.fileExists(atPath: storeURL.path))
+                #expect(FileManager.default.fileExists(atPath: photoURL.path))
+
+                // Clear the fault: flow completes cleanly (erases A, clears marker, adopts B).
+                FileRead.FaultSeam.clear(faultURL)
+                try await within("signOut completes after clearing \(site)") {
+                    try await phone.engine.signOut()
+                }
+                await phone.engine.leavingTask?.value
+                #expect(!FileManager.default.fileExists(atPath: sessionURL.path))
+                #expect(!FileManager.default.fileExists(atPath: storeURL.path))
+                #expect(!FileManager.default.fileExists(atPath: photoURL.path))
+                #expect(!FileManager.default.fileExists(atPath: markerURL.path))
+
+                try await within("B adopts cleanly after clearing \(site)") {
+                    try await phone.engine.signInForDevelopment(name: "ben")
+                }
+                #expect(await phone.engine.ownPhoto() == nil)
+                try await phone.engine.closeForTest()
+                await phone.probe.stop()
+
+            case .freshInstallHasInstallFiles:
+                let freshDir = FileManager.default.temporaryDirectory
+                    .appending(path: "plain-r12-leak-fresh-\(UUID().uuidString)")
+                defer { try? FileManager.default.removeItem(at: freshDir) }
+                try FileManager.default.createDirectory(at: freshDir, withIntermediateDirectories: true)
+                let sessionURL = freshDir.appending(path: "session.json")
+                try Data("{}".utf8).write(to: sessionURL, options: [.atomic])
+
+                let suiteName = "plain-r12-leak-fresh-\(UUID().uuidString)"
+                let defaults = try #require(UserDefaults(suiteName: suiteName))
+                defer { defaults.removePersistentDomain(forName: suiteName) }
+
+                let base = InMemorySecretStore()
+                let deviceKey = DeviceKey()
+                let liveToken = Crypto.random32()
+                try base.store(deviceKey)
+                try base.write(.session, liveToken)
+                let fresh = FreshInstallSecrets(base, defaults: defaults, directory: freshDir)
+
+                // Inject unreadable on `session.json`: `checkInstall()` must throw without wiping
+                // Keychain items, creating signOut tokens, or setting `PlainMessagesInstalled`.
+                FileRead.FaultSeam.fail(sessionURL)
+                #expect(throws: FileRead.InjectedFaultError.self) {
+                    _ = try fresh.read(.session)
+                }
+                #expect(try base.deviceKey() == deviceKey)
+                #expect(try base.read(.session) == liveToken)
+                #expect(try base.signOutTokenIDs().isEmpty)
+                #expect(defaults.bool(forKey: FreshInstallSecrets.installedKey) == false)
+
+                // Clear fault: update install is recognized, keys stay intact, mark is set.
+                FileRead.FaultSeam.clear(sessionURL)
+                #expect(try fresh.read(.session) == liveToken)
+                #expect(try base.deviceKey() == deviceKey)
+                #expect(defaults.bool(forKey: FreshInstallSecrets.installedKey) == true)
+
+            case .pendingSignOutsEmptyRemoval:
+                let dir = FileManager.default.temporaryDirectory
+                    .appending(path: "plain-r12-leak-signouts-\(UUID().uuidString)")
+                defer { try? FileManager.default.removeItem(at: dir) }
+                let tokenID = ID16.random()
+                try PendingSignOuts.write([tokenID], in: dir)
+                let listURL = dir.appending(path: PendingSignOuts.fileName)
+                #expect(FileManager.default.fileExists(atPath: listURL.path))
+
+                // Inject unreadable on `signouts.json`: empty-list removal must throw and leave
+                // `signouts.json` intact on disk.
+                FileRead.FaultSeam.fail(listURL)
+                #expect(throws: FileRead.InjectedFaultError.self) {
+                    try PendingSignOuts.write([], in: dir)
+                }
+                #expect(FileManager.default.fileExists(atPath: listURL.path))
+
+                // Clear fault: empty-list removal completes and removes `signouts.json`.
+                FileRead.FaultSeam.clear(listURL)
+                #expect(try PendingSignOuts.readChecked(in: dir) == [tokenID])
+                try PendingSignOuts.write([], in: dir)
+                #expect(!FileManager.default.fileExists(atPath: listURL.path))
+
+            case .forgetJoinedKeyRemoval:
+                let phaseServer = FakeServer()
+                let directory = FileManager.default.temporaryDirectory
+                    .appending(path: "plain-r12-leak-joined-\(UUID().uuidString)")
+                defer { try? FileManager.default.removeItem(at: directory) }
+
+                let phone = await TestDevice.make(
+                    transport: phaseServer, baseURL: Self.base, secret: "x",
+                    directory: directory, cloud: InMemorySecretStore(), keyWait: 0.1
+                )
+                let noteAccount = ID16.random()
+                let noteKey = AccountKey().publicKey
+                let noteURL = directory.appending(path: "forget-joined-key")
+                try await phone.engine.writeJoinedKeysToForget(["\(noteAccount.hex):\(noteKey.hex)"])
+                #expect(FileManager.default.fileExists(atPath: noteURL.path))
+
+                // Inject unreadable on `forget-joined-key`: empty write throws (preserving the
+                // note), `forgetNotedJoinedKeys()` returns nil, and `adopt` is blocked.
+                FileRead.FaultSeam.fail(noteURL)
+                await #expect(throws: FileRead.InjectedFaultError.self) {
+                    try await phone.engine.writeJoinedKeysToForget([])
+                }
+                #expect(FileManager.default.fileExists(atPath: noteURL.path))
+                #expect(await phone.engine.forgetNotedJoinedKeys() == nil)
+                await #expect(throws: MessagesError.server(code: "keychain")) {
+                    try await within("adopt blocked while forget-joined-key unreadable") {
+                        try await phone.engine.signInForDevelopment(name: "ana")
+                    }
+                }
+                #expect(FileManager.default.fileExists(atPath: noteURL.path))
+
+                // Clear fault: note clears and adoption completes.
+                FileRead.FaultSeam.clear(noteURL)
+                #expect(await phone.engine.forgetNotedJoinedKeys() == [])
+                #expect(!FileManager.default.fileExists(atPath: noteURL.path))
+                try await within("adopt succeeds after forget-joined-key clears") {
+                    try await phone.engine.signInForDevelopment(name: "ana")
+                }
+                try await phone.engine.closeForTest()
+                await phone.probe.stop()
+
+            case .trustSnapshotFailClosed:
+                let phaseServer = FakeServer()
+                let directory = FileManager.default.temporaryDirectory
+                    .appending(path: "plain-r12-leak-snap-dir-\(UUID().uuidString)")
+                let container = FileManager.default.temporaryDirectory
+                    .appending(path: "plain-r12-leak-snap-grp-\(UUID().uuidString)")
+                defer {
+                    try? FileManager.default.removeItem(at: directory)
+                    try? FileManager.default.removeItem(at: container)
+                }
+
+                let shared = MessagesSharedFiles(container: container)
+                let secrets = InMemorySecretStore()
+                let cloud = InMemorySecretStore()
+                let phone = await TestDevice.make(
+                    transport: phaseServer, baseURL: Self.base, secret: "x", secrets: secrets,
+                    directory: directory, shared: shared, cloud: cloud, keyWait: 0.1
+                )
+                try await phone.signUp(name: "ana", handle: "ana")
+                await phone.engine.writeTrustSnapshotIfNeeded(force: true)
+                try await eventually("initial trust snapshot written") {
+                    let writing = await phone.engine.snapshotWriting
+                    return !writing && FileManager.default.fileExists(atPath: shared.trustSnapshot.path)
+                }
+                try await phone.engine.closeForTest()
+
+                // Revoke the store lease so `writeTrustSnapshotOnce` fails its read and invokes
+                // `failClosed(files:own:)`, which removes `trust.snapshot` directly via `FileRead`.
+                let store = try #require(await phone.engine.store)
+                store.lease.revoke()
+
+                // Inject unreadable on `trust.snapshot`: `failClosed` catches the removal error
+                // and leaves `snapshotInputs == nil` for retry (no false claim of removal).
+                FileRead.FaultSeam.fail(shared.trustSnapshot)
+                await phone.engine.writeTrustSnapshotIfNeeded(force: true)
+                #expect(FileManager.default.fileExists(atPath: shared.trustSnapshot.path))
+                #expect(await phone.engine.snapshotInputs == nil)
+
+                // Clear fault: next pass reaches `failClosed` and removes the stale snapshot.
+                FileRead.FaultSeam.clear(shared.trustSnapshot)
+                await phone.engine.writeTrustSnapshotIfNeeded(force: true)
+                #expect(!FileManager.default.fileExists(atPath: shared.trustSnapshot.path))
+
+                await phone.engine.closeStore()
+                await phone.probe.stop()
+            }
+        }
+    }
+
+    /// End-to-end A5 leak prevention: A has a profile photo; A signs out / switches to B while
+    /// presence/metadata checks on `profile-photo.jpg` fail; B must never see A's photo
+    /// (`ownPhoto()` is nil for B at every point, and B's adoption is blocked until A's photo is
+    /// verified removed).
+    @Test(.timeLimit(.minutes(2)))
+    func profilePhotoPresenceFailureNeverLeaksAccountAPhotoToAccountB() async throws {
+        defer { FileRead.FaultSeam.clearAll() }
+
+        let phaseServer = FakeServer()
+        let directory = FileManager.default.temporaryDirectory
+            .appending(path: "plain-r12-e2e-photo-leak-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let secrets = InMemorySecretStore()
+        let cloud = InMemorySecretStore()
+        let phone = await TestDevice.make(
+            transport: phaseServer, baseURL: Self.base, secret: "x", secrets: secrets,
+            directory: directory, cloud: cloud, keyWait: 0.1
+        )
+        try await phone.signUp(name: "ana", handle: "ana")
+        let photoA = Data([0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 0x4A, 0x46, 0x49, 0x46, 0x11, 0x22, 0x33, 0x44])
+        try await within("save A's profile photo") {
+            try await phone.engine.setProfile(MessagesProfile(name: "Ana", photoJPEG: photoA))
+        }
+        try await eventually("A's profile photo synced") {
+            let syncing = await phone.engine.profileSyncing
+            let photo = await phone.probe.profile.photoJPEG
+            return !syncing && photo == photoA
+        }
+        try await phone.engine.closeForTest()
+
+        let photoURL = directory.appending(path: "profile-photo.jpg")
+        let markerURL = directory.appending(path: "pending-folder-erase")
+        #expect(try Data(contentsOf: photoURL) == photoA)
+
+        // 1. Hot Sign Out & Switch while `profile-photo.jpg` presence fails: neither erases nor
+        // lets B adopt.
+        FileRead.FaultSeam.fail(photoURL)
+        await #expect(throws: MessagesError.server(code: "keychain")) {
+            try await within("A signOut blocked while photo unreadable") {
+                try await phone.engine.signOut()
+            }
+        }
+        await #expect(throws: MessagesError.differentAccount) {
+            try await within("B sign-in triggers switch confirmation") {
+                try await phone.engine.signInForDevelopment(name: "ben")
+            }
+        }
+        await #expect(throws: MessagesError.server(code: "keychain")) {
+            try await within("B confirmSwitch blocked while photo unreadable") {
+                try await phone.engine.confirmAccountSwitch()
+            }
+        }
+        #expect(try Data(contentsOf: photoURL) == photoA)
+
+        // 2. Partial sign-out where A's session/store went but `profile-photo.jpg` survived on
+        // disk beside `pending-folder-erase`, then `profile-photo.jpg` presence/removal fails
+        // across both the live engine and a cold restart: B must stay blocked and never see A's
+        // photo.
+        FileRead.FaultSeam.clear(photoURL)
+        await phone.engine.setProfilePhotoRemoveFails(true)
+        try await within("A signs out leaving profile-photo.jpg behind with erase debt") {
+            try await phone.engine.signOut()
+        }
+        await phone.engine.leavingTask?.value
+        await phone.engine.setProfilePhotoRemoveFails(false)
+
+        #expect(FileManager.default.fileExists(atPath: photoURL.path))
+        #expect(FileManager.default.fileExists(atPath: markerURL.path))
+        #expect(await phone.engine.ownPhoto() == nil)
+
+        FileRead.FaultSeam.fail(photoURL)
+        await phone.engine.checkEndedAccount()
+        #expect(FileManager.default.fileExists(atPath: markerURL.path))
+        #expect(FileManager.default.fileExists(atPath: photoURL.path))
+
+        await #expect(throws: MessagesError.server(code: "keychain")) {
+            try await within("B adoption blocked on live engine while photo unreadable") {
+                try await phone.engine.signInForDevelopment(name: "ben")
+            }
+        }
+        #expect(await phone.engine.ownPhoto() == nil)
+        #expect(FileManager.default.fileExists(atPath: markerURL.path))
+
+        try await phone.engine.closeForTest()
+        await phone.engine.closeStore()
+        await phone.probe.stop()
+
+        // Cold restart while `profile-photo.jpg` is still unreadable: boot records
+        // `localFilesUnreadable`, B's adoption remains blocked, and `ownPhoto()` stays nil.
+        let restarted = await TestDevice.make(
+            transport: phaseServer, baseURL: Self.base, secret: "x", secrets: secrets,
+            directory: directory, cloud: InMemorySecretStore(), keyWait: 0.1
+        )
+        await restarted.engine.boot()
+        #expect(await restarted.engine.localFilesUnreadable == true)
+        #expect(await restarted.engine.ownPhoto() == nil)
+        await #expect(throws: MessagesError.server(code: "keychain")) {
+            try await within("B adoption blocked after cold restart while photo unreadable") {
+                try await restarted.engine.signInForDevelopment(name: "ben")
+            }
+        }
+        #expect(await restarted.engine.ownPhoto() == nil)
+        #expect(FileManager.default.fileExists(atPath: photoURL.path))
+
+        // 3. Clear the fault: B's sign-in erases A's surviving `profile-photo.jpg`, clears the
+        // marker, adopts B, and B's `ownPhoto()` is nil at every point.
+        FileRead.FaultSeam.clear(photoURL)
+        try await within("B signs in once photo path recovers") {
+            try await restarted.engine.signInForDevelopment(name: "ben")
+        }
+        #expect(!FileManager.default.fileExists(atPath: photoURL.path))
+        #expect(!FileManager.default.fileExists(atPath: markerURL.path))
+        #expect(await restarted.engine.ownPhoto() == nil)
+        #expect(await restarted.probe.profile.photoJPEG == nil)
+
+        try await within("B sets handle and becomes ready") {
+            try await restarted.engine.setHandle("ben")
+        }
+        try await eventually("B ready with nil photo") {
+            await restarted.probe.account.isReady
+        }
+        #expect(!FileManager.default.fileExists(atPath: photoURL.path))
+        #expect(await restarted.engine.ownPhoto() == nil)
+        #expect(await restarted.probe.profile.photoJPEG == nil)
+
+        try await restarted.engine.closeForTest()
+        await restarted.probe.stop()
+    }
+
+    /// No-wedge: a LEAK-group presence read fails 3 times then succeeds automatically; nothing is
+    /// lost and the account recovers to `.ready` and remains fully usable (for both signed-in and
+    /// signed-out cold boots).
+    @Test(.timeLimit(.minutes(2)))
+    func leakGroupTransientThreeFailuresDoNotWedgeAndAccountRemainsUsable() async throws {
+        defer { FileRead.FaultSeam.clearAll() }
+
+        let phaseServer = FakeServer()
+        let directory = FileManager.default.temporaryDirectory
+            .appending(path: "plain-r12-nowedge-signedin-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let secrets = InMemorySecretStore()
+        let cloud = InMemorySecretStore()
+        let ben = await TestDevice.make(
+            transport: phaseServer, baseURL: Self.base, secret: "x", cloud: InMemorySecretStore(), keyWait: 0.1
+        )
+        let phone = await TestDevice.make(
+            transport: phaseServer, baseURL: Self.base, secret: "x", secrets: secrets,
+            directory: directory, cloud: cloud, keyWait: 0.1
+        )
+        try await ben.signUp(name: "ben", handle: "ben")
+        try await phone.signUp(name: "ana", handle: "ana")
+        let friend = try await phone.engine.lookUp(handle: "ben")
+        let dm = try await phone.engine.openConversation(withAccount: friend.id)
+        let photoA = Data([0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 0x4A, 0x46, 0x49, 0x46, 0x55, 0x66, 0x77, 0x88])
+        try await within("save A photo before no-wedge test") {
+            try await phone.engine.setProfile(MessagesProfile(name: "Ana", photoJPEG: photoA))
+        }
+        try await eventually("A photo synced before restart") {
+            let syncing = await phone.engine.profileSyncing
+            return !syncing && await phone.probe.profile.photoJPEG == photoA
+        }
+        let initialStore = try #require(await phone.engine.store)
+        try await initialStore.write { db in
+            try db.setEngineValue("test.r12NoWedge", Data("survived-3-failures".utf8))
+        }
+        try await phone.engine.closeForTest()
+        await phone.engine.closeStore()
+        await phone.probe.stop()
+
+        // 1. Signed-in cold start: `messages.sqlite` stat fails 3 times, then succeeds on try 4.
+        let storeURL = directory.appending(path: "messages.sqlite")
+        FileRead.FaultSeam.fail(storeURL, count: 3)
+
+        let restarted = await TestDevice.make(
+            transport: phaseServer, baseURL: Self.base, secret: "x", secrets: secrets,
+            directory: directory, cloud: cloud, keyWait: 0.1
+        )
+        await restarted.engine.boot() // failure 1
+        #expect(await restarted.engine.storeOpenUnreadable == true)
+        #expect(await restarted.engine.store == nil)
+        #expect(await restarted.engine.session?.enrolled == true)
+
+        await restarted.engine.reconcileSessionItem() // failure 2
+        #expect(await restarted.engine.storeOpenUnreadable == true)
+        #expect(await restarted.engine.store == nil)
+
+        await restarted.engine.reconcileSessionItem() // failure 3
+        #expect(await restarted.engine.storeOpenUnreadable == true)
+        #expect(await restarted.engine.store == nil)
+
+        // 4th attempt succeeds automatically via activation without manual clearing.
+        await restarted.engine.setActive(true)
+        try await eventually("account recovers after 3 transient presence failures") {
+            let ready = await restarted.probe.account.isReady
+            let connected = await restarted.probe.connection == .connected
+            return ready && connected
+        }
+
+        #expect(await restarted.engine.storeOpenUnreadable == false)
+        #expect(await restarted.engine.localFilesUnreadable == false)
+        #expect(await restarted.engine.hasPendingFolderErase() == false)
+        #expect(await restarted.engine.ownPhoto() == photoA)
+        let recoveredStore = try #require(await restarted.engine.store)
+        let sentinel = try await recoveredStore.read { db in try db.engineValue("test.r12NoWedge") }
+        #expect(sentinel == Data("survived-3-failures".utf8))
+        let sentID = await restarted.send("usable-after-3-failures", in: dm)
+        #expect(!sentID.isEmpty)
+
+        try await restarted.engine.closeForTest()
+        await restarted.probe.stop()
+        try await ben.engine.closeForTest()
+        await ben.probe.stop()
+
+        // 2. Signed-out cold start: `profile-photo.jpg` stat fails 3 times, then succeeds on try 4
+        // and lets a new account sign in without wedging in `.loading`.
+        let signedOutDir = FileManager.default.temporaryDirectory
+            .appending(path: "plain-r12-nowedge-signedout-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: signedOutDir) }
+        try FileManager.default.createDirectory(at: signedOutDir, withIntermediateDirectories: true)
+        let signedOutPhotoURL = signedOutDir.appending(path: "profile-photo.jpg")
+        FileRead.FaultSeam.fail(signedOutPhotoURL, count: 3)
+
+        let freshPhone = await TestDevice.make(
+            transport: phaseServer, baseURL: Self.base, secret: "x",
+            directory: signedOutDir, cloud: InMemorySecretStore(), keyWait: 0.1
+        )
+        await freshPhone.engine.boot() // failure 1
+        #expect(await freshPhone.engine.localFilesUnreadable == true)
+        #expect(await freshPhone.engine.accountState == .loading)
+
+        await freshPhone.engine.reconcileSessionItem() // failure 2
+        #expect(await freshPhone.engine.localFilesUnreadable == true)
+
+        await freshPhone.engine.reconcileSessionItem() // failure 3
+        #expect(await freshPhone.engine.localFilesUnreadable == true)
+
+        // 4th attempt inside `adopt` -> `reconcileSessionItem()` recovers automatically.
+        try await within("sign-in succeeds after 3 transient signed-out local-files failures") {
+            try await freshPhone.engine.signInForDevelopment(name: "cora")
+        }
+        #expect(await freshPhone.engine.localFilesUnreadable == false)
+        try await within("cora sets handle and becomes ready") {
+            try await freshPhone.engine.setHandle("cora")
+        }
+        try await eventually("cora ready") {
+            await freshPhone.probe.account.isReady
+        }
+        try await freshPhone.engine.closeForTest()
+        await freshPhone.probe.stop()
+    }
 }

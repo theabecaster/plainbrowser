@@ -281,9 +281,7 @@ extension MessagesEngine: HandoffOutbox {
         guard let s = scope, s.live, s.own?.account == own.account, s.own?.device == own.device else { return }
         s.snapshotInputs = nil
         do {
-            if FileManager.default.fileExists(atPath: files.trustSnapshot.path) {
-                try FileManager.default.removeItem(at: files.trustSnapshot)
-            }
+            try FileRead.removeIfPresent(at: files.trustSnapshot)
         } catch {
             Self.logFailure("messages.trustSnapshotRemove", error)
         }

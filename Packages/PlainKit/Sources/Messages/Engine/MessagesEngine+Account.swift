@@ -282,7 +282,7 @@ extension MessagesEngine {
                     if self.pendingSwitch?.originKey == expectedKey { self.pendingSwitch = nil }
                     return nil
                 }
-                guard !self.sessionFileUnreadable, !self.pendingDeletesUnreadable, !self.pendingFolderEraseUnreadable else {
+                guard !self.sessionFileUnreadable, !self.pendingDeletesUnreadable, !self.pendingFolderEraseUnreadable, !self.localFilesUnreadable else {
                     throw MessagesError.server(code: "keychain")
                 }
                 let storedAccount = self.current.stored.flatMap { ID16(uuidString: $0.accountID) }
@@ -2526,7 +2526,7 @@ extension MessagesEngine {
     /// either marker cannot be read, so `openStore()` and enrollment refuse (design §13 [r31],
     /// C6/A5, C4/A4, R4-C1/A1).
     func hasPendingFolderErase() -> Bool {
-        if sessionFileUnreadable || pendingDeletesUnreadable || pendingFolderEraseUnreadable { return true }
+        if sessionFileUnreadable || pendingDeletesUnreadable || pendingFolderEraseUnreadable || localFilesUnreadable { return true }
         let pendingFolderErase: Bool
         do {
             pendingFolderErase = try readPendingFolderErase()
@@ -3021,10 +3021,14 @@ extension MessagesEngine {
                 plannedPendingFolderErase: driver.plannedPendingFolderErase() == true
             )
             // Persist an outstanding folder-erase obligation durably BEFORE removing any ownership
-            // evidence for every erase that leaves the folder (Sign Out, switch, delete). If the
-            // marker write fails, abort the erase step (keeping the session) per the planner's
-            // failure policy (C4/A4, C6/A5).
-            if current.stored != nil || localFilesState().anyPresent {
+            // evidence for every erase that leaves the folder (Sign Out, switch, delete). If local
+            // presence cannot be read or the marker write fails, abort the erase step (keeping the
+            // session) per the planner's failure policy (C4/A4, C6/A5, round 12).
+            let preEraseFiles = localFilesState()
+            guard !preEraseFiles.anyUnreadable else {
+                throw CocoaError(.fileReadUnknown)
+            }
+            if current.stored != nil || preEraseFiles.anyPresent {
                 try savePendingFolderErase(true)
             }
             // Only an account-deletion erase carries a session-end notice (e.g. `.accountDeleted`),
@@ -3032,7 +3036,7 @@ extension MessagesEngine {
             let notice = (deleteAccountKey && driver.allowEraseNotice()) ? driver.eraseNotice : nil
             let (erasedKey, filesRemoved) = performEraseLocal(deleteAccountKey: deleteAccountKey, notice: notice)
             driver.setReplacedKey(erasedKey)
-            guard filesRemoved, !localFilesState().anyPresent else {
+            guard filesRemoved, !localFilesState().anyPresentOrUnreadable else {
                 throw CocoaError(.fileWriteUnknown)
             }
             if !pendingDeleteAccounts.isEmpty {
@@ -3357,12 +3361,7 @@ extension MessagesEngine {
         }
         if pendingFolderEraseReadFails { throw CocoaError(.fileReadUnknown) }
         guard let url = pendingFolderEraseURL else { return memoryPendingFolderErase }
-        do {
-            _ = try Data(contentsOf: url)
-            return true
-        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
-            return false
-        }
+        return try FileRead.bytes(at: url).valueOrAbsent() != nil
     }
 
     private func savePendingFolderErase(_ owed: Bool) throws {
@@ -3373,12 +3372,7 @@ extension MessagesEngine {
             return
         }
         if !owed {
-            do {
-                try FileManager.default.removeItem(at: url)
-            } catch let error as CocoaError where error.code == .fileNoSuchFile {
-                cachedPendingFolderErase = false
-                return
-            }
+            try FileRead.removeIfPresent(at: url)
             cachedPendingFolderErase = false
             return
         }
@@ -3398,33 +3392,29 @@ extension MessagesEngine {
             throw CocoaError(.fileReadUnknown)
         }
         guard let url = pendingDeletesURL else { return memoryPendingDeletes }
-        let data: Data
-        do {
-            data = try Data(contentsOf: url)
-        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
-            return [:]
-        }
-        if let records = try? JSONDecoder().decode([PendingDeleteRecord].self, from: data) {
+        return try FileRead.read(at: url) { data -> [ID16: AccountLifecycle.PendingDelete] in
+            if let records = try? JSONDecoder().decode([PendingDeleteRecord].self, from: data) {
+                var out: [ID16: AccountLifecycle.PendingDelete] = [:]
+                for record in records {
+                    if let id = Hex.decode(record.account).flatMap(ID16.init) {
+                        out[id] = AccountLifecycle.PendingDelete(
+                            scope: record.wholeVault ? .wholeVault : .accountOnly,
+                            localErased: record.localErased ?? false,
+                            secretsDeleted: record.secretsDeleted ?? false
+                        )
+                    }
+                }
+                return out
+            }
+            let legacy = try JSONDecoder().decode([String].self, from: data)
             var out: [ID16: AccountLifecycle.PendingDelete] = [:]
-            for record in records {
-                if let id = Hex.decode(record.account).flatMap(ID16.init) {
-                    out[id] = AccountLifecycle.PendingDelete(
-                        scope: record.wholeVault ? .wholeVault : .accountOnly,
-                        localErased: record.localErased ?? false,
-                        secretsDeleted: record.secretsDeleted ?? false
-                    )
+            for hex in legacy {
+                if let id = Hex.decode(hex).flatMap(ID16.init) {
+                    out[id] = AccountLifecycle.PendingDelete(scope: .wholeVault, localErased: false, secretsDeleted: false)
                 }
             }
             return out
-        }
-        let legacy = try JSONDecoder().decode([String].self, from: data)
-        var out: [ID16: AccountLifecycle.PendingDelete] = [:]
-        for hex in legacy {
-            if let id = Hex.decode(hex).flatMap(ID16.init) {
-                out[id] = AccountLifecycle.PendingDelete(scope: .wholeVault, localErased: false, secretsDeleted: false)
-            }
-        }
-        return out
+        }.valueOrAbsent() ?? [:]
     }
 
     private func savePendingDeletes(_ deletes: [ID16: AccountLifecycle.PendingDelete]) throws {
@@ -3434,12 +3424,7 @@ extension MessagesEngine {
             return
         }
         if deletes.isEmpty {
-            do {
-                try FileManager.default.removeItem(at: url)
-            } catch let error as CocoaError where error.code == .fileNoSuchFile {
-                cachedPendingDeletes = [:]
-                return
-            }
+            try FileRead.removeIfPresent(at: url)
             cachedPendingDeletes = [:]
             return
         }

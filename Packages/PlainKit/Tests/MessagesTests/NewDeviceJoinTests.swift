@@ -209,7 +209,8 @@ struct NewDeviceJoinTests {
         try await eventually("the row on the old phone") { await old.probe.pendingJoins.first?.isPad == true }
         await server.releaseAnswers(live)
         await early.value
-        #expect(await old.engine.joins.pending.values.first?.isPad == true)
+        let pendingIsPad = await old.engine.joins.pending.values.first?.isPad
+        #expect(pendingIsPad == true)
 
         // Read now (one code), delivered after the stream's `join_ended`.
         await server.holdAnswers(live)
@@ -243,7 +244,8 @@ struct NewDeviceJoinTests {
         try await eventually("the row from the newer read") { await old.probe.pendingJoins.first?.isPad == true }
         await server.releaseAnswers(live)
         await older.value
-        #expect(await old.engine.joins.pending.values.first?.isPad == true)
+        let pendingIsPad = await old.engine.joins.pending.values.first?.isPad
+        #expect(pendingIsPad == true)
     }
 
     /// A phone on the account's current key, whose iCloud Keychain still holds a retired key too
@@ -313,7 +315,8 @@ struct NewDeviceJoinTests {
         let event = try Wire.decode(Wire.JoinEvent.self, from: Data(#"{"join_id":"AAECAwQFBgcICQoLDA0ODw","kind":2,"expires_in_s":1}"#.utf8))
         await old.engine.noteJoinEvent(event)
         // The row is there at once (its second may be over before a look sees it on a busy Mac).
-        #expect(await old.engine.joins.pending.values.first?.isPad == true)
+        let pendingIsPad = await old.engine.joins.pending.values.first?.isPad
+        #expect(pendingIsPad == true)
         try await eventually("the row gone at its expiry") { await old.engine.joins.pending.isEmpty }
     }
 
@@ -1687,7 +1690,8 @@ struct NewDeviceJoinTests {
         #expect(try new.secrets.read(.localAccountKey(account)) == nil)
         for path in ["/v1/history", "/v1/account/settings", "/v1/devices", "/v1/auth"] { await server.fail(path, times: 0) }
         // A newer list, signed by a key the server made up.
-        let head = try #require(await starter.engine.trust[account]?.head)
+        let trustHead = await starter.engine.trust[account]?.head
+        let head = try #require(trustHead)
         let madeUp = AccountKey()
         let forged = try SignedDeviceList(
             signing: try DeviceListBuilder.replacement(
@@ -1957,7 +1961,8 @@ struct NewDeviceJoinTests {
         if noteStuck {
             #expect(await again.engine.forgetNotedJoinedKeys() == [account], "a note that stayed on disk let its account go")
             try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: directory.path)
-            #expect(await again.engine.forgetNotedJoinedKeys()?.isEmpty == true, "the note stayed once it could go")
+            let remainingNoted = await again.engine.forgetNotedJoinedKeys()
+            #expect(remainingNoted?.isEmpty == true, "the note stayed once it could go")
         }
         await again.probe.stop()
     }

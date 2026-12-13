@@ -691,7 +691,8 @@ struct ResetProofTests {
         // its tokens (mutation R7b).
         #expect(await server.count(devices) == asked, "the Start Fresh went on without its tokens")
         #expect(try new.secrets.deviceKey()?.publicKey == key, "a device key was written")
-        #expect(await new.engine.session?.enrollmentKey == enrollment, "the enrollment's state changed")
+        let currentEnrollment = await new.engine.session?.enrollmentKey
+        #expect(currentEnrollment == enrollment, "the enrollment's state changed")
         #expect(try new.secrets.pendingAccountKey(account) == nil)
     }
 
@@ -1540,7 +1541,8 @@ struct ResetProofTests {
         #expect(try new.secrets.localAccountKey(account) == nil, "a local account key was written")
         #expect(try new.secrets.accountKeys(account).isEmpty, "an iCloud account key was written")
         #expect(try new.secrets.deviceKey()?.publicKey == key, "a device key was written")
-        #expect(await new.engine.session?.enrollmentKey == enrollment, "the enrollment's state changed")
+        let currentEnrollment = await new.engine.session?.enrollmentKey
+        #expect(currentEnrollment == enrollment, "the enrollment's state changed")
     }
 
     /// An orphaned `.signOutToken(id)` Keychain item with no entry in the pending list (review

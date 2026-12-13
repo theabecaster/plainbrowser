@@ -366,7 +366,8 @@ import Testing
             await pair.server.releaseAnswers(path)
             _ = try await older.value
             #expect(await pair.ana.engine.accountState.isReady, "the older answer banned the account again")
-            #expect(await pair.ana.engine.session?.banned != true)
+            let bannedAfter = await pair.ana.engine.session?.banned
+            #expect(bannedAfter != true)
             #expect(await pair.server.count(path) - asked == 3, "a status ask that is not this test's")
         } catch {
             await Self.letGo(path, older, pair)
@@ -386,7 +387,8 @@ import Testing
         await pair.server.statusRefusesTheBan("ana")
         let asked = await pair.server.count(path)
         await #expect(throws: (any Error).self) { try await pair.ana.engine.banRule() }
-        #expect(await pair.ana.engine.session?.banned == true)
+        let bannedAfter = await pair.ana.engine.session?.banned
+        #expect(bannedAfter == true)
         // The refusal of a status call asks nothing more: one call, then quiet.
         try await Self.waitForQuiet()
         #expect(await pair.server.count(path) - asked == 1)
@@ -403,7 +405,8 @@ import Testing
         await pair.server.statusRefusesTheBan("ana")
         let asked = await pair.server.count(path)
         await pair.ana.engine.resolveRevocation(trigger: .revokedStream)
-        #expect(await pair.ana.engine.session?.banned == true)
+        let bannedAfter = await pair.ana.engine.session?.banned
+        #expect(bannedAfter == true)
         // The refusal of the revoked stream's status call asks nothing more: one call, then quiet.
         try await Self.waitForQuiet()
         #expect(await pair.server.count(path) - asked == 1)
@@ -429,11 +432,13 @@ import Testing
             await pair.server.holdAnswers(path, of: "ana", false)
             await pair.server.fail(path, times: 1, of: "ana")
             await #expect(throws: (any Error).self, "the newer ask fails") { try await pair.ana.engine.banRule() }
-            #expect(await pair.ana.engine.session?.banned == true, "nothing applied yet")
+            let bannedBefore = await pair.ana.engine.session?.banned
+            #expect(bannedBefore == true, "nothing applied yet")
             await pair.server.releaseAnswers(path)
             _ = try await older.value
             #expect(await pair.ana.engine.accountState.isReady)
-            #expect(await pair.ana.engine.session?.banned == false)
+            let bannedAfter = await pair.ana.engine.session?.banned
+            #expect(bannedAfter == false)
             #expect(await pair.server.count(path) - asked == 3, "a status ask that is not this test's")
         } catch {
             await Self.letGo(path, older, pair)
@@ -1231,9 +1236,10 @@ import Testing
     @Test func streamConnectBare401AfterStartFreshCleansUpAndSetsReplacedNotice() async throws {
         let (owner, joined, account) = try await joinedPhoneByScan()
         #expect(try joined.secrets.localAccountKey(account)?.provenance == .joined)
-        #expect(await joined.engine.session?.joinCheckpointVersion != nil)
-        #expect(await joined.engine.session?.joinCheckpointHash != nil)
-        #expect(await joined.engine.session?.joinCheckpointKey != nil)
+        let initialSession = await joined.engine.session
+        #expect(initialSession?.joinCheckpointVersion != nil)
+        #expect(initialSession?.joinCheckpointHash != nil)
+        #expect(initialSession?.joinCheckpointKey != nil)
 
         // A third phone without the account key, ready to Start Fresh once `joined`'s connect is held.
         let fresh = await device(cloud: InMemorySecretStore(), keyWait: 0.1)
@@ -1259,9 +1265,10 @@ import Testing
         #expect(await joined.engine.streamTask == nil)
         #expect(await joined.probe.connection == .offline)
         #expect(try joined.secrets.read(.localAccountKey(account)) == nil)
-        #expect(await joined.engine.session?.joinCheckpointVersion == nil)
-        #expect(await joined.engine.session?.joinCheckpointHash == nil)
-        #expect(await joined.engine.session?.joinCheckpointKey == nil)
+        let finalSession = await joined.engine.session
+        #expect(finalSession?.joinCheckpointVersion == nil)
+        #expect(finalSession?.joinCheckpointHash == nil)
+        #expect(finalSession?.joinCheckpointKey == nil)
         #expect(await server.exact("GET /v1/account/status") - statusBefore == 1)
 
         await fresh.probe.stop()
@@ -1276,9 +1283,10 @@ import Testing
         let (owner, joined, account) = try await joinedPhoneByScan()
         let joinedDevice = try #require(await joined.engine.own?.device)
         #expect(try joined.secrets.localAccountKey(account)?.provenance == .joined)
-        #expect(await joined.engine.session?.joinCheckpointVersion != nil)
-        #expect(await joined.engine.session?.joinCheckpointHash != nil)
-        #expect(await joined.engine.session?.joinCheckpointKey != nil)
+        let initialSession = await joined.engine.session
+        #expect(initialSession?.joinCheckpointVersion != nil)
+        #expect(initialSession?.joinCheckpointHash != nil)
+        #expect(initialSession?.joinCheckpointKey != nil)
 
         let stream = try await holdNextStreamConnect(joined, on: server)
         await server.endSessions(of: [joinedDevice], except: nil, reason: "device_removed")
@@ -1298,9 +1306,10 @@ import Testing
         #expect(await joined.engine.streamTask == nil)
         #expect(await joined.probe.connection == .offline)
         #expect(try joined.secrets.read(.localAccountKey(account)) == nil)
-        #expect(await joined.engine.session?.joinCheckpointVersion == nil)
-        #expect(await joined.engine.session?.joinCheckpointHash == nil)
-        #expect(await joined.engine.session?.joinCheckpointKey == nil)
+        let finalSession = await joined.engine.session
+        #expect(finalSession?.joinCheckpointVersion == nil)
+        #expect(finalSession?.joinCheckpointHash == nil)
+        #expect(finalSession?.joinCheckpointKey == nil)
         #expect(await server.exact("GET /v1/account/status") - statusBefore == 1)
 
         await joined.probe.stop()
@@ -1439,9 +1448,10 @@ import Testing
         let joinedDevice = try #require(await joined.engine.own?.device)
         let joinedPublicKey = try #require(try joined.secrets.localAccountKey(account)?.key.publicKey)
         #expect(try joined.secrets.localAccountKey(account)?.provenance == .joined)
-        #expect(await joined.engine.session?.joinCheckpointVersion != nil)
-        #expect(await joined.engine.session?.joinCheckpointHash != nil)
-        #expect(await joined.engine.session?.joinCheckpointKey != nil)
+        let initialSession = await joined.engine.session
+        #expect(initialSession?.joinCheckpointVersion != nil)
+        #expect(initialSession?.joinCheckpointHash != nil)
+        #expect(initialSession?.joinCheckpointKey != nil)
 
         let stream = try await holdNextStreamConnect(joined, on: server)
         await server.refuse("GET /v1/events", times: 1, status: 401, code: "session_invalid")
@@ -1473,14 +1483,15 @@ import Testing
             #expect(value >= lo && value <= hi)
         }
         #expect(await joined.engine.accountState.isReady)
-        #expect(await joined.engine.session?.invalid == false)
+        let midSession = await joined.engine.session
+        #expect(midSession?.invalid == false)
         #expect(await joined.engine.token != nil)
         #expect(await joined.engine.streamTask != nil)
         #expect(await joined.engine.endNotice == nil)
         // Hole 1: the bare 401 revokes the joined key and drops its checkpoint before status answers.
         #expect(try joined.secrets.read(.localAccountKey(account)) == nil)
-        #expect(await joined.engine.session?.joinCheckpointVersion == nil)
-        #expect(await joined.engine.session?.joinRevoked == joinedPublicKey.hex)
+        #expect(midSession?.joinCheckpointVersion == nil)
+        #expect(midSession?.joinRevoked == joinedPublicKey.hex)
         try #require(await server.waitingCount("GET /v1/queue") > 0)
 
         let connectsBefore = await server.count("STREAM /v1/events")
@@ -1508,9 +1519,10 @@ import Testing
         #expect(await joined.engine.streamTask == nil)
         #expect(await joined.probe.connection == .offline)
         #expect(try joined.secrets.read(.localAccountKey(account)) == nil)
-        #expect(await joined.engine.session?.joinCheckpointVersion == nil)
-        #expect(await joined.engine.session?.joinCheckpointHash == nil)
-        #expect(await joined.engine.session?.joinCheckpointKey == nil)
+        let finalSession = await joined.engine.session
+        #expect(finalSession?.joinCheckpointVersion == nil)
+        #expect(finalSession?.joinCheckpointHash == nil)
+        #expect(finalSession?.joinCheckpointKey == nil)
 
         await joined.probe.stop()
         await owner.probe.stop()
@@ -1555,7 +1567,8 @@ import Testing
         try await awaitTask("old stream run to exit after same-account sign-in", oldStream)
         #expect(await phone.engine.accountState.isReady)
         #expect(await phone.engine.token == newToken)
-        #expect(await phone.engine.session?.invalid == false)
+        let afterOldSession = await phone.engine.session
+        #expect(afterOldSession?.invalid == false)
         #expect(await phone.engine.endNotice == nil)
         #expect(await phone.engine.connection != .offline)
         try #require(await phone.engine.streamTask != nil)
@@ -1569,7 +1582,8 @@ import Testing
         #expect(await phone.engine.accountState.isReady)
         #expect(await phone.probe.account.isReady)
         #expect(await phone.engine.token == newToken)
-        #expect(await phone.engine.session?.invalid == false)
+        let connectedSession = await phone.engine.session
+        #expect(connectedSession?.invalid == false)
         #expect(await phone.engine.endNotice == nil)
         #expect(await phone.probe.sessionEnd == nil)
         #expect(await phone.engine.streamTask != nil)
@@ -1595,9 +1609,10 @@ import Testing
         let joinedDevice = try #require(await joined.engine.own?.device)
         let joinedPublicKey = try #require(try joined.secrets.localAccountKey(account)?.key.publicKey)
         #expect(try joined.secrets.localAccountKey(account)?.provenance == .joined)
-        #expect(await joined.engine.session?.joinCheckpointVersion != nil)
-        #expect(await joined.engine.session?.joinCheckpointHash != nil)
-        #expect(await joined.engine.session?.joinCheckpointKey != nil)
+        let initialSession = await joined.engine.session
+        #expect(initialSession?.joinCheckpointVersion != nil)
+        #expect(initialSession?.joinCheckpointHash != nil)
+        #expect(initialSession?.joinCheckpointKey != nil)
 
         let stream = try await holdNextStreamConnect(joined, on: server)
         await server.endSessions(of: [joinedDevice], except: nil, reason: "device_removed")
@@ -1631,14 +1646,15 @@ import Testing
             #expect(value >= lo && value <= hi)
         }
         #expect(await joined.engine.accountState.isReady)
-        #expect(await joined.engine.session?.invalid == false)
+        let midSession = await joined.engine.session
+        #expect(midSession?.invalid == false)
         #expect(await joined.engine.token != nil)
         #expect(await joined.engine.streamTask != nil)
         #expect(await joined.engine.endNotice == nil)
         // Hole 1: the bare 401 revokes the joined key and drops its checkpoint before status answers.
         #expect(try joined.secrets.read(.localAccountKey(account)) == nil)
-        #expect(await joined.engine.session?.joinCheckpointVersion == nil)
-        #expect(await joined.engine.session?.joinRevoked == joinedPublicKey.hex)
+        #expect(midSession?.joinCheckpointVersion == nil)
+        #expect(midSession?.joinRevoked == joinedPublicKey.hex)
         try #require(await server.waitingCount("GET /v1/queue") > 0)
 
         await server.release("GET /v1/queue")
@@ -1657,9 +1673,10 @@ import Testing
         #expect(await joined.engine.streamTask == nil)
         #expect(await joined.probe.connection == .offline)
         #expect(try joined.secrets.read(.localAccountKey(account)) == nil)
-        #expect(await joined.engine.session?.joinCheckpointVersion == nil)
-        #expect(await joined.engine.session?.joinCheckpointHash == nil)
-        #expect(await joined.engine.session?.joinCheckpointKey == nil)
+        let finalSession = await joined.engine.session
+        #expect(finalSession?.joinCheckpointVersion == nil)
+        #expect(finalSession?.joinCheckpointHash == nil)
+        #expect(finalSession?.joinCheckpointKey == nil)
 
         await joined.probe.stop()
         await owner.probe.stop()
@@ -1722,7 +1739,8 @@ import Testing
                 #expect(await phaseServer.exact("GET /v1/account/status") - statusBefore == attempt + 1)
                 #expect(await phaseServer.waitingCount("GET /v1/account/status") == 1)
                 #expect(await phone.engine.accountState.isReady)
-                #expect(await phone.engine.session?.invalid == false)
+                let attemptSession = await phone.engine.session
+                #expect(attemptSession?.invalid == false)
                 #expect(await phone.engine.token != nil)
                 #expect(await phone.engine.streamTask != nil)
                 #expect(await phone.engine.endNotice == nil)
@@ -1767,7 +1785,8 @@ import Testing
             await phone.engine.statusApplied > appliedBefore
         }
         #expect(await phone.engine.accountState.isReady)
-        #expect(await phone.engine.session?.invalid == false)
+        let settledSession = await phone.engine.session
+        #expect(settledSession?.invalid == false)
         #expect(await phone.engine.endNotice == nil)
         #expect(streamSleeps.all.count == bodies.count)
         #expect(revocationSleeps.all.count == bodies.count)
@@ -1875,9 +1894,10 @@ import Testing
         let (owner, joined, account) = try await joinedPhoneByScan()
         let joinedDevice = try #require(await joined.engine.own?.device)
         #expect(try joined.secrets.localAccountKey(account)?.provenance == .joined)
-        #expect(await joined.engine.session?.joinCheckpointVersion != nil)
-        #expect(await joined.engine.session?.joinCheckpointHash != nil)
-        #expect(await joined.engine.session?.joinCheckpointKey != nil)
+        let initialSession = await joined.engine.session
+        #expect(initialSession?.joinCheckpointVersion != nil)
+        #expect(initialSession?.joinCheckpointHash != nil)
+        #expect(initialSession?.joinCheckpointKey != nil)
 
         try await eventually("stream connected and quiet") {
             let connected = await joined.probe.connection == .connected
@@ -1917,9 +1937,10 @@ import Testing
         #expect(await joined.engine.streamTask == nil)
         #expect(await joined.probe.connection == .offline)
         #expect(try joined.secrets.read(.localAccountKey(account)) == nil)
-        #expect(await joined.engine.session?.joinCheckpointVersion == nil)
-        #expect(await joined.engine.session?.joinCheckpointHash == nil)
-        #expect(await joined.engine.session?.joinCheckpointKey == nil)
+        let finalSession = await joined.engine.session
+        #expect(finalSession?.joinCheckpointVersion == nil)
+        #expect(finalSession?.joinCheckpointHash == nil)
+        #expect(finalSession?.joinCheckpointKey == nil)
         #expect(await server.exact("GET /v1/account/status") - statusBefore == 1)
         #expect(await server.exact("GET /v1/queue") - queueBefore == 1)
         #expect(await server.count("STREAM /v1/events") == connectsBefore)
@@ -1943,7 +1964,8 @@ import Testing
         let joinedDevice = try #require(await joined.engine.own?.device)
         let joinedPublicKey = try #require(try joined.secrets.localAccountKey(account)?.key.publicKey)
         #expect(try joined.secrets.localAccountKey(account)?.provenance == .joined)
-        #expect(await joined.engine.session?.joinCheckpointKey == joinedPublicKey.hex)
+        let initialCheckpointKey = await joined.engine.session?.joinCheckpointKey
+        #expect(initialCheckpointKey == joinedPublicKey.hex)
 
         let oldStream = try await holdNextStreamConnect(joined, on: server)
         await server.endSessions(of: [joinedDevice], except: nil, reason: "device_removed")
@@ -1972,17 +1994,18 @@ import Testing
 
         #expect(try joined.secrets.localAccountKey(account)?.provenance != .joined)
         #expect(try joined.secrets.read(.localAccountKey(account)) == nil)
-        #expect(await joined.engine.session?.joinCheckpointVersion == nil)
-        #expect(await joined.engine.session?.joinCheckpointHash == nil)
-        #expect(await joined.engine.session?.joinCheckpointKey == nil)
-        #expect(await joined.engine.session?.joinRevoked == joinedPublicKey.hex)
+        let afterSession = await joined.engine.session
+        #expect(afterSession?.joinCheckpointVersion == nil)
+        #expect(afterSession?.joinCheckpointHash == nil)
+        #expect(afterSession?.joinCheckpointKey == nil)
+        #expect(afterSession?.joinRevoked == joinedPublicKey.hex)
         #expect(await joined.probe.setupStep == .keyMissing)
         #expect(await !joined.engine.accountState.isReady)
         #expect(await !joined.probe.account.isReady)
         #expect(await joined.engine.holdsJoinedKey() == false)
         #expect(await joined.engine.ownAccountKey(account) == nil)
         #expect(await server.exact("POST /v1/devices") == enrollsBefore, "enrollment must not sign with the revoked joined key")
-        #expect(await joined.engine.session?.invalid == false)
+        #expect(afterSession?.invalid == false)
         #expect(await joined.engine.token != nil)
 
         try await joined.engine.closeForTest()
@@ -2043,10 +2066,11 @@ import Testing
 
         #expect(try sharedSecrets.localAccountKey(account)?.provenance != .joined)
         #expect(try sharedSecrets.read(.localAccountKey(account)) == nil)
-        #expect(await restarted.engine.session?.joinCheckpointVersion == nil)
-        #expect(await restarted.engine.session?.joinCheckpointHash == nil)
-        #expect(await restarted.engine.session?.joinCheckpointKey == nil)
-        #expect(await restarted.engine.session?.joinRevoked == joinedPublicKey.hex)
+        let restartedSession = await restarted.engine.session
+        #expect(restartedSession?.joinCheckpointVersion == nil)
+        #expect(restartedSession?.joinCheckpointHash == nil)
+        #expect(restartedSession?.joinCheckpointKey == nil)
+        #expect(restartedSession?.joinRevoked == joinedPublicKey.hex)
         #expect(await restarted.probe.setupStep == .keyMissing)
         #expect(await !restarted.engine.accountState.isReady)
         #expect(await !restarted.probe.account.isReady)
@@ -2086,8 +2110,9 @@ import Testing
                 try await eventually("status ask held after bare 401") {
                     await phaseServer.waitingCount("GET /v1/account/status") > 0
                 }
-                #expect(await joined.engine.session?.joinCheckpointVersion == nil)
-                #expect(await joined.engine.session?.joinCheckpointKey == nil)
+                let heldSession = await joined.engine.session
+                #expect(heldSession?.joinCheckpointVersion == nil)
+                #expect(heldSession?.joinCheckpointKey == nil)
                 #expect(try joined.secrets.read(.localAccountKey(account)) == nil, "failed session write must still delete joined key")
                 #expect(await joined.engine.holdsJoinedKey() == false)
                 #expect(await joined.engine.ownAccountKey(account) == nil)
@@ -2130,7 +2155,8 @@ import Testing
                 let noteText = try String(contentsOf: notesURL, encoding: .utf8)
                 #expect(noteText.contains("\(account.hex):\(joinedPublicKey.hex)"))
                 #expect(try joined.secrets.localAccountKey(account)?.provenance == .joined)
-                #expect(await joined.engine.session?.joinCheckpointVersion == nil)
+                let heldSession = await joined.engine.session
+                #expect(heldSession?.joinCheckpointVersion == nil)
                 #expect(await joined.engine.holdsJoinedKey() == false)
                 #expect(await joined.engine.ownAccountKey(account) == nil)
                 #expect(try await joined.engine.accountKeyMatching(joinedPublicKey, account: account) == nil)
@@ -2142,7 +2168,8 @@ import Testing
             joined.secrets.refusesDelete = nil
             await phaseServer.release("GET /v1/account/status")
             try await awaitTask("stream to end (note fallback)", stream)
-            #expect(await joined.engine.forgetNotedJoinedKeys()?.isEmpty == true)
+            let remainingNoted = await joined.engine.forgetNotedJoinedKeys()
+            #expect(remainingNoted?.isEmpty == true)
             #expect(try joined.secrets.read(.localAccountKey(account)) == nil)
             await joined.probe.stop()
             try await owner.engine.closeForTest()
@@ -2185,8 +2212,9 @@ import Testing
         try await awaitTask("old stream to finish", oldStream)
         await server.fail("/v1/history/records", times: 0)
 
-        #expect(await joined.engine.session?.joinRevoked == joinedPublicKey.hex)
-        #expect(await joined.engine.session?.joinCheckpointVersion == nil)
+        let revokedSession = await joined.engine.session
+        #expect(revokedSession?.joinRevoked == joinedPublicKey.hex)
+        #expect(revokedSession?.joinCheckpointVersion == nil)
         #expect(try joined.secrets.read(.localAccountKey(account)) == nil)
 
         try await eventually("join code idle before new scan") {
@@ -2210,14 +2238,17 @@ import Testing
             await joined.probe.account.isReady
         }
 
-        #expect(await joined.engine.session?.joinRevoked == nil, "new scan must clear joinRevoked for its key")
-        #expect(await joined.engine.session?.joinCheckpointKey == joinedPublicKey.hex)
-        #expect(await joined.engine.session?.joinCheckpointVersion != nil)
+        let rescannedSession = await joined.engine.session
+        #expect(rescannedSession?.joinRevoked == nil, "new scan must clear joinRevoked for its key")
+        #expect(rescannedSession?.joinCheckpointKey == joinedPublicKey.hex)
+        #expect(rescannedSession?.joinCheckpointVersion != nil)
         #expect(try joined.secrets.localAccountKey(account)?.provenance == .joined)
         #expect(try joined.secrets.localAccountKey(account)?.key.publicKey == joinedPublicKey)
         #expect(await joined.engine.holdsJoinedKey() == true)
-        #expect(await joined.engine.ownAccountKey(account)?.publicKey == joinedPublicKey)
-        #expect(try await joined.engine.accountKeyMatching(joinedPublicKey, account: account)?.publicKey == joinedPublicKey)
+        let ownKey = await joined.engine.ownAccountKey(account)
+        let matchedKey = try await joined.engine.accountKeyMatching(joinedPublicKey, account: account)
+        #expect(ownKey?.publicKey == joinedPublicKey)
+        #expect(matchedKey?.publicKey == joinedPublicKey)
 
         try await joined.engine.closeForTest()
         await joined.probe.stop()
@@ -2321,7 +2352,8 @@ import Testing
                 try await phone.engine.banRule()
             }
             #expect(rule == nil)
-            #expect(await phone.engine.session?.banned != true)
+            let midSession = await phone.engine.session
+            #expect(midSession?.banned != true)
         } catch {
             await phaseServer.releaseAnswers("/v1/account/status")
             throw error
@@ -2335,7 +2367,8 @@ import Testing
             return probeConnected && engineConnected && reopened
         }
 
-        #expect(await phone.engine.session?.banned != true)
+        let finalSession = await phone.engine.session
+        #expect(finalSession?.banned != true)
         #expect(await phone.engine.accountState.isReady)
         #expect(await phone.probe.account.isReady)
         #expect(await phone.engine.streamTask != nil)
@@ -2407,9 +2440,10 @@ import Testing
         let tokenRaw = try #require(try joined.secrets.read(.session))
         let secrets = joined.secrets
         #expect(try secrets.localAccountKey(account)?.provenance == .joined)
-        #expect(await joined.engine.session?.joinCheckpointKey == joinedPublicKey.hex)
-        #expect(await joined.engine.session?.joinCheckpointVersion != nil)
-        #expect(await joined.engine.session?.joinCheckpointHash != nil)
+        let initialSession = await joined.engine.session
+        #expect(initialSession?.joinCheckpointKey == joinedPublicKey.hex)
+        #expect(initialSession?.joinCheckpointVersion != nil)
+        #expect(initialSession?.joinCheckpointHash != nil)
 
         try await joined.engine.closeForTest()
         await joined.probe.stop()
@@ -2438,7 +2472,8 @@ import Testing
         await restarted.engine.boot()
         await restarted.engine.checkEndedAccount()
         #expect(try secrets.localAccountKey(account)?.provenance == .joined)
-        #expect(await restarted.engine.session?.joinCheckpointKey == joinedPublicKey.hex)
+        let failedCheckSession = await restarted.engine.session
+        #expect(failedCheckSession?.joinCheckpointKey == joinedPublicKey.hex)
 
         // Later activation: the ended-token status check answers `device_removed` and revokes
         // the joined key and checkpoint.
@@ -2458,7 +2493,8 @@ import Testing
         #expect(await restarted.engine.holdsJoinedKey() == false)
         #expect(await restarted.engine.ownAccountKey(account) == nil)
         #expect(try await restarted.engine.accountKeyMatching(joinedPublicKey, account: account) == nil)
-        #expect(await restarted.engine.session?.joinRevoked == joinedPublicKey.hex)
+        let revokedSession = await restarted.engine.session
+        #expect(revokedSession?.joinRevoked == joinedPublicKey.hex)
 
         try await restarted.engine.closeForTest()
         await restarted.probe.stop()
@@ -2554,7 +2590,8 @@ import Testing
         let sessionFile = directory.appending(path: "session.json")
         let storeFile = directory.appending(path: "messages.sqlite")
         #expect(await phone.engine.accountState.isReady)
-        #expect(await phone.engine.session?.accountID == accountB.uuidString)
+        let afterDeleteSession = await phone.engine.session
+        #expect(afterDeleteSession?.accountID == accountB.uuidString)
         #expect(await phone.engine.token == tokenB)
         #expect(await phone.engine.store != nil)
         #expect(await phone.engine.endNotice == nil)
@@ -2576,7 +2613,8 @@ import Testing
         #expect(try cloud.accountKey(accountA) == nil)
         #expect(try secrets.read(.localAccountKey(accountA)) == nil)
         #expect(await phone.engine.accountState.isReady)
-        #expect(await phone.engine.session?.accountID == accountB.uuidString)
+        let afterRecoverySession = await phone.engine.session
+        #expect(afterRecoverySession?.accountID == accountB.uuidString)
         #expect(await phone.engine.token == tokenB)
         #expect(await phone.engine.store != nil)
         #expect(try secrets.read(.session) == tokenBRaw)
@@ -2632,7 +2670,8 @@ import Testing
 
         await relaunched.engine.boot()
         #expect(await relaunched.engine.sessionItemUnreadable == true)
-        #expect(await relaunched.engine.session?.invalid == false)
+        let bootSession = await relaunched.engine.session
+        #expect(bootSession?.invalid == false)
         #expect(await relaunched.engine.token == nil)
         let bootState = await relaunched.engine.accountState
         if case .settingUp(let shown) = bootState {
@@ -2661,7 +2700,8 @@ import Testing
         }
         #expect(await phaseServer.exact("POST /v1/account/delete") == deletesBefore)
         #expect(await relaunched.engine.sessionItemUnreadable == true)
-        #expect(await relaunched.engine.session?.invalid == false)
+        let afterAuthedSession = await relaunched.engine.session
+        #expect(afterAuthedSession?.invalid == false)
         #expect(await relaunched.engine.endNotice == nil)
         if case .settingUp(let shownAfterAuthed) = await relaunched.engine.accountState {
             #expect(shownAfterAuthed.id == account.uuidString)
@@ -2672,7 +2712,8 @@ import Testing
 
         await relaunched.engine.setActive(true)
         await relaunched.engine.checkEndedAccount()
-        #expect(await relaunched.engine.session?.invalid == false)
+        let afterActiveSession = await relaunched.engine.session
+        #expect(afterActiveSession?.invalid == false)
         #expect(await relaunched.engine.accountState != .signInAgain)
         #expect(!sawSignInAgain.isSet)
 
@@ -2683,7 +2724,8 @@ import Testing
             await relaunched.probe.account.isReady
         }
         #expect(await relaunched.engine.sessionItemUnreadable == false)
-        #expect(await relaunched.engine.session?.invalid == false)
+        let unlockedSession = await relaunched.engine.session
+        #expect(unlockedSession?.invalid == false)
         #expect(await relaunched.engine.token == Base64URL.encode(tokenRaw))
         #expect(!sawSignInAgain.isSet, "Sign In Again must never be shown for an unreadable .session")
 
@@ -2727,7 +2769,8 @@ import Testing
             let joinedPublicKey = try #require(try joined.secrets.localAccountKey(joinAccount)?.key.publicKey)
             let joinSecrets = joined.secrets
             #expect(try joinSecrets.localAccountKey(joinAccount)?.provenance == .joined)
-            #expect(await joined.engine.session?.joinCheckpointKey == joinedPublicKey.hex)
+            let initialJoinedSession = await joined.engine.session
+            #expect(initialJoinedSession?.joinCheckpointKey == joinedPublicKey.hex)
             try await joined.engine.closeForTest()
             await joined.probe.stop()
 
@@ -2758,7 +2801,8 @@ import Testing
                 await relaunchedJoined.send("hello", in: ID16.random().uuidString)
             }
 
-            #expect(await relaunchedJoined.engine.session?.invalid == false)
+            let unreadableJoinedSession = await relaunchedJoined.engine.session
+            #expect(unreadableJoinedSession?.invalid == false)
             #expect(await relaunchedJoined.engine.endNotice == nil)
             #expect(!sawJoinedSignInAgain.isSet)
             if case .settingUp(let shown) = await relaunchedJoined.engine.accountState {
@@ -2768,8 +2812,8 @@ import Testing
             }
             #expect(try joinSecrets.localAccountKey(joinAccount)?.provenance == .joined)
             #expect(try joinSecrets.localAccountKey(joinAccount)?.key.publicKey == joinedPublicKey)
-            #expect(await relaunchedJoined.engine.session?.joinRevoked == nil)
-            #expect(await relaunchedJoined.engine.session?.joinCheckpointKey == joinedPublicKey.hex)
+            #expect(unreadableJoinedSession?.joinRevoked == nil)
+            #expect(unreadableJoinedSession?.joinCheckpointKey == joinedPublicKey.hex)
 
             joinSecrets.refusesRead = nil
             await relaunchedJoined.engine.setActive(true)
@@ -2777,7 +2821,8 @@ import Testing
                 await relaunchedJoined.probe.account.isReady
             }
             #expect(await relaunchedJoined.engine.holdsJoinedKey() == true)
-            #expect(await relaunchedJoined.engine.session?.invalid == false)
+            let unlockedJoinedSession = await relaunchedJoined.engine.session
+            #expect(unlockedJoinedSession?.invalid == false)
             #expect(!sawJoinedSignInAgain.isSet)
 
             try await relaunchedJoined.engine.closeForTest()
@@ -2823,7 +2868,8 @@ import Testing
         _ = try? await phone.engine.banRule()
 
         // `.keepCheck` failed: `.session` MUST stay, older check stays in `.endedSession` and vault.
-        #expect(await phone.engine.session?.invalid == true)
+        let endedSession = await phone.engine.session
+        #expect(endedSession?.invalid == true)
         #expect(try secrets.read(.session) == newToken, ".session must stay when .keepCheck write fails")
         #expect(try ResetProofVault(secrets).check() == olderCheck)
         #expect(try ResetProofVault(secrets).holds(olderCheck))
@@ -2841,8 +2887,9 @@ import Testing
         await restarted.engine.checkEndedAccount()
         #expect(try ResetProofVault(secrets).check() == newToken, "next start must rebuild matching check from .session")
         #expect(try secrets.read(.session) == nil, ".session must be deleted once matching check is verified")
-        #expect(await restarted.engine.session?.accountID == account.uuidString)
-        #expect(await restarted.engine.session?.invalid == true)
+        let restartedSession = await restarted.engine.session
+        #expect(restartedSession?.accountID == account.uuidString)
+        #expect(restartedSession?.invalid == true)
 
         // Delete the account from another device (with its own cloud copy so only `restarted`
         // deletes `cloud`'s account key), then check again: `account_deleted` erases `restarted`.
@@ -3124,7 +3171,8 @@ import Testing
             try await restarted.signUp(name: "ben", handle: "ben")
         }
         #expect(await restarted.engine.accountState.isReady)
-        #expect(await restarted.engine.session?.accountID != accountA.uuidString)
+        let benSession = await restarted.engine.session
+        #expect(benSession?.accountID != accountA.uuidString)
 
         try await restarted.engine.closeForTest()
         await restarted.probe.stop()
@@ -3268,7 +3316,8 @@ import Testing
                     return waiting && slept
                 }
                 #expect(await phone.engine.accountState.isReady)
-                #expect(await phone.engine.session?.invalid == false)
+                let afterMalformedSession = await phone.engine.session
+                #expect(afterMalformedSession?.invalid == false)
                 #expect(await phone.engine.endNotice == nil)
                 let sleep1 = sleeps.all[sleepsBefore]
                 #expect(
@@ -3351,8 +3400,9 @@ import Testing
         let joinedDevice = try #require(await joined.engine.own?.device)
         let joinedPublicKey = try #require(try joined.secrets.localAccountKey(account)?.key.publicKey)
         #expect(try joined.secrets.localAccountKey(account)?.provenance == .joined)
-        #expect(await joined.engine.session?.joinCheckpointKey == joinedPublicKey.hex)
-        #expect(await joined.engine.session?.joinCheckpointVersion != nil)
+        let initialSession = await joined.engine.session
+        #expect(initialSession?.joinCheckpointKey == joinedPublicKey.hex)
+        #expect(initialSession?.joinCheckpointVersion != nil)
         try await joined.engine.closeForTest()
 
         // Peer queues one DM row to `joinedDevice` while `joined` has no stream running.
@@ -3398,10 +3448,11 @@ import Testing
         #expect(await joined.engine.endNotice == .removed)
         #expect(await joined.engine.token == nil)
         #expect(try joined.secrets.read(.localAccountKey(account)) == nil)
-        #expect(await joined.engine.session?.joinCheckpointVersion == nil)
-        #expect(await joined.engine.session?.joinCheckpointHash == nil)
-        #expect(await joined.engine.session?.joinCheckpointKey == nil)
-        #expect(await joined.engine.session?.joinRevoked == joinedPublicKey.hex)
+        let revokedSession = await joined.engine.session
+        #expect(revokedSession?.joinCheckpointVersion == nil)
+        #expect(revokedSession?.joinCheckpointHash == nil)
+        #expect(revokedSession?.joinCheckpointKey == nil)
+        #expect(revokedSession?.joinRevoked == joinedPublicKey.hex)
         #expect(await joined.engine.holdsJoinedKey() == false)
         #expect(await joined.engine.ownAccountKey(account) == nil)
 
@@ -3416,7 +3467,8 @@ import Testing
         #expect(await phaseServer.exact("POST /v1/devices") == enrollsBefore)
         #expect(await !joined.engine.accountState.isReady)
         #expect(await joined.engine.holdsJoinedKey() == false)
-        #expect(await joined.engine.session?.joinRevoked == joinedPublicKey.hex)
+        let reSignInSession = await joined.engine.session
+        #expect(reSignInSession?.joinRevoked == joinedPublicKey.hex)
 
         try await joined.engine.closeForTest()
         await joined.probe.stop()
@@ -3460,7 +3512,8 @@ import Testing
             try await phone.engine.signInForDevelopment(name: "ben")
         }
         #expect(await phone.engine.pendingSwitch != nil)
-        #expect(await phone.engine.session?.accountID == accountA.uuidString)
+        let pendingSession = await phone.engine.session
+        #expect(pendingSession?.accountID == accountA.uuidString)
 
         // Confirm switch while `messages.sqlite` cannot be removed: adoption must abort.
         await phone.engine.setStoreFileRemoveFails(true)
@@ -3592,14 +3645,16 @@ import Testing
         }
         await phoneB.engine.setActive(false)
         #expect(await phoneB.engine.store == nil)
-        #expect(await phoneB.engine.session?.enrolled == false)
+        let afterHandleSession = await phoneB.engine.session
+        #expect(afterHandleSession?.enrolled == false)
         #expect(await !phoneB.engine.accountState.isReady)
 
         await #expect(throws: MessagesError.server(code: "store_account_mismatch")) {
             try await phoneB.engine.enroll(replaceKey: false)
         }
         #expect(await phoneB.engine.store == nil)
-        #expect(await phoneB.engine.session?.enrolled == false)
+        let afterEnrollSession = await phoneB.engine.session
+        #expect(afterEnrollSession?.enrolled == false)
 
         try await phoneB.engine.closeForTest()
         await phoneB.probe.stop()
@@ -3806,7 +3861,8 @@ import Testing
         }
 
         #expect(await phone.engine.accountState.isReady)
-        #expect(await phone.engine.session?.accountID == accountC.uuidString)
+        let afterStaleConfirmSession = await phone.engine.session
+        #expect(afterStaleConfirmSession?.accountID == accountC.uuidString)
         #expect(await phone.engine.token == tokenC)
         #expect(await phone.engine.store != nil)
         #expect(await phone.engine.endNotice == nil)
@@ -3941,8 +3997,10 @@ import Testing
             cancelRace = cancel
             try await within("second confirmation returns without error") { try await second.value }
             try await within("racing cancel returns cleanly") { await cancel.value }
-            #expect(await phone.engine.lifecycleGateWaiters.count == 1)
-            #expect(await phone.engine.claimingSwitches[pendingB.id]?.cancelled == true)
+            let waiterCount = await phone.engine.lifecycleGateWaiters.count
+            let cancelled = await phone.engine.claimingSwitches[pendingB.id]?.cancelled
+            #expect(waiterCount == 1)
+            #expect(cancelled == true)
         } catch {
             if gateHeld {
                 gateHeld = false
@@ -4002,7 +4060,8 @@ import Testing
             let connected = await restarted.probe.connection == .connected
             return ready && connected
         }
-        #expect(await restarted.engine.session?.accountID == accountB.uuidString)
+        let restartedSession = await restarted.engine.session
+        #expect(restartedSession?.accountID == accountB.uuidString)
         #expect(await restarted.engine.token == tokenB)
         #expect(try secrets.read(.session) == tokenBRaw)
         #expect(await restarted.engine.store != nil)
@@ -4036,7 +4095,8 @@ import Testing
         }
         await phaseServer.release("POST /v1/auth/sign-out")
         try await within("cancel finishes signing out C") { await cancelC.value }
-        #expect(await restarted.engine.session?.accountID == accountB.uuidString)
+        let afterCancelSession = await restarted.engine.session
+        #expect(afterCancelSession?.accountID == accountB.uuidString)
         #expect(await restarted.engine.token == tokenB)
         #expect(await restarted.engine.accountState.isReady)
         #expect(await phaseServer.exact("POST /v1/auth/sign-out") - signOutsBeforeCancel == 1)
@@ -4355,7 +4415,8 @@ import Testing
             #expect(await restarted.engine.accountState.isReady)
             #expect(await restarted.engine.endNotice == nil)
             #expect(await restarted.probe.sessionEnd == nil)
-            #expect(await restarted.engine.session?.accountID == accountA.uuidString)
+            let restartedSession = await restarted.engine.session
+            #expect(restartedSession?.accountID == accountA.uuidString)
             #expect(await restarted.engine.token == token2)
             #expect(FileManager.default.fileExists(atPath: sessionFile.path))
             #expect(FileManager.default.fileExists(atPath: storeFile.path))
@@ -4541,7 +4602,8 @@ import Testing
             try await phone.engine.signInForDevelopment(name: "ben")
         }
         #expect(await phone.engine.pendingSwitch != nil)
-        #expect(await phone.engine.session?.accountID == accountA.uuidString)
+        let pendingSession = await phone.engine.session
+        #expect(pendingSession?.accountID == accountA.uuidString)
 
         // Confirm switch while `profile-photo.jpg` removal fails: adoption must abort and never show A's photo.
         await phone.engine.setProfilePhotoRemoveFails(true)
@@ -4607,7 +4669,8 @@ import Testing
         #expect(!FileManager.default.fileExists(atPath: pendingEraseFile.path))
         #expect(await recovered.engine.ownPhoto() == nil)
         #expect(await recovered.probe.profile.photoJPEG == nil)
-        #expect(await recovered.probe.profileWhenReady?.photoJPEG == nil)
+        let readyPhoto = await recovered.probe.profileWhenReady?.photoJPEG
+        #expect(readyPhoto == nil)
 
         try await recovered.engine.closeForTest()
         await recovered.probe.stop()
@@ -4851,7 +4914,8 @@ import Testing
         #expect(!FileManager.default.fileExists(atPath: profilePhotoFile.path))
         #expect(await directAdopt.engine.ownPhoto() == nil)
         #expect(await directAdopt.probe.profile.photoJPEG == nil)
-        #expect(await directAdopt.probe.profileWhenReady?.photoJPEG == nil)
+        let readyPhoto = await directAdopt.probe.profileWhenReady?.photoJPEG
+        #expect(readyPhoto == nil)
 
         try await directAdopt.engine.closeForTest()
         await directAdopt.probe.stop()
@@ -4896,7 +4960,8 @@ import Testing
                 try await phone.engine.signOut()
             }
             // `.erase` aborted before removing any ownership evidence: A's session and files stay.
-            #expect(await phone.engine.session?.accountID == accountA.uuidString)
+            let afterFailedSignOutSession = await phone.engine.session
+            #expect(afterFailedSignOutSession?.accountID == accountA.uuidString)
             #expect(await phone.engine.token == tokenA)
             #expect(FileManager.default.fileExists(atPath: sessionFile.path))
             #expect(FileManager.default.fileExists(atPath: storeFile.path))
@@ -4911,7 +4976,8 @@ import Testing
             await #expect(throws: MessagesError.server(code: "keychain")) {
                 try await phone.engine.confirmAccountSwitch()
             }
-            #expect(await phone.engine.session?.accountID == accountA.uuidString)
+            let afterFailedSwitchSession = await phone.engine.session
+            #expect(afterFailedSwitchSession?.accountID == accountA.uuidString)
             #expect(FileManager.default.fileExists(atPath: sessionFile.path))
             await phone.engine.cancelAccountSwitch()
 
@@ -4941,7 +5007,8 @@ import Testing
             #expect(await ben.accountID != accountA.uuidString)
             #expect(await ben.engine.ownPhoto() == nil)
             #expect(await ben.probe.profile.photoJPEG == nil)
-            #expect(await ben.probe.profileWhenReady?.photoJPEG == nil)
+            let readyPhoto = await ben.probe.profileWhenReady?.photoJPEG
+            #expect(readyPhoto == nil)
 
             try await ben.engine.closeForTest()
             await ben.probe.stop()
@@ -4972,7 +5039,8 @@ import Testing
             await #expect(throws: MessagesError.server(code: "keychain")) {
                 try await phone.engine.signOut()
             }
-            #expect(await phone.engine.session?.accountID == accountA.uuidString)
+            let afterInvalidSignOutSession = await phone.engine.session
+            #expect(afterInvalidSignOutSession?.accountID == accountA.uuidString)
             #expect(await phone.engine.accountState == .signInAgain)
             #expect(FileManager.default.fileExists(atPath: sessionFile.path))
 
@@ -5135,7 +5203,8 @@ import Testing
             let joinedDevice = try #require(await joined.engine.own?.device)
             let joinedPublicKey = try #require(try joined.secrets.localAccountKey(account)?.key.publicKey)
             #expect(try joined.secrets.localAccountKey(account)?.provenance == .joined)
-            #expect(await joined.engine.session?.joinCheckpointKey == joinedPublicKey.hex)
+            let initialSession = await joined.engine.session
+            #expect(initialSession?.joinCheckpointKey == joinedPublicKey.hex)
 
             let oldStream = try await holdNextStreamConnect(joined, on: phaseServer)
             let enrollsBefore = await phaseServer.exact("POST /v1/devices")
@@ -5160,10 +5229,11 @@ import Testing
             }
 
             #expect(try joined.secrets.read(.localAccountKey(account)) == nil)
-            #expect(await joined.engine.session?.joinCheckpointVersion == nil)
-            #expect(await joined.engine.session?.joinCheckpointHash == nil)
-            #expect(await joined.engine.session?.joinCheckpointKey == nil)
-            #expect(await joined.engine.session?.joinRevoked == joinedPublicKey.hex)
+            let revokedSession = await joined.engine.session
+            #expect(revokedSession?.joinCheckpointVersion == nil)
+            #expect(revokedSession?.joinCheckpointHash == nil)
+            #expect(revokedSession?.joinCheckpointKey == nil)
+            #expect(revokedSession?.joinRevoked == joinedPublicKey.hex)
             #expect(await joined.engine.holdsJoinedKey() == false)
             #expect(await joined.engine.ownAccountKey(account) == nil)
 
@@ -5214,10 +5284,435 @@ import Testing
                 let ruleLoaded = await phone.engine.session?.bannedRule == 7
                 return engineBanned && probeBanned && ruleLoaded
             }
-            #expect(await phone.engine.session?.banned == true)
+            let bannedSession = await phone.engine.session
+            #expect(bannedSession?.banned == true)
 
             try await phone.engine.closeForTest()
             await phone.probe.stop()
         }
+    }
+
+    // MARK: Pinned regression tests for review rounds 1-3 remaining subcases (R1-C4, R2-C2, R2-C4/A2)
+
+    /// R1-C4 (hole 1, remaining best-effort sites): a scan-joined phone whose best-effort
+    /// `POST /v1/conversations/{id}/visible`, `PUT /v1/devices/me/joins`, or
+    /// `GET /v1/account/joins/live` is the first and only request to receive `device_removed`
+    /// immediately revokes its joined key, drops its join checkpoint, and ends the session, so a
+    /// subsequent same-account sign-in never reuses the joined key.
+    @Test(.timeLimit(.minutes(2)))
+    func aJoinedPhoneReceivingDeviceRemovedOnVisibilityAndJoinBestEffortRevokesItsKey() async throws {
+        // 1. `POST /v1/conversations/{id}/visible` (`sendVisible`).
+        do {
+            let phaseServer = FakeServer()
+            let directory = FileManager.default.temporaryDirectory.appending(path: "plain-c4-visible-revoked-\(UUID().uuidString)")
+            defer { try? FileManager.default.removeItem(at: directory) }
+
+            let (owner, joined, account) = try await joinedPhoneByScan(directory: directory, on: phaseServer)
+            let joinedOwn = await joined.engine.own
+            let joinedDevice = try #require(joinedOwn?.device)
+            let joinedPublicKey = try #require(try joined.secrets.localAccountKey(account)?.key.publicKey)
+            #expect(try joined.secrets.localAccountKey(account)?.provenance == .joined)
+            let initialSession = await joined.engine.session
+            #expect(initialSession?.joinCheckpointKey == joinedPublicKey.hex)
+
+            try await eventually("joined connected and quiet before visible test") {
+                let connected = await joined.probe.connection == .connected
+                let syncs = await joined.engine.accountDataSyncs == 0
+                let history = await joined.engine.historyReading == false
+                let settings = await joined.engine.settingsSyncing == false
+                let profile = await joined.engine.profileSyncing == false
+                let unreadDone = await joined.engine.photoCheckAt != nil
+                return connected && syncs && history && settings && profile && unreadDone
+            }
+
+            let ben = await TestDevice.make(
+                transport: phaseServer, baseURL: Self.base, secret: "x", cloud: InMemorySecretStore()
+            )
+            try await ben.signUp(name: "ben", handle: "ben")
+            try await ben.engine.closeForTest()
+
+            let dm = try await joined.engine.openConversation(withAccount: await ben.accountID)
+            try await eventually("joined has empty DM with no pending outbox") {
+                let hasDM = await joined.probe.conversations.contains { $0.id == dm }
+                let connected = await joined.probe.connection == .connected
+                guard let store = await joined.engine.store else { return false }
+                let outbox = (try? await store.read { db in try db.int("SELECT count(*) FROM outbox") ?? -1 }) ?? -1
+                return hasDM && connected && outbox == 0
+            }
+
+            let visiblePath = "POST /v1/conversations/\(dm)/visible"
+            await phaseServer.hold(visiblePath)
+            let visibleBefore = await phaseServer.exact(visiblePath)
+            let statusBefore = await phaseServer.exact("GET /v1/account/status")
+            let enrollsBefore = await phaseServer.exact("POST /v1/devices")
+
+            do {
+                await joined.engine.setVisible(true, conversationID: dm)
+                try await eventually("visible request held") {
+                    await phaseServer.waitingCount(visiblePath) == 1
+                }
+                // End session without emitting `revoked` on the open stream so ONLY `sendVisible`
+                // receives `device_removed`.
+                await phaseServer.endSessionsSilently(of: [joinedDevice], reason: "device_removed")
+                await phaseServer.release(visiblePath)
+                try await eventually("visible device_removed ends session") {
+                    let engineEnded = await joined.engine.accountState == .signInAgain
+                    let probeEnded = await joined.probe.account == .signInAgain
+                    return engineEnded && probeEnded
+                }
+            } catch {
+                await phaseServer.release(visiblePath)
+                await joined.probe.stop()
+                await ben.probe.stop()
+                try await owner.engine.closeForTest()
+                await owner.probe.stop()
+                throw error
+            }
+
+            #expect(await phaseServer.exact(visiblePath) - visibleBefore >= 1)
+            #expect(await phaseServer.exact("GET /v1/account/status") == statusBefore)
+            #expect(await joined.engine.endNotice == .removed)
+            #expect(await joined.engine.token == nil)
+            #expect(try joined.secrets.read(.localAccountKey(account)) == nil)
+            let revokedSession = await joined.engine.session
+            #expect(revokedSession?.joinCheckpointVersion == nil)
+            #expect(revokedSession?.joinCheckpointHash == nil)
+            #expect(revokedSession?.joinCheckpointKey == nil)
+            #expect(revokedSession?.joinRevoked == joinedPublicKey.hex)
+            #expect(await joined.engine.holdsJoinedKey() == false)
+            let ownKeyAfter = await joined.engine.ownAccountKey(account)
+            #expect(ownKeyAfter == nil)
+
+            try await within("same-account sign-in after visible revocation asks for key") {
+                try await joined.engine.signInForDevelopment(name: "ana")
+            }
+            try await eventually("same-account sign-in asks for key after visible revocation") {
+                await joined.probe.setupStep == .keyMissing
+            }
+            #expect(await phaseServer.exact("POST /v1/devices") == enrollsBefore)
+            #expect(await !joined.engine.accountState.isReady)
+
+            try await joined.engine.closeForTest()
+            await joined.probe.stop()
+            await ben.probe.stop()
+            try await owner.engine.closeForTest()
+            await owner.probe.stop()
+        }
+
+        // 2. `PUT /v1/devices/me/joins` (`reportJoinCapable`).
+        do {
+            let phaseServer = FakeServer()
+            let directory = FileManager.default.temporaryDirectory.appending(path: "plain-c4-join-capable-revoked-\(UUID().uuidString)")
+            defer { try? FileManager.default.removeItem(at: directory) }
+
+            let (owner, joined, account) = try await joinedPhoneByScan(directory: directory, on: phaseServer)
+            let joinedOwn = await joined.engine.own
+            let joinedDevice = try #require(joinedOwn?.device)
+            let joinedPublicKey = try #require(try joined.secrets.localAccountKey(account)?.key.publicKey)
+            let sharedSecrets = joined.secrets
+            try await joined.engine.closeForTest()
+            await joined.probe.stop()
+
+            // Cold boot without activation: `reportedCapable == false` and no loops are running.
+            let restarted = await TestDevice.make(
+                transport: phaseServer, baseURL: Self.base, secret: "x", secrets: sharedSecrets,
+                directory: directory, cloud: InMemorySecretStore(), keyWait: 0.1
+            )
+            await restarted.engine.boot()
+            let bootedSession = await restarted.engine.session
+            #expect(bootedSession?.enrolled == true)
+            #expect(await restarted.engine.streamTask == nil)
+
+            let putBefore = await phaseServer.exact("PUT /v1/devices/me/joins")
+            let statusBefore = await phaseServer.exact("GET /v1/account/status")
+            let enrollsBefore = await phaseServer.exact("POST /v1/devices")
+
+            await phaseServer.endSessionsSilently(of: [joinedDevice], reason: "device_removed")
+            try await within("reportJoinCapable receives device_removed") {
+                await restarted.engine.reportJoinCapable()
+            }
+
+            #expect(await phaseServer.exact("PUT /v1/devices/me/joins") - putBefore == 1)
+            #expect(await phaseServer.exact("GET /v1/account/status") == statusBefore)
+            #expect(await restarted.engine.accountState == .signInAgain)
+            #expect(await restarted.engine.endNotice == .removed)
+            #expect(await restarted.engine.token == nil)
+            #expect(try sharedSecrets.read(.localAccountKey(account)) == nil)
+            let revokedSession = await restarted.engine.session
+            #expect(revokedSession?.joinCheckpointVersion == nil)
+            #expect(revokedSession?.joinCheckpointHash == nil)
+            #expect(revokedSession?.joinCheckpointKey == nil)
+            #expect(revokedSession?.joinRevoked == joinedPublicKey.hex)
+            #expect(await restarted.engine.holdsJoinedKey() == false)
+            let ownKeyAfter = await restarted.engine.ownAccountKey(account)
+            #expect(ownKeyAfter == nil)
+
+            try await within("same-account sign-in after reportJoinCapable revocation asks for key") {
+                try await restarted.engine.signInForDevelopment(name: "ana")
+            }
+            try await eventually("same-account sign-in asks for key after reportJoinCapable revocation") {
+                await restarted.probe.setupStep == .keyMissing
+            }
+            #expect(await phaseServer.exact("POST /v1/devices") == enrollsBefore)
+            #expect(await !restarted.engine.accountState.isReady)
+
+            try await restarted.engine.closeForTest()
+            await restarted.probe.stop()
+            try await owner.engine.closeForTest()
+            await owner.probe.stop()
+        }
+
+        // 3. `GET /v1/account/joins/live` (`refreshLiveJoins`).
+        do {
+            let phaseServer = FakeServer()
+            let directory = FileManager.default.temporaryDirectory.appending(path: "plain-c4-live-joins-revoked-\(UUID().uuidString)")
+            defer { try? FileManager.default.removeItem(at: directory) }
+
+            let (owner, joined, account) = try await joinedPhoneByScan(directory: directory, on: phaseServer)
+            let joinedOwn = await joined.engine.own
+            let joinedDevice = try #require(joinedOwn?.device)
+            let joinedPublicKey = try #require(try joined.secrets.localAccountKey(account)?.key.publicKey)
+            try await joined.engine.closeForTest()
+            #expect(await joined.engine.streamTask == nil)
+
+            let liveBefore = await phaseServer.exact("GET /v1/account/joins/live")
+            let statusBefore = await phaseServer.exact("GET /v1/account/status")
+            let enrollsBefore = await phaseServer.exact("POST /v1/devices")
+
+            await phaseServer.endSessionsSilently(of: [joinedDevice], reason: "device_removed")
+            try await within("refreshLiveJoins receives device_removed") {
+                await joined.engine.refreshLiveJoins()
+            }
+
+            #expect(await phaseServer.exact("GET /v1/account/joins/live") - liveBefore == 1)
+            #expect(await phaseServer.exact("GET /v1/account/status") == statusBefore)
+            #expect(await joined.engine.accountState == .signInAgain)
+            #expect(await joined.engine.endNotice == .removed)
+            #expect(await joined.engine.token == nil)
+            #expect(try joined.secrets.read(.localAccountKey(account)) == nil)
+            let revokedSession = await joined.engine.session
+            #expect(revokedSession?.joinCheckpointVersion == nil)
+            #expect(revokedSession?.joinCheckpointHash == nil)
+            #expect(revokedSession?.joinCheckpointKey == nil)
+            #expect(revokedSession?.joinRevoked == joinedPublicKey.hex)
+            #expect(await joined.engine.holdsJoinedKey() == false)
+            let ownKeyAfter = await joined.engine.ownAccountKey(account)
+            #expect(ownKeyAfter == nil)
+
+            try await within("same-account sign-in after refreshLiveJoins revocation asks for key") {
+                try await joined.engine.signInForDevelopment(name: "ana")
+            }
+            try await eventually("same-account sign-in asks for key after refreshLiveJoins revocation") {
+                await joined.probe.setupStep == .keyMissing
+            }
+            #expect(await phaseServer.exact("POST /v1/devices") == enrollsBefore)
+            #expect(await !joined.engine.accountState.isReady)
+
+            try await joined.engine.closeForTest()
+            await joined.probe.stop()
+            try await owner.engine.closeForTest()
+            await owner.probe.stop()
+        }
+    }
+
+    /// R2-C2 (cancelled stream run subcase): a stream connect that began AFTER seq 1 already
+    /// existed (so `connectRevocationSeq == 1`) but was cancelled by backgrounding before its
+    /// transport returned HTTP 200 must NOT clear seq 1 or cancel the session's revocation retry.
+    @Test(.timeLimit(.minutes(2)))
+    func aCancelledStreamConnectReturning200NeverClearsAnExistingRevocationRetry() async throws {
+        let phaseServer = FakeServer()
+        let retryGate = SleepGate()
+        let revocationSleeps = Sleeps()
+        let recordRevocationSleep: @Sendable (TimeInterval) async -> Void = { seconds in
+            revocationSleeps.record(seconds)
+            await retryGate.wait()
+        }
+        let phone = await TestDevice.make(
+            transport: phaseServer, baseURL: Self.base, secret: "x",
+            sleep: { _ in await Task.yield() },
+            revocationSleep: recordRevocationSleep,
+            cloud: InMemorySecretStore()
+        )
+        try await phone.signUp(name: "ana", handle: "ana")
+        let own = await phone.engine.own
+        let deviceID = try #require(own?.device)
+        try await phone.engine.closeForTest()
+
+        let statusBefore = await phaseServer.exact("GET /v1/account/status")
+        let connectsBefore: Int
+        let cancelledStream: Task<Void, Never>
+
+        do {
+            // 1. Drain bare 401 + 503 status establishes seq 1 and parks its retry on `retryGate`.
+            await phaseServer.refuse("GET /v1/queue", times: 1, status: 401, code: "session_invalid")
+            await phaseServer.refuse("GET /v1/account/status", times: 1, status: 503, code: "unavailable")
+            let drained = try await within("drain meets bare 401 and 503 status") {
+                await phone.engine.drainQueue()
+            }
+            #expect(!drained)
+            try await eventually("revocation retry sleeping for seq 1") {
+                await retryGate.isWaiting
+            }
+            #expect(await phone.engine.revocationSeq == 1)
+            #expect(await phone.engine.revocationState == .owed(seq: 1, failures: 1, .bare401))
+
+            // 2. Start a stream connect AFTER seq 1 exists (`connectRevocationSeq == 1`), hold it
+            // before HTTP 200, then cancel it via `setActive(false)` before releasing HTTP 200.
+            await phaseServer.hold("GET /v1/events")
+            await phone.engine.setActive(true)
+            try await eventually("stream connect held with seq 1 already established") {
+                await phaseServer.waitingCount("GET /v1/events") == 1
+            }
+            cancelledStream = try #require(await phone.engine.streamTask)
+            connectsBefore = await phaseServer.streamConnects
+
+            await phone.engine.setActive(false)
+            #expect(await phone.engine.streamTask == nil)
+
+            await phaseServer.release("GET /v1/events")
+            try await awaitTask("cancelled stream exits after receiving HTTP 200", cancelledStream)
+        } catch {
+            await phaseServer.release("GET /v1/events")
+            await retryGate.release()
+            await phone.probe.stop()
+            throw error
+        }
+
+        // The transport delivered HTTP 200 to the cancelled stream, yet seq 1 and its retry survive.
+        #expect(await phaseServer.streamConnects > connectsBefore)
+        #expect(await phone.probe.connection == .offline)
+        #expect(await phone.engine.revocationSeq == 1)
+        #expect(await phone.engine.revocationState == .owed(seq: 1, failures: 1, .bare401))
+        #expect(await retryGate.wasCancelled == false)
+
+        // Release the surviving retry against a removed session: it resolves `.removed` by itself.
+        await phaseServer.endSessions(of: [deviceID], except: nil, reason: "device_removed")
+        await retryGate.release()
+        try await eventually("surviving revocation retry ends session") {
+            let engineEnded = await phone.engine.accountState == .signInAgain
+            let probeEnded = await phone.probe.account == .signInAgain
+            return engineEnded && probeEnded
+        }
+
+        #expect(await phaseServer.exact("GET /v1/account/status") - statusBefore == 2)
+        #expect(await phone.engine.endNotice == .removed)
+        #expect(await phone.probe.sessionEnd == .removed)
+        #expect(await phone.engine.token == nil)
+        #expect(revocationSleeps.all.count == 1)
+
+        await phone.probe.stop()
+    }
+
+    /// R2-C4 / R2-A2 (failed-confirmation catch branch): if `confirmAccountSwitch()` fails after a
+    /// racing `cancelAccountSwitch()` marked the claimed switch cancelled, it must dispose the
+    /// orphaned sign-in token and NOT restore `pendingSwitch`; without a racing cancel, a failed
+    /// confirmation restores `pendingSwitch` without signing out the token so the person can retry.
+    @Test(.timeLimit(.minutes(2)))
+    func aFailedSwitchConfirmationAfterRacingCancelDisposesTokenAndDoesNotRestorePendingSwitch() async throws {
+        let phaseServer = FakeServer()
+        let directory = FileManager.default.temporaryDirectory.appending(path: "plain-c4-failed-confirm-cancel-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let secrets = InMemorySecretStore()
+        let cloud = InMemorySecretStore()
+        let phone = await TestDevice.make(
+            transport: phaseServer, baseURL: Self.base, secret: "x", secrets: secrets,
+            directory: directory, cloud: cloud, keyWait: 0.1
+        )
+        try await phone.signUp(name: "ana", handle: "ana")
+        let accountA = try #require(ID16(uuidString: await phone.accountID))
+        let tokenA = try #require(await phone.engine.token)
+        try await phone.engine.closeForTest()
+
+        // 1. Racing cancel while confirmation is waiting behind the gate, then adoption fails on
+        // durable folder-erase marker write: B's token is signed out and `pendingSwitch` stays nil.
+        await #expect(throws: MessagesError.differentAccount) {
+            try await phone.engine.signInForDevelopment(name: "ben")
+        }
+        let pendingB = try #require(await phone.engine.pendingSwitch)
+        await phone.engine.setPendingFolderEraseWriteFails(true)
+
+        let acquired = await phone.engine.enterLifecycleGate()
+        try #require(acquired)
+        var gateHeld = true
+        let signOutsBeforeCancelFail = await phaseServer.exact("POST /v1/auth/sign-out")
+        let confirmB = Task { try await phone.engine.confirmAccountSwitch() }
+
+        do {
+            try await eventually("confirmB claimed pendingB and parked at gate") {
+                let waiting = await phone.engine.lifecycleGateWaiters.count == 1
+                let claimed = await phone.engine.pendingSwitch == nil
+                let claiming = await phone.engine.claimingSwitches[pendingB.id] != nil
+                return waiting && claimed && claiming
+            }
+            try await within("racing cancel marks claimed switch cancelled") {
+                await phone.engine.cancelAccountSwitch()
+            }
+            let cancelledFlag = await phone.engine.claimingSwitches[pendingB.id]?.cancelled
+            #expect(cancelledFlag == true)
+        } catch {
+            if gateHeld {
+                gateHeld = false
+                await phone.engine.leaveLifecycleGate()
+            }
+            await phone.engine.setPendingFolderEraseWriteFails(false)
+            confirmB.cancel()
+            await phone.probe.stop()
+            throw error
+        }
+
+        gateHeld = false
+        await phone.engine.leaveLifecycleGate()
+        await #expect(throws: MessagesError.server(code: "keychain")) {
+            try await within("confirmB fails when folder-erase marker write fails") {
+                try await confirmB.value
+            }
+        }
+
+        #expect(await phone.engine.pendingSwitch == nil, "cancelled switch must never be restored after failure")
+        let claimingEmpty = await phone.engine.claimingSwitches.isEmpty
+        #expect(claimingEmpty)
+        #expect(await phaseServer.exact("POST /v1/auth/sign-out") - signOutsBeforeCancelFail == 1)
+        let sessionAfterCancelFail = await phone.engine.session
+        #expect(sessionAfterCancelFail?.accountID == accountA.uuidString)
+        #expect(await phone.engine.token == tokenA)
+        #expect(await phone.engine.accountState.isReady)
+
+        // A subsequent confirmation after the cancelled failure is a no-op and keeps A.
+        try await within("confirm after cancelled failure is a no-op") {
+            try await phone.engine.confirmAccountSwitch()
+        }
+        let sessionAfterNoOp = await phone.engine.session
+        #expect(sessionAfterNoOp?.accountID == accountA.uuidString)
+        #expect(await phone.engine.token == tokenA)
+
+        // 2. Without a racing cancel, failing confirmation restores `pendingSwitch` and preserves
+        // the pending account's token so retrying once disk writes recover adopts C cleanly.
+        await #expect(throws: MessagesError.differentAccount) {
+            try await phone.engine.signInForDevelopment(name: "cora")
+        }
+        let pendingC = try #require(await phone.engine.pendingSwitch)
+        let signOutsBeforeRetryableFail = await phaseServer.exact("POST /v1/auth/sign-out")
+        await #expect(throws: MessagesError.server(code: "keychain")) {
+            try await phone.engine.confirmAccountSwitch()
+        }
+        let restoredSwitch = await phone.engine.pendingSwitch
+        #expect(restoredSwitch?.id == pendingC.id, "non-cancelled failure must restore pendingSwitch")
+        #expect(await phaseServer.exact("POST /v1/auth/sign-out") == signOutsBeforeRetryableFail)
+
+        await phone.engine.setPendingFolderEraseWriteFails(false)
+        try await within("retrying restored switch adopts C cleanly") {
+            try await phone.engine.confirmAccountSwitch()
+        }
+        try await within("cora sets handle after switch") {
+            try await phone.engine.setHandle("cora")
+        }
+        try await eventually("cora ready") { await phone.probe.account.isReady }
+        let sessionC = await phone.engine.session
+        #expect(sessionC?.accountID != accountA.uuidString)
+        #expect(await phone.engine.pendingSwitch == nil)
+
+        try await phone.engine.closeForTest()
+        await phone.probe.stop()
     }
 }

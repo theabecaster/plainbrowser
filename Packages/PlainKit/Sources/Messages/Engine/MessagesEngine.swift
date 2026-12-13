@@ -775,6 +775,15 @@ actor MessagesEngine: MessagesBackend {
     /// Tests only: called when a download that reached decryption finishes (after post-decryption handling).
     var decryptAfterFinishForTest: (@Sendable () -> Void)?
     func setDecryptAfterFinishForTest(_ hook: (@Sendable () -> Void)?) { decryptAfterFinishForTest = hook }
+    /// Tests only: called inside `MediaPreparer.preparePhoto` after decoding pixels and before creating its destination.
+    var prepareBeforeCreateHook: (@Sendable () -> Void)? // test seam
+    func setPrepareBeforeCreateHook(_ hook: (@Sendable () -> Void)?) { prepareBeforeCreateHook = hook } // test seam
+    /// Tests only: called inside `MediaPreparer.preparePhoto` right after finalizing its destination, before returning.
+    var prepareAfterCreateHook: (@Sendable () -> Void)? // test seam
+    func setPrepareAfterCreateHook(_ hook: (@Sendable () -> Void)?) { prepareAfterCreateHook = hook } // test seam
+    /// Tests only: called when an upload that reached detached media preparation finishes (after post-prepare handling).
+    var prepareAfterFinishForTest: (@Sendable () -> Void)? // test seam
+    func setPrepareAfterFinishForTest(_ hook: (@Sendable () -> Void)?) { prepareAfterFinishForTest = hook } // test seam
     /// Tests only: called after an upload progress callback finishes its `inSession` check.
     var uploadProgressHandledForTest: (@Sendable (Double) async -> Void)?
     func setUploadProgressHandledForTest(_ hook: (@Sendable (Double) async -> Void)?) { uploadProgressHandledForTest = hook }

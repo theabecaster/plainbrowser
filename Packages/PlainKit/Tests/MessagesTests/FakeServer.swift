@@ -1503,6 +1503,20 @@ extension FakeServer {
         }
     }
 
+    /// Ends the sessions bound to `devices` with `reason` without closing or emitting `revoked` on
+    /// any open stream, so tests can isolate an HTTP `device_removed` refusal on a single endpoint
+    /// without racing stream-driven revocation.
+    func endSessionsSilently(of devices: Set<ID16>, reason: String) {
+        for (token, s) in sessions {
+            if let d = s.device, devices.contains(d) {
+                ended[token] = reason
+                if reason == "device_replaced", proofOnReplace { proofTokens.insert(token) }
+                endedAccount[token] = s.name
+                sessions[token] = nil
+            }
+        }
+    }
+
     /// The device ids of an account's current list.
     func devicesOf(_ name: String) -> Set<ID16> { Self.listDevices(accounts[name]?.list) }
 

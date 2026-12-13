@@ -1471,6 +1471,133 @@ import Testing
         }
     }
 
+    /// R3-C2 / R3-A1: after switching accounts A -> B on a shared group and cold-restarting as B
+    /// on the same folder, Keychain, and shared App Group container, pre-update legacy (no-provenance)
+    /// handoff records — whether carrying A's generation or B's current generation — are NEVER
+    /// claimed/migrated to B or imported on restart, and are removed only at 30-day expiry.
+    @MainActor @Test(.timeLimit(.minutes(2)))
+    func legacyHandoffRecordNeverImportedByAccountBAfterSwitchAndRestart() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "plain-r3-c2-switch-restart-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let files = ShareSnapshotTests.folder()
+        defer { try? FileManager.default.removeItem(at: files.root.deletingLastPathComponent()) }
+        let server = FakeServer()
+        let clock = TestClock()
+        let phoneSecrets = InMemorySecretStore()
+        let phoneCloud = InMemorySecretStore()
+
+        let carla = await TestDevice.make(transport: server, baseURL: Pair.base, secret: "x", now: { clock.now })
+        let benOther = await TestDevice.make(transport: server, baseURL: Pair.base, secret: "x", now: { clock.now })
+        let phone = await TestDevice.make(
+            transport: server, baseURL: Pair.base, secret: "x", secrets: phoneSecrets, directory: directory,
+            now: { clock.now }, shared: files, cloud: phoneCloud
+        )
+        try await carla.signUp(name: "carla", handle: "carla")
+        try await benOther.signUp(name: "ben", handle: "ben")
+        try await phone.signUp(name: "ana", handle: "ana")
+        await carla.engine.setActive(true)
+        await benOther.engine.setActive(true)
+        await phone.engine.setActive(true)
+
+        let anaAccount = try #require(ID16(uuidString: await phone.accountID))
+        let benAccount = try #require(ID16(uuidString: await benOther.accountID))
+        let group = try await carla.engine.createGroup(name: "Shared", memberAccountIDs: [anaAccount.uuidString, benAccount.uuidString])
+        let groupID = try #require(ID16(uuidString: group))
+        _ = await carla.send("welcome", in: group)
+        try await eventually("Ana sees shared group") {
+            let chats = await phone.probe.conversations, asks = await phone.probe.requests
+            return chats.contains { $0.id == group } || asks.contains { $0.id == group }
+        }
+        if await phone.probe.requests.contains(where: { $0.id == group }) {
+            try await phone.engine.accept(requestID: group)
+        }
+        try await eventually("Ben other phone sees shared group") {
+            let chats = await benOther.probe.conversations, asks = await benOther.probe.requests
+            return chats.contains { $0.id == group } || asks.contains { $0.id == group }
+        }
+        if await benOther.probe.requests.contains(where: { $0.id == group }) {
+            try await benOther.engine.accept(requestID: group)
+        }
+        let anaSession = try #require(MessagesSessionFile.read(files.session))
+
+        // Account A leaves a pre-update legacy record (no `account_id`, no `device_id`) in `Handoff/`.
+        let handoffStore = HandoffStore(files: files)
+        let legacyAnaGenID = Identifiers.makeClientID(nowMs: clock.now)
+        let legacyAnaGenDir = handoffStore.directory.appending(path: legacyAnaGenID.uuidString, directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: legacyAnaGenDir, withIntermediateDirectories: true)
+        try Data(
+            #"{"client_id":"\#(legacyAnaGenID.uuidString)","conversation_id":"\#(groupID.uuidString)","created_at":\#(clock.now),"generation":\#(anaSession.generation),"text":"ana legacy gen","v":1}"#.utf8
+        ).write(to: legacyAnaGenDir.appending(path: HandoffStore.recordName))
+        try Data().write(to: legacyAnaGenDir.appending(path: HandoffStore.lockName))
+
+        // Direct account switch A -> B on the same device.
+        let benKey = try #require(try benOther.secrets.accountKey(benAccount))
+        try phoneCloud.store(benKey, account: benAccount)
+        await #expect(throws: MessagesError.differentAccount) {
+            try await phone.engine.signInForDevelopment(name: "ben")
+        }
+        try await within("confirm switch A -> B") {
+            try await phone.engine.confirmAccountSwitch()
+        }
+        try await eventually("Ben ready after switch") { await phone.probe.account.isReady }
+        await phone.engine.setActive(true)
+        _ = await carla.send("hi ben", in: group)
+        try await eventually("Ben has shared group after switch") { await phone.texts(in: group).contains("hi ben") }
+        let benSession = try #require(MessagesSessionFile.read(files.session))
+        try await phone.engine.closeForTest()
+        await phone.probe.stop()
+
+        // Also plant a legacy record whose `generation` matches B's current session file generation,
+        // proving even a matching generation without explicit provenance is never claimed on restart.
+        let legacyBenGenID = Identifiers.makeClientID(nowMs: clock.now + 1)
+        let legacyBenGenDir = handoffStore.directory.appending(path: legacyBenGenID.uuidString, directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: legacyBenGenDir, withIntermediateDirectories: true)
+        try Data(
+            #"{"client_id":"\#(legacyBenGenID.uuidString)","conversation_id":"\#(groupID.uuidString)","created_at":\#(clock.now),"generation":\#(benSession.generation),"text":"matching gen legacy","v":1}"#.utf8
+        ).write(to: legacyBenGenDir.appending(path: HandoffStore.recordName))
+        try Data().write(to: legacyBenGenDir.appending(path: HandoffStore.lockName))
+        #expect(handoffStore.waitingCount == 2)
+
+        // Cold restart as B on the same folder, Keychain, and App Group container.
+        let restarted = await TestDevice.make(
+            transport: server, baseURL: Pair.base, secret: "x", secrets: phoneSecrets, directory: directory,
+            now: { clock.now }, shared: files, cloud: phoneCloud
+        )
+        let service = MessagesService(backend: restarted.engine)
+        try await eventually("restarted Ben service ready") { await MainActor.run { service.account.isReady } }
+        await restarted.engine.setActive(true)
+
+        let importedOnRestart = try await within("cold-restarted Ben must not import or delete legacy records") {
+            await service.importHandoff(environment: Self.environment(files), outbox: restarted.engine, cards: nil, nowMs: clock.now)
+        }
+        #expect(importedOnRestart == 0)
+        #expect(handoffStore.waitingCount == 2)
+        #expect(FileManager.default.fileExists(atPath: legacyAnaGenDir.path))
+        #expect(FileManager.default.fileExists(atPath: legacyBenGenDir.path))
+        let benStore = try #require(await restarted.engine.store)
+        let benOutbox = try await benStore.read { db in try db.int("SELECT count(*) FROM outbox WHERE kind = 0") ?? -1 }
+        #expect(benOutbox == 0)
+        #expect(!(await restarted.texts(in: group).contains("ana legacy gen")))
+        #expect(!(await restarted.texts(in: group).contains("matching gen legacy")))
+        #expect(!(await carla.texts(in: group).contains("ana legacy gen")))
+        #expect(!(await carla.texts(in: group).contains("matching gen legacy")))
+
+        // Removed only once the normal 30-day expiry elapses.
+        clock.advance(31 * 86_400)
+        let expiredImport = try await within("expired legacy records removed after 30 days on restarted B") {
+            await service.importHandoff(environment: Self.environment(files), outbox: restarted.engine, cards: nil, nowMs: clock.now)
+        }
+        #expect(expiredImport == 0)
+        #expect(handoffStore.waitingCount == 0)
+        #expect(!FileManager.default.fileExists(atPath: legacyAnaGenDir.path))
+        #expect(!FileManager.default.fileExists(atPath: legacyBenGenDir.path))
+
+        for d in [carla, benOther, restarted] {
+            await d.engine.setActive(false)
+            await d.probe.stop()
+        }
+    }
+
     /// C3 / A2: a duplicate handoff import for an already-committed message must NEVER register
     /// early cancellable ownership in `pendingAdmissions`. While the duplicate import is held before
     /// durable identity resolution, Undo Send and Delete Locally each act on the real committed row,

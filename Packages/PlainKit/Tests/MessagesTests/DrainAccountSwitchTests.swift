@@ -1115,8 +1115,9 @@ import UniformTypeIdentifiers
         let afterSession = try JSONDecoder().decode(StoredSession.self, from: Data(contentsOf: sessionURL))
         #expect(afterSession.accountID == benAccount.id)
         #expect(afterSession.handle == "ben")
-        #expect(await device.engine.session?.accountID == benAccount.id)
-        #expect(await device.engine.session?.handle == "ben")
+        let engineSession = await device.engine.session
+        #expect(engineSession?.accountID == benAccount.id)
+        #expect(engineSession?.handle == "ben")
         #expect(await device.engine.accountState == benState)
         #expect(await device.probe.account == benState)
 

@@ -651,15 +651,26 @@ extension MessagesEngine {
         let now = nowMs
         let original = item.fileName
         let staging = ensureStagingFolder(for: s, base: startStore.directory ?? scratchFolder)
+        let afterPrepareFinish = prepareAfterFinishForTest // test seam
+        var prepareStarted = false // test seam
+        defer { if prepareStarted { afterPrepareFinish?() } } // test seam
         if !item.prepared {
             let source = folder.appending(path: item.fileName)
             let outgoing = folder.appending(path: "Outgoing")
             let kind = item.kind
+            let beforePrepare = prepareBeforeCreateHook // test seam
+            let afterPrepare = prepareAfterCreateHook // test seam
+            prepareStarted = true // test seam
             let prepared: MediaPreparer.Prepared
             do {
                 // Detached preparation writes only into this session's staging folder (design §5, C5/A6).
                 prepared = try await Task.detached(priority: .utility) {
-                    kind == .video ? try await MediaPreparer.prepareVideo(source, into: staging) : try MediaPreparer.preparePhoto(source, into: staging)
+                    kind == .video
+                        ? try await MediaPreparer.prepareVideo(source, into: staging)
+                        : try MediaPreparer.preparePhoto(
+                            source, into: staging,
+                            beforeCreateDestination: beforePrepare, afterCreateDestination: afterPrepare
+                        ) // test seam
                 }.value
             } catch MediaPreparer.Failure.tooLarge {
                 throw UploadError.final("too_large")

@@ -5,6 +5,7 @@ import ImageIO
 import PlainSQLite
 @testable import Messages
 import MessagesCore
+import Synchronization
 import Testing
 import UniformTypeIdentifiers
 
@@ -901,7 +902,8 @@ import UniformTypeIdentifiers
         let joinedDevice = try #require(await joined.engine.own?.device)
         let joinedKey = try #require(try joined.secrets.localAccountKey(account)?.key.publicKey)
         #expect(try joined.secrets.localAccountKey(account)?.provenance == .joined)
-        #expect(await joined.engine.session?.joinCheckpointKey == joinedKey.hex)
+        let joinedSession = await joined.engine.session
+        #expect(joinedSession?.joinCheckpointKey == joinedKey.hex)
         return (owner, ben, joined, account, dm, joinedDevice, joinedKey)
     }
 
@@ -1177,10 +1179,11 @@ import UniformTypeIdentifiers
             #expect(await joined.engine.endNotice == .removed)
             #expect(await joined.probe.sessionEnd == .removed)
             #expect(try joined.secrets.read(.localAccountKey(account)) == nil)
-            #expect(await joined.engine.session?.joinCheckpointVersion == nil)
-            #expect(await joined.engine.session?.joinCheckpointHash == nil)
-            #expect(await joined.engine.session?.joinCheckpointKey == nil)
-            #expect(await joined.engine.session?.joinRevoked == joinedKey.hex)
+            let reserveSession = await joined.engine.session
+            #expect(reserveSession?.joinCheckpointVersion == nil)
+            #expect(reserveSession?.joinCheckpointHash == nil)
+            #expect(reserveSession?.joinCheckpointKey == nil)
+            #expect(reserveSession?.joinRevoked == joinedKey.hex)
             #expect(await joined.engine.holdsJoinedKey() == false)
             let outboxStore = try #require(await joined.engine.store)
             let outboxState = try await outboxStore.read { db in
@@ -1236,10 +1239,11 @@ import UniformTypeIdentifiers
             #expect(await joined.engine.endNotice == .removed)
             #expect(await joined.probe.sessionEnd == .removed)
             #expect(try joined.secrets.read(.localAccountKey(account)) == nil)
-            #expect(await joined.engine.session?.joinCheckpointVersion == nil)
-            #expect(await joined.engine.session?.joinCheckpointHash == nil)
-            #expect(await joined.engine.session?.joinCheckpointKey == nil)
-            #expect(await joined.engine.session?.joinRevoked == joinedKey.hex)
+            let finalizeSession = await joined.engine.session
+            #expect(finalizeSession?.joinCheckpointVersion == nil)
+            #expect(finalizeSession?.joinCheckpointHash == nil)
+            #expect(finalizeSession?.joinCheckpointKey == nil)
+            #expect(finalizeSession?.joinRevoked == joinedKey.hex)
             #expect(await joined.engine.holdsJoinedKey() == false)
             let outboxStore = try #require(await joined.engine.store)
             let outboxState = try await outboxStore.read { db in
@@ -1301,10 +1305,11 @@ import UniformTypeIdentifiers
             #expect(await joined.engine.endNotice == .removed)
             #expect(await joined.probe.sessionEnd == .removed)
             #expect(try joined.secrets.read(.localAccountKey(account)) == nil)
-            #expect(await joined.engine.session?.joinCheckpointVersion == nil)
-            #expect(await joined.engine.session?.joinCheckpointHash == nil)
-            #expect(await joined.engine.session?.joinCheckpointKey == nil)
-            #expect(await joined.engine.session?.joinRevoked == joinedKey.hex)
+            let downloadSession = await joined.engine.session
+            #expect(downloadSession?.joinCheckpointVersion == nil)
+            #expect(downloadSession?.joinCheckpointHash == nil)
+            #expect(downloadSession?.joinCheckpointKey == nil)
+            #expect(downloadSession?.joinRevoked == joinedKey.hex)
             #expect(await joined.engine.holdsJoinedKey() == false)
             let docClient = try #require(ID16(uuidString: docID))
             let downloadStore = try #require(await joined.engine.store)
@@ -1352,8 +1357,9 @@ import UniformTypeIdentifiers
             #expect(await joined.probe.account.isReady)
             #expect(await joined.engine.endNotice == nil)
             #expect(try joined.secrets.localAccountKey(account)?.provenance == .joined)
-            #expect(await joined.engine.session?.joinCheckpointKey == joinedKey.hex)
-            #expect(await joined.engine.session?.joinRevoked == nil)
+            let putSession = await joined.engine.session
+            #expect(putSession?.joinCheckpointKey == joinedKey.hex)
+            #expect(putSession?.joinRevoked == nil)
 
             // Bucket GET 401: download fails locally, session and joined key stay intact.
             await phaseServer.refuse("GET /bucket/", times: 1, status: 401, code: "session_invalid")
@@ -1365,8 +1371,9 @@ import UniformTypeIdentifiers
             #expect(await joined.probe.account.isReady)
             #expect(await joined.engine.endNotice == nil)
             #expect(try joined.secrets.localAccountKey(account)?.provenance == .joined)
-            #expect(await joined.engine.session?.joinCheckpointKey == joinedKey.hex)
-            #expect(await joined.engine.session?.joinRevoked == nil)
+            let getSession = await joined.engine.session
+            #expect(getSession?.joinCheckpointKey == joinedKey.hex)
+            #expect(getSession?.joinRevoked == nil)
 
             try await joined.engine.closeForTest()
             await owner.probe.stop(); await ben.probe.stop(); await joined.probe.stop()
@@ -1654,5 +1661,407 @@ import UniformTypeIdentifiers
         #expect(counts.2 == 0 && counts.3 == 0)
 
         try await cold.closeForTest()
+    }
+
+    // MARK: Pinned regression tests for review rounds 1-3 remaining subcases (R1-C5/A6, R2-C1/A1, R2-A-minor/R3-C7)
+
+    /// R1-C5 / R1-A6 (detached media preparation): replacing session A with B while A's detached
+    /// `MediaPreparer.preparePhoto` is paused after decoding pixels and before creating its output
+    /// file writes ONLY into A's per-session staging folder — never into B's `Attachments/Outgoing/`
+    /// (checked both right after `CGImageDestinationFinalize`, before post-prepare cleanup runs, and
+    /// after A's upload task finishes).
+    @Test(.timeLimit(.minutes(2)))
+    func replacingSessionDuringPreparationWritesNothingIntoSuccessorsAttachments() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "plain-c5-prepare-replace-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let server = FakeServer()
+        let picks = Picks()
+
+        let ben = await TestDevice.make(
+            transport: server, baseURL: Pair.base, secret: "x", cloud: InMemorySecretStore()
+        )
+        let phone = await TestDevice.make(
+            transport: server, baseURL: Pair.base, secret: "x", directory: directory, cloud: InMemorySecretStore()
+        )
+        try await ben.signUp(name: "ben", handle: "ben")
+        try await phone.signUp(name: "ana", handle: "ana")
+        await ben.engine.setActive(true)
+        await phone.engine.setActive(true)
+        try await eventually("both connected") {
+            let b = await ben.probe.connection, p = await phone.probe.connection
+            return b == .connected && p == .connected
+        }
+
+        let friend = try await phone.engine.lookUp(handle: "ben")
+        let dm = try await phone.engine.openConversation(withAccount: friend.id)
+        _ = await phone.send("hi", in: dm)
+        try await eventually("Ben received intro") { await ben.texts(in: dm).contains("hi") }
+
+        let prepareEntered = Flag()
+        let prepareBeforeRelease = BlockingGate()
+        let prepareFinished = Flag()
+        let successorAttachments = Mutex<URL?>(nil)
+        let observedDuringPrepare = Mutex<[String]>([])
+        await phone.engine.setPrepareBeforeCreateHook {
+            prepareEntered.set()
+            prepareBeforeRelease.wait()
+        }
+        await phone.engine.setPrepareAfterCreateHook {
+            // Inspect the successor's `Attachments` and `Attachments/Outgoing` right after
+            // `CGImageDestinationFinalize` (BEFORE post-prepare `!s.live` cleanup runs), so a
+            // regression that writes into `Attachments/Outgoing` and then cleans up still fails.
+            guard let dir = successorAttachments.withLock({ $0 }) else { return }
+            let top = (try? FileManager.default.contentsOfDirectory(atPath: dir.path).filter { $0 != "Outgoing" }) ?? []
+            let out = (try? FileManager.default.contentsOfDirectory(atPath: dir.appending(path: "Outgoing").path)) ?? []
+            observedDuringPrepare.withLock { $0.append(contentsOf: top + out) }
+        }
+        await phone.engine.setPrepareAfterFinishForTest {
+            prepareFinished.set()
+        }
+
+        _ = await send([OutgoingAttachment(kind: .photo, file: picks.photo())], from: phone, in: dm)
+
+        let attachmentsB: URL
+        do {
+            try await eventually("A's detached preparation paused before creating output") { prepareEntered.isSet }
+
+            // Replace A with C on the same folder while A's detached prepare holds the decoded
+            // image in memory right before creating its destination file.
+            try await within("sign out A during preparation") {
+                try await phone.engine.signOut()
+                await phone.engine.leavingTask?.value
+            }
+            try await eventually("A signed out") { await phone.probe.account == .signedOut }
+
+            await phone.engine.setPrepareBeforeCreateHook(nil)
+            await phone.engine.setPrepareAfterCreateHook(nil)
+            await phone.engine.setPrepareAfterFinishForTest(nil)
+
+            try await within("sign up C in the same directory") {
+                try await phone.signUp(name: "cora", handle: "cora")
+            }
+            attachmentsB = try #require(await phone.engine.attachmentsFolder())
+            #expect(FileManager.default.fileExists(atPath: attachmentsB.appending(path: "Outgoing").path))
+            successorAttachments.withLock { $0 = attachmentsB }
+        } catch {
+            prepareBeforeRelease.signal()
+            await phone.engine.setPrepareBeforeCreateHook(nil)
+            await phone.engine.setPrepareAfterCreateHook(nil)
+            await phone.engine.setPrepareAfterFinishForTest(nil)
+            await ben.engine.setActive(false)
+            await phone.engine.setActive(false)
+            await ben.probe.stop()
+            await phone.probe.stop()
+            throw error
+        }
+
+        // Release A's detached preparation now that C owns `Attachments/Outgoing`.
+        prepareBeforeRelease.signal()
+        try await eventually("A's detached preparation finished") { prepareFinished.isSet }
+
+        let midEntries = observedDuringPrepare.withLock { $0 }
+        #expect(
+            midEntries.isEmpty,
+            "A's prepared file must never be written into C's Attachments/Outgoing even before cleanup: \(midEntries)"
+        )
+
+        let topEntries = try FileManager.default.contentsOfDirectory(atPath: attachmentsB.path)
+            .filter { $0 != "Outgoing" }
+        let outgoingEntries = try FileManager.default.contentsOfDirectory(
+            atPath: attachmentsB.appending(path: "Outgoing").path
+        )
+        #expect(topEntries.isEmpty, "C's Attachments must remain empty: \(topEntries)")
+        #expect(outgoingEntries.isEmpty, "C's Attachments/Outgoing must remain empty: \(outgoingEntries)")
+        let storeC = try #require(await phone.engine.store)
+        let attachmentRowsC = try await storeC.read { db in try db.int("SELECT count(*) FROM attachment") ?? -1 }
+        #expect(attachmentRowsC == 0)
+
+        try await phone.engine.closeForTest()
+        await ben.engine.setActive(false)
+        await ben.probe.stop()
+        await phone.probe.stop()
+    }
+
+    /// R2-C1 / R2-A1 (durable cancel write-failure subcase): once the admission transaction passes
+    /// `claimCommit()`, a durable Undo Send or Delete Locally that fails on SQLite must report the
+    /// failure (Undo throws; Delete returns `false`) rather than claiming in-memory cancellation,
+    /// leaving the committed message durable until a subsequent retry succeeds.
+    @Test(.timeLimit(.minutes(2)))
+    func failedDurableCancelAfterMediaAdmissionClaimReportsFailure() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "plain-c1-durable-cancel-fail-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let server = FakeServer()
+        let picks = Picks()
+
+        let ana = await TestDevice.make(
+            transport: server, baseURL: Pair.base, secret: "x", directory: directory, cloud: InMemorySecretStore()
+        )
+        let ben = await TestDevice.make(
+            transport: server, baseURL: Pair.base, secret: "x", cloud: InMemorySecretStore()
+        )
+        try await ana.signUp(name: "ana", handle: "ana")
+        try await ben.signUp(name: "ben", handle: "ben")
+        await ana.engine.setActive(true)
+        await ben.engine.setActive(true)
+        try await eventually("both connected") {
+            let a = await ana.probe.connection, b = await ben.probe.connection
+            return a == .connected && b == .connected
+        }
+        let friend = try await ana.engine.lookUp(handle: "ben")
+        let dm = try await ana.engine.openConversation(withAccount: friend.id)
+        _ = await ana.send("hi", in: dm)
+        try await eventually("Ben has intro") { await ben.texts(in: dm).contains("hi") }
+        try await ana.engine.closeForTest()
+        try await ben.engine.closeForTest()
+        try await eventually("publish pump idle") { await ana.engine.publishPump == nil }
+
+        let store = try #require(await ana.engine.store)
+
+        // Inject a SQLite failure on `DELETE FROM message` (hit by both durable Undo and durable
+        // Local Delete) while leaving admission's `INSERT`/`UPDATE` untouched.
+        try await store.write { db in
+            try db.execute(sql: """
+                CREATE TRIGGER test_fail_message_delete BEFORE DELETE ON message
+                BEGIN SELECT RAISE(ABORT, 'injected_cancel_write_failure'); END
+                """)
+        }
+
+        // 1. Durable Undo Send failing in SQLite after `claimCommit()` must throw.
+        do {
+            let afterClaimEntered = Flag()
+            let afterClaimRelease = BlockingGate()
+            let durableUndoEntered = Flag()
+            await ana.engine.setAdmissionWriteAfterClaimForTest {
+                afterClaimEntered.set()
+                afterClaimRelease.wait()
+            }
+            await ana.engine.setDurableCancelSubmittedForTest {
+                durableUndoEntered.set()
+            }
+
+            let id = Identifiers.makeClientID(nowMs: await ana.engine.nowMs).uuidString
+            let clientID = try #require(ID16(uuidString: id))
+            let photo = OutgoingAttachment(kind: .photo, file: picks.photo())
+            let sendTask = Task {
+                await ana.engine.sendOutcome(
+                    OutgoingMessage(text: "undo-db-fail", attachments: [photo]),
+                    id: id, sentAt: Date(), conversationID: dm
+                )
+            }
+            var unsendTask: Task<Bool, any Error>?
+
+            do {
+                try await eventually("admission paused after claimCommit for failing Undo") { afterClaimEntered.isSet }
+                unsendTask = Task { try await ana.engine.unsendOutcome(messageID: id, conversationID: dm) }
+                try await eventually("Undo entered durable path") { durableUndoEntered.isSet }
+            } catch {
+                afterClaimRelease.signal()
+                await ana.engine.setAdmissionWriteAfterClaimForTest(nil)
+                await ana.engine.setDurableCancelSubmittedForTest(nil)
+                unsendTask?.cancel()
+                sendTask.cancel()
+                await ana.probe.stop()
+                await ben.probe.stop()
+                throw error
+            }
+
+            afterClaimRelease.signal()
+            let outcome = try await within("admission commits despite downstream Undo failure") { await sendTask.value }
+            #expect(outcome == .stored)
+            let pendingUnsend = try #require(unsendTask)
+            var undoThrew = false
+            do {
+                _ = try await within("failing durable Undo throws") { try await pendingUnsend.value }
+            } catch {
+                undoThrew = true
+            }
+            await ana.engine.setAdmissionWriteAfterClaimForTest(nil)
+            await ana.engine.setDurableCancelSubmittedForTest(nil)
+            #expect(undoThrew, "durable Undo failing in SQLite after claimCommit must throw, never claim success")
+            #expect(await ana.engine.pendingAdmissionCount == 0)
+
+            let surviving = try await store.read { db in
+                try db.int("SELECT count(*) FROM message WHERE client_id = ?", [clientID.bytes]) ?? -1
+            }
+            #expect(surviving == 1, "committed row must remain durable after failed Undo")
+
+            // Dropping the fault trigger lets a retry of Undo succeed cleanly.
+            try await store.write { db in try db.execute(sql: "DROP TRIGGER test_fail_message_delete") }
+            let retriedUndo = try await within("retried durable Undo succeeds once writes recover") {
+                try await ana.engine.unsendOutcome(messageID: id, conversationID: dm)
+            }
+            #expect(retriedUndo == true)
+            let afterRetry = try await store.read { db in
+                try db.int("SELECT count(*) FROM message WHERE client_id = ?", [clientID.bytes]) ?? -1
+            }
+            #expect(afterRetry == 0)
+        }
+
+        // 2. Durable Local Delete failing in SQLite after `claimCommit()` must return `false`.
+        try await store.write { db in
+            try db.execute(sql: """
+                CREATE TRIGGER test_fail_message_delete BEFORE DELETE ON message
+                BEGIN SELECT RAISE(ABORT, 'injected_delete_write_failure'); END
+                """)
+        }
+        do {
+            let afterClaimEntered = Flag()
+            let afterClaimRelease = BlockingGate()
+            let durableDeleteEntered = Flag()
+            await ana.engine.setAdmissionWriteAfterClaimForTest {
+                afterClaimEntered.set()
+                afterClaimRelease.wait()
+            }
+            await ana.engine.setDurableCancelSubmittedForTest {
+                durableDeleteEntered.set()
+            }
+
+            let id = Identifiers.makeClientID(nowMs: await ana.engine.nowMs + 1).uuidString
+            let clientID = try #require(ID16(uuidString: id))
+            let photo = OutgoingAttachment(kind: .photo, file: picks.photo())
+            let sendTask = Task {
+                await ana.engine.sendOutcome(
+                    OutgoingMessage(text: "delete-db-fail", attachments: [photo]),
+                    id: id, sentAt: Date(), conversationID: dm
+                )
+            }
+            var deleteTask: Task<Bool, Never>?
+
+            do {
+                try await eventually("admission paused after claimCommit for failing Delete") { afterClaimEntered.isSet }
+                deleteTask = Task { await ana.engine.deleteLocallyOutcome(messageID: id, conversationID: dm) }
+                try await eventually("Delete entered durable path") { durableDeleteEntered.isSet }
+            } catch {
+                afterClaimRelease.signal()
+                await ana.engine.setAdmissionWriteAfterClaimForTest(nil)
+                await ana.engine.setDurableCancelSubmittedForTest(nil)
+                deleteTask?.cancel()
+                sendTask.cancel()
+                await ana.probe.stop()
+                await ben.probe.stop()
+                throw error
+            }
+
+            afterClaimRelease.signal()
+            let outcome = try await within("admission commits despite downstream Delete failure") { await sendTask.value }
+            #expect(outcome == .stored)
+            let pendingDelete = try #require(deleteTask)
+            let deleted = try await within("failing durable Delete returns false") { await pendingDelete.value }
+            await ana.engine.setAdmissionWriteAfterClaimForTest(nil)
+            await ana.engine.setDurableCancelSubmittedForTest(nil)
+            #expect(deleted == false, "durable Delete failing in SQLite after claimCommit must return false")
+            #expect(await ana.engine.pendingAdmissionCount == 0)
+
+            let surviving = try await store.read { db in
+                try db.int("SELECT count(*) FROM message WHERE client_id = ?", [clientID.bytes]) ?? -1
+            }
+            #expect(surviving == 1, "committed row must remain durable after failed Delete")
+
+            // Dropping the fault trigger lets a retry of Delete succeed cleanly.
+            try await store.write { db in try db.execute(sql: "DROP TRIGGER test_fail_message_delete") }
+            let retriedDelete = try await within("retried durable Delete succeeds once writes recover") {
+                await ana.engine.deleteLocallyOutcome(messageID: id, conversationID: dm)
+            }
+            #expect(retriedDelete == true)
+            let afterRetry = try await store.read { db in
+                try db.int("SELECT count(*) FROM message WHERE client_id = ?", [clientID.bytes]) ?? -1
+            }
+            #expect(afterRetry == 0)
+        }
+
+        try await ana.engine.closeForTest()
+        await ana.probe.stop()
+        await ben.probe.stop()
+    }
+
+    /// R2-A-minor & R3-C7 / R3-A-minor1: verifies the single-table `PendingAdmissions` value-handle
+    /// mutual-exclusion state machine and pins `storeOutcome` reusing `existingAdmission`'s parsed
+    /// `client` and `conversation` `ID16` values without reparsing UUID strings.
+    @Test(.timeLimit(.minutes(2)))
+    func pendingAdmissionsMutualExclusionAndStoreOutcomeReusesParsedIDs() async throws {
+        // 1. Direct state-machine invariants on `PendingAdmissions`.
+        let table = PendingAdmissions()
+        let conv = ID16.random()
+        let otherConv = ID16.random()
+
+        // Cancel before `claimCommit()` blocks commit and reports cancelled.
+        let c1 = ID16.random()
+        let h1 = table.register(client: c1, conversation: conv)
+        #expect(table.count == 1)
+        #expect(!h1.isCancelled && !h1.hasClaimedCommit)
+        #expect(table.cancel(client: c1, conversation: otherConv) == false)
+        #expect(table.cancel(client: c1, conversation: conv) == true)
+        #expect(h1.isCancelled)
+        #expect(table.cancelledCount == 1)
+        #expect(h1.claimCommit() == false)
+        #expect(!h1.hasClaimedCommit)
+        h1.unregister()
+        #expect(table.count == 0)
+
+        // Cancel after `claimCommit()` returns false (durable path) and sets `finishCommit() == true`.
+        let c2 = ID16.random()
+        let h2 = table.register(client: c2, conversation: conv)
+        #expect(h2.claimCommit() == true)
+        #expect(h2.hasClaimedCommit)
+        #expect(table.cancel(client: c2, conversation: conv) == false)
+        #expect(!h2.isCancelled)
+        #expect(h2.finishCommit() == true)
+        #expect(h2.finishCommit() == false)
+        #expect(table.cancel(client: c2, conversation: conv) == false)
+        h2.unregister()
+        #expect(table.count == 0)
+
+        // `retireAll()` cancels pending handles and empties the table.
+        let h3 = table.register(client: ID16.random(), conversation: conv)
+        table.retireAll()
+        #expect(table.count == 0)
+        #expect(h3.isCancelled)
+        #expect(h3.claimCommit() == false)
+
+        // 2. `storeOutcome` reuses `existingAdmission.client` and `existingAdmission.conversation`
+        // rather than reparsing `id` / `conversationID` strings.
+        let pair = try await Pair.make()
+        try await introduce(pair)
+        try await pair.ana.engine.closeForTest()
+        try await pair.ben.engine.closeForTest()
+
+        let conversationID = try #require(ID16(uuidString: pair.conversation))
+        let clientID = Identifiers.makeClientID(nowMs: await pair.ana.engine.nowMs)
+        let admissionTable = PendingAdmissions()
+        let handle = admissionTable.register(client: clientID, conversation: conversationID)
+
+        let reusedOutcome = try await within("storeOutcome reuses parsed IDs from admission handle") {
+            await pair.ana.engine.storeOutcome(
+                OutgoingMessage(text: "reused-parsed-ids"),
+                id: "not-a-uuid",
+                conversationID: "not-a-uuid",
+                admission: handle
+            )
+        }
+        #expect(reusedOutcome == .stored)
+        #expect(admissionTable.count == 0)
+
+        // Without an admission handle, invalid UUID strings must fail.
+        let unparsedOutcome = try await within("storeOutcome without handle rejects invalid UUIDs") {
+            await pair.ana.engine.storeOutcome(
+                OutgoingMessage(text: "should-fail"),
+                id: "not-a-uuid",
+                conversationID: "not-a-uuid",
+                admission: nil
+            )
+        }
+        #expect(unparsedOutcome == .failed)
+
+        let store = try #require(await pair.ana.engine.store)
+        let storedText = try await store.read { db in
+            try String.fetchOne(
+                db,
+                sql: "SELECT body FROM message WHERE client_id = ?",
+                arguments: [clientID.bytes]
+            )
+        }
+        #expect(storedText == "reused-parsed-ids")
+
+        await pair.stop()
     }
 }

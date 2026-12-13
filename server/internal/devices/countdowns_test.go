@@ -1062,12 +1062,13 @@ func TestCountdownStartClaimRechecksEligibilityAndToken(t *testing.T) {
 		}
 	})
 
-	t.Run("token_rotated_between_read_and_claim", func(t *testing.T) {
+	t.Run("only_token_changes_between_read_and_claim", func(t *testing.T) {
 		e := newCDEnv(t)
 		alice, bob := e.user("alice"), e.user("bob")
 		tok1 := strings.Repeat("33", 32)
 		tok2 := strings.Repeat("34", 32)
-		if r := e.putPush(bob, "production", map[string]any{"activity_token": tok1, "activity_tag": "bobTag_1"}); r.Status != http.StatusNoContent {
+		const tag1 = "bobTag_token_only"
+		if r := e.putPush(bob, "production", map[string]any{"activity_token": tok1, "activity_tag": tag1}); r.Status != http.StatusNoContent {
 			t.Fatalf("put bob: %d", r.Status)
 		}
 		conv, memHash := e.createGroup(alice, bob)
@@ -1075,10 +1076,13 @@ func TestCountdownStartClaimRechecksEligibilityAndToken(t *testing.T) {
 		if r.Status != http.StatusOK || r.Body["countdown"] != "accepted" {
 			t.Fatalf("bundle: %d %s", r.Status, r.Raw)
 		}
+		hooked := false
 		e.push.SetChannelRespond(func(i int, op apnstest.ChannelOp) (apns.Result, error) {
 			if op.Kind == "create" {
-				if resp := e.putPush(bob, "production", map[string]any{"activity_token": tok2, "activity_tag": "bobTag_2"}); resp.Status != http.StatusNoContent {
-					t.Errorf("bob rotate putPush: %d %s", resp.Status, resp.Raw)
+				hooked = true
+				// Change ONLY activity_token; keep activity_tag and push_environment unchanged.
+				if resp := e.putPush(bob, "production", map[string]any{"activity_token": tok2}); resp.Status != http.StatusNoContent {
+					t.Errorf("bob token-only putPush: %d %s", resp.Status, resp.Raw)
 				}
 				return apns.Result{Status: 201}, nil
 			}
@@ -1087,8 +1091,107 @@ func TestCountdownStartClaimRechecksEligibilityAndToken(t *testing.T) {
 		if n, err := e.app.Devs.CountdownOnce(ctx); err != nil || n != 1 {
 			t.Fatalf("CountdownOnce: n=%d err=%v", n, err)
 		}
+		if !hooked {
+			t.Fatal("channel create hook did not run")
+		}
+		if gotTok, gotTag := e.activityState(bob.device); gotTok != tok2 || gotTag != tag1 {
+			t.Fatalf("bob state = (%s, %s), want (%s, %s)", gotTok, gotTag, tok2, tag1)
+		}
+		if gotEnv := e.str(`SELECT push_environment FROM devices WHERE device_id = $1`, bob.device); gotEnv != "production" {
+			t.Fatalf("push_environment = %s, want production", gotEnv)
+		}
 		if len(e.push.Sent()) != 0 {
-			t.Fatalf("expected 0 APNs pushes after token rotation before claim, got %d", len(e.push.Sent()))
+			t.Fatalf("expected 0 APNs pushes after token-only change before claim, got %d", len(e.push.Sent()))
+		}
+		if out := e.str(`SELECT outcome FROM countdown_targets WHERE key = $1 AND device_id = $2`, key, bob.device); out != "ineligible" {
+			t.Fatalf("outcome = %s, want ineligible", out)
+		}
+	})
+
+	t.Run("only_tag_changes_between_read_and_claim", func(t *testing.T) {
+		e := newCDEnv(t)
+		alice, bob := e.user("alice"), e.user("bob")
+		tok1 := strings.Repeat("36", 32)
+		const tag1, tag2 = "bobTag_only_1", "bobTag_only_2"
+		if r := e.putPush(bob, "production", map[string]any{"activity_token": tok1, "activity_tag": tag1}); r.Status != http.StatusNoContent {
+			t.Fatalf("put bob: %d", r.Status)
+		}
+		conv, memHash := e.createGroup(alice, bob)
+		key, r := e.sendCountdownBundle(conv, memHash, alice, []*cdUser{bob}, 600)
+		if r.Status != http.StatusOK || r.Body["countdown"] != "accepted" {
+			t.Fatalf("bundle: %d %s", r.Status, r.Raw)
+		}
+		hooked := false
+		e.push.SetChannelRespond(func(i int, op apnstest.ChannelOp) (apns.Result, error) {
+			if op.Kind == "create" {
+				hooked = true
+				// Change ONLY activity_tag; keep activity_token and push_environment unchanged.
+				if resp := e.putPush(bob, "production", map[string]any{"activity_tag": tag2}); resp.Status != http.StatusNoContent {
+					t.Errorf("bob tag-only putPush: %d %s", resp.Status, resp.Raw)
+				}
+				return apns.Result{Status: 201}, nil
+			}
+			return apns.Result{Status: 200}, nil
+		})
+		if n, err := e.app.Devs.CountdownOnce(ctx); err != nil || n != 1 {
+			t.Fatalf("CountdownOnce: n=%d err=%v", n, err)
+		}
+		if !hooked {
+			t.Fatal("channel create hook did not run")
+		}
+		if gotTok, gotTag := e.activityState(bob.device); gotTok != tok1 || gotTag != tag2 {
+			t.Fatalf("bob state = (%s, %s), want (%s, %s)", gotTok, gotTag, tok1, tag2)
+		}
+		if gotEnv := e.str(`SELECT push_environment FROM devices WHERE device_id = $1`, bob.device); gotEnv != "production" {
+			t.Fatalf("push_environment = %s, want production", gotEnv)
+		}
+		if len(e.push.Sent()) != 0 {
+			t.Fatalf("expected 0 APNs pushes after tag-only change before claim, got %d", len(e.push.Sent()))
+		}
+		if out := e.str(`SELECT outcome FROM countdown_targets WHERE key = $1 AND device_id = $2`, key, bob.device); out != "ineligible" {
+			t.Fatalf("outcome = %s, want ineligible", out)
+		}
+	})
+
+	t.Run("only_push_environment_changes_between_read_and_claim", func(t *testing.T) {
+		e := newCDEnv(t)
+		alice, bob := e.user("alice"), e.user("bob")
+		tok1 := strings.Repeat("37", 32)
+		const tag1 = "bobTag_env_only"
+		if r := e.putPush(bob, "production", map[string]any{"activity_token": tok1, "activity_tag": tag1}); r.Status != http.StatusNoContent {
+			t.Fatalf("put bob: %d", r.Status)
+		}
+		conv, memHash := e.createGroup(alice, bob)
+		key, r := e.sendCountdownBundle(conv, memHash, alice, []*cdUser{bob}, 600)
+		if r.Status != http.StatusOK || r.Body["countdown"] != "accepted" {
+			t.Fatalf("bundle: %d %s", r.Status, r.Raw)
+		}
+		hooked := false
+		e.push.SetChannelRespond(func(i int, op apnstest.ChannelOp) (apns.Result, error) {
+			if op.Kind == "create" {
+				hooked = true
+				// Change ONLY push_environment; keep activity_token and activity_tag identical.
+				if resp := e.putPush(bob, "sandbox", map[string]any{"activity_token": tok1, "activity_tag": tag1}); resp.Status != http.StatusNoContent {
+					t.Errorf("bob env-only putPush: %d %s", resp.Status, resp.Raw)
+				}
+				return apns.Result{Status: 201}, nil
+			}
+			return apns.Result{Status: 200}, nil
+		})
+		if n, err := e.app.Devs.CountdownOnce(ctx); err != nil || n != 1 {
+			t.Fatalf("CountdownOnce: n=%d err=%v", n, err)
+		}
+		if !hooked {
+			t.Fatal("channel create hook did not run")
+		}
+		if gotTok, gotTag := e.activityState(bob.device); gotTok != tok1 || gotTag != tag1 {
+			t.Fatalf("bob state = (%s, %s), want (%s, %s)", gotTok, gotTag, tok1, tag1)
+		}
+		if gotEnv := e.str(`SELECT push_environment FROM devices WHERE device_id = $1`, bob.device); gotEnv != "sandbox" {
+			t.Fatalf("push_environment = %s, want sandbox", gotEnv)
+		}
+		if len(e.push.Sent()) != 0 {
+			t.Fatalf("expected 0 APNs pushes after push_environment-only change before claim, got %d", len(e.push.Sent()))
 		}
 		if out := e.str(`SELECT outcome FROM countdown_targets WHERE key = $1 AND device_id = $2`, key, bob.device); out != "ineligible" {
 			t.Fatalf("outcome = %s, want ineligible", out)
@@ -1123,6 +1226,122 @@ func TestCountdownStartClaimRechecksEligibilityAndToken(t *testing.T) {
 			t.Fatalf("outcome = %s, want ineligible", out)
 		}
 	})
+}
+
+// B1: runCountdownStart allocates the start's published content and stamp once
+// before claiming any target, so a token takeover that happens while the stamp
+// transaction blocks on the countdowns row lock yields no APNs push-to-start to
+// the old token. Without the fix (target claimed before the stamp transaction),
+// the run claims bob's target first, blocks on lockTx, and after release still
+// sends a push-to-start to the taken-over token.
+func TestCountdownStartTakeoverDuringStampLock(t *testing.T) {
+	ctx := context.Background()
+	e := newCDEnv(t)
+	alice, bob, carol := e.user("alice"), e.user("bob"), e.user("carol")
+	sharedTok := strings.Repeat("51", 32)
+	if r := e.putPush(bob, "production", map[string]any{"activity_token": sharedTok, "activity_tag": "bobTag_b1"}); r.Status != http.StatusNoContent {
+		t.Fatalf("put bob: %d %s", r.Status, r.Raw)
+	}
+	conv, memHash := e.createGroup(alice, bob)
+	key, r := e.sendCountdownBundle(conv, memHash, alice, []*cdUser{bob}, 600)
+	if r.Status != http.StatusOK || r.Body["countdown"] != "accepted" {
+		t.Fatalf("bundle: %d %s", r.Status, r.Raw)
+	}
+	// Pre-create the channel row so channelFor returns without touching
+	// countdowns (countPushes would otherwise block on the countdowns lock
+	// before the claim/stamp phase).
+	e.exec(`INSERT INTO countdown_channels (key, environment, channel_id, created_at, expires_at)
+		VALUES ($1, 'production', 'Y2gt00000099', $2, $3)`, key, e.clock.Now(), e.clock.Now().Add(countdowns.Life))
+
+	// Hold the countdowns row FOR UPDATE in a second connection.
+	lockTx, err := e.app.Pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var lockPID int32
+	if err := lockTx.QueryRow(ctx, `SELECT pg_backend_pid()`).Scan(&lockPID); err != nil {
+		_ = lockTx.Rollback(ctx)
+		t.Fatal(err)
+	}
+	if _, err := lockTx.Exec(ctx, `SELECT 1 FROM countdowns WHERE key = $1 FOR UPDATE`, key); err != nil {
+		_ = lockTx.Rollback(ctx)
+		t.Fatal(err)
+	}
+
+	type runRes struct {
+		n   int
+		err error
+	}
+	runCtx, cancelRun := context.WithCancel(ctx)
+	defer cancelRun()
+	done := make(chan runRes, 1)
+	go func() {
+		n, err := e.app.Devs.CountdownOnce(runCtx)
+		done <- runRes{n: n, err: err}
+	}()
+	waited := false
+	defer func() {
+		_ = lockTx.Rollback(ctx)
+		if !waited {
+			cancelRun()
+			<-done
+		}
+	}()
+
+	// Wait deterministically until runCountdownStart's stamp transaction is
+	// blocked on lockTx's FOR UPDATE lock on the countdowns row.
+	deadline := time.Now().Add(5 * time.Second)
+	blocked := false
+	for !blocked {
+		select {
+		case res := <-done:
+			waited = true
+			t.Fatalf("CountdownOnce finished before blocking on countdowns lock: n=%d err=%v", res.n, res.err)
+		default:
+		}
+		if err := e.app.Pool.QueryRow(ctx, `SELECT EXISTS (
+			SELECT 1 FROM pg_stat_activity
+			WHERE datname = current_database() AND $1 = ANY(pg_blocking_pids(pid))
+		)`, lockPID).Scan(&blocked); err != nil {
+			t.Fatal(err)
+		}
+		if !blocked {
+			if time.Now().After(deadline) {
+				t.Fatal("timed out waiting for CountdownOnce to block on countdowns lock")
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+	}
+
+	// While the stamp transaction is blocked, bob's target must not be claimed
+	// yet (on the old order, outcome is already 'sending').
+	if out := e.str(`SELECT outcome FROM countdown_targets WHERE key = $1 AND device_id = $2`, key, bob.device); out != "<null>" {
+		t.Fatalf("target claimed before stamp lock acquired: outcome = %s, want <null>", out)
+	}
+
+	// Carol takes over Bob's activity_token while the stamp row is locked.
+	if resp := e.putPush(carol, "production", map[string]any{"activity_token": sharedTok, "activity_tag": "carolTag_b1"}); resp.Status != http.StatusNoContent {
+		t.Fatalf("carol takeover putPush: %d %s", resp.Status, resp.Raw)
+	}
+	if gotTok, gotTag := e.activityState(bob.device); gotTok != "<null>" || gotTag != "<null>" {
+		t.Fatalf("bob state after takeover = (%s, %s), want (<null>, <null>)", gotTok, gotTag)
+	}
+
+	// Release the countdowns row lock and let runCountdownStart finish.
+	if err := lockTx.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+	res := <-done
+	waited = true
+	if res.err != nil || res.n != 1 {
+		t.Fatalf("CountdownOnce: n=%d err=%v", res.n, res.err)
+	}
+	if len(e.push.Sent()) != 0 {
+		t.Fatalf("expected 0 APNs pushes after takeover during stamp lock, got %d", len(e.push.Sent()))
+	}
+	if out := e.str(`SELECT outcome FROM countdown_targets WHERE key = $1 AND device_id = $2`, key, bob.device); out != "no_token" {
+		t.Fatalf("outcome = %s, want no_token", out)
+	}
 }
 
 // F4: monotonic publish stamps (§13.4, §13.5 The publisher): one stamp per
@@ -1352,7 +1571,7 @@ func TestCountdownPublishStamps(t *testing.T) {
 		}
 	})
 
-	t.Run("purge_uses_publish_stamp_helper", func(t *testing.T) {
+	t.Run("account_delete_purge_monotonic_stamp_and_retry", func(t *testing.T) {
 		e := newCDEnv(t)
 		alice, bob := e.user("alice"), e.user("bob")
 		if r := e.putPush(bob, "production", map[string]any{"activity_token": strings.Repeat("46", 32), "activity_tag": "bobTag_purge"}); r.Status != http.StatusNoContent {
@@ -1367,33 +1586,129 @@ func TestCountdownPublishStamps(t *testing.T) {
 		if n, err := e.app.Devs.CountdownOnce(ctx); err != nil || n != 1 {
 			t.Fatalf("CountdownOnce start: n=%d err=%v", n, err)
 		}
-		// Queue a purge job in the exact same second while the channel still
-		// points at the countdown row: the helper must bump w to base+1.
-		var chanID int64
-		if err := e.app.Pool.QueryRow(ctx, `SELECT id FROM countdown_channels WHERE key = $1`, key).Scan(&chanID); err != nil {
-			t.Fatal(err)
+		// Publish an update (+5) in the same clock second -> stamp w1 = base + 1.
+		if resp := e.sendCountdownChangeBundle(conv, memHash, alice, []*cdUser{bob}, map[string]any{"key": key, "add_s": 300}); resp.Status != http.StatusOK || resp.Body["countdown"] != "accepted" {
+			t.Fatalf("extend: %d %s", resp.Status, resp.Raw)
 		}
-		e.exec(`INSERT INTO countdown_jobs (channel, kind, due_at, expires_at) VALUES ($1, 'purge', $2, $3)`,
-			chanID, e.clock.Now(), e.clock.Now().Add(time.Hour))
-		e.push.Reset()
 		if n, err := e.app.Devs.CountdownOnce(ctx); err != nil || n != 1 {
-			t.Fatalf("CountdownOnce purge: n=%d err=%v", n, err)
+			t.Fatalf("CountdownOnce update: n=%d err=%v", n, err)
 		}
-		var bcs []apnstest.ChannelOp
+		var updateBCs []apnstest.ChannelOp
 		for _, op := range e.push.Ops() {
 			if op.Kind == "broadcast" {
-				bcs = append(bcs, op)
+				updateBCs = append(updateBCs, op)
 			}
 		}
-		if len(bcs) != 1 {
-			t.Fatalf("purge broadcasts = %d, want 1", len(bcs))
+		if len(updateBCs) != 1 {
+			t.Fatalf("update broadcasts = %d, want 1", len(updateBCs))
 		}
-		paps := cdAPS(t, bcs[0].B.Payload)
-		pcs := paps["content-state"].(map[string]any)
-		if paps["event"] != "end" || int64(paps["timestamp"].(float64)) != base+1 ||
-			int64(pcs["w"].(float64)) != base+1 || int64(pcs["e"].(float64)) != base ||
-			int64(paps["dismissal-date"].(float64)) != base {
-			t.Fatalf("purge payload: %s", bcs[0].B.Payload)
+		uaps := cdAPS(t, updateBCs[0].B.Payload)
+		w1 := int64(uaps["timestamp"].(float64))
+		if w1 != base+1 || int64(uaps["content-state"].(map[string]any)["w"].(float64)) != w1 {
+			t.Fatalf("update stamp: ts=%d payload=%s, want w1=%d", w1, updateBCs[0].B.Payload, base+1)
+		}
+
+		// Delete Alice's account via the real HTTP path in the same clock
+		// second (now == base < w1): the countdown row is deleted and its
+		// channel is detached (key IS NULL) with final_w stored before the
+		// row goes.
+		if resp := e.call("POST", "/v1/account/delete", alice.token, map[string]any{}); resp.Status != http.StatusOK {
+			t.Fatalf("delete account: %d %s", resp.Status, resp.Raw)
+		}
+		if n := e.count(`SELECT count(*) FROM countdowns WHERE key = $1`, key); n != 0 {
+			t.Fatalf("countdown row still present after account delete: %d", n)
+		}
+		if n := e.count(`SELECT count(*) FROM countdown_channels WHERE key IS NULL AND final_w = $1`, w1+1); n != 1 {
+			t.Fatalf("detached channel missing final_w=%d: count=%d", w1+1, n)
+		}
+
+		// First purge broadcast fails retryably; retry succeeds after the clock
+		// advances past w1+1. Both attempts must use the stored final_w (> w1)
+		// with aps.timestamp == w.
+		e.push.Reset()
+		broadcastAttempts := 0
+		e.push.SetChannelRespond(func(i int, op apnstest.ChannelOp) (apns.Result, error) {
+			switch op.Kind {
+			case "broadcast":
+				broadcastAttempts++
+				if broadcastAttempts == 1 {
+					return apns.Result{Status: 500, Reason: "InternalServerError"}, nil
+				}
+				return apns.Result{Status: 200}, nil
+			case "delete":
+				return apns.Result{Status: 204}, nil
+			default:
+				return apns.Result{Status: 200}, nil
+			}
+		})
+		if n, err := e.app.Devs.CountdownOnce(ctx); err != nil || n != 1 {
+			t.Fatalf("CountdownOnce purge 1: n=%d err=%v", n, err)
+		}
+		e.clock.Advance(10 * time.Second)
+		if n, err := e.app.Devs.CountdownOnce(ctx); err != nil || n != 1 {
+			t.Fatalf("CountdownOnce purge retry: n=%d err=%v", n, err)
+		}
+		var bcs, dels []apnstest.ChannelOp
+		for _, op := range e.push.Ops() {
+			switch op.Kind {
+			case "broadcast":
+				bcs = append(bcs, op)
+			case "delete":
+				dels = append(dels, op)
+			}
+		}
+		if len(bcs) != 2 || len(dels) != 1 {
+			t.Fatalf("purge ops: %d broadcasts, %d deletes; want 2, 1", len(bcs), len(dels))
+		}
+		paps1, paps2 := cdAPS(t, bcs[0].B.Payload), cdAPS(t, bcs[1].B.Payload)
+		pcs1, pcs2 := paps1["content-state"].(map[string]any), paps2["content-state"].(map[string]any)
+		endW1 := int64(pcs1["w"].(float64))
+		endW2 := int64(pcs2["w"].(float64))
+		if paps1["event"] != "end" || endW1 <= w1 || int64(paps1["timestamp"].(float64)) != endW1 {
+			t.Fatalf("purge 1 payload: %s (want event=end, w > %d, timestamp == w)", bcs[0].B.Payload, w1)
+		}
+		if paps2["event"] != "end" || endW2 != endW1 || int64(paps2["timestamp"].(float64)) != endW2 {
+			t.Fatalf("purge retry payload: %s (want event=end, w == %d, timestamp == w)", bcs[1].B.Payload, endW1)
+		}
+		if n := e.count(`SELECT count(*) FROM countdown_channels`); n != 0 {
+			t.Fatalf("channels left after purge: %d", n)
+		}
+	})
+
+	t.Run("sweep_detach_stores_final_w", func(t *testing.T) {
+		e := newCDEnv(t)
+		alice, bob := e.user("alice"), e.user("bob")
+		if r := e.putPush(bob, "production", map[string]any{"activity_token": strings.Repeat("47", 32), "activity_tag": "bobTag_sweep"}); r.Status != http.StatusNoContent {
+			t.Fatalf("put bob: %d", r.Status)
+		}
+		conv, memHash := e.createGroup(alice, bob)
+		key, r := e.sendCountdownBundle(conv, memHash, alice, []*cdUser{bob}, 600)
+		if r.Status != http.StatusOK || r.Body["countdown"] != "accepted" {
+			t.Fatalf("start bundle: %d %s", r.Status, r.Raw)
+		}
+		if n, err := e.app.Devs.CountdownOnce(ctx); err != nil || n != 1 {
+			t.Fatalf("CountdownOnce start: n=%d err=%v", n, err)
+		}
+		// Move to expiry with published_w ahead of now, and hold channel
+		// deletion at APNs so the detached row stays inspectable.
+		e.clock.Advance(countdowns.Life)
+		expSec := e.clock.Now().Unix()
+		e.exec(`UPDATE countdowns SET published_e = $2, published_z = 0, published_w = $3 WHERE key = $1`,
+			key, expSec+60, expSec+5)
+		e.push.SetChannelRespond(func(i int, op apnstest.ChannelOp) (apns.Result, error) {
+			if op.Kind == "delete" {
+				return apns.Result{Status: 503, Reason: "ServiceUnavailable"}, nil
+			}
+			return apns.Result{Status: 200}, nil
+		})
+		if err := e.app.Devs.SweepCountdowns(ctx); err != nil {
+			t.Fatalf("SweepCountdowns: %v", err)
+		}
+		if n := e.count(`SELECT count(*) FROM countdowns WHERE key = $1`, key); n != 0 {
+			t.Fatalf("expired countdown not deleted: %d", n)
+		}
+		if n := e.count(`SELECT count(*) FROM countdown_channels WHERE key IS NULL AND final_w = $1`, expSec+6); n != 1 {
+			t.Fatalf("swept channel missing final_w=%d: count=%d", expSec+6, n)
 		}
 	})
 }

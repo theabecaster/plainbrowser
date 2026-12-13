@@ -31,7 +31,9 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   `activity_tag`. Not fixed now: production stands at migration 0038 (`origin/server-prod`
   f42fad961, checked against its migrations folder), and that build has no countdown code or
   `activity_token` column, so no old countdown worker exists; the first deploy of `0039` + `0040` ships both together. Revisit only if
-  a build with `0039` but not `0040` ever reaches production.
+  a build with `0039` but not `0040` ever reaches production. The stale start stamp Codex round 2
+  found is not a note here: it is item 3 of step 7a in the plan's build table (chat-timer-plan.md §8),
+  with its failing test.
 
 - **Site Comments: empty-page paging budget stops before a visible page (lead, comment-mentions
   review round 55, 2026-12-12):** Automatic top-level paging stops after its page budget when the

@@ -204,6 +204,21 @@ func (s *Service) publishCountdownStamp(ctx context.Context, key *string, end ti
 	return st, found, err
 }
 
+// finalWExpr returns the SQL expression that computes a detached channel's
+// final end stamp w from its countdown row c and nowSec (whole Unix seconds):
+// reuse published_w when the final content (e = nowSec, z = 0) equals the
+// published content, else max(nowSec, published_w + 1).
+func finalWExpr(nowSecParam string) string {
+	return `coalesce(cc.final_w, CASE
+		WHEN c.published_e IS NOT NULL AND c.published_z IS NOT NULL AND c.published_w IS NOT NULL
+			AND c.published_e = ` + nowSecParam + `::bigint AND c.published_z = 0
+		THEN c.published_w
+		WHEN c.published_w IS NOT NULL AND c.published_w >= ` + nowSecParam + `::bigint
+		THEN c.published_w + 1
+		ELSE ` + nowSecParam + `::bigint
+	END)`
+}
+
 // countUsage adds n to one of the day's cost counters.
 func countUsage(ctx context.Context, q db.Querier, now time.Time, column string, n int) error {
 	switch column {
@@ -475,10 +490,11 @@ func endCountdown(ctx context.Context, tx pgx.Tx, key, state string, now time.Ti
 
 // deleteAccountCountdowns runs in Delete Account (§5.3 retention, P10): the
 // account's countdowns are deleted at once; each of their channels loses its
-// key and gets a purge job, which ends it and deletes it at APNs. The rows
-// are locked first, in the order a channel's creation takes them, so a
-// channel stored meanwhile is either detached here or finds its countdown
-// gone and purges itself (storeChannel).
+// key, stores its monotonic final end stamp (final_w) computed before the
+// countdown row goes, and gets a purge job, which ends it and deletes it at
+// APNs. The rows are locked first, in the order a channel's creation takes
+// them, so a channel stored meanwhile is either detached here or finds its
+// countdown gone and purges itself (storeChannel).
 func deleteAccountCountdowns(ctx context.Context, tx pgx.Tx, account ids.ID, now time.Time) error {
 	if _, err := tx.Exec(ctx, `SELECT 1 FROM countdowns WHERE sender = $1 ORDER BY key FOR UPDATE`, account); err != nil {
 		return err
@@ -488,11 +504,14 @@ func deleteAccountCountdowns(ctx context.Context, tx pgx.Tx, account ids.ID, now
 		return err
 	}
 	tag, err := tx.Exec(ctx, `WITH ch AS (
-			UPDATE countdown_channels SET key = NULL WHERE key IN (SELECT key FROM countdowns WHERE sender = $1)
-			RETURNING id, channel_id, expires_at)
+			UPDATE countdown_channels cc
+			SET key = NULL, final_w = `+finalWExpr("$3")+`
+			FROM countdowns c
+			WHERE cc.key = c.key AND c.sender = $1
+			RETURNING cc.id, cc.channel_id, cc.expires_at)
 		INSERT INTO countdown_jobs (channel, kind, due_at, expires_at)
 		SELECT id, 'purge', $2, greatest(expires_at, $2::timestamptz + interval '1 hour') FROM ch WHERE channel_id IS NOT NULL`,
-		account, now)
+		account, now, now.Unix())
 	if err != nil {
 		return err
 	}
@@ -789,8 +808,8 @@ func (s *Service) storeChannel(ctx context.Context, row int64, env, id string, n
 		err := tx.QueryRow(ctx, `UPDATE countdown_channels SET channel_id = $2 WHERE id = $1 RETURNING key`, row, id).Scan(&key)
 		if errors.Is(err, pgx.ErrNoRows) {
 			// The intent row went (the sweep): keep the channel only to purge it.
-			if err := tx.QueryRow(ctx, `INSERT INTO countdown_channels (key, environment, channel_id, created_at, expires_at)
-				VALUES (NULL, $1, $2, $3, $3) RETURNING id`, env, id, now).Scan(&row); err != nil {
+			if err := tx.QueryRow(ctx, `INSERT INTO countdown_channels (key, environment, channel_id, created_at, expires_at, final_w)
+				VALUES (NULL, $1, $2, $3, $3, $4) RETURNING id`, env, id, now, now.Unix()).Scan(&row); err != nil {
 				return err
 			}
 			key = nil
@@ -913,43 +932,46 @@ func (s *Service) runCountdownStart(ctx context.Context, j countdownJob) error {
 			}
 		}
 	}
+	// Allocate the start's published content and stamp once per run, before
+	// any target claim, so no target waits on the countdowns row lock between
+	// its claim and its APNs send.
+	var stamp countdownStamp
+	if len(send) > 0 {
+		var found bool
+		stamp, found, err = s.publishCountdownStamp(ctx, &key, end, false, s.now(), true)
+		if err != nil {
+			return errors.Join(errs, err)
+		}
+		if !found {
+			if errs != nil {
+				return errs
+			}
+			return s.finishCountdownJob(ctx, j, "gone", false, now)
+		}
+	}
 	// The pushes, 8 at a time, each target claimed atomically with a full
 	// re-check of eligibility, device status, token, tag and environment.
+	// Acquire a send slot before claiming so nothing can block between a
+	// target's claim and its send except building the payload.
 	var mu sync.Mutex
 	var wg sync.WaitGroup
 	sem := make(chan struct{}, 8)
 	pushes := 0
-	var stamp countdownStamp
-	haveStamp := false
 	for _, t := range send {
+		sem <- struct{}{}
 		claimed, ok, err := s.claimCountdownTarget(ctx, key, t, s.now())
 		if err != nil {
+			<-sem
 			mu.Lock()
 			errs = errors.Join(errs, err)
 			mu.Unlock()
 			continue
 		}
 		if !ok {
+			<-sem
 			continue // another worker has it, or re-check rejected it
 		}
-		if !haveStamp {
-			var found bool
-			stamp, found, err = s.publishCountdownStamp(ctx, &key, end, false, s.now(), true)
-			if err != nil {
-				err2 := setOutcome(claimed.device, "retry", false)
-				mu.Lock()
-				errs = errors.Join(errs, err, err2)
-				retry = true
-				mu.Unlock()
-				continue
-			}
-			if !found {
-				continue // countdown row was deleted
-			}
-			haveStamp = true
-		}
 		wg.Add(1)
-		sem <- struct{}{}
 		go func(t startTarget, st countdownStamp) {
 			defer wg.Done()
 			defer func() { <-sem }()
@@ -1209,8 +1231,9 @@ func (s *Service) runCountdownPurge(ctx context.Context, j countdownJob) error {
 	var channel *string
 	var ended *time.Time
 	var expires time.Time
-	err := s.Pool.QueryRow(ctx, `SELECT id, key, environment, channel_id, ended_at, expires_at FROM countdown_channels WHERE id = $1`, *j.Channel).
-		Scan(&c.id, &key, &c.env, &channel, &ended, &expires)
+	var finalW *int64
+	err := s.Pool.QueryRow(ctx, `SELECT id, key, environment, channel_id, ended_at, expires_at, final_w FROM countdown_channels WHERE id = $1`, *j.Channel).
+		Scan(&c.id, &key, &c.env, &channel, &ended, &expires, &finalW)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil // the job went with the row
 	}
@@ -1229,9 +1252,20 @@ func (s *Service) runCountdownPurge(ctx context.Context, j countdownJob) error {
 		if !expires.After(now) {
 			expires = now.Add(time.Hour)
 		}
-		st, _, err := s.publishCountdownStamp(ctx, key, now, false, now, false)
-		if err != nil {
-			return err
+		var st countdownStamp
+		if finalW != nil {
+			st = countdownStamp{End: now, Zero: false, W: *finalW}
+		} else {
+			var err error
+			st, _, err = s.publishCountdownStamp(ctx, key, now, false, now, false)
+			if err != nil {
+				return err
+			}
+			if key == nil {
+				if _, err := s.Pool.Exec(ctx, `UPDATE countdown_channels SET final_w = $2 WHERE id = $1 AND final_w IS NULL`, c.id, st.W); err != nil {
+					return err
+				}
+			}
 		}
 		res, err := bc.Broadcast(ctx, apns.Environment(c.env), s.PushTopic,
 			apns.Broadcast{Channel: c.channel, Priority: 10, Expiration: expires, Payload: countdowns.EndPayload(now, st.End, st.Zero, st.W)})
@@ -1287,11 +1321,32 @@ func (s *Service) deleteChannel(ctx context.Context, bc apns.Broadcaster, c chan
 // no key by then).
 func (s *Service) SweepCountdowns(ctx context.Context) error {
 	now := s.now()
+	// Detach expiring countdowns' channels with their monotonic final_w before
+	// deleting the countdown rows, in one transaction under the same lock order
+	// as deleteAccountCountdowns.
+	if err := db.Tx(ctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `SELECT 1 FROM countdowns WHERE expires_at <= $1 ORDER BY key FOR UPDATE`, now); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `SELECT 1 FROM countdown_channels WHERE key IN (SELECT key FROM countdowns WHERE expires_at <= $1) ORDER BY id FOR UPDATE`,
+			now); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE countdown_channels cc
+			SET key = NULL, final_w = `+finalWExpr("$2")+`
+			FROM countdowns c
+			WHERE cc.key = c.key AND c.expires_at <= $1`, now, now.Unix()); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `DELETE FROM countdowns WHERE expires_at <= $1`, now)
+		return err
+	}); err != nil {
+		return err
+	}
 	for _, q := range []struct {
 		sql string
 		at  time.Time
 	}{
-		{`DELETE FROM countdowns WHERE expires_at <= $1`, now},
 		{`UPDATE countdown_starts SET conversation_id = NULL WHERE conversation_id IS NOT NULL AND at < $1`, now.Add(-time.Hour)},
 		{`DELETE FROM countdown_starts WHERE at < $1`, now.Add(-24 * time.Hour)},
 		{`DELETE FROM countdown_device_starts WHERE at < $1`, now.Add(-time.Hour)},

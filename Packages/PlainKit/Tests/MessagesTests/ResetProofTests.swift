@@ -264,8 +264,9 @@ struct ResetProofTests {
         old.secrets.refusesRead = nil
 
         #expect(boundary.isCommitted, "Sign Out did not reach the .keepPending commit boundary")
-        #expect(await old.engine.pendingSignOutIDs() == [id], "the pending sign-out was not listed")
-        #expect(PendingSignOuts.read(in: directory) == [id], "the pending sign-out was not written to disk")
+        let pendingIDs = try await old.engine.readPendingSignOutIDs()
+        #expect(pendingIDs == [id], "the pending sign-out was not listed")
+        #expect(try PendingSignOuts.readChecked(in: directory) == [id], "the pending sign-out was not written to disk")
 
         // Next start on the same durable storage: the session is erased locally.
         await server.fail("/v1/devices/me/push", times: 0)
@@ -283,7 +284,8 @@ struct ResetProofTests {
         #expect(await restarted.session == nil, "the session remained locally after the next start")
         #expect(try old.secrets.read(.session) == nil, "the session token remained after the next start")
         #expect(!FileManager.default.fileExists(atPath: directory.appending(path: "session.json").path))
-        #expect(await restarted.pendingSignOutIDs().isEmpty, "the pending sign-out did not drain on the next start")
+        let restartedPendingIDs = try await restarted.readPendingSignOutIDs()
+        #expect(restartedPendingIDs.isEmpty, "the pending sign-out did not drain on the next start")
     }
 
     /// Sign Out whose new pending sign-out cannot be read back (the Keychain refuses reads of
@@ -342,13 +344,14 @@ struct ResetProofTests {
         await server.fail("/v1/devices/me/push", times: 1000)
         try await old.engine.signOut()
         await old.engine.leavingTask?.value
-        let pending = await old.engine.pendingSignOutIDs()
+        let pending = try await old.engine.readPendingSignOutIDs()
         #expect(pending.count == 1)
         await server.fail("/v1/devices/me/push", times: 0)
         old.secrets.refusesRead = Self.refusing(["signOut"])
         await old.engine.retryPendingSignOut()
         old.secrets.refusesRead = nil
-        #expect(await old.engine.pendingSignOutIDs() == pending, "the refused read dropped the pending sign-out")
+        let remainingPending = try await old.engine.readPendingSignOutIDs()
+        #expect(remainingPending == pending, "the refused read dropped the pending sign-out")
         #expect(try pending.allSatisfy { try old.secrets.read(.signOutToken($0)) != nil }, "the refused read deleted the token")
         await old.engine.retryPendingSignOut()
         #expect(try proofs(old, account) == [oldToken])
@@ -452,7 +455,8 @@ struct ResetProofTests {
         await server.setEndsOnPushUnregister(true)
         try await old.engine.signOut()
         await old.engine.leavingTask?.value
-        #expect(await old.engine.pendingSignOutIDs().isEmpty, "the sign-out did not finish")
+        let pendingIDs = try await old.engine.readPendingSignOutIDs()
+        #expect(pendingIDs.isEmpty, "the sign-out did not finish")
         await old.engine.checkEndedAccount()
         #expect(try proofs(old, account) == [oldToken], "the 204 dropped the proof")
     }
@@ -657,7 +661,8 @@ struct ResetProofTests {
         try await old.engine.signOut()
         await old.engine.leavingTask?.value
         try await old.engine.signInForDevelopment(name: "ana")
-        #expect(await old.engine.pendingSignOutIDs().count == 1, "the sign-out was meant to wait")
+        let pendingIDs = try await old.engine.readPendingSignOutIDs()
+        #expect(pendingIDs.count == 1, "the sign-out was meant to wait")
         // Held first, then answered: no pass gets its answer unheld.
         await server.holdAnswers(push)
         await server.fail(push, times: 0)
@@ -957,7 +962,8 @@ struct ResetProofTests {
         await server.releaseAnswers(signOut)
         try await signingIn.value
         await phone.engine.leavingTask?.value
-        #expect(await phone.engine.pendingSignOutIDs().isEmpty, "the sign-out's answer never landed")
+        let pendingIDs = try await phone.engine.readPendingSignOutIDs()
+        #expect(pendingIDs.isEmpty, "the sign-out's answer never landed")
         #expect(try phone.secrets.resetProofNames().isEmpty, "a late answer brought Ana's token back")
     }
 
@@ -1053,7 +1059,7 @@ struct ResetProofTests {
         await engine.checkEndedAccount()
         await engine.retryPendingSignOut()
         #expect(try Self.proofs(old.secrets, account) == [oldToken])
-        #expect(PendingSignOuts.read(in: directory).isEmpty)
+        #expect(try PendingSignOuts.readChecked(in: directory).isEmpty)
     }
 
     /// A Start Fresh that cannot read the proofs fails before anything changes; it never goes
@@ -1096,11 +1102,11 @@ struct ResetProofTests {
         try PendingSignOuts.write([id], in: directory)
         other.secrets.refusesWrite = Self.refusing(["vault"])
         await other.engine.retryPendingSignOut()
-        #expect(PendingSignOuts.read(in: directory) == [id], "still pending")
+        #expect(try PendingSignOuts.readChecked(in: directory) == [id], "still pending")
         other.secrets.refusesWrite = nil
         await other.engine.retryPendingSignOut()
         #expect(try proofs(other, account) == [oldToken])
-        #expect(PendingSignOuts.read(in: directory).isEmpty)
+        #expect(try PendingSignOuts.readChecked(in: directory).isEmpty)
     }
 
     /// An older build's offline Sign Out after the run's first Start Fresh (review rx-code15/
@@ -1124,7 +1130,7 @@ struct ResetProofTests {
         let push = "/v1/devices/me/push"
         await server.fail(push, times: 1000)
         await other.engine.retryPendingSignOut()
-        #expect(PendingSignOuts.read(in: directory) == [id], "an unanswered sign-out stays pending")
+        #expect(try PendingSignOuts.readChecked(in: directory) == [id], "an unanswered sign-out stays pending")
         #expect(try ResetProofVault(other.secrets).holds(oldToken), "the offline try left the token outside the vault")
         await server.fail(push, times: 0)
         let (engine, again, suite) = try Self.reinstalled(other.secrets, server: server)
@@ -1160,7 +1166,7 @@ struct ResetProofTests {
         await engine.checkEndedAccount()
         await engine.retryPendingSignOut()
         #expect(try Self.proofs(store, account) == [oldToken], "the reinstall lost the older build's proof")
-        #expect(PendingSignOuts.read(in: directory).isEmpty, "the sign-out was never finished")
+        #expect(try PendingSignOuts.readChecked(in: directory).isEmpty, "the sign-out was never finished")
     }
 
     /// A pending sign-out of an account other than the one signed in here: its answer's proof is
@@ -1179,7 +1185,7 @@ struct ResetProofTests {
         try ben.secrets.write(.signOutToken(id), oldToken)
         try PendingSignOuts.write([id], in: directory)
         await ben.engine.retryPendingSignOut()
-        #expect(PendingSignOuts.read(in: directory).isEmpty)
+        #expect(try PendingSignOuts.readChecked(in: directory).isEmpty)
         #expect(try ben.secrets.resetProofNames().isEmpty)
     }
 
@@ -1555,7 +1561,8 @@ struct ResetProofTests {
         let orphan = try #require(try old.secrets.read(.session))
         let id = try #require(PendingSignOuts.id(of: orphan))
         try new.secrets.write(.signOutToken(id), orphan)
-        #expect(await new.engine.pendingSignOutIDs().isEmpty)
+        let pendingIDs = try await new.engine.readPendingSignOutIDs()
+        #expect(pendingIDs.isEmpty)
         try ResetProofVault(new.secrets).record(orphan, .unknown(account), nowMs: 1_000)
         await new.engine.checkEndedAccount()
         var request = URLRequest(url: Self.base.appending(path: "v1/account/status"))

@@ -261,16 +261,23 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             noteOffMain()
         }
         // The visit may have changed: what shows is worked out again (it reads nothing). After
-        // Show All the items crossfade in (design §8), once they come.
-        if showAllFade {
-            let before = byID.count
-            Motion.crossfade(collectionView) { self.apply(animated: false) }
-            if byID.count > before || !listsCover { showAllFade = false }
-        } else if !((planning || pinMoving) ? listKey().showsTheSameChromeOrCover(as: appliedKey) : listKey().showsTheSame(as: appliedKey)) {
+        // Show All the items crossfade in (design §8), once the cover actually opens for them.
+        let currentCover = coverNow()
+        if let before = showAllCoverBefore, currentCover != before {
+            showAllCoverBefore = nil
+            if (currentCover.rule?.shown.count ?? 0) > (before.rule?.shown.count ?? 0) {
+                Motion.crossfade(collectionView) { self.apply(animated: false, openDeferred: false) }
+                openDeferredIfReady()
+            } else {
+                apply(animated: false)
+            }
+        } else if !((planning || pinMoving || tabs[selectedTab]?.refreshing == true)
+            ? matchesAppliedChromeOrCover(listKey())
+            : listKey().showsTheSame(as: appliedKey)) {
             // Only when what the list is made of changed (the visit, the marks, the structure,
             // the tab's data): a new message alone changes nothing until its read lands, and while
-            // an off-main plan or pin move is already applying fresh tab data, only chrome/cover
-            // changes interrupt it with a synchronous apply.
+            // a refresh, off-main plan or pin move is already bringing fresh tab data, only
+            // chrome/cover changes interrupt it with a synchronous apply.
             apply(animated: false)
         }
         if tabs[selectedTab]?.loaded != true {
@@ -378,7 +385,10 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             self.tabs[tab]?.loading = false
             guard let data = self.tabs[tab] else { return false }
             if data.stale, tab == self.selectedTab {
-                // The chat changed while the page came: the whole list is read again.
+                // The chat changed while the page came: discard any older off-main plan built on
+                // the previous item count and read the whole loaded list again.
+                self.planTurn += 1
+                self.planning = false
                 self.noteOffMain()
                 self.refresh(tab)
                 return true
@@ -450,7 +460,11 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             // A change while this read ran (review round 3): read again, now or when it shows.
             let changedMeanwhile = self.tabs[tab]?.stale == true
             var fresh = TabData(pinned: pinned, items: items, next: next, loaded: true, generation: generation, offset: self.tabs[tab]?.offset)
-            fresh.stale = changedMeanwhile
+            // Keep `stale` only on an inactive tab (which waits until selected). On the selected
+            // tab a fresh read starts right away below; leaving `stale = true, loading = false`
+            // would flip `listKey().waitsForRead` and force an off-main plan into a synchronous
+            // whole-list apply once `refresh` clears `stale` and sets `loading`.
+            fresh.stale = changedMeanwhile && tab != self.selectedTab
             // A page asked for meanwhile waits for the next read again when there is one.
             let readOn = self.tabs[tab]?.moreAsked == true
             fresh.moreAsked = readOn && changedMeanwhile
@@ -465,7 +479,21 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
                 self.loadMore(tab)
             }
             if tab == self.selectedTab {
-                if let moving = self.pinMotion {
+                if changedMeanwhile {
+                    // Another change already invalidated this read: discard any older off-main plan
+                    // built on the previous tab counts, note off main, and start the fresh read
+                    // immediately while keeping `pinMotion` intact for that read to move once.
+                    self.planTurn += 1
+                    self.planning = false
+                    self.noteOffMain()
+                    Signposts.signposter.endInterval(Signposts.messagesGalleryReadAgainApply, landing)
+                    #if DEBUG
+                    self.readAgainAppliesForTest.append(ContinuousClock.now - landed)
+                    self.readAgainCPUForTest.append(Self.threadCPU() - landedCPU)
+                    self.changedForTest()
+                    #endif
+                    self.refresh(tab)
+                } else if let moving = self.pinMotion {
                     if fresh.pinned.contains(where: { $0.id == moving }) != self.pinMotionPinned {
                         // The read still has the old pin (the op not in yet): the next read moves it.
                         // If the item left altogether (unsent, deleted), `applyOffMain` clears
@@ -502,7 +530,6 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
                 self.changedForTest()
                 #endif
             }
-            if changedMeanwhile, tab == self.selectedTab { self.refresh(tab) }
         }
     }
 
@@ -641,6 +668,13 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
                 }
                 if droppedRemoved > 0, before.shown.count - droppedRemoved == after.shown.count {
                     removedOnlyRule = (before, after)
+                    if planning || pinMoving {
+                        if let existing = pendingRemovedOnlyRule, existing.after == before {
+                            pendingRemovedOnlyRule = (existing.before, after)
+                        } else {
+                            pendingRemovedOnlyRule = (before, after)
+                        }
+                    }
                 }
             }
         }
@@ -708,8 +742,19 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         Array(notesByMessage(tabs, marks: marks, filter: filter).values)
     }
 
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        #if DEBUG
+        hasAppearedForTest = true
+        changedForTest()
+        #endif
+    }
+
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
+        #if DEBUG
+        if view.window == nil { hasAppearedForTest = false }
+        #endif
         // Info closing (not the members screen pushed over it): the gallery holds nothing, and
         // no read that lands later reports again. A hand-off to the chat (a link, Show in Chat)
         // reports once the chat has the item.
@@ -721,6 +766,8 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
                 noteChain = nil
                 lastScheduledMarks = nil
                 lastScheduledHidesMedia = nil
+                showAllCoverBefore = nil
+                pendingRemovedOnlyRule = nil
                 pinMoveTurn += 1
                 pinMoving = false
                 moveWaiting = false
@@ -760,6 +807,8 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         noteChain = nil
         lastScheduledMarks = nil
         lastScheduledHidesMedia = nil
+        showAllCoverBefore = nil
+        pendingRemovedOnlyRule = nil
         collectionView.contextMenuInteraction?.dismissMenu()
         menuItem = nil
         afterMenuCloses = nil
@@ -1068,6 +1117,20 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
 
     /// The key of the list last applied.
     private var appliedKey: ListKey?
+    /// A `removedOnlyRule` transition observed by `deliverNoteChanges` while an off-main plan or
+    /// pin move is in flight, so an intervening visit `update()` does not interrupt the landing
+    /// with a synchronous whole-list apply.
+    private var pendingRemovedOnlyRule: (before: HiddenCoverRule, after: HiddenCoverRule)?
+
+    private func matchesAppliedChromeOrCover(_ current: ListKey) -> Bool {
+        guard var applied = appliedKey else { return false }
+        if let transition = pendingRemovedOnlyRule,
+           applied.cover.rule == transition.before,
+           current.cover.rule == transition.after {
+            applied.cover.rule = transition.after
+        }
+        return current.showsTheSameChromeOrCover(as: applied)
+    }
 
     private func currentNow() -> Date {
         #if DEBUG
@@ -1349,7 +1412,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
 
     /// Applies the list now, worked out on the main thread: for what must show at once (the
     /// visit, a Hide, a tab change, Show All).
-    private func apply(animated: Bool) {
+    private func apply(animated: Bool, openDeferred: Bool = true) {
         #if DEBUG
         wholeListPassesForTest += 1
         #endif
@@ -1363,7 +1426,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         // list as a whole and drop empty placeholder sections.
         var inputs = listInputs()
         inputs.applied = nil
-        applyPlan(Self.plan(inputs), key: listKey(), animated: animated)
+        applyPlan(Self.plan(inputs), key: listKey(), animated: animated, openDeferred: openDeferred)
     }
 
     /// A plan worked out off the main thread is on its way (`reading` counts it).
@@ -1478,13 +1541,15 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         }
     }
 
-    private func applyPlan(_ plan: ListPlan, key: ListKey, animated: Bool) {
+    private func applyPlan(_ plan: ListPlan, key: ListKey, animated: Bool, openDeferred: Bool = true) {
         // A Pin or Unpin's move waits for the hold menu to close: any other update meanwhile waits
         // with it, so the tile does not move under the closing preview (code-9), unless something
         // leaves the list (covered, gone), which goes at once.
         if moveWaiting, !plan.empty, (plan.basis == listApplies ? plan.left.isEmpty : Set(byID.keys).isSubset(of: plan.shownIDs)) { return }
         var previousSnapshot = appliedSnapshot
         appliedKey = key
+        pendingRemovedOnlyRule = nil
+        if let before = showAllCoverBefore, key.cover != before { showAllCoverBefore = nil }
         Self.releaseLater((byID, byMedia, viewerItems, viewerIndex, viewerMediaIDs, plan.shownIDs))
         byID = plan.byID
         byMedia = plan.byMedia
@@ -1518,7 +1583,6 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         }
         if plan.anyLoading { followTransfers() }
         if let menuItem, byID[menuItem] == nil { collectionView.contextMenuInteraction?.dismissMenu() }
-        openDeferredIfReady()
         #if DEBUG
         let listStarted = ContinuousClock.now
         #endif
@@ -1597,6 +1661,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         #endif
         lease.check(key.tab, ids: plan.shownIDs, left: plan.left)
         resumeListApplyWaiters()
+        if openDeferred { openDeferredIfReady() }
         #if DEBUG
         changedForTest()
         #endif
@@ -1661,8 +1726,10 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     private var viewerItems: [MediaViewerItem] = []
     private var viewerIndex: [String: Int] = [:]
     private var viewerMediaIDs: Set<String> = []
-    /// Show All was tapped: the items it shows crossfade in when the visit lets them.
-    private var showAllFade = false
+    /// Cover captured when Show All was tapped (when covered items were loaded): once the cover
+    /// opens past it, the newly revealed items crossfade in and this clears, so Hide Media's
+    /// persistent Show All row never leaves subsequent landings stuck in synchronous crossfades.
+    private var showAllCoverBefore: Cover?
     /// Show All (the cover or its row) is in the list now.
     private var listsCover: Bool {
         guard let list = appliedSnapshot else { return false }
@@ -1703,6 +1770,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         // tabs would fall back to Info's top (captures-3).
         let wasPinned = (galleryOffset ?? -1) > -0.5
         self.selectedTab = tab
+        showAllCoverBefore = nil
         pinMotion = nil
         #if DEBUG
         pinActionElapsedForTest = nil
@@ -1711,10 +1779,11 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         pinnedAt = max(0, tabs[tab]?.offset ?? 0)
         openInterval = Signposts.signposter.beginInterval(Signposts.messagesGalleryOpen)
         UIView.transition(with: collectionView, duration: Motion.crossfadeDuration, options: [.transitionCrossDissolve, .allowUserInteraction]) {
-            self.apply(animated: false)
+            self.apply(animated: false, openDeferred: false)
             self.collectionView.layoutIfNeeded()
             self.restoreOffset()
         }
+        openDeferredIfReady()
         if tabs[tab]?.loaded != true {
             load(tab)
         } else if tabs[tab]?.stale == true {
@@ -2413,6 +2482,9 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             return []
         }
         // The viewer names its own photo: any of the tab's may show there.
+        #if DEBUG
+        onViewerPresentForTest?(UIView.inheritedAnimationDuration > 0)
+        #endif
         lease.open(viewer, holding: .viewer, from: selectedTab, animated: false)
     }
 
@@ -2464,7 +2536,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         }
         // The visit's set first: Show All grants only what it holds as hidden (hidden-rework).
         noteItems()
-        showAllFade = true
+        showAllCoverBefore = loaded.isEmpty ? nil : coverNow()
         host?.galleryShowAll(loaded)
     }
 
@@ -2727,9 +2799,9 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
                         effectiveKey.cover.rule = transition.after
                     }
                     if self.listKey().showsTheSame(as: effectiveKey) {
-                        self.applyPlan(plan, key: effectiveKey, animated: !crossfade)
+                        self.applyPlan(plan, key: effectiveKey, animated: !crossfade, openDeferred: false)
                     } else {
-                        self.apply(animated: !crossfade)
+                        self.apply(animated: !crossfade, openDeferred: false)
                     }
                 }
                 if crossfade {
@@ -2752,6 +2824,10 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
                         cell?.alpha = 1
                     }
                 }
+                // Outside the Motion animation block and after `dataSource.apply`, layout and
+                // `lease.check`, so a deferred viewer presentation never runs inside an active
+                // UIView spring/transition block or against the pre-apply collection view.
+                self.openDeferredIfReady()
                 Signposts.signposter.endInterval(Signposts.messagesGalleryReadAgainApply, interval)
                 #if DEBUG
                 let totalWall = beforeApply.wall + note.wall + (ContinuousClock.now - started)
@@ -3198,6 +3274,12 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     }
     /// Info closed for good (Info dismissed, or the chat gone).
     var closedForTest: Bool { closed }
+    /// Info has completed `viewDidAppear(_:)` in its host window (tests wait on this before
+    /// presenting sheets or the viewer over Info).
+    private(set) var hasAppearedForTest = false
+    /// Called right before `lease.open` presents `MediaViewerController`, reporting whether an
+    /// outer `UIView` animation block is active.
+    var onViewerPresentForTest: (@MainActor (_ insideAnimation: Bool) -> Void)?
     /// The tab on show has every page (none left to read, none on its way).
     var tabAtEndForTest: Bool { !planning && (tabs[selectedTab].map { $0.loaded && !$0.loading && $0.next == nil } ?? false) }
     /// Page reads on their way.

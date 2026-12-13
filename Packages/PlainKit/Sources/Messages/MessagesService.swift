@@ -729,10 +729,16 @@ public final class MessagesThread {
     private func showOptimistic() {
         guard optimistic != shownOptimistic else { return }
         if storedMessages.count <= FixedChoices.messagesMeasureOnMainLimit {
+            #if DEBUG
+            statsForTests.optimisticHere += 1
+            #endif
             messages = Array(storedMessages.prefix(storedCount)) + optimistic
             shownOptimistic = optimistic
             return
         }
+        #if DEBUG
+        statsForTests.optimisticOff += 1
+        #endif
         guard !showingOptimistic else { return }
         showingOptimistic = true
         Task {
@@ -749,6 +755,10 @@ public final class MessagesThread {
                 let merged = Array(window[..<count]) + waiting
                 return (merged, make?(merged, last))
             }.value
+            #if DEBUG
+            let resumed = ContinuousClock.now
+            defer { statsForTests.optimisticHopMs += Self.ms(ContinuousClock.now - resumed) }
+            #endif
             // A read, a cut or another send moved the window meanwhile: made again from it.
             guard Self.sameStorage(storedMessages, window), storedCount == count, derivedVersion == version, optimistic == waiting else {
                 releaseOffMain((merged, output, window, last))
@@ -812,6 +822,29 @@ public final class MessagesThread {
     @ObservationIgnored var readAnsweredForTests: (@MainActor () async -> Void)?
     /// Called when a read's check of the anchors is back, before it changes anything.
     @ObservationIgnored var anchorsCheckedForTests: (@MainActor () async -> Void)?
+    /// Per-thread counts and main-actor hop times for optimistic bubbles and reads
+    /// (`ConversationStateCostTests`).
+    struct StatsForTests: Equatable, Sendable {
+        var optimisticHere = 0
+        var optimisticOff = 0
+        var optimisticHopMs: Double = 0
+        var loadHopMs: Double = 0
+    }
+    @ObservationIgnored private(set) var statsForTests = StatsForTests()
+
+    func resetStatsForTests() {
+        statsForTests = StatsForTests()
+    }
+
+    private func finishMainSlice(_ started: inout ContinuousClock.Instant?) {
+        guard let start = started else { return }
+        statsForTests.loadHopMs += Self.ms(ContinuousClock.now - start)
+        started = nil
+    }
+
+    private nonisolated static func ms(_ duration: Duration) -> Double {
+        Double(duration.components.attoseconds) / 1e15 + Double(duration.components.seconds) * 1000
+    }
     #endif
     public struct Derived: Sendable {
         public let items: [MessageItem]
@@ -1062,7 +1095,14 @@ public final class MessagesThread {
     private func load() async -> Bool {
         generation += 1
         let mine = generation
+        #if DEBUG
+        var mainStart: ContinuousClock.Instant?
+        defer { finishMainSlice(&mainStart) }
+        #endif
         var read = await backend.messages(conversationID: conversationID, limit: limit)
+        #if DEBUG
+        mainStart = ContinuousClock.now
+        #endif
         // Every screen's oldest message stays in the window (`leases`): one that slid out (messages
         // came in since the last read) is read again, a page larger, a bounded number of times;
         // one deleted gives way to the next newer; past the cap or the rereads, an anchor gives
@@ -1072,11 +1112,15 @@ public final class MessagesThread {
             let anchors = leases.filter { !$0.value.isEmpty }
             guard !anchors.isEmpty else { break }
             let items = read.items, hasEarlier = read.hasEarlier, before = storedMessages
+            #if DEBUG
+            finishMainSlice(&mainStart)
+            #endif
             let check = await Task.detached(priority: .userInitiated) {
                 Self.checkAnchors(anchors, in: items, hasEarlier: hasEarlier, before: before)
             }.value
             #if DEBUG
             await anchorsCheckedForTests?()
+            mainStart = ContinuousClock.now
             #endif
             // The window changed while the check ran (a cut, a page more, a newer read shown): this
             // read never shows, so it neither grows the window nor moves an anchor (Codex review
@@ -1088,7 +1132,13 @@ public final class MessagesThread {
                 limit = min(capacity, limit + (rereads == 0 ? max(1, check.cameIn) : Self.pageSize))
                 rereads += 1
                 releaseOffMain(read)
+                #if DEBUG
+                finishMainSlice(&mainStart)
+                #endif
                 read = await backend.messages(conversationID: conversationID, limit: limit)
+                #if DEBUG
+                mainStart = ContinuousClock.now
+                #endif
                 continue
             }
             // Only a lease as the check saw it: a screen that moved its own since keeps its word.
@@ -1111,6 +1161,9 @@ public final class MessagesThread {
             // makes of it. The main actor only puts the results in place.
             while true {
                 let previous = messages, last = derived, lastVersion = derivedVersion, optimisticBefore = optimistic
+                #if DEBUG
+                finishMainSlice(&mainStart)
+                #endif
                 let (stillWaiting, merged, changed, output) = await Task.detached(priority: .userInitiated) {
                     // An optimistic bubble stays until the store has it.
                     var stillWaiting = optimisticBefore
@@ -1125,6 +1178,7 @@ public final class MessagesThread {
                 }.value
                 #if DEBUG
                 await readAnsweredForTests?()
+                mainStart = ContinuousClock.now
                 #endif
                 guard mine > shownRead, mine > lastVoidRead else {
                     // A newer read showed meanwhile: this one's page, window and conversion, and the

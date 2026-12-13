@@ -79,6 +79,10 @@ import UIKit
 
     private static func median(_ values: [Double]) -> Double { values.isEmpty ? .nan : values.sorted()[values.count / 2] }
 
+    private static func durationMs(_ duration: Duration) -> Double {
+        Double(duration.components.attoseconds) / 1e15 + Double(duration.components.seconds) * 1000
+    }
+
     private static func ms(_ values: [Double]) -> String { values.map { String(format: "%.1f", $0) }.joined(separator: ",") }
 
     /// The cheapest walk of the history on the main thread: building its rows once (what the
@@ -252,10 +256,32 @@ import UIKit
         let screens = [60: try await open(size: 60, state: .twoScreens), 3000: try await open(size: 3000, state: .twoScreens)]
         let big = try #require(screens[3000])
         let history = big.model.messages(in: big.chat)
-        var costs: [Int: [Double]] = [:], waits: [Int: [Double]] = [:], walks: [Double] = []
+        struct SendParts {
+            var model: [Double] = []
+            var apply: [Double] = []
+            var continuation: [Double] = []
+            var transfers: [Double] = []
+            var adapterHere = 0
+            var adapterMs: [Double] = []
+            var derived = 0
+            var sameLast = 0
+            var memberWalk = 0
+            var memberMs: [Double] = []
+            var hiddenCopy = 0
+            var hiddenMs: [Double] = []
+            var itemLookup = 0
+            var itemMs: [Double] = []
+            var optimisticHere = 0
+            var optimisticOff = 0
+            var optimisticHopMs: [Double] = []
+            var loadHopMs: [Double] = []
+        }
+        var costs: [Int: [Double]] = [:], waits: [Int: [Double]] = [:], walks: [Double] = [], parts: [Int: SendParts] = [:]
         for step in 0..<Self.repeats {
             for size in step.isMultiple(of: 2) ? Self.sizes : Self.sizes.reversed() {
-                let controller = try #require(screens[size]).controller
+                let screen = try #require(screens[size])
+                let controller = screen.controller
+                let thread = screen.model.service.thread(for: Self.chatID)
                 let text = "On my way \(step)"
                 var shown: ContinuousClock.Instant?
                 // The newest rows only: a walk of 3,000 here would count.
@@ -267,13 +293,37 @@ import UIKit
                     if there { shown = .now }
                 }
                 controller.composer.text = text
+                screen.model.resetReadsForTests()
+                thread.resetStatsForTests()
                 let start = Self.cpu(), tapped = ContinuousClock.now
                 controller.composer.send()
                 try await until("the bubble") { shown != nil }
-                try await quiet(try #require(screens[size]))
+                try await quiet(screen)
                 costs[size, default: []].append(Self.cpu() - start)
                 let wait = (shown ?? tapped) - tapped
-                waits[size, default: []].append(Double(wait.components.attoseconds) / 1e15 + Double(wait.components.seconds) * 1000)
+                waits[size, default: []].append(Self.durationMs(wait))
+                var record = parts[size, default: SendParts()]
+                record.model.append(Self.durationMs(controller.lastModelChange))
+                record.apply.append(Self.durationMs(controller.lastApply))
+                record.continuation.append(Self.durationMs(controller.lastContinuation))
+                record.transfers.append(Self.durationMs(controller.lastTransfers))
+                let reads = screen.model.readsForTests
+                record.adapterHere += reads.convertedHere
+                record.adapterMs.append(reads.convertMs)
+                record.derived += reads.derived
+                record.sameLast += reads.sameLast
+                record.memberWalk += reads.memberChangeWalks
+                record.memberMs.append(reads.memberChangeMs)
+                record.hiddenCopy += reads.hiddenCopies
+                record.hiddenMs.append(reads.hiddenCopyMs)
+                record.itemLookup += reads.itemLookups
+                record.itemMs.append(reads.itemLookupMs)
+                let stats = thread.statsForTests
+                record.optimisticHere += stats.optimisticHere
+                record.optimisticOff += stats.optimisticOff
+                record.optimisticHopMs.append(stats.optimisticHopMs)
+                record.loadHopMs.append(stats.loadHopMs)
+                parts[size] = record
                 controller.onRowsShownForTests = nil
             }
             walks.append(Self.walk(history))
@@ -282,6 +332,29 @@ import UIKit
             print(
                 "COST state.send.tapToBubble n=\(size) ms=\(String(format: "%.2f", Self.median(waits[size] ?? [])))"
                     + " all=[\(Self.ms(waits[size] ?? []))] cpu=\(String(format: "%.2f", Self.median(costs[size] ?? [])))"
+            )
+            let p = parts[size] ?? SendParts()
+            print(
+                "COST state.send.parts n=\(size)"
+                    + " cpu=\(String(format: "%.2f", Self.median(costs[size] ?? [])))"
+                    + " model=\(String(format: "%.2f", Self.median(p.model)))"
+                    + " apply=\(String(format: "%.2f", Self.median(p.apply)))"
+                    + " return=\(String(format: "%.2f", Self.median(p.continuation)))"
+                    + " adapterHere=\(p.adapterHere)"
+                    + " adapterMs=\(String(format: "%.2f", Self.median(p.adapterMs)))"
+                    + " derived=\(p.derived)"
+                    + " sameLast=\(p.sameLast)"
+                    + " optimisticHere=\(p.optimisticHere)"
+                    + " optimisticOff=\(p.optimisticOff)"
+                    + " optimisticHopMs=\(String(format: "%.2f", Self.median(p.optimisticHopMs)))"
+                    + " loadHopMs=\(String(format: "%.2f", Self.median(p.loadHopMs)))"
+                    + " transfers=\(String(format: "%.2f", Self.median(p.transfers)))"
+                    + " memberWalk=\(p.memberWalk)"
+                    + " memberMs=\(String(format: "%.2f", Self.median(p.memberMs)))"
+                    + " hiddenCopy=\(p.hiddenCopy)"
+                    + " hiddenMs=\(String(format: "%.2f", Self.median(p.hiddenMs)))"
+                    + " itemLookup=\(p.itemLookup)"
+                    + " itemMs=\(String(format: "%.2f", Self.median(p.itemMs)))"
             )
         }
         Self.expectFlat("a send", key: "state.send.cpu", small: costs[60] ?? [], large: costs[3000] ?? [], walks: walks)

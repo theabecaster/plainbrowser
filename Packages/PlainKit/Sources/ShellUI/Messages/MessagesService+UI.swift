@@ -44,6 +44,32 @@ final class MessagesServiceModel: MessagesUIModel {
     @ObservationIgnored private var draftMentionList: [UUID: [ChatComposerMention]] = [:]
     private(set) var failure: ChatFailure?
 
+    #if DEBUG
+    /// Per-adapter counts and main-thread times of message-list reads and whole-history walks
+    /// (`ConversationStateCostTests`).
+    struct ReadsForTests: Equatable {
+        var sameLast = 0
+        var derived = 0
+        var convertedHere = 0
+        var convertMs: Double = 0
+        var hiddenCopies = 0
+        var hiddenCopyMs: Double = 0
+        var memberChangeWalks = 0
+        var memberChangeMs: Double = 0
+        var itemLookups = 0
+        var itemLookupMs: Double = 0
+    }
+    @ObservationIgnored private(set) var readsForTests = ReadsForTests()
+
+    func resetReadsForTests() {
+        readsForTests = ReadsForTests()
+    }
+
+    private nonisolated static func ms(_ duration: Duration) -> Double {
+        Double(duration.components.attoseconds) / 1e15 + Double(duration.components.seconds) * 1000
+    }
+    #endif
+
     /// Where pins lived before they belonged to the account: moved to the account once.
     private static let pinnedKey = "messages.pinned"
 
@@ -265,19 +291,32 @@ final class MessagesServiceModel: MessagesUIModel {
         // By storage, never by walking the items: the same array as last time, or the one the
         // read made its messages for off the main actor, is found in a step.
         if let last = converted[conversation], sameStorage(last.items, items) {
+            #if DEBUG
+            readsForTests.sameLast += 1
+            #endif
             messages = last.messages
             anyHidden = last.anyHidden
         } else if let derived = thread.derived, sameStorage(derived.items, items), let made = derived.output as? Converted {
+            #if DEBUG
+            readsForTests.derived += 1
+            #endif
             messages = made.messages
             anyHidden = made.anyHidden
             keepConverted((items, made.messages, made.each, made.anyHidden, made.memberChange), for: conversation)
         } else {
             // Changed here on the main actor (a send's bubble before the store has it, the cut
             // back to one page): made here, from the last.
+            #if DEBUG
+            let started = ContinuousClock.now
+            #endif
             let each = Self.convert(items, reusing: converted[conversation].map { ($0.items, $0.each) })
             messages = each.compactMap(\.self)
             anyHidden = nil
             keepConverted((items, messages, each, nil, Self.memberChange(items)), for: conversation)
+            #if DEBUG
+            readsForTests.convertedHere += 1
+            readsForTests.convertMs += Self.ms(ContinuousClock.now - started)
+            #endif
         }
         let chat = Self.string(conversation)
         // Only this conversation's marks: a Hide waiting in another chat never sends this one's
@@ -289,6 +328,13 @@ final class MessagesServiceModel: MessagesUIModel {
         let quotesAhead = service.hidesMediaAhead[chat] == true
         hiddenHint[conversation] = marks.isEmpty && !quotesAhead ? anyHidden : nil
         guard !marks.isEmpty || quotesAhead else { return messages }
+        #if DEBUG
+        let copyStarted = ContinuousClock.now
+        defer {
+            readsForTests.hiddenCopies += 1
+            readsForTests.hiddenCopyMs += Self.ms(ContinuousClock.now - copyStarted)
+        }
+        #endif
         let loaded = quotesAhead ? Set(messages.map(\.id)) : []
         return messages.map { message in
             var message = message
@@ -407,7 +453,14 @@ final class MessagesServiceModel: MessagesUIModel {
             if let kept = converted[conversation], sameStorage(kept.items, items) {
                 change = kept.memberChange
             } else {
+                #if DEBUG
+                let started = ContinuousClock.now
+                #endif
                 change = Self.memberChange(items)
+                #if DEBUG
+                readsForTests.memberChangeWalks += 1
+                readsForTests.memberChangeMs += Self.ms(ContinuousClock.now - started)
+                #endif
             }
         } else {
             change = nil
@@ -556,7 +609,14 @@ final class MessagesServiceModel: MessagesUIModel {
     }
 
     private func item(_ message: UUID, in conversation: UUID) -> MessageItem? {
-        thread(conversation).message(Self.string(message))
+        #if DEBUG
+        let started = ContinuousClock.now
+        defer {
+            readsForTests.itemLookups += 1
+            readsForTests.itemLookupMs += Self.ms(ContinuousClock.now - started)
+        }
+        #endif
+        return thread(conversation).message(Self.string(message))
     }
 
     func retry(_ message: UUID, in conversation: UUID) {

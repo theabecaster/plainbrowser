@@ -166,7 +166,9 @@ struct TestDevice: Sendable {
 
     static func make(
         transport: any MessagesTransport, baseURL: URL, secret: String?, secrets: InMemorySecretStore = InMemorySecretStore(),
-        directory: URL? = nil, sleep: (@Sendable (TimeInterval) async -> Void)? = nil, now: (@Sendable () -> UInt64)? = nil,
+        directory: URL? = nil, sleep: (@Sendable (TimeInterval) async -> Void)? = nil,
+        revocationSleep: (@Sendable (TimeInterval) async -> Void)? = nil,
+        now: (@Sendable () -> UInt64)? = nil,
         shared: MessagesSharedFiles? = nil, cloud: InMemorySecretStore? = nil, keyWait: TimeInterval = 0.4,
         enrollRetry: TimeInterval? = nil
     ) async -> TestDevice {
@@ -186,6 +188,7 @@ struct TestDevice: Sendable {
         // Typing's waits poll: a test moves the clock, and the wait ends within a few milliseconds.
         config.typingWait = { _ in try? await Task.sleep(for: .milliseconds(10)) }
         if let sleep { config.sleep = sleep }
+        if let revocationSleep { config.revocationSleep = revocationSleep }
         if let now { config.now = now }
         let engine = MessagesEngine(config)
         let probe = Probe()

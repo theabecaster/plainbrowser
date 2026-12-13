@@ -131,16 +131,41 @@ final class AccountSession {
         case revokedStream
     }
 
-    /// Status-resolution state for this session (design §6).
+    /// Status-resolution state for this session (design §6, C2/A4).
     enum Revocation: Equatable, Sendable {
         case none
-        case asking(Trigger)
-        case owed(failures: Int, Trigger)
+        case asking(seq: UInt64, failures: Int, Trigger)
+        case owed(seq: UInt64, failures: Int, Trigger)
+
+        var seq: UInt64? {
+            switch self {
+            case .none: nil
+            case .asking(let seq, _, _), .owed(let seq, _, _): seq
+            }
+        }
+
+        var trigger: Trigger? {
+            switch self {
+            case .none: nil
+            case .asking(_, _, let trigger), .owed(_, _, let trigger): trigger
+            }
+        }
     }
 
+    /// Result of one single-flight revocation ask task, carrying the obligation sequence for which
+    /// an inconclusive failure already scheduled a retry (C2/A4).
+    struct RevocationTaskResult: Equatable, Sendable {
+        let outcome: MessagesEngine.RevocationOutcome
+        let scheduledRetryForSeq: UInt64?
+    }
+
+    /// Monotonic sequence number for revocation obligations on this session (C2/A4).
+    var revocationSeq: UInt64 = 0
+    /// Highest obligation sequence superseded by a live HTTP 200 stream connect or applied status.
+    var revocationClearedThrough: UInt64 = 0
     var revocation: Revocation = .none
-    var revocationTask: Task<MessagesEngine.RevocationOutcome, Never>?
-    var revocationRetry: Task<Void, Never>?
+    var revocationTask: (seq: UInt64, task: Task<RevocationTaskResult, Never>)?
+    var revocationRetry: (seq: UInt64, task: Task<Void, Never>)?
     var store: SessionStore?
     /// Stores opened during boot or enrollment before being installed on `store`; closed on retire.
     var provisionalStores: [MessagesStore] = []
@@ -378,9 +403,9 @@ final class AccountSession {
 
         streamTask?.cancel()
         streamTask = nil
-        revocationRetry?.cancel()
+        revocationRetry?.task.cancel()
         revocationRetry = nil
-        revocationTask?.cancel()
+        revocationTask?.task.cancel()
         revocationTask = nil
         revocation = .none
         outboxTask?.cancel()

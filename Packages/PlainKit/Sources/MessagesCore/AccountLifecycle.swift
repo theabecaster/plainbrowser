@@ -63,9 +63,10 @@ public enum AccountLifecycle {
         public var isComplete: Bool { localErased && secretsDeleted }
     }
 
-    /// Presence of local session and store files in Messages' folder (`session.json`,
-    /// `messages.sqlite` and sidecars, `Attachments`), captured alongside `State` so `owed`
-    /// recomputes `localErased` from verified absence without performing I/O (design §13 [r30, r31]).
+    /// Presence of local session, store, and profile-photo files in Messages' folder
+    /// (`session.json`, `messages.sqlite` and sidecars, `Attachments`, `profile-photo.jpg`),
+    /// captured alongside `State` so `owed` recomputes `localErased` from verified absence
+    /// without performing I/O (design §13 [r30, r31], A5).
     public struct LocalFiles: Equatable, Sendable {
         /// True when `session.json` exists on disk (or in memory when there is no folder).
         public var sessionFilePresent: Bool
@@ -73,18 +74,22 @@ public enum AccountLifecycle {
         public var sessionFileAccount: ID16?
         /// True when `messages.sqlite`, `-wal`, `-shm`, or `Attachments` exists on disk.
         public var storeFilesPresent: Bool
+        /// True when `profile-photo.jpg` exists on disk (A5).
+        public var profilePhotoPresent: Bool
 
         public init(
             sessionFilePresent: Bool = false,
             sessionFileAccount: ID16? = nil,
-            storeFilesPresent: Bool = false
+            storeFilesPresent: Bool = false,
+            profilePhotoPresent: Bool = false
         ) {
             self.sessionFilePresent = sessionFilePresent
             self.sessionFileAccount = sessionFileAccount
             self.storeFilesPresent = storeFilesPresent
+            self.profilePhotoPresent = profilePhotoPresent
         }
 
-        public var anyPresent: Bool { sessionFilePresent || storeFilesPresent }
+        public var anyPresent: Bool { sessionFilePresent || storeFilesPresent || profilePhotoPresent }
     }
 
     /// What `.revalidateErase` and `.erase` expect to find before mutating. If the session epoch,
@@ -330,8 +335,8 @@ public enum AccountLifecycle {
         /// When `checkSessionItem` is false, revalidation checks in-memory epoch, account, and
         /// session file token without re-reading `.session` (already validated before commit).
         /// When `pendingDeleteAccounts` is non-empty, marks `localErased = true` on those records
-        /// only after verifying `session.json`, `messages.sqlite`/sidecars and `Attachments` are
-        /// absent (design §7, §13 [r30, r31]).
+        /// only after verifying `session.json`, `messages.sqlite`/sidecars, `Attachments`, and
+        /// `profile-photo.jpg` are absent (design §7, §13 [r30, r31], A5).
         case erase(
             deleteAccountKey: Bool,
             expected: EraseExpectation,
@@ -432,12 +437,17 @@ public enum AccountLifecycle {
     }
 
     /// Recomputes whether `account`'s local files are absent in Messages' folder instead of
-    /// trusting the persisted `localErased` bit alone (design §13 [r30, r31]).
+    /// trusting the persisted `localErased` bit alone (design §13 [r30, r31], C5).
     public static func isLocallyErased(
         for account: ID16,
         record: PendingDelete,
         in state: State
     ) -> Bool {
+        // Account-only debt already recorded as locally erased (F1 after a different-account or
+        // same-account successor took over the folder) never re-claims the successor's files (C5).
+        if record.scope == .accountOnly, record.localErased {
+            return true
+        }
         if state.session?.account == account || state.localFiles.sessionFileAccount == account {
             return false
         }
@@ -448,11 +458,6 @@ public enum AccountLifecycle {
             return true
         }
         if state.localFiles.anyPresent {
-            // Account-only debt already recorded as locally erased (F1 after switching to another
-            // account) never re-claims leftover files unrelated to `account`.
-            if record.scope == .accountOnly, record.localErased {
-                return true
-            }
             return false
         }
         return true
@@ -558,7 +563,10 @@ public enum AccountLifecycle {
         let u = state.unreadable
         let wipingVault = isWipingVault(state)
         let sessionIsPendingDelete = !u.contains(.pendingDeletes)
-            && state.session.map { state.pendingDeletes[$0.account] != nil } == true
+            && state.session.map { session in
+                guard let record = state.pendingDeletes[session.account] else { return false }
+                return !isLocallyErased(for: session.account, record: record, in: state)
+            } == true
         var epoch = state.sessionEpoch
 
         let interruptedSignOut = (wipingVault || sessionIsPendingDelete) ? nil : interruptedSignOutTokenID(in: state)
@@ -742,9 +750,17 @@ public enum AccountLifecycle {
             // unless that account is already a pending deletion or an incomplete folder erase
             // awaiting clearance.
             let pendingFolderErase = !state.unreadable.contains(.pendingFolderErase) && state.pendingFolderErase
+            let currentIsPendingDeleteErase: Bool = if !state.unreadable.contains(.pendingDeletes),
+                let current = state.session,
+                let record = state.pendingDeletes[current.account]
+            {
+                !isLocallyErased(for: current.account, record: record, in: state)
+            } else {
+                false
+            }
             if let current = state.session, current.account != account,
                !pendingFolderErase,
-               state.unreadable.contains(.pendingDeletes) || state.pendingDeletes[current.account] == nil
+               !currentIsPendingDeleteErase
             {
                 return []
             }
@@ -850,17 +866,23 @@ public enum AccountLifecycle {
                     PlannedStep(.deleteEverything(account: account, scope: .wholeVault), onFailure: .continueAndOwe),
                 ]
             }
-            // Another session took over (or this account already signed out) while Delete Account
-            // was in flight: record account-only debt and delete only `account`'s secrets and vault
-            // entries without touching the current session (F1). Never upgrade an existing
-            // incomplete local erase (`localErased == false`) to true, and mark `localErased = true`
-            // only when verified absence or another account's ownership of the folder is already
-            // established (C1).
+            // Another session took over (another account or a same-account re-sign-in) or this
+            // account already signed out while Delete Account was in flight: record account-only
+            // debt and delete only `account`'s secrets and vault entries without touching the
+            // current session (F1). An existing incomplete local erase (`localErased == false`)
+            // keeps its false bit (C1); when no prior incomplete record exists and a successor
+            // session owns the folder (including a same-account successor), record
+            // `localErased = true` (C5).
             let alreadyIncomplete = state.pendingDeletes[account]?.localErased == false
-            let staleLocalErased = !alreadyIncomplete && isLocallyErased(
-                for: account,
-                record: PendingDelete(scope: .accountOnly, localErased: false, secretsDeleted: false),
-                in: state
+            let successorOwnsFolder = state.session != nil
+                && !state.pendingFolderErase
+                && !state.unreadable.contains(.pendingFolderErase)
+            let staleLocalErased = !alreadyIncomplete && (
+                successorOwnsFolder || isLocallyErased(
+                    for: account,
+                    record: PendingDelete(scope: .accountOnly, localErased: false, secretsDeleted: false),
+                    in: state
+                )
             )
             return [
                 PlannedStep(

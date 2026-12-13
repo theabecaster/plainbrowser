@@ -28,6 +28,9 @@ struct MessagesEngineConfiguration: Sendable {
     var now: @Sendable () -> UInt64 = { UInt64(max(0, Date().timeIntervalSince1970 * 1000)) }
     /// Waits; tests make it instant.
     var sleep: @Sendable (TimeInterval) async -> Void = { try? await Task.sleep(for: .seconds($0)) }
+    /// Session-owned revocation retry waits (`scheduleRevocationRetry`); nil falls back to `sleep`.
+    /// Tests inject this separately when verifying stream-reconnect and revocation-retry backoff independently.
+    var revocationSleep: (@Sendable (TimeInterval) async -> Void)? = nil
     /// A value in 0..<1 for jitter; tests fix it.
     var random: @Sendable () -> Double = { Double.random(in: 0..<1) }
     /// How long setup waits for the account key from iCloud Keychain, and how often it looks
@@ -291,6 +294,8 @@ actor MessagesEngine: MessagesBackend {
             if let s = scope { yield &s.statusApplied } else { var scratch = 0; yield &scratch }
         }
     }
+    var revocationSeq: UInt64 { scope?.revocationSeq ?? 0 }
+    var revocationState: AccountSession.Revocation { scope?.revocation ?? .none }
     /// Tests: the session file's writes fail (a full disk), so what must survive one is checked.
     var sessionFileWriteFails = false
     func setSessionFileWriteFails(_ value: Bool) { sessionFileWriteFails = value }
@@ -301,6 +306,10 @@ actor MessagesEngine: MessagesBackend {
     /// unfinished delete cleanup and store-open gating are exercised (F5, design §13 [r31]).
     var storeFileRemoveFails = false
     func setStoreFileRemoveFails(_ value: Bool) { storeFileRemoveFails = value }
+    /// Tests: removing `profile-photo.jpg` fails, so cross-account profile-photo clearance and
+    /// adoption blocking are exercised (A5).
+    var profilePhotoRemoveFails = false
+    func setProfilePhotoRemoveFails(_ value: Bool) { profilePhotoRemoveFails = value }
     /// Tests: `signouts.json` writes fail while reads still succeed, so Keychain-only pending
     /// sign-outs are exercised even when `.listOrphan` cannot write the list.
     var pendingSignOutsWriteFails = false
@@ -1031,14 +1040,33 @@ actor MessagesEngine: MessagesBackend {
         }
     }
     /// "Sign in again" that reached another account: held until the person confirms (M10),
-    /// bound to the `SessionKey` that initiated the sign-in (A7).
+    /// bound to the `SessionKey` that initiated the sign-in (A7) and uniquely identified so each
+    /// pending switch can be claimed at most once before any suspension (C4/A2).
     struct PendingSwitch: Sendable {
+        let id: UUID
         let signedIn: AuthWire.SignedIn
         let method: SignInMethod
         let suggestedName: String?
         let originKey: SessionKey
+
+        init(
+            id: UUID = UUID(),
+            signedIn: AuthWire.SignedIn,
+            method: SignInMethod,
+            suggestedName: String?,
+            originKey: SessionKey
+        ) {
+            self.id = id
+            self.signedIn = signedIn
+            self.method = method
+            self.suggestedName = suggestedName
+            self.originKey = originKey
+        }
     }
     var pendingSwitch: PendingSwitch?
+    /// `PendingSwitch.id`s currently claimed by an in-flight `confirmAccountSwitch()`, and
+    /// whether a racing `cancelAccountSwitch()` arrived while adoption was in progress (C4/A2).
+    var claimingSwitches: [UUID: (originKey: SessionKey, cancelled: Bool)] = [:]
     var signupTicket: String?
     var passkeyPurposes: [String: AuthPurpose] = [:]
     var staged: [String: StagedCheck] {
@@ -1253,7 +1281,10 @@ actor MessagesEngine: MessagesBackend {
         if updateRequired { return .updateRequired }
         guard let session else { return .signedOut }
         if cachedPendingFolderErase { return .signedOut }
-        if let account = ID16(uuidString: session.accountID), cachedPendingDeletes[account] != nil {
+        if let account = ID16(uuidString: session.accountID),
+           let pendingDelete = cachedPendingDeletes[account],
+           !(pendingDelete.scope == .accountOnly && pendingDelete.localErased)
+        {
             return .signedOut
         }
         if session.banned { return .banned }
@@ -1340,9 +1371,9 @@ actor MessagesEngine: MessagesBackend {
 
     static let storeFileNames = ["messages.sqlite", "messages.sqlite-wal", "messages.sqlite-shm", "Attachments"]
 
-    /// Inspects Messages' folder for `session.json` and store files (`messages.sqlite`, sidecars,
-    /// `Attachments`) so `AccountLifecycle.owed` recomputes `localErased` from verified absence
-    /// (design §13 [r30, r31]).
+    /// Inspects Messages' folder for `session.json`, store files (`messages.sqlite`, sidecars,
+    /// `Attachments`), and `profile-photo.jpg` so `AccountLifecycle.owed` and `.erase` verify
+    /// complete folder absence (design §13 [r30, r31], A5).
     func localFilesState() -> AccountLifecycle.LocalFiles {
         let sessionFilePresent: Bool
         let sessionData: Data?
@@ -1364,10 +1395,12 @@ actor MessagesEngine: MessagesBackend {
         } else {
             storeFilesPresent = false
         }
+        let profilePhotoPresent = ownPhotoURL.map { FileManager.default.fileExists(atPath: $0.path) } ?? false
         return AccountLifecycle.LocalFiles(
             sessionFilePresent: sessionFilePresent,
             sessionFileAccount: sessionFileAccount,
-            storeFilesPresent: storeFilesPresent
+            storeFilesPresent: storeFilesPresent,
+            profilePhotoPresent: profilePhotoPresent
         )
     }
 
@@ -1400,7 +1433,10 @@ actor MessagesEngine: MessagesBackend {
         cachedPendingFolderErase = (try? readPendingFolderErase()) ?? true
         let data = sessionURL.flatMap { try? Data(contentsOf: $0) } ?? memorySession
         current.stored = data.flatMap { try? JSONDecoder().decode(StoredSession.self, from: $0) }
-        let pendingDelete = current.stored.flatMap { ID16(uuidString: $0.accountID) }.map { cachedPendingDeletes[$0] != nil } ?? false
+        let pendingDelete = current.stored.flatMap { ID16(uuidString: $0.accountID) }.map {
+            if let record = cachedPendingDeletes[$0] { return !(record.scope == .accountOnly && record.localErased) }
+            return false
+        } ?? false
         endNotice = (pendingDelete || cachedPendingFolderErase) ? nil : current.stored?.ended
         await reconcileSessionItem(duringBoot: true)
     }
@@ -1431,11 +1467,14 @@ actor MessagesEngine: MessagesBackend {
         // A joined key noted to go (a sign-out the app stopped in, or one that met a locked
         // phone) goes now.
         forgetNotedJoinedKeys()
-        // A session whose account is already a pending deletion or whose folder erase is still
-        // owed awaits clearance: never treat it as live or "Sign in again" (design §13 [r30, r31], C6/A5).
-        if cachedPendingFolderErase
-            || (current.stored.flatMap { ID16(uuidString: $0.accountID) }.map { cachedPendingDeletes[$0] != nil } == true)
-        {
+        // A session whose account is already a pending deletion awaiting local erasure or whose
+        // folder erase is still owed awaits clearance: never treat it as live or "Sign in again"
+        // (design §13 [r30, r31], C6/A5, C5).
+        let sessionAwaitsDeleteErase = current.stored.flatMap { ID16(uuidString: $0.accountID) }.map {
+            if let record = cachedPendingDeletes[$0] { return !(record.scope == .accountOnly && record.localErased) }
+            return false
+        } ?? false
+        if cachedPendingFolderErase || sessionAwaitsDeleteErase {
             sessionItemUnreadable = false
             do { try Self.$bound.withValue(current.key) { try sweepTokens() } } catch { Self.logFailure("messages.resetProof", error) }
             return
@@ -1743,8 +1782,9 @@ actor MessagesEngine: MessagesBackend {
             // Kept: later events must not flip the screen back (account minors).
             guard !updateRequired else { return }
             updateRequired = true
+            current.revocationClearedThrough = max(current.revocationClearedThrough, current.revocationSeq)
             current.revocation = .none
-            current.revocationRetry?.cancel()
+            current.revocationRetry?.task.cancel()
             current.revocationRetry = nil
             Self.$bound.withValue(current.key) {
                 stopLoops()
@@ -1821,8 +1861,9 @@ actor MessagesEngine: MessagesBackend {
             // answers say nothing now.
             statusAsks &+= 1
             statusApplied = statusAsks
+            s.revocationClearedThrough = max(s.revocationClearedThrough, s.revocationSeq)
             s.revocation = .none
-            s.revocationRetry?.cancel()
+            s.revocationRetry?.task.cancel()
             s.revocationRetry = nil
             guard session?.banned != true else {
                 // A rule ask this refusal overtook is asked again: the ban shows its rule.

@@ -52,13 +52,19 @@ extension MessagesEngine {
         #endif
     }
 
-    /// Removes `profile-photo.jpg` only when `current.key == expected` (erase path, design §5).
-    func removeProfilePhotoFile(expected: SessionKey) {
-        guard current.key == expected else { return }
+    /// Removes `profile-photo.jpg` only when `current.key == expected` (erase path, design §5, A5).
+    /// Returns true when the file is absent afterwards.
+    @discardableResult
+    func removeProfilePhotoFile(expected: SessionKey) -> Bool {
+        guard current.key == expected else { return false }
         current.profilePhoto = nil
         current.profilePhotoLoaded = true
-        guard let url = ownPhotoURL, FileManager.default.fileExists(atPath: url.path) else { return }
-        try? FileManager.default.removeItem(at: url)
+        guard let url = ownPhotoURL else { return true }
+        if FileManager.default.fileExists(atPath: url.path) {
+            if profilePhotoRemoveFails { return false }
+            try? FileManager.default.removeItem(at: url)
+        }
+        return !FileManager.default.fileExists(atPath: url.path)
     }
 
     var currentProfile: MessagesProfile {

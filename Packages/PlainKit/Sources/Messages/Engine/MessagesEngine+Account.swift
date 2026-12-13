@@ -285,7 +285,10 @@ extension MessagesEngine {
                 let storedAccount = self.current.stored.flatMap { ID16(uuidString: $0.accountID) }
                 let pendingDeletes = (try? self.readPendingDeletes()) ?? self.cachedPendingDeletes
                 let pendingFolderErase = (try? self.readPendingFolderErase()) ?? self.cachedPendingFolderErase
-                let storedIsPendingDelete = storedAccount.map { pendingDeletes[$0] != nil } ?? false
+                let storedIsPendingDelete = storedAccount.map { account in
+                    guard let record = pendingDeletes[account] else { return false }
+                    return !(record.scope == .accountOnly && record.localErased)
+                } ?? false
                 let switching = !storedIsPendingDelete && !pendingFolderErase && (self.current.stored.map { $0.accountID != accountID } ?? false)
                 if switching, !switchConfirmed {
                     self.pendingSwitch = PendingSwitch(
@@ -379,52 +382,126 @@ extension MessagesEngine {
         return newSession.key
     }
 
+    /// Synchronously claims `pendingSwitch` before any suspension so each pending switch id can be
+    /// taken by at most one confirmation or cancellation (C4/A2).
+    private func claimPendingSwitch() -> PendingSwitch? {
+        guard let pending = pendingSwitch else { return nil }
+        pendingSwitch = nil
+        return pending
+    }
+
+    /// True when `encoded`/`raw`/`id` belongs to the currently live session (in memory, in
+    /// `session.json`, or in Keychain `.session`). Checked inside the lifecycle gate so orphan
+    /// disposal and non-Sign-Out pending sign-out writes can never sign out or mark the live
+    /// session's token as an interrupted Sign Out (C4/A2).
+    private func isCurrentSessionToken(encoded: String? = nil, raw: Data? = nil, id: ID16? = nil) -> Bool {
+        let resolvedRaw = raw ?? encoded.flatMap(Base64URL.decode)
+        let resolvedID = id ?? resolvedRaw.flatMap(AccountLifecycle.tokenID(of:))
+        if let encoded, let live = current.token, encoded == live { return true }
+        if let resolvedID, let live = current.token,
+           let liveRaw = Base64URL.decode(live),
+           AccountLifecycle.tokenID(of: liveRaw) == resolvedID
+        {
+            return true
+        }
+        if let stored = current.stored, !stored.invalid {
+            if let resolvedID,
+               let storedID = stored.tokenID.flatMap(Hex.decode).flatMap(ID16.init),
+               storedID == resolvedID
+            {
+                return true
+            }
+            do {
+                if let itemRaw = try config.secrets.read(.session) {
+                    if let resolvedRaw, itemRaw == resolvedRaw { return true }
+                    if let resolvedID, AccountLifecycle.tokenID(of: itemRaw) == resolvedID { return true }
+                }
+            } catch {
+                if stored.tokenID == nil { return true }
+            }
+        }
+        return false
+    }
+
     /// "Sign in again" reached another account: the person chose to use it. This device's
     /// Messages data for the old account is erased first.
     func confirmAccountSwitch() async throws {
         try await withReplacingSession {
             let initiatingKey = Self.bound ?? current.key
-            guard let pending = pendingSwitch else {
-                throw MessagesError.notSignedIn
-            }
-            guard pending.originKey == initiatingKey else {
-                if pending.originKey != current.key {
-                    pendingSwitch = nil
-                    await disposeOrphanedSignInToken(encoded: pending.signedIn.session_token)
-                }
+            guard let peeked = pendingSwitch else {
                 return current.key
             }
-            return try await adopt(
-                pending.signedIn, method: pending.method, suggestedName: pending.suggestedName,
-                switchConfirmed: true, expectedKey: pending.originKey
-            )
+            guard peeked.originKey == initiatingKey else {
+                if peeked.originKey != current.key {
+                    guard let stale = claimPendingSwitch(), stale.id == peeked.id else {
+                        return current.key
+                    }
+                    await disposeOrphanedSignInToken(encoded: stale.signedIn.session_token)
+                    return current.key
+                }
+                // Caller was bound to a retired session while `pendingSwitch` belongs to the
+                // newer current session: never steal it; let `withReplacingSession` throw `.notSignedIn`.
+                return initiatingKey
+            }
+            guard let pending = claimPendingSwitch(), pending.id == peeked.id else {
+                return current.key
+            }
+            claimingSwitches[pending.id] = (originKey: pending.originKey, cancelled: false)
+            defer {
+                claimingSwitches.removeValue(forKey: pending.id)
+            }
+            do {
+                return try await adopt(
+                    pending.signedIn, method: pending.method, suggestedName: pending.suggestedName,
+                    switchConfirmed: true, expectedKey: pending.originKey
+                )
+            } catch {
+                let wasCancelled = claimingSwitches[pending.id]?.cancelled == true
+                if !wasCancelled, current.key == pending.originKey, current.live, pendingSwitch == nil {
+                    pendingSwitch = pending
+                } else {
+                    await disposeOrphanedSignInToken(encoded: pending.signedIn.session_token)
+                }
+                throw error
+            }
         }
     }
 
     /// The person kept the device as it was: the other account's new session is ended.
     func cancelAccountSwitch() async {
         await withSession(orElse: ()) {
-            guard let pending = pendingSwitch else { return }
             let key = Self.bound ?? current.key
-            guard pending.originKey == key || pending.originKey != current.key else { return }
-            pendingSwitch = nil
+            guard let peeked = pendingSwitch else {
+                for (id, entry) in claimingSwitches where entry.originKey == key {
+                    claimingSwitches[id]?.cancelled = true
+                }
+                return
+            }
+            guard peeked.originKey == key || peeked.originKey != current.key else { return }
+            guard let pending = claimPendingSwitch(), pending.id == peeked.id else { return }
             await disposeOrphanedSignInToken(encoded: pending.signedIn.session_token)
         }
     }
 
     /// Signs out an unadopted server session token (from a stale sign-in or cancelled switch),
     /// keeping it as a pending sign-out if the server cannot be reached so the next start signs
-    /// it out (A7).
-    private func disposeOrphanedSignInToken(raw: Data? = nil, id: ID16? = nil, encoded: String) async {
+    /// it out (A7). Refuses to sign out or persist a token belonging to the current session (C4/A2).
+    func disposeOrphanedSignInToken(raw: Data? = nil, id: ID16? = nil, encoded: String) async {
+        let tokenRaw = raw ?? Base64URL.decode(encoded)
+        let tokenID = id ?? tokenRaw.flatMap(AccountLifecycle.tokenID(of:))
+        let belongsToCurrent = await withLifecycleGateSync {
+            self.isCurrentSessionToken(encoded: encoded, raw: tokenRaw, id: tokenID)
+        }
+        guard !belongsToCurrent else { return }
         do {
             try await api.run("POST", "/v1/auth/sign-out", token: encoded, body: MessagesAPI.Empty())
         } catch {
             guard error.status != 401 else { return }
-            let tokenRaw = raw ?? Base64URL.decode(encoded)
-            guard let tokenRaw, let tokenID = id ?? AccountLifecycle.tokenID(of: tokenRaw) else { return }
+            guard let tokenRaw, let tokenID else { return }
             await withLifecycleGateSync {
+                guard !self.isCurrentSessionToken(encoded: encoded, raw: tokenRaw, id: tokenID) else { return }
                 do {
-                    _ = try self.keepPendingSignOut(tokenRaw, id: tokenID)
+                    _ = try self.keepPendingSignOut(tokenRaw, id: tokenID, allowCurrentSession: false)
                 } catch {
                     Self.logFailure("messages.pendingSignOut", error)
                 }
@@ -1803,8 +1880,13 @@ extension MessagesEngine {
     /// Keeps a session token as a pending sign-out: Keychain item first (throws if it cannot be
     /// written), then its id in `signouts.json` (a failed list write leaves a durable orphan item
     /// that the next `.retryPending` or `.start` lists). Returns true when both succeeded.
+    /// Refuses any token belonging to the currently live session unless `allowCurrentSession` is
+    /// explicitly set by `.signOut` (C4/A2).
     @discardableResult
-    private func keepPendingSignOut(_ raw: Data, id: ID16) throws -> Bool {
+    private func keepPendingSignOut(_ raw: Data, id: ID16, allowCurrentSession: Bool = false) throws -> Bool {
+        if !allowCurrentSession, isCurrentSessionToken(raw: raw, id: id) {
+            return false
+        }
         try config.secrets.write(.signOutToken(id), raw)
         do {
             var ids = try readPendingSignOutIDs()
@@ -2556,6 +2638,7 @@ extension MessagesEngine {
         _ event: AccountLifecycle.Event,
         driver: LifecycleDriver
     ) throws -> [AccountLifecycle.PlannedStep] {
+        driver.setIsSignOut(event == .signOut)
         if let expectedKey = driver.expectedKey {
             guard current.key == expectedKey, current.live else { throw MessagesError.server(code: "superseded") }
         }
@@ -2655,16 +2738,23 @@ extension MessagesEngine {
             } else {
                 let verifiedLocalErased: Bool
                 if localErased, expectedEpoch == nil {
-                    let checkState = AccountLifecycle.State(
-                        session: storedSessionSnapshot(),
-                        pendingDeletes: deletes,
-                        localFiles: localFilesState()
-                    )
-                    verifiedLocalErased = AccountLifecycle.isLocallyErased(
-                        for: account,
-                        record: AccountLifecycle.PendingDelete(scope: scope, localErased: false, secretsDeleted: false),
-                        in: checkState
-                    )
+                    let pendingFolderErase = (try? readPendingFolderErase()) ?? true
+                    if scope == .accountOnly, current.stored != nil, !pendingFolderErase {
+                        // Stale delete answer with no prior incomplete record while a successor
+                        // session (different account or same-account re-sign-in) owns the folder (F1, C5).
+                        verifiedLocalErased = true
+                    } else {
+                        let checkState = AccountLifecycle.State(
+                            session: storedSessionSnapshot(),
+                            pendingDeletes: deletes,
+                            localFiles: localFilesState()
+                        )
+                        verifiedLocalErased = AccountLifecycle.isLocallyErased(
+                            for: account,
+                            record: AccountLifecycle.PendingDelete(scope: scope, localErased: false, secretsDeleted: false),
+                            in: checkState
+                        )
+                    }
                 } else {
                     verifiedLocalErased = false
                 }
@@ -2763,8 +2853,10 @@ extension MessagesEngine {
 
         case .keepPending(let id):
             guard let raw = tokenBytes(for: id) else { throw SecretStoreError.notKept }
+            let allowCurrent = driver.isSignOut()
+            if !allowCurrent, isCurrentSessionToken(raw: raw, id: id) { return }
             do {
-                _ = try keepPendingSignOut(raw, id: id)
+                _ = try keepPendingSignOut(raw, id: id, allowCurrentSession: allowCurrent)
                 driver.saveSignOutLeftoversIfNeeded(id: id, engine: self)
             } catch {
                 liveTokens.insert(id)
@@ -2772,6 +2864,9 @@ extension MessagesEngine {
             }
 
         case .listOrphan(let id):
+            if isCurrentSessionToken(id: id) {
+                guard (try? config.secrets.read(.signOutToken(id))) != nil else { return }
+            }
             var ids = try readPendingSignOutIDs()
             if !ids.contains(id) {
                 ids.append(id)
@@ -3269,7 +3364,7 @@ extension MessagesEngine {
         for opened in provisional { opened.close() }
         let storeRemoved = removeStoreFiles(expected: erasingKey)
         let sessionRemoved = removeSessionFile(expected: erasingKey)
-        removeProfilePhotoFile(expected: erasingKey)
+        let profilePhotoRemoved = removeProfilePhotoFile(expected: erasingKey)
         // Work begun under the session (an enrollment waiting for a key) stops before it writes.
         let fresh = replaceSession(.erase)
         if deleteAccountKey, let account {
@@ -3323,13 +3418,14 @@ extension MessagesEngine {
             photosPublished = [:]
             emit(.photos([:]))
         }
-        return (fresh.key, storeRemoved && sessionRemoved)
+        return (fresh.key, storeRemoved && sessionRemoved && profilePhotoRemoved)
     }
 
     func banRule() async throws -> Int? {
         await reconcileSessionItem()
         return try await withSession {
             guard let s = scope, let token = s.token else { throw MessagesError.notSignedIn }
+            let clearThrough = s.revocationSeq
             s.statusAsks &+= 1
             let ask = s.statusAsks
             do {
@@ -3338,7 +3434,9 @@ extension MessagesEngine {
                 // account's standing (as `resolveRevocation`).
                 guard s.live, s.token == token else { throw MessagesError.notSignedIn }
                 // A newer answer already applied: it is the standing, not this older one.
-                guard await applyStatus(status, ask: ask) else { return s.stored?.banned == true ? s.stored?.bannedRule : nil }
+                guard await applyStatus(status, ask: ask, clearsRevocationThrough: clearThrough) else {
+                    return s.stored?.banned == true ? s.stored?.bannedRule : nil
+                }
                 return status.state == "banned" ? status.rule : nil
             } catch {
                 // Its own refusal never asks for the rule again: at most one ask per refusal
@@ -3369,84 +3467,183 @@ extension MessagesEngine {
     /// callers receive the computed outcome.
     @discardableResult
     func resolveRevocation(trigger: AccountSession.Trigger) async -> RevocationOutcome {
-        guard let s = scope, let token = s.token else { return .stale }
-        revokeJoinedKey(reason: nil)
-        guard !Task.isCancelled else { return .unreachable }
-        if let existing = s.revocationTask {
-            return await existing.value
-        }
-        let key = s.key
-        let task = Self.$bound.withValue(key) {
-            LifecycleGateContext.$heldEngines.withValue([]) {
-                Task<RevocationOutcome, Never> {
-                    await self.performRevocationAsk(token: token, trigger: trigger)
-                }
-            }
-        }
-        s.revocationTask = task
-        let outcome = await task.value
-        if s.live, s.revocationTask == task { s.revocationTask = nil }
-        return outcome
+        await resolveRevocation(trigger: trigger, retrySeq: nil)
     }
 
-    private func performRevocationAsk(token: String, trigger: AccountSession.Trigger) async -> RevocationOutcome {
-        guard let s = scope, s.token == token else { return .stale }
-        let priorFailures: Int = if case .owed(let n, _) = s.revocation { n } else { 0 }
-        s.revocationRetry?.cancel()
-        s.revocationRetry = nil
-        s.revocation = .asking(trigger)
+    private func resolveRevocation(
+        trigger: AccountSession.Trigger,
+        retrySeq: UInt64?
+    ) async -> RevocationOutcome {
+        guard let s = scope, let token = s.token else { return .stale }
+        if retrySeq == nil {
+            revokeJoinedKey(reason: nil)
+        }
+        guard !Task.isCancelled else { return .unreachable }
+
+        let targetSeq: UInt64
+        if let retrySeq {
+            guard case .owed(let owedSeq, _, _) = s.revocation,
+                  owedSeq >= retrySeq,
+                  owedSeq > s.revocationClearedThrough
+            else {
+                return .supersededActive
+            }
+            targetSeq = owedSeq
+        } else {
+            // Each new bare refusal / revoked stream gets a fresh sequence number (C2/A4) so a
+            // stream connect or status ask that predated it can never clear it.
+            let carriedFailures: Int = switch s.revocation {
+            case .none: 0
+            case .asking(_, let failures, _), .owed(_, let failures, _): failures
+            }
+            s.revocationSeq &+= 1
+            let seq = s.revocationSeq
+            s.revocation = .owed(seq: seq, failures: carriedFailures, trigger)
+            if let retry = s.revocationRetry, retry.seq < seq {
+                retry.task.cancel()
+                s.revocationRetry = nil
+            }
+            targetSeq = seq
+        }
+
+        while true {
+            if s.stored?.invalid == true || s.stored?.banned == true || updateRequired {
+                return .ended
+            }
+            guard s.live, s.token == token else { return .stale }
+            if targetSeq <= s.revocationClearedThrough {
+                return .supersededActive
+            }
+            if let existing = s.revocationTask {
+                if existing.seq >= targetSeq {
+                    return await existing.task.value.outcome
+                }
+                // A task is running for an OLDER obligation (`existing.seq < targetSeq`): wait for
+                // it to finish without joining its `.supersededActive` / `.confirmedActive` answer,
+                // then either accept the retry it scheduled for `targetSeq` or issue a fresh ask (C2/A4).
+                let oldResult = await existing.task.value
+                if oldResult.outcome == .ended { return .ended }
+                if s.stored?.invalid == true || s.stored?.banned == true || updateRequired {
+                    return .ended
+                }
+                guard s.live, s.token == token else { return .stale }
+                if targetSeq <= s.revocationClearedThrough {
+                    return .supersededActive
+                }
+                if let retriedSeq = oldResult.scheduledRetryForSeq, retriedSeq >= targetSeq {
+                    return .unreachable
+                }
+                if Task.isCancelled {
+                    if case .owed(let owedSeq, let failures, let owedTrigger) = s.revocation,
+                       owedSeq >= targetSeq,
+                       s.revocationTask == nil,
+                       s.revocationRetry == nil
+                    {
+                        scheduleRevocationRetry(seq: owedSeq, failures: max(failures, 1), trigger: owedTrigger)
+                    }
+                    return .unreachable
+                }
+                continue
+            }
+
+            let askSeq: UInt64
+            let askFailures: Int
+            let askTrigger: AccountSession.Trigger
+            switch s.revocation {
+            case .owed(let seq, let failures, let owedTrigger) where seq >= targetSeq:
+                askSeq = seq
+                askFailures = failures
+                askTrigger = owedTrigger
+            case .asking(let seq, let failures, let askingTrigger) where seq >= targetSeq:
+                askSeq = seq
+                askFailures = failures
+                askTrigger = askingTrigger
+            default:
+                askSeq = targetSeq
+                askFailures = 0
+                askTrigger = trigger
+            }
+
+            let key = s.key
+            let task = Self.$bound.withValue(key) {
+                LifecycleGateContext.$heldEngines.withValue([]) {
+                    Task<AccountSession.RevocationTaskResult, Never> {
+                        await self.performRevocationAsk(
+                            token: token, seq: askSeq, trigger: askTrigger, priorFailures: askFailures
+                        )
+                    }
+                }
+            }
+            s.revocationTask = (seq: askSeq, task: task)
+            let result = await task.value
+            if s.live, s.revocationTask?.task == task { s.revocationTask = nil }
+            return result.outcome
+        }
+    }
+
+    private func performRevocationAsk(
+        token: String, seq: UInt64, trigger: AccountSession.Trigger, priorFailures: Int
+    ) async -> AccountSession.RevocationTaskResult {
+        guard let s = scope, s.token == token else { return .init(outcome: .stale, scheduledRetryForSeq: nil) }
+        if let retry = s.revocationRetry, retry.seq <= seq {
+            retry.task.cancel()
+            s.revocationRetry = nil
+        }
+        if s.revocationSeq <= seq {
+            s.revocation = .asking(seq: seq, failures: priorFailures, trigger)
+        }
         defer {
-            if s.live { s.revocationTask = nil }
+            if s.live, s.revocationTask?.seq == seq { s.revocationTask = nil }
         }
         s.statusAsks &+= 1
         let ask = s.statusAsks
         do {
             let status: AuthWire.Status = try await api.call("GET", "/v1/account/status", token: token)
-            guard s.live, s.token == token else { return .stale }
-            let clearedByLiveStream = s.revocation == .none
+            guard s.live, s.token == token else { return .init(outcome: .stale, scheduledRetryForSeq: nil) }
+            let supersededByStream = seq <= s.revocationClearedThrough
             if ask <= s.statusApplied {
-                s.revocation = .none
-                if s.stored == nil || s.stored?.invalid == true || s.stored?.banned == true || updateRequired {
-                    return .ended
+                if let currentSeq = s.revocation.seq, currentSeq <= seq {
+                    s.revocation = .none
                 }
-                return .supersededActive
+                if s.stored == nil || s.stored?.invalid == true || s.stored?.banned == true || updateRequired {
+                    return .init(outcome: .ended, scheduledRetryForSeq: nil)
+                }
+                return .init(outcome: .supersededActive, scheduledRetryForSeq: nil)
             }
             // Validate `state` before applying status: a 200 with a missing or unknown state is
             // inconclusive and keeps the revocation obligation retrying with backoff (C3/A3).
             guard status.state == "active" || status.state == "banned" else {
-                if clearedByLiveStream { return .supersededActive }
-                let failures = priorFailures + 1
-                s.revocation = .owed(failures: failures, trigger)
-                scheduleRevocationRetry(failures: failures, trigger: trigger)
-                return .unreachable
+                return handleInconclusiveRevocation(
+                    session: s, seq: seq, trigger: trigger, priorFailures: priorFailures,
+                    supersededByStream: supersededByStream, retryAfter: nil
+                )
             }
-            let applied = await applyStatus(status, ask: ask)
-            guard s.live, s.token == token else { return .stale }
+            let applied = await applyStatus(status, ask: ask, clearsRevocationThrough: seq)
+            guard s.live, s.token == token else { return .init(outcome: .stale, scheduledRetryForSeq: nil) }
             if applied {
-                s.revocation = .none
-                if status.state == "banned" { return .ended }
-                if s.stored?.banned == true || s.stored?.invalid == true || updateRequired { return .ended }
-                return clearedByLiveStream ? .supersededActive : .confirmedActive
-            } else {
-                s.revocation = .none
-                if s.stored == nil || s.stored?.invalid == true || s.stored?.banned == true || updateRequired {
-                    return .ended
+                if status.state == "banned" { return .init(outcome: .ended, scheduledRetryForSeq: nil) }
+                if s.stored?.banned == true || s.stored?.invalid == true || updateRequired {
+                    return .init(outcome: .ended, scheduledRetryForSeq: nil)
                 }
-                return .supersededActive
+                return .init(outcome: supersededByStream ? .supersededActive : .confirmedActive, scheduledRetryForSeq: nil)
+            } else {
+                if let currentSeq = s.revocation.seq, currentSeq <= seq {
+                    s.revocation = .none
+                }
+                if s.stored == nil || s.stored?.invalid == true || s.stored?.banned == true || updateRequired {
+                    return .init(outcome: .ended, scheduledRetryForSeq: nil)
+                }
+                return .init(outcome: .supersededActive, scheduledRetryForSeq: nil)
             }
         } catch {
             let stillLive = s.live && s.token == token
-            let clearedByLiveStream = stillLive && s.revocation == .none
+            let supersededByStream = stillLive && seq <= s.revocationClearedThrough
             // The refusal answered the status call itself: never ask for the rule again (review 130-3).
             handleSessionError(error, token: token, asksRule: false)
-            guard stillLive else { return .stale }
+            guard stillLive else { return .init(outcome: .stale, scheduledRetryForSeq: nil) }
             if !s.live || s.token != token || s.stored == nil || s.stored?.invalid == true || s.stored?.banned == true || updateRequired {
                 if s.live { s.revocation = .none }
-                return .ended
-            }
-            if ask <= s.statusApplied || clearedByLiveStream {
-                s.revocation = .none
-                return .supersededActive
+                return .init(outcome: .ended, scheduledRetryForSeq: nil)
             }
             let inconclusive: Bool
             let retryAfter: TimeInterval?
@@ -3467,46 +3664,99 @@ extension MessagesEngine {
                 retryAfter = nil
             }
             if inconclusive {
-                let failures = priorFailures + 1
-                s.revocation = .owed(failures: failures, trigger)
-                scheduleRevocationRetry(failures: failures, trigger: trigger, retryAfter: retryAfter)
-            } else {
+                if ask <= s.statusApplied, s.revocationSeq <= seq {
+                    if let currentSeq = s.revocation.seq, currentSeq <= seq {
+                        s.revocation = .none
+                    }
+                    return .init(outcome: .supersededActive, scheduledRetryForSeq: nil)
+                }
+                return handleInconclusiveRevocation(
+                    session: s, seq: seq, trigger: trigger, priorFailures: priorFailures,
+                    supersededByStream: supersededByStream, retryAfter: retryAfter
+                )
+            }
+            if ask <= s.statusApplied || supersededByStream {
+                if let currentSeq = s.revocation.seq, currentSeq <= seq {
+                    s.revocation = .none
+                }
+                return .init(outcome: .supersededActive, scheduledRetryForSeq: nil)
+            }
+            if let currentSeq = s.revocation.seq, currentSeq <= seq {
                 s.revocation = .none
             }
-            return .unreachable
+            return .init(outcome: .unreachable, scheduledRetryForSeq: nil)
         }
+    }
+
+    private func handleInconclusiveRevocation(
+        session s: AccountSession,
+        seq: UInt64,
+        trigger: AccountSession.Trigger,
+        priorFailures: Int,
+        supersededByStream: Bool,
+        retryAfter: TimeInterval?
+    ) -> AccountSession.RevocationTaskResult {
+        // A newer uncleared obligation arrived while this task was in flight: never clear it, and
+        // schedule the session-owned retry for the newest obligation (C2/A4).
+        if let newestSeq = s.revocation.seq, newestSeq > seq, newestSeq > s.revocationClearedThrough {
+            let newestTrigger = s.revocation.trigger ?? trigger
+            let baseFailures: Int = if case .owed(_, let n, _) = s.revocation { n } else { priorFailures }
+            let failures = baseFailures + 1
+            s.revocation = .owed(seq: newestSeq, failures: failures, newestTrigger)
+            scheduleRevocationRetry(seq: newestSeq, failures: failures, trigger: newestTrigger, retryAfter: retryAfter)
+            return .init(outcome: supersededByStream ? .supersededActive : .unreachable, scheduledRetryForSeq: newestSeq)
+        }
+        if supersededByStream {
+            if let currentSeq = s.revocation.seq, currentSeq <= seq {
+                s.revocation = .none
+            }
+            return .init(outcome: .supersededActive, scheduledRetryForSeq: nil)
+        }
+        let failures = priorFailures + 1
+        s.revocation = .owed(seq: seq, failures: failures, trigger)
+        scheduleRevocationRetry(seq: seq, failures: failures, trigger: trigger, retryAfter: retryAfter)
+        return .init(outcome: .unreachable, scheduledRetryForSeq: seq)
     }
 
     /// Schedules one session-owned retry after an inconclusive `/v1/account/status` response
     /// (transport failure, 5xx, 429, malformed body, or missing/unknown state), whether or not a
-    /// stream runs (design §6, hole 3, C3/A3).
+    /// stream runs (design §6, hole 3, C3/A3, C2/A4).
     private func scheduleRevocationRetry(
-        failures: Int, trigger: AccountSession.Trigger, retryAfter: TimeInterval? = nil
+        seq: UInt64, failures: Int, trigger: AccountSession.Trigger, retryAfter: TimeInterval? = nil
     ) {
-        guard let s = scope, s.live, s.revocationRetry == nil else { return }
+        guard let s = scope, s.live else { return }
+        if let existing = s.revocationRetry {
+            if existing.seq >= seq { return }
+            existing.task.cancel()
+            s.revocationRetry = nil
+        }
         let key = s.key
         let backoff = Self.reconnectDelay(failures: failures, random: config.random())
         let delay = retryAfter.map { max(backoff, $0) } ?? backoff
-        let sleep = config.sleep
-        s.revocationRetry = Self.$bound.withValue(key) {
+        let sleep = config.revocationSleep ?? config.sleep
+        let task = Self.$bound.withValue(key) {
             LifecycleGateContext.$heldEngines.withValue([]) {
                 Task { [weak self] in
                     await sleep(delay)
                     guard !Task.isCancelled, let self else { return }
                     await self.inSession(key) {
-                        await self.runRevocationRetry(trigger: trigger)
+                        await self.runRevocationRetry(seq: seq, trigger: trigger)
                     }
                 }
             }
         }
+        s.revocationRetry = (seq: seq, task: task)
     }
 
-    private func runRevocationRetry(trigger: AccountSession.Trigger) async {
+    private func runRevocationRetry(seq: UInt64, trigger: AccountSession.Trigger) async {
         guard let s = scope, s.live, let token = s.token else { return }
-        s.revocationRetry = nil
-        guard case .owed = s.revocation else { return }
-        let outcome = await resolveRevocation(trigger: trigger)
-        if trigger == .bare401, outcome == .confirmedActive, s.live, s.token == token,
+        if s.revocationRetry?.seq == seq { s.revocationRetry = nil }
+        guard case .owed(let owedSeq, _, let owedTrigger) = s.revocation,
+              owedSeq >= seq,
+              owedSeq > s.revocationClearedThrough
+        else { return }
+        let outcome = await resolveRevocation(trigger: owedTrigger, retrySeq: owedSeq)
+        if owedTrigger == .bare401, outcome == .confirmedActive, s.live, s.token == token,
            let stored = s.stored, !stored.invalid, !stored.banned, !updateRequired
         {
             handleSessionError(APIError.http(status: 401, code: "session_invalid", body: Data(), retryAfter: nil), token: token)
@@ -3519,14 +3769,26 @@ extension MessagesEngine {
     /// `account_banned` refusal) already did: a ban or its rule is kept, stopping the loops; a
     /// lifted ban resumes Messages. Says whether it applied.
     @discardableResult
-    func applyStatus(_ status: AuthWire.Status, ask: Int) async -> Bool {
+    func applyStatus(_ status: AuthWire.Status, ask: Int, clearsRevocationThrough: UInt64? = nil) async -> Bool {
         guard status.state == "active" || status.state == "banned" else { return false }
         guard let s = scope, ask > s.statusApplied else { return false }
         s.statusApplied = ask
-        s.revocation = .none
-        s.revocationRetry?.cancel()
-        s.revocationRetry = nil
         let banned = status.state == "banned"
+        if banned {
+            s.revocationClearedThrough = max(s.revocationClearedThrough, s.revocationSeq)
+            s.revocation = .none
+            s.revocationRetry?.task.cancel()
+            s.revocationRetry = nil
+        } else if let clearThrough = clearsRevocationThrough {
+            s.revocationClearedThrough = max(s.revocationClearedThrough, clearThrough)
+            if let currentSeq = s.revocation.seq, currentSeq <= clearThrough {
+                s.revocation = .none
+            }
+            if let retry = s.revocationRetry, retry.seq <= clearThrough {
+                retry.task.cancel()
+                s.revocationRetry = nil
+            }
+        }
         if s.stored?.banned != banned || s.stored?.bannedRule != (banned ? status.rule : nil) {
             s.stored?.banned = banned
             s.stored?.bannedRule = banned ? status.rule : nil
@@ -3618,6 +3880,7 @@ final class LifecycleDriver: AccountLifecycleExecutor, Sendable {
         var replacedKey: SessionKey?
         var allowEraseNotice = true
         var lastStatusEndReason: MessagesSessionEnd?
+        var isSignOut = false
     }
 
     let engine: MessagesEngine
@@ -3759,6 +4022,14 @@ final class LifecycleDriver: AccountLifecycleExecutor, Sendable {
 
     func lastStatusEndReason() -> MessagesSessionEnd? {
         runState.withLock { $0.lastStatusEndReason }
+    }
+
+    func setIsSignOut(_ value: Bool) {
+        runState.withLock { $0.isSignOut = value }
+    }
+
+    func isSignOut() -> Bool {
+        runState.withLock { $0.isSignOut }
     }
 
     func saveSignOutLeftoversIfNeeded(id: ID16, engine: isolated MessagesEngine) {

@@ -1673,13 +1673,19 @@ import Testing
     @Test(.timeLimit(.minutes(2)))
     func streamConnectBare401WhenStatusHasNoStateRetries() async throws {
         let phaseServer = FakeServer()
-        let sleeps = Sleeps()
-        let recordSleep: @Sendable (TimeInterval) async -> Void = { seconds in
-            sleeps.record(seconds)
+        let streamSleeps = Sleeps()
+        let revocationSleeps = Sleeps()
+        let recordStreamSleep: @Sendable (TimeInterval) async -> Void = { seconds in
+            streamSleeps.record(seconds)
+            await Task.yield()
+        }
+        let recordRevocationSleep: @Sendable (TimeInterval) async -> Void = { seconds in
+            revocationSleeps.record(seconds)
             await Task.yield()
         }
         let phone = await TestDevice.make(
-            transport: phaseServer, baseURL: Self.base, secret: "x", sleep: recordSleep, cloud: InMemorySecretStore()
+            transport: phaseServer, baseURL: Self.base, secret: "x",
+            sleep: recordStreamSleep, revocationSleep: recordRevocationSleep, cloud: InMemorySecretStore()
         )
         try await phone.signUp(name: "ana", handle: "ana")
 
@@ -1691,42 +1697,45 @@ import Testing
         do {
             for (index, body) in bodies.enumerated() {
                 let attempt = index + 1
-                let sleepsBeforeAttempt = sleeps.all.count
+                let streamSleepsBefore = streamSleeps.all.count
+                let revocationSleepsBefore = revocationSleeps.all.count
+                let revSeqBefore = await phone.engine.revocationSeq
                 await phaseServer.refuse("GET /v1/events", times: 1, status: 401, code: "session_invalid")
                 await phaseServer.hold("GET /v1/queue")
 
                 await phaseServer.release("GET /v1/events")
-                try await within("retry \(attempt) reaches queue after status \(body)") {
-                    while true {
-                        let waiting = await phaseServer.waitingCount("GET /v1/queue")
-                        let streaming = await phone.engine.streamTask != nil
-                        guard waiting == 0 && streaming else { break }
-                        if await phaseServer.waitingCount("GET /v1/account/status") > 0 {
-                            await phaseServer.answerStatus(body)
-                            await phaseServer.releaseNext("GET /v1/account/status")
-                        }
-                        await Task.yield()
-                    }
+                try await eventually("retry \(attempt) bare 401 registered and parked on status") {
+                    let seqAdvanced = await phone.engine.revocationSeq > revSeqBefore
+                    let waitingStatus = await phaseServer.waitingCount("GET /v1/account/status") == 1
+                    return seqAdvanced && waitingStatus
                 }
-                // Wait for the session's own revocation retry to park on status as well.
-                try await eventually("retry \(attempt) revocation retry parked on status") {
-                    await phaseServer.waitingCount("GET /v1/account/status") > 0
+                await phaseServer.answerStatus(body)
+                await phaseServer.releaseNext("GET /v1/account/status")
+                try await eventually("retry \(attempt) reached queue and parked single revocation retry") {
+                    let queued = await phaseServer.waitingCount("GET /v1/queue") == 1
+                    let waitingStatus = await phaseServer.waitingCount("GET /v1/account/status") == 1
+                    let streamSlept = streamSleeps.all.count - streamSleepsBefore == 1
+                    let revSlept = revocationSleeps.all.count - revocationSleepsBefore == 1
+                    return queued && waitingStatus && streamSlept && revSlept
                 }
 
-                #expect(await phaseServer.exact("GET /v1/account/status") - statusBefore >= attempt + 1)
+                #expect(await phaseServer.exact("GET /v1/account/status") - statusBefore == attempt + 1)
+                #expect(await phaseServer.waitingCount("GET /v1/account/status") == 1)
                 #expect(await phone.engine.accountState.isReady)
                 #expect(await phone.engine.session?.invalid == false)
                 #expect(await phone.engine.token != nil)
                 #expect(await phone.engine.streamTask != nil)
                 #expect(await phone.engine.endNotice == nil)
-                try #require(await phaseServer.waitingCount("GET /v1/queue") > 0)
+                try #require(await phaseServer.waitingCount("GET /v1/queue") == 1)
 
-                let recorded = Array(sleeps.all.dropFirst(sleepsBeforeAttempt))
-                try #require(!recorded.isEmpty)
                 let lo = MessagesEngine.reconnectDelay(failures: attempt, random: 0)
                 let hi = MessagesEngine.reconnectDelay(failures: attempt, random: 1)
-                #expect(recorded.allSatisfy { $0 >= lo })
-                #expect(recorded.contains { $0 >= lo && $0 <= hi })
+                let streamRecorded = Array(streamSleeps.all.dropFirst(streamSleepsBefore))
+                try #require(streamRecorded.count == 1)
+                #expect(streamRecorded[0] >= lo && streamRecorded[0] <= hi)
+                let revocationRecorded = Array(revocationSleeps.all.dropFirst(revocationSleepsBefore))
+                try #require(revocationRecorded.count == 1)
+                #expect(revocationRecorded[0] >= lo && revocationRecorded[0] <= hi)
 
                 if index + 1 < bodies.count {
                     await phaseServer.hold("GET /v1/events")
@@ -1760,6 +1769,8 @@ import Testing
         #expect(await phone.engine.accountState.isReady)
         #expect(await phone.engine.session?.invalid == false)
         #expect(await phone.engine.endNotice == nil)
+        #expect(streamSleeps.all.count == bodies.count)
+        #expect(revocationSleeps.all.count == bodies.count)
 
         try await phone.engine.closeForTest()
         await phone.probe.stop()
@@ -1772,14 +1783,20 @@ import Testing
     func streamConnectBare401SlowUnreachableStatusGrowsBackoff() async throws {
         let phaseServer = FakeServer()
         let clock = TestClock()
-        let sleeps = Sleeps()
-        let recordSleep: @Sendable (TimeInterval) async -> Void = { seconds in
-            sleeps.record(seconds)
+        let streamSleeps = Sleeps()
+        let revocationSleeps = Sleeps()
+        let recordStreamSleep: @Sendable (TimeInterval) async -> Void = { seconds in
+            streamSleeps.record(seconds)
+            await Task.yield()
+        }
+        let recordRevocationSleep: @Sendable (TimeInterval) async -> Void = { seconds in
+            revocationSleeps.record(seconds)
             await Task.yield()
         }
         let phone = await TestDevice.make(
             transport: phaseServer, baseURL: Self.base, secret: "x",
-            sleep: recordSleep, now: { clock.now }, cloud: InMemorySecretStore()
+            sleep: recordStreamSleep, revocationSleep: recordRevocationSleep,
+            now: { clock.now }, cloud: InMemorySecretStore()
         )
         try await phone.signUp(name: "ana", handle: "ana")
 
@@ -1790,37 +1807,39 @@ import Testing
 
         do {
             for attempt in 1...2 {
-                let sleepsBeforeAttempt = sleeps.all.count
-                let statusBeforeAttempt = await phaseServer.exact("GET /v1/account/status")
+                let streamSleepsBefore = streamSleeps.all.count
+                let revocationSleepsBefore = revocationSleeps.all.count
+                let revSeqBefore = await phone.engine.revocationSeq
                 await phaseServer.refuse("GET /v1/events", times: 1, status: 401, code: "session_invalid")
                 await phaseServer.hold("GET /v1/queue")
 
                 await phaseServer.release("GET /v1/events")
-                try await within("attempt \(attempt) backed off to queue") {
-                    while true {
-                        let waiting = await phaseServer.waitingCount("GET /v1/queue")
-                        let streaming = await phone.engine.streamTask != nil
-                        guard waiting == 0 && streaming else { break }
-                        if await phaseServer.waitingCount("GET /v1/account/status") > 0 {
-                            clock.advance(FixedChoices.messagesStreamStableAfter + 1)
-                            await phaseServer.releaseNext("GET /v1/account/status")
-                        }
-                        await Task.yield()
-                    }
+                try await eventually("attempt \(attempt) bare 401 registered and parked on status") {
+                    let seqAdvanced = await phone.engine.revocationSeq > revSeqBefore
+                    let waitingStatus = await phaseServer.waitingCount("GET /v1/account/status") == 1
+                    return seqAdvanced && waitingStatus
                 }
-                try await eventually("attempt \(attempt) revocation retry parked on status") {
-                    await phaseServer.waitingCount("GET /v1/account/status") > 0
+                clock.advance(FixedChoices.messagesStreamStableAfter + 1)
+                await phaseServer.releaseNext("GET /v1/account/status")
+                try await eventually("attempt \(attempt) backed off to queue and parked single revocation retry") {
+                    let queued = await phaseServer.waitingCount("GET /v1/queue") == 1
+                    let waitingStatus = await phaseServer.waitingCount("GET /v1/account/status") == 1
+                    let streamSlept = streamSleeps.all.count - streamSleepsBefore == 1
+                    let revSlept = revocationSleeps.all.count - revocationSleepsBefore == 1
+                    return queued && waitingStatus && streamSlept && revSlept
                 }
-                try #require(await phaseServer.waitingCount("GET /v1/queue") > 0)
-                #expect(await phaseServer.exact("GET /v1/account/status") > statusBeforeAttempt)
-                #expect(await phaseServer.exact("GET /v1/account/status") - statusBefore >= attempt + 1)
+                try #require(await phaseServer.waitingCount("GET /v1/queue") == 1)
+                #expect(await phaseServer.exact("GET /v1/account/status") - statusBefore == attempt + 1)
+                #expect(await phaseServer.waitingCount("GET /v1/account/status") == 1)
 
-                let recorded = Array(sleeps.all.dropFirst(sleepsBeforeAttempt))
-                try #require(!recorded.isEmpty)
                 let lo = MessagesEngine.reconnectDelay(failures: attempt, random: 0)
                 let hi = MessagesEngine.reconnectDelay(failures: attempt, random: 1)
-                #expect(recorded.allSatisfy { $0 >= lo })
-                #expect(recorded.contains { $0 >= lo && $0 <= hi })
+                let streamRecorded = Array(streamSleeps.all.dropFirst(streamSleepsBefore))
+                try #require(streamRecorded.count == 1)
+                #expect(streamRecorded[0] >= lo && streamRecorded[0] <= hi)
+                let revocationRecorded = Array(revocationSleeps.all.dropFirst(revocationSleepsBefore))
+                try #require(revocationRecorded.count == 1)
+                #expect(revocationRecorded[0] >= lo && revocationRecorded[0] <= hi)
 
                 if attempt < 2 {
                     await phaseServer.hold("GET /v1/events")
@@ -1840,6 +1859,7 @@ import Testing
         }
 
         await phone.engine.setActive(false)
+        await phaseServer.refuse("GET /v1/account/status", times: 0, status: 503, code: "unavailable")
         await phaseServer.release("GET /v1/queue")
         await phaseServer.release("GET /v1/account/status")
         try await awaitTask("stream to end", stream)
@@ -3799,5 +3819,789 @@ import Testing
 
         try await phone.engine.closeForTest()
         await phone.probe.stop()
+    }
+
+    // MARK: Review round 2 lifecycle and revocation fixes (C4/A2, C2/A4, C5, A5)
+
+    /// Pause gate for controlling when a revocation retry sleep wakes up in tests.
+    private actor SleepGate {
+        private var waiting = false
+        private var released = false
+        private var cancelled = false
+        private var continuations: [CheckedContinuation<Void, Never>] = []
+
+        var isWaiting: Bool { waiting }
+        var wasCancelled: Bool { cancelled }
+
+        func wait() async {
+            if Task.isCancelled {
+                cancelled = true
+                return
+            }
+            if released { return }
+            waiting = true
+            await withTaskCancellationHandler {
+                await withCheckedContinuation { continuation in
+                    if Task.isCancelled {
+                        cancelled = true
+                        continuation.resume()
+                    } else if released {
+                        continuation.resume()
+                    } else {
+                        continuations.append(continuation)
+                    }
+                }
+            } onCancel: {
+                Task { await self.markCancelled() }
+            }
+        }
+
+        private func markCancelled() {
+            cancelled = true
+            let all = continuations
+            continuations = []
+            for c in all { c.resume() }
+        }
+
+        func release() {
+            released = true
+            let all = continuations
+            continuations = []
+            for c in all { c.resume() }
+        }
+    }
+
+    /// Thread-safe counter for recording Keychain delete attempts in tests.
+    private final class AttemptCounter: @unchecked Sendable {
+        private let lock = NSLock()
+        private var count = 0
+
+        var value: Int { lock.withLock { count } }
+
+        @discardableResult
+        func increment() -> Int {
+            lock.withLock {
+                count += 1
+                return count
+            }
+        }
+    }
+
+    /// C4 / A2: two `confirmAccountSwitch()` calls (and a racing `cancelAccountSwitch()`) with the
+    /// same pending switch while the lifecycle gate is held must claim the pending switch exactly
+    /// once: B is adopted once, B's token is never signed out or persisted as a pending sign-out
+    /// (even if `disposeOrphanedSignInToken` is invoked directly on B's live token online or offline),
+    /// and restarting keeps B ready. A racing cancel that wins never lets confirm adopt the cancelled switch.
+    @Test(.timeLimit(.minutes(2)))
+    func duplicateSwitchConfirmationsBehindHeldGateAdoptOnceAndKeepB() async throws {
+        let phaseServer = FakeServer()
+        let directory = FileManager.default.temporaryDirectory.appending(path: "plain-c4-dup-confirm-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let secrets = InMemorySecretStore()
+        let cloud = InMemorySecretStore()
+        let phone = await TestDevice.make(
+            transport: phaseServer, baseURL: Self.base, secret: "x", secrets: secrets,
+            directory: directory, cloud: cloud, keyWait: 0.1
+        )
+        try await phone.signUp(name: "ana", handle: "ana")
+        let accountA = try #require(ID16(uuidString: await phone.accountID))
+        try await phone.engine.closeForTest()
+
+        // Initiate switch A -> B so `pendingSwitch` holds B's token.
+        await #expect(throws: MessagesError.differentAccount) {
+            try await phone.engine.signInForDevelopment(name: "ben")
+        }
+        let pendingB = try #require(await phone.engine.pendingSwitch)
+        let tokenB = pendingB.signedIn.session_token
+        let tokenBRaw = try #require(Base64URL.decode(tokenB))
+        let tokenBID = try #require(AccountLifecycle.tokenID(of: tokenBRaw))
+
+        // Hold the lifecycle gate, then race two confirmations and a cancel for the same pending switch.
+        let acquired = await phone.engine.enterLifecycleGate()
+        try #require(acquired)
+        var gateHeld = true
+        let signOutsBefore = await phaseServer.exact("POST /v1/auth/sign-out")
+
+        let confirm1 = Task { try await phone.engine.confirmAccountSwitch() }
+        let confirm2 = Task { try await phone.engine.confirmAccountSwitch() }
+        let cancelRace = Task { await phone.engine.cancelAccountSwitch() }
+
+        do {
+            try await eventually("exactly one confirmation claimed pendingSwitch and parked at gate") {
+                let waiting = await phone.engine.lifecycleGateWaiters.count == 1
+                let claimed = await phone.engine.pendingSwitch == nil
+                return waiting && claimed
+            }
+        } catch {
+            if gateHeld {
+                gateHeld = false
+                await phone.engine.leaveLifecycleGate()
+            }
+            confirm1.cancel()
+            confirm2.cancel()
+            cancelRace.cancel()
+            await phone.probe.stop()
+            throw error
+        }
+
+        gateHeld = false
+        await phone.engine.leaveLifecycleGate()
+
+        try await within("first confirmation finishes") { try await confirm1.value }
+        try await within("second confirmation returns without error") { try await confirm2.value }
+        try await within("racing cancel returns cleanly") { await cancelRace.value }
+
+        try await within("ben sets handle after single adoption") {
+            try await phone.engine.setHandle("ben")
+        }
+        try await eventually("ben ready") { await phone.probe.account.isReady }
+        let accountB = try #require(ID16(uuidString: await phone.accountID))
+        #expect(accountB != accountA)
+        #expect(await phone.engine.token == tokenB)
+        #expect(try secrets.read(.session) == tokenBRaw)
+        #expect(await phaseServer.exact("POST /v1/auth/sign-out") == signOutsBefore)
+        #expect(try secrets.signOutTokenIDs().isEmpty)
+        #expect(await phone.engine.pendingSignOutIDs().isEmpty)
+
+        // Independently verify `disposeOrphanedSignInToken` refuses B's live token both online and offline.
+        try await within("online orphan disposal refuses current session token") {
+            await phone.engine.disposeOrphanedSignInToken(raw: tokenBRaw, id: tokenBID, encoded: tokenB)
+        }
+        await phaseServer.fail("/v1/auth/sign-out", times: 1)
+        try await within("offline orphan disposal refuses current session token") {
+            await phone.engine.disposeOrphanedSignInToken(raw: tokenBRaw, id: tokenBID, encoded: tokenB)
+        }
+        await phaseServer.fail("/v1/auth/sign-out", times: 0)
+        #expect(await phaseServer.exact("POST /v1/auth/sign-out") == signOutsBefore)
+        #expect(try secrets.signOutTokenIDs().isEmpty)
+        #expect(await phone.engine.pendingSignOutIDs().isEmpty)
+        #expect(await phone.engine.accountState.isReady)
+
+        try await phone.engine.closeForTest()
+        await phone.probe.stop()
+
+        // Restart on the same folder and Keychain: B stays signed in and ready (never treated as interrupted Sign Out).
+        let restarted = await TestDevice.make(
+            transport: phaseServer, baseURL: Self.base, secret: "x", secrets: secrets,
+            directory: directory, cloud: cloud, keyWait: 0.1
+        )
+        await restarted.engine.boot()
+        await restarted.engine.checkEndedAccount()
+        await restarted.engine.setActive(true)
+        try await eventually("restarted engine keeps B ready and connected") {
+            let ready = await restarted.probe.account.isReady
+            let connected = await restarted.probe.connection == .connected
+            return ready && connected
+        }
+        #expect(await restarted.engine.session?.accountID == accountB.uuidString)
+        #expect(await restarted.engine.token == tokenB)
+        #expect(try secrets.read(.session) == tokenBRaw)
+        #expect(await restarted.engine.store != nil)
+        #expect(await phaseServer.exact("POST /v1/auth/sign-out") == signOutsBefore)
+        #expect(try secrets.signOutTokenIDs().isEmpty)
+        #expect(await restarted.engine.pendingSignOutIDs().isEmpty)
+
+        // Cancel winning the race against confirm keeps B and disposes C's token once.
+        try await restarted.engine.closeForTest()
+        await #expect(throws: MessagesError.differentAccount) {
+            try await restarted.engine.signInForDevelopment(name: "cora")
+        }
+        #expect(await restarted.engine.pendingSwitch != nil)
+        let signOutsBeforeCancel = await phaseServer.exact("POST /v1/auth/sign-out")
+        await phaseServer.hold("POST /v1/auth/sign-out")
+        let cancelC = Task { await restarted.engine.cancelAccountSwitch() }
+        do {
+            try await eventually("cancel claimed C and held on sign-out") {
+                let claimed = await restarted.engine.pendingSwitch == nil
+                let waiting = await phaseServer.waitingCount("POST /v1/auth/sign-out") == 1
+                return claimed && waiting
+            }
+            try await within("confirm after cancel returns without adopting C") {
+                try await restarted.engine.confirmAccountSwitch()
+            }
+        } catch {
+            await phaseServer.release("POST /v1/auth/sign-out")
+            cancelC.cancel()
+            await restarted.probe.stop()
+            throw error
+        }
+        await phaseServer.release("POST /v1/auth/sign-out")
+        try await within("cancel finishes signing out C") { await cancelC.value }
+        #expect(await restarted.engine.session?.accountID == accountB.uuidString)
+        #expect(await restarted.engine.token == tokenB)
+        #expect(await restarted.engine.accountState.isReady)
+        #expect(await phaseServer.exact("POST /v1/auth/sign-out") - signOutsBeforeCancel == 1)
+
+        try await restarted.engine.closeForTest()
+        await restarted.probe.stop()
+    }
+
+    /// C2 / A4 (hole 3): an HTTP 200 arriving from an older stream connect that started BEFORE a
+    /// newer drain's bare 401 (whose status call answered 503) must not clear the newer obligation
+    /// or cancel its session-owned retry; the retry still runs and resolves the session.
+    @Test(.timeLimit(.minutes(2)))
+    func aHeldOldStreamConnect200NeverCancelsANewerDrainRevocationRetry() async throws {
+        let phaseServer = FakeServer()
+        let retryGate = SleepGate()
+        let revocationSleeps = Sleeps()
+        let recordRevocationSleep: @Sendable (TimeInterval) async -> Void = { seconds in
+            revocationSleeps.record(seconds)
+            await retryGate.wait()
+        }
+        let phone = await TestDevice.make(
+            transport: phaseServer, baseURL: Self.base, secret: "x",
+            sleep: { _ in await Task.yield() },
+            revocationSleep: recordRevocationSleep,
+            cloud: InMemorySecretStore()
+        )
+        try await phone.signUp(name: "ana", handle: "ana")
+        let deviceID = try #require(await phone.engine.own?.device)
+
+        // Hold an older stream connect before any bare 401 occurs (captures revocationSeq == 0).
+        _ = try await holdNextStreamConnect(phone, on: phaseServer)
+        #expect(await phone.engine.revocationSeq == 0)
+
+        let statusBefore = await phaseServer.exact("GET /v1/account/status")
+        do {
+            // A newer drain receives a bare 401 and its status ask answers 503, scheduling seq 1's retry.
+            await phaseServer.refuse("GET /v1/queue", times: 1, status: 401, code: "session_invalid")
+            await phaseServer.refuse("GET /v1/account/status", times: 1, status: 503, code: "unavailable")
+            let drained = try await within("newer drain meets bare 401 and 503 status") {
+                await phone.engine.drainQueue()
+            }
+            #expect(!drained)
+            try await eventually("revocation retry sleeping for seq 1") {
+                await retryGate.isWaiting
+            }
+            #expect(await phaseServer.exact("GET /v1/account/status") - statusBefore == 1)
+            #expect(await phone.engine.revocationSeq == 1)
+            #expect(await phone.engine.revocationState == .owed(seq: 1, failures: 1, .bare401))
+
+            // Release the older stream connect: its HTTP 200 predates seq 1 and must NOT clear seq 1.
+            let connectsBefore = await phaseServer.streamConnects
+            await phaseServer.release("GET /v1/events")
+            try await eventually("old stream connect delivered 200") {
+                let connected = await phone.probe.connection == .connected
+                let opened = await phaseServer.streamConnects > connectsBefore
+                return connected && opened
+            }
+            #expect(await phone.engine.revocationState == .owed(seq: 1, failures: 1, .bare401))
+            #expect(await retryGate.wasCancelled == false)
+
+            // Stop the stream so ONLY the surviving revocation retry can resolve the session.
+            try await phone.engine.closeForTest()
+            #expect(await phone.engine.active == false)
+            #expect(await phone.engine.streamTask == nil)
+            #expect(await phone.engine.revocationState == .owed(seq: 1, failures: 1, .bare401))
+
+            await phaseServer.endSessions(of: [deviceID], except: nil, reason: "device_removed")
+            await retryGate.release()
+        } catch {
+            await phaseServer.release("GET /v1/events")
+            await retryGate.release()
+            await phone.probe.stop()
+            throw error
+        }
+        try await eventually("surviving revocation retry ends session") {
+            let engineEnded = await phone.engine.accountState == .signInAgain
+            let probeEnded = await phone.probe.account == .signInAgain
+            return engineEnded && probeEnded
+        }
+
+        #expect(await phaseServer.exact("GET /v1/account/status") - statusBefore == 2)
+        #expect(await phone.engine.endNotice == .removed)
+        #expect(await phone.probe.sessionEnd == .removed)
+        #expect(await phone.engine.token == nil)
+        #expect(revocationSleeps.all.count == 1)
+
+        await phone.probe.stop()
+    }
+
+    /// C2 / A4 (hole 3, overlapping interleaving): retry in flight for seq 1, stream 200 clears
+    /// seq 1, stream stops, new drain receives bare 401 (creating seq 2), then the old seq 1 task
+    /// finishes with HTTP 503. The newer obligation is never cleared or swallowed as
+    /// `.supersededActive`, and the session asks `/v1/account/status` again by itself.
+    @Test(.timeLimit(.minutes(2)))
+    func anOverlappingRevocationRetrySupersededByStream200NeverSwallowsANewerDrainBare401() async throws {
+        let phaseServer = FakeServer()
+        let revocationSleeps = Sleeps()
+        let recordRevocationSleep: @Sendable (TimeInterval) async -> Void = { seconds in
+            revocationSleeps.record(seconds)
+            await Task.yield()
+        }
+        let phone = await TestDevice.make(
+            transport: phaseServer, baseURL: Self.base, secret: "x",
+            sleep: { _ in await Task.yield() },
+            revocationSleep: recordRevocationSleep,
+            cloud: InMemorySecretStore()
+        )
+        try await phone.signUp(name: "ana", handle: "ana")
+        let deviceID = try #require(await phone.engine.own?.device)
+        try await phone.engine.closeForTest()
+
+        // 1. Bare 401 #1 fails status with 503; its retry (seq 1) starts and is held in flight.
+        await phaseServer.hold("GET /v1/account/status")
+        await phaseServer.refuse("GET /v1/account/status", times: 1, status: 503, code: "unavailable")
+        await phaseServer.refuse("GET /v1/queue", times: 1, status: 401, code: "session_invalid")
+        let statusBefore = await phaseServer.exact("GET /v1/account/status")
+        let firstDrain = Task { await phone.engine.drainQueue() }
+        do {
+            try await eventually("initial status ask held") {
+                await phaseServer.waitingCount("GET /v1/account/status") == 1
+            }
+            await phaseServer.releaseNext("GET /v1/account/status")
+            _ = try await within("first drain finishes after 503") { await firstDrain.value }
+            try await eventually("seq 1 retry is in flight and held on status") {
+                let waiting = await phaseServer.waitingCount("GET /v1/account/status") == 1
+                let count = await phaseServer.exact("GET /v1/account/status") - statusBefore == 2
+                let state = await phone.engine.revocationState == .asking(seq: 1, failures: 1, .bare401)
+                return waiting && count && state
+            }
+
+            // 2. Stream connects with HTTP 200 (after seq 1), clearing seq 1 while the old retry stays in flight.
+            let connectsBefore = await phaseServer.streamConnects
+            await phone.engine.setActive(true)
+            try await eventually("stream 200 cleared seq 1") {
+                let connected = await phone.probe.connection == .connected
+                let opened = await phaseServer.streamConnects > connectsBefore
+                let cleared = await phone.engine.revocationState == .none
+                return connected && opened && cleared
+            }
+            #expect(await phaseServer.waitingCount("GET /v1/account/status") == 1)
+
+            // 3. App backgrounds and stops the stream.
+            try await phone.engine.closeForTest()
+            #expect(await phone.engine.active == false)
+            #expect(await phone.engine.streamTask == nil)
+
+            // 4. New standalone drain gets bare 401 -> establishes seq 2 while the old seq 1 task is still in flight.
+            await phaseServer.refuse("GET /v1/queue", times: 1, status: 401, code: "session_invalid")
+            let secondDrain = Task { await phone.engine.drainQueue() }
+            try await eventually("new drain bare 401 registered seq 2") {
+                let seq = await phone.engine.revocationSeq == 2
+                let state = await phone.engine.revocationState == .owed(seq: 2, failures: 0, .bare401)
+                return seq && state
+            }
+
+            // 5. Old seq 1 task receives HTTP 503; the session must schedule seq 2's retry and ask again by itself.
+            await phaseServer.refuse("GET /v1/account/status", times: 1, status: 503, code: "unavailable")
+            await phaseServer.endSessions(of: [deviceID], except: nil, reason: "device_removed")
+            await phaseServer.release("GET /v1/account/status")
+            _ = try await within("second drain settles after old task 503") { await secondDrain.value }
+        } catch {
+            await phaseServer.release("GET /v1/account/status")
+            firstDrain.cancel()
+            await phone.probe.stop()
+            throw error
+        }
+
+        try await eventually("session asks again by itself for seq 2 and ends with removed") {
+            let engineEnded = await phone.engine.accountState == .signInAgain
+            let probeEnded = await phone.probe.account == .signInAgain
+            return engineEnded && probeEnded
+        }
+
+        #expect(await phone.engine.active == false)
+        #expect(await phone.engine.streamTask == nil)
+        #expect(await phaseServer.exact("GET /v1/account/status") - statusBefore == 3)
+        #expect(await phone.engine.endNotice == .removed)
+        #expect(await phone.probe.sessionEnd == .removed)
+        #expect(await phone.engine.token == nil)
+        #expect(revocationSleeps.all.count == 2)
+
+        await phone.probe.stop()
+    }
+
+    /// C5 (F1): a stale Delete Account answer for the SAME account whose initiating session was
+    /// replaced by a same-account re-sign-in records account-only debt with `localErased = true`
+    /// (with no prior incomplete record). Across activation and a restart, the successor's
+    /// session, store, files, and device keys stay intact, account-scoped cleanup runs once, and
+    /// the successor never enters Sign In Again or signed-out state.
+    @Test(.timeLimit(.minutes(2)))
+    func aStaleDeleteAccountAnswerAfterSameAccountSignInPreservesTheSuccessor() async throws {
+        // 1. Keychain writable: account-scoped cleanup completes once on release; activation and
+        // restart preserve the successor's session, store, files, and keys without re-running cleanup.
+        do {
+            let phaseServer = FakeServer()
+            let directory = FileManager.default.temporaryDirectory.appending(path: "plain-c5-same-acct-once-\(UUID().uuidString)")
+            defer { try? FileManager.default.removeItem(at: directory) }
+
+            let secrets = InMemorySecretStore()
+            let cloud = InMemorySecretStore()
+            let phone = await TestDevice.make(
+                transport: phaseServer, baseURL: Self.base, secret: "x", secrets: secrets,
+                directory: directory, cloud: cloud, keyWait: 0.1
+            )
+            try await phone.signUp(name: "ana", handle: "ana")
+            let accountA = try #require(ID16(uuidString: await phone.accountID))
+            let token1 = try #require(await phone.engine.token)
+            let store1 = try #require(await phone.engine.store)
+            try await store1.write { db in
+                try db.setEngineValue("test.sameAccountSuccessorMarker", Data("kept".utf8))
+            }
+            try await phone.engine.closeForTest()
+
+            await phaseServer.answerRaw("/v1/account/delete", Data("{}".utf8))
+            await phaseServer.holdAnswers("/v1/account/delete")
+            let deleteA = Task { try await phone.engine.deleteAccount() }
+
+            let token2: String
+            let token2Raw: Data
+            let deviceKey2: Bytes32
+            let prekeys2: Set<ID16>
+            let proofA = Crypto.random32()
+            let deleteAttempts = AttemptCounter()
+
+            do {
+                try await eventually("old generation deleteAccount answer held") {
+                    await phaseServer.answersWaiting("/v1/account/delete") == 1
+                }
+                #expect(await phone.engine.deletingAccount == true)
+
+                try await within("same-account re-sign-in while delete answer held") {
+                    try await phone.engine.signInForDevelopment(name: "ana")
+                }
+                try await eventually("same-account successor ready") {
+                    await phone.probe.account.isReady
+                }
+                #expect(await phone.accountID == accountA.uuidString)
+                token2 = try #require(await phone.engine.token)
+                #expect(token2 != token1)
+                token2Raw = try #require(try secrets.read(.session))
+                deviceKey2 = try #require(try secrets.deviceKey()?.publicKey)
+                prekeys2 = try Set(secrets.prekeyIDs())
+                #expect(!prekeys2.isEmpty)
+                #expect(await phone.engine.deletingAccount == false)
+
+                try ResetProofVault(secrets).record(proofA, .proof(accountA), nowMs: 100_000)
+                let countAccountKeyDelete: @Sendable (SecretItem) -> Bool = { item in
+                    if case .accountKey(let id) = item, id == accountA {
+                        deleteAttempts.increment()
+                    }
+                    return false
+                }
+                cloud.refusesDelete = countAccountKeyDelete
+            } catch {
+                cloud.refusesDelete = nil
+                await phaseServer.releaseAnswers("/v1/account/delete")
+                deleteA.cancel()
+                await phone.probe.stop()
+                throw error
+            }
+
+            await phaseServer.releaseAnswers("/v1/account/delete")
+            try await within("stale deleteAccount finishes without erasing same-account successor") {
+                try await deleteA.value
+            }
+
+            let sessionFile = directory.appending(path: "session.json")
+            let storeFile = directory.appending(path: "messages.sqlite")
+            #expect(deleteAttempts.value == 1)
+            #expect(try await phone.engine.readPendingDeletes().isEmpty)
+            #expect(await phone.engine.hasPendingFolderErase() == false)
+            #expect(try !ResetProofVault(secrets).holds(proofA))
+            #expect(try cloud.accountKey(accountA) == nil)
+            #expect(try secrets.read(.localAccountKey(accountA)) == nil)
+            #expect(await phone.engine.accountState.isReady)
+            #expect(await phone.probe.account.isReady)
+            #expect(await phone.engine.endNotice == nil)
+            #expect(await phone.probe.sessionEnd == nil)
+            #expect(await phone.engine.token == token2)
+            #expect(await phone.engine.store != nil)
+            #expect(FileManager.default.fileExists(atPath: sessionFile.path))
+            #expect(FileManager.default.fileExists(atPath: storeFile.path))
+            #expect(try secrets.read(.session) == token2Raw)
+            #expect(try secrets.deviceKey()?.publicKey == deviceKey2)
+            #expect(try Set(secrets.prekeyIDs()) == prekeys2)
+
+            // Activation preserves the successor and does not re-run account-scoped cleanup.
+            await phone.engine.setActive(false)
+            await phone.engine.setActive(true)
+            try await eventually("activation keeps same-account successor connected") {
+                let ready = await phone.probe.account.isReady
+                let connected = await phone.probe.connection == .connected
+                return ready && connected
+            }
+            #expect(deleteAttempts.value == 1)
+            #expect(await phone.engine.accountState.isReady)
+            #expect(await phone.engine.endNotice == nil)
+            #expect(await phone.probe.sessionEnd == nil)
+
+            try await phone.engine.closeForTest()
+            await phone.probe.stop()
+
+            // Restart preserves session, store, files, and device keys; cleanup still ran once.
+            let restarted = await TestDevice.make(
+                transport: phaseServer, baseURL: Self.base, secret: "x", secrets: secrets,
+                directory: directory, cloud: cloud, keyWait: 0.1
+            )
+            await restarted.engine.boot()
+            await restarted.engine.checkEndedAccount()
+            await restarted.engine.setActive(true)
+            try await eventually("restarted same-account successor ready and connected") {
+                let ready = await restarted.probe.account.isReady
+                let connected = await restarted.probe.connection == .connected
+                return ready && connected
+            }
+            #expect(await restarted.engine.accountState.isReady)
+            #expect(await restarted.engine.endNotice == nil)
+            #expect(await restarted.probe.sessionEnd == nil)
+            #expect(await restarted.engine.session?.accountID == accountA.uuidString)
+            #expect(await restarted.engine.token == token2)
+            #expect(FileManager.default.fileExists(atPath: sessionFile.path))
+            #expect(FileManager.default.fileExists(atPath: storeFile.path))
+            #expect(try secrets.read(.session) == token2Raw)
+            #expect(try secrets.deviceKey()?.publicKey == deviceKey2)
+            #expect(try Set(secrets.prekeyIDs()) == prekeys2)
+            let restartedStore = try #require(await restarted.engine.store)
+            let marker = try await restartedStore.read { db in try db.engineValue("test.sameAccountSuccessorMarker") }
+            #expect(marker == Data("kept".utf8))
+            #expect(try await restarted.engine.readPendingDeletes().isEmpty)
+            #expect(deleteAttempts.value == 1, "account-scoped cleanup must run once")
+
+            cloud.refusesDelete = nil
+            try await restarted.engine.closeForTest()
+            await restarted.probe.stop()
+        }
+
+        // 2. Keychain initially refuses account-key deletion: persisted `(accountOnly, localErased: true,
+        // secretsDeleted: false)` keeps the successor ready across restart, then finishes once on activation.
+        do {
+            let phaseServer = FakeServer()
+            let directory = FileManager.default.temporaryDirectory.appending(path: "plain-c5-same-acct-debt-\(UUID().uuidString)")
+            defer { try? FileManager.default.removeItem(at: directory) }
+
+            let secrets = InMemorySecretStore()
+            let cloud = InMemorySecretStore()
+            let phone = await TestDevice.make(
+                transport: phaseServer, baseURL: Self.base, secret: "x", secrets: secrets,
+                directory: directory, cloud: cloud, keyWait: 0.1
+            )
+            try await phone.signUp(name: "ana", handle: "ana")
+            let accountA = try #require(ID16(uuidString: await phone.accountID))
+            let store1 = try #require(await phone.engine.store)
+            try await store1.write { db in
+                try db.setEngineValue("test.sameAccountDebtMarker", Data("kept-debt".utf8))
+            }
+            try await phone.engine.closeForTest()
+
+            await phaseServer.answerRaw("/v1/account/delete", Data("{}".utf8))
+            await phaseServer.holdAnswers("/v1/account/delete")
+            let deleteA = Task { try await phone.engine.deleteAccount() }
+
+            let token2: String
+            let token2Raw: Data
+            let deviceKey2: Bytes32
+            let prekeys2: Set<ID16>
+            let allowKeyDelete = Flag()
+            let completedDeletes = AttemptCounter()
+
+            do {
+                try await eventually("debt phase: deleteAccount answer held") {
+                    await phaseServer.answersWaiting("/v1/account/delete") == 1
+                }
+                try await within("debt phase: same-account re-sign-in") {
+                    try await phone.engine.signInForDevelopment(name: "ana")
+                }
+                try await eventually("debt phase: successor ready") {
+                    await phone.probe.account.isReady
+                }
+                token2 = try #require(await phone.engine.token)
+                token2Raw = try #require(try secrets.read(.session))
+                deviceKey2 = try #require(try secrets.deviceKey()?.publicKey)
+                prekeys2 = try Set(secrets.prekeyIDs())
+
+                let gateAccountKeyDelete: @Sendable (SecretItem) -> Bool = { item in
+                    switch item {
+                    case .accountKey(let id) where id == accountA:
+                        if allowKeyDelete.isSet {
+                            completedDeletes.increment()
+                            return false
+                        }
+                        return true
+                    case .syncedAccountKey(let id, _) where id == accountA:
+                        return !allowKeyDelete.isSet
+                    default:
+                        return false
+                    }
+                }
+                cloud.refusesDelete = gateAccountKeyDelete
+            } catch {
+                cloud.refusesDelete = nil
+                await phaseServer.releaseAnswers("/v1/account/delete")
+                deleteA.cancel()
+                await phone.probe.stop()
+                throw error
+            }
+
+            await phaseServer.releaseAnswers("/v1/account/delete")
+            try await within("debt phase: stale deleteAccount records account-only localErased debt") {
+                try await deleteA.value
+            }
+
+            let sessionFile = directory.appending(path: "session.json")
+            let storeFile = directory.appending(path: "messages.sqlite")
+            #expect(
+                try await phone.engine.readPendingDeletes()[accountA]
+                    == AccountLifecycle.PendingDelete(scope: .accountOnly, localErased: true, secretsDeleted: false)
+            )
+            #expect(await phone.engine.hasPendingFolderErase() == false)
+            #expect(await phone.engine.accountState.isReady)
+            #expect(await phone.probe.account.isReady)
+            #expect(await phone.engine.endNotice == nil)
+            try await phone.engine.closeForTest()
+            await phone.probe.stop()
+
+            // Restart while account-only debt is still persisted: successor stays ready and never erases.
+            let restarted = await TestDevice.make(
+                transport: phaseServer, baseURL: Self.base, secret: "x", secrets: secrets,
+                directory: directory, cloud: cloud, keyWait: 0.1
+            )
+            await restarted.engine.boot()
+            await restarted.engine.checkEndedAccount()
+            #expect(await restarted.engine.accountState.isReady)
+            #expect(await restarted.engine.endNotice == nil)
+            #expect(await restarted.engine.token == token2)
+            #expect(await restarted.engine.store != nil)
+            #expect(FileManager.default.fileExists(atPath: sessionFile.path))
+            #expect(FileManager.default.fileExists(atPath: storeFile.path))
+            #expect(
+                try await restarted.engine.readPendingDeletes()[accountA]
+                    == AccountLifecycle.PendingDelete(scope: .accountOnly, localErased: true, secretsDeleted: false)
+            )
+
+            // Allow Keychain delete and activate: account-scoped cleanup completes once and successor stays ready.
+            allowKeyDelete.set()
+            await restarted.engine.setActive(true)
+            try await eventually("debt phase: activation finishes account-scoped cleanup") {
+                let empty = (try? await restarted.engine.readPendingDeletes().isEmpty) == true
+                let connected = await restarted.probe.connection == .connected
+                return empty && connected
+            }
+            #expect(completedDeletes.value == 1)
+            #expect(try cloud.accountKey(accountA) == nil)
+            #expect(await restarted.engine.accountState.isReady)
+            #expect(await restarted.probe.account.isReady)
+            #expect(await restarted.engine.endNotice == nil)
+            #expect(await restarted.probe.sessionEnd == nil)
+            #expect(await restarted.engine.token == token2)
+            #expect(try secrets.read(.session) == token2Raw)
+            #expect(try secrets.deviceKey()?.publicKey == deviceKey2)
+            #expect(try Set(secrets.prekeyIDs()) == prekeys2)
+            let restartedStore = try #require(await restarted.engine.store)
+            let marker = try await restartedStore.read { db in try db.engineValue("test.sameAccountDebtMarker") }
+            #expect(marker == Data("kept-debt".utf8))
+
+            cloud.refusesDelete = nil
+            try await restarted.engine.closeForTest()
+            await restarted.probe.stop()
+        }
+    }
+
+    /// A5: switching A -> B when removing `profile-photo.jpg` fails must abort adoption, keep the
+    /// folder-erase obligation across restart, never expose A's photo to B, and let B adopt into a
+    /// clean folder once removal succeeds.
+    @Test(.timeLimit(.minutes(2)))
+    func anAccountSwitchWithFailedProfilePhotoRemovalNeverShowsOldPhotoToNextAccount() async throws {
+        let phaseServer = FakeServer()
+        let directory = FileManager.default.temporaryDirectory.appending(path: "plain-a5-photo-erase-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let secrets = InMemorySecretStore()
+        let cloud = InMemorySecretStore()
+        let phone = await TestDevice.make(
+            transport: phaseServer, baseURL: Self.base, secret: "x", secrets: secrets,
+            directory: directory, cloud: cloud, keyWait: 0.1
+        )
+        try await phone.signUp(name: "ana", handle: "ana")
+        let accountA = try #require(ID16(uuidString: await phone.accountID))
+        let photoA = Data([0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 0x4A, 0x46, 0x49, 0x46, 0x01, 0x02, 0x03, 0x04])
+        try await within("set A profile photo") {
+            try await phone.engine.setProfile(MessagesProfile(name: "Ana", photoJPEG: photoA))
+        }
+        try await eventually("A profile photo emitted") {
+            await phone.probe.profile.photoJPEG == photoA
+        }
+        let profilePhotoFile = directory.appending(path: "profile-photo.jpg")
+        let pendingEraseFile = directory.appending(path: "pending-folder-erase")
+        #expect(FileManager.default.fileExists(atPath: profilePhotoFile.path))
+        try await phone.engine.closeForTest()
+
+        // Sign in as B -> switch confirmation pending for A.
+        await #expect(throws: MessagesError.differentAccount) {
+            try await phone.engine.signInForDevelopment(name: "ben")
+        }
+        #expect(await phone.engine.pendingSwitch != nil)
+        #expect(await phone.engine.session?.accountID == accountA.uuidString)
+
+        // Confirm switch while `profile-photo.jpg` removal fails: adoption must abort and never show A's photo.
+        await phone.engine.setProfilePhotoRemoveFails(true)
+        await #expect(throws: MessagesError.server(code: "keychain")) {
+            try await phone.engine.confirmAccountSwitch()
+        }
+        #expect(await phone.engine.session == nil)
+        #expect(await phone.engine.store == nil)
+        #expect(await phone.engine.accountState == .signedOut)
+        #expect(await phone.engine.hasPendingFolderErase() == true)
+        #expect(FileManager.default.fileExists(atPath: profilePhotoFile.path))
+        #expect(FileManager.default.fileExists(atPath: pendingEraseFile.path))
+        #expect(await phone.probe.profile.photoJPEG == nil)
+
+        await #expect(throws: MessagesError.server(code: "keychain")) {
+            _ = try await phone.engine.openStore()
+        }
+        await #expect(throws: MessagesError.server(code: "keychain")) {
+            try await phone.engine.signInForDevelopment(name: "ben")
+        }
+        #expect(await phone.engine.session == nil)
+        #expect(await phone.probe.profile.photoJPEG == nil)
+        try await phone.engine.closeForTest()
+        await phone.probe.stop()
+
+        // Across a restart while profile-photo removal still fails, adoption remains blocked and A's photo is never shown.
+        let blocked = await TestDevice.make(
+            transport: phaseServer, baseURL: Self.base, secret: "x", secrets: secrets,
+            directory: directory, cloud: cloud, keyWait: 0.1
+        )
+        await blocked.engine.setProfilePhotoRemoveFails(true)
+        await blocked.engine.boot()
+        await blocked.engine.checkEndedAccount()
+        #expect(await blocked.engine.accountState == .signedOut)
+        #expect(await blocked.engine.hasPendingFolderErase() == true)
+        #expect(FileManager.default.fileExists(atPath: profilePhotoFile.path))
+        #expect(FileManager.default.fileExists(atPath: pendingEraseFile.path))
+        await #expect(throws: MessagesError.server(code: "keychain")) {
+            _ = try await blocked.engine.openStore()
+        }
+        await #expect(throws: MessagesError.server(code: "keychain")) {
+            try await blocked.engine.signInForDevelopment(name: "ben")
+        }
+        #expect(await blocked.engine.session == nil)
+        #expect(await blocked.probe.profile.photoJPEG == nil)
+        try await blocked.engine.closeForTest()
+        await blocked.probe.stop()
+
+        // Once the removal failure clears, B adopts into a clean folder and never shows A's photo.
+        let recovered = await TestDevice.make(
+            transport: phaseServer, baseURL: Self.base, secret: "x", secrets: secrets,
+            directory: directory, cloud: cloud, keyWait: 0.1
+        )
+        await recovered.engine.boot()
+        try await within("ben adopts after profile photo clearance succeeds") {
+            try await recovered.signUp(name: "ben", handle: "ben")
+        }
+        let accountB = try #require(ID16(uuidString: await recovered.accountID))
+        #expect(accountB != accountA)
+        #expect(await recovered.engine.accountState.isReady)
+        #expect(await recovered.engine.hasPendingFolderErase() == false)
+        #expect(!FileManager.default.fileExists(atPath: profilePhotoFile.path))
+        #expect(!FileManager.default.fileExists(atPath: pendingEraseFile.path))
+        #expect(await recovered.engine.ownPhoto() == nil)
+        #expect(await recovered.probe.profile.photoJPEG == nil)
+        #expect(await recovered.probe.profileWhenReady?.photoJPEG == nil)
+
+        try await recovered.engine.closeForTest()
+        await recovered.probe.stop()
     }
 }

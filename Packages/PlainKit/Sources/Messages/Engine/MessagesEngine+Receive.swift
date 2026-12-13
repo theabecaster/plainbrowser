@@ -84,6 +84,13 @@ extension MessagesEngine {
             // is open (below).
             Task { await self.readHistory() }
             let cursor = await committedQueue()
+            guard !Task.isCancelled, active, let connectSession = scope,
+                  connectSession.live, connectSession.streamRun == run, connectSession.token == token
+            else { break }
+            // Capture the session's obligation sequence before opening the stream so a delayed
+            // HTTP 200 can only clear obligations that already existed when this connect started,
+            // never a newer bare 401 that arrived while this connect was in flight (C2/A4).
+            let connectRevocationSeq = connectSession.revocationSeq
             var request = api.request("GET", "/v1/events?after=\(cursor)", token: token)
             request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
             request.setValue(String(cursor), forHTTPHeaderField: "Last-Event-ID")
@@ -92,13 +99,19 @@ extension MessagesEngine {
             var statusChecked = false
             do {
                 let (response, chunks) = try await config.transport.stream(for: request)
+                if Task.isCancelled { break }
                 if response.statusCode == 200 {
+                    guard let s = scope, s.live, s.streamRun == run, s.token == token else { break }
                     openedAt = nowMs
-                    // A 200 stream connect confirms the session is live on the server: cancel any
-                    // pending revocation retry from an earlier inconclusive bare 401.
-                    if let s = scope, s.live, s.token == token {
+                    // A 200 stream connect from the current, uncancelled run confirms the session
+                    // was live as of `connectRevocationSeq`: clear only obligations with seq <=
+                    // that capture (C2/A4).
+                    s.revocationClearedThrough = max(s.revocationClearedThrough, connectRevocationSeq)
+                    if let seq = s.revocation.seq, seq <= connectRevocationSeq {
                         s.revocation = .none
-                        s.revocationRetry?.cancel()
+                    }
+                    if let retry = s.revocationRetry, retry.seq <= connectRevocationSeq {
+                        retry.task.cancel()
                         s.revocationRetry = nil
                     }
                     // Subscribed, then read again: a history upload announced after the read above

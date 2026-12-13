@@ -865,6 +865,77 @@ import Testing
             .init(.recordPendingDelete(account: Self.a, scope: .accountOnly, localErased: false, expectedEpoch: nil), onFailure: .abort),
             .init(.deleteEverything(account: Self.a, scope: .accountOnly), onFailure: .continueAndOwe),
         ])
+
+        // C5 (F1): with no prior incomplete record, a stale Delete Account answer whose account
+        // equals a newer same-account successor's records `localErased: true` so the successor's
+        // folder is never erased on a later `.start` or adoption.
+        let sameAccountSuccessor = AccountLifecycle.State(
+            session: .init(account: Self.a, tokenID: Self.t2, invalid: false, fileNamesSessionItem: true),
+            sessionItemTokenID: Self.t2,
+            localFiles: .init(sessionFilePresent: true, sessionFileAccount: Self.a, storeFilesPresent: true),
+            sessionEpoch: 2
+        )
+        #expect(AccountLifecycle.plan(sameAccountSuccessor, .deleteAccount(account: Self.a, askedGeneration: 1)) == [
+            .init(.recordPendingDelete(account: Self.a, scope: .accountOnly, localErased: true, expectedEpoch: nil), onFailure: .abort),
+            .init(.deleteEverything(account: Self.a, scope: .accountOnly), onFailure: .continueAndOwe),
+        ])
+        var withSameAccountDebt = sameAccountSuccessor
+        withSameAccountDebt.pendingDeletes = [Self.a: .init(scope: .accountOnly, localErased: true, secretsDeleted: false)]
+        #expect(AccountLifecycle.isLocallyErased(
+            for: Self.a,
+            record: .init(scope: .accountOnly, localErased: true, secretsDeleted: false),
+            in: withSameAccountDebt
+        ))
+        #expect(!AccountLifecycle.hasPendingFolderErase(in: withSameAccountDebt))
+        #expect(AccountLifecycle.owed(withSameAccountDebt) == [
+            .init(.deleteEverything(account: Self.a, scope: .accountOnly), onFailure: .continueAndOwe),
+        ])
+        // A different account signing in over a live same-account successor with account-only debt
+        // still requires switch confirmation.
+        #expect(AccountLifecycle.plan(withSameAccountDebt, .signIn(account: Self.b, tokenID: Self.t3)).isEmpty)
+
+        // An existing incomplete record (`localErased: false`) keeps its false bit even for the same account (C1).
+        var sameAccountIncomplete = sameAccountSuccessor
+        sameAccountIncomplete.pendingDeletes = [Self.a: .init(scope: .wholeVault, localErased: false, secretsDeleted: true)]
+        #expect(AccountLifecycle.plan(sameAccountIncomplete, .deleteAccount(account: Self.a, askedGeneration: 1)) == [
+            .init(.recordPendingDelete(account: Self.a, scope: .accountOnly, localErased: false, expectedEpoch: nil), onFailure: .abort),
+            .init(.deleteEverything(account: Self.a, scope: .accountOnly), onFailure: .continueAndOwe),
+        ])
+    }
+
+    @Test(.timeLimit(.minutes(2)))
+    func profilePhotoPresenceCountsTowardVerifiedLocalErasure() {
+        // A5: a surviving `profile-photo.jpg` alone keeps `anyPresent == true`, `isLocallyErased == false`,
+        // and `hasPendingFolderErase == true` for a pending deletion.
+        let leftoverPhoto = AccountLifecycle.LocalFiles(
+            sessionFilePresent: false,
+            sessionFileAccount: nil,
+            storeFilesPresent: false,
+            profilePhotoPresent: true
+        )
+        #expect(leftoverPhoto.anyPresent)
+        let state = AccountLifecycle.State(
+            session: nil,
+            pendingDeletes: [Self.a: .init(scope: .wholeVault, localErased: false, secretsDeleted: true)],
+            localFiles: leftoverPhoto,
+            sessionEpoch: 2
+        )
+        #expect(!AccountLifecycle.isLocallyErased(
+            for: Self.a,
+            record: .init(scope: .wholeVault, localErased: false, secretsDeleted: true),
+            in: state
+        ))
+        #expect(AccountLifecycle.hasPendingFolderErase(in: state))
+        #expect(AccountLifecycle.owed(state) == [
+            .init(
+                .erase(
+                    deleteAccountKey: true,
+                    expected: .init(account: nil, sessionItemTokenID: nil, sessionFileTokenID: nil, sessionEpoch: 2),
+                    pendingDeleteAccounts: [Self.a]
+                ),
+                onFailure: .continueAndOwe
+            ),
+        ])
     }
 
     @Test(.timeLimit(.minutes(2)))
@@ -2225,7 +2296,11 @@ private actor ModelHarness {
 
     private func reconcileSessionItem(duringBoot: Bool = false) {
         guard duringBoot || sessionItemUnreadable else { return }
-        if durablePendingFolderErase || (session.map { durablePendingDeletes[$0.account] != nil } == true) {
+        let sessionAwaitsDeleteErase = session.map {
+            if let record = durablePendingDeletes[$0.account] { return !(record.scope == .accountOnly && record.localErased) }
+            return false
+        } ?? false
+        if durablePendingFolderErase || sessionAwaitsDeleteErase {
             sessionItemUnreadable = false
             let liveSweep = session.map { !$0.invalid } == true
             try? vault.sweep(holder: { self.holder(for: $0) }, liveSession: liveSweep, nowMs: clockMs)
@@ -2898,19 +2973,23 @@ private actor ModelHarness {
             } else {
                 let verifiedLocalErased: Bool
                 if localErased, expectedEpoch == nil {
-                    let storedSession: AccountLifecycle.State.Session? = session.map {
-                        .init(account: $0.account, tokenID: $0.tokenID, invalid: $0.invalid, fileNamesSessionItem: false)
+                    if scope == .accountOnly, session != nil, !durablePendingFolderErase {
+                        verifiedLocalErased = true
+                    } else {
+                        let storedSession: AccountLifecycle.State.Session? = session.map {
+                            .init(account: $0.account, tokenID: $0.tokenID, invalid: $0.invalid, fileNamesSessionItem: false)
+                        }
+                        let checkState = AccountLifecycle.State(
+                            session: storedSession,
+                            pendingDeletes: current,
+                            localFiles: localFiles()
+                        )
+                        verifiedLocalErased = AccountLifecycle.isLocallyErased(
+                            for: account,
+                            record: AccountLifecycle.PendingDelete(scope: scope, localErased: false, secretsDeleted: false),
+                            in: checkState
+                        )
                     }
-                    let checkState = AccountLifecycle.State(
-                        session: storedSession,
-                        pendingDeletes: current,
-                        localFiles: localFiles()
-                    )
-                    verifiedLocalErased = AccountLifecycle.isLocallyErased(
-                        for: account,
-                        record: AccountLifecycle.PendingDelete(scope: scope, localErased: false, secretsDeleted: false),
-                        in: checkState
-                    )
                 } else {
                     verifiedLocalErased = false
                 }

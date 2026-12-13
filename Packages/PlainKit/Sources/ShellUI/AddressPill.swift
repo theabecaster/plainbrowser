@@ -3252,27 +3252,33 @@ final class HostLabel: UILabel {
 
     private func makeFit(room: CGFloat) -> Fit? {
         guard let hostLength, let text = attributedText, text.length > 0, room > 0 else { return nil }
-        let whole = scaled(text, by: 1)
-        let natural = whole.size().width
-        let line = Self.line(of: whole)
-        let leadLength = max(0, text.length - hostLength)
-        func leadWidth(_ scale: CGFloat) -> CGFloat {
-            leadLength > 0 ? ceil(whole.attributedSubstring(from: NSRange(location: 0, length: leadLength)).size().width * scale) : 0
+        func measure() -> Fit {
+            let whole = scaled(text, by: 1)
+            let natural = whole.size().width
+            let line = Self.line(of: whole)
+            let leadLength = max(0, text.length - hostLength)
+            func leadWidth(_ scale: CGFloat) -> CGFloat {
+                leadLength > 0 ? ceil(whole.attributedSubstring(from: NSRange(location: 0, length: leadLength)).size().width * scale) : 0
+            }
+            guard ceil(natural) > ceil(room) + 0.5 else {
+                return Fit(text: whole, width: ceil(natural), inkWidth: natural, height: line.height, baseline: line.baseline,
+                           leadWidth: leadWidth(1), scale: 1, fades: false, natural: natural)
+            }
+            let least = CGFloat(FixedChoices.pillHostMinimumScale)
+            // The full-size text drawn scaled (`drawText`), so its width is exactly proportional:
+            // the largest hundredth that fits, at least the smallest size.
+            var scale = max(least, (room / natural * 100).rounded(.down) / 100)
+            while ceil(natural * scale) > ceil(room) + 0.5, scale > least {
+                scale = max(least, ((scale - 0.01) * 100).rounded() / 100)
+            }
+            let width = ceil(natural * scale)
+            return Fit(text: whole, width: width, inkWidth: natural * scale, height: line.height * scale, baseline: line.baseline * scale,
+                       leadWidth: leadWidth(scale), scale: scale, fades: width > ceil(room) + 0.5, natural: natural)
         }
-        guard ceil(natural) > ceil(room) + 0.5 else {
-            return Fit(text: whole, width: ceil(natural), inkWidth: natural, height: line.height, baseline: line.baseline,
-                       leadWidth: leadWidth(1), scale: 1, fades: false, natural: natural)
-        }
-        let least = CGFloat(FixedChoices.pillHostMinimumScale)
-        // The full-size text drawn scaled (`drawText`), so its width is exactly proportional:
-        // the largest hundredth that fits, at least the smallest size.
-        var scale = max(least, (room / natural * 100).rounded(.down) / 100)
-        while ceil(natural * scale) > ceil(room) + 0.5, scale > least {
-            scale = max(least, ((scale - 0.01) * 100).rounded() / 100)
-        }
-        let width = ceil(natural * scale)
-        return Fit(text: whole, width: width, inkWidth: natural * scale, height: line.height * scale, baseline: line.baseline * scale,
-                   leadWidth: leadWidth(scale), scale: scale, fades: width > ceil(room) + 0.5, natural: natural)
+        guard window != nil && traitCollection.displayScale > 0 else { return measure() }
+        var fit: Fit?
+        traitCollection.performAsCurrent { fit = measure() }
+        return fit
     }
 
     /// One line of `text` as `draw(at:)` sets it: its height as UIKit measures it (the height a

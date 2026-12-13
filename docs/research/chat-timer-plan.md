@@ -301,9 +301,9 @@ spamming member costs others at most those cards and ordinary message notificati
   reaction (whose `quiet` value to the author it already sees today), a change a message, a nudge
   a mention. It cannot tell a countdown from any other message. **The boundary:** a phone attaches
   the clear server part (§5.3) only when its server advertises tier B (`countdowns` in its answer
-  to device registration, set whenever the tier B code is deployed, whatever the flag). Against
-  such a server it attaches it to **every** countdown and change, also when no card starts (flag
-  off, quotas, no qualifying device), so a replacement is never missed (L7); that server then
+  to device registration, set whenever the tier B code is deployed). Against
+  such a server it attaches it to **every** countdown and change, also when no card starts
+  (quotas, no qualifying device), so a replacement is never missed (L7); that server then
   learns what V2 lists for every countdown. Against a server that does not advertise it, nothing is
   attached and the line above holds. **No stale capability:** every bundle from a countdown-aware
   build carries `features_seen`, the server feature set it was prepared against (from the latest
@@ -1174,7 +1174,7 @@ equals the fold at every `seq`.
 
 | # | From | Event | Checks (all, else skipped) | To |
 |---|---|---|---|---|
-| 1 | — | a bundle with `countdown` `{"key", "duration_s"}` | class `message` with `notify` normal or ping; no `countdown_change`; not an unsend; `key` = the countdown key of this bundle's conversation, sender and client id; `60 ≤ duration_s ≤ 14,400`; no row with that key | first, the sender's older running row in this chat with `ends_at` > this bundle's `at` goes **replaced** (row 5), **whatever follows**; then, only if the flag is on and the quotas below pass and at least one device qualifies: **running**, `ends_at` = `at` + duration, the qualifying devices recorded as its targets, and the publisher woken (it starts the card on each). Otherwise no row (skipped) |
+| 1 | — | a bundle with `countdown` `{"key", "duration_s"}` | class `message` with `notify` normal or ping; no `countdown_change`; not an unsend; `key` = the countdown key of this bundle's conversation, sender and client id; `60 ≤ duration_s ≤ 14,400`; no row with that key | first, the sender's older running row in this chat with `ends_at` > this bundle's `at` goes **replaced** (row 5), **whatever follows**; then, only if the quotas below pass and at least one device qualifies: **running**, `ends_at` = `at` + duration, the qualifying devices recorded as its targets, and the publisher woken (it starts the card on each). Otherwise no row (skipped) |
 | 2 | running | `countdown_change` `{"key", "add_s": 300}` on a bundle | the row's conversation and sender are the bundle's; no `countdown` member and not both `add_s` and `cancel`; class `message` with `notify` normal or ping, not an unsend; the bundle's `at` < `ends_at`; fewer than 3 extensions | running, `ends_at` + 300 s; the publisher woken (it sends the new `e`) |
 | 3 | running | `{"key", "cancel": true}` | the row's conversation and sender are the bundle's; no `countdown` member and not both `add_s` and `cancel`; class `message` with `notify` normal or ping, not an unsend; the bundle's `at` < `ends_at` (no extension count: cancel is unlimited and idempotent) | **cancelled**; the publisher woken (it sends the end) |
 | 4 | any but unsent | the sender's ordinary unsend of that message (the `countdown_change` `unsend` member is not needed, so an old build's unsend counts) | the row's conversation and sender are the bundle's; the unsend names the row's `seq`; the wire's 24 h unsend rule | **unsent**. Only the state changes, never the published content or its stamp: the publisher woken sends the end only if no end was stored yet (the row was running), resends a stored end APNs has not accepted with its own stamp, and else does nothing |
@@ -1195,8 +1195,8 @@ equals the fold at every `seq`.
   is taken **first**, then the publish lock, then the row, and the row is re-read after all three). A transaction PostgreSQL
   aborts for a deadlock or serialization failure anyway is retried from the start (at most 5
   times, with backoff), and nothing outside the database happens before its commit (G13).
-- **The flag** (`PLAIN_COUNTDOWNS`) gates only row 1's new row. Every other row, and row 1's
-  replacement, run whatever the flag (S18). An old server ignores the members (S20).
+- **Always on.** Every countdown start and change is handled on every server with this code (S18).
+  An old server ignores the members (S20).
 - **Admission quotas** (they skip the card, never the countdown; counted from the rows themselves, which live
   8 h, so no separate log; a row counts from its admission whatever its starts did, a failed
   channel or an all-normal fallback included, until it leaves the count as below): at most 4 admitted rows per sender per chat in the rolling hour
@@ -1317,7 +1317,7 @@ equals the fold at every `seq`.
   older than what the card shows and ignored (§13.4).
 
 - **Rollback and drain.** A server without this code is never deployed while countdown rows,
-  teardown records or pool channels live: the rollback first turns the flag off (no new row) and
+  teardown records or pool channels live: the rollback first stops admitting new rows and
   **keeps advertising `countdowns` and applying server parts to existing rows** (changes, cancels,
   unsends, replacements' ends) until every row and record has passed `expires_at`; then it stops
   advertising and answers `409 features_changed` to any bundle prepared against `countdowns`, for 1
@@ -2380,7 +2380,7 @@ passed (§9.1); a Neon round runs when its quota is back, before the countdown s
 | L4 | Extend spam | 3 at most (G7 a) | `CT.atMostThreeExtensions` |
 | L5 | Nudge spam | Nudge is offered on the sender's devices from zero until settle, only for a countdown that ended by time (never one cancelled, replaced, unsent or void), only while the sender is still a member, and while at least one current member other than the sender (not left, removed, blocked or deleted) answered Late or nothing; it only fills the composer, and the same predicate is read again when it is tapped (a stale menu fills nothing); the server's mention caps bound what is sent. No "once" promise | `CE.nudgeTargets`, `CE.nudgeOnlyAfterTimeEnd`, `CE.nudgeExcludesSender`, `UI.nudgeFillsComposer` |
 | L6 | Answer flip-flopping | The latest by `seq` wins; the sender's quiet row is replaced in place; the server's message rate limit bounds it | `CT.latestAnswerWins` |
-| L7 | Modified client: a countdown without the server part | Tier A for everyone. Against a server that advertises tier B, every countdown message from this build carries the server part, whatever the flag (§5.1), so only a modified client omits it. When such a countdown replaces the sender's earlier tier B countdown, the server never sees the replacement and its older card keeps running on phones until Plain runs there (the fold says replaced, so `CardKept` fails and Plain ends it) or the row's settle; stated, and as L8, only the sender's own countdown is affected | `CE.countdownFlowsThroughTheEngine`, model `modifiedClient` (§13.8) |
+| L7 | Modified client: a countdown without the server part | Tier A for everyone. Against a server that advertises tier B, every countdown message from this build carries the server part (§5.1), so only a modified client omits it. When such a countdown replaces the sender's earlier tier B countdown, the server never sees the replacement and its older card keeps running on phones until Plain runs there (the fold says replaced, so `CardKept` fails and Plain ends it) or the row's settle; stated, and as L8, only the sender's own countdown is affected | `CE.countdownFlowsThroughTheEngine`, model `modifiedClient` (§13.8) |
 | L8 | Modified client: server end ≠ encrypted end (C) | The card shows the server's time, the bubble and the reminder the message's (G1); the fold still ends the card when it stops (cancel, replace, unsend, Can't) and at its own settle. Only the sender's own countdown can be affected: the server binds the key to the bundle's sender | `CR.pushedTimeNeverRewritten` (C), model `modifiedClient` (§13.8) |
 | L9 | A pushed card whose key this phone cannot match (C) | Kept as "Countdown" until a queue read that started after Plain first saw it has reached the queue's head (the server commits the message before it sends the start, so that read holds it; a read that fails, times out or stops early does not count); then ended if nothing matches | `CR.unresolvedKeyKeptUntilCaughtUp`, `CR.unresolvedKeyKeptOnFailedRead`, `CR.unmatchedOnlyByRow8` (C) |
 | L10 | Old builds' reactions | Never `answer`: a 👍 from an old build is a plain reaction (clears nothing once frozen) | `CT.plainThumbIsNotAnAnswer` |
@@ -2407,7 +2407,7 @@ passed (§9.1); a Neon round runs when its quota is back, before the countdown s
 | S15 | A push-to-start that never arrives (C) | That phone got only the passive row (the message's push was passive for it, §5.3; stated). If the person answers In or Late, Plain starts a local card at its next foreground (`CardStartable`); unanswered, no card | `CR.localStartWhenNoPushedActivity` (C) |
 | S16 | Token missing, stale, rotated (C) | Sent at every yield, at sign-in and at device registration; `null` when off; a 410 clears it only if the stored token is still the one that failed | `GO.tokenLifecycle` (C) |
 | S17 | APNs sandbox vs production (C) | The activity token follows its device's push environment | `GO.tokenFollowsEnvironment` (C) |
-| S18 | Server flag off (C) | No new rows, so no new cards or channels; replacement and every change to rows already live run as before, and so do their zero and end (§13.5) | `GO.flagOffStopsStartsOnly` (C) |
+| S18 | Server countdowns always on (C) | Every valid countdown start (subject to quotas and qualifying devices), replacement, change, zero and end run unconditionally on every server with this code (§13.5) | — (always on) |
 | S19 | Old build in the chat | The text with its ⏱ line and the normal notification; its 👍 is a reaction; no face | `CB.oldBuildReadsText`, `CT.plainThumbIsNotAnAnswer`, `CE.preUpgradeCountdownIsVoid`, `CE.downgradeGapIncompleteHistory`, `CE.foreignInsertLogged`, `CE.foreignDeleteOfAwareRowLogged`, `CE.gapBoundedByRestart`, `CE.gapInServerTimeNotOldClock`, `CE.gapOpenedBeforeCheckpointMoves`, `CE.removalBuildWritesLogged`, `CE.postGapCountdownUnaffected`, `CE.olderBuildWritesSucceedWithTriggers`, `CE.foreignUpdateLogged`, `CE.foreignDeleteLogged`, `CE.gapMarksUnsettledCountdowns`, `GO.featuresGateQualification` |
 | S20 | New build, old server (C) | The old server ignores unknown members: the bundle goes as any message, nothing is retried, no card starts; phones fall back to tier A | `GO.unknownMembersIgnored` (C) |
 | S21 | Many pending reminders | At most 20 pending countdown reminders per phone (`messagesCountdownReminderBudget`), the soonest ends; iOS keeps 64 in all | `CR.reminderBudget` |
@@ -2452,7 +2452,7 @@ passed (§9.1); a Neon round runs when its quota is back, before the countdown s
 
 Rows: 25 time, 16 people, 11 limits, 35 system, 7 accessibility, 7 privacy: **101**. Every row has an
 automated test except the `DEV` rows (S3, S4, S5, S6, S11, S12, S22, S23: 8), the `—` rows (T20 not
-applicable, V3 a statement of Apple's view: 2) and A7 (a review item: 1); S7 is device-only too (§9.1 P1c, P4a, C9: 9 device rows in all); S13 and S24 have both.
+applicable, S18 always on, V3 a statement of Apple's view: 3) and A7 (a review item: 1); S7 is device-only too (§9.1 P1c, P4a, C9: 9 device rows in all); S13 and S24 have both.
 
 ### 14.7 Review round 1 (2026-12-09)
 

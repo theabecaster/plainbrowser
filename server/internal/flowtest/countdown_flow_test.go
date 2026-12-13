@@ -20,9 +20,6 @@ import (
 	"plainbrowser.com/server/internal/protocol"
 )
 
-// countdownsOn turns the PLAIN_COUNTDOWNS flag on for this server.
-func (e *env) countdownsOn(on bool) { e.app.Devs.Countdowns = on }
-
 // registerActivity registers a push token (fill) and, unless activity is
 // "-", an activity token (fill+0x40) in env. It returns the activity token.
 func (e *env) registerActivity(token string, fill byte, env string, activity any) string {
@@ -160,7 +157,6 @@ func pushFor(t *testing.T, got []pushed, token string) pushed {
 func TestCountdownFanOut(t *testing.T) {
 	e := newDeviceEnv(t)
 	e.gateOff()
-	e.countdownsOn(true)
 	ana, _, atok := e.signUp("ana")
 	ad := ana.first(atok)
 	ben, _, btok := e.signUp("ben")
@@ -250,7 +246,6 @@ func TestCountdownFanOut(t *testing.T) {
 func TestCountdownZeroFollowsChanges(t *testing.T) {
 	e := newDeviceEnv(t)
 	e.gateOff()
-	e.countdownsOn(true)
 	ana, _, atok := e.signUp("ana")
 	ad := ana.first(atok)
 	ben, _, btok := e.signUp("ben")
@@ -334,7 +329,6 @@ func TestCountdownZeroFollowsChanges(t *testing.T) {
 func TestCountdownCancelUnsendReplace(t *testing.T) {
 	e := newDeviceEnv(t)
 	e.gateOff()
-	e.countdownsOn(true)
 	ana, _, atok := e.signUp("ana")
 	ad := ana.first(atok)
 	ben, _, btok := e.signUp("ben")
@@ -419,7 +413,6 @@ func TestCountdownCancelUnsendReplace(t *testing.T) {
 func TestCountdownBundleNeverRejected(t *testing.T) {
 	e := newDeviceEnv(t)
 	e.gateOff()
-	e.countdownsOn(true)
 	ana, _, atok := e.signUp("ana")
 	ad := ana.first(atok)
 	ben, _, btok := e.signUp("ben")
@@ -497,78 +490,12 @@ func TestCountdownBundleNeverRejected(t *testing.T) {
 	_ = ctok
 }
 
-// GO.flagOffStopsStartsOnly (S18): with the flag off a start is skipped and
-// no token is stored, while a countdown started before still gets its
-// cancel, and its zero and end go.
-func TestCountdownFlagOffStopsStartsOnly(t *testing.T) {
-	e := newDeviceEnv(t)
-	e.gateOff()
-	ana, _, atok := e.signUp("ana")
-	ad := ana.first(atok)
-	ben, _, btok := e.signUp("ben")
-	ben.first(btok)
-	e.friends(ana, ben)
-	c := e.dmChat(ana, ad, ben)
-	// Off by default: the activity token is not stored.
-	e.registerActivity(btok, 0x20, "production", true)
-	if e.count(`SELECT count(*) FROM devices WHERE activity_token IS NOT NULL`) != 0 {
-		t.Fatal("stored with the flag off")
-	}
-	if r, _, _ := c.start(ana, atok, 600); answer(r) != "skipped" {
-		t.Fatalf("start with the flag off: %v", r.Body)
-	}
-	e.countdownsOn(true)
-	e.registerActivity(btok, 0x20, "production", true)
-	_, k1, _ := c.start(ana, atok, 600)
-	e.cdRun()
-	_, k2, _ := c.start(ana, atok, 600) // replaces k1: its end goes
-	e.cdRun()
-	e.countdownsOn(false)
-	e.clock.Advance(time.Minute)
-	if r, _, _ := c.start(ana, atok, 600); answer(r) != "skipped" {
-		t.Fatal("start after the flag went off")
-	}
-	// The skipped start is still a valid countdown on the phones, so it
-	// replaces k2 there; the server ends k2's card to match (cleanup).
-	if e.count(`SELECT count(*) FROM countdowns WHERE key = $1 AND state = 'replaced'`, k2) != 1 {
-		t.Fatal("a valid start with the flag off did not replace the running one")
-	}
-	if r := c.change(ana, atok, map[string]any{"key": k1, "cancel": true}); answer(r) != "skipped" {
-		t.Fatalf("cancel of a replaced one: %v", r.Body)
-	}
-	e.cdRun()
-	ends := 0
-	for _, o := range e.chanOps("broadcast") {
-		if apsOf(t, o.B.Payload)["event"] == "end" {
-			ends++
-		}
-	}
-	if ends != 2 {
-		t.Fatalf("%d end pushes, want 2 (k1 and k2 replaced)", ends)
-	}
-	// A start queued while the flag was on is not sent once it is off.
-	e.clock.Advance(time.Hour)
-	e.countdownsOn(true)
-	_, k3, _ := c.start(ana, atok, 600)
-	e.countdownsOn(false)
-	before := len(e.laPushes())
-	e.cdRun()
-	if len(e.laPushes()) != before || e.count(`SELECT count(*) FROM countdown_jobs WHERE key = $1 AND kind = 'start' AND outcome = 'flag_off'`, k3) != 1 {
-		t.Fatal("a queued start went with the flag off")
-	}
-	// Its cancel still applies (cleanup), and its zero and end still run.
-	if r := c.change(ana, atok, map[string]any{"key": k3, "cancel": true}); answer(r) != "accepted" {
-		t.Fatalf("cancel with the flag off: %v", r.Body)
-	}
-}
-
 // The quotas (§5.3): 4 an hour per chat (void, replaces nothing), 2 running
 // per sender, 12 a day per sender, 6 starts an hour per recipient device,
 // and the breaker at 8,000 channels.
 func TestCountdownQuotas(t *testing.T) {
 	e := newDeviceEnv(t)
 	e.gateOff()
-	e.countdownsOn(true)
 	ana, _, atok := e.signUp("ana")
 	ad := ana.first(atok)
 	ben, _, btok := e.signUp("ben")
@@ -679,7 +606,6 @@ func TestCountdownQuotas(t *testing.T) {
 func TestCountdownTokenLifecycle(t *testing.T) {
 	e := newDeviceEnv(t)
 	e.gateOff()
-	e.countdownsOn(true)
 	ana, _, atok := e.signUp("ana")
 	ad := ana.first(atok)
 	ben, _, btok := e.signUp("ben")
@@ -784,7 +710,6 @@ func TestCountdownTokenLifecycle(t *testing.T) {
 func TestCountdownAccountDeleteEndsChannels(t *testing.T) {
 	e := newDeviceEnv(t)
 	e.gateOff()
-	e.countdownsOn(true)
 	ana, apk, atok := e.signUp("ana")
 	ad := ana.first(atok)
 	ben, _, btok := e.signUp("ben")
@@ -858,7 +783,6 @@ func TestCountdownStoredFieldsInventory(t *testing.T) {
 func TestCountdownNoTokensInLogs(t *testing.T) {
 	e := newDeviceEnv(t)
 	e.gateOff()
-	e.countdownsOn(true)
 	ana, _, atok := e.signUp("ana")
 	ad := ana.first(atok)
 	ben, _, btok := e.signUp("ben")
@@ -897,7 +821,6 @@ func TestCountdownNoTokensInLogs(t *testing.T) {
 func TestCountdownZeroRetried(t *testing.T) {
 	e := newDeviceEnv(t)
 	e.gateOff()
-	e.countdownsOn(true)
 	ana, _, atok := e.signUp("ana")
 	ad := ana.first(atok)
 	ben, _, btok := e.signUp("ben")
@@ -941,7 +864,6 @@ func TestCountdownZeroRetried(t *testing.T) {
 func TestCountdownBanEnds(t *testing.T) {
 	e := newDeviceEnv(t)
 	e.gateOff()
-	e.countdownsOn(true)
 	ana, _, atok := e.signUp("ana")
 	ad := ana.first(atok)
 	ben, _, btok := e.signUp("ben")
@@ -977,7 +899,6 @@ func TestCountdownBanEnds(t *testing.T) {
 func TestCountdownRetention(t *testing.T) {
 	e := newDeviceEnv(t)
 	e.gateOff()
-	e.countdownsOn(true)
 	ana, apk, atok := e.signUp("ana")
 	ad := ana.first(atok)
 	ben, _, btok := e.signUp("ben")

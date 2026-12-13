@@ -59,11 +59,6 @@ type Service struct {
 	Stream        StreamConfig
 	// History caps the history log's size (zero: the defaults, history_log.go).
 	History HistoryCaps
-	// Countdowns is PLAIN_COUNTDOWNS (tier B, plan §5.3): on, a bundle's
-	// `countdown` starts Live Activities and PUT push stores activity
-	// tokens; off, no new starts, while live countdowns still get their
-	// changes, zero, end and sweep (S18).
-	Countdowns bool
 	// Broadcast manages channels and sends on them. Nil: Push's, when it
 	// implements apns.Broadcaster.
 	Broadcast apns.Broadcaster

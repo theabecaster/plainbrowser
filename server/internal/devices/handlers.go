@@ -561,8 +561,6 @@ func (s *Service) HandlePrekeys(w http.ResponseWriter, r *http.Request) error {
 // activity_token (countdowns tier B, plan §5.3, S16, S17) is the Live
 // Activities push-to-start token, hex: absent keeps the stored one, JSON
 // null clears it, a string sets it. It follows the device's environment.
-// With the countdowns flag off a string is not stored (S18); null still
-// clears.
 func (s *Service) HandlePutPush(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
 	sess, err := s.Auth.Authenticate(ctx, r, auth.NeedBound)
@@ -606,7 +604,7 @@ func (s *Service) HandlePutPush(w http.ResponseWriter, r *http.Request) error {
 			if err != nil || len(a) < 16 || len(a) > 100 { // 200 hex: what apns.Validate sends
 				return httpx.ErrMalformed
 			}
-			activity, setActivity = hex.EncodeToString(a), s.Countdowns
+			activity, setActivity = hex.EncodeToString(a), true
 		}
 	}
 	err = db.Tx(ctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {

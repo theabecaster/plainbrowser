@@ -194,7 +194,7 @@ func (s *Service) applyCountdown(ctx context.Context, tx pgx.Tx, c *conversation
 	}
 	// A valid newer countdown by the same sender in the same chat ends the
 	// older one (§13.1, L1), whatever the server decides about this one, so
-	// the Lock Screen follows the bubbles. Cleanup runs with the flag off too.
+	// the Lock Screen follows the bubbles.
 	rows, err := tx.Query(ctx, `SELECT key FROM countdowns WHERE sender = $1 AND conversation_id = $2 AND state = 'running' AND ends_at > $3
 		ORDER BY key FOR UPDATE`, sender, c.ID, now)
 	if err != nil {
@@ -213,13 +213,6 @@ func (s *Service) applyCountdown(ctx context.Context, tx pgx.Tx, c *conversation
 		_, err := tx.Exec(ctx, `INSERT INTO countdown_starts (sender, conversation_id, at, started) VALUES ($1, $2, $3, $4)`,
 			sender, c.ID, now, started)
 		return err
-	}
-	if !s.Countdowns {
-		// The flag off (S18): no new starts; the log still counts it, as a phone would.
-		if err := logStart(false); err != nil {
-			return nil, "", err
-		}
-		return skip()
 	}
 	var today, running int
 	if err := tx.QueryRow(ctx, `SELECT (SELECT count(*) FROM countdown_starts WHERE sender = $1 AND started AND at > $2),
@@ -744,12 +737,8 @@ func (s *Service) runCountdownStart(ctx context.Context, j countdownJob) error {
 	if err != nil {
 		return err
 	}
-	switch {
-	case state != "running" || end.Sub(now) < countdowns.MinLead:
+	if state != "running" || end.Sub(now) < countdowns.MinLead {
 		return s.finishCountdownJob(ctx, j, "over", false, now)
-	case !s.Countdowns:
-		// The flag went off before the start went (S18): no new starts.
-		return s.finishCountdownJob(ctx, j, "flag_off", false, now)
 	}
 	bc := s.broadcaster()
 	if bc == nil {

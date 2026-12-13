@@ -168,8 +168,8 @@ NOTIFICATIONS block says the same):
 Guideline 4.5.3: "Do not use Apple Services to spam, phish, or send unsolicited messages to
 customers, including ... Push Notifications, Live Activities". A countdown ("on in 20 minutes")
 started by a friend shows as a Live Activity on the recipients' Lock Screens, started by Plain's
-server with push-to-start (plan `docs/research/chat-timer-plan.md` §5.3). It is behind the server
-flag `PLAIN_COUNTDOWNS` (off by default). For the review notes:
+server with push-to-start (plan `docs/research/chat-timer-plan.md` §5.3). It is always on. For the
+review notes:
 
 - **Only from people you accepted, in chats you did not mute.** The server starts a card only on
   devices the message itself was sent to, of members who accepted the chat (never a request from
@@ -191,9 +191,8 @@ flag `PLAIN_COUNTDOWNS` (off by default). For the review notes:
 - **Content-free pushes.** The pushes carry only a random-looking key and the end time; the words
   and the sender's name are filled in on the phone from the encrypted message. No ads, no
   promotions, nothing Plain itself sends.
-- **For the reviewer:** with the flag on, a countdown from Plain Team shows the card on the review
-  phone; it needs the Broadcast capability on the App ID (a lead step) and is not part of 1.0
-  unless the owner turns the flag on.
+- **For the reviewer:** a countdown from Plain Team shows the card on the review phone; it needs
+  the Broadcast capability on the App ID (a lead step).
 
 ## The review accounts
 

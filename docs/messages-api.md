@@ -142,9 +142,8 @@ builds, plain token refreshes), **`null`** clears it (Live Activities turned off
 environment of its own) and goes whenever the push token goes: `DELETE`, sign-out, removal, the
 restore step, an APNs 410 on the alert token. Another device row holding the same activity token
 loses it. An APNs 410 (or `BadDeviceToken`, `DeviceTokenNotForTopic`) on a push-to-start clears
-only `activity_token`, and only if the stored one is still the one that failed. With the server's
-countdowns flag off (`PLAIN_COUNTDOWNS`), a string is accepted and not stored; `null` still clears.
-The app sends it at every `pushToStartTokenUpdates` yield, at sign-in and at device registration.
+only `activity_token`, and only if the stored one is still the one that failed. The app sends it at
+every `pushToStartTokenUpdates` yield, at sign-in and at device registration.
 
 `GET /v1/accounts/{account_id}/devices` answers:
 
@@ -420,16 +419,15 @@ conversation, the sending account, this bundle's `client_id`); a change whose ke
 countdown, or one of another conversation or another sender; `add_s` or `cancel` when the
 countdown is not running at the bundle's `accepted_at` (cancelled, replaced, unsent, or past its
 end), a fourth extension; an `unsend` of a countdown already unsent or with another `retract_seq`;
-the quotas and the breaker below; the server flag off (starts only). Changes apply in `seq` order:
+the quotas and the breaker below. Changes apply in `seq` order:
 the conversation lock serializes them, and each is checked against the end the server holds at
 that bundle's `accepted_at`. A JSON `null` member is the same as an absent one; a member name in
 another case is unknown and ignored, as every unknown member (S20).
 
 **End.** `ends_at` = the countdown message's `accepted_at` + `duration_s` + 300 s per accepted
 extension (at most 3). A valid newer start by the same sender in the same conversation ends the
-older running one (`replaced`) even when the newer is skipped for a quota or the flag, so the Lock
-Screen follows the bubbles (a start over the 4-an-hour cap is void on the phones too and replaces
-nothing).
+older running one (`replaced`) even when the newer is skipped for a quota, so the Lock Screen
+follows the bubbles (a start over the 4-an-hour cap is void on the phones too and replaces nothing).
 
 **Quotas** (all skip, never refuse): 4 starts an hour per sender per conversation (rolling); 12
 started a day per sender (rolling 24 h); at most 2 running per sender; a recipient device gets at

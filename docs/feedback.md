@@ -81,6 +81,20 @@ Feedback from testing the app, newest first. Each item stays here until it ships
     and Hide Media covers; hidden arrivals; unread and new-below state; seen faces. Bound: arrival
     to shown at 3,000 within one frame (16.7 ms) of 60.
 
+- **Tests: process-global state held across an await (lead, for ci-green, found in
+  chat-send-scroll's sweep, 2026-12-13, pre-existing):** Swift Testing runs suites of one target
+  in parallel on the main actor. Global state a test sets and holds across an `await` leaks into
+  other suites' tests. chat-send-scroll's own case (`UIView.setAnimationsEnabled(false)` in
+  ConversationPinTests) made five HiddenRevealCaptionTests fail their `UIView.areAnimationsEnabled`
+  precondition in tier 1; it is fixed in that lane. Left for ci-green:
+  - `FeatureUITests/SiteCommentMentionFieldTests.swift` ~1514–1590: `AccessibilityAutomation.on()`
+    (`_AXSSetAutomationEnabled(1)`) held across `await until`, restored in a `defer`.
+  - `TabGalleryUITests/TabGalleryFeelTests.swift` 18, 114: `TransitionTrace.record(true)` held across
+    `Task.sleep`, reset in `tearDown()`.
+  - `TabGalleryUITests/SideTabsViewTests.swift` 182, 206: `UIView.setAnimationsEnabled(false)` in
+    synchronous XCTest methods (no await; XCTest cases in one bundle run one at a time, so lower
+    risk).
+
 - **test.sh: a parameterized Swift Testing id asked alone reads as an unreadable list (lead, seen
   in chat-send-scroll, 2026-12-13, pre-existing, scripts):** `--package-ios
   'ShellUITests/ConversationStateCostTests/aMessageComingIn(_:)'` runs the test (it passes), but

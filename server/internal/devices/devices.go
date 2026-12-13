@@ -578,7 +578,7 @@ func (s *Service) endDevices(ctx context.Context, tx pgx.Tx, devices []ids.ID, c
 		set = `removed_at = $2, in_list = false`
 	}
 	_, err := tx.Exec(ctx, `UPDATE devices SET `+set+`, push_token = NULL, push_environment = NULL, push_secret = NULL,
-		activity_token = NULL, activity_token_at = NULL WHERE device_id = ANY($1)`, sorted, now)
+		activity_token = NULL, activity_token_at = NULL, activity_tag = NULL WHERE device_id = ANY($1)`, sorted, now)
 	return err
 }
 

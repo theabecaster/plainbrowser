@@ -94,6 +94,8 @@ actor FakeServer: MessagesTransport {
 
     private(set) var joins: [String: Join] = [:]
     private(set) var supportsJoins: Set<ID16> = []
+    /// Raw JSON bodies received at `PUT /v1/devices/me/push`, in order.
+    private(set) var pushRegistrations: [Data] = []
     /// Answers the next blob read with a corrupted blob (a server forging an answer).
     private var forgesJoinBlob = false
     func forgeJoinBlob() { forgesJoinBlob = true }
@@ -1133,6 +1135,9 @@ actor FakeServer: MessagesTransport {
             me.devices[device] = held
             accounts[session.name] = me
             return (200, ["windows_ahead": 5])
+        case ("PUT", "devices") where path == "/v1/devices/me/push":
+            if let raw = request.httpBody { pushRegistrations.append(raw) }
+            return (204, nil)
         case ("PUT", "devices"), ("POST", "auth"): return (204, nil)
         case ("GET", "accounts") where parts.count == 4 && parts[3] == "devices":
             guard let id = ID16(uuidString: parts[2]), let name = byID[id], let a = accounts[name] else { return error(404, "not_found") }

@@ -60,13 +60,16 @@ const (
 	// the last message on the channel when it returns, up to 8 h [CHAN].
 	StoragePolicy = 1
 	// AttributesType is the Swift type name of the app's ActivityAttributes
-	// (the push's "attributes-type" [PUSH]). PlainShared had no countdown
-	// activity file on 2026-12-09, so this is the name the server asks the
-	// app to use: struct CountdownActivityAttributes { let c: String }, with
-	// ContentState { let e: Int; let z: Int? }. e is Unix seconds: the system
-	// decodes content-state with a default JSONDecoder [PUSH], whose Date is
-	// seconds since 2001, so the state must not declare e as a Date.
+	// (the push's "attributes-type" [PUSH]). Attributes carry {"c","a","o"}
+	// and content-state carries {"e","z","w"} (plan §5.3, §13.5). Older
+	// clients decoding only {c} and {e, z?} ignore unknown keys. e is Unix
+	// seconds: the system decodes content-state with a default JSONDecoder
+	// [PUSH], whose Date is seconds since 2001, so the state must not declare
+	// e as a Date.
 	AttributesType = "CountdownActivityAttributes"
+	// OriginPushed marks a Live Activity started by the server's push-to-start
+	// in attributes.o ("p" vs "l" for a local start; plan §13.4, §13.5).
+	OriginPushed = "p"
 	// AlertLocKey names the start alert's text in the app's strings
 	// ("Countdown"). UNVERIFIED that a push-to-start alert resolves a
 	// loc-key on iOS 27 (plan §9 P5); Apple's own start sample uses
@@ -217,8 +220,15 @@ func ParseChange(raw []byte) (Change, bool) {
 // The payloads. Member order is fixed by the structs.
 
 type state struct {
-	E int64 `json:"e"`           // the end, Unix seconds
-	Z int   `json:"z,omitempty"` // 1: zero was reached ("Now")
+	E int64 `json:"e"` // the end, Unix seconds (server time)
+	Z int   `json:"z"` // 0: running, 1: zero was reached ("Now"); always present
+	W int64 `json:"w"` // publisher's stamp, whole Unix seconds; equals aps.timestamp
+}
+
+type startAttributes struct {
+	C string `json:"c"` // countdownKey (§5.1)
+	A string `json:"a"` // recipient device's opaque per-install activity_tag (§5.3, §13.3)
+	O string `json:"o"` // origin: OriginPushed ("p") (§13.4, §13.5)
 }
 
 type locKey struct {
@@ -231,14 +241,14 @@ type alert struct {
 }
 
 type startAPS struct {
-	Timestamp      int64             `json:"timestamp"`
-	Event          string            `json:"event"`
-	ContentState   state             `json:"content-state"`
-	StaleDate      int64             `json:"stale-date"`
-	AttributesType string            `json:"attributes-type"`
-	Attributes     map[string]string `json:"attributes"`
-	Alert          alert             `json:"alert"`
-	Channel        string            `json:"input-push-channel"`
+	Timestamp      int64           `json:"timestamp"`
+	Event          string          `json:"event"`
+	ContentState   state           `json:"content-state"`
+	StaleDate      int64           `json:"stale-date"`
+	AttributesType string          `json:"attributes-type"`
+	Attributes     startAttributes `json:"attributes"`
+	Alert          alert           `json:"alert"`
+	Channel        string          `json:"input-push-channel"`
 }
 
 type channelAPS struct {
@@ -249,18 +259,23 @@ type channelAPS struct {
 	Dismissal    *int64 `json:"dismissal-date,omitempty"`
 }
 
-// StartPayload is the push-to-start [PUSH]: event "start", "attributes-type"
-// and "attributes" ({"c": key}), "content-state" ({"e": end}), "stale-date"
-// (the end), a required "alert" (loc-key, no "sound" key, so no sound is
-// asked for; whether iOS then plays its default is device check C3), and
-// "input-push-channel" (iOS 18) so later updates come on the channel.
-// "timestamp" is now, so the system shows the newest state [PUSH].
-func StartPayload(now time.Time, key string, end time.Time, channel string) []byte {
+// StartPayload is the push-to-start [PUSH]: event "start", "attributes-type",
+// "attributes" ({"c": key, "a": tag, "o": "p"}), "content-state"
+// ({"e": end, "z": 0, "w": now}), "stale-date" (the end), a required "alert"
+// (loc-key, no "sound" key, so no sound is asked for; whether iOS then plays
+// its default is device check C3), and "input-push-channel" (iOS 18) so later
+// updates come on the channel.
+//
+// Per docs/research/chat-timer-plan.md §13.4 (lines 1069-1077) and §13.5
+// (lines 1209-1215, 1236-1240), w is the publisher's publish time in whole
+// Unix seconds and aps.timestamp equals w in every push.
+func StartPayload(now time.Time, key, tag string, end time.Time, channel string) []byte {
+	ts := now.Unix()
 	b, _ := json.Marshal(struct {
 		APS startAPS `json:"aps"`
 	}{startAPS{
-		Timestamp: now.Unix(), Event: "start", ContentState: state{E: end.Unix()}, StaleDate: end.Unix(),
-		AttributesType: AttributesType, Attributes: map[string]string{"c": key},
+		Timestamp: ts, Event: "start", ContentState: state{E: end.Unix(), Z: 0, W: ts}, StaleDate: end.Unix(),
+		AttributesType: AttributesType, Attributes: startAttributes{C: key, A: tag, O: OriginPushed},
 		Alert:   alert{Title: locKey{AlertLocKey}, Body: locKey{AlertLocKey}},
 		Channel: channel,
 	}})
@@ -268,29 +283,35 @@ func StartPayload(now time.Time, key string, end time.Time, channel string) []by
 }
 
 // UpdatePayload is a channel update [PUSH]: event "update", "content-state"
-// {"e": end} (with "z": 1 at zero), "stale-date" the end. No alert (§5.3).
+// {"e": end, "z": 0|1, "w": now}, "stale-date" the end. No alert (§5.3).
+// Per docs/research/chat-timer-plan.md §13.4 (lines 1069-1077) and §13.5
+// (lines 1209-1215, 1236-1240), w and aps.timestamp are both now.Unix().
 func UpdatePayload(now, end time.Time, zero bool) []byte {
-	s := state{E: end.Unix()}
+	ts := now.Unix()
+	s := state{E: end.Unix(), W: ts}
 	if zero {
 		s.Z = 1
 	}
 	b, _ := json.Marshal(struct {
 		APS channelAPS `json:"aps"`
-	}{channelAPS{Timestamp: now.Unix(), Event: "update", ContentState: s, StaleDate: end.Unix()}})
+	}{channelAPS{Timestamp: ts, Event: "update", ContentState: s, StaleDate: end.Unix()}})
 	return b
 }
 
 // EndPayload is a channel end [PUSH]: event "end" with the final content
-// state and a "dismissal-date" of now, which removes it from the Lock
-// Screen at once ("provide a date ... that's in the past"). No alert.
+// state ({"e": end, "z": 0|1, "w": now}) and a "dismissal-date" of now,
+// which removes it from the Lock Screen at once ("provide a date ... that's
+// in the past"). No alert. Per docs/research/chat-timer-plan.md §13.4
+// (lines 1069-1077) and §13.5 (lines 1209-1215, 1236-1240), w and
+// aps.timestamp are both now.Unix().
 func EndPayload(now, end time.Time, zero bool) []byte {
-	s := state{E: end.Unix()}
+	ts := now.Unix()
+	s := state{E: end.Unix(), W: ts}
 	if zero {
 		s.Z = 1
 	}
-	d := now.Unix()
 	b, _ := json.Marshal(struct {
 		APS channelAPS `json:"aps"`
-	}{channelAPS{Timestamp: now.Unix(), Event: "end", ContentState: s, Dismissal: &d}})
+	}{channelAPS{Timestamp: ts, Event: "end", ContentState: s, Dismissal: &ts}})
 	return b
 }

@@ -20,8 +20,19 @@ import (
 	"plainbrowser.com/server/internal/protocol"
 )
 
+// activityTag is the opaque per-device activity_tag used by registerActivity
+// for a given fill byte (22 unpadded base64url chars of 16 bytes).
+func activityTag(fill byte) string {
+	raw := make([]byte, 16)
+	for i := range raw {
+		raw[i] = fill + 0x80
+	}
+	return b(raw)
+}
+
 // registerActivity registers a push token (fill) and, unless activity is
-// "-", an activity token (fill+0x40) in env. It returns the activity token.
+// false, an activity token (fill+0x40) and its per-device activity_tag in env.
+// It returns the activity token.
 func (e *env) registerActivity(token string, fill byte, env string, activity any) string {
 	e.t.Helper()
 	raw := make([]byte, 32)
@@ -38,9 +49,11 @@ func (e *env) registerActivity(token string, fill byte, env string, activity any
 	case bool:
 		if v {
 			body["activity_token"] = hexAct
+			body["activity_tag"] = e.secret(activityTag(fill))
 		}
 	case string:
 		body["activity_token"] = v
+		body["activity_tag"] = e.secret(activityTag(fill))
 	}
 	e.want(e.call("PUT", "/v1/devices/me/push", token, body), 204, "")
 	return hexAct
@@ -217,7 +230,7 @@ func TestCountdownFanOut(t *testing.T) {
 		n.Priority != 10 || !n.Expiration.Equal(end) || n.CollapseID != "" {
 		t.Fatalf("headers %+v", n)
 	}
-	want := string(countdowns.StartPayload(e.clock.Now(), key, end, ch))
+	want := string(countdowns.StartPayload(e.clock.Now(), key, activityTag(0x20), end, ch))
 	if string(n.Payload) != want {
 		t.Fatalf("payload\n%s\n%s", n.Payload, want)
 	}
@@ -769,7 +782,7 @@ func TestCountdownStoredFieldsInventory(t *testing.T) {
 		"countdown_usage.channel_calls", "countdown_usage.skipped",
 		"countdowns.key", "countdowns.conversation_id", "countdowns.sender", "countdowns.seq", "countdowns.at", "countdowns.duration_s",
 		"countdowns.extensions", "countdowns.ends_at", "countdowns.state", "countdowns.pushes", "countdowns.expires_at",
-		"devices.activity_token", "devices.activity_token_at",
+		"devices.activity_token", "devices.activity_token_at", "devices.activity_tag",
 		"sent_bundles.countdown",
 	}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
@@ -806,7 +819,7 @@ func TestCountdownNoTokensInLogs(t *testing.T) {
 	c.change(ana, atok, map[string]any{"key": key, "cancel": true})
 	e.cdRun()
 	logs := e.logs.String()
-	for _, s := range []string{key, act, ana.account.String(), ben.account.String()} {
+	for _, s := range []string{key, act, activityTag(0x20), ana.account.String(), ben.account.String()} {
 		if strings.Contains(logs, s) {
 			t.Fatalf("the log holds %q", s)
 		}

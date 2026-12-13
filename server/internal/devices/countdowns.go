@@ -243,8 +243,9 @@ func (s *Service) applyCountdown(ctx context.Context, tx pgx.Tx, c *conversation
 		rows, err := tx.Query(ctx, `SELECT d.device_id FROM devices d JOIN accounts a ON a.id = d.account_id
 			WHERE d.device_id = ANY($1) AND d.in_list AND d.signed_out_at IS NULL AND a.banned_at IS NULL
 			  AND d.activity_token IS NOT NULL AND d.push_environment IS NOT NULL
+			  AND EXISTS (SELECT 1 FROM conversation_members m WHERE m.conversation_id = $4 AND m.account_id = d.account_id AND m.state = 'accepted')
 			  AND (SELECT count(*) FROM countdown_device_starts t WHERE t.device_id = d.device_id AND t.at > $2) < $3
-			ORDER BY d.device_id`, candidates, now.Add(-time.Hour), countdowns.DeviceStartsPerHour)
+			ORDER BY d.device_id`, candidates, now.Add(-time.Hour), countdowns.DeviceStartsPerHour, c.ID)
 		if err != nil {
 			return nil, "", err
 		}
@@ -621,6 +622,7 @@ func (s *Service) countPushes(ctx context.Context, key *string, column string, n
 type startTarget struct {
 	device ids.ID
 	token  string
+	tag    string
 	env    string
 }
 
@@ -725,6 +727,11 @@ func (s *Service) storeChannel(ctx context.Context, row int64, env, id string, n
 // Each target is claimed before its push, so two workers never alert one
 // phone twice; a phone whose push got no answer is not tried again (an
 // alert at most once).
+//
+// Target outcomes: 'sending' (in flight), 'sent', 'retry', 'no_token',
+// 'no_tag' (activity_token set without activity_tag: a card without "a"
+// would be ended at once, plan §13.4 row 8a, so no push is sent),
+// 'ineligible', 'token_gone', 'no_answer', 'invalid', 'rejected:<reason>'.
 func (s *Service) runCountdownStart(ctx context.Context, j countdownJob) error {
 	now := s.now()
 	key := *j.Key
@@ -747,7 +754,7 @@ func (s *Service) runCountdownStart(ctx context.Context, j countdownJob) error {
 	// Who may still get it is asked again now, as a message's push would be:
 	// a ban, a block either way, a leave or a mute since the bundle was taken
 	// (a retry can come minutes later) means no card.
-	rows, err := s.Pool.Query(ctx, `SELECT t.device_id, coalesce(d.activity_token, ''), coalesce(d.push_environment, ''),
+	rows, err := s.Pool.Query(ctx, `SELECT t.device_id, coalesce(d.activity_token, ''), coalesce(d.activity_tag, ''), coalesce(d.push_environment, ''),
 			a.banned_at IS NULL AND NOT `+blockedBetweenSQL("d.account_id", "c.sender")+`
 			  AND EXISTS (SELECT 1 FROM conversation_members m WHERE m.conversation_id = c.conversation_id AND m.account_id = d.account_id
 			    AND m.state = 'accepted' AND (m.muted_until IS NULL OR m.muted_until <= $2))
@@ -769,14 +776,14 @@ func (s *Service) runCountdownStart(ctx context.Context, j countdownJob) error {
 	var targets []startTarget
 	var ineligible []ids.ID
 	var dev ids.ID
-	var tok, env string
+	var tok, tag, env string
 	var eligible bool
-	if _, err := pgx.ForEachRow(rows, []any{&dev, &tok, &env, &eligible}, func() error {
+	if _, err := pgx.ForEachRow(rows, []any{&dev, &tok, &tag, &env, &eligible}, func() error {
 		if !eligible {
 			ineligible = append(ineligible, dev)
 			return nil
 		}
-		targets = append(targets, startTarget{device: dev, token: tok, env: env})
+		targets = append(targets, startTarget{device: dev, token: tok, tag: tag, env: env})
 		return nil
 	}); err != nil {
 		return err
@@ -794,6 +801,12 @@ func (s *Service) runCountdownStart(ctx context.Context, j countdownJob) error {
 	for _, t := range targets {
 		if t.token == "" || (t.env != string(apns.Sandbox) && t.env != string(apns.Production)) {
 			errs = errors.Join(errs, setOutcome(t.device, "no_token", false))
+			continue
+		}
+		if t.tag == "" {
+			// A card without attributes.a would be ended by the phone at once
+			// (plan §13.4 row 8a), so sending the alert would be wasted.
+			errs = errors.Join(errs, setOutcome(t.device, "no_tag", false))
 			continue
 		}
 		byEnv[t.env] = append(byEnv[t.env], t)
@@ -837,7 +850,7 @@ func (s *Service) runCountdownStart(ctx context.Context, j countdownJob) error {
 			defer wg.Done()
 			defer func() { <-sem }()
 			n := apns.Notification{Token: t.token, Topic: s.PushTopic + ".push-type.liveactivity", PushType: "liveactivity", Priority: 10,
-				Expiration: end, Payload: countdowns.StartPayload(now, key, end, channels[t.env])}
+				Expiration: end, Payload: countdowns.StartPayload(now, key, t.tag, end, channels[t.env])}
 			res, sendErr := s.Push.Send(ctx, apns.Environment(t.env), n)
 			var err error
 			ctx := context.WithoutCancel(ctx)
@@ -859,8 +872,8 @@ func (s *Service) runCountdownStart(ctx context.Context, j countdownJob) error {
 				retry = true
 				mu.Unlock()
 			case res.TokenGone():
-				// Only the activity token, and only if it is still the one that failed (S16).
-				if _, e := s.Pool.Exec(ctx, `UPDATE devices SET activity_token = NULL, activity_token_at = NULL
+				// Only the activity token and tag, and only if the token is still the one that failed (S16).
+				if _, e := s.Pool.Exec(ctx, `UPDATE devices SET activity_token = NULL, activity_token_at = NULL, activity_tag = NULL
 					WHERE device_id = $1 AND activity_token = $2`, t.device, t.token); e != nil {
 					err = e
 				} else {

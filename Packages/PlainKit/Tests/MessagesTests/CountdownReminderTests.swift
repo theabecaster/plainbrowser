@@ -193,6 +193,7 @@ import Testing
             "Messages/Countdowns/CountdownEffectsTypes.swift", "Messages/Countdowns/CountdownEffects.swift",
             "Messages/Countdowns/CountdownEffectPorts.swift", "Messages/Countdowns/SystemNotificationCenter.swift",
             "Messages/Countdowns/CountdownEffectLock.swift", "Messages/Countdowns/CountdownEffectsRunner.swift",
+            "Messages/Countdowns/CountdownAccountTag.swift",
             "../../../Plain/SystemActivityKit.swift",
         ]
         for file in files {

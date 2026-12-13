@@ -67,33 +67,95 @@ func TestMemberShapes(t *testing.T) {
 	}
 }
 
-// The payloads, member by member ([PUSH]).
+// The payloads, member by member ([PUSH]; plan §5.3, §13.4, §13.5).
+// Golden JSON pins exact key sets, z always present (0 or 1), w == aps.timestamp,
+// and attributes {"c","a","o"} with o = "p".
 func TestPayloads(t *testing.T) {
 	now := time.Unix(1796400000, 0)
 	end := now.Add(20 * time.Minute)
-	got := string(StartPayload(now, "2IjN394M6ZDurAcUIrF4gA", end, "dHN0LXNyY2gtY2hubA=="))
-	want := `{"aps":{"timestamp":1796400000,"event":"start","content-state":{"e":1796401200},"stale-date":1796401200,` +
-		`"attributes-type":"CountdownActivityAttributes","attributes":{"c":"2IjN394M6ZDurAcUIrF4gA"},` +
-		`"alert":{"title":{"loc-key":"COUNTDOWN"},"body":{"loc-key":"COUNTDOWN"}},"input-push-channel":"dHN0LXNyY2gtY2hubA=="}}`
-	if got != want {
-		t.Fatalf("start\n%s\n%s", got, want)
+	const (
+		key     = "2IjN394M6ZDurAcUIrF4gA"
+		tag     = "acctTag_0123456789abcd"
+		channel = "dHN0LXNyY2gtY2hubA=="
+	)
+	cases := []struct {
+		name      string
+		got       []byte
+		want      string
+		wantZ     float64
+		wantStart bool
+	}{
+		{
+			name: "start",
+			got:  StartPayload(now, key, tag, end, channel),
+			want: `{"aps":{"timestamp":1796400000,"event":"start","content-state":{"e":1796401200,"z":0,"w":1796400000},"stale-date":1796401200,` +
+				`"attributes-type":"CountdownActivityAttributes","attributes":{"c":"2IjN394M6ZDurAcUIrF4gA","a":"acctTag_0123456789abcd","o":"p"},` +
+				`"alert":{"title":{"loc-key":"COUNTDOWN"},"body":{"loc-key":"COUNTDOWN"}},"input-push-channel":"dHN0LXNyY2gtY2hubA=="}}`,
+			wantZ:     0,
+			wantStart: true,
+		},
+		{
+			name:  "update_running",
+			got:   UpdatePayload(now, end, false),
+			want:  `{"aps":{"timestamp":1796400000,"event":"update","content-state":{"e":1796401200,"z":0,"w":1796400000},"stale-date":1796401200}}`,
+			wantZ: 0,
+		},
+		{
+			name:  "update_zero",
+			got:   UpdatePayload(now, end, true),
+			want:  `{"aps":{"timestamp":1796400000,"event":"update","content-state":{"e":1796401200,"z":1,"w":1796400000},"stale-date":1796401200}}`,
+			wantZ: 1,
+		},
+		{
+			name:  "end_cancelled",
+			got:   EndPayload(now, end, false),
+			want:  `{"aps":{"timestamp":1796400000,"event":"end","content-state":{"e":1796401200,"z":0,"w":1796400000},"dismissal-date":1796400000}}`,
+			wantZ: 0,
+		},
+		{
+			name:  "end_zero",
+			got:   EndPayload(now, end, true),
+			want:  `{"aps":{"timestamp":1796400000,"event":"end","content-state":{"e":1796401200,"z":1,"w":1796400000},"dismissal-date":1796400000}}`,
+			wantZ: 1,
+		},
 	}
-	if got := string(UpdatePayload(now, end, false)); got != `{"aps":{"timestamp":1796400000,"event":"update","content-state":{"e":1796401200},"stale-date":1796401200}}` {
-		t.Fatalf("update %s", got)
-	}
-	if got := string(UpdatePayload(now, end, true)); got != `{"aps":{"timestamp":1796400000,"event":"update","content-state":{"e":1796401200,"z":1},"stale-date":1796401200}}` {
-		t.Fatalf("zero %s", got)
-	}
-	if got := string(EndPayload(now, end, true)); got != `{"aps":{"timestamp":1796400000,"event":"end","content-state":{"e":1796401200,"z":1},"dismissal-date":1796400000}}` {
-		t.Fatalf("end %s", got)
-	}
-	var v map[string]any
-	if json.Unmarshal([]byte(got), &v) != nil || len(got) > 4096 {
-		t.Fatal("payload")
-	}
-	// No sound key anywhere: the start asks for no sound (C3 checks what iOS does).
-	if json.Valid([]byte(want)) == false || contains(want, "sound") {
-		t.Fatal("sound")
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if string(tc.got) != tc.want {
+				t.Fatalf("got\n%s\nwant\n%s", tc.got, tc.want)
+			}
+			if len(tc.got) > 4096 {
+				t.Fatalf("oversized payload: %d", len(tc.got))
+			}
+			var top map[string]any
+			if err := json.Unmarshal(tc.got, &top); err != nil {
+				t.Fatal(err)
+			}
+			aps := top["aps"].(map[string]any)
+			cs := aps["content-state"].(map[string]any)
+			if len(cs) != 3 {
+				t.Fatalf("content-state keys: %v", cs)
+			}
+			if _, ok := cs["e"]; !ok {
+				t.Fatal("missing e")
+			}
+			if z, ok := cs["z"].(float64); !ok || z != tc.wantZ {
+				t.Fatalf("z = %#v, want %v", cs["z"], tc.wantZ)
+			}
+			if w, ok := cs["w"].(float64); !ok || w != aps["timestamp"].(float64) {
+				t.Fatalf("w = %#v, timestamp = %#v", cs["w"], aps["timestamp"])
+			}
+			if tc.wantStart {
+				attrs := aps["attributes"].(map[string]any)
+				if len(attrs) != 3 || attrs["c"] != key || attrs["a"] != tag || attrs["o"] != OriginPushed {
+					t.Fatalf("attributes = %#v", attrs)
+				}
+				// No sound key anywhere: the start asks for no sound (C3 checks what iOS does).
+				if contains(string(tc.got), "sound") {
+					t.Fatal("unexpected sound key")
+				}
+			}
+		})
 	}
 }
 

@@ -1330,6 +1330,39 @@ extension MessagesEngine {
         if let pushToken { await registerPushToken(pushToken.token, sandbox: pushToken.sandbox) }
     }
 
+    /// Resolves the `(activity_token, activity_tag)` pair for `PUT /v1/devices/me/push` (plan §5.3,
+    /// §13.3; lead ruling 2026-12-13):
+    /// - `activityToken == nil` sends neither field (leaves stored server values untouched).
+    /// - `activityToken == .clear` sends `.clear` for both.
+    /// - `activityToken == .set` computes the per-install `accountTag` using `CountdownAccountTag`
+    ///   (creating `.countdownTagKey` when `ensureSecret` is true, or reading only when false). If
+    ///   the secret cannot be read or is not 32 bytes, fails closed by sending neither field
+    ///   (`(nil, nil)` — never `.clear`, never crashes) so stored server values stay untouched.
+    ///
+    /// Step D's card start and reminder IDs must use `CountdownAccountTag`'s same SecretStore
+    /// helpers and fail closed the same way (start no card, arm no reminder).
+    func resolvedActivityRegistration(ensureSecret: Bool) -> (
+        token: Wire.PushRegistration.ActivityToken?,
+        tag: Wire.PushRegistration.ActivityToken?,
+        failedClosed: Bool
+    ) {
+        switch activityToken {
+        case nil:
+            return (nil, nil, false)
+        case .clear:
+            return (.clear, .clear, false)
+        case .set(let hex):
+            guard let account = own?.account ?? session.flatMap({ ID16(uuidString: $0.accountID) }) else {
+                return (nil, nil, true)
+            }
+            let tag = ensureSecret
+                ? CountdownAccountTag.make(account: account, ensuringIn: config.secrets)
+                : CountdownAccountTag.make(account: account, readingFrom: config.secrets)
+            guard let tag else { return (nil, nil, true) }
+            return (.set(hex), .set(tag), false)
+        }
+    }
+
     func registerPushToken(_ pushToken: Data, sandbox: Bool) async {
         self.pushToken = (pushToken, sandbox)
         guard session?.enrolled == true, let token else { return }
@@ -1349,13 +1382,14 @@ extension MessagesEngine {
                 Task { await self.registerPushToken(latest.token, sandbox: latest.sandbox) }
             }
         }
-        let key = pushKey(pushToken, sandbox: sandbox)
+        let activity = resolvedActivityRegistration(ensureSecret: true)
+        let key = activity.failedClosed ? nil : pushKey(pushToken, sandbox: sandbox, activityToken: activity.token, activityTag: activity.tag)
         do {
             try await api.run(
                 "PUT", "/v1/devices/me/push", token: token,
                 body: Wire.PushRegistration(
                     token: Hex.encode(pushToken), environment: sandbox ? .sandbox : .production, pushSecret: secret, filtering: false,
-                    activityToken: activityToken
+                    activityToken: activity.token, activityTag: activity.tag
                 )
             )
             pushSentKey = key

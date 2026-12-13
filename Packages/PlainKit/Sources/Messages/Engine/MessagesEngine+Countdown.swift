@@ -680,6 +680,12 @@ public enum CountdownChoices {
     /// A system call that fails is tried again at most this many times in one countdown pass, so a
     /// lasting iOS error never spins the pass; the next trigger tries again.
     public static let maxOpFailuresPerPass = 3
+    /// Byte length of the truncated keyed digest used for `accountTag` (22 base64url characters,
+    /// well within the server's 64-character limit; chat-timer-plan §5.3, §13.3, l2-design-plan).
+    public static let accountTagBytes = 16
+    /// Domain-separation prefix prepended to the account ID when computing `accountTag` with the
+    /// per-install `.countdownTagKey` secret (§13.3; lead ruling 2026-12-13).
+    public static let accountTagDomain = "plain.countdown.account-tag.v1"
 }
 
 /// Once-only records that outlive a sign-out (§14.8 R29): consumed reminders and dismissed cards

@@ -595,13 +595,18 @@ import Testing
     /// Sign-out removes the store's data, the session and the device's keys; the account key stays.
     @Test func signOutErasesTheDevice() async throws {
         let pair = try await Pair.make()
+        _ = try PushSecret.ensure(in: pair.ana.secrets)
+        _ = try CountdownTagKey.ensure(in: pair.ana.secrets)
         _ = await pair.ana.send("gone soon", in: pair.conversation)
         try await eventually("sent") { await pair.ana.item("gone soon", in: pair.conversation)?.delivery ?? .sending >= .sent }
-        let account = try #require(ID16(uuidString: await pair.ana.accountID))
+        let accountStr = await pair.ana.accountID
+        let account = try #require(ID16(uuidString: accountStr))
         try await pair.ana.engine.signOut()
         try await eventually("signed out") { await pair.ana.probe.account == .signedOut }
         try await eventually("lists emptied") { await pair.ana.probe.conversations.isEmpty }
         #expect(try pair.ana.secrets.read(.session) == nil)
+        #expect(try pair.ana.secrets.read(.pushSecret) == nil)
+        #expect(try pair.ana.secrets.read(.countdownTagKey) == nil)
         #expect(try pair.ana.secrets.deviceKey() == nil)
         #expect(try pair.ana.secrets.prekeyIDs().isEmpty)
         #expect(try pair.ana.secrets.accountKey(account) != nil)

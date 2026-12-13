@@ -26,7 +26,26 @@ import (
 const (
 	idemLife          = 24 * time.Hour
 	handleLookupLimit = 60
+	// activityTagMinLen and activityTagMaxLen bound PUT /v1/devices/me/push's
+	// opaque activity_tag (docs/research/chat-timer-plan.md §5.3, §13.3).
+	activityTagMinLen = 1
+	activityTagMaxLen = 64
 )
+
+// validActivityTag reports whether s is 1..64 bytes of base64url or hex
+// ([A-Za-z0-9_-]), the opaque accountTag shape sent with PUT /v1/devices/me/push.
+func validActivityTag(s string) bool {
+	if len(s) < activityTagMinLen || len(s) > activityTagMaxLen {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-') {
+			return false
+		}
+	}
+	return true
+}
 
 // idempotent runs op under an Idempotency-Key (wire §3). The key's row is
 // written in the same transaction as the effect, with the answer, so a
@@ -561,6 +580,10 @@ func (s *Service) HandlePrekeys(w http.ResponseWriter, r *http.Request) error {
 // activity_token (countdowns tier B, plan §5.3, S16, S17) is the Live
 // Activities push-to-start token, hex: absent keeps the stored one, JSON
 // null clears it, a string sets it. It follows the device's environment.
+// activity_tag (plan §5.3, §13.3; lead ruling 2026-12-13) is the install's
+// opaque per-device tag (1..64 bytes of [A-Za-z0-9_-]) with the same three
+// states; clearing activity_token (explicitly or via an environment change)
+// clears it too.
 func (s *Service) HandlePutPush(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
 	sess, err := s.Auth.Authenticate(ctx, r, auth.NeedBound)
@@ -585,9 +608,10 @@ func (s *Service) HandlePutPush(w http.ResponseWriter, r *http.Request) error {
 		return httpx.ErrMalformed
 	}
 	token := hex.EncodeToString(raw)
-	// The activity token: three states. A value of the wrong shape is
-	// malformed, as the push token's is.
+	// The activity token and tag: three states each. A value of the wrong
+	// shape is malformed, as the push token's is.
 	activity, setActivity, clearActivity := "", false, false
+	activityTag, setTag, clearTag := "", false, false
 	var top map[string]json.RawMessage
 	if err := json.Unmarshal(body, &top); err != nil {
 		return httpx.ErrMalformed
@@ -607,6 +631,17 @@ func (s *Service) HandlePutPush(w http.ResponseWriter, r *http.Request) error {
 			activity, setActivity = hex.EncodeToString(a), true
 		}
 	}
+	if v, ok := top["activity_tag"]; ok {
+		if string(bytes.TrimSpace(v)) == "null" {
+			clearTag = true
+		} else {
+			var t string
+			if json.Unmarshal(v, &t) != nil || !validActivityTag(t) {
+				return httpx.ErrMalformed
+			}
+			activityTag, setTag = t, true
+		}
+	}
 	err = db.Tx(ctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
 		// Two devices registering one token at once take turns, so the
 		// second one's cleanup sees the first one's row.
@@ -623,11 +658,12 @@ func (s *Service) HandlePutPush(w http.ResponseWriter, r *http.Request) error {
 		now := s.now()
 		tag, err := tx.Exec(ctx, `UPDATE devices SET push_token = $2, push_environment = $3, push_secret = $4, push_filtering = $5,
 				activity_token = CASE WHEN $8 THEN $9 WHEN $10 OR push_environment IS DISTINCT FROM $3 THEN NULL ELSE activity_token END,
-				activity_token_at = CASE WHEN $8 THEN $7 WHEN $10 OR push_environment IS DISTINCT FROM $3 THEN NULL ELSE activity_token_at END
+				activity_token_at = CASE WHEN $8 THEN $7 WHEN $10 OR push_environment IS DISTINCT FROM $3 THEN NULL ELSE activity_token_at END,
+				activity_tag = CASE WHEN $10 OR (NOT $8 AND push_environment IS DISTINCT FROM $3) THEN NULL WHEN $11 THEN $12 WHEN $13 THEN NULL ELSE activity_tag END
 			WHERE device_id = $1 AND in_list AND signed_out_at IS NULL
 			  AND EXISTS (SELECT 1 FROM sessions WHERE id = $6 AND device_id = $1 AND expires_at > $7)`,
 			*sess.Device, token, req.Environment, []byte(req.PushSecret), req.Filtering, sess.ID, now,
-			setActivity, activity, clearActivity)
+			setActivity, activity, clearActivity, setTag, activityTag, clearTag)
 		if err != nil {
 			return err
 		}
@@ -638,14 +674,14 @@ func (s *Service) HandlePutPush(w http.ResponseWriter, r *http.Request) error {
 		// a device row that still holds it (another account signed in on this
 		// phone before, and its sign-out never reached the server) loses it,
 		// and that account's messages stop alerting this phone. Its activity
-		// token is the same install's, so it goes too.
+		// token and tag are the same install's, so they go too.
 		_, err = tx.Exec(ctx, `UPDATE devices SET push_token = NULL, push_environment = NULL, push_secret = NULL, push_filtering = false,
-				activity_token = NULL, activity_token_at = NULL
+				activity_token = NULL, activity_token_at = NULL, activity_tag = NULL
 			WHERE push_token = $2 AND device_id <> $1`, *sess.Device, token)
 		if err != nil || !setActivity {
 			return err
 		}
-		_, err = tx.Exec(ctx, `UPDATE devices SET activity_token = NULL, activity_token_at = NULL WHERE activity_token = $2 AND device_id <> $1`,
+		_, err = tx.Exec(ctx, `UPDATE devices SET activity_token = NULL, activity_token_at = NULL, activity_tag = NULL WHERE activity_token = $2 AND device_id <> $1`,
 			*sess.Device, activity)
 		return err
 	})
@@ -656,15 +692,15 @@ func (s *Service) HandlePutPush(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
-// HandleDeletePush is DELETE /v1/devices/me/push. The activity token goes
-// with the push token.
+// HandleDeletePush is DELETE /v1/devices/me/push. The activity token and tag
+// go with the push token.
 func (s *Service) HandleDeletePush(w http.ResponseWriter, r *http.Request) error {
 	sess, err := s.Auth.Authenticate(r.Context(), r, auth.NeedBound)
 	if err != nil {
 		return err
 	}
 	if _, err := s.Pool.Exec(r.Context(), `UPDATE devices SET push_token = NULL, push_environment = NULL, push_secret = NULL, push_filtering = false,
-		activity_token = NULL, activity_token_at = NULL WHERE device_id = $1`, *sess.Device); err != nil {
+		activity_token = NULL, activity_token_at = NULL, activity_tag = NULL WHERE device_id = $1`, *sess.Device); err != nil {
 		return err
 	}
 	w.WriteHeader(http.StatusNoContent)

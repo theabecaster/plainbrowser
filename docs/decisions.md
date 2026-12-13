@@ -15445,6 +15445,23 @@ edge-case table with its three review rounds: docs/research/chat-timer-plan.md.
     left (iOS may start it before Plain runs) is ended at the next launch or wake, rule 13.4#8left,
     instead of waiting for a read under row 8. A user who left never keeps a live card for that
     chat.
+- **Countdown account tag: keyed per install (lead, 2026-12-13).**
+  - **Chosen:** `accountTag` is `base64url(HMAC-SHA256(key: secret, message: accountTagDomain || accountID)[0..<16])`,
+    keyed by a 32-byte random per-install secret (`SecretItem.countdownTagKey`, account
+    `"countdown-tag-key"`) in the shared Keychain group (readable by `PlainNotifications`),
+    `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`, never synced. The app creates it once
+    (`CountdownTagKey.ensure(in:)`); extensions only read (`CountdownTagKey.read(from:)`) and never
+    create.
+  - **Reason:** `attributes.a` rides in plaintext inside every APNs push-to-start payload, so an
+    unkeyed or account-wide tag would let Apple link an account's devices across installs.
+  - **Server and lifecycle:** the server stores `activity_tag` per device row only
+    (`devices.activity_tag`, no account-level copy) and never logs it. Sign Out erases
+    `.countdownTagKey` with the other device items (`deleteDeviceItems()`), so a new sign-in creates
+    a fresh secret and a new tag.
+  - **Fail closed:** whenever `.countdownTagKey` is missing, unreadable, or not 32 bytes, Plain
+    omits both `activity_token` and `activity_tag` from `PUT /v1/devices/me/push` (leaving stored
+    server values untouched, never sending `null`/`.clear`), starts no Live Activity card, arms no
+    reminder, and never crashes.
 
 ## Share sheet: a card sized to its content (owner, 2026-12-09, share-sheet-design)
 

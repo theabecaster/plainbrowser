@@ -130,20 +130,30 @@ Auth §4A owns the rules. The wire:
 | `GET /v1/accounts/{account_id}/devices` | — | 200, below. 404 `not_found` |
 | `GET /v1/accounts/{account_id}/devices/history?after=v&limit=n` | — | 200 `{"lists": [{"dl", "sig"}]}`: lists with version > `v`, ascending, `limit` ≤ 100 (default 100). Includes lists signed by retired keys (protocol §5, §10) |
 | `POST /v1/devices/me/prekeys` | `prekeys` [{`pk`, `sig`}], 1 to 10 | 200 `{"windows_ahead": n}`. A prekey identical to a stored one is a no-op; a different one overlapping a stored window is 400 `bad_window` |
-| `PUT /v1/devices/me/push` | `token` (hex), `environment` (`sandbox`, `production`: the APNs host of the profile the build was signed with, read by the app from that profile, not from its build configuration), `push_secret`, `filtering` (bool), optional `activity_token` (countdowns, §5 "Countdowns") | 204. A token names one install: any other device row holding the same token loses it (and its activity token) in the same transaction |
-| `DELETE /v1/devices/me/push` | — | 204. The activity token goes with the push token |
+| `PUT /v1/devices/me/push` | `token` (hex), `environment` (`sandbox`, `production`: the APNs host of the profile the build was signed with, read by the app from that profile, not from its build configuration), `push_secret`, `filtering` (bool), optional `activity_token` and `activity_tag` (countdowns, §5 "Countdowns") | 204. A token names one install: any other device row holding the same token loses it (and its activity token and tag) in the same transaction |
+| `DELETE /v1/devices/me/push` | — | 204. The activity token and tag go with the push token |
 | `GET /v1/handles/{handle}` | — | 200 `{"account_id", "handle"}`; 404 `not_found`. Exact match only. 60 lookups an hour per account |
 
-**`activity_token`** (countdowns tier B, plan `docs/research/chat-timer-plan.md` §5.3): the Live
-Activities push-to-start token from `Activity<CountdownActivityAttributes>.pushToStartTokenUpdates`,
-lowercase or uppercase hex of 16 to 100 bytes (200 hex characters, what the push client sends). Three states: **absent** keeps the stored one (old
-builds, plain token refreshes), **`null`** clears it (Live Activities turned off, Don't Allow), a
-**string** sets it. Another shape is 400 `malformed`. It follows the device's `environment` (no
-environment of its own) and goes whenever the push token goes: `DELETE`, sign-out, removal, the
-restore step, an APNs 410 on the alert token. Another device row holding the same activity token
-loses it. An APNs 410 (or `BadDeviceToken`, `DeviceTokenNotForTopic`) on a push-to-start clears
-only `activity_token`, and only if the stored one is still the one that failed. The app sends it at
-every `pushToStartTokenUpdates` yield, at sign-in and at device registration.
+**`activity_token` and `activity_tag`** (countdowns tier B, plan `docs/research/chat-timer-plan.md`
+§5.3, §13.3): `activity_token` is the Live Activities push-to-start token from
+`Activity<CountdownActivityAttributes>.pushToStartTokenUpdates`, lowercase or uppercase hex of 16 to
+100 bytes (200 hex characters, what the push client sends). `activity_tag` is the device's opaque
+per-install `accountTag` (1 to 64 characters of `[A-Za-z0-9_-]`, computed as a truncated HMAC of the
+signed-in account ID under a 32-byte per-install Keychain secret so two devices of one account carry
+distinct tags and cannot be linked through APNs), stored per device row only (`devices.activity_tag`),
+never logged, and copied into that device's push-to-start `attributes` as `"a"`. Both have three
+states: **absent** keeps the stored value (old builds, plain token refreshes, or an unreadable
+install secret failing closed), **`null`** clears it (Live Activities turned off, Don't Allow), a
+**string** sets it. Another shape is 400 `malformed`. `activity_token` follows the device's
+`environment` (no environment of its own); `activity_tag` goes whenever `activity_token` goes:
+`activity_token: null`, an `environment` change that clears `activity_token`, `DELETE`, sign-out,
+removal, the restore step, an APNs 410 on either token, or another device row taking over the push
+token or activity token. An APNs 410 (or `BadDeviceToken`, `DeviceTokenNotForTopic`) on a
+push-to-start clears only `activity_token` and `activity_tag`, and only if the stored token is still
+the one that failed. A target with an `activity_token` and no `activity_tag` is skipped with outcome
+`no_tag` and gets no push. The app sends both at every `pushToStartTokenUpdates` yield, at sign-in
+and at device registration (omitting both if the per-install secret cannot be read, leaving stored
+values untouched); Sign Out erases the install secret so a new sign-in registers a new tag.
 
 `GET /v1/accounts/{account_id}/devices` answers:
 
@@ -1064,15 +1074,17 @@ alerts; 0 otherwise), `apns-topic` (the environment's bundle id).
 
 **Countdown pushes** (tier B, §5 "Countdowns"; Apple pages read 2026-12-09, cited in
 `server/internal/countdowns` and `server/internal/apns`). Nothing in them is user content: `c` is
-the countdown key, `e` its end.
+the countdown key, `a` the recipient account's opaque `activity_tag`, `o` the origin (`"p"` for
+pushed), `e` the end (server Unix seconds), `z` zero reached (`0` or `1`, always present), and `w`
+the publish stamp in whole Unix seconds (`w == aps.timestamp` on every push).
 
 | Push | Where | Headers | `aps` |
 |---|---|---|---|
-| Push-to-start, one per target device | `/3/device/<activity_token>` on the device's environment | `apns-push-type: liveactivity`, `apns-topic: <bundle id>.push-type.liveactivity`, `apns-priority: 10`, `apns-expiration`: the end (an offline phone never starts one that is over) | `timestamp` (now), `event: "start"`, `content-state` `{"e": <end, Unix s>}`, `stale-date` (the end), `attributes-type: "CountdownActivityAttributes"`, `attributes` `{"c": <key>}`, `alert` `{"title": {"loc-key": "COUNTDOWN"}, "body": {"loc-key": "COUNTDOWN"}}` (no `sound`), `input-push-channel`: the channel |
+| Push-to-start, one per target device | `/3/device/<activity_token>` on the device's environment | `apns-push-type: liveactivity`, `apns-topic: <bundle id>.push-type.liveactivity`, `apns-priority: 10`, `apns-expiration`: the end (an offline phone never starts one that is over) | `timestamp` (`w`, now), `event: "start"`, `content-state` `{"e": <end, Unix s>, "z": 0, "w": <now, Unix s>}`, `stale-date` (the end), `attributes-type: "CountdownActivityAttributes"`, `attributes` `{"c": <key>, "a": <activity_tag>, "o": "p"}`, `alert` `{"title": {"loc-key": "COUNTDOWN"}, "body": {"loc-key": "COUNTDOWN"}}` (no `sound`), `input-push-channel`: the channel |
 | Channel create, once per countdown and environment used | `POST /1/apps/<bundle id>/channels` on `api-manage-broadcast[.sandbox].push.apple.com` (2196 production, 2195 sandbox) | provider token | body `{"message-storage-policy": 1, "push-type": "LiveActivity"}`; 201 with `apns-channel-id` |
-| +5 Min | `POST /4/broadcasts/apps/<bundle id>` on the device push host (UNVERIFIED host, see `apns.go`) | `apns-channel-id`, `apns-push-type: liveactivity`, `apns-priority: 10`, `apns-expiration`: the start + 8 h | `event: "update"`, `content-state` `{"e": <new end>}`, `stale-date` |
-| Zero | same, at the end (moved by each +5; dropped at cancel, replacement, unsend, account deletion) | same | `event: "update"`, `content-state` `{"e": <end>, "z": 1}` (drawn "Now") |
-| End | same, 15 min after zero, or at once after a cancel, replacement or unsend | same | `event: "end"`, `content-state` (`"z": 1` only when zero was reached), `dismissal-date`: now |
+| +5 Min | `POST /4/broadcasts/apps/<bundle id>` on the device push host (UNVERIFIED host, see `apns.go`) | `apns-channel-id`, `apns-push-type: liveactivity`, `apns-priority: 10`, `apns-expiration`: the start + 8 h | `timestamp` (`w`, now), `event: "update"`, `content-state` `{"e": <new end>, "z": 0, "w": <now>}`, `stale-date` |
+| Zero | same, at the end (moved by each +5; dropped at cancel, replacement, unsend, account deletion) | same | `timestamp` (`w`, now), `event: "update"`, `content-state` `{"e": <end>, "z": 1, "w": <now>}` (drawn "Now") |
+| End | same, 15 min after zero, or at once after a cancel, replacement or unsend | same | `timestamp` (`w`, now), `event: "end"`, `content-state` `{"e": <end>, "z": 0|1, "w": <now>}` (`"z": 1` when zero was reached, `0` otherwise), `dismissal-date`: now |
 | Channel delete | `DELETE /1/apps/<bundle id>/channels` with `apns-channel-id` | provider token | 204. At the start + 8 h (the sweep), or at once after the end when the sender's account is deleted |
 | Channel list | `GET /1/apps/<bundle id>/all-channels` | provider token | every 6 h (`countdown_reconcile`): a channel APNs holds that the database does not know is deleted (a crash between its creation and its row). Assumes no other server uses this bundle id |
 
@@ -1082,9 +1094,10 @@ zero, end and purges are retried until the start + 8 h (backoff 5 s, 20 s, 80 s,
 min). A banned sender's running countdowns are cancelled in the ban (their end goes at once). The
 countdown worker runs apart from the message push worker.
 
-No `alert` on any channel push. The content state is `{"e": Int, "z": Int?}`: `e` is Unix
-seconds, so the app's `ContentState` declares it as an integer, never a `Date` (the system decodes
-with a default `JSONDecoder`).
+No `alert` on any channel push. The content state is `{"e": Int, "z": Int, "w": Int}` (`z` is always
+`0` or `1`, `w` equals `aps.timestamp`): `e` is Unix seconds, so the app's `ContentState` declares
+it as a number, never a `Date` (the system decodes with a default `JSONDecoder`). Older clients
+decoding only `{c}` and `{e, z?}` ignore the extra keys `a`, `o`, and `w`.
 
 ## 14. Errors
 

@@ -204,21 +204,32 @@ extension Wire {
         /// The Live Activities push-to-start token (countdowns tier B, messages-api.md §4): nil
         /// leaves the stored one, `.clear` sends `null` (Live Activities off), `.set` a new one.
         public var activityToken: ActivityToken?
+        /// The signed-in account's opaque `accountTag` (countdowns tier B, messages-api.md §4,
+        /// chat-timer-plan.md §5.3, §13.3): nil leaves the stored one, `.clear` sends `null`,
+        /// `.set` a new one (1..64 bytes of `[A-Za-z0-9_-]`).
+        public var activityTag: ActivityToken?
 
         public enum ActivityToken: Equatable, Sendable {
             case clear
             case set(String)
         }
 
-        public init(token: String, environment: Environment, pushSecret: Data, filtering: Bool, activityToken: ActivityToken? = nil) {
+        public init(
+            token: String, environment: Environment, pushSecret: Data, filtering: Bool,
+            activityToken: ActivityToken? = nil, activityTag: ActivityToken? = nil
+        ) {
             self.token = token
             self.environment = environment
             self.pushSecret = B64(pushSecret)
             self.filtering = filtering
             self.activityToken = activityToken
+            self.activityTag = activityTag
         }
 
-        enum CodingKeys: String, CodingKey { case token, environment, pushSecret = "push_secret", filtering, activityToken = "activity_token" }
+        enum CodingKeys: String, CodingKey {
+            case token, environment, pushSecret = "push_secret", filtering
+            case activityToken = "activity_token", activityTag = "activity_tag"
+        }
 
         public init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -228,6 +239,9 @@ extension Wire {
             filtering = try c.decode(Bool.self, forKey: .filtering)
             if c.contains(.activityToken) {
                 activityToken = try c.decodeNil(forKey: .activityToken) ? .clear : .set(try c.decode(String.self, forKey: .activityToken))
+            }
+            if c.contains(.activityTag) {
+                activityTag = try c.decodeNil(forKey: .activityTag) ? .clear : .set(try c.decode(String.self, forKey: .activityTag))
             }
         }
 
@@ -241,6 +255,11 @@ extension Wire {
             case nil: break
             case .clear: try c.encodeNil(forKey: .activityToken)
             case .set(let hex): try c.encode(hex, forKey: .activityToken)
+            }
+            switch activityTag {
+            case nil: break
+            case .clear: try c.encodeNil(forKey: .activityTag)
+            case .set(let tag): try c.encode(tag, forKey: .activityTag)
             }
         }
     }

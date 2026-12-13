@@ -145,6 +145,9 @@ final class SearchSheet: UIView, UIGestureRecognizerDelegate, UIScrollViewDelega
     private(set) var placement: SheetPlacement?
     private(set) var progress: CGFloat = 0
     let rowsScroll = SearchRowsScrollView()
+    /// Top of the scroll content, above `rowsStack`: holds the favorites strip and Browse for Me
+    /// so they scroll with the suggestions.
+    private let header = UIView()
     private let rowsStack = UIStackView()
     /// The rows on screen, best first.
     private(set) var shownRows: [SuggestionRow] = []
@@ -156,15 +159,25 @@ final class SearchSheet: UIView, UIGestureRecognizerDelegate, UIScrollViewDelega
     private var pending: [SheetItem]?
     private var flushObserver: CFRunLoopObserver?
     private var current: [SheetItem] = []
-    private let favoritesStrip = FavoritesStrip()
-    private let browseRow = BrowseForMeRow()
-    /// The rows start at the content's top, or under Browse for Me's place.
-    private var rowsOnContent: NSLayoutConstraint!
-    private var rowsUnderBrowse: NSLayoutConstraint!
+    let favoritesStrip = FavoritesStrip()
+    let browseRow = BrowseForMeRow()
+    /// Header height and placement inside `rowsScroll`: empty, favorites, or Browse for Me.
+    private var headerEmpty: NSLayoutConstraint!
+    private var headerFavorites: NSLayoutConstraint!
+    private var headerBrowse: NSLayoutConstraint!
+    private var browseAtHeaderTop: NSLayoutConstraint!
+    private var browseUnderFavorites: NSLayoutConstraint!
     private var showsFavorites = false
     private var hasFavorites = false
     private var favoritesShown = false
     private var favoritesToken = 0
+    private var isFavoritesLeaving = false
+    private var wantsBrowseReserved = false
+    private var wantsBrowseQuery: String?
+    private var browseReserved = false
+    private var browseQuery: String?
+    private var browseToken = 0
+    private var isBrowseLeaving = false
     /// True while `update` lays out, so `layoutSubviews` leaves the rows to it.
     private var isApplying = false
     private var isToppingUp = false
@@ -268,23 +281,30 @@ final class SearchSheet: UIView, UIGestureRecognizerDelegate, UIScrollViewDelega
 
         card.addSubview(content)
 
-        // Above the rows: the favorites stay fixed while the field is empty.
-        favoritesStrip.onPick = { [weak self] url in self?.onPick(.page(url)) }
-        favoritesStrip.translatesAutoresizingMaskIntoConstraints = false
-        favoritesStrip.isHidden = true
-        favoritesStrip.alpha = 0
-        content.addSubview(favoritesStrip)
-
         rowsScroll.delegate = self
         rowsScroll.translatesAutoresizingMaskIntoConstraints = false
         content.addSubview(rowsScroll)
 
+        // First in the scroll content, above the suggestions: favorites while the field is empty,
+        // Browse for Me's place while typing.
+        header.translatesAutoresizingMaskIntoConstraints = false
+        rowsScroll.addSubview(header)
+
+        favoritesStrip.onPick = { [weak self] url in self?.onPick(.page(url)) }
+        favoritesStrip.translatesAutoresizingMaskIntoConstraints = false
+        favoritesStrip.isHidden = true
+        favoritesStrip.alpha = 0
+        favoritesStrip.isUserInteractionEnabled = false
+        favoritesStrip.accessibilityElementsHidden = true
+        header.addSubview(favoritesStrip)
+
         browseRow.translatesAutoresizingMaskIntoConstraints = false
+        browseRow.isHidden = true
         browseRow.addAction(UIAction { [weak self] _ in
             guard let self, let query = browseRow.query else { return }
             onBrowse(query)
         }, for: .touchUpInside)
-        content.addSubview(browseRow)
+        header.addSubview(browseRow)
 
         rowsStack.axis = .vertical
         rowsStack.spacing = 0
@@ -295,26 +315,33 @@ final class SearchSheet: UIView, UIGestureRecognizerDelegate, UIScrollViewDelega
         keyboardProbe.translatesAutoresizingMaskIntoConstraints = false
         addSubview(keyboardProbe)
 
-        // The rows scroll under the favorites strip (while shown) or under Browse for Me.
-        rowsOnContent = rowsScroll.topAnchor.constraint(equalTo: content.topAnchor)
-        rowsUnderBrowse = rowsScroll.topAnchor.constraint(equalTo: browseRow.bottomAnchor)
+        headerEmpty = header.heightAnchor.constraint(equalToConstant: 0)
+        headerFavorites = header.bottomAnchor.constraint(equalTo: favoritesStrip.bottomAnchor)
+        headerBrowse = header.bottomAnchor.constraint(equalTo: browseRow.bottomAnchor)
+        browseAtHeaderTop = browseRow.topAnchor.constraint(equalTo: header.topAnchor)
+        browseUnderFavorites = browseRow.topAnchor.constraint(equalTo: favoritesStrip.bottomAnchor)
         NSLayoutConstraint.activate([
+            rowsScroll.topAnchor.constraint(equalTo: content.topAnchor),
             rowsScroll.bottomAnchor.constraint(equalTo: content.bottomAnchor),
             rowsScroll.leadingAnchor.constraint(equalTo: content.leadingAnchor),
             rowsScroll.trailingAnchor.constraint(equalTo: content.trailingAnchor),
-            rowsOnContent,
-            browseRow.leadingAnchor.constraint(equalTo: content.leadingAnchor),
-            browseRow.trailingAnchor.constraint(equalTo: content.trailingAnchor),
-            browseRow.topAnchor.constraint(equalTo: content.topAnchor),
-            rowsStack.topAnchor.constraint(equalTo: rowsScroll.contentLayoutGuide.topAnchor),
+            header.topAnchor.constraint(equalTo: rowsScroll.contentLayoutGuide.topAnchor),
+            header.leadingAnchor.constraint(equalTo: rowsScroll.contentLayoutGuide.leadingAnchor),
+            header.trailingAnchor.constraint(equalTo: rowsScroll.contentLayoutGuide.trailingAnchor),
+            header.widthAnchor.constraint(equalTo: rowsScroll.frameLayoutGuide.widthAnchor),
+            headerEmpty,
+            favoritesStrip.leadingAnchor.constraint(equalTo: header.leadingAnchor),
+            favoritesStrip.trailingAnchor.constraint(equalTo: header.trailingAnchor),
+            favoritesStrip.topAnchor.constraint(equalTo: header.topAnchor),
+            favoritesStrip.heightAnchor.constraint(equalToConstant: FavoritesStrip.height),
+            browseRow.leadingAnchor.constraint(equalTo: header.leadingAnchor),
+            browseRow.trailingAnchor.constraint(equalTo: header.trailingAnchor),
+            browseAtHeaderTop,
+            rowsStack.topAnchor.constraint(equalTo: header.bottomAnchor),
             rowsStack.bottomAnchor.constraint(equalTo: rowsScroll.contentLayoutGuide.bottomAnchor),
             rowsStack.leadingAnchor.constraint(equalTo: rowsScroll.contentLayoutGuide.leadingAnchor),
             rowsStack.trailingAnchor.constraint(equalTo: rowsScroll.contentLayoutGuide.trailingAnchor),
             rowsStack.widthAnchor.constraint(equalTo: rowsScroll.frameLayoutGuide.widthAnchor),
-            favoritesStrip.leadingAnchor.constraint(equalTo: content.leadingAnchor),
-            favoritesStrip.trailingAnchor.constraint(equalTo: content.trailingAnchor),
-            favoritesStrip.topAnchor.constraint(equalTo: content.topAnchor),
-            favoritesStrip.heightAnchor.constraint(equalToConstant: FavoritesStrip.height),
             keyboardProbe.topAnchor.constraint(equalTo: keyboardLayoutGuide.topAnchor),
             keyboardProbe.leadingAnchor.constraint(equalTo: leadingAnchor),
             keyboardProbe.widthAnchor.constraint(equalToConstant: 1),
@@ -328,8 +355,9 @@ final class SearchSheet: UIView, UIGestureRecognizerDelegate, UIScrollViewDelega
         pan.delegate = self
         card.addGestureRecognizer(pan)
         // Pull-to-close runs first at the top of the rows on a downward drag; everywhere else `pan`
-        // fails at once and the rows scroll without delay.
+        // fails at once and the rows (or the favorites strip sideways) scroll without delay.
         rowsScroll.panGestureRecognizer.require(toFail: pan)
+        favoritesStrip.panGestureRecognizer.require(toFail: pan)
 
         // A full list's rows are made now, not on the first keystroke's frame.
         spareRows = (0..<FixedChoices.maxAddressBarSuggestions).map { _ in makeRow() }
@@ -473,8 +501,8 @@ final class SearchSheet: UIView, UIGestureRecognizerDelegate, UIScrollViewDelega
         setRowsOffset(clamped)
     }
 
-    /// Sets `rowsScroll.contentOffset.y` programmatically and shifts `leavingRows` by the same delta
-    /// so rows still fading out stay where they were on screen.
+    /// Sets `rowsScroll.contentOffset.y` programmatically and shifts `leavingRows` (and any header
+    /// view still fading out) by the same delta so leaving items stay where they were on screen.
     private func setRowsOffset(_ newOffset: CGFloat) {
         let oldOffset = rowsScroll.contentOffset.y
         guard newOffset != oldOffset else { return }
@@ -483,6 +511,8 @@ final class SearchSheet: UIView, UIGestureRecognizerDelegate, UIScrollViewDelega
         for row in leavingRows {
             row.frame.origin.y += delta
         }
+        if isFavoritesLeaving { favoritesStrip.transform.ty += delta }
+        if isBrowseLeaving { browseRow.transform.ty += delta }
     }
 
     @objc private func panned() {
@@ -527,13 +557,32 @@ final class SearchSheet: UIView, UIGestureRecognizerDelegate, UIScrollViewDelega
         flush()
     }
 
+    /// Applies a header change now, without waiting for a new list: for changes no list follows
+    /// (the on-device model coming or going).
+    func applyHeaderNow() {
+        if let flushObserver { CFRunLoopObserverInvalidate(flushObserver); self.flushObserver = nil }
+        let next = pending
+        pending = nil
+        apply(next ?? current)
+    }
+
     /// Empties the list at once (the sheet has closed and is out of sight).
     func clear() {
+        if let flushObserver {
+            CFRunLoopObserverInvalidate(flushObserver)
+            self.flushObserver = nil
+        }
         pending = nil
+        showsFavorites = false
+        wantsBrowseReserved = false
+        wantsBrowseQuery = nil
         setRowsOffset(-rowsScroll.adjustedContentInset.top)
-        guard !current.isEmpty || favoritesShown else { return }
+        guard !current.isEmpty || favoritesShown || browseReserved || browseQuery != nil
+            || isFavoritesLeaving || isBrowseLeaving else { return }
         current = []
-        UIView.performWithoutAnimation { update([], showFavorites: false, animated: false) }
+        UIView.performWithoutAnimation {
+            update([], showFavorites: false, reserveBrowse: false, browseQuery: nil, animated: false)
+        }
     }
 
     /// The most rows the sheet keeps: a full suggestion list, or the focused field's content
@@ -544,20 +593,19 @@ final class SearchSheet: UIView, UIGestureRecognizerDelegate, UIScrollViewDelega
         2 + FixedChoices.focusReadingList + FixedChoices.focusRecentPages + FixedChoices.focusClosedTabs
     )
 
-    /// Browse for Me's place under the field (`reserved`: something is typed and the on-device
-    /// model can run) and the query it would browse for, or nil while the text is an address (the
-    /// row fades out in place). The place opens with the first keystroke, when the focused rows
-    /// give way to suggestions anyway, and stays while typing, so the suggestions never move
-    /// (docs/state-rules.md §1, principle 5).
-    func setBrowseForMe(reserved: Bool, query: String?) {
-        if rowsUnderBrowse.isActive != reserved {
-            rowsOnContent.isActive = !reserved
-            rowsUnderBrowse.isActive = reserved
-            browseRow.isHidden = !reserved
-            setNeedsLayout()
-        }
-        // Over the favorites strip (an empty field) the row is never shown.
-        browseRow.show(reserved ? query : nil, animated: !isApplying)
+    /// Browse for Me's place at the top of the list (`reserved`: something is typed and the
+    /// on-device model can run) and the query it would browse for, or nil while the text is an
+    /// address (the row fades out in place). The place opens with the first keystroke, when the
+    /// focused rows give way to suggestions anyway, and stays while typing, so the suggestions
+    /// never move (docs/state-rules.md §1, principle 5).
+    @discardableResult
+    func setBrowseForMe(reserved: Bool, query: String?) -> Bool {
+        let visibleQuery = reserved ? query : nil
+        guard reserved != wantsBrowseReserved || visibleQuery != wantsBrowseQuery else { return false }
+        wantsBrowseReserved = reserved
+        wantsBrowseQuery = visibleQuery
+        scheduleFlush()
+        return true
     }
 
     /// Whether the favorites strip may show: only while the field is empty.
@@ -603,9 +651,15 @@ final class SearchSheet: UIView, UIGestureRecognizerDelegate, UIScrollViewDelega
             CFRunLoopObserverInvalidate(flushObserver)
             self.flushObserver = nil
         }
-        let list = pending ?? current
+        let next = pending
         pending = nil
-        apply(list)
+        // A favorites or Browse for Me header layout change without a new list waits for the next
+        // `show(items:)` so the header and suggestions swap in one crossfade; a Browse for Me
+        // query-only change while its place stays reserved applies at once.
+        let showFavorites = showsFavorites && hasFavorites
+        let headerLayoutChanged = showFavorites != favoritesShown || wantsBrowseReserved != browseReserved
+        if next == nil, headerLayoutChanged { return }
+        apply(next ?? current)
     }
 
     private func apply(_ suggestions: [SheetItem]) {
@@ -614,35 +668,92 @@ final class SearchSheet: UIView, UIGestureRecognizerDelegate, UIScrollViewDelega
         defer { signposter.endInterval(Signposts.suggestionsApply, signpost) }
         let items = Array(suggestions.prefix(Self.maxRows))
         let showFavorites = showsFavorites && hasFavorites
-        guard items != current || showFavorites != favoritesShown else { return }
+        let reserveBrowse = wantsBrowseReserved
+        let visibleBrowseQuery = reserveBrowse ? wantsBrowseQuery : nil
+        let showBrowse = visibleBrowseQuery != nil
+        let wasBrowseShown = browseQuery != nil
+        let visualChange = items != current
+            || showFavorites != favoritesShown
+            || reserveBrowse != browseReserved
+            || showBrowse != wasBrowseShown
+        guard visualChange else {
+            if visibleBrowseQuery != browseQuery {
+                browseQuery = visibleBrowseQuery
+                browseRow.setQuery(visibleBrowseQuery)
+            }
+            return
+        }
         current = items
 
         if Motion.prefersCrossfade, window != nil {
             Motion.crossfade(content) {
-                self.update(items, showFavorites: showFavorites, animated: false)
+                self.update(
+                    items, showFavorites: showFavorites, reserveBrowse: reserveBrowse,
+                    browseQuery: visibleBrowseQuery, animated: false
+                )
             }
         } else {
-            update(items, showFavorites: showFavorites, animated: window != nil)
+            update(
+                items, showFavorites: showFavorites, reserveBrowse: reserveBrowse,
+                browseQuery: visibleBrowseQuery, animated: window != nil
+            )
         }
         topUpSpareRows()
     }
 
-    private func update(_ items: [SheetItem], showFavorites: Bool, animated: Bool) {
-        // The first rows after an empty list show at once, readable on the keystroke's frame:
+    private func applyHeaderLayout(showFavorites: Bool, reserveBrowse: Bool) {
+        let wantBrowseUnderFavorites = showFavorites && reserveBrowse
+        if browseUnderFavorites.isActive != wantBrowseUnderFavorites {
+            browseAtHeaderTop.isActive = false
+            browseUnderFavorites.isActive = false
+            browseUnderFavorites.isActive = wantBrowseUnderFavorites
+            browseAtHeaderTop.isActive = !wantBrowseUnderFavorites
+        }
+        let wantEmpty = !showFavorites && !reserveBrowse
+        let wantFavorites = showFavorites && !reserveBrowse
+        let wantBrowse = reserveBrowse
+        if headerEmpty.isActive != wantEmpty
+            || headerFavorites.isActive != wantFavorites
+            || headerBrowse.isActive != wantBrowse {
+            headerEmpty.isActive = false
+            headerFavorites.isActive = false
+            headerBrowse.isActive = false
+            headerEmpty.isActive = wantEmpty
+            headerFavorites.isActive = wantFavorites
+            headerBrowse.isActive = wantBrowse
+        }
+    }
+
+    private func update(
+        _ items: [SheetItem], showFavorites: Bool, reserveBrowse: Bool, browseQuery: String?, animated: Bool
+    ) {
+        let visibleBrowseQuery = reserveBrowse ? browseQuery : nil
+        let showBrowse = visibleBrowseQuery != nil
+        let wasFavoritesShown = favoritesShown
+        let wasBrowseReserved = browseReserved
+        let wasBrowseShown = self.browseQuery != nil
+        // The first content after an empty list shows at once, readable on the keystroke's frame:
         // there is no text there to crossfade from.
-        let fillsEmpty = shownRows.isEmpty && leavingRows.isEmpty
+        let fillsEmpty = shownRows.isEmpty && leavingRows.isEmpty && !wasFavoritesShown && !wasBrowseReserved
+        let headerLayoutChanged = showFavorites != wasFavoritesShown || reserveBrowse != wasBrowseReserved
         let previousFirstID = shownRows.first?.identity
-        // Where every row is on screen now, mid-animation included, in `content`'s space.
+        // Where every row and header view is on screen now, mid-animation included, in `content`'s space.
         var before: [ObjectIdentifier: (frame: CGRect, alpha: CGFloat)] = [:]
         for row in shownRows + leavingRows {
             before[ObjectIdentifier(row)] = presented(row)
         }
+        let favoritesBefore = presented(favoritesStrip)
+        let favoritesWasHidden = favoritesStrip.isHidden
+        let browseBefore = presented(browseRow)
+        let browseWasHidden = browseRow.isHidden
 
         // Match suggestions to rows by identity and place: a suggestion that stays in its place
-        // keeps its row. One that changes place crossfades there: its row fades out where it was
-        // (it leaves) while another row with the same suggestion fades in at the new place.
-        // Nothing slides while typing, so every place on screen only ever crossfades from one
-        // text to the next, and rows never drift past each other.
+        // keeps its row. One that changes place (including when the header above it changes
+        // height) crossfades there: its row fades out where it was (it leaves) while another row
+        // with the same suggestion fades in at the new place. Nothing slides while typing, so
+        // every place on screen only ever crossfades from one text to the next, and rows never
+        // drift past each other.
+        let keepsRowPlace = !headerLayoutChanged || !animated
         var shownByID: [String: SuggestionRow] = [:]
         for row in shownRows { if let id = row.identity { shownByID[id] = row } }
         var next: [SuggestionRow] = []
@@ -650,10 +761,10 @@ final class SearchSheet: UIView, UIGestureRecognizerDelegate, UIScrollViewDelega
         for (index, item) in items.enumerated() {
             let id = SuggestionRow.identity(of: item)
             let row: SuggestionRow
-            if let kept = shownByID[id], kept.place == index {
+            if keepsRowPlace, let kept = shownByID[id], kept.place == index {
                 shownByID[id] = nil
                 row = kept
-            } else if let back = leavingRows.firstIndex(where: { $0.identity == id && $0.place == index }) {
+            } else if keepsRowPlace, let back = leavingRows.firstIndex(where: { $0.identity == id && $0.place == index }) {
                 // Still fading out at this place: it comes back from where it is.
                 row = leavingRows.remove(at: back)
                 row.leaveToken += 1
@@ -678,11 +789,12 @@ final class SearchSheet: UIView, UIGestureRecognizerDelegate, UIScrollViewDelega
             rowsStack.insertArrangedSubview(row, at: position)
         }
         shownRows = next
-        rowsOnContent.constant = showFavorites ? FavoritesStrip.height : 0
+        applyHeaderLayout(showFavorites: showFavorites, reserveBrowse: reserveBrowse)
         isApplying = true
         UIView.performWithoutAnimation {
             layoutIfNeeded()
-            // Reset to the top only when the top row changes identity; never animate on keystrokes.
+            // Resets to the top only when the first suggestion's identity changes; never animate on
+            // keystrokes.
             let topOffset = -rowsScroll.adjustedContentInset.top
             if previousFirstID != nextFirstID {
                 setRowsOffset(topOffset)
@@ -736,8 +848,8 @@ final class SearchSheet: UIView, UIGestureRecognizerDelegate, UIScrollViewDelega
             if !moved, abs(seen.alpha - 1) < 0.01, row.layer.animationKeys()?.isEmpty ?? true {
                 continue
             }
-            // Its place moved on screen though its index did not (the favorites came or went):
-            // it fades in at the new place rather than sliding there.
+            // Its place moved on screen though its index did not: it fades in at the new place
+            // rather than sliding there.
             row.layer.removeAllAnimations()
             row.transform = .identity
             row.alpha = moved ? 0 : seen.alpha
@@ -746,13 +858,103 @@ final class SearchSheet: UIView, UIGestureRecognizerDelegate, UIScrollViewDelega
         // VoiceOver reads best first.
         rowsStack.accessibilityElements = next
 
-        if !animated {
-            setFavoritesShown(showFavorites, animated: false)
-            return
+        // Favorites strip and Browse for Me fade in and out in place like suggestion rows.
+        var headerFades: [(UIView, CGFloat)] = []
+        var favoritesCompletionToken: Int?
+        var browseCompletionToken: Int?
+
+        if showFavorites != wasFavoritesShown || !animated {
+            favoritesShown = showFavorites
+            favoritesToken += 1
+            let token = favoritesToken
+            favoritesStrip.accessibilityElementsHidden = !showFavorites
+            favoritesStrip.isUserInteractionEnabled = showFavorites
+            if !animated || fillsEmpty {
+                isFavoritesLeaving = false
+                favoritesStrip.layer.removeAllAnimations()
+                favoritesStrip.transform = .identity
+                favoritesStrip.alpha = showFavorites ? 1 : 0
+                favoritesStrip.isHidden = !showFavorites
+            } else if showFavorites {
+                isFavoritesLeaving = false
+                let now = contentFrame(of: favoritesStrip)
+                let moved = abs(favoritesBefore.frame.midY - now.midY) > 0.5
+                favoritesStrip.layer.removeAllAnimations()
+                favoritesStrip.transform = .identity
+                favoritesStrip.isHidden = false
+                favoritesStrip.alpha = (favoritesWasHidden || moved) ? 0 : favoritesBefore.alpha
+                headerFades.append((favoritesStrip, 1))
+                favoritesCompletionToken = token
+            } else {
+                let now = contentFrame(of: favoritesStrip)
+                if favoritesWasHidden || favoritesBefore.alpha <= 0.01 || !favoritesBefore.frame.intersects(content.bounds) {
+                    isFavoritesLeaving = false
+                    favoritesStrip.layer.removeAllAnimations()
+                    favoritesStrip.transform = .identity
+                    favoritesStrip.alpha = 0
+                    favoritesStrip.isHidden = true
+                } else {
+                    let shift = favoritesBefore.frame.minY - now.minY
+                    isFavoritesLeaving = true
+                    favoritesStrip.layer.removeAllAnimations()
+                    favoritesStrip.transform = abs(shift) > 0.5 ? CGAffineTransform(translationX: 0, y: shift) : .identity
+                    favoritesStrip.isHidden = false
+                    favoritesStrip.alpha = favoritesBefore.alpha
+                    headerFades.append((favoritesStrip, 0))
+                    favoritesCompletionToken = token
+                }
+            }
         }
+
+        let browseStateChanged = reserveBrowse != wasBrowseReserved || showBrowse != wasBrowseShown
+        browseReserved = reserveBrowse
+        self.browseQuery = visibleBrowseQuery
+        if browseStateChanged || !animated {
+            browseToken += 1
+            let token = browseToken
+            browseRow.setQuery(visibleBrowseQuery)
+            if !animated || fillsEmpty {
+                isBrowseLeaving = false
+                browseRow.layer.removeAllAnimations()
+                browseRow.transform = .identity
+                browseRow.alpha = showBrowse ? 1 : 0
+                browseRow.isHidden = !reserveBrowse
+            } else if showBrowse {
+                isBrowseLeaving = false
+                let now = contentFrame(of: browseRow)
+                let moved = abs(browseBefore.frame.midY - now.midY) > 0.5
+                browseRow.layer.removeAllAnimations()
+                browseRow.transform = .identity
+                browseRow.isHidden = false
+                browseRow.alpha = (browseWasHidden || moved) ? 0 : browseBefore.alpha
+                headerFades.append((browseRow, 1))
+                browseCompletionToken = token
+            } else {
+                let now = contentFrame(of: browseRow)
+                if browseWasHidden || browseBefore.alpha <= 0.01 || !browseBefore.frame.intersects(content.bounds) {
+                    isBrowseLeaving = false
+                    browseRow.layer.removeAllAnimations()
+                    browseRow.transform = .identity
+                    browseRow.alpha = 0
+                    browseRow.isHidden = !reserveBrowse
+                } else {
+                    let shift = browseBefore.frame.minY - now.minY
+                    isBrowseLeaving = true
+                    browseRow.layer.removeAllAnimations()
+                    browseRow.transform = abs(shift) > 0.5 ? CGAffineTransform(translationX: 0, y: shift) : .identity
+                    browseRow.isHidden = false
+                    browseRow.alpha = browseBefore.alpha
+                    headerFades.append((browseRow, 0))
+                    browseCompletionToken = token
+                }
+            }
+        } else if browseRow.query != visibleBrowseQuery {
+            browseRow.setQuery(visibleBrowseQuery)
+        }
+
+        guard animated else { return }
         let leavingNow = leaving.filter { leavingRows.contains($0) }.map { ($0, $0.leaveToken) }
-        // Into an empty sheet (it just opened) the favorites show at once, like the rows.
-        setFavoritesShown(showFavorites, animated: !fillsEmpty)
+        guard !moves.isEmpty || !leavingNow.isEmpty || !headerFades.isEmpty else { return }
         // Linear: where one text replaces another, their opacities add up to one throughout.
         let options: UIView.AnimationOptions = [.curveLinear, .allowUserInteraction, .beginFromCurrentState]
         UIView.animate(withDuration: Motion.suggestionFade, delay: 0, options: options) {
@@ -761,9 +963,20 @@ final class SearchSheet: UIView, UIGestureRecognizerDelegate, UIScrollViewDelega
                 row.alpha = alpha
             }
             for (row, _) in leavingNow { row.alpha = 0 }
+            for (view, alpha) in headerFades { view.alpha = alpha }
         } completion: { [weak self] _ in
             guard let self else { return }
             for (row, token) in leavingNow { self.finishLeaving(row, token: token) }
+            if let token = favoritesCompletionToken, self.favoritesToken == token {
+                self.isFavoritesLeaving = false
+                self.favoritesStrip.transform = .identity
+                self.favoritesStrip.isHidden = !self.favoritesShown
+            }
+            if let token = browseCompletionToken, self.browseToken == token {
+                self.isBrowseLeaving = false
+                self.browseRow.transform = .identity
+                self.browseRow.isHidden = !self.browseReserved
+            }
         }
     }
 
@@ -838,44 +1051,19 @@ final class SearchSheet: UIView, UIGestureRecognizerDelegate, UIScrollViewDelega
         return row
     }
 
-    /// Fades the favorites in or out. They sit under the rows, so rows arriving cover them.
-    private func setFavoritesShown(_ shown: Bool, animated: Bool) {
-        guard shown != favoritesShown else { return }
-        favoritesShown = shown
-        favoritesToken += 1
-        let token = favoritesToken
-        favoritesStrip.isHidden = false
-        favoritesStrip.accessibilityElementsHidden = !shown
-        favoritesStrip.isUserInteractionEnabled = shown
-        guard animated else {
-            favoritesStrip.alpha = shown ? 1 : 0
-            favoritesStrip.isHidden = !shown
-            return
-        }
-        UIView.animate(
-            withDuration: Motion.suggestionFade, delay: 0,
-            options: [.curveEaseOut, .allowUserInteraction, .beginFromCurrentState]
-        ) {
-            self.favoritesStrip.alpha = shown ? 1 : 0
-        } completion: { [weak self] _ in
-            guard let self, self.favoritesToken == token else { return }
-            self.favoritesStrip.isHidden = !shown
-        }
-    }
-
     // MARK: Geometry
 
-    /// A row's frame and opacity as on screen now (mid-animation included), in `content`'s space.
-    private func presented(_ row: SuggestionRow) -> (frame: CGRect, alpha: CGFloat) {
-        let layer = row.layer.presentation() ?? row.layer
-        guard let superview = row.superview else { return (.zero, 0) }
+    /// A view's frame and opacity as on screen now (mid-animation included), in `content`'s space.
+    private func presented(_ view: UIView) -> (frame: CGRect, alpha: CGFloat) {
+        guard !view.isHidden, let superview = view.superview else { return (.zero, 0) }
+        let layer = view.layer.presentation() ?? view.layer
         return (superview.convert(layer.frame, to: content), CGFloat(layer.opacity))
     }
 
-    /// A row's resting frame (its transform left out), in `content`'s space.
-    private func contentFrame(of row: SuggestionRow) -> CGRect {
-        let size = row.bounds.size
-        let center = (row.superview ?? rowsStack).convert(row.center, to: content)
+    /// A view's resting frame (its transform left out), in `content`'s space.
+    private func contentFrame(of view: UIView) -> CGRect {
+        let size = view.bounds.size
+        let center = (view.superview ?? rowsStack).convert(view.center, to: content)
         return CGRect(x: center.x - size.width / 2, y: center.y - size.height / 2, width: size.width, height: size.height)
     }
 }
@@ -1283,6 +1471,7 @@ final class FavoritesStrip: UIView, UIContextMenuInteractionDelegate, UIScrollVi
     var onPick: (URL) -> Void = { _ in }
     var onEdit: () -> Void = {}
     private let scroll = UIScrollView()
+    var panGestureRecognizer: UIPanGestureRecognizer { scroll.panGestureRecognizer }
     private let stack = UIStackView()
     /// Fades the edge where more favorites wait, so a cut tile reads as "scrolls".
     private let edgeFade = CAGradientLayer()

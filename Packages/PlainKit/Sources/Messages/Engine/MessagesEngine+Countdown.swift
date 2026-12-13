@@ -530,58 +530,217 @@ extension MessagesEngine {
 
     // MARK: Effects runner triggers (l2-design-plan §5.2)
 
-    func notifyCountdownDrained(keys: [String]? = nil) {
-        guard let runner = countdownEffects else { return }
-        MessagesEngine.$batchEpoch.withValue(nil) { _ = Task { await runner.handleDrained(keys: keys) } }
-    }
-
-    func notifyCountdownSchedulePass() {
-        guard let runner = countdownEffects else { return }
-        MessagesEngine.$batchEpoch.withValue(nil) { _ = Task { await runner.schedulePass() } }
-    }
-
-    func notifyCountdownHide(key: String) {
-        guard let runner = countdownEffects else { return }
-        MessagesEngine.$batchEpoch.withValue(nil) { _ = Task { await runner.handleHide(key: key) } }
-    }
-
-    func notifyCountdownSignOut(accountTag: String?) {
-        guard let runner = countdownEffects else { return }
-        lastCountdownSignOutTask = MessagesEngine.$batchEpoch.withValue(nil) {
-            Task {
-                if let accountTag, !accountTag.isEmpty {
-                    await runner.handleSignOut(accountTag: accountTag)
-                } else {
-                    await runner.schedulePass()
-                }
-                await runner.waitUntilIdle()
+    /// Installs or detaches the countdown effects runner on the engine actor. When attaching a
+    /// non-nil runner with buffered triggers, clears the buffer first and replays them sequentially
+    /// in a single task followed by `schedulePass()`, while routing live triggers arriving during
+    /// replay through the same ordered queue so nothing overtakes replay (L2 r1 #15).
+    func attachCountdownEffects(_ runner: CountdownEffectsRunner?) {
+        if let runner, countdownEffectsRunner === runner {
+            if countdownDeliveryTask == nil, !pendingCountdownEffects.isEmpty {
+                let initial = pendingCountdownEffects
+                pendingCountdownEffects.removeAll()
+                startCountdownDeliveryTask(
+                    initial: initial,
+                    runner: runner,
+                    generation: countdownAttachGeneration,
+                    trailingSchedulePass: true
+                )
             }
+            return
+        }
+        countdownAttachGeneration &+= 1
+        let generation = countdownAttachGeneration
+        countdownEffectsRunner = runner
+        countdownDeliveryTask = nil
+        guard let runner else { return }
+        guard !pendingCountdownEffects.isEmpty else { return }
+        let initial = pendingCountdownEffects
+        pendingCountdownEffects.removeAll()
+        startCountdownDeliveryTask(
+            initial: initial,
+            runner: runner,
+            generation: generation,
+            trailingSchedulePass: true
+        )
+    }
+
+    /// Appends `event` to `buffer`, keeping original order and bounding size to `limit`. On
+    /// overflow, stop events (`signOut`, `leave`, `block`, `deleteConversation`, `hide`) are never
+    /// dropped; droppable events collapse into one `.schedulePass` marker in place.
+    nonisolated static func appendBufferedCountdownEffect(
+        _ event: PendingCountdownEffect,
+        to buffer: inout [PendingCountdownEffect],
+        limit: Int = CountdownChoices.maxBufferedEffectsBeforeAttach
+    ) {
+        let cap = max(1, limit)
+        buffer.append(event)
+        guard buffer.count > cap else { return }
+        guard let lastDroppable = buffer.lastIndex(where: { !$0.isStopEvent }) else { return }
+        var compacted: [PendingCountdownEffect] = []
+        compacted.reserveCapacity(min(buffer.count, cap))
+        for (index, item) in buffer.enumerated() {
+            if item.isStopEvent {
+                compacted.append(item)
+            } else if index == lastDroppable {
+                compacted.append(.schedulePass)
+            }
+        }
+        buffer = compacted
+    }
+
+    private func enqueueCountdownEffect(_ event: PendingCountdownEffect) {
+        guard let runner = countdownEffectsRunner else {
+            Self.appendBufferedCountdownEffect(event, to: &pendingCountdownEffects)
+            if event.isSignOut {
+                lastCountdownSignOutTask = nil
+            }
+            return
+        }
+        if let activeTask = countdownDeliveryTask {
+            Self.appendBufferedCountdownEffect(event, to: &pendingCountdownEffects)
+            if event.isSignOut {
+                lastCountdownSignOutTask = activeTask
+            }
+            return
+        }
+        startCountdownDeliveryTask(
+            initial: [event],
+            runner: runner,
+            generation: countdownAttachGeneration,
+            trailingSchedulePass: false
+        )
+    }
+
+    private func startCountdownDeliveryTask(
+        initial: [PendingCountdownEffect],
+        runner: CountdownEffectsRunner,
+        generation: UInt64,
+        trailingSchedulePass: Bool
+    ) {
+        let task = MessagesEngine.$batchEpoch.withValue(nil) {
+            Task {
+                await self.runCountdownDeliveryLoop(
+                    initial: initial,
+                    runner: runner,
+                    generation: generation,
+                    trailingSchedulePass: trailingSchedulePass
+                )
+            }
+        }
+        countdownDeliveryTask = task
+        if initial.contains(where: \.isSignOut) {
+            lastCountdownSignOutTask = task
         }
     }
 
+    private func runCountdownDeliveryLoop(
+        initial: [PendingCountdownEffect],
+        runner: CountdownEffectsRunner,
+        generation: UInt64,
+        trailingSchedulePass: Bool
+    ) async {
+        var batch = initial
+        var needsTrailingPass = trailingSchedulePass
+        var sawSignOut = initial.contains(where: \.isSignOut)
+        while true {
+            for event in batch {
+                guard countdownAttachGeneration == generation, countdownEffectsRunner === runner else { return }
+                await Self.deliverCountdownEffect(event, to: runner)
+            }
+            guard countdownAttachGeneration == generation, countdownEffectsRunner === runner else { return }
+            if !pendingCountdownEffects.isEmpty {
+                let more = pendingCountdownEffects
+                pendingCountdownEffects.removeAll()
+                if more.contains(where: \.isSignOut) { sawSignOut = true }
+                batch = more
+                continue
+            }
+            if needsTrailingPass {
+                needsTrailingPass = false
+                await runner.schedulePass()
+                if sawSignOut {
+                    sawSignOut = false
+                    await runner.waitUntilIdle()
+                }
+                guard countdownAttachGeneration == generation, countdownEffectsRunner === runner else { return }
+                if !pendingCountdownEffects.isEmpty {
+                    let more = pendingCountdownEffects
+                    pendingCountdownEffects.removeAll()
+                    if more.contains(where: \.isSignOut) { sawSignOut = true }
+                    batch = more
+                    continue
+                }
+            }
+            countdownDeliveryTask = nil
+            return
+        }
+    }
+
+    private nonisolated static func deliverCountdownEffect(
+        _ event: PendingCountdownEffect,
+        to runner: CountdownEffectsRunner
+    ) async {
+        switch event {
+        case .drained(let keys):
+            await runner.handleDrained(keys: keys)
+        case .schedulePass:
+            await runner.schedulePass()
+        case .hide(let key):
+            await runner.handleHide(key: key)
+        case .signOut(let accountTag):
+            if let accountTag, !accountTag.isEmpty {
+                await runner.handleSignOut(accountTag: accountTag)
+            } else {
+                await runner.schedulePass()
+            }
+            await runner.waitUntilIdle()
+        case .block(let keys):
+            await runner.handleBlock(keys: keys)
+        case .leave(let keys):
+            await runner.handleLeave(keys: keys)
+        case .deleteConversation(let keys):
+            await runner.handleDeleteConversation(keys: keys)
+        case .chatOpen(let conversationID):
+            await runner.handleChatOpen(conversationID: conversationID)
+        case .plainReaction(let key):
+            await runner.handlePlainReaction(key: key)
+        }
+    }
+
+    func notifyCountdownDrained(keys: [String]? = nil) {
+        enqueueCountdownEffect(.drained(keys: keys))
+    }
+
+    func notifyCountdownSchedulePass() {
+        enqueueCountdownEffect(.schedulePass)
+    }
+
+    func notifyCountdownHide(key: String) {
+        enqueueCountdownEffect(.hide(key: key))
+    }
+
+    func notifyCountdownSignOut(accountTag: String?) {
+        enqueueCountdownEffect(.signOut(accountTag: accountTag))
+    }
+
     func notifyCountdownBlock(keys: [String]? = nil) {
-        guard let runner = countdownEffects else { return }
-        MessagesEngine.$batchEpoch.withValue(nil) { _ = Task { await runner.handleBlock(keys: keys) } }
+        enqueueCountdownEffect(.block(keys: keys))
     }
 
     func notifyCountdownLeave(keys: [String]? = nil) {
-        guard let runner = countdownEffects else { return }
-        MessagesEngine.$batchEpoch.withValue(nil) { _ = Task { await runner.handleLeave(keys: keys) } }
+        enqueueCountdownEffect(.leave(keys: keys))
     }
 
     func notifyCountdownDeleteConversation(keys: [String]? = nil) {
-        guard let runner = countdownEffects else { return }
-        MessagesEngine.$batchEpoch.withValue(nil) { _ = Task { await runner.handleDeleteConversation(keys: keys) } }
+        enqueueCountdownEffect(.deleteConversation(keys: keys))
     }
 
     func notifyCountdownChatOpen(conversationID: String) {
-        guard let runner = countdownEffects else { return }
-        MessagesEngine.$batchEpoch.withValue(nil) { _ = Task { await runner.handleChatOpen(conversationID: conversationID) } }
+        enqueueCountdownEffect(.chatOpen(conversationID: conversationID))
     }
 
     func notifyCountdownPlainReaction(key: String) {
-        guard let runner = countdownEffects else { return }
-        MessagesEngine.$batchEpoch.withValue(nil) { _ = Task { await runner.handlePlainReaction(key: key) } }
+        enqueueCountdownEffect(.plainReaction(key: key))
     }
 
     /// The handles a Nudge would mention for the countdown `key` (§14 L5): from zero until
@@ -645,6 +804,35 @@ extension MessagesEngine {
             ) ?? 0
             return (Int(hour), Int(day))
         }) ?? (0, 0)
+    }
+}
+
+/// Countdown effect trigger buffered on `MessagesEngine` while no `CountdownEffectsRunner` is
+/// attached or while a serial delivery/replay task is draining (L2 r1 #15).
+enum PendingCountdownEffect: Equatable, Sendable {
+    case drained(keys: [String]?)
+    case schedulePass
+    case hide(key: String)
+    case signOut(accountTag: String?)
+    case block(keys: [String]?)
+    case leave(keys: [String]?)
+    case deleteConversation(keys: [String]?)
+    case chatOpen(conversationID: String)
+    case plainReaction(key: String)
+
+    /// Stop-rule events that must never be dropped on buffer overflow.
+    var isStopEvent: Bool {
+        switch self {
+        case .signOut, .leave, .block, .deleteConversation, .hide:
+            return true
+        case .drained, .schedulePass, .chatOpen, .plainReaction:
+            return false
+        }
+    }
+
+    var isSignOut: Bool {
+        if case .signOut = self { return true }
+        return false
     }
 }
 
@@ -712,6 +900,10 @@ public enum CountdownChoices {
     /// Domain-separation prefix prepended to the account ID when computing `accountTag` with the
     /// per-install `.countdownTagKey` secret (§13.3; lead ruling 2026-12-13).
     public static let accountTagDomain = "plain.countdown.account-tag.v1"
+    /// Maximum pending countdown effects buffered on `MessagesEngine` while no runner is attached
+    /// or while attach replay is draining; large enough for startup bursts without growing
+    /// unboundedly when detached, while stop events are never dropped on overflow (L2 r1 #15).
+    public static let maxBufferedEffectsBeforeAttach = 64
     /// Lifetime for countdown local records (`CountdownAccountEffectsStore` consumed/gone-boot
     /// records and `countdown_known` retention): 2 days covers the maximum 5-hour countdown
     /// lifetime plus clock skew and offline reconnects without growing unboundedly (§14.8 R29,

@@ -266,11 +266,20 @@ actor MessagesEngine: MessagesBackend {
     var queueCompletedDrainStartGeneration = 0
     /// Process-wide countdown effects runner (weakly held on the engine actor — no main-thread lock
     /// and no retain cycle through `EngineCountdownFacts`).
-    private weak var countdownEffectsRunner: CountdownEffectsRunner?
+    weak var countdownEffectsRunner: CountdownEffectsRunner?
     var countdownEffects: CountdownEffectsRunner? { countdownEffectsRunner }
-    func attachCountdownEffects(_ runner: CountdownEffectsRunner?) { countdownEffectsRunner = runner }
-    /// In-flight sign-out fast-path task kicked off by `performEraseLocal` / session end so
-    /// `signOut()`, `deleteAccount()`, and `confirmAccountSwitch()` can await `handleSignOut`.
+    /// Ordered countdown triggers buffered while no runner is attached or while attach replay /
+    /// serial delivery is in flight (L2 r1 #15).
+    var pendingCountdownEffects: [PendingCountdownEffect] = []
+    /// Single serial task delivering buffered/replayed countdown triggers in order on the attached
+    /// runner so live events never overtake replay or each other.
+    var countdownDeliveryTask: Task<Void, Never>?
+    /// Monotonic generation bumped when the attached runner changes so a superseded delivery task
+    /// stops cleanly without disturbing a newer attach.
+    var countdownAttachGeneration: UInt64 = 0
+    /// In-flight sign-out fast-path task kicked off by `performEraseLocal` / session end (or
+    /// replayed on attach) so `signOut()`, `deleteAccount()`, and `confirmAccountSwitch()` can
+    /// await `handleSignOut`.
     var lastCountdownSignOutTask: Task<Void, Never>?
     var pushRegistering = false
     var pushRegisterAgain = false

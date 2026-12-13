@@ -499,4 +499,523 @@ import Testing
         await runner.stop()
         await ben.engine.setActive(false)
     }
+
+    // MARK: L2 Review Round 1 — Part D Attach-Gap Buffer, Replay & ServerTime Tests (#15)
+
+    private static func makeFold(
+        key: String, conversationID: String, label: String,
+        startServerMs: UInt64, endServerMs: UInt64, answer: CountdownAnswer? = .going
+    ) -> CountdownFoldSnapshot {
+        CountdownFoldSnapshot(
+            key: key, conversationID: conversationID, messageID: "m-" + key, thread: "t-" + conversationID,
+            title: "Ana", senderName: "Ana", senderAccountID: "s1", isGroup: false, label: label,
+            seq: 1, startServerMs: startServerMs, endServerMs: endServerMs, state: .running,
+            held: true, void: false, member: true, deleted: false, isMine: false, provisional: false,
+            senderLeft: false, goingNames: [], effectiveAnswer: answer, selectionAnswer: answer,
+            isHidden: false, isMuted: false, senderBlocked: false, isSuppressed: false, historyIncomplete: false
+        )
+    }
+
+    private final class OrderLog: @unchecked Sendable {
+        private let lock = NSLock()
+        private var entries: [String] = []
+
+        func append(_ entry: String) {
+            lock.lock(); defer { lock.unlock() }
+            entries.append(entry)
+        }
+
+        func snapshot() -> [String] {
+            lock.lock(); defer { lock.unlock() }
+            return entries
+        }
+    }
+
+    private final class OneShotGate: @unchecked Sendable {
+        private let lock = NSLock()
+        private var claimed = false
+
+        func claim() -> Bool {
+            lock.lock(); defer { lock.unlock() }
+            if claimed { return false }
+            claimed = true
+            return true
+        }
+    }
+
+    private final class OrderRecordingFacts: CountdownFactsSource, @unchecked Sendable {
+        private let base: FakeFactsSource
+        private let log: OrderLog
+        private let watchedChatOpenKey: String
+        private let watchedChatOpenLabel: String
+
+        init(
+            base: FakeFactsSource,
+            log: OrderLog,
+            watchedChatOpenKey: String,
+            watchedChatOpenLabel: String
+        ) {
+            self.base = base
+            self.log = log
+            self.watchedChatOpenKey = watchedChatOpenKey
+            self.watchedChatOpenLabel = watchedChatOpenLabel
+        }
+
+        func snapshot() async -> CountdownFactsSnapshot {
+            await base.snapshot()
+        }
+
+        func saveLocalState(_ state: CountdownLocalState, for key: String, accountTag: String?) async {
+            let wasOpened = base.localState(for: key).chatOpened
+            await base.saveLocalState(state, for: key, accountTag: accountTag)
+            if key == watchedChatOpenKey, !wasOpened, state.chatOpened {
+                log.append(watchedChatOpenLabel)
+            }
+        }
+
+        func setSignOutOpen(for accountTag: String) async {
+            log.append("signOut:\(accountTag)")
+            await base.setSignOutOpen(for: accountTag)
+        }
+
+        func completeSignOut(for accountTag: String) async {
+            await base.completeSignOut(for: accountTag)
+        }
+
+        func recordAnswer(_ answer: CountdownAnswer?, for key: String, fromRow: Bool) async -> CountdownAnswerOutcome {
+            await base.recordAnswer(answer, for: key, fromRow: fromRow)
+        }
+
+        @discardableResult
+        func requestCatchUp() async -> Bool {
+            await base.requestCatchUp()
+        }
+    }
+
+    /// L2 r1 #15a: a stop event (`leave`) emitted by `MessagesEngine` while no runner is attached
+    /// is buffered and replayed once the runner attaches, ending the live card and removing the
+    /// pending reminder.
+    @Test func eventBeforeAttachIsApplied() async throws {
+        let server = FakeServer()
+        let anaPair = try await makePerson("ana", server: server)
+        let benPair = try await makePerson("ben", server: server)
+        let ana = anaPair.device, ben = benPair.device
+        let group = try await makeGroup(of: ana, with: [ben])
+
+        let baseNowMs = await ben.engine.serverNowMs
+        let clock = FakeClock(serverNowMs: baseNowMs, sampled: true, bootSession: 1)
+        let notifications = FakeNotificationCenter(clock: clock)
+        let recordStore = FakeRecordStore()
+        let activityKit = FakeActivityKit(clock: clock, recordStore: recordStore)
+        let facts = EngineCountdownFacts(engine: ben.engine, clock: clock, isForeground: { true })
+        let runner = CountdownEffectsRunner(
+            notifications: notifications,
+            activityKit: activityKit,
+            recordStore: recordStore,
+            clock: clock,
+            lock: CountdownEffectLock(),
+            facts: facts,
+            scheduleBoundaryTimer: false
+        )
+        await ben.engine.attachCountdownEffects(runner)
+
+        let id = await sendCountdown(ana, "Late night", seconds: 600, in: group)
+        try await eventually("countdown reaches Ben") {
+            let item = await countdown(ben, id, in: group)
+            return item?.phase == .running
+        }
+        let cdRaw = await countdown(ben, id, in: group)
+        let cd = try #require(cdRaw)
+        await runner.handleAnswer(.going, for: cd.key, fromRow: false)
+        let setupDelivery = await ben.engine.countdownDeliveryTask
+        await setupDelivery?.value
+        await runner.waitUntilIdle()
+
+        #expect(notifications.pendingSnapshot().count == 1)
+        #expect(activityKit.liveSnapshot().count == 1)
+        #expect(recordStore.record(for: cd.key) != nil)
+
+        // Detach runner so `leave` is emitted while `countdownEffects == nil`.
+        await ben.engine.attachCountdownEffects(nil)
+        let detachedRunner = await ben.engine.countdownEffects
+        #expect(detachedRunner == nil)
+
+        try await ben.engine.changeGroup(conversationID: group, change: .leave)
+        await ben.engine.setActive(false)
+
+        // While detached, card and pending reminder still exist; leave is buffered on the engine.
+        #expect(notifications.pendingSnapshot().count == 1)
+        #expect(activityKit.liveSnapshot().count == 1)
+
+        // Attaching the runner replays the buffered leave and clears the card, reminder, and record.
+        await ben.engine.attachCountdownEffects(runner)
+        let replay = await ben.engine.countdownDeliveryTask
+        await replay?.value
+        await runner.waitUntilIdle()
+
+        #expect(notifications.pendingSnapshot().isEmpty)
+        #expect(activityKit.liveSnapshot().isEmpty)
+        #expect(recordStore.record(for: cd.key) == nil)
+
+        await runner.stop()
+        await ana.engine.setActive(false)
+    }
+
+    /// L2 r1 #15b: sign-out emitted before attach is buffered (preserving its `accountTag` captured
+    /// before Keychain erasure), replayed on attach, sets `lastCountdownSignOutTask`, and clears
+    /// every card, pending reminder, and App Group record of that account before the task finishes.
+    @Test func signOutBeforeAttachIsAppliedAndAwaited() async throws {
+        let tempDir = FileManager.default.temporaryDirectory.appending(path: "plain-cd-signout-attach-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let server = FakeServer()
+        let anaPair = try await makePerson("ana", server: server)
+        let benDir = tempDir.appending(path: "ben", directoryHint: .isDirectory)
+        let benPair = try await makePerson("ben", server: server, directory: benDir)
+        let ana = anaPair.device, ben = benPair.device
+        let group = try await makeGroup(of: ana, with: [ben])
+
+        let baseNowMs = await ben.engine.serverNowMs
+        let clock = FakeClock(serverNowMs: baseNowMs, sampled: true, bootSession: 1)
+        let notifications = FakeNotificationCenter(clock: clock)
+        let recordStore = FakeRecordStore()
+        let activityKit = FakeActivityKit(clock: clock, recordStore: recordStore)
+        let effectsStore = CountdownAccountEffectsStore(storeDirectory: benDir)
+        let facts = EngineCountdownFacts(
+            engine: ben.engine,
+            effectsStore: effectsStore,
+            clock: clock,
+            isForeground: { true }
+        )
+        let runner = CountdownEffectsRunner(
+            notifications: notifications,
+            activityKit: activityKit,
+            recordStore: recordStore,
+            clock: clock,
+            lock: CountdownEffectLock(),
+            facts: facts,
+            scheduleBoundaryTimer: false
+        )
+        await ben.engine.attachCountdownEffects(runner)
+
+        let id = await sendCountdown(ana, "Flight", seconds: 600, in: group)
+        try await eventually("countdown reaches Ben") {
+            let item = await countdown(ben, id, in: group)
+            return item?.phase == .running
+        }
+        let cdRaw = await countdown(ben, id, in: group)
+        let cd = try #require(cdRaw)
+        await runner.handleAnswer(.going, for: cd.key, fromRow: false)
+        let setupDelivery = await ben.engine.countdownDeliveryTask
+        await setupDelivery?.value
+        await runner.waitUntilIdle()
+
+        let benAccountStr = await ben.accountID
+        let benAccountID = try #require(ID16(uuidString: benAccountStr))
+        let benTag = try #require(CountdownAccountTag.make(account: benAccountID, readingFrom: benPair.secrets))
+
+        #expect(notifications.pendingSnapshot().count == 1)
+        #expect(activityKit.liveSnapshot().count == 1)
+        #expect(recordStore.record(for: cd.key) != nil)
+
+        // Detach runner before sign-out so sign-out buffers instead of running live.
+        await ben.engine.attachCountdownEffects(nil)
+        try await ben.engine.signOut()
+
+        let taskBeforeAttach = await ben.engine.lastCountdownSignOutTask
+        #expect(taskBeforeAttach == nil)
+        #expect(notifications.pendingSnapshot().count == 1)
+        #expect(activityKit.liveSnapshot().count == 1)
+
+        // Attaching the runner replays sign-out and sets `lastCountdownSignOutTask` synchronously.
+        await ben.engine.attachCountdownEffects(runner)
+        let signOutTaskRaw = await ben.engine.lastCountdownSignOutTask
+        let signOutTask = try #require(signOutTaskRaw)
+        await signOutTask.value
+
+        #expect(notifications.pendingSnapshot().isEmpty)
+        #expect(notifications.deliveredSnapshot().isEmpty)
+        #expect(activityKit.liveSnapshot().isEmpty)
+        #expect(recordStore.snapshot().records.isEmpty)
+        let openAfterSignOut = await effectsStore.openSignOutAccountTag(preferred: benTag)
+        #expect(openAfterSignOut == nil)
+
+        await runner.stop()
+        await ana.engine.setActive(false)
+    }
+
+    /// L2 r1 #15c: buffered events replay sequentially in original order inside a single task, and
+    /// a live event emitted immediately after attach while replay is running waits behind the
+    /// replay instead of overtaking it.
+    @Test func replayKeepsOrderAndLiveEventsDoNotOvertake() async throws {
+        let server = FakeServer()
+        let ben = await TestDevice.make(
+            transport: server, baseURL: Pair.base, secret: "x", secrets: InMemorySecretStore(),
+            sleep: CountdownEngineTests.fastSleep
+        )
+
+        let nowMs: UInt64 = 10_000_000
+        let clock = FakeClock(serverNowMs: nowMs, sampled: true, bootSession: 1)
+        let notifications = FakeNotificationCenter(clock: clock)
+        let recordStore = FakeRecordStore()
+        let activityKit = FakeActivityKit(clock: clock, recordStore: recordStore)
+        let baseFacts = FakeFactsSource(initial: CountdownFactsSnapshot(signedInAccountTag: "acctA", isForeground: true, drainsCompleted: 1))
+        baseFacts.setFold(Self.makeFold(
+            key: "k1", conversationID: "c1", label: "First",
+            startServerMs: nowMs - 60_000, endServerMs: nowMs + 600_000
+        ))
+        baseFacts.setFold(Self.makeFold(
+            key: "k2", conversationID: "c2", label: "Second",
+            startServerMs: nowMs - 60_000, endServerMs: nowMs + 900_000
+        ))
+        let orderLog = OrderLog()
+        let recordingFacts = OrderRecordingFacts(
+            base: baseFacts,
+            log: orderLog,
+            watchedChatOpenKey: "k2",
+            watchedChatOpenLabel: "chatOpen:c2"
+        )
+        let runner = CountdownEffectsRunner(
+            notifications: notifications,
+            activityKit: activityKit,
+            recordStore: recordStore,
+            clock: clock,
+            lock: CountdownEffectLock(),
+            facts: recordingFacts,
+            scheduleBoundaryTimer: false
+        )
+
+        // Arm both countdowns, then fire k2's reminder so k2 holds a delivered row awaiting chatOpen.
+        await runner.runPassAndWait()
+        #expect(recordStore.record(for: "k1")?.words == .full)
+        let k2ReminderID = CountdownEffects.reminderID(accountTag: "acctA", key: "k2")
+        #expect(notifications.fire(id: k2ReminderID))
+        await runner.runPassAndWait()
+        #expect(notifications.deliveredSnapshot().contains { $0.key == "k2" })
+        #expect(baseFacts.localState(for: "k2").chatOpened == false)
+
+        // Mark k1 hidden so buffered event #1 (`hide("k1")`) redacts k1's record via `recordStore.update`.
+        baseFacts.mutate { s in s.foldsByKey["k1"]?.isHidden = true }
+
+        // Pause buffered event #1 mid-execution so we can prove buffered #2 and live #3 both wait.
+        let gate = OneShotGate()
+        let (enteredStream, enteredCont) = AsyncStream<AsyncStream<Void>.Continuation>.makeStream()
+        recordStore.setBeforeUpdateHook {
+            guard gate.claim() else { return }
+            orderLog.append("hide:k1")
+            let (releaseStream, releaseCont) = AsyncStream<Void>.makeStream()
+            enteredCont.yield(releaseCont)
+            enteredCont.finish()
+            for await _ in releaseStream { break }
+        }
+
+        // Buffer two ordered events while detached: hide(k1) then chatOpen(c2).
+        let bufferedInitially = await ben.engine.pendingCountdownEffects
+        #expect(bufferedInitially.isEmpty)
+        await ben.engine.notifyCountdownHide(key: "k1")
+        await ben.engine.notifyCountdownChatOpen(conversationID: "c2")
+        #expect(orderLog.snapshot().isEmpty)
+
+        // Attach starts one replay task; wait until event #1 is actively paused inside replay.
+        await ben.engine.attachCountdownEffects(runner)
+        let deliveryTaskRaw = await ben.engine.countdownDeliveryTask
+        _ = try #require(deliveryTaskRaw)
+        var iter = enteredStream.makeAsyncIterator()
+        let nextCont = await iter.next()
+        let releaseFirst = try #require(nextCont)
+        recordStore.setBeforeUpdateHook(nil)
+
+        // Neither buffered #2 nor any later event has run while #1 is in flight.
+        #expect(orderLog.snapshot() == ["hide:k1"])
+
+        // Emit live event #3 (`signOut`) right after attach while replay is still running.
+        // If live #3 overtook replay, it would clear the account before `chatOpen(c2)` could mark k2.
+        await ben.engine.notifyCountdownSignOut(accountTag: "acctA")
+        for _ in 0..<5 {
+            await Task.yield()
+        }
+        #expect(orderLog.snapshot() == ["hide:k1"])
+        #expect(baseFacts.currentSnapshot().signOutOpenForAccountTag == nil)
+        #expect(baseFacts.localState(for: "k2").chatOpened == false)
+
+        // Release #1 and wait for the serialized replay + live sign-out to complete.
+        releaseFirst.yield()
+        releaseFirst.finish()
+        let signOutTaskRaw = await ben.engine.lastCountdownSignOutTask
+        let signOutTask = try #require(signOutTaskRaw)
+        await signOutTask.value
+        await runner.waitUntilIdle()
+
+        #expect(orderLog.snapshot() == ["hide:k1", "chatOpen:c2", "signOut:acctA"])
+        #expect(baseFacts.localState(for: "k2").chatOpened == true)
+        #expect(notifications.pendingSnapshot().isEmpty)
+        #expect(notifications.deliveredSnapshot().isEmpty)
+        #expect(activityKit.liveSnapshot().isEmpty)
+        #expect(recordStore.snapshot().records.isEmpty)
+        #expect(baseFacts.signOutCompletions == ["acctA"])
+
+        await runner.stop()
+    }
+
+    /// L2 r1 #15d: filling the pre-attach buffer past `CountdownChoices.maxBufferedEffectsBeforeAttach`
+    /// collapses droppable triggers into a single `.schedulePass` marker while preserving every
+    /// stop event in original order, so stop events still apply once the runner attaches.
+    @Test func bufferOverflowKeepsStopEvents() async throws {
+        // Pure compaction invariants: stop events keep order; droppable events collapse to one marker.
+        var compacted: [PendingCountdownEffect] = []
+        let smallCap = 4
+        MessagesEngine.appendBufferedCountdownEffect(.drained(keys: ["d1"]), to: &compacted, limit: smallCap)
+        MessagesEngine.appendBufferedCountdownEffect(.hide(key: "h1"), to: &compacted, limit: smallCap)
+        MessagesEngine.appendBufferedCountdownEffect(.chatOpen(conversationID: "c1"), to: &compacted, limit: smallCap)
+        MessagesEngine.appendBufferedCountdownEffect(.signOut(accountTag: "t1"), to: &compacted, limit: smallCap)
+        MessagesEngine.appendBufferedCountdownEffect(.plainReaction(key: "p1"), to: &compacted, limit: smallCap)
+        #expect(compacted == [.hide(key: "h1"), .signOut(accountTag: "t1"), .schedulePass])
+        MessagesEngine.appendBufferedCountdownEffect(.block(keys: ["b1"]), to: &compacted, limit: smallCap)
+        MessagesEngine.appendBufferedCountdownEffect(.deleteConversation(keys: ["x1"]), to: &compacted, limit: smallCap)
+        #expect(compacted == [
+            .hide(key: "h1"),
+            .signOut(accountTag: "t1"),
+            .schedulePass,
+            .block(keys: ["b1"]),
+            .deleteConversation(keys: ["x1"]),
+        ])
+
+        // End-to-end through the real engine and runner: flood past the bound before and after a leave.
+        let server = FakeServer()
+        let anaPair = try await makePerson("ana", server: server)
+        let benPair = try await makePerson("ben", server: server)
+        let ana = anaPair.device, ben = benPair.device
+        let group = try await makeGroup(of: ana, with: [ben])
+
+        let baseNowMs = await ben.engine.serverNowMs
+        let clock = FakeClock(serverNowMs: baseNowMs, sampled: true, bootSession: 1)
+        let notifications = FakeNotificationCenter(clock: clock)
+        let recordStore = FakeRecordStore()
+        let activityKit = FakeActivityKit(clock: clock, recordStore: recordStore)
+        let facts = EngineCountdownFacts(engine: ben.engine, clock: clock, isForeground: { true })
+        let runner = CountdownEffectsRunner(
+            notifications: notifications,
+            activityKit: activityKit,
+            recordStore: recordStore,
+            clock: clock,
+            lock: CountdownEffectLock(),
+            facts: facts,
+            scheduleBoundaryTimer: false
+        )
+        await ben.engine.attachCountdownEffects(runner)
+
+        let id = await sendCountdown(ana, "Boardwalk", seconds: 600, in: group)
+        try await eventually("countdown reaches Ben") {
+            let item = await countdown(ben, id, in: group)
+            return item?.phase == .running
+        }
+        let cdRaw = await countdown(ben, id, in: group)
+        let cd = try #require(cdRaw)
+        await runner.handleAnswer(.going, for: cd.key, fromRow: false)
+        let setupDelivery = await ben.engine.countdownDeliveryTask
+        await setupDelivery?.value
+        await runner.waitUntilIdle()
+
+        #expect(notifications.pendingSnapshot().count == 1)
+        #expect(activityKit.liveSnapshot().count == 1)
+        #expect(recordStore.record(for: cd.key) != nil)
+
+        await ben.engine.attachCountdownEffects(nil)
+        let bound = CountdownChoices.maxBufferedEffectsBeforeAttach
+        #expect(bound > 0)
+
+        for i in 0..<(bound + 10) {
+            switch i % 4 {
+            case 0: await ben.engine.notifyCountdownDrained(keys: ["drop-\(i)"])
+            case 1: await ben.engine.notifyCountdownSchedulePass()
+            case 2: await ben.engine.notifyCountdownChatOpen(conversationID: "conv-\(i)")
+            default: await ben.engine.notifyCountdownPlainReaction(key: "drop-\(i)")
+            }
+        }
+        try await ben.engine.changeGroup(conversationID: group, change: .leave)
+        await ben.engine.setActive(false)
+        for i in 0..<(bound + 10) {
+            switch i % 4 {
+            case 0: await ben.engine.notifyCountdownDrained(keys: ["after-\(i)"])
+            case 1: await ben.engine.notifyCountdownSchedulePass()
+            case 2: await ben.engine.notifyCountdownChatOpen(conversationID: "after-conv-\(i)")
+            default: await ben.engine.notifyCountdownPlainReaction(key: "after-\(i)")
+            }
+        }
+
+        let buffered = await ben.engine.pendingCountdownEffects
+        #expect(buffered.count <= bound)
+        #expect(buffered.contains(.leave(keys: nil)))
+
+        await ben.engine.attachCountdownEffects(runner)
+        let replay = await ben.engine.countdownDeliveryTask
+        await replay?.value
+        await runner.waitUntilIdle()
+
+        #expect(notifications.pendingSnapshot().isEmpty)
+        #expect(activityKit.liveSnapshot().isEmpty)
+        #expect(recordStore.record(for: cd.key) == nil)
+
+        await runner.stop()
+        await ana.engine.setActive(false)
+    }
+
+    /// L2 r1 #15e: a `ServerTime` sample recorded BEFORE `CountdownEffectsRunner.observeServerTime`
+    /// is applied immediately upon registration without waiting for another sample.
+    @Test func sampleBeforeObserveIsApplied() async throws {
+        let wallMs: UInt64 = 10_000_000
+        let sampleOffsetMs: Int64 = 45_000
+        let sampledServerMs: UInt64 = 10_045_000
+        let endServerMs: UInt64 = 10_645_000
+
+        let serverTime = ServerTime(continuousNs: { 1_000_000_000 }, bootSession: { 1 })
+        let systemClock = SystemCountdownClock(serverTime: serverTime, wallNow: { wallMs })
+        let fakeWallClock = FakeClock(serverNowMs: wallMs, wallOffsetMs: 0, sampled: false, bootSession: 1)
+        let notifications = FakeNotificationCenter(clock: fakeWallClock)
+        let recordStore = FakeRecordStore()
+        let activityKit = FakeActivityKit(clock: fakeWallClock, recordStore: recordStore)
+        let facts = FakeFactsSource(initial: CountdownFactsSnapshot(signedInAccountTag: "acctA", isForeground: true, drainsCompleted: 1))
+        facts.setFold(Self.makeFold(
+            key: "k1", conversationID: "c1", label: "Kickoff",
+            startServerMs: sampledServerMs - 60_000, endServerMs: endServerMs
+        ))
+        let runner = CountdownEffectsRunner(
+            notifications: notifications,
+            activityKit: activityKit,
+            recordStore: recordStore,
+            clock: systemClock,
+            lock: CountdownEffectLock(),
+            facts: facts,
+            scheduleBoundaryTimer: false
+        )
+
+        // Before any sample, an ordinary pass cannot arm reminders or write records.
+        await runner.runPassAndWait()
+        #expect(notifications.pendingSnapshot().isEmpty)
+        #expect(recordStore.record(for: "k1") == nil)
+        #expect(activityKit.liveSnapshot().isEmpty)
+
+        // Take a ServerTime sample BEFORE `observeServerTime` registers `onSample`.
+        serverTime.observe(serverMs: sampledServerMs)
+        await runner.waitUntilIdle()
+        #expect(notifications.pendingSnapshot().isEmpty)
+        #expect(recordStore.record(for: "k1") == nil)
+
+        // Registering the observer calls `handleTimeChange()` once so the earlier sample applies.
+        await runner.observeServerTime(serverTime)
+        await runner.waitUntilIdle()
+
+        let pending = notifications.pendingSnapshot()
+        #expect(pending.count == 1)
+        let req = try #require(pending.first)
+        #expect(req.endServerMs == endServerMs)
+        #expect(req.fireWallMs == wallMs + 600_000)
+
+        let record = try #require(recordStore.record(for: "k1"))
+        #expect(record.serverMinusWallMs == sampleOffsetMs)
+        #expect(activityKit.liveSnapshot().count == 1)
+
+        await runner.stop()
+    }
 }

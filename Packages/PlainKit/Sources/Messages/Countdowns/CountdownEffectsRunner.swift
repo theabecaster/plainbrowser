@@ -191,12 +191,14 @@ public actor CountdownEffectsRunner {
     }
 
     /// Registers this runner to react to server-time samples from the runner's actor executor,
-    /// keeping `ServerTime`'s lock off the main thread (L2 r1 #15).
-    public func observeServerTime(_ serverTime: ServerTime = .shared) {
+    /// keeping `ServerTime`'s lock off the main thread, then handles any sample already taken
+    /// before registration (L2 r1 #15).
+    public func observeServerTime(_ serverTime: ServerTime = .shared) async {
         serverTime.onSample = { [weak self] in
             guard let self else { return }
             Task { await self.handleTimeChange() }
         }
+        await handleTimeChange()
     }
 
     public func stop() {

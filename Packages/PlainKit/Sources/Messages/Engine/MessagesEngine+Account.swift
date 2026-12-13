@@ -1902,7 +1902,6 @@ extension MessagesEngine {
 
     private enum SignOutLifecycleError: Error {
         case pendingInventoryUnreadable
-        case pendingWriteFailed
     }
 
     /// Thrown by `accountDataLeftovers()` when reading `history_out` fails (database/I/O error) or
@@ -2120,7 +2119,7 @@ extension MessagesEngine {
                 try await MessagesEngine.$bound.withValue(nil) {
                     try await AccountLifecycle.run(.signOut, on: driver)
                 }
-            } catch SignOutLifecycleError.pendingInventoryUnreadable, SignOutLifecycleError.pendingWriteFailed {
+            } catch SignOutLifecycleError.pendingInventoryUnreadable {
                 outcome = .deferred(sealFailures: nil)
                 return startKey
             } catch let error as MessagesError {
@@ -2248,60 +2247,25 @@ extension MessagesEngine {
         var key: AccountKey?
     }
 
-    private enum KeepPendingSignOutResult: Equatable {
-        case kept
-        case skippedCurrentSession
-        case listWriteFailed
-    }
-
     /// Keeps a session token as a pending sign-out: Keychain item first (throws if it cannot be
-    /// written), then its id in `signouts.json`.
-    /// - Returns `.skippedCurrentSession` when `!allowCurrentSession` and the token belongs to the
-    ///   currently live session (C4/A2).
-    /// - Returns `.listWriteFailed` when the Keychain item succeeded but reading/saving
-    ///   `signouts.json` failed. When `rollbackTokenOnListFailure` is true (explicit Sign Out),
-    ///   removes the newly written `.signOutToken(id)` entry so the half-written token does not
-    ///   leak as a kept sign-out or trigger an interrupted-Sign-Out erase; otherwise leaves the
-    ///   durable orphan item that the next `.retryPending` or `.start` lists.
+    /// written), then its id in `signouts.json` (a failed list write leaves a durable orphan item
+    /// that the next `.retryPending` or `.start` lists). Returns true when both succeeded.
+    /// Refuses any token belonging to the currently live session unless `allowCurrentSession` is
+    /// explicitly set by `.signOut` (C4/A2).
     @discardableResult
-    private func keepPendingSignOut(
-        _ raw: Data,
-        id: ID16,
-        allowCurrentSession: Bool = false,
-        rollbackTokenOnListFailure: Bool = false
-    ) throws -> KeepPendingSignOutResult {
+    private func keepPendingSignOut(_ raw: Data, id: ID16, allowCurrentSession: Bool = false) throws -> Bool {
         if !allowCurrentSession, isCurrentSessionToken(raw: raw, id: id) {
-            return .skippedCurrentSession
-        }
-        let existedInKeychain: Bool
-        if rollbackTokenOnListFailure {
-            switch config.secrets.readThreeWay(.signOutToken(id)) {
-            case .present:
-                existedInKeychain = true
-            case .absent:
-                existedInKeychain = false
-            case .unreadable:
-                throw SecretStoreError.keychain(-25308)
-            }
-        } else {
-            existedInKeychain = false
+            return false
         }
         try config.secrets.write(.signOutToken(id), raw)
         do {
             var ids = try readPendingSignOutIDs()
             if !ids.contains(id) { ids.append(id) }
             try savePendingSignOutIDs(ids)
-            return .kept
+            return true
         } catch {
             Self.logFailure("messages.pendingSignOut", error)
-            if rollbackTokenOnListFailure, !existedInKeychain {
-                do {
-                    try config.secrets.delete(.signOutToken(id))
-                } catch {
-                    Self.logFailure("messages.pendingSignOut", error)
-                }
-            }
-            return .listWriteFailed
+            return false
         }
     }
 
@@ -3503,34 +3467,14 @@ extension MessagesEngine {
 
         case .keepPending(let id):
             guard let raw = tokenBytes(for: id) else { throw SecretStoreError.notKept }
-            let isSignOut = driver.isSignOut()
-            if !isSignOut, isCurrentSessionToken(raw: raw, id: id) { return }
-            let result: KeepPendingSignOutResult
+            let allowCurrent = driver.isSignOut()
+            if !allowCurrent, isCurrentSessionToken(raw: raw, id: id) { return }
             do {
-                result = try keepPendingSignOut(
-                    raw,
-                    id: id,
-                    allowCurrentSession: isSignOut,
-                    rollbackTokenOnListFailure: isSignOut
-                )
+                _ = try keepPendingSignOut(raw, id: id, allowCurrentSession: allowCurrent)
+                driver.saveSignOutLeftoversIfNeeded(id: id, engine: self)
             } catch {
-                if isSignOut {
-                    Self.logFailure("messages.pendingSignOut", error)
-                    throw SignOutLifecycleError.pendingWriteFailed
-                }
                 liveTokens.insert(id)
                 throw error
-            }
-            switch result {
-            case .kept:
-                driver.saveSignOutLeftoversIfNeeded(id: id, engine: self)
-            case .skippedCurrentSession:
-                return
-            case .listWriteFailed:
-                if isSignOut {
-                    throw SignOutLifecycleError.pendingWriteFailed
-                }
-                driver.saveSignOutLeftoversIfNeeded(id: id, engine: self)
             }
 
         case .listOrphan(let id):

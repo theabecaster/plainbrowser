@@ -16357,3 +16357,15 @@ Replaces the "whole rows only" rule on the search sheet:
 - **Why:** a 39 pt one-line field clamped the 20 pt corner to 19.5 pt and left Send 4 pt from the
   top vs 5 pt from the bottom, and `.continuous` squircle corners can never be concentric with a
   circular Send button (inner radius = outer radius − inset on circular arcs).
+
+## Pending sign-outs: Keychain item is the durable record, `signouts.json` is an index (2026-12-13, account-session-object)
+
+The durable sign-out record is the Keychain `.signOutToken(id)` item, written first; `signouts.json`
+is only an index, so a failed index write is safe because orphan items are found by `.listOrphan`,
+`.retryPending`, and `.start` (including background refresh) and signed out once on the server.
+Explicit Sign Out therefore continues erasing local state once the Keychain `.signOutToken(id)` item
+is written, even if writing `signouts.json` fails. A failure writing the Keychain `.signOutToken(id)`
+item itself makes Sign Out fail visibly with the existing retryable error; it erases nothing and
+remembers nothing, the same as an unreadable owner. Pinned by
+`signOutWithRefusedPendingListWriteSignsOutOnBackgroundRefreshWithoutDuplicate` and
+`signOutFailsVisiblyWhenSignOutTokenWriteFails`.

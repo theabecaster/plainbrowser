@@ -14041,19 +14041,22 @@ import UserNotifications
         await ben.probe.stop()
     }
 
-    /// Round 17c: when `signouts.json` is readable but writing it fails, explicit Sign Out must
-    /// defer before erasing (`.loading`, remembered intent, quarantined, session/store/Keychain
-    /// intact, no leaked `.signOutToken` entry, no server sign-out). Once the write failure clears
-    /// and Plain activates, Sign Out completes with exactly one server sign-out and any unsettled
-    /// pending account key survives.
+    /// Round 17e: when writing the durable Keychain `.signOutToken(id)` item itself fails,
+    /// explicit Sign Out aborts before erasing, throws `MessagesError.server(code: "keychain")`,
+    /// erases nothing, remembers no intent, does not quarantine, and sends zero server sign-outs
+    /// (matching the unreadable-owner ruling). Once Keychain writes recover, calling `signOut()`
+    /// again completes with local state erased and exactly one server sign-out.
     @Test(.timeLimit(.minutes(2)))
-    func signOutDefersWhenPendingSignOutsWriteFails() async throws {
+    func signOutFailsVisiblyWhenSignOutTokenWriteFails() async throws {
         let phaseServer = FakeServer()
         let directory = FileManager.default.temporaryDirectory
-            .appending(path: "plain-r17c-signouts-write-fail-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: directory) }
-
+            .appending(path: "plain-r17e-signout-token-write-fail-\(UUID().uuidString)")
         let secrets = InMemorySecretStore()
+        defer {
+            secrets.refusesWrite = nil
+            try? FileManager.default.removeItem(at: directory)
+        }
+
         let cloud = InMemorySecretStore()
         let phone = await TestDevice.make(
             transport: phaseServer, baseURL: Self.base, secret: "x", secrets: secrets,
@@ -14063,7 +14066,6 @@ import UserNotifications
         let accountIDString = await phone.accountID
         let accountA = try #require(ID16(uuidString: accountIDString))
         let tokenRaw = try #require(try secrets.read(.session))
-        let tokenID = try #require(PendingSignOuts.id(of: tokenRaw))
 
         let pendingKey = AccountKey()
         try secrets.storePending(pendingKey, replacing: pendingKey.publicKey, account: accountA)
@@ -14073,40 +14075,52 @@ import UserNotifications
         let intentURL = directory.appending(path: "pending-signout-intent")
         #expect(FileManager.default.fileExists(atPath: sessionURL.path))
         #expect(FileManager.default.fileExists(atPath: storeURL.path))
-
-        // List is readable (absent), but writing `signouts.json` fails.
-        await phone.engine.setPendingSignOutsWriteFails(true)
-
-        try await within("Sign Out defers when pending sign-outs write fails") {
-            try await phone.engine.signOut()
-        }
-        try await eventually("probe shows loading after deferred Sign Out on write failure") {
+        try await eventually("account ready before Sign Out attempt") {
+            let engineState = await phone.engine.accountState
             let probeState = await phone.probe.account
-            return probeState == .loading
+            return engineState.isReady && probeState.isReady
         }
 
-        let engineDeferred = await phone.engine.accountState
-        let probeDeferred = await phone.probe.account
-        let quarantinedDeferred = await phone.engine.signOutQuarantined
-        let intentDeferred = await phone.engine.cachedPendingSignOutIntent
-        let signOutsBefore = await phaseServer.exact("POST /v1/auth/sign-out")
-        let signOutTokenIDsBefore = try secrets.signOutTokenIDs()
-        #expect(engineDeferred == .loading)
-        #expect(probeDeferred == .loading)
-        #expect(quarantinedDeferred == true)
-        #expect(intentDeferred == MessagesEngine.PendingSignOutIntent(accountID: accountA.uuidString, tokenID: tokenID.hex))
-        #expect(FileManager.default.fileExists(atPath: intentURL.path))
+        // Refuse only Keychain `.signOutToken` writes so `keepPendingSignOut` aborts before erasing.
+        secrets.refusesWrite = { item in
+            if case .signOutToken = item { return true }
+            return false
+        }
+
+        await #expect(throws: MessagesError.server(code: "keychain")) {
+            try await within("Sign Out fails visibly when Keychain signOutToken write fails") {
+                try await phone.engine.signOut()
+            }
+        }
+
+        let engineAfterFail = await phone.engine.accountState
+        let probeAfterFail = await phone.probe.account
+        let quarantinedAfterFail = await phone.engine.signOutQuarantined
+        let intentAfterFail = await phone.engine.cachedPendingSignOutIntent
+        let signOutsAfterFail = await phaseServer.exact("POST /v1/auth/sign-out")
+        let signOutTokenIDsAfterFail = try secrets.signOutTokenIDs()
+        #expect(engineAfterFail != .loading)
+        #expect(engineAfterFail != .signedOut)
+        #expect(engineAfterFail.isReady)
+        #expect(probeAfterFail != .loading)
+        #expect(probeAfterFail != .signedOut)
+        #expect(probeAfterFail.isReady)
+        #expect(quarantinedAfterFail == false)
+        #expect(intentAfterFail == nil)
+        #expect(!FileManager.default.fileExists(atPath: intentURL.path))
         #expect(FileManager.default.fileExists(atPath: sessionURL.path))
         #expect(FileManager.default.fileExists(atPath: storeURL.path))
         #expect(try secrets.read(.session) == tokenRaw)
-        #expect(signOutTokenIDsBefore.isEmpty)
+        #expect(signOutTokenIDsAfterFail.isEmpty)
         #expect(try secrets.pendingAccountKey(accountA)?.key == pendingKey)
-        #expect(signOutsBefore == 0)
+        #expect(signOutsAfterFail == 0)
 
-        // Clear the write-failure seam and activate: Sign Out completes with exactly one server sign-out.
-        await phone.engine.setPendingSignOutsWriteFails(false)
-        await phone.engine.setActive(true)
-        try await eventually("Sign Out completes after pending sign-outs write seam clears") {
+        // Clear the Keychain write refusal and call `signOut()` again: completes with one server sign-out.
+        secrets.refusesWrite = nil
+        try await within("Sign Out completes after signOutToken write refusal clears") {
+            try await phone.engine.signOut()
+        }
+        try await eventually("Sign Out reaches signedOut after signOutToken write refusal clears") {
             let engineState = await phone.engine.accountState
             let probeState = await phone.probe.account
             return engineState == .signedOut && probeState == .signedOut
@@ -14115,7 +14129,7 @@ import UserNotifications
         await leaving?.value
         let signOutTask = await phone.engine.signOutTask
         await signOutTask?.value
-        try await eventually("server receives exactly one sign-out after seam clears") {
+        try await eventually("server receives exactly one sign-out after signOutToken write clears") {
             let signOuts = await phaseServer.exact("POST /v1/auth/sign-out")
             let pendingIDs: [ID16]
             do {
@@ -14128,9 +14142,11 @@ import UserNotifications
 
         let finalSignOuts = await phaseServer.exact("POST /v1/auth/sign-out")
         let finalIntent = await phone.engine.cachedPendingSignOutIntent
+        let finalQuarantined = await phone.engine.signOutQuarantined
         let finalSignOutTokenIDs = try secrets.signOutTokenIDs()
         #expect(finalSignOuts == 1)
         #expect(finalIntent == nil)
+        #expect(finalQuarantined == false)
         #expect(!FileManager.default.fileExists(atPath: intentURL.path))
         #expect(!FileManager.default.fileExists(atPath: sessionURL.path))
         #expect(!FileManager.default.fileExists(atPath: storeURL.path))

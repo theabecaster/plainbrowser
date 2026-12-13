@@ -88,22 +88,73 @@ struct ExplorerTests {
             .map { ("\($0.0)\($0.1.tierB && !$0.1.lateStartGetsStoredEnd ? " (C14 f fails)" : "")", $0.1) }
     }
 
-    /// Three caps (docs/testing.md, "The countdown model"), chosen only by PLAIN_COUNTDOWN_MODEL,
-    /// never by PLAIN_SLOW_TESTS: smoke by default, in tiers 1 and 2 and in tier 3's package run;
-    /// full (`full`, about an hour) as its own build job of `check.sh --all` on test Mac 2; slow
-    /// (`slow`, hours) only by hand.
-    enum Cap { case smoke, full, slow }
+    /// Four caps (docs/testing.md, "The countdown model"), chosen only by PLAIN_COUNTDOWN_MODEL,
+    /// never by PLAIN_SLOW_TESTS: quick by default, in tiers 1 and 2 and in tier 3's package run
+    /// (ExplorerTests about 20 s, DifferentialTests about 11 s alone); smoke (`smoke`, about
+    /// 4 minutes) by hand; full (`full`, about an hour) as its own build job of `check.sh --all`
+    /// on test Mac 2 (the full walk counts run only under `check.sh --all`); slow (`slow`, hours)
+    /// only by hand.
+    enum Cap: Sendable { case quick, smoke, full, slow }
+
+    struct CapLimits: Sendable {
+        /// Deepest iterative-deepening search level.
+        let maxDepth: Int
+        /// State cap per depth of iterative-deepening search.
+        let maxStates: Int
+        /// Every seed of every scenario is searched completely at least this deep.
+        let minDepth: Int
+        /// Walk-count multiplier applied to the `full` walk count.
+        let walkNumerator: Int
+        /// Walk-count divisor applied to the `full` walk count (result is at least 1).
+        let walkDenominator: Int
+        /// Random walks per seed for `coverage()` (`quick` uses a smaller count and relies on
+        /// deterministic prefixes for rare multi-step orderings).
+        let coverageWalks: Int
+        /// Extra divisor applied at `quick` to the L7/L8 and R5 walk counts (1 for other caps).
+        let secondaryWalkDivisor: Int
+    }
+
+    /// Unset (default): tiers 1 and 2, and tier 3's package run.
+    static let quickLimits = CapLimits(
+        maxDepth: 10, maxStates: 10_000, minDepth: 3, walkNumerator: 1, walkDenominator: 50,
+        coverageWalks: 150, secondaryWalkDivisor: 2
+    )
+    /// `PLAIN_COUNTDOWN_MODEL=smoke`: by hand (about 4 minutes).
+    static let smokeLimits = CapLimits(
+        maxDepth: 10, maxStates: 150_000, minDepth: 4, walkNumerator: 1, walkDenominator: 10,
+        coverageWalks: 3_000, secondaryWalkDivisor: 1
+    )
+    /// `PLAIN_COUNTDOWN_MODEL=full`: `check.sh --all` build job on test Mac 2 (about an hour).
+    static let fullLimits = CapLimits(
+        maxDepth: 10, maxStates: 2_000_000, minDepth: 6, walkNumerator: 1, walkDenominator: 1,
+        coverageWalks: 30_000, secondaryWalkDivisor: 1
+    )
+    /// `PLAIN_COUNTDOWN_MODEL=slow`: by hand only (hours).
+    static let slowLimits = CapLimits(
+        maxDepth: 12, maxStates: 8_000_000, minDepth: 7, walkNumerator: 5, walkDenominator: 1,
+        coverageWalks: 150_000, secondaryWalkDivisor: 1
+    )
+
     static let cap: Cap = switch ProcessInfo.processInfo.environment["PLAIN_COUNTDOWN_MODEL"] {
+        case "smoke": .smoke
         case "full": .full
         case "slow": .slow
-        default: .smoke
+        default: .quick
     }
-    static let maxDepth = cap == .slow ? 12 : 10
-    static let maxStates = switch cap { case .slow: 8_000_000; case .full: 2_000_000; case .smoke: 150_000 }
+    static let limits: CapLimits = switch cap {
+        case .quick: quickLimits
+        case .smoke: smokeLimits
+        case .full: fullLimits
+        case .slow: slowLimits
+    }
+    static let maxDepth = limits.maxDepth
+    static let maxStates = limits.maxStates
     /// Every seed of every scenario is searched completely at least this deep.
-    static let minDepth = switch cap { case .slow: 7; case .full: 6; case .smoke: 4 }
-    /// Random walks per seed, scaled the same way.
-    static func walks(_ full: Int) -> Int { switch cap { case .slow: full * 5; case .full: full; case .smoke: full / 10 } }
+    static let minDepth = limits.minDepth
+    /// Random walks per seed, scaled from the `full` walk count (at least 1).
+    static func walks(_ full: Int) -> Int { max(1, (full * limits.walkNumerator) / limits.walkDenominator) }
+    /// Random walks per seed for R5 and L7/L8 (halved at `quick`, unchanged at higher caps).
+    static func secondaryWalks(_ full: Int) -> Int { max(1, walks(full) / limits.secondaryWalkDivisor) }
 
     @Test("bounded exhaustive search: every property holds", arguments: 0..<10)
     func exhaustive(_ index: Int) {
@@ -169,7 +220,7 @@ struct ExplorerTests {
             var walkCfg = cfg
             walkCfg.budget = Self.walkBudget
             let w = Explorer.walks("R5 design \(variant) walks from \(seedName)", walkCfg, from: seed, prefix: prefix,
-                                   walks: Self.walks(4_000), length: 60, seed: 0xCA27 &+ UInt64(seedName.count))
+                                   walks: Self.secondaryWalks(4_000), length: 60, seed: 0xCA27 &+ UInt64(seedName.count))
             for r in [d, w] {
                 print(r)
                 for (name, (f, trace)) in r.failures {
@@ -221,7 +272,7 @@ struct ExplorerTests {
             walkCfg.families = Set(Family.allCases).subtracting([.send, .sphone])
             walkCfg.senderEvents = cfg.senderEvents
             let w = Explorer.walks("\(name) walks from \(seedName)", walkCfg, from: seed, prefix: prefix,
-                                   walks: Self.walks(1_000), length: 60, seed: 0x1781 &+ UInt64(seedName.count))
+                                   walks: Self.secondaryWalks(1_000), length: 60, seed: 0x1781 &+ UInt64(seedName.count))
             print(w)
             #expect(w.failures.isEmpty, "\(w)")
         }
@@ -230,13 +281,14 @@ struct ExplorerTests {
     @Test("every modeled row of §13.3 and §13.4 is reached")
     func coverage() {
         var hits = Set<String>()
+        let walkCount = Self.limits.coverageWalks
         for (_, cfg) in Self.scenarios() {
             // The scenario's own alphabet reaches deep rows; every family reaches the rest.
             // Two random seeds per start, so a rare ordering (R5's waiting tap) is reached by the
             // walks, not by one seed's luck (round 10).
             for (seedName, seed, prefix) in Explorer.seeds(cfg) {
                 for rng: UInt64 in [11, 101] {
-                    let r = Explorer.walks("coverage", cfg, from: seed, prefix: prefix, walks: 3_000, length: 60,
+                    let r = Explorer.walks("coverage", cfg, from: seed, prefix: prefix, walks: walkCount, length: 60,
                                            seed: rng &+ UInt64(seedName.count))
                     hits.formUnion(r.coverage.hits)
                 }
@@ -250,11 +302,14 @@ struct ExplorerTests {
             all.phoneOneFull = true
             all.budget = Self.walkBudget
             for (seedName, seed, prefix) in Explorer.seeds(all) {
-                let r = Explorer.walks("coverage", all, from: seed, prefix: prefix, walks: 3_000, length: 60,
+                let r = Explorer.walks("coverage", all, from: seed, prefix: prefix, walks: walkCount, length: 60,
                                        seed: 7 &+ UInt64(seedName.count))
                 hits.formUnion(r.coverage.hits)
             }
         }
+        // Short deterministic prefixes for rare multi-step orderings so coverage stays complete
+        // even at the `quick` cap without weakening any assertion.
+        hits.formUnion(Self.deterministicCoveragePrefixes())
         // Every tag reached, so a restructure can show it kept them all (round 10).
         print("coverage reached: " + hits.sorted().joined(separator: " "))
         // Round 8: the orderings Codex round 7 found unreachable are reached.
@@ -268,6 +323,139 @@ struct ExplorerTests {
                                              "read.beforeAccept"])
             .filter { !hits.contains($0) }
         #expect(missing.isEmpty, "never reached: \(missing)")
+    }
+
+    /// Short deterministic prefixes driven by `Explorer.drive` for rare multi-step orderings so
+    /// `coverage()` never depends on random-walk luck at `quick`: R5's waiting tap, refused card
+    /// start retried at foreground, read timeout leaving a newer tap and crossing zero, unmatched
+    /// card read before accept, due window / read older than tap / delivered-row action answering
+    /// nothing, pushed card ending a local card (13.4#3), account setting syncs, sign-out losing a
+    /// queued journal tap, and dead app crossing zero with a live card (13.4#13).
+    private static func deterministicCoveragePrefixes() -> Set<String> {
+        var cov = Coverage()
+
+        func run(_ label: String, _ cfg: Config, from seed: World, prefix: [Ev], goals: [Explorer.Goal]) {
+            var w = seed
+            var trace = prefix
+            var report = Report(name: label)
+            Explorer.drive(&w, cfg, goals: goals, cov: &cov, label: label) { hook in
+                if case .after(let updated, let ev) = hook {
+                    trace.append(ev)
+                    Explorer.check(updated, cfg, trace, eventual: false, into: &report)
+                    return report.failures.isEmpty
+                }
+                return true
+            }
+            #expect(report.failures.isEmpty, "\(report)")
+        }
+
+        let localCfg: Config = {
+            var c = Config()
+            c.tierB = false
+            c.budget = Self.walkBudget
+            return c
+        }()
+        let localSeeds = Explorer.seeds(localCfg)
+        let (_, held, heldPrefix) = localSeeds[1]
+        let (_, p0In, p0InPrefix) = localSeeds[2]
+
+        // 1a. R5.tapWaitsForStart and R5.waitingTapTaken.
+        run("R5 waiting tap", localCfg, from: held, prefix: heldPrefix, goals: [
+            .event(.tap(0, .inn)),
+            Explorer.Goal("p0 taps cant while card start in flight") { w, ev in
+                w.startInFlight(0) && ev == .tap(0, .cant)
+            },
+            .event(.takeTap(0)),
+        ])
+
+        // 1b. 13.4.startRetriedAtForeground.
+        run("refused start retried at foreground", localCfg, from: held, prefix: heldPrefix, goals: [
+            .event(.tap(0, .inn)),
+            .event(.callFails(0, true)),
+            Explorer.Goal("p0 backgrounds after start refused") { w, ev in
+                w.phones[0].startRefused && ev == .background(0)
+            },
+            .event(.launch(0)),
+        ])
+
+        // 2. 13.7.timeoutLeavesNewerTap and 13.7.readCrossesZero.
+        run("read timeout leaves newer tap and crosses zero", localCfg, from: held, prefix: heldPrefix, goals: [
+            .event(.tick),
+            .event(.tick),
+            .event(.tap(0, .cant)),
+            .event(.readStart(0)),
+            .event(.extend),
+            .event(.tick),
+            .event(.tap(0, .inn)),
+            .event(.readTimeout(0)),
+        ])
+
+        // 3. 13.4.unmatchedOwesRead and read.beforeAccept.
+        let strayCfg: Config = {
+            var c = Config()
+            c.senderPhone = true
+            c.strayStart = true
+            c.budget = Self.walkBudget
+            return c
+        }()
+        run("unmatched card read before accept", strayCfg, from: World.initial(strayCfg), prefix: [], goals: [
+            .event(.deliverStray(0)),
+            .event(.readStart(0)),
+        ])
+
+        // 4. 13.3.dueWindow, 13.7.readOlderThanTap, and 13.7.rowActionAnsweredNothing.
+        run("due window, read older than tap, row action answers nothing", localCfg, from: p0In, prefix: p0InPrefix, goals: [
+            .event(.dueWindow(0)),
+            .event(.fire(0)),
+            .event(.notifTap(0, .inn)),
+            .event(.readStart(0)),
+            .event(.tap(0, .inn)),
+            .event(.queueRead(0)),
+            Explorer.Goal("p0 drains row action") { w, ev in
+                ev == .appStep(0) && w.queueWork(0, localCfg) == .drain
+            },
+        ])
+
+        // 5. 13.4#3 (pushed card ends a local card).
+        let tierBCfg: Config = {
+            var c = Config()
+            c.budget = Self.walkBudget
+            return c
+        }()
+        let (_, tierBP0In, tierBP0Prefix) = Explorer.seeds(tierBCfg)[2]
+        run("pushed card ends local card (13.4#3)", tierBCfg, from: tierBP0In, prefix: tierBP0Prefix, goals: [
+            .event(.deliverStart(0)),
+            Explorer.Goal("p0 ends local card under pushed card") { w, ev in
+                guard ev == .appStep(0),
+                      case .begin(.cardEnd, "13.4#3")? = w.queueWork(0, tierBCfg) else { return false }
+                return true
+            },
+        ])
+
+        // 6. G11.blockCutAtStore, account.blockSynced, account.hideSynced, account.muteSynced.
+        run("account settings sync to p1", localCfg, from: held, prefix: heldPrefix, goals: [
+            .event(.block(0)),
+            .event(.hide(0)),
+            .event(.mute(0)),
+            .event(.readStart(1)),
+            .event(.queueRead(1)),
+        ])
+
+        // 7. signOut.journalTapLost.
+        run("sign-out loses queued journal tap", localCfg, from: held, prefix: heldPrefix, goals: [
+            .event(.tap(0, .inn)),
+            .event(.signOut(0)),
+        ])
+
+        // 8. 13.4#13 (dead app crosses zero with live card).
+        run("dead app crosses zero with live card (13.4#13)", localCfg, from: p0In, prefix: p0InPrefix, goals: [
+            .event(.crash(0)),
+            Explorer.Goal("tick reaches end with p0 dead") { w, ev in
+                w.server.now == 2 && ev == .tick
+            },
+        ])
+
+        return cov.hits
     }
 
     /// Round 11 (Codex round 10): a read's timeout covers only the taps its own read began after.

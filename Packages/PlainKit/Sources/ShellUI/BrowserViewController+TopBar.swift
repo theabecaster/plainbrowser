@@ -315,8 +315,9 @@ extension BrowserViewController {
         for constraint in top.leadingClearance { Self.set(constraint, clearance.leading) }
         for constraint in top.trailingClearance { Self.set(constraint, -clearance.trailing) }
         let cancelRoom = sheet.cancelWidth + SearchSheet.dropdownMargin
+        let isRTL = view.effectiveUserInterfaceLayoutDirection == .rightToLeft
         Self.set(top.pillOpen[0], -(Spacing.m + cancelRoom))
-        Self.set(top.pillOpen[1], -(clearance.trailing + cancelRoom))
+        Self.set(top.pillOpen[1], -((isRTL ? clearance.leading : clearance.trailing) + cancelRoom))
     }
 
     /// The rail's first row sits on the top bar's row where the status zone beside it is empty

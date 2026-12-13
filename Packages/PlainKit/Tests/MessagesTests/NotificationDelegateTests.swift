@@ -49,6 +49,32 @@ import UserNotifications
         #expect(requests == 1)
     }
 
+    @Test func aTapOnACommentMentionForwardsTapAndSceneID() async {
+        var opened: [String] = []
+        var mentions: [(tap: CommentMentionTap, sceneID: String?)] = []
+        let delegate = MessagesNotifications(
+            service: .preview(), secrets: nil, environment: nil, outbox: nil, registerForRemote: {}, keepAlive: { {} },
+            open: { opened.append($0) }, openCommentMention: { tap, sceneID in mentions.append((tap, sceneID)) }
+        )
+        let tap = CommentMentionTap(
+            accountID: "00000000-0000-7000-8000-000000000001", conversationID: "c1", messageID: "m1",
+            host: "nytimes.com", comment: UUID(uuidString: "00000000-0000-7000-8000-0000000000cc")!
+        )
+        await delegate.respond(to: .init(
+            category: NotificationChoices.commentMentionCategory, conversation: "c1", thread: "t1",
+            action: UNNotificationDefaultActionIdentifier, text: nil, commentMention: tap, sceneID: "scene-2"
+        ))
+        await delegate.respond(to: .init(
+            category: NotificationChoices.commentMentionCategory, conversation: "c1", thread: "t1",
+            action: UNNotificationDefaultActionIdentifier, text: nil, commentMention: tap
+        ))
+        #expect(opened.isEmpty)
+        #expect(mentions.count == 2)
+        #expect(mentions.first?.tap.host == "nytimes.com" && mentions.first?.tap.comment == tap.comment)
+        #expect(mentions.first?.sceneID == "scene-2")
+        #expect(mentions.last?.sceneID == nil)
+    }
+
     @Test func prepareOpenCapturesTicketBeforeAsyncResolutionAndPrepareOpenRequestsRunsForRequests() async throws {
         var gate = IntentGate()
         var capturedTicket: IntentGate.Ticket?

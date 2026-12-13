@@ -437,6 +437,10 @@ final class AccountSession {
     var trustReconciled: Set<String> = []
     var settingsSyncing = false
     var settingsAgain = false
+    /// Settings passes started, and the calls waiting for a pass that began after them
+    /// (`syncSettings`), each told whether that pass read the record.
+    var settingsPasses: UInt64 = 0
+    var settingsWaiters: [(pass: UInt64, done: CheckedContinuation<Bool, Never>)] = []
     var historyFlushing = false
     var historyFlushAgain = false
     /// Flush passes started, and the calls waiting for a pass to end (`flushHistory`).
@@ -446,7 +450,7 @@ final class AccountSession {
     var historyReadAgain = false
     /// Read passes started, and the calls waiting for a pass to end (`readHistory`).
     var historyReadPasses: UInt64 = 0
-    var historyReadWaiters: [(pass: UInt64, done: CheckedContinuation<Void, Never>)] = []
+    var historyReadWaiters: [(pass: UInt64, done: CheckedContinuation<Bool, Never>)] = []
     /// An upload waits out `historyUploadDelay`; batches meanwhile join it.
     var historyFlushScheduled = false
     /// Senders whose device lists one history pass already fetched again (review N7).
@@ -476,7 +480,7 @@ final class AccountSession {
     /// A block list sync is running (`syncBlocks`): one at a time, because an older list applied
     /// after a newer sync saved the restore mark would delete a block that went back up. A sync
     /// asked for meanwhile (`blocksSyncAgain`) runs when it ends.
-    var blocksSync: Task<Void, Never>?
+    var blocksSync: Task<Bool, Never>?
     var blocksSyncAgain = false
     /// The session file holds `blocksSyncOwed` as it is now: the last write of it held.
     var blocksOwedSaved = true
@@ -530,6 +534,40 @@ final class AccountSession {
     /// batch is published, with the message.
     var typingEndedInBatch: [(conversation: ID16, account: ID16)] = []
 
+    // Comment mentions (`MessagesEngine+CommentMentions`).
+    /// Posts of a comment under way now, by comment id: a reconcile never asks about one.
+    var commentPostsInFlight: [String: Int] = [:]
+    /// Deletes within the window under way now, by comment id: a settle never repeats one.
+    var commentDeletesInFlight: Set<String> = []
+    /// The one Delete of each comment under way (a sheet's or the upkeep's), by comment id:
+    /// another tap of Delete on the same comment (a second sheet) joins it, and the upkeep
+    /// leaves it alone, so two requests never settle one row against each other.
+    var commentDeleteTasks: [String: (run: Int, task: Task<CommentDeleteOutcome, Never>)] = [:]
+    var commentDeleteRun = 0
+    /// Which publication of the pending Deletes is the latest: an older read that comes back
+    /// later, or one begun before a Sign Out, is never emitted.
+    var commentsDeletingGeneration = 0
+    /// The pending Deletes last published, with the store they were read from.
+    var commentsDeletingKnown: (store: MessagesStore, ids: Set<UUID>)?
+    /// The last read of the pending Deletes failed: the upkeep reads and publishes them again.
+    var commentsDeletingStale = false
+    var commentUpkeepTask: Task<Void, Never>?
+    /// Which armed upkeep is the current one: one that was cancelled never clears its successor.
+    var commentUpkeepRun = 0
+    /// A step asked for the upkeep while one was armed: an armed check that read before that
+    /// step's write looks again once it is done.
+    var commentUpkeepRecheck = false
+    /// A late card's take-back that the store could not record as owed (its reopen and its
+    /// unsends both failed): the upkeep stays armed for it.
+    var commentLateTakeBackOwed = false
+    /// Take-back passes running, by comment key, with whether another was asked meanwhile (it
+    /// runs after, never beside: Codex code rounds 40 and 41).
+    var commentTakeBacksRunning: [String: Bool] = [:]
+    /// A late-card scan is running, and whether another was asked meanwhile.
+    var commentLateScanRunning = false
+    var commentLateScanAgain = false
+    var commentUpkeepRunning = false
+
     init(key: SessionKey) {
         self.key = key
     }
@@ -581,6 +619,10 @@ final class AccountSession {
         joins.task = nil
         joins.pendingExpiry?.cancel()
         joins.pendingExpiry = nil
+        commentUpkeepTask?.cancel()
+        commentUpkeepTask = nil
+        commentDeleteTasks = [:]
+        commentsDeletingKnown = nil
 
         outboxWake?.finish()
         outboxWake = nil
@@ -589,13 +631,17 @@ final class AccountSession {
         publishWaiters = []
         for waiter in publish { waiter.done.resume() }
 
+        let settings = settingsWaiters
+        settingsWaiters = []
+        for waiter in settings { waiter.done.resume(returning: false) }
+
         let flush = historyFlushWaiters
         historyFlushWaiters = []
         for waiter in flush { waiter.done.resume() }
 
         let read = historyReadWaiters
         historyReadWaiters = []
-        for waiter in read { waiter.done.resume() }
+        for waiter in read { waiter.done.resume(returning: false) }
 
         store?.lease.revoke()
         if let staging = stagingFolder {

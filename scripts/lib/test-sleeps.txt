@@ -26,6 +26,7 @@
 1 Packages/PlainKit/Tests/FeatureUITests/Passport/ScannerPresentationWidthTests.swift
 1 Packages/PlainKit/Tests/FeatureUITests/ReadingListModelTests.swift
 1 Packages/PlainKit/Tests/FeatureUITests/SettingsModelTests.swift
+2 Packages/PlainKit/Tests/FeatureUITests/SiteCommentMentionFieldTests.swift
 6 Packages/PlainKit/Tests/FeatureUITests/SiteCommentsModelTests.swift
 1 Packages/PlainKit/Tests/FeatureUITests/UpdateIntroTests.swift
 1 Packages/PlainKit/Tests/IntelligenceTests/HiddenBrowsingTests.swift
@@ -79,6 +80,8 @@
 3 Packages/PlainKit/Tests/ReaderTests/ReaderExtractorTests.swift
 3 Packages/PlainKit/Tests/ReaderTests/ReaderRendererTests.swift
 1 Packages/PlainKit/Tests/ShellUITests/AddressBarDataTests.swift
+3 Packages/PlainKit/Tests/ShellUITests/CommentMentionRouteTests.swift
+1 Packages/PlainKit/Tests/ShellUITests/CommentMentionsLiveTests.swift
 3 Packages/PlainKit/Tests/ShellUITests/FeatureTipsTests.swift
 1 Packages/PlainKit/Tests/ShellUITests/MessagesAdapterTests.swift
 1 Packages/PlainKit/Tests/ShellUITests/PagePopoverMotionTests.swift

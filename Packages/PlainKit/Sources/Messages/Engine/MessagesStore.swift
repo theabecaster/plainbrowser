@@ -287,6 +287,75 @@ final class MessagesStore: Sendable {
             try MessagesEngine.repairThreadOrder(in: db)
             try MessagesEngine.repairListTimes(in: db)
         }
+        // Comment mentions (2026-12-10, docs/research/comment-mentions-design.md §2.2, §1.4).
+        // `comment_mention`: one row per friend a comment's post told, until its card is in the
+        // outbox (`state` is `CommentMentionState`; `post_unknown` 1 once a post of that comment
+        // may have left: marked before it is sent, cleared only by a definite refusal). `comment_retraction`: a Delete within 2 minutes, owned by the engine
+        // until the server's answer is definite (`phase`: 0 deleting, 1 confirmed; `unknown` 1
+        // after a request with no answer; `needs_mine` 1 once a later one was refused or never
+        // left, so `GET …/mine` settles it; `unsends_done` 1 once the cards were taken back).
+        // `comment_mention_removed`: the comments this account removed its name from, by a card.
+        // Ids are lowercase UUID text, as the comments API spells them.
+        m.registerMigration("m16.comment-mentions") { db in
+            try db.execute(sql: """
+                CREATE TABLE comment_mention (
+                  comment_id TEXT NOT NULL,
+                  host TEXT NOT NULL,
+                  page TEXT,
+                  created_at INTEGER NOT NULL,
+                  last_attempt_at INTEGER NOT NULL,
+                  recipient_account TEXT NOT NULL,
+                  client_id BLOB NOT NULL,
+                  state INTEGER NOT NULL,
+                  post_unknown INTEGER NOT NULL DEFAULT 0,
+                  PRIMARY KEY (comment_id, recipient_account)
+                ) WITHOUT ROWID;
+                CREATE INDEX comment_mention_on_recipient ON comment_mention(recipient_account, created_at);
+                CREATE TABLE comment_retraction (
+                  comment_id TEXT PRIMARY KEY NOT NULL,
+                  host TEXT NOT NULL,
+                  tapped_at INTEGER NOT NULL,
+                  phase INTEGER NOT NULL DEFAULT 0,
+                  unknown INTEGER NOT NULL DEFAULT 0,
+                  needs_mine INTEGER NOT NULL DEFAULT 0,
+                  last_sent_at INTEGER,
+                  unsends_done INTEGER NOT NULL DEFAULT 0
+                ) WITHOUT ROWID;
+                CREATE TABLE comment_mention_removed (
+                  comment_id TEXT PRIMARY KEY NOT NULL,
+                  removed_at INTEGER NOT NULL
+                ) WITHOUT ROWID;
+                """)
+        }
+        // Comment mentions, review C1 (2026-12-10, design §2.2 steps 1 and 2): a row is the
+        // reservation, keyed by comment and recipient; its card's `client_id` (a UUIDv7 the
+        // server refuses after 30 days, the NSE after 7) is minted only when the card first
+        // enters the outbox, so `client_id` is NULL until then. Rows from m16 that never had a
+        // card lose the id minted at Post; `queued` and `unsent` rows keep theirs.
+        m.registerMigration("m17.comment-mention-client-at-enqueue") { db in
+            try db.execute(sql: """
+                CREATE TABLE comment_mention_new (
+                  comment_id TEXT NOT NULL,
+                  host TEXT NOT NULL,
+                  page TEXT,
+                  created_at INTEGER NOT NULL,
+                  last_attempt_at INTEGER NOT NULL,
+                  recipient_account TEXT NOT NULL,
+                  client_id BLOB,
+                  state INTEGER NOT NULL,
+                  post_unknown INTEGER NOT NULL DEFAULT 0,
+                  PRIMARY KEY (comment_id, recipient_account)
+                ) WITHOUT ROWID;
+                INSERT INTO comment_mention_new
+                  (comment_id, host, page, created_at, last_attempt_at, recipient_account, client_id, state, post_unknown)
+                  SELECT comment_id, host, page, created_at, last_attempt_at, recipient_account,
+                    CASE WHEN state IN (2, 4) THEN client_id END, state, post_unknown
+                  FROM comment_mention;
+                DROP TABLE comment_mention;
+                ALTER TABLE comment_mention_new RENAME TO comment_mention;
+                CREATE INDEX comment_mention_on_recipient ON comment_mention(recipient_account, created_at);
+                """)
+        }
         return m
     }
 
@@ -452,6 +521,13 @@ struct StoredCardData: Codable, Sendable, Equatable {
     var imageAspect: Double?
     var thumb: Data?
     var attachmentRowID: Int64?
+    /// The card's `mention` member (comment mentions, design §2.1): present, the card is a
+    /// mention card by its body; `page` as sent, checked again wherever it is used.
+    var mention: Bool?
+    var page: String?
+
+    /// The `mention` member as stored.
+    var cardMention: CardMention? { mention == true ? CardMention(page: page) : nil }
 }
 
 /// What a `system` message row says (`message.card_data`): a group's new name, or its new photo.

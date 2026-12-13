@@ -345,21 +345,28 @@ extension MessagesEngine {
     /// - Parameter answered: the caller holds the server's answer for that bundle and settles
     ///   the row right after this returns: the row waits `messagesHandoffSettleWait` before the
     ///   outbox may post it, so the two never race into a post nobody needs.
+    /// - Parameter keepsDraft: a message the person did not write in the composer (a mention
+    ///   card, design §2.2 step 2): the chat's saved draft stays.
+    /// - Parameter condition: runs first in the transaction, once the conversation is found;
+    ///   false stores nothing (what it wrote commits). A mention card's recheck and claim.
     @discardableResult
     func store(
         _ message: OutgoingMessage, id: String, conversationID: String, sealed: Data? = nil, answered: Bool = false,
-        uploaded: HandoffRecord.Picture? = nil, fromShare: Bool = false
+        uploaded: HandoffRecord.Picture? = nil, fromShare: Bool = false, keepsDraft: Bool = false,
+        condition: (@Sendable (Database) throws -> Bool)? = nil
     ) async -> Bool {
-        await storeOutcome(
+        let outcome = await storeOutcome(
             message, id: id, conversationID: conversationID, sealed: sealed, answered: answered,
-            uploaded: uploaded, fromShare: fromShare
-        ) == .stored
+            uploaded: uploaded, fromShare: fromShare, keepsDraft: keepsDraft, condition: condition
+        )
+        return outcome == .stored
     }
 
     @discardableResult
     func storeOutcome(
         _ message: OutgoingMessage, id: String, conversationID: String, sealed: Data? = nil, answered: Bool = false,
-        uploaded: HandoffRecord.Picture? = nil, fromShare: Bool = false, admission existingAdmission: PendingAdmissions.Handle? = nil
+        uploaded: HandoffRecord.Picture? = nil, fromShare: Bool = false, keepsDraft: Bool = false,
+        condition: (@Sendable (Database) throws -> Bool)? = nil, admission existingAdmission: PendingAdmissions.Handle? = nil
     ) async -> SendStoreOutcome {
         // Reuse the admission handle's parsed ids instead of reparsing UUID strings (C7).
         guard let client = existingAdmission?.client ?? parseSendClientID(id),
@@ -368,7 +375,7 @@ extension MessagesEngine {
         return await storeParsedOutcome(
             message, client: client, conversation: conversation, conversationID: conversationID,
             sealed: sealed, answered: answered, uploaded: uploaded, fromShare: fromShare,
-            admission: existingAdmission
+            keepsDraft: keepsDraft, condition: condition, admission: existingAdmission
         )
     }
 
@@ -376,7 +383,8 @@ extension MessagesEngine {
     func storeParsedOutcome(
         _ message: OutgoingMessage, client: ID16, conversation: ID16, conversationID: String,
         sealed: Data? = nil, answered: Bool = false, uploaded: HandoffRecord.Picture? = nil,
-        fromShare: Bool = false, admission: PendingAdmissions.Handle? = nil
+        fromShare: Bool = false, keepsDraft: Bool = false,
+        condition: (@Sendable (Database) throws -> Bool)? = nil, admission: PendingAdmissions.Handle? = nil
     ) async -> SendStoreOutcome {
         // A notification's reply or share import can be the first thing a background launch does;
         // wait unconditionally for boot to finish opening the store (A6).
@@ -436,13 +444,14 @@ extension MessagesEngine {
         var card: BodyEncoder.Card?
         var extras: Data?
         if let c = message.card {
+            let mention = c.commentMention.map { CardMention(page: $0.page?.absoluteString) }
             card = BodyEncoder.Card(
                 url: c.url.absoluteString, title: c.title, caption: c.caption, author: c.authorName, handle: c.handle,
-                video: c.isVideo ? true : nil, durationMs: c.durationSeconds.map { UInt64($0) * 1000 }
+                video: c.isVideo ? true : nil, durationMs: c.durationSeconds.map { UInt64($0) * 1000 }, mention: mention
             )
             extras = try? JSONEncoder().encode(StoredCardData(
                 handle: c.handle, video: c.isVideo ? true : nil, durationMs: c.durationSeconds.map { UInt64($0) * 1000 },
-                imageAspect: c.imageAspect, thumb: c.imageThumb
+                imageAspect: c.imageAspect, thumb: c.imageThumb, mention: mention != nil ? true : nil, page: mention?.page
             ))
         }
         var onServer: (up: Uploaded, file: String?, w: Int, h: Int)?
@@ -474,7 +483,7 @@ extension MessagesEngine {
             )
         }
 
-        enum Stored: Sendable { case unknownConversation, exists, cancelled, new(conversationRow: Int64, messageID: Int64, reply: (ID16, ID16)?) }
+        enum Stored: Sendable { case unknownConversation, declined, exists, cancelled, new(conversationRow: Int64, messageID: Int64, reply: (ID16, ID16)?) }
         guard s.live, let writeStore = s.store, startStore.sameLease(writeStore) else { return .failed }
         if admission?.isCancelled == true {
             admission?.unregister()
@@ -490,6 +499,7 @@ extension MessagesEngine {
             stored = try await writeStore.write { db -> Stored in
                 if admission?.isCancelled == true { return .cancelled }
                 guard let conversationRow = try db.conversationRowID(conversation) else { return .unknownConversation }
+                if let condition, try !condition(db) { return .declined }
                 let me = try db.contactID(own.account, nowMs: now)
                 // The id was used before (a handoff record imported twice, a message already consumed).
                 if let existing = try db.int("SELECT id FROM message WHERE conversation_id = ? AND author_id = ? AND client_id = ?", [conversationRow, me, client.bytes]) {
@@ -532,7 +542,7 @@ extension MessagesEngine {
                 // Until the server gives it a `seq`, it sorts after every ordered message (S5).
                 try db.execute(sql: "UPDATE message SET sort_key = ? WHERE id = ?", arguments: [(Int64(1) << 62) + messageID, messageID])
                 try db.execute(sql: "UPDATE conversation SET last_activity_at = max(last_activity_at, ?) WHERE id = ?", arguments: [Int64(now), conversationRow])
-                try db.execute(sql: "DELETE FROM draft WHERE conversation_id = ?", arguments: [conversationRow])
+                if !keepsDraft { try db.execute(sql: "DELETE FROM draft WHERE conversation_id = ?", arguments: [conversationRow]) }
                 let replyTarget = reply.map { ($0.client, $0.author) }
                 try Self.enqueue(content(firstCard, reply: replyTarget), kind: .message, clientID: client, conversationRow: conversationRow, messageID: messageID, nowMs: now, in: db)
                 if let sealed {
@@ -561,7 +571,7 @@ extension MessagesEngine {
             return .failed
         }
         switch stored {
-        case .unknownConversation:
+        case .unknownConversation, .declined:
             return .failed
         case .cancelled:
             admission?.unregister()
@@ -786,14 +796,24 @@ extension MessagesEngine {
         _ = try await unsendOutcome(messageID: messageID, conversationID: conversationID)
     }
 
-    @discardableResult
-    func unsendOutcome(messageID: String, conversationID: String) async throws -> Bool {
-        try await withSession {
-            try await performUnsend(messageID: messageID, conversationID: conversationID)
+    /// - Parameter retracting: a mention card taken back because its comment was deleted within
+    ///   2 minutes (comment mentions, design §2.2 step 5, D5): the decision was made at the Delete
+    ///   tap, so the unsend may leave after the sender's 2 minutes, within the recipients' 24 hours
+    ///   (protocol §9). The one exception to the sender's rule.
+    func unsendMessage(messageID: String, conversationID: String, retracting: Bool) async throws {
+        _ = try await withSession {
+            try await performUnsend(messageID: messageID, conversationID: conversationID, retracting: retracting)
         }
     }
 
-    private func performUnsend(messageID: String, conversationID: String) async throws -> Bool {
+    @discardableResult
+    func unsendOutcome(messageID: String, conversationID: String) async throws -> Bool {
+        try await withSession {
+            try await performUnsend(messageID: messageID, conversationID: conversationID, retracting: false)
+        }
+    }
+
+    private func performUnsend(messageID: String, conversationID: String, retracting: Bool) async throws -> Bool {
         guard let s = scope, let conversation = ID16(uuidString: conversationID) else { throw MessagesError.notSignedIn }
         // Only win in-memory if cancellation beat `claimCommit()`; once the writer enters
         // `.committing` or later, fall through to the serialized durable committed-message path
@@ -812,7 +832,9 @@ extension MessagesEngine {
         let outcome = try await store.write { db -> MessagesError? in
             guard let ref = try Self.messageRef(messageID, conversation: conversation, in: db) else { return .notFound }
             guard ref.author == own.account, ref.state != .unsent else { return .notAllowed }
-            guard Self.canUnsend(age: now - min(now, ref.sentAt), confirmed: ref.seq != nil) else { return .tooLate }
+            let age = now - min(now, ref.sentAt)
+            guard Self.canUnsend(age: age, confirmed: ref.seq != nil) || (retracting && age <= MessagesRules.unsendAcceptWindowMs)
+            else { return .tooLate }
             guard let seq = ref.seq else {
                 // A sealed bundle may have reached the server, or be on its way: kept, so the
                 // identical bundle goes again and gets the message's `seq`. That includes one that
@@ -946,6 +968,11 @@ extension MessagesEngine {
                 return true
             }
             guard deleted == true else { return false }
+            // Advance the conversation's change count as soon as the deletion commits, before
+            // attachment cleanup or `publishAll` suspends, so a waiting mention tap sees it right away
+            // (Codex round 49, item 4).
+            emit(.messagesCommitted(conversationIDs: [conversationID]))
+            if let hook = applyAfterCommit { await hook() }
             emitTransfer(conversation: conversationID, message: messageID, nil)
             Task { await self.flushHistory() }
             await cancelOrphanedUploads()

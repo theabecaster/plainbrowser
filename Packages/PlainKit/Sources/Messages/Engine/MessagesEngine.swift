@@ -770,6 +770,12 @@ actor MessagesEngine: MessagesBackend {
     /// Tests only: called in a sweep between its read of what names the files and its removals.
     var sweepHook: (@Sendable () async -> Void)?
     func setSweepHook(_ hook: (@Sendable () async -> Void)?) { sweepHook = hook }
+    /// Tests only: called right after an applied message, history delete/unsend, local Delete
+    /// for Me, or remote block transaction commits and publishes `.messagesCommitted`, before
+    /// post-commit async work (Codex round 47, item 1; Codex round 48, item 1; Codex round 49,
+    /// item 4; Codex round 50, item 1).
+    var applyAfterCommit: (@Sendable () async -> Void)?
+    func setApplyAfterCommit(_ hook: (@Sendable () async -> Void)?) { applyAfterCommit = hook }
     /// Tests only: called in `processNow` right before each row is handled.
     var queueRowBeforeHandle: (@Sendable () async -> Void)?
     func setQueueRowBeforeHandle(_ hook: (@Sendable () async -> Void)?) { queueRowBeforeHandle = hook }
@@ -871,6 +877,20 @@ actor MessagesEngine: MessagesBackend {
             if let s = scope { yield &s.settingsAgain } else { var scratch = false; yield &scratch }
         }
     }
+    var settingsPasses: UInt64 {
+        get { scope?.settingsPasses ?? 0 }
+        set { scope?.settingsPasses = newValue }
+        _modify {
+            if let s = scope { yield &s.settingsPasses } else { var scratch: UInt64 = 0; yield &scratch }
+        }
+    }
+    var settingsWaiters: [(pass: UInt64, done: CheckedContinuation<Bool, Never>)] {
+        get { scope?.settingsWaiters ?? [] }
+        set { scope?.settingsWaiters = newValue }
+        _modify {
+            if let s = scope { yield &s.settingsWaiters } else { var scratch: [(pass: UInt64, done: CheckedContinuation<Bool, Never>)] = []; yield &scratch }
+        }
+    }
     var historyFlushing: Bool {
         get { scope?.historyFlushing ?? false }
         set { scope?.historyFlushing = newValue }
@@ -920,11 +940,11 @@ actor MessagesEngine: MessagesBackend {
             if let s = scope { yield &s.historyReadPasses } else { var scratch: UInt64 = 0; yield &scratch }
         }
     }
-    var historyReadWaiters: [(pass: UInt64, done: CheckedContinuation<Void, Never>)] {
+    var historyReadWaiters: [(pass: UInt64, done: CheckedContinuation<Bool, Never>)] {
         get { scope?.historyReadWaiters ?? [] }
         set { scope?.historyReadWaiters = newValue }
         _modify {
-            if let s = scope { yield &s.historyReadWaiters } else { var scratch: [(pass: UInt64, done: CheckedContinuation<Void, Never>)] = []; yield &scratch }
+            if let s = scope { yield &s.historyReadWaiters } else { var scratch: [(pass: UInt64, done: CheckedContinuation<Bool, Never>)] = []; yield &scratch }
         }
     }
     var historyFlushScheduled: Bool {
@@ -1077,11 +1097,11 @@ actor MessagesEngine: MessagesBackend {
             if let s = scope { yield &s.blocksInFlight } else { var scratch = 0; yield &scratch }
         }
     }
-    var blocksSync: Task<Void, Never>? {
+    var blocksSync: Task<Bool, Never>? {
         get { scope?.blocksSync }
         set { scope?.blocksSync = newValue }
         _modify {
-            if let s = scope { yield &s.blocksSync } else { var scratch: Task<Void, Never>? = nil; yield &scratch }
+            if let s = scope { yield &s.blocksSync } else { var scratch: Task<Bool, Never>? = nil; yield &scratch }
         }
     }
     var blocksSyncAgain: Bool {
@@ -1091,6 +1111,9 @@ actor MessagesEngine: MessagesBackend {
             if let s = scope { yield &s.blocksSyncAgain } else { var scratch = false; yield &scratch }
         }
     }
+    /// Test seam: runs in `syncBlocks` after its sync ended, before the caller gets the answer.
+    var blocksSyncAfterWait: (@Sendable () async -> Void)?
+    func setBlocksSyncAfterWait(_ work: (@Sendable () async -> Void)?) { blocksSyncAfterWait = work }
     /// A block list sync that could not finish (the network, a failed read or write): it goes
     /// again at the next connect, and after a rest when this phone's storage failed
     /// (`blocksRetry`, one at a time), until one finishes. Kept in the session file, not the
@@ -1292,6 +1315,165 @@ actor MessagesEngine: MessagesBackend {
         }
     }
 
+    // Comment mentions (`MessagesEngine+CommentMentions`).
+    /// Tests script the comments server here; nil makes the real calls.
+    var commentsRemote: (any CommentMentionsRemote)?
+    func setCommentsRemote(_ remote: (any CommentMentionsRemote)?) { commentsRemote = remote }
+    /// The reads' client (no account), made on the first read.
+    var commentsReader: CommentsClient?
+    var commentPostsInFlight: [String: Int] {
+        get { scope?.commentPostsInFlight ?? [:] }
+        set { scope?.commentPostsInFlight = newValue }
+        _modify {
+            if let s = scope { yield &s.commentPostsInFlight } else { var scratch: [String: Int] = [:]; yield &scratch }
+        }
+    }
+    var commentDeletesInFlight: Set<String> {
+        get { scope?.commentDeletesInFlight ?? [] }
+        set { scope?.commentDeletesInFlight = newValue }
+        _modify {
+            if let s = scope { yield &s.commentDeletesInFlight } else { var scratch: Set<String> = []; yield &scratch }
+        }
+    }
+    var commentDeleteTasks: [String: (run: Int, task: Task<CommentDeleteOutcome, Never>)] {
+        get { scope?.commentDeleteTasks ?? [:] }
+        set { scope?.commentDeleteTasks = newValue }
+        _modify {
+            if let s = scope { yield &s.commentDeleteTasks } else { var scratch: [String: (run: Int, task: Task<CommentDeleteOutcome, Never>)] = [:]; yield &scratch }
+        }
+    }
+    var commentDeleteRun: Int {
+        get { scope?.commentDeleteRun ?? 0 }
+        set { scope?.commentDeleteRun = newValue }
+        _modify {
+            if let s = scope { yield &s.commentDeleteRun } else { var scratch = 0; yield &scratch }
+        }
+    }
+    /// The Clears of comment mentions (`CommentClearFence`): read by the actor before a request
+    /// leaves, and inside a write's own transaction, so neither can come after a Clear began.
+    let commentClearFence = CommentClearFence()
+    /// Moves on as each Clear History and Data begins, before it removes anything.
+    var commentClearGeneration: Int { commentClearFence.generation }
+    /// Clears begun and not yet ended: no DELETE leaves while one runs.
+    var commentClearsRunning: Int { commentClearFence.running }
+    /// Tests run something after a Remove My Name was answered, before its mark is written.
+    var commentRemovalBeforeWrite: (@Sendable () async -> Void)?
+    func setCommentRemovalBeforeWrite(_ work: (@Sendable () async -> Void)?) { commentRemovalBeforeWrite = work }
+    /// Deletes that wait for the running Clears to end before they claim their row.
+    var commentClearWaiters: [CheckedContinuation<Void, Never>] = []
+    /// Tests run something after a Delete's claim committed, before its request may leave.
+    var commentDeleteAfterClaim: (@Sendable () async -> Void)?
+    func setCommentDeleteAfterClaim(_ work: (@Sendable () async -> Void)?) { commentDeleteAfterClaim = work }
+    /// Tests run something after pending retractions are read, before each row's request.
+    var commentRetractionBeforeRequest: (@Sendable () async -> Void)?
+    func setCommentRetractionBeforeRequest(_ work: (@Sendable () async -> Void)?) { commentRetractionBeforeRequest = work }
+    /// Tests hold the boot here, before an enrolled store opens.
+    var bootHold: (@Sendable () async -> Void)?
+    func setBootHold(_ hold: (@Sendable () async -> Void)?) { bootHold = hold }
+    /// Tests: how many Delete taps joined one already under way.
+    var commentDeleteJoins = 0
+    var commentsDeletingGeneration: Int {
+        get { scope?.commentsDeletingGeneration ?? 0 }
+        set { scope?.commentsDeletingGeneration = newValue }
+        _modify {
+            if let s = scope { yield &s.commentsDeletingGeneration } else { var scratch = 0; yield &scratch }
+        }
+    }
+    var commentsDeletingKnown: (store: MessagesStore, ids: Set<UUID>)? {
+        get { scope?.commentsDeletingKnown }
+        set { scope?.commentsDeletingKnown = newValue }
+        _modify {
+            if let s = scope { yield &s.commentsDeletingKnown } else { var scratch: (store: MessagesStore, ids: Set<UUID>)? = nil; yield &scratch }
+        }
+    }
+    var commentsDeletingStale: Bool {
+        get { scope?.commentsDeletingStale ?? false }
+        set { scope?.commentsDeletingStale = newValue }
+        _modify {
+            if let s = scope { yield &s.commentsDeletingStale } else { var scratch = false; yield &scratch }
+        }
+    }
+    /// Tests: the next reads of the pending Deletes fail while this answers true.
+    var commentsDeletingReadFails: (@Sendable () async -> Bool)?
+    func setCommentsDeletingReadFails(_ fails: (@Sendable () async -> Bool)?) { commentsDeletingReadFails = fails }
+    /// Tests: publications begun and not yet ended (emitted or dropped).
+    var commentsDeletingUnderWay = 0
+    /// Tests run something between a publication's read and its emit.
+    var commentsDeletingAfterRead: (@Sendable () async -> Void)?
+    func setCommentsDeletingAfterRead(_ work: (@Sendable () async -> Void)?) { commentsDeletingAfterRead = work }
+    /// Tests: the upkeep's check of what is owed, in place of the store's (a read that fails).
+    var commentOwedCheck: (@Sendable (MessagesStore) async throws -> Bool)?
+    func setCommentOwedCheck(_ check: (@Sendable (MessagesStore) async throws -> Bool)?) { commentOwedCheck = check }
+    /// How often the upkeep runs again while something waits and Plain is online; nil never
+    /// (tests run it by hand).
+    var commentUpkeepEvery: TimeInterval? = FixedChoices.commentMentionUnknownAfter
+    func setCommentUpkeepEvery(_ value: TimeInterval?) { commentUpkeepEvery = value }
+    var commentUpkeepTask: Task<Void, Never>? {
+        get { scope?.commentUpkeepTask }
+        set { scope?.commentUpkeepTask = newValue }
+        _modify {
+            if let s = scope { yield &s.commentUpkeepTask } else { var scratch: Task<Void, Never>? = nil; yield &scratch }
+        }
+    }
+    var commentUpkeepRun: Int {
+        get { scope?.commentUpkeepRun ?? 0 }
+        set { scope?.commentUpkeepRun = newValue }
+        _modify {
+            if let s = scope { yield &s.commentUpkeepRun } else { var scratch = 0; yield &scratch }
+        }
+    }
+    var commentUpkeepRecheck: Bool {
+        get { scope?.commentUpkeepRecheck ?? false }
+        set { scope?.commentUpkeepRecheck = newValue }
+        _modify {
+            if let s = scope { yield &s.commentUpkeepRecheck } else { var scratch = false; yield &scratch }
+        }
+    }
+    var commentLateTakeBackOwed: Bool {
+        get { scope?.commentLateTakeBackOwed ?? false }
+        set { scope?.commentLateTakeBackOwed = newValue }
+        _modify {
+            if let s = scope { yield &s.commentLateTakeBackOwed } else { var scratch = false; yield &scratch }
+        }
+    }
+    var commentTakeBacksRunning: [String: Bool] {
+        get { scope?.commentTakeBacksRunning ?? [:] }
+        set { scope?.commentTakeBacksRunning = newValue }
+        _modify {
+            if let s = scope { yield &s.commentTakeBacksRunning } else { var scratch: [String: Bool] = [:]; yield &scratch }
+        }
+    }
+    var commentLateScanRunning: Bool {
+        get { scope?.commentLateScanRunning ?? false }
+        set { scope?.commentLateScanRunning = newValue }
+        _modify {
+            if let s = scope { yield &s.commentLateScanRunning } else { var scratch = false; yield &scratch }
+        }
+    }
+    var commentLateScanAgain: Bool {
+        get { scope?.commentLateScanAgain ?? false }
+        set { scope?.commentLateScanAgain = newValue }
+        _modify {
+            if let s = scope { yield &s.commentLateScanAgain } else { var scratch = false; yield &scratch }
+        }
+    }
+    /// Tests: runs inside each take-back pass once it has read the cards, before any unsend.
+    var commentTakeBackAfterRead: (@Sendable () async -> Void)?
+    func setCommentTakeBackAfterRead(_ work: (@Sendable () async -> Void)?) { commentTakeBackAfterRead = work }
+    var commentUpkeepRunning: Bool {
+        get { scope?.commentUpkeepRunning ?? false }
+        set { scope?.commentUpkeepRunning = newValue }
+        _modify {
+            if let s = scope { yield &s.commentUpkeepRunning } else { var scratch = false; yield &scratch }
+        }
+    }
+    /// Tests run something between a post's answer and its cards' enqueue (a Clear, a Delete).
+    var commentMentionBeforeEnqueue: (@Sendable () async -> Void)?
+    func setCommentMentionBeforeEnqueue(_ work: (@Sendable () async -> Void)?) { commentMentionBeforeEnqueue = work }
+    /// Tests run something between a post's reservations and its request (a switch of account).
+    var commentMentionAfterFreeze: (@Sendable () async -> Void)?
+    func setCommentMentionAfterFreeze(_ work: (@Sendable () async -> Void)?) { commentMentionAfterFreeze = work }
+
     struct Listeners: Sendable {
         var events: [UUID: AsyncStream<MessagesBackendEvent>.Continuation] = [:]
         var scans: [UUID: AsyncStream<CodeScan>.Continuation] = [:]
@@ -1346,8 +1528,12 @@ actor MessagesEngine: MessagesBackend {
 
     private func publishInitialState(to continuation: AsyncStream<MessagesBackendEvent>.Continuation) async {
         await boot()
+        // Pending Deletes before the account: no comment screen reads a thread without them.
+        let deleting = await commentsDeletingForSubscriber()
         await withSession(orElse: ()) {
+            if let deleting { continuation.yield(.commentsDeleting(deleting)) }
             continuation.yield(.account(accountState))
+            continuation.yield(.sessionAccountID(session?.accountID))
             continuation.yield(.connection(connection))
             continuation.yield(.signInMethod(session.flatMap { SignInMethod(rawValue: $0.method) }))
             continuation.yield(.profile(currentProfile))
@@ -1402,6 +1588,7 @@ actor MessagesEngine: MessagesBackend {
         emit(.account(accountState))
         emit(.signInMethod(session.flatMap { SignInMethod(rawValue: $0.method) }))
         emit(.bannedRule(session?.bannedRule))
+        emit(.sessionAccountID(session?.accountID))
         // The extensions learn of a session that ended or a ban (and its lifting) as Plain does.
         updateSessionFileEnded()
     }
@@ -1873,7 +2060,17 @@ actor MessagesEngine: MessagesBackend {
             }
             // The ask was on screen when Plain last ran: it is there again at once.
             if current.stored?.enrolled != true, current.stored?.keyAsked == true { current.setupStep = .keyMissing }
-            if current.stored?.enrolled == true, current.store == nil { await openEnrolledStore() }
+            if current.stored?.enrolled == true, current.store == nil {
+                if duringBoot, let bootHold { await bootHold() }
+                if current.key == startKey, current.live, current.stored?.enrolled == true, current.store == nil {
+                    await openEnrolledStore()
+                    if current.key == startKey, current.live {
+                        await Self.$bound.withValue(current.key) {
+                            await dropIdleCommentMentions()
+                        }
+                    }
+                }
+            }
             if wasUnreadable, current.key == startKey, current.live {
                 await Self.$bound.withValue(current.key) {
                     emitProfile()
@@ -2005,6 +2202,15 @@ actor MessagesEngine: MessagesBackend {
         return opened
     }
 
+    /// The store's database is on disk (open or not); fails closed (`true`) when unreadable.
+    func storeFilesExist() -> Bool {
+        guard let directory = config.directory else { return false }
+        switch FileRead.stat(at: directory.appending(path: "messages.sqlite")) {
+        case .absent: return false
+        case .present, .unreadable: return true
+        }
+    }
+
     @discardableResult
     func removeStoreFiles(expected: SessionKey) -> Bool {
         guard current.key == expected else { return false }
@@ -2047,7 +2253,13 @@ actor MessagesEngine: MessagesBackend {
                 }
             }
             await withSession(orElse: ()) {
-                if session?.banned == true, token != nil { Task { _ = try? await self.banRule() } }
+                if session?.banned == true, token != nil {
+                    Task { _ = try? await self.banRule() }
+                    // Messages does not connect while banned, so the connect's comment upkeep never
+                    // runs: each activation (a relaunch's first included) runs it here, and it arms
+                    // its own next run while a Delete is still pending.
+                    Task { await self.commentMentionsUpkeep() }
+                }
                 // The Share extension heard the server refuse the session: Plain asks it too.
                 Task { await self.checkSessionEndMark() }
                 // The extensions' copy, written again at each return to Plain: the Share sheet lists
@@ -2468,6 +2680,8 @@ actor MessagesEngine: MessagesBackend {
         let key = Self.bound ?? current.key
         return Self.$bound.withValue(key) {
             guard let s = scope, let stored = s.stored, stored.enrolled, !stored.invalid, let token = s.token else { return nil }
+            // A request bound to an account (comment mentions' post) is signed only as that one.
+            if let bound = CommentRequestAccount.store, s.store.map({ ObjectIdentifier($0.base) }) != bound { return nil }
             return (key, token)
         }
     }

@@ -218,7 +218,7 @@ public enum NotificationPresenter {
     /// A delivered message row as a sweep reads it; nil for any other row (a friend request's).
     public static func shown(_ n: UNNotification) -> NotificationRows.Shown? {
         let content = n.request.content
-        guard content.categoryIdentifier == NotificationChoices.category else { return nil }
+        guard NotificationChoices.isMessageCategory(content.categoryIdentifier) else { return nil }
         return NotificationRows.Shown(
             identifier: n.request.identifier,
             conversation: (content.userInfo[NotificationChoices.conversationKey] as? String).flatMap { ID16(uuidString: $0.lowercased()) },
@@ -242,18 +242,26 @@ public enum NotificationPresenter {
         for plan: NotificationPlan, original: UNNotificationContent, files: MessagesSharedFiles, originAccount: String? = nil
     ) async -> UNNotificationContent {
         guard let c = original.mutableCopy() as? UNMutableNotificationContent else { return original }
+        // A mention row's own category, route and words (comment mentions, design §3); under
+        // hidden previews it is an ordinary `msg` row with its ordinary card body (Codex round
+        // 45, item 3).
+        var previews = false
+        if plan.commentRoute != nil { previews = await previewsShow() }
+        let route = NotificationComposer.route(for: plan, previewsShown: previews)
+        let body = NotificationComposer.shownBody(for: plan, previewsShown: previews)
         c.title = plan.title
-        c.body = plan.body
+        c.body = body
         c.subtitle = plan.subtitle ?? ""
         // Lower, never raise: the plan's sound and level are already at most the server's.
         c.sound = plan.sound ? (original.sound ?? .default) : nil
         c.interruptionLevel = plan.passive ? .passive : .active
-        c.categoryIdentifier = NotificationChoices.category
+        c.categoryIdentifier = route.category
         if let conversation = plan.conversation {
             c.userInfo[NotificationChoices.conversationKey] = conversation.uuidString
             // What the row was made with: every later sweep judges it against the chat's hiding.
             c.userInfo[NotificationRows.Made.key] = NotificationRows.Made(plan).userInfo
         }
+        for (key, value) in route.userInfo { c.userInfo[key] = value }
         if let originAccount {
             c.userInfo[NotificationChoices.originAccountKey] = originAccount
         }
@@ -274,7 +282,7 @@ public enum NotificationPresenter {
         let intent = INSendMessageIntent(
             recipients: group.map { $0.members.map { person($0, files: nil) } + [me] } ?? [me],
             outgoingMessageType: .outgoingMessageText,
-            content: plan.body,
+            content: body,
             speakableGroupName: group?.name.map { INSpeakableString(spokenPhrase: $0) },
             // The opaque per-device ref (wire §13): the conversation's name to nobody else.
             conversationIdentifier: original.threadIdentifier,

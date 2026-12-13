@@ -75,6 +75,32 @@ note() { print -r -- "$*" | tee -a $summary; }
 failed=0
 results=$ROOT/scripts/lib/test_results.py
 
+# Discovers every *CostTests suite or class under Packages/PlainKit/Tests/<Target>/, printing
+# "<Target>/<Suite>" per line. Used by both package phases so cost suites run isolated after the rest.
+cost_suites() {
+  local base=${1:-Packages/PlainKit/Tests}
+  base=${base%/}
+  local -a files=("$base"/*/**/*CostTests.swift(N))
+  (( ${#files} )) || return 0
+  perl -e '
+    my $base = shift;
+    my %seen;
+    for my $f (@ARGV) {
+      open my $h, "<", $f or die "cost_suites: cannot read $f: $!\n";
+      local $/; my $s = <$h> // "";
+      my $rel = substr($f, length($base) + 1);
+      my ($target) = split m{/}, $rel;
+      # Strip strings and comments before attributes so quotes/comments never confuse the match.
+      $s =~ s{"""[\s\S]*?"""|"(?:[^"\\\n]|\\.)*"|//[^\n]*|/\*[\s\S]*?\*/}{ }g;
+      $s =~ s{(?<![\w.])\@[A-Za-z_][\w.]*(?:[ \t]*(?<p>\((?:[^()]++|(?&p))*\)))?}{ }g;
+      while ($s =~ /(?:^|[;\n{}])[ \t]*(?:(?:public|package|internal|fileprivate|private|open|final|nonisolated|indirect)\s+)*(?:struct|class|actor)\s+([A-Za-z_]\w*CostTests)\b/g) {
+        $seen{"$target/$1"} = 1;
+      }
+    }
+    print "$_\n" for sort keys %seen;
+  ' "$base" "${files[@]}"
+}
+
 if [[ $pkg_ios != none ]] || (( ui )); then
   sim_set_claim
   trap sim_set_release_devices EXIT
@@ -98,6 +124,23 @@ sim_for() {
 # Every UI test launch must use throwaway state, wherever it runs. Refuse otherwise.
 scripts/lib/check-isolation.zsh
 
+all_cost_suites=()
+if [[ $swift != none || $pkg_ios != none ]]; then
+  cost_out=$(cost_suites)
+  all_cost_suites=(${(f)cost_out})
+fi
+
+swift_list() {
+  # The list can fail on a loaded Mac (batch of 2026-12-09: an empty list): once more, and its
+  # errors kept in the list log.
+  local list=$1 list_log=$2 try
+  for try in 1 2; do
+    (cd Packages/PlainKit && swift test list --skip-build 2>>"$ROOT/$list_log") > "$list" \
+      && [[ -s $list ]] && return 0
+  done
+  return 1
+}
+
 # True when the swift test run ended every test its filter selects (none were cut off by a
 # crash): a second try of the failures alone is fair only then. Prints the counts. A failed test
 # never stops the run: SwiftPM runs each target's bundle to its end, then the next. Swift
@@ -105,86 +148,132 @@ scripts/lib/check-isolation.zsh
 # xUnit file); counting both against the whole list read every failure as a stopped run, so no
 # failure ever got its second try (lane flaky-load, 2026-12-09).
 swift_complete() {
-  # The list can fail on a loaded Mac (batch of 2026-12-09: an empty list): once more, and its
-  # errors kept in swift-list.log.
-  local try
-  for try in 1 2; do
-    (cd Packages/PlainKit && swift test list --skip-build 2>>$ROOT/build/test/swift-list.log) > build/test/swift-list.txt \
-      && [[ -s build/test/swift-list.txt ]] && break
-    (( try == 2 )) && return 1
-  done
-  python3 $results swift-complete build/test/swift-list.txt "${filter[2]:-.}" build/test/swift.log build/test/swift*.xml(N)
+  local list=$1 list_log=$2 filter_pat=$3 skip_pat=$4 log=$5; shift 5
+  swift_list "$list" "$list_log" || return 1
+  local -a skip_args=()
+  [[ -n $skip_pat ]] && skip_args=(--skip "$skip_pat")
+  python3 $results swift-complete "${skip_args[@]}" "$list" "${filter_pat:-.}" "$log" "$@"
 }
 
-# --- swift test (macOS) ---
-if [[ $swift != none ]]; then
-  filter=()
-  [[ $swift != all ]] && filter=(--filter "^(${(j:|:)${(s:,:)swift}})\\.")
-  rm -f build/test/swift*.xml(N) build/test/swift-list.log
-  label="swift test${filter:+ ($swift)}"
-  if (cd Packages/PlainKit && swift test $filter --xunit-output $ROOT/build/test/swift.xml) > build/test/swift.log 2>&1; then
-    read run bad <<<"$(python3 $results swift-count build/test/swift.log build/test/swift*.xml(N))"
+# run_swift_tests <label> <base> <filter pattern> <skip pattern>: one `swift test` invocation
+# (output under build/test/<base>.*), completeness check, second try for failures, and summary.
+run_swift_tests() {
+  local label=$1 base=$2 filter_pat=$3 skip_pat=$4
+  local log=build/test/$base.log list=build/test/${base}-list.txt list_log=build/test/${base}-list.log
+  local rerun_dir=build/test/${base}-rerun rerun_log=build/test/${base}-rerun.log
+  local -a args=() xmls=() skipped=() fails=() again=()
+  local run bad out= counts total_n kept_n rerun_rc=0
+  [[ -n $filter_pat ]] && args+=(--filter "$filter_pat")
+  [[ -n $skip_pat ]] && args+=(--skip "$skip_pat")
+  rm -f build/test/${base}*.xml(N) "$list_log"
+  if (cd Packages/PlainKit && swift test "${args[@]}" --xunit-output "$ROOT/build/test/$base.xml") > "$log" 2>&1; then
+    xmls=(build/test/${base}*.xml(N))
+    read run bad <<<"$(python3 $results swift-count "$log" "${xmls[@]}")"
     # A clean exit is a pass only when every test the filter selects was reached: a filter that
     # matches nothing, or a run cut short, ends cleanly too.
-    skipped=() out=
-    if ! out=$(python3 $results swift-skipped build/test/swift.log build/test/swift*.xml(N)); then
+    if ! out=$(python3 $results swift-skipped "$log" "${xmls[@]}"); then
       failed=1
-      note "FAIL $label: $run tests ended, but which of them skipped could not be read (build/test/swift.log)"
+      note "FAIL $label: $run tests ended, but which of them skipped could not be read ($log)"
     elif skipped=(${(f)out}); (( ${run:-0} == 0 )); then
+      # If --skip excluded every macOS test the filter selects (a target holding only cost
+      # suites), the cost run below executes them; any other 0-test run is a failure.
+      if [[ -n $skip_pat ]] && swift_list "$list" "$list_log" \
+          && total_n=$(python3 $results swift-listed "$list" "${filter_pat:-.}") \
+          && kept_n=$(python3 $results swift-listed --skip "$skip_pat" "$list" "${filter_pat:-.}") \
+          && (( total_n > 0 && kept_n == 0 )); then
+        :
+      else
+        failed=1
+        note "FAIL $label: no test ran ($log)"
+      fi
+    elif ! counts=$(swift_complete "$list" "$list_log" "$filter_pat" "$skip_pat" "$log" "${xmls[@]}"); then
       failed=1
-      note "FAIL $label: no test ran (build/test/swift.log)"
-    elif ! counts=$(swift_complete); then
-      failed=1
-      note "FAIL $label: $(( run - ${#skipped} )) passed, ${#skipped} skipped, but not every test the filter selects was reached (${counts:-no list}; build/test/swift.log)"
+      note "FAIL $label: $(( run - ${#skipped} )) passed, ${#skipped} skipped, but not every test the filter selects was reached (${counts:-no list}; $log)"
     elif (( ${#skipped} >= run )); then
       # Every test asked skipped itself: not a failure, never a pass; named.
-      note "SKIPPED $label: all $run tests skipped themselves (build/test/swift.log)"
+      note "SKIPPED $label: all $run tests skipped themselves ($log)"
       print -l -- ${skipped/#/  } | tee -a $summary
     else
       note "PASS $label: $(( run - ${#skipped} )) tests${skipped:+, ${#skipped} skipped}"
     fi
   else
-    fails=(${(f)"$(python3 $results swift-failed build/test/swift.log build/test/swift*.xml(N) || true)"})
+    xmls=(build/test/${base}*.xml(N))
+    fails=(${(f)"$(python3 $results swift-failed "$log" "${xmls[@]}" || true)"})
     if (( ! ${#fails} )); then
       failed=1
-      note "FAIL $label: no test failed, so the build or the runner did (build/test/swift.log)"
-      grep -E 'error:' build/test/swift.log | sort -u | head -15 || true
-    elif (( retry )) && python3 $results swift-crashed build/test/swift.log; then
+      note "FAIL $label: no test failed, so the build or the runner did ($log)"
+      grep -E 'error:' "$log" | sort -u | head -15 || true
+    elif (( retry )) && python3 $results swift-crashed "$log"; then
       failed=1
-      note "FAIL $label: ${#fails} failed, and a test process crashed (build/test/swift.log)"
+      note "FAIL $label: ${#fails} failed, and a test process crashed ($log)"
       print -l -- ${fails/#/  } | sed 's/\\//g' | tee -a $summary
-    elif ! counts=$(swift_complete); then
+    elif ! counts=$(swift_complete "$list" "$list_log" "$filter_pat" "$skip_pat" "$log" "${xmls[@]}"); then
       failed=1
-      note "FAIL $label: ${#fails} failed, and the run stopped before every test ran (${counts:-no list}; build/test/swift.log)"
+      note "FAIL $label: ${#fails} failed, and the run stopped before every test ran (${counts:-no list}; $log)"
       print -l -- ${fails/#/  } | sed 's/\\//g' | tee -a $summary
     elif (( retry )); then
-      rm -rf build/test/swift-rerun && mkdir -p build/test/swift-rerun
+      rm -rf "$rerun_dir" && mkdir -p "$rerun_dir"
       rerun_rc=0
       # Each id whole: a Swift Testing id goes on with its source location ("/File.swift:12:6"),
       # so the pattern ends at a slash or the end, never at the end alone.
       (cd Packages/PlainKit && swift test --skip-build --filter "^(${(j:|:)fails})(/|\$)" \
-        --xunit-output $ROOT/build/test/swift-rerun/swift.xml) > build/test/swift-rerun.log 2>&1 || rerun_rc=$?
+        --xunit-output "$ROOT/$rerun_dir/$base.xml") > "$rerun_log" 2>&1 || rerun_rc=$?
       # FLAKY only when the second run ended cleanly and every failed test passed in it (not
       # skipped, not missing).
-      print -rl -- $fails > build/test/swift-rerun/ids.txt
+      print -rl -- $fails > "$rerun_dir/ids.txt"
       # A second try whose results cannot be read passed nothing: every asked test stays failed.
-      if ! out=$(python3 $results swift-unpassed build/test/swift-rerun/ids.txt build/test/swift-rerun.log build/test/swift-rerun/swift*.xml(N)); then
+      if ! out=$(python3 $results swift-unpassed "$rerun_dir/ids.txt" "$rerun_log" "$rerun_dir"/${base}*.xml(N)); then
         out=${(F)fails}
       fi
       again=(${(f)out})
       if (( rerun_rc || ${#again} )); then
         failed=1
-        note "FAIL $label: ${#fails} failed, ${#again} again on a second try (build/test/swift.log)"
+        note "FAIL $label: ${#fails} failed, ${#again} again on a second try ($log)"
         print -l -- ${${again:-$fails}/#/  } | sed 's/\\//g' | tee -a $summary
       else
-        note "FLAKY $label: ${#fails} failed, then passed alone (build/test/swift.log)"
+        note "FLAKY $label: ${#fails} failed, then passed alone ($log)"
         print -l -- ${fails/#/  } | sed 's/\\//g' | tee -a $summary
         print -l -- $fails | sed 's/\\//g; s/^/swift /' >> build/test/flaky.txt
       fi
     else
       failed=1
-      note "FAIL $label: ${#fails} failed (build/test/swift.log)"
+      note "FAIL $label: ${#fails} failed ($log)"
       print -l -- ${fails/#/  } | sed 's/\\//g' | tee -a $summary
+    fi
+  fi
+}
+
+# --- swift test (macOS) ---
+if [[ $swift != none ]]; then
+  filter_pat=""
+  swift_targets=()
+  if [[ $swift != all ]]; then
+    swift_targets=(${(s:,:)swift})
+    filter_pat="^(${(j:|:)swift_targets})\\."
+  fi
+  swift_cost=()
+  for s in $all_cost_suites; do
+    if [[ $swift == all ]] || (( ${swift_targets[(Ie)${s%%/*}]} )); then
+      swift_cost+=$s
+    fi
+  done
+  cost_pat=""
+  if (( ${#swift_cost} )); then
+    swift_cost_pats=()
+    for s in $swift_cost; do swift_cost_pats+=("${s%%/*}\\.${s#*/}"); done
+    cost_pat="^(${(j:|:)swift_cost_pats})(/|\$)"
+  fi
+  # Clean every swift*.xml up front so a stale swift-cost*.xml never enters the main run's glob.
+  rm -f build/test/swift*.xml(N) build/test/swift-list.log build/test/swift-cost-list.log
+  run_swift_tests "swift test${filter_pat:+ ($swift)}" swift "$filter_pat" "$cost_pat"
+  if [[ -n $cost_pat ]]; then
+    # Cost suites behind #if os(iOS) / canImport(UIKit) compile to nothing on macOS: skip when none are listed.
+    if swift_list build/test/swift-cost-list.txt build/test/swift-cost-list.log \
+        && cost_listed=$(python3 $results swift-listed build/test/swift-cost-list.txt "$cost_pat") \
+        && (( cost_listed == 0 )); then
+      :
+    else
+      run_swift_tests "swift test (cost suites)" swift-cost "$cost_pat" ""
     fi
   fi
 fi
@@ -225,8 +314,12 @@ run_tests() {
   # The tests the run should have reached, to name the ones it never did (a crash or a stopped
   # runner took them): by id, never by count (a test reported twice hid one never run). A run
   # that ended cleanly is checked too: fewer tests than asked is never a pass.
-  local listargs=() missing=() a
-  for a in "$@"; do [[ $a == test ]] && listargs+=test-without-building || listargs+=$a; done
+  local listargs=() filter_args=() missing=() a
+  for a in "$@"; do
+    [[ $a == test ]] && listargs+=test-without-building || listargs+=$a
+    [[ $a == -only-testing:* ]] && filter_args+=(--only "${a#-only-testing:}")
+    [[ $a == -skip-testing:* ]] && filter_args+=(--skip "${a#-skip-testing:}")
+  done
   # xcodebuild will not write over an earlier run's list: it fails, and every run then looked
   # stopped early and lost its retry.
   rm -f ${bundle:r}-list.json
@@ -239,7 +332,7 @@ run_tests() {
         -test-enumeration-output-path ${bundle:r}-list.json >> ${log:r}-list.log 2>&1; then
       listed=$(jq '[.. | objects | select(has("enabledTests")) | .enabledTests[]] | length' ${bundle:r}-list.json 2>/dev/null || print 0)
     fi
-    if (( listed > 0 )) && out=$(python3 $results xcresult-missing $bundle ${bundle:r}-list.json); then
+    if (( listed > 0 )) && out=$(python3 $results xcresult-missing "${filter_args[@]}" $bundle ${bundle:r}-list.json); then
       read_ok=1
       break
     fi
@@ -285,9 +378,10 @@ run_tests() {
   fi
   # Named under the run's result line below; here only in the log.
   (( ${#missing} )) && print -r -- "$label: ${#missing} of $listed tests not reached; they go to the second try"
-  # Only the failures, once. The args that chose tests go; these ids choose instead.
+  # Only the failures, once. The -only-testing args go and these ids choose instead;
+  # -skip-testing stays so a retried whole bundle still skips what the first run skipped.
   local args=()
-  for a in "$@"; do [[ $a == -only-testing:* || $a == -skip-testing:* ]] || args+=$a; done
+  for a in "$@"; do [[ $a == -only-testing:* ]] || args+=$a; done
   args=(${args:/test/test-without-building})
   local rerun_rc=0
   # One id per test: a failure and a not-reached entry can name the same test in its two spellings.
@@ -376,13 +470,64 @@ fi
 # --- PlainKit on an iOS simulator ---
 if [[ $pkg_ios != none ]]; then
   sim_for ${devices[1]} || exit 1
-  targets=()
-  [[ $pkg_ios != all ]] && targets=(${^${(s:,:)pkg_ios}/#/-only-testing:})
+  pkg_main_only=() pkg_main_skip=() pkg_cost_only=()
+  run_pkg_main=0
+  if [[ $pkg_ios == all ]]; then
+    run_pkg_main=1
+    for s in $all_cost_suites; do
+      pkg_main_skip+=("-skip-testing:$s")
+      pkg_cost_only+=("-only-testing:$s")
+    done
+  else
+    pkg_items=(${(s:,:)pkg_ios})
+    # Whole targets first so an explicit id inside an already-selected target/cost suite is not duplicated.
+    for item in $pkg_items; do
+      [[ $item == */* ]] && continue
+      run_pkg_main=1
+      key="-only-testing:$item"
+      (( ${pkg_main_only[(Ie)$key]} )) || pkg_main_only+=("$key")
+      for s in $all_cost_suites; do
+        if [[ ${s%%/*} == $item ]]; then
+          skip_key="-skip-testing:$s"
+          only_key="-only-testing:$s"
+          (( ${pkg_main_skip[(Ie)$skip_key]} )) || pkg_main_skip+=("$skip_key")
+          (( ${pkg_cost_only[(Ie)$only_key]} )) || pkg_cost_only+=("$only_key")
+        fi
+      done
+    done
+    for item in $pkg_items; do
+      [[ $item == */* ]] || continue
+      t=${item%%/*}
+      rest=${item#*/}
+      suite_id="$t/${rest%%/*}"
+      if (( ${all_cost_suites[(Ie)$suite_id]} )); then
+        suite_key="-only-testing:$suite_id"
+        item_key="-only-testing:$item"
+        (( ${pkg_cost_only[(Ie)$suite_key]} || ${pkg_cost_only[(Ie)$item_key]} )) \
+          || pkg_cost_only+=("$item_key")
+      else
+        run_pkg_main=1
+        target_key="-only-testing:$t"
+        item_key="-only-testing:$item"
+        (( ${pkg_main_only[(Ie)$target_key]} || ${pkg_main_only[(Ie)$item_key]} )) \
+          || pkg_main_only+=("$item_key")
+      fi
+    done
+  fi
   # The package builds into its own derived data: its scheme is not the app's.
-  run_tests "package tests on $simname${targets:+ ($pkg_ios)}" \
-    $ROOT/build/test/package-ios.xcresult $ROOT/build/test/package-ios.log \
-    zsh -c 'cd Packages/PlainKit && exec xcodebuild "$@"' xcodebuild \
-    -scheme PlainKit-Package -destination "id=$udid" -derivedDataPath $ROOT/build/pkg $timeouts test $targets
+  pkg_cmd=(zsh -c 'cd Packages/PlainKit && exec xcodebuild "$@"' xcodebuild
+    -scheme PlainKit-Package -destination "id=$udid" -derivedDataPath $ROOT/build/pkg $timeouts test)
+  if (( run_pkg_main )); then
+    pkg_main_label=${(j:,:)${(@)pkg_main_only#-only-testing:}}
+    run_tests "package tests on $simname${pkg_main_label:+ ($pkg_main_label)}" \
+      $ROOT/build/test/package-ios.xcresult $ROOT/build/test/package-ios.log \
+      "${pkg_cmd[@]}" "${pkg_main_only[@]}" "${pkg_main_skip[@]}"
+  fi
+  if (( ${#pkg_cost_only} )); then
+    run_tests "package tests on $simname (cost suites)" \
+      $ROOT/build/test/package-ios-cost.xcresult $ROOT/build/test/package-ios-cost.log \
+      "${pkg_cmd[@]}" "${pkg_cost_only[@]}"
+  fi
 fi
 
 # --- UI tests ---

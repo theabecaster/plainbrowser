@@ -248,6 +248,11 @@ actor PreviewBackend: MessagesBackend {
     #if DEBUG
     // MARK: Tests
 
+    /// Recorded `setVisible` calls, in order (`MessagesAdapterTests`).
+    private(set) var visibilityCallsForTests: [(visible: Bool, conversationID: String)] = []
+    /// Recorded `setTyping` calls, in order (`MessagesAdapterTests`).
+    private(set) var typingCallsForTests: [(typing: Bool, conversationID: String)] = []
+
     /// The conversation's history grown to `count` messages, older than what it holds: text
     /// short and long from its members and the user, every fifth with a reaction, every seventh a
     /// reply (the chat-send-scroll lane's cost tests: a long chat on the real adapter path).
@@ -786,10 +791,17 @@ actor PreviewBackend: MessagesBackend {
     }
 
     func setVisible(_ visible: Bool, conversationID: String) {
+        #if DEBUG
+        visibilityCallsForTests.append((visible, conversationID))
+        #endif
         if visible { markRead(conversationID: conversationID) }
     }
 
-    func setTyping(_ typing: Bool, conversationID: String) {}
+    func setTyping(_ typing: Bool, conversationID: String) {
+        #if DEBUG
+        typingCallsForTests.append((typing, conversationID))
+        #endif
+    }
 
     func setMuted(until: Date?, conversationID: String) throws {
         guard byID[conversationID] != nil else { throw MessagesError.notFound }

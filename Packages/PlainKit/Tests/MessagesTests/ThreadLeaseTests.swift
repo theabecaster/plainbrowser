@@ -253,4 +253,30 @@ import Testing
         #expect(thread.leaseAnchorsForTests[screen] == [older], "the check put back an anchor the screen had moved")
         #expect(thread.messages.contains { $0.id == older })
     }
+
+    /// Two screens show one conversation at its newest page; screen A asks for an earlier page,
+    /// and before A measures those rows and updates its lease, screen B (still at the newest)
+    /// asks for a cut: the page A just loaded must stay in the thread's messages (Codex r1 on
+    /// 41623e1c7: A's lease still named its previous first message inside the newest page, so
+    /// `cutToLeases` dropped the page A had just loaded).
+    @Test(.timeLimit(.minutes(1))) func aCutBeforeTheRequesterSetsItsNewLeaseKeepsTheLoadedPage() async throws {
+        let pair = try await Pair.make()
+        try await store(200, in: pair)
+        let page = MessagesThread.pageSize
+        let thread = MessagesThread(conversationID: pair.conversation, backend: pair.ana.engine)
+        await settle(thread)
+        try #require(thread.messages.count == page)
+        let screenA = UUID(), screenB = UUID()
+        show(thread, screenA)
+        show(thread, screenB)
+        // Screen A asks for an earlier page, bringing the window to two pages.
+        await thread.loadEarlier()
+        try #require(thread.messages.count == page * 2)
+        let loadedOldest = try #require(thread.messages.first?.id)
+        // Before screen A sets its new lease, screen B (at the newest) asks for a cut.
+        thread.dropEarlier(lease: screenB)
+        await settle(thread)
+        #expect(thread.messages.count >= page * 2, "a cut before the requester updated its lease dropped the page it just loaded")
+        #expect(thread.messages.contains { $0.id == loadedOldest }, "the oldest message of the page A loaded was lost to B's cut")
+    }
 }

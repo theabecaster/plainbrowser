@@ -313,6 +313,10 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     private(set) var lastScrollTarget: CGFloat?
     /// Tests: `messages.send` is open (a send whose row has not shown).
     var sendSignpostOpen: Bool { sendInterval != nil }
+    /// Tests: whether this screen may move the history now (no hold and no glide).
+    var mayMoveForTests: Bool { mayMove }
+    /// Tests: rows stopped mid-glide under a finger, until it lifts.
+    var frozenRowsForTests: [ChatTimeline.RowID: CGAffineTransform] { frozenRows }
     #endif
     var replyingTo: ChatMessage?
     var editingMessage: ChatMessage?

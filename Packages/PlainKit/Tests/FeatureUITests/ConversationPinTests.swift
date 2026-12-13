@@ -655,6 +655,42 @@ import UIKit
         #expect(screen.controller.followsNewest, "after the lift, the view no longer follows")
     }
 
+    /// Holding a still finger while reading above the end, content above shrinks so the kept
+    /// offset lies outside the content bounds, and the finger lifts: the corrective bounce back
+    /// into bounds must claim scroll ownership (`glide` non-nil, `mayMove` false) and record the
+    /// clamped target in `lastScrollTarget` (Codex r1 on 41623e1c7: `release` called
+    /// `setContentOffset(..., animated: true)` directly without setting `glide`).
+    @Test func aCorrectiveReleaseAnimationClaimsScrollOwnership() async throws {
+        try #require(!UIAccessibility.isReduceMotionEnabled, "the corrective release animates")
+        let screen = try await open(history(60))
+        let controller = screen.controller
+        let list = screen.list
+        // Reading near the top (well above the follow distance from the end).
+        let topDistance = max(0, controller.layout.contentHeight - list.bounds.height - 20)
+        scroll(screen, toDistanceFromEnd: topDistance)
+        #expect(!controller.followsNewest, "reading above the end")
+        #expect(abs(list.contentOffset.y - 20) < 0.5)
+
+        // Still finger down, then shrink content above so the anchored offset sits past the top bound.
+        controller.fingerDown()
+        let window = screen.model.messages(in: conversation)
+        let shorter = Array(window.dropFirst(2))
+        screen.model.replaceHistory(shorter, in: conversation)
+        try await settle(screen) { $0.controller.indexByMessage[window[0].id] == nil }
+        try #require(list.contentOffset.y < -0.5, "offset stayed past the top bound under the still finger: \(list.contentOffset.y)")
+        #expect(!controller.followsNewest, "still reading far from the end")
+
+        // Lift the finger: the corrective animation back to 0 must run through scroll ownership.
+        controller.fingerUp()
+        #expect(controller.scrollAnimates, "the corrective release animation left glide nil")
+        #expect(!controller.mayMoveForTests, "mayMove stayed true during the corrective release animation")
+        let target = controller.lastScrollTarget
+        #expect(target.map { abs($0) < 0.5 } == true, "the clamped release target (0) was not recorded: \(String(describing: target))")
+        landGlide(screen)
+        #expect(!controller.scrollAnimates && controller.mayMoveForTests, "the corrective glide did not finish cleanly")
+        #expect(abs(list.contentOffset.y) < 0.5, "the corrective glide did not land at the clamped bound: \(list.contentOffset.y)")
+    }
+
     /// Jump to Latest, and a finger comes down on the history while the glide is on its way: the
     /// glide stops where it is, as a throw the finger catches (the screen never moves the history
     /// under a finger); a message coming in leaves what is under the finger where it is, and the
@@ -890,6 +926,57 @@ import UIKit
         #expect(list.visibleCells.allSatisfy { $0.transform.isIdentity }, "the rows never went on to their places")
     }
 
+    /// An arrival's rows are rising into place, a finger comes down to freeze them, and then
+    /// starts dragging: the frozen cells must stay frozen with no new transform animation while
+    /// the finger is down, and only settle once the finger lifts (Codex r1 on 41623e1c7:
+    /// `scrollViewWillBeginDragging` called `thawRowMotion()`, springing frozen cells to
+    /// `.identity` under the finger).
+    @Test func aDragDoesNotRestartFrozenRowMotionUnderTheFinger() async throws {
+        try #require(UIView.areAnimationsEnabled && !UIAccessibility.isReduceMotionEnabled, "the arrival rise runs")
+        // Short of a window's page: the arrival only adds a row (`.appended`, which rises).
+        let screen = try await open(history(40))
+        let controller = screen.controller
+        let list = controller.collectionView
+        screen.window.layer.speed = 0.1
+        defer { screen.window.layer.speed = 1 }
+        var window = screen.model.messages(in: conversation)
+        let theirs = incoming(92)
+        window.append(theirs)
+        screen.model.replaceHistory(window, in: conversation)
+        try await settle(screen, until: lastRowIs(theirs.id))
+        let rising = list.visibleCells.filter(ConversationViewController.transformMoves)
+        try #require(!rising.isEmpty, "no row rose (the arrival's motion did not start)")
+
+        controller.fingerDown()
+        let frozenBefore = controller.frozenRowsForTests
+        try #require(!frozenBefore.isEmpty, "fingerDown did not freeze the rising rows")
+        let frozenCells: [(cell: UICollectionViewCell, transform: CGAffineTransform)] = list.visibleCells.compactMap { cell in
+            guard let index = list.indexPath(for: cell)?.item, controller.rows.indices.contains(index),
+                  frozenBefore[controller.rows[index].id] != nil else { return nil }
+            return (cell, cell.transform)
+        }
+        try #require(!frozenCells.isEmpty, "no frozen visible cells to observe")
+
+        // The finger begins dragging while still down: no new animation may start on frozen cells.
+        controller.scrollViewWillBeginDragging(list)
+        #expect(!controller.frozenRowsForTests.isEmpty, "starting a drag cleared frozenRows while the finger is still down")
+        #expect(
+            !frozenCells.contains { ConversationViewController.transformMoves($0.cell) },
+            "starting a drag restarted row transform animation under the finger"
+        )
+        #expect(
+            frozenCells.allSatisfy { $0.cell.transform == $0.transform },
+            "starting a drag changed frozen cells' transforms while the finger is still down"
+        )
+
+        // Once the drag ends and the finger lifts, the frozen rows thaw and settle to `.identity`.
+        screen.window.layer.speed = 1
+        controller.scrollViewDidEndDragging(list, willDecelerate: false)
+        controller.fingerUp()
+        #expect(controller.frozenRowsForTests.isEmpty, "frozenRows did not clear when the finger lifted")
+        #expect(list.visibleCells.allSatisfy { $0.transform.isIdentity }, "the rows did not settle after the finger lifted")
+    }
+
     /// A screen holds the conversation's window by its first row, whatever that row is: a run of
     /// notices at the top of the history is shown too, so the window keeps it (Codex review on
     /// 72a3e659d: the lease was the first bubble in eight rows, so a run of notices left the
@@ -1122,6 +1209,206 @@ import UIKit
         try await settle(screen, until: lastRowIs(theirs.id))
         #expect(covered() && !exposedAfterHide, "the hidden message showed again after Hide Again")
         controller.onRowsShownForTests = nil
+    }
+
+    /// Reveals an older hidden message, starts a reply to it (or edits it), jumps to the latest
+    /// message so the earlier pages are cut (`dropEarlier`), then ends the visit: the composer
+    /// must no longer hold that hidden message's reply preview or edit text (Codex r1 on
+    /// 41623e1c7: `endHiddenVisit` built `hidden` from loaded messages only, so an unloaded
+    /// revealed message reached `revoke` only in `quoting`, which did not call `cancelContext`).
+    @Test(.timeLimit(.minutes(1)), arguments: [false, true])
+    func endingAHiddenVisitClearsComposerContextForAnUnloadedHiddenMessage(editing: Bool) async throws {
+        let chat = MessagesFixtureModel.Conversation.longGroup
+        let model = MessagesFixtureModel(.scroll, sendDelay: .seconds(600))
+        let page = MessagesFixtureModel.windowPage
+        var all = model.allMessagesForTests(in: chat)
+        // Well inside the second page from the end: loaded after scrolling up, cut on Jump to Latest.
+        let targetIndex = all.count - page * 2 + 15
+        let targetID = all[targetIndex].id
+        let secret = "Secret note 4812"
+        let now = Date()
+        var hiddenMessage = ChatMessage(
+            id: targetID, sender: me, isOwn: true, text: secret,
+            date: now.addingTimeInterval(-Double(all.count - targetIndex) * 2),
+            delivery: .read, canEdit: true, canUnsend: true
+        )
+        hiddenMessage.isHidden = true
+        all[targetIndex] = hiddenMessage
+        for index in (targetIndex + 1)..<all.count {
+            all[index].date = now.addingTimeInterval(-Double(all.count - index) * 2)
+        }
+        model.replaceHistory(all, in: chat)
+
+        let controller = ConversationViewController(conversation: chat, model: model, host: PinHost())
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: Self.phoneHeight - Self.keyboard))
+        window.rootViewController = controller
+        window.isHidden = false
+        controller.view.frame = window.bounds
+        controller.view.layoutIfNeeded()
+        let screen = Screen(controller: controller, model: model, window: window)
+        defer { model.setVisible(false, conversation: chat) }
+        try await settle(screen) { $0.model.messages(in: chat).count >= page && $0.controller.rowCount >= page }
+
+        // Scroll up to load two earlier pages so the hidden message is in the window.
+        for pages in 2...3 {
+            let probe = MessagesFixtureModel.id(200_000 + 3000 - page * pages + page / 2)
+            scroll(screen, toDistanceFromEnd: screen.controller.layout.contentHeight)
+            try await settle(screen) { $0.controller.indexByMessage[probe] != nil }
+        }
+        try await settle(screen) { !$0.controller.measureInFlight }
+        #expect(controller.indexByMessage[targetID].map { controller.rows[$0].cover != nil } == true, "hidden message opens covered")
+
+        // Scroll to the hidden message, reveal it, and start replying or editing.
+        let beforeRow = try #require(controller.indexByMessage[targetID])
+        let beforeFrame = try #require(controller.layout.frame(at: beforeRow))
+        scroll(screen, toDistanceFromEnd: max(0, controller.layout.contentHeight - beforeFrame.midY - screen.list.bounds.height / 2))
+        screen.list.layoutIfNeeded()
+        controller.hiddenVisit.confirm()
+        controller.showHidden(targetID)
+        try await settle(screen) { screen in
+            screen.controller.indexByMessage[targetID].map { screen.controller.rows[$0].cover == nil } == true
+                && !screen.controller.measureInFlight
+                && screen.controller.coverMovesRunning == 0
+        }
+        let targetRow = try #require(controller.indexByMessage[targetID])
+        let targetFrame = try #require(controller.layout.frame(at: targetRow))
+        scroll(screen, toDistanceFromEnd: max(0, controller.layout.contentHeight - targetFrame.midY - screen.list.bounds.height / 2))
+        screen.list.layoutIfNeeded()
+        let cell = try #require(screen.list.cellForItem(at: IndexPath(item: targetRow, section: 0)) as? ChatMessageCell)
+        let actionTitle = editing ? MessagesWording.edit : MessagesWording.reply
+        let action = try #require(cell.accessibilityCustomActions?.first { $0.name == actionTitle }, "missing \(actionTitle) action on revealed message")
+        #expect(action.actionHandler?(action) == true, "could not start \(actionTitle)")
+        controller.view.layoutIfNeeded()
+        func allViews(in view: UIView) -> [UIView] { view.subviews + view.subviews.flatMap(allViews) }
+        let contextRow = try #require(allViews(in: controller.composer).first { $0.accessibilityIdentifier == "chat.composer.context" })
+        if editing {
+            #expect(controller.editingMessage?.id == targetID)
+            #expect(controller.composer.isEditingMessage)
+            #expect(controller.composer.text == secret)
+        } else {
+            #expect(controller.replyingTo?.id == targetID)
+        }
+        #expect(!contextRow.isHidden, "the composer shows the \(actionTitle) preview before leaving")
+
+        // Jump to Latest so the earlier pages (and the hidden message) are cut (`dropEarlier`).
+        controller.jumpButton.sendActions(for: .touchUpInside)
+        landGlide(screen)
+        try await settle(screen) { screen in
+            screen.controller.indexByMessage[targetID] == nil
+                && !screen.model.messages(in: chat).contains { $0.id == targetID }
+                && !screen.controller.measureInFlight
+        }
+
+        // End the hidden visit (as backgrounding or leaving the screen does).
+        controller.endHiddenVisit("background")
+        controller.view.layoutIfNeeded()
+        #expect(controller.replyingTo == nil, "the composer still holds a reply to a hidden message after the visit ended")
+        #expect(controller.editingMessage == nil, "the composer still holds an edit of a hidden message after the visit ended")
+        #expect(!controller.composer.isEditingMessage, "the composer is still in edit mode after the visit ended")
+        #expect(contextRow.isHidden, "the composer still displays the hidden message's preview after the visit ended")
+        #expect(!controller.composer.text.contains(secret), "the hidden message's words stayed in the composer after the visit ended")
+    }
+
+    /// Reveals a hidden photo, opens it in the media viewer, slides its message out of the loaded
+    /// window, then ends the hidden visit: the media viewer must close and stop showing the photo
+    /// (Codex r1 on 41623e1c7: `endHiddenVisit` passed only loaded hidden messages as `ids`, and
+    /// `revoke` intersected `openedHidden` with `ids` only, leaving the viewer open).
+    @Test(.timeLimit(.minutes(1)))
+    func endingAHiddenVisitClosesTheMediaViewerForAnUnloadedHiddenPhoto() async throws {
+        var messages = history(60)
+        // The hidden photo at the oldest edge of the window, plus another hidden text that stays
+        // loaded (no media, so not in `viewerItems` / `openedHidden`) so the chat keeps its visit
+        // after the photo slides out, as a longer store history does.
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("pin-unloaded-gallery-\(UUID()).jpg")
+        messages[0].text = ""
+        messages[0].media = [ChatMedia(id: "pin-unloaded-gallery/0", index: 0, kind: .photo, aspect: 1, file: file)]
+        messages[0].isHidden = true
+        messages[59].isHidden = true
+        messages[59].text = "Another hidden message still in the window"
+        let photoID = messages[0].id
+
+        let screen = try await open(messages)
+        let controller = screen.controller
+        try await settle(screen) { !$0.controller.measureInFlight }
+        #expect(controller.indexByMessage[photoID].map { controller.rows[$0].cover != nil } == true, "hidden photo opens covered")
+
+        // Reveal only the hidden photo and open it in the media viewer.
+        controller.hiddenVisit.confirm()
+        controller.showHidden(photoID)
+        try await settle(screen) { screen in
+            screen.controller.indexByMessage[photoID].map { screen.controller.rows[$0].cover == nil } == true
+                && !screen.controller.measureInFlight
+                && screen.controller.coverMovesRunning == 0
+        }
+        let shown = try #require(controller.shownMessages().first { $0.id == photoID })
+        controller.openViewerForTests(message: shown, index: 0)
+        let viewer = try #require(controller.presentedViewController as? MediaViewerController, "the viewer opens on the hidden photo")
+        #expect(viewer.view.alpha == 1)
+        #expect(controller.openedHidden == [photoID], "only the hidden photo is in the viewer")
+
+        // A new message slides the window so the hidden photo leaves the loaded messages.
+        let theirs = incoming(91)
+        screen.model.replaceHistory(Array(messages.dropFirst()) + [theirs], in: conversation)
+        try await settle(screen) { screen in
+            screen.controller.indexByMessage[photoID] == nil
+                && screen.controller.rows.last?.id.message == theirs.id
+                && !screen.controller.measureInFlight
+        }
+
+        // End the hidden visit: the viewer must cover/close at once and clear `openedHidden`.
+        controller.endHiddenVisit("background")
+        #expect(viewer.view.alpha == 0, "the media viewer still shows an unloaded hidden photo after the visit ended")
+        #expect(!controller.openedHidden.contains(photoID), "the unloaded hidden photo is still counted open after the visit ended")
+    }
+
+    /// Reading far above the end of a long chat, the person reveals a hidden message and sends
+    /// before that measure finishes; the replacement measure brings both the send and a window
+    /// slide: the screen must follow the newest message and show the sent bubble above the
+    /// composer, not snap back to the hidden message and return to reading (Codex r1 on
+    /// 41623e1c7: `followSend` did not clear `hiddenAnchor`, so `settle` restored it and set
+    /// `place = .reading`).
+    @Test(.timeLimit(.minutes(1)))
+    func aSendWhileAHiddenRevealMeasureIsInFlightFollowsTheSend() async throws {
+        var messages = history(260)
+        messages[100].isHidden = true
+        messages[100].text = "Hidden note far up"
+        let hiddenID = messages[100].id
+        let screen = try await open(messages)
+        let controller = screen.controller
+        try await settle(screen) { !$0.controller.measureInFlight }
+
+        // Scroll far above the end so the hidden message is on screen.
+        let hiddenIndex = try #require(controller.indexByMessage[hiddenID])
+        let hiddenFrame = try #require(controller.layout.frame(at: hiddenIndex))
+        let distance = controller.layout.contentHeight - hiddenFrame.midY - screen.list.bounds.height / 2
+        scroll(screen, toDistanceFromEnd: distance)
+        screen.list.layoutIfNeeded()
+        #expect(shows(screen, hiddenID), "the hidden message is on screen")
+        #expect(!controller.followsNewest, "reading far above the end")
+
+        // Hold the reveal's measure before it applies (`hiddenAnchor` stays set on `hiddenID`).
+        let gate = MeasureGate()
+        controller.measureBarrierForTests = { await gate.hold() }
+        defer { controller.measureBarrierForTests = nil }
+        controller.hiddenVisit.confirm()
+        controller.showHidden(hiddenID)
+        await gate.untilReached()
+        try #require(controller.hiddenAnchor == hiddenID, "the reveal anchored on the hidden message")
+
+        // Send before that measure finishes, and slide the window as the store's answer does:
+        // the reveal's measure is voided (`inputsVersion` bumped by `hiddenVisit.sent`), and the
+        // replacement measure applies the slid window with the send.
+        let sentID = try #require(send(screen, "Heading over now"))
+        let sent = try #require(screen.model.messages(in: conversation).last { $0.id == sentID })
+        screen.model.replaceHistory(Array(messages.dropFirst()) + [sent], in: conversation)
+        gate.release()
+        try await settle(screen) { screen in
+            screen.controller.indexByMessage[sentID] != nil
+                && screen.controller.indexByMessage[messages[0].id] == nil
+                && !screen.controller.measureInFlight
+        }
+        #expect(controller.followsNewest, "a pending hidden anchor returned the screen to reading: \(describe(screen))")
+        #expect(shows(screen, sentID), "the sent message is not visible above the composer: \(describe(screen))")
     }
 
     /// Each change to what a measure was told may show, or how: the hidden visit, a cover, a
@@ -1513,6 +1800,55 @@ import UIKit
             screen.controller.longPlansMadeHereForTests == before,
             "a plan for the whole history was made on the main thread: \(screen.controller.longPlansMadeHereForTests - before)"
         )
+    }
+
+    /// In a long group, someone reads on so their face glides to the newest message, and a new
+    /// message arrives while that move is still running: the main thread must not walk the whole
+    /// history to rebuild a plan for that arrival, and the arrival's row still shows once the move
+    /// ends (Codex r1 on 41623e1c7: `plan.seenMoved` incremented `coverMovesRunning` even though
+    /// no hidden cover moved, sending the arrival through the synchronous whole-history `apply`).
+    @Test(.timeLimit(.minutes(1)))
+    func anArrivalDuringAReadReceiptMoveBuildsNoWholeHistoryPlanOnTheMainThread() async throws {
+        try #require(UIView.areAnimationsEnabled && !UIAccessibility.isReduceMotionEnabled, "the read-receipt spring runs")
+        var messages = history(3000)
+        // Message 2998 is Ivy's and 2999 is the user's: Sam's face stands on 2998, then moves to 2999.
+        messages[2998].seenBy = [sam]
+        let lastID = messages[2999].id
+        let screen = try await open(messages)
+        try await settle(screen) { !$0.controller.measureInFlight }
+        // Slow the window's animations so the read-receipt spring stays running while the
+        // 3,000-message arrival measures off the main thread.
+        screen.window.layer.speed = 0.05
+        defer { screen.window.layer.speed = 1 }
+        messages[2998].seenBy = []
+        messages[2999].seenBy = [sam]
+        screen.model.replaceHistory(messages, in: conversation)
+        try await settle(screen) { screen in
+            guard let index = screen.controller.indexByMessage[lastID],
+                  case .bubble(_, let bubble) = screen.controller.rows[index].row else { return false }
+            return bubble.message.seenBy.contains { $0.id == sam.id } && !screen.controller.measureInFlight
+        }
+        try #require(screen.controller.activeSeenGlide?.isEmpty == false, "the read-receipt move is still running")
+        let before = screen.controller.longPlansMadeHereForTests
+        let theirs = incoming(90)
+        screen.model.replaceHistory(Array(messages.dropFirst()) + [theirs], in: conversation)
+        try await settle(screen) { screen in
+            !screen.controller.measureInFlight
+                && (screen.controller.rows.last?.id.message == theirs.id || screen.controller.rowsAfterMenu != nil)
+        }
+        // Let the read-receipt move finish so any rows held by it can show.
+        screen.window.layer.speed = 1
+        try await settle(screen) { screen in
+            screen.controller.coverMovesRunning == 0
+                && screen.controller.activeSeenGlide?.isEmpty != false
+                && screen.controller.rows.last?.id.message == theirs.id
+                && !screen.controller.measureInFlight
+        }
+        #expect(
+            screen.controller.longPlansMadeHereForTests == before,
+            "an arrival during a read-receipt move built a whole-history plan on the main thread: \(screen.controller.longPlansMadeHereForTests - before)"
+        )
+        #expect(shows(screen, theirs.id), "the arrival did not show once the read-receipt move ended: \(describe(screen))")
     }
 
     /// Photos still coming down far up a long history are not watched; one on screen is: a

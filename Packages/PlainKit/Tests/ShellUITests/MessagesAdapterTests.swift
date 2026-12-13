@@ -2,7 +2,7 @@
 import BrowserCore
 import FeatureUI
 import Foundation
-import Messages
+@testable import Messages
 @testable import ShellUI
 import Testing
 
@@ -68,6 +68,52 @@ struct MessagesAdapterTests {
         #expect(model.screensShowing[chat] == 1, "one window leaving counted both gone")
         model.setVisible(false, conversation: chat)
         #expect(model.screensShowing[chat] == nil)
+    }
+
+    /// Two screens show one chat (two windows) and one of them closes: the backend must not be
+    /// told the chat is invisible or that typing stopped while the other screen still shows it;
+    /// only when the last screen closes does the backend hear it left (Codex r1 on 41623e1c7:
+    /// `setVisible` kept a positive `screensShowing` count but still forwarded `setVisible(false)`
+    /// and `setTyping(false)` to the service).
+    @Test func closingOneOfTwoScreensDoesNotMarkTheChatInvisible() async throws {
+        let backend = PreviewBackend(signedIn: true)
+        let service = MessagesService(backend: backend)
+        let model = MessagesServiceModel(service: service, defaults: UserDefaults(suiteName: "plain.test.adapter.\(UUID())")!)
+        await until { !model.conversations.isEmpty }
+        let chat = try #require(model.conversations.first?.id)
+        let chatID = chat.uuidString.lowercased()
+        // Flush any actor calls queued from the main actor by `MessagesService`'s fire-and-forget tasks.
+        func drainBackend() async {
+            for _ in 0..<2 {
+                await Task { @MainActor in _ = await backend.draft(conversationID: chatID) }.value
+            }
+        }
+
+        model.setVisible(true, conversation: chat)
+        model.setVisible(true, conversation: chat)
+        model.setTyping(true, in: chat)
+        await drainBackend()
+        #expect(model.screensShowing[chat] == 2)
+        let shownCalls = await backend.visibilityCallsForTests.filter { $0.conversationID == chatID }
+        #expect(shownCalls.contains { $0.visible }, "opening the chat did not tell the backend it is visible")
+
+        // Close one of the two screens: one still shows the chat, so the backend must stay visible.
+        model.setVisible(false, conversation: chat)
+        await drainBackend()
+        #expect(model.screensShowing[chat] == 1)
+        let afterOneClose = await backend.visibilityCallsForTests.filter { $0.conversationID == chatID }
+        #expect(!afterOneClose.contains { !$0.visible }, "closing one of two screens told the backend the chat is invisible")
+        let typingAfterOneClose = await backend.typingCallsForTests.filter { $0.conversationID == chatID }
+        #expect(!typingAfterOneClose.contains { !$0.typing }, "closing one of two screens cleared typing while the other screen still shows the chat")
+
+        // Close the second (last) screen: now the backend is told the chat left.
+        model.setVisible(false, conversation: chat)
+        await drainBackend()
+        #expect(model.screensShowing[chat] == nil)
+        let afterBothClosed = await backend.visibilityCallsForTests.filter { $0.conversationID == chatID }
+        #expect(afterBothClosed.contains { !$0.visible }, "closing the last screen did not tell the backend the chat is invisible")
+        let typingAfterBothClosed = await backend.typingCallsForTests.filter { $0.conversationID == chatID }
+        #expect(typingAfterBothClosed.contains { !$0.typing }, "closing the last screen did not clear typing")
     }
 }
 #endif

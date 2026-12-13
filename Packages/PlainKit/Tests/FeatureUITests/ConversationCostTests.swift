@@ -263,6 +263,50 @@ import UIKit
         }
     }
 
+    /// Where the on-main measure crosses 4 ms per arrival (lead ruling, 2026-12-13): one message
+    /// coming in across history sizes from 10 to 180, measured on the main thread
+    /// (`measureWindowForTests = 10_000`) and off it (`measureWindowForTests = 0`), interleaved
+    /// per arrival so host noise hits both alike. Printed for the record in `FixedChoices` and
+    /// `docs/decisions.md`.
+    @Test func theMainThreadsCostOfMeasuringOnItByHistorySize() async throws {
+        let counts = [10, 20, 30, 40, 50, 60, 80, 100, 120, 150, 180]
+        let arrivals = 7
+        for count in counts {
+            let all = Self.history(count + arrivals)
+            var shown = Array(all.prefix(count))
+            let onScreen = try await open(shown)
+            onScreen.controller.measureWindowForTests = 10_000
+            let offScreen = try await open(shown)
+            offScreen.controller.measureWindowForTests = 0
+            var onMain: [Double] = [], offMain: [Double] = []
+            var onVisible: [Double] = [], offVisible: [Double] = []
+            for step in 0..<arrivals {
+                shown = Array(shown.dropFirst()) + [all[count + step]]
+                for (screen, isOffMain) in [(onScreen, false), (offScreen, true)] {
+                    let start = ContinuousClock.now
+                    screen.model.replaceHistory(shown, in: conversation)
+                    try await settle(screen, showing: shown)
+                    let shownAt = try #require(screen.controller.lastShownAt)
+                    let visible = Self.milliseconds(shownAt - start)
+                    let change = Self.milliseconds(screen.controller.lastModelChange)
+                    let apply = isOffMain ? Self.milliseconds(screen.controller.lastContinuation) : 0
+                    let main = change + apply + Self.milliseconds(screen.controller.lastTransfers)
+                    if isOffMain {
+                        offMain.append(main)
+                        offVisible.append(visible)
+                    } else {
+                        onMain.append(main)
+                        onVisible.append(visible)
+                    }
+                }
+            }
+            Self.report("window.on.main", count, onMain)
+            Self.report("window.off.main", count, offMain)
+            Self.report("window.on.visible", count, onVisible)
+            Self.report("window.off.visible", count, offVisible)
+        }
+    }
+
     /// Near the top, an earlier page comes in: the window grows by 60 above what is on screen.
     @Test func anEarlierPageComingIn() async throws {
         for count in Self.sizes {

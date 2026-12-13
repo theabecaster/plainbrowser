@@ -39,8 +39,8 @@ final class ChatSendScrollTests: XCTestCase {
             XCTAssertTrue(bubble.waitFor(timeout: 5), "\(text): its bubble is there")
             pause(0.8)
             shot("send-scroll-\(number)", app)
-            let composerTop = field.frame.minY
-            XCTAssertLessThanOrEqual(bubble.frame.maxY, composerTop, "\(text): whole above the field (\(bubble.frame), field at \(composerTop))")
+            let historyBottom = history.frame.maxY
+            XCTAssertLessThanOrEqual(bubble.frame.maxY, historyBottom, "\(text): whole above the composer (\(bubble.frame), history bottom at \(historyBottom))")
             XCTAssertGreaterThan(bubble.frame.minY, history.frame.minY, "\(text): on screen (\(bubble.frame))")
         }
     }
@@ -87,7 +87,8 @@ final class ChatSendScrollTests: XCTestCase {
         XCTAssertTrue(bubble.waitFor(timeout: 5), "its bubble is there")
         pause(0.8)
         shot("send-drag-sent", app)
-        XCTAssertLessThanOrEqual(bubble.frame.maxY, field.frame.minY, "whole above the field (\(bubble.frame), field at \(field.frame.minY))")
+        let historyBottom = history.frame.maxY
+        XCTAssertLessThanOrEqual(bubble.frame.maxY, historyBottom, "whole above the composer (\(bubble.frame), history bottom at \(historyBottom))")
         XCTAssertGreaterThan(bubble.frame.minY, history.frame.minY, "on screen (\(bubble.frame))")
     }
 

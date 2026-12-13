@@ -132,15 +132,7 @@ func (e *Env) appealRowOf(ctx context.Context, ev *modevents.Event, ap *modevent
 	return r
 }
 
-func (e *Env) routesState() string {
-	if e.Notices == "routes" || e.Notices == "all" {
-		return "on"
-	}
-	return "off"
-}
-
-// appealsList is `appeals list [--json]`: every waiting appeal, oldest
-// first. It works whatever PLAIN_MOD_NOTICES says, and says it.
+// appealsList is `appeals list [--json]`: every waiting appeal, oldest first.
 func (e *Env) appealsList(ctx context.Context) error {
 	now := e.Clock.Now()
 	rows, err := e.Pool.Query(ctx, `SELECT `+modevents.AppealColumns+` FROM mod_appeals WHERE state = 'waiting' ORDER BY at, event_id`)
@@ -163,10 +155,7 @@ func (e *Env) appealsList(ctx context.Context) error {
 		out = append(out, e.appealRowOf(ctx, ev, ap, now))
 	}
 	if e.JSON {
-		return e.printJSON(map[string]any{"now": jt(now), "routes": e.routesState(), "appeals": out})
-	}
-	if e.routesState() == "off" {
-		e.printf("the app's notices are off here (PLAIN_MOD_NOTICES); appeals still count\n")
+		return e.printJSON(map[string]any{"now": jt(now), "routes": "on", "appeals": out})
 	}
 	e.printf("%-36s  %-7s  %-7s  %-9s  %-20s  %s\n", "decision", "kind", "phase", "waiting", "account", "")
 	for _, r := range out {

@@ -1,16 +1,28 @@
 #if canImport(UIKit)
 import BrowserCore
 import DesignSystem
+import FeatureUI
+import Observation
 import PerfSignposts
 import UIKit
 
 /// The window's side of the private lock (`PrivateLock`, docs/state-rules.md, "Private lock").
-final class PrivateLockUIState {
+final class PrivateLockUIState: Observable {
+    private let observation = ObservationRegistrar()
     /// The shield's own window, above the browser's and any alert or sheet it presents later,
     /// while it covers or locks private tabs. Key while it shows, so keyboard shortcuts never
     /// reach the browser under it.
     var window: UIWindow?
-    var shield: PrivateShield?
+    private var _shield: PrivateShield?
+    var shield: PrivateShield? {
+        get {
+            observation.access(self, keyPath: \.shield)
+            return _shield
+        }
+        set {
+            observation.withMutation(of: self, keyPath: \.shield) { _shield = newValue }
+        }
+    }
     /// The scene resigned active (the app switcher, Control Center, a call, the unlock sheet):
     /// private tabs are covered until it is active again.
     var isInactive = false
@@ -18,7 +30,19 @@ final class PrivateLockUIState {
     /// never asks again until the screen goes and comes back (the app leaves and returns, or the
     /// window leaves private and comes back). The unlock sheet's own inactivity is not leaving.
     var askedThisAppearance = false
+    /// The scene currently marked covered by this window's private shield, cleared when the shield
+    /// window hides (or if the state deallocates).
+    var coveredScene: ObjectIdentifier?
+    /// Bumped whenever a shield window is created so an earlier fade-out completion never clears a
+    /// newer shield's cover.
+    var shieldGeneration = 0
     var observer: (any NSObjectProtocol)?
+
+    isolated deinit {
+        if let scene = coveredScene {
+            BrowserViewController.setSceneCover(.privateShield, in: scene, covered: false)
+        }
+    }
 }
 
 /// Holds the shield; the status bar reads light on its Night.
@@ -181,22 +205,42 @@ extension BrowserViewController {
         window.isHidden = false
         privateLockUI.window = window
         privateLockUI.shield = shield
+        privateLockUI.shieldGeneration &+= 1
+        let sceneID = ObjectIdentifier(scene)
+        if let previous = privateLockUI.coveredScene, previous != sceneID {
+            Self.setSceneCover(.privateShield, in: previous, covered: false)
+        }
+        privateLockUI.coveredScene = sceneID
+        Self.setSceneCover(.privateShield, in: sceneID, covered: true)
         return shield
     }
 
     private func removePrivateShield(animated: Bool) {
         guard let shield = privateLockUI.shield, let window = privateLockUI.window else { return }
+        let coveredScene = privateLockUI.coveredScene
+        let generation = privateLockUI.shieldGeneration
         privateLockUI.shield = nil
         privateLockUI.window = nil
         if window.isKeyWindow { view.window?.makeKey() }
+        let clearCover = { [weak self] in
+            guard let coveredScene else { return }
+            if let self {
+                // A newer shield created during the fade-out owns the scene's cover now.
+                guard self.privateLockUI.shieldGeneration == generation else { return }
+                self.privateLockUI.coveredScene = nil
+            }
+            Self.setSceneCover(.privateShield, in: coveredScene, covered: false)
+        }
         guard animated else {
             window.isHidden = true
+            clearCover()
             return
         }
         // The private tabs come back where they were: the shield fades, nothing moves.
         shield.isUserInteractionEnabled = false
         Motion.animate(Motion.privateUncover, changes: { shield.alpha = 0 }) {
             window.isHidden = true
+            clearCover()
         }
     }
 

@@ -515,9 +515,7 @@ final class PrivateModeTests: XCTestCase {
         waitForPage(app, "Page A")
         tabsMenu(app, pick: "New Private Tab")
         XCTAssertTrue(app.textFields["searchField"].waitFor(timeout: 3))
-        XCUIApplication.leaveForAnotherApp()
-        Thread.sleep(forTimeInterval: 2)
-        app.activate()
+        leaveAppAndReturn(app, away: 2)
         XCTAssertTrue(app.waitForFirstScreen())
         let field = app.textFields["searchField"]
         if field.exists, field.hasKeyboardFocus { close(app, .grabber) }

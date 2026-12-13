@@ -1,10 +1,7 @@
 -- Countdowns, tier B (docs/research/chat-timer-plan.md §5.3, §14.7, §14.8 R13, R15): the
 -- Live Activity a countdown message starts on its recipients' Lock Screens, by push.
 --
--- NUMBER 0037, assigned by the lead (2026-12-11): after mod-write-json (0033, 0034, on dev),
--- new-device-journey (0035) and reset-extra (0036). Migrations must be contiguous
--- (db.LoadMigrations), so until 0035 and 0036 are merged below it the server refuses to start
--- on this branch. It depends on nothing added after 0030. The final number is set at merge time.
+-- NUMBER 0039, the next free number after messages' 0038_comment_mentions.
 --
 -- Additive only: the old build never reads these columns or tables. During the deploy overlap
 -- the old build's bundles carry no countdown and its Delete Account leaves no row here that

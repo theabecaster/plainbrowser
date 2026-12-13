@@ -26,8 +26,8 @@ Plain is an iOS web browser built for speed and feel. It has a UIKit shell, uses
 - **UIKit for the hot paths:** shell, web views, tab gallery, gestures, transitions. SwiftUI is for low-frequency screens only.
 - **Every screen we support.** Every UI change runs `scripts/matrix.sh --quick` for the screens and states it touches (`--rows` and `-only-testing:` narrow it) before it is handed back, and the lead reads the contact sheets. The full matrix runs before each TestFlight release when the machine allows. See `docs/device-matrix.md`.
 - **Layout comes from size classes and view bounds.** Never use `UIScreen.main`, device model or orientation.
-- **Simulators:** create your own, named `plain-*`, and never touch other simulators.
-- **Clean up when you finish.** Shut down and delete the simulators you created. Remove build output, test results, traces and screenshots you made. Remove your worktrees and merged branches. Leave the repo, its folders and the machine clean and ready for the next person. Proof and deliverables are kept, in `build/<name>-proof/` (gitignored) or in `docs/`, never only in a temp folder.
+- **Simulators:** every Mac has one set per test slot, plainly named ("iPhone 17", "iPhone 17 (2)"), made and reset by `scripts/lib/sim.zsh`. Never create, delete or boot simulators by hand; `scripts/sim-set.sh --list` shows them.
+- **Clean up when you finish.** Remove build output, test results, traces and screenshots you made. Remove your worktrees and merged branches. Leave the repo, its folders and the machine clean and ready for the next person. Proof and deliverables are kept, in `build/<name>-proof/` (gitignored) or in `docs/`, never only in a temp folder.
 
 ## Git
 

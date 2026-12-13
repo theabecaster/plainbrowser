@@ -17,10 +17,23 @@ nonisolated enum PendingSignOuts {
         return ID16(Crypto.sha256(raw).raw.prefix(16))
     }
 
-    static func read(in directory: URL) -> [ID16] {
+    /// Reads the pending sign-out ids from `signouts.json`. Returns empty when the file does not
+    /// exist or does not decode (malformed JSON is reconciled from durable `.signOutToken`
+    /// items); throws on I/O errors so unreadable files are never treated as absent.
+    static func readChecked(in directory: URL) throws -> [ID16] {
         let url = directory.appending(path: fileName)
-        let names = (try? Data(contentsOf: url)).flatMap { try? JSONDecoder().decode([String].self, from: $0) } ?? []
+        let data: Data
+        do {
+            data = try Data(contentsOf: url)
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+            return []
+        }
+        guard let names = try? JSONDecoder().decode([String].self, from: data) else { return [] }
         return names.compactMap { Hex.decode($0).flatMap(ID16.init) }
+    }
+
+    static func read(in directory: URL) -> [ID16] {
+        (try? readChecked(in: directory)) ?? []
     }
 
     static func write(_ ids: [ID16], in directory: URL) throws {

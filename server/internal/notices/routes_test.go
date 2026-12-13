@@ -12,35 +12,40 @@ import (
 	"plainbrowser.com/server/internal/ids"
 )
 
-// The app's routes: off by the flag, the list's order and pages, the
-// acknowledgment's revision rules, the appeal's limits, and what a banned
-// session may call.
+// The app's routes: always on without any setting, the list's order and
+// pages, the acknowledgment's revision rules, the appeal's limits, and what
+// a banned session may call.
 
-func TestRoutesOffByFlag(t *testing.T) {
-	e := newEnvMode(t, "off")
+// Notices are always on without any setting: the app's routes answer 200
+// and the mod_notices job sends the account push.
+func TestNoticesRoutesAndPushNeedNoSetting(t *testing.T) {
+	e := newEnv(t)
 	ana := e.user("ana")
+	e.withEmail(ana)
 	c := e.post(ana, "x")
 	e.mustOps("comments", "remove", c.String(), "--account", "@ana", "--rule", "6")
 	ev := e.commentEvent(c)
-	for _, r := range []resp{
-		e.call("GET", "/v1/account/notices", ana.token, nil),
-		e.call("GET", "/v1/account/notices/"+ev.ID, ana.token, nil),
-		e.call("POST", "/v1/account/notices/seen", ana.token, map[string]any{"seen": []any{map[string]any{"id": ev.ID, "rev": 1}}}),
-		e.appeal(ana, ev.ID, "removed", 1, "Please look again at this."),
-	} {
-		e.want(r, 404, "not_found")
+	e.want(e.call("GET", "/v1/account/notices", ana.token, nil), 200, "")
+	e.want(e.call("GET", "/v1/account/notices/"+ev.ID, ana.token, nil), 200, "")
+	e.want(e.call("POST", "/v1/account/notices/seen", ana.token, map[string]any{"seen": []any{map[string]any{"id": ev.ID, "rev": 1}}}), 200, "")
+	e.want(e.appeal(ana, ev.ID, "removed", 1, "Please look again at this."), 200, "")
+	if ev.State != "active" {
+		t.Fatalf("event state %q, want active", ev.State)
 	}
-	// Decisions are recorded and the operator's commands work, whatever the
-	// flag says; appeals list says the routes are off.
-	if ev.State != "active" || !strings.Contains(e.mustOps("appeals", "list", "--json"), `"routes":"off"`) {
-		t.Fatal("off")
+	if out := e.mustOps("appeals", "list", "--json"); !strings.Contains(out, `"routes":"on"`) {
+		t.Fatalf("appeals list: %s", out)
 	}
-	// Nothing is sent while the flag is below all.
 	e.mustOps("ban", "@ana", "--rule", "6", "--reason", "account")
-	e.clock.Advance(time.Hour)
+	e.clock.Advance(10 * time.Minute)
 	e.runJob("mod_notices")
-	if len(e.push.Sent()) != 0 || e.count(`SELECT count(*) FROM mod_outbox WHERE state = 'pending'`) != 2 {
-		t.Fatal("sent with the flag off")
+	if n := e.count(`SELECT count(*) FROM mod_outbox WHERE state = 'pending'`); n != 0 {
+		t.Fatalf("%d pending outbox rows", n)
+	}
+	if len(e.push.Sent()) != 1 {
+		t.Fatalf("sent %d pushes, want 1", len(e.push.Sent()))
+	}
+	if len(e.mail.Sent()) != 1 {
+		t.Fatalf("sent %d emails, want 1", len(e.mail.Sent()))
 	}
 }
 
@@ -296,6 +301,10 @@ func TestBannedSessionRoutes(t *testing.T) {
 		"POST /v1/auth/sign-out": true, "POST /v1/account/delete": true,
 		"GET /v1/account/notices": true, "GET /v1/account/notices/{id}": true,
 		"POST /v1/account/notices/seen": true, "POST /v1/account/notices/{id}/appeal": true,
+		// Comment mentions (docs/research/comment-mentions-design.md §1.4, §1.4a, S10,
+		// S16): a banned account still finds its name in comments and removes it.
+		"GET /v1/comments/mentions": true, "DELETE /v1/comments/{id}/mention": true,
+		"GET /v1/comments/{id}/mine": true,
 	}
 	// Routes that take no session: a banned token is not read there.
 	sessionless := map[string]bool{

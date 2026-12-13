@@ -80,14 +80,17 @@ public final class FaviconService {
     public nonisolated static let storedIconsWillClear = Notification.Name("plain.favicons.willClear")
     public nonisolated static let storedIconsCleared = Notification.Name("plain.favicons.cleared")
     private var clearObservers: [any NSObjectProtocol] = []
+    /// Where the clear's pair is posted: `.default` in the app, a test's own center in a test.
+    private let notices: NotificationCenter
     /// Clears under way (one per notification pair): no fetch starts and none is kept.
     private var clearing = 0
 
-    init(databases: Databases?) {
+    init(databases: Databases?, notices: NotificationCenter = .default) {
         self.databases = databases
+        self.notices = notices
         cache.totalCostLimit = FixedChoices.faviconMemoryBytes
         privateCache.totalCostLimit = FixedChoices.faviconMemoryBytes / 4
-        let center = NotificationCenter.default
+        let center = notices
         clearObservers = [
             center.addObserver(forName: Self.storedIconsWillClear, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated {
@@ -106,7 +109,7 @@ public final class FaviconService {
     }
 
     isolated deinit {
-        clearObservers.forEach { NotificationCenter.default.removeObserver($0) }
+        clearObservers.forEach { notices.removeObserver($0) }
     }
 
     // MARK: Reading

@@ -60,6 +60,10 @@ public final class SideTabsViewController: UIViewController, UICollectionViewDel
     public var allTabsMenu: UIMenu? {
         didSet { allTabsButton.menu = allTabsMenu }
     }
+    /// The context menu interaction backing `allTabsMenu`, so the shell can refresh it while open.
+    public var allTabsMenuInteraction: UIContextMenuInteraction? {
+        allTabsButton.contextMenuInteraction
+    }
     /// The rows shown, by id: a tab's id, or a split's (one row two tabs tall).
     var items: [UUID: TabListEntry] = [:]
     /// The row a dragged tab is onto now, to become one split with it (`SideTabsCombine`).
@@ -643,7 +647,10 @@ public final class SideTabsViewController: UIViewController, UICollectionViewDel
         }
         guard TabDrag.isLinkDrop(coordinator.session, ownTab: { [diffable] in diffable?.indexPath(for: $0) != nil }) else { return }
         let isPrivate = dataSource.dropsOpenPrivate
-        TabDrag.loadLinks(coordinator.session) { [weak self] urls in self?.dataSource.openDropped(urls, private: isPrivate) }
+        let ticket = dataSource.paneTicket()
+        TabDrag.loadLinks(coordinator.session) { [weak self] urls in
+            self?.dataSource.openDropped(urls, private: isPrivate, ticket: ticket)
+        }
     }
 
     public func collectionView(_ collectionView: UICollectionView, dropSessionDidExit session: any UIDropSession) {

@@ -2,6 +2,7 @@ import BrowserCore
 import Foundation
 import os
 import PerfSignposts
+import Storage
 import WebKit
 
 /// Ad, tracker and cookie-banner blocking. Always on; the page menu turns it off per site.
@@ -105,6 +106,15 @@ public final class ContentBlocker {
     private var openedSaveTask: Task<Void, Never>?
     /// Allow-list edits made before the stored list finished loading, replayed on top of it.
     private var editsBeforeLoad: [(inout Set<String>) -> Void] = []
+    /// Open Anyway edits made before the stored set loaded, replayed on top of it the same way.
+    private var openedEditsBeforeLoad: [(inout Set<String>) -> Void] = []
+    /// The stored choices' reads at launch, one per set, so one set's failure never holds the
+    /// other back: a failed read leaves its set unread (blocking stays on where a stored choice
+    /// would turn it off) and goes again until it works (`LaunchRead`).
+    private let allowListRead: LaunchRead
+    private let openedRead: LaunchRead
+    /// The stored Open Anyway set is in (`openedEditsBeforeLoad` replayed on it).
+    private var openedLoaded = false
     private var prepareTask: Task<PrepareReport, Never>?
     private var allowListTask: Task<Void, Never>?
     private var saveTask: Task<Void, Never>?
@@ -135,8 +145,11 @@ public final class ContentBlocker {
     public init(
         allowListStore: any SiteAllowListStore,
         store: WKContentRuleListStore? = nil,
-        resourceDirectory: URL? = nil
+        resourceDirectory: URL? = nil,
+        readRetryDelay: Duration = FixedChoices.storeReadRetryDelay
     ) {
+        self.allowListRead = LaunchRead("contentBlocking.allowList", retryDelay: readRetryDelay)
+        self.openedRead = LaunchRead("contentBlocking.openedPages", retryDelay: readRetryDelay)
         self.allowListStore = allowListStore
         self.store = store ?? .default()
         self.resourceDirectory = resourceDirectory
@@ -492,9 +505,14 @@ public final class ContentBlocker {
                 privateOpened.removeEntries(covering: site, over: openedSites)
             }
         } else {
-            Self.applyChoice(!opened, site: site, to: &openedSites)
+            let edit: (inout Set<String>) -> Void = { Self.applyChoice(!opened, site: site, to: &$0) }
+            edit(&openedSites)
             privateOpened.rebase(openedSites)
-            persistOpenedSites()
+            if openedLoaded {
+                persistOpenedSites()
+            } else {
+                openedEditsBeforeLoad.append(edit)
+            }
         }
         syncAllControllers()
     }
@@ -570,12 +588,14 @@ public final class ContentBlocker {
         privateAllowed.removeAll()
         openedSites = []
         privateOpened.removeAll()
+        // The clear is the whole answer: empty sets are saved now, read or not, and a read still
+        // to come is not taken over them (each set counts as loaded from here).
+        editsBeforeLoad = []
+        openedEditsBeforeLoad = []
+        allowListLoaded = true
+        openedLoaded = true
         persistOpenedSites()
-        if allowListLoaded {
-            persistAllowList()
-        } else {
-            editsBeforeLoad.append { $0 = [] }
-        }
+        persistAllowList()
         // Cookie Banner Blocking is back on every site too (its choices went with the clear): the
         // cookie lists return to pages that had them left out, as the blocking lists do.
         for case let controller as WKUserContentController in controllers.keyEnumerator().allObjects {
@@ -613,24 +633,45 @@ public final class ContentBlocker {
     }
 
     private func loadAllowList() async {
-        do {
-            allowedSites = try await allowListStore.loadAllowedSites()
-        } catch {
-            logger.error("Loading the allow-list failed: \(error)")
-            allowedSites = []
-        }
-        do {
-            // Choices made before the load (rare: a page blocked before prepare) stay on top.
-            openedSites.formUnion(try await allowListStore.loadOpenedPages())
-        } catch {
-            logger.error("Loading the pages opened anyway failed: \(error)")
-        }
+        async let allowed: Void = allowListRead.run { [weak self] in try await self?.readAllowedSites() }
+        async let opened: Void = openedRead.run { [weak self] in try await self?.readOpenedSites() }
+        _ = await (allowed, opened)
+    }
+
+    /// Tests: stored-choices reads that failed have gone again.
+    public func allowListReadFinished() async {
+        await allowListRead.finished()
+        await openedRead.finished()
+    }
+
+    /// The stored allow-list, with the edits made meanwhile on top. A failed read throws before
+    /// anything is taken, and nothing is saved over the stored list until it is in.
+    private func readAllowedSites() async throws {
+        // A clear came first: nothing left to read (and no retry after a failure).
+        guard !allowListLoaded else { return }
+        let allowed = try await allowListStore.loadAllowedSites()
+        guard !allowListLoaded else { return }
+        allowedSites = allowed
         for edit in editsBeforeLoad { edit(&allowedSites) }
         let hadEdits = !editsBeforeLoad.isEmpty
         editsBeforeLoad = []
         allowListLoaded = true
         if hadEdits { persistAllowList() }
         privateAllowed.rebase(allowedSites)
+        syncAllControllers()
+    }
+
+    /// The stored Open Anyway set, the same way (`readAllowedSites`).
+    private func readOpenedSites() async throws {
+        guard !openedLoaded else { return }
+        let opened = try await allowListStore.loadOpenedPages()
+        guard !openedLoaded else { return }
+        openedSites = opened
+        for edit in openedEditsBeforeLoad { edit(&openedSites) }
+        let hadEdits = !openedEditsBeforeLoad.isEmpty
+        openedEditsBeforeLoad = []
+        openedLoaded = true
+        if hadEdits { persistOpenedSites() }
         privateOpened.rebase(openedSites)
         syncAllControllers()
     }

@@ -29,13 +29,14 @@ final class NewPhoneStartFreshTests: XCTestCase {
         let confirm = app.buttons.matching(NSPredicate(format: "label == %@ AND identifier != %@", "Start Fresh", "passportStartFresh")).firstMatch
         XCTAssertTrue(confirm.exists, "the confirmation has no Start Fresh")
         // No other question beside it (the email-code alert); at the accessibility text sizes
-        // Start Fresh's own question is an alert, titled as the confirmation.
+        // Start Fresh's own question is Plain's question sheet, never an alert.
         XCTAssertFalse(app.alerts.matching(NSPredicate(format: "NOT (label BEGINSWITH %@)", Self.title)).firstMatch.exists,
                        "a code alert came up beside the confirmation")
 
         // Asked from the list, it still comes from the Passport's Start Fresh button (on a wide
         // screen a popover pointing at it), and Cancel leaves the choice where it was.
-        assertDialog(in: app, title: Self.title, confirm: "Start Fresh", comesFrom: app.buttons["passportStartFresh"].firstMatch, alertAtLargeText: true)
+        assertDialog(in: app, title: Self.title, confirm: "Start Fresh", comesFrom: app.buttons["passportStartFresh"].firstMatch,
+                     message: PassportDialogAnchorTests.startFreshWarning, alertAtLargeText: true)
         XCTAssertTrue(app.buttons["passportStartFresh"].firstMatch.isHittable, "Start Fresh went away after Cancel")
         app.terminate()
     }
@@ -56,11 +57,15 @@ final class NewPhoneStartFreshTests: XCTestCase {
 
     /// Beside the page (a wide window: the side pane) launch opens the address field's search,
     /// and the first tap anywhere else only ends it: Cancel first, so the pane takes the taps.
+    /// By frames, not `isHittable`: on the Duo's inner screen `isHittable` said no with Cancel in
+    /// sight, the search stayed up and the list's Start Fresh tap only ended it (matrix-t3; the
+    /// same fix as ship-gaps 0a03814c3, which moves it to `XCUIApplication.endLaunchSearch()`).
     private func endLaunchSearch(_ app: XCUIApplication) {
         let cancel = app.buttons["search.cancel"].firstMatch
-        if cancel.waitFor(timeout: 3), cancel.isHittable {
-            cancel.tap()
-            RunLoop.current.run(until: Date().addingTimeInterval(1))
-        }
+        let window = app.windows.firstMatch
+        func inSight() -> Bool { cancel.exists && window.frame.contains(cancel.frame) }
+        guard cancel.waitFor(timeout: 5), inSight() else { return }
+        cancel.tap()
+        XCTAssertTrue(waitUntil(timeout: 10) { !inSight() }, "the launch search did not end")
     }
 }

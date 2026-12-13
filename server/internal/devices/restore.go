@@ -39,6 +39,8 @@ func (s *Service) RestoreStopDelivery(ctx context.Context, tx pgx.Tx, now time.T
 		// the reconcile to delete.
 		`DELETE FROM countdown_jobs WHERE key IS NOT NULL`, `DELETE FROM countdowns`,
 		`DELETE FROM countdown_starts`, `DELETE FROM countdown_device_starts`,
+		// A sealed key waiting in the relay belongs to a session that is gone.
+		`DELETE FROM device_joins`,
 	} {
 		if _, err := tx.Exec(ctx, q); err != nil {
 			return err

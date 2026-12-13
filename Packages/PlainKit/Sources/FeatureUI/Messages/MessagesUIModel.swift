@@ -372,6 +372,9 @@ nonisolated public struct ChatMessage: Identifiable, Hashable, Sendable {
     public var countdown: ChatCountdown?
     /// The people the text mentions (a group's), in order.
     public var mentions: [ChatMention] = []
+    /// A comment card that tells the user they were mentioned (comment mentions, design §2.1):
+    /// the comment, and whether Remove My Name already went through. Nil for any other card.
+    public var commentMention: ChatCommentMention?
 
     /// The text as the bubble shows it: each mention drawn as the person's current name
     /// (`MentionDisplay`). Copy copies this.
@@ -585,10 +588,26 @@ public protocol MessagesUIModel: AnyObject {
     var connection: ChatConnection { get }
     /// Nil once Messages is ready on this phone.
     var setup: ChatSetup? { get }
+    /// A scan can bring this phone the key (key-recovery-design §2): Use Another Device.
+    var joinAvailable: Bool { get }
+    /// Another device of the account shows a code now: the Scan Code row (true: an iPad's).
+    var pendingJoinIsPad: Bool? { get }
+    /// Setup is not moving: true offline, false the server unreachable, nil it moves.
+    var setupProblemIsOffline: Bool? { get }
+    /// The list came on screen: the codes other devices show, and whether a scan can work.
+    func refreshJoins()
     var capabilities: ChatCapabilities { get }
     /// The last action that did not happen; the conversation says it once and clears it.
     var failure: ChatFailure? { get }
     func clearFailure()
+    /// Remove My Name from an incoming mention card's menu (comment mentions, design §1.4): true
+    /// once the server has it, and the card's `commentMention.nameRemoved` follows. `account`:
+    /// the account signed in at the tap (`removalAccount`), read before anything suspends; the
+    /// request goes only while it is still the one signed in.
+    func removeMyName(fromComment comment: UUID, as account: UUID) async -> Bool
+    /// The account Remove My Name acts as: `me`'s, and the session's while banned, when `me` names
+    /// no account (a banned account still removes its name, design §1.4).
+    var removalAccount: UUID { get }
 
     /// A conversation came on screen or left it: while it shows, what arrives is read at once.
     func setVisible(_ visible: Bool, conversation: UUID)
@@ -696,6 +715,18 @@ extension ChatQuote {
     }
 }
 
+/// A mention card's comment (comment mentions, design §1.4).
+nonisolated public struct ChatCommentMention: Hashable, Sendable {
+    public var comment: UUID
+    /// Remove My Name went through from this phone: the menu no longer offers it.
+    public var nameRemoved: Bool
+
+    public init(comment: UUID, nameRemoved: Bool) {
+        self.comment = comment
+        self.nameRemoved = nameRemoved
+    }
+}
+
 extension MessagesUIModel {
     public var setup: ChatSetup? { nil }
     public func send(text: String, mentions: [ChatComposerMention], card: PostCard?, replyingTo: UUID?, countdown: Int, in conversation: UUID) -> UUID {
@@ -704,7 +735,17 @@ extension MessagesUIModel {
     public func canStartCountdown(in conversation: UUID) -> Bool { false }
     public func answerCountdown(_ answer: CountdownAnswer?, on message: UUID, in conversation: UUID) {}
     public func changeCountdown(_ change: ChatCountdownChange, on message: UUID, in conversation: UUID) {}
+    public var joinAvailable: Bool { false }
+    public var pendingJoinIsPad: Bool? { nil }
+    public var setupProblemIsOffline: Bool? { nil }
+    public func refreshJoins() {}
     public var requested: [ChatPerson] { [] }
+
+    /// Remove My Name from an incoming mention card's menu (`MessagesService.removeMyName`):
+    /// true once the server has it. A model without it says no.
+    public func removeMyName(fromComment comment: UUID, as account: UUID) async -> Bool { false }
+
+    public var removalAccount: UUID { me.id }
 
     public func summary(_ conversation: UUID) -> ChatSummary? {
         conversations.first { $0.id == conversation }

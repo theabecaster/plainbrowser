@@ -530,6 +530,9 @@ func (a *App) buildAuth() error {
 	a.Jobs.Add(jobs.Job{Name: "expire_history", Interval: 24 * time.Hour, Run: a.Devs.ExpireHistory})
 	a.Jobs.Add(jobs.Job{Name: "expire_queue", Interval: 10 * time.Minute, Run: a.Devs.ExpireQueue})
 	a.Jobs.Add(jobs.Job{Name: "expire_ended_sessions", Interval: 24 * time.Hour, Run: a.Auth.SweepEnded})
+	a.Jobs.Add(jobs.Job{Name: "start_fresh_mail", Interval: time.Minute, Run: a.Auth.SendStartFreshMail})
+	a.Jobs.Add(jobs.Job{Name: "expire_joins", Interval: time.Minute, Run: a.Devs.ExpireJoins})
+	a.Devs.OnReplaced = func() { a.Jobs.Wake("start_fresh_mail") }
 	a.Jobs.Add(jobs.Job{Name: "expire_keys", Interval: 24 * time.Hour, Run: func(ctx context.Context) error {
 		if _, err := a.Pool.Exec(ctx, `DELETE FROM idempotency_keys WHERE created_at < $1`, deps.Clock.Now().Add(-24*time.Hour)); err != nil {
 			return err
@@ -583,12 +586,10 @@ func (a *App) buildAuth() error {
 	a.Cmts.ReportStored, a.Devs.ReportStored, a.AIRep.ReportStored = wake, wake, wake
 	a.Jobs.Add(jobs.Job{Name: "report_alerts", Interval: time.Minute, Run: alerts.Alert})
 	a.Jobs.Add(jobs.Job{Name: "report_digest", Interval: time.Hour, Run: alerts.Digest})
-	// Moderation notices (docs/research/mod-notices-design.md): the app's
-	// routes and the push and email behind PLAIN_MOD_NOTICES; decisions are
-	// recorded and kept whatever it says.
-	a.Notes = &notices.Service{Pool: a.Pool, Clock: deps.Clock, Log: deps.Log, Auth: a.Auth, RateKey: cfg.RateKey, Mode: cfg.ModNotices,
+	// Moderation notices (docs/research/mod-notices-design.md): decisions
+	// are recorded and the app's routes, push and email are on.
+	a.Notes = &notices.Service{Pool: a.Pool, Clock: deps.Clock, Log: deps.Log, Auth: a.Auth, RateKey: cfg.RateKey,
 		Push: deps.Push, Topic: cfg.APNs.Topic, Mail: deps.Mail, WebHost: cfg.WebHost}
-	deps.Log.Info("moderation notices", slog.String("mode", modeName(cfg.ModNotices)))
 	a.Jobs.Add(jobs.Job{Name: "mod_notices", Interval: time.Minute, Run: a.Notes.Send})
 	// The daily retention, then the backfill: what a previous build did
 	// during a deploy (a ban, an unban, a hold or a removal without its
@@ -611,13 +612,6 @@ func (a *App) buildAuth() error {
 	}})
 	a.deps = deps
 	return nil
-}
-
-func modeName(m string) string {
-	if m == "" {
-		return "off"
-	}
-	return m
 }
 
 // pushOffCheck reports "apns_off" in prod while no push provider is

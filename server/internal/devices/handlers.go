@@ -150,6 +150,13 @@ type enrollRequest struct {
 	AccountKey B64            `json:"account_key"`
 	List       SignedList     `json:"list"`
 	Prekeys    []SignedPrekey `json:"prekeys"`
+	// Joins: this build can scan a join code (key-recovery-design §4.5).
+	Joins bool `json:"joins"`
+	// Ended: Start Fresh only. Tokens of this phone's sessions that a Start
+	// Fresh ended, kept as proof for one more (auth §7.8).
+	// Read only when the daily limit is reached; an entry that is not a
+	// token is ignored like one that proves nothing.
+	Ended []string `json:"ended"`
 }
 
 // enroll serves the three enrollment endpoints.
@@ -201,7 +208,7 @@ func (s *Service) enroll(w http.ResponseWriter, r *http.Request, kind publishKin
 			return nil, err
 		}
 		version, err := s.publish(ctx, tx, publication{kind: kind, sess: sess, deviceID: req.DeviceID,
-			accountKey: req.AccountKey, list: req.List, prekeys: req.Prekeys}, now)
+			accountKey: req.AccountKey, list: req.List, prekeys: req.Prekeys, ended: req.Ended}, now)
 		if err != nil {
 			return nil, err
 		}
@@ -211,6 +218,11 @@ func (s *Service) enroll(w http.ResponseWriter, r *http.Request, kind publishKin
 		}
 		if !sameIDs(before, after) {
 			return nil, errRestart
+		}
+		if req.Joins {
+			if _, err := tx.Exec(ctx, `UPDATE devices SET supports_joins = true WHERE device_id = $1`, req.DeviceID); err != nil {
+				return nil, err
+			}
 		}
 		return map[string]any{"version": version}, nil
 	})
@@ -266,7 +278,13 @@ func (s *Service) HandleEnroll(w http.ResponseWriter, r *http.Request) error {
 
 // HandleReplace is POST /v1/account/identity/replace.
 func (s *Service) HandleReplace(w http.ResponseWriter, r *http.Request) error {
-	return s.enroll(w, r, publishReplace)
+	if err := s.enroll(w, r, publishReplace); err != nil {
+		return err
+	}
+	if s.OnReplaced != nil {
+		s.OnReplaced()
+	}
+	return nil
 }
 
 // HandlePutDevices is PUT /v1/account/devices.

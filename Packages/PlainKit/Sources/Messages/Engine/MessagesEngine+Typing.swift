@@ -372,14 +372,16 @@ extension MessagesEngine {
         guard typingExpiry == nil else { return }
         typingExpiryRun += 1
         let run = typingExpiryRun
-        typingExpiry = Task { [weak self] in
-            while !Task.isCancelled {
-                guard let wait = await self?.nextTypingExpiry() else { break }
-                if wait > 0 { await self?.config.typingWait(wait) }
-                guard !Task.isCancelled else { break }
-                await self?.expireTyping()
+        typingExpiry = MessagesEngine.$batchEpoch.withValue(nil) {
+            Task { [weak self] in
+                while !Task.isCancelled {
+                    guard let wait = await self?.nextTypingExpiry() else { break }
+                    if wait > 0 { await self?.config.typingWait(wait) }
+                    guard !Task.isCancelled else { break }
+                    await self?.expireTyping()
+                }
+                await self?.typingExpiryEnded(run)
             }
-            await self?.typingExpiryEnded(run)
         }
     }
 

@@ -41,7 +41,7 @@ final class RotationTests: XCTestCase {
 
     func testATurnKeepsTheReadersPlace() throws {
         let external = ProcessInfo.processInfo.environment["PLAIN_TURN_EXTERNAL"] == "1"
-        try XCTSkipIf(XCUIScreen.screens.count > 1 && !external, "the Duo turns with Device Hub (TEST_RUNNER_PLAIN_TURN_EXTERNAL=1)")
+        if !external { try skipIfDuoRotation() }
         let app = try launch()
         let field = app.textFields["searchField"]
         XCTAssertTrue(field.waitFor(timeout: 5))
@@ -93,7 +93,7 @@ final class RotationTests: XCTestCase {
     /// page's own background beside it (docs/decisions.md, "A phone on its side"): the content box
     /// keeps the same margin left and right, and the page's width plus those insets is the window.
     func testOnItsSideThePageSitsBetweenTheSafeAreasSides() throws {
-        try XCTSkipIf(XCUIScreen.screens.count > 1, "the Duo turns with Device Hub")
+        try skipIfDuoRotation()
         // The pane probe says the window's safe area sides, as UIKit has them.
         let app = try launch(["-PlainPaneProbe"])
         let field = app.textFields["searchField"]

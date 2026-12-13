@@ -205,7 +205,8 @@ extension MessagesEngine {
                 let cardExtras = card.map {
                     StoredCardData(
                         handle: $0.handle, video: $0.video, durationMs: $0.durationMs,
-                        imageAspect: $0.image.flatMap { $0.h > 0 ? Double($0.w) / Double($0.h) : nil }, thumb: $0.image?.thumb
+                        imageAspect: $0.image.flatMap { $0.h > 0 ? Double($0.w) / Double($0.h) : nil }, thumb: $0.image?.thumb,
+                        mention: $0.mention != nil ? true : nil, page: $0.mention?.page
                     )
                 }
                 let existing = try target(fields.clientID, author: fields.senderAccount)
@@ -521,9 +522,13 @@ extension MessagesEngine {
                       (row["card_title"] as String?) == nil, (row["card_caption"] as String?) == nil, (row["card_author"] as String?) == nil,
                       header.senderTs - min(header.senderTs, UInt64(message["sent_at"] as Int64)) <= MessagesRules.cardDataWindowMs
                 else { return result }
+                // A mention card's member stays with it: a `card_data` edit never turns it into
+                // an ordinary card or one into a mention card.
+                let kept = (row["card_data"] as Data?).flatMap { try? JSONDecoder().decode(StoredCardData.self, from: $0) }
                 let extras = StoredCardData(
                     handle: card.handle, video: card.video, durationMs: card.durationMs,
-                    imageAspect: card.image.flatMap { $0.h > 0 ? Double($0.w) / Double($0.h) : nil }, thumb: card.image?.thumb
+                    imageAspect: card.image.flatMap { $0.h > 0 ? Double($0.w) / Double($0.h) : nil }, thumb: card.image?.thumb,
+                    mention: kept?.mention, page: kept?.page
                 )
                 try db.execute(
                     sql: "UPDATE message SET card_title = ?, card_caption = ?, card_author = ?, card_data = ? WHERE id = ?",
@@ -787,6 +792,17 @@ extension MessagesEngine {
             try Self.noteForget(result.forget, keys: keys, in: db)
             return result
         }
+        // Publish the invalidation immediately after this transaction commits, before attachment
+        // cleanup, trust snapshots, or later queue rows run (Codex round 47, item 1).
+        var committed = [fields.conversationID.uuidString]
+        if case .sync(.deleteConversation(let target, _)) = body, target != fields.conversationID {
+            committed.append(target.uuidString)
+        }
+        emit(.messagesCommitted(conversationIDs: committed))
+        if let hook = applyAfterCommit { await hook() }
+
+        if let hook = applyAfterWrite { await hook() }
+        if batchIsStale { return }
 
         if !result.forget.isEmpty || result.forgot { Task { await self.flushHistory() } }
         if let account = result.acceptedBy {
@@ -794,7 +810,9 @@ extension MessagesEngine {
             didAccept(fields.conversationID, by: account)
             kickTransfers()
         }
-        if let name = result.ownName, Self.cleanName(name) != session?.profileName { Task { await self.syncProfile(force: true) } }
+        if let name = result.ownName, Self.cleanName(name) != session?.profileName {
+            MessagesEngine.$batchEpoch.withValue(nil) { _ = Task { await self.syncProfile(force: true) } }
+        }
         if let id = result.photoFetch { Task { await self.fetchProfilePhoto(id) } }
         if let id = result.groupPhotoFetch { Task { await self.fetchProfilePhoto(id) } }
         // A photo removed or replaced leaves its file (the sweep keeps what a row still names).
@@ -828,6 +846,7 @@ extension MessagesEngine {
     func applyParked(_ effects: [ParkedEffect], conversation: ID16) async {
         guard let store else { return }
         for parked in effects {
+            guard !batchIsStale else { return }
             let id = parked.id
             if let (headerBytes, rest) = SignedBlob.decode(parked.bytes), let (bodyBytes, sig) = SignedBlob.decode(rest),
                let h = try? EnvelopeHeader(parsing: headerBytes), let parsed = try? Body.parse(bodyBytes) {
@@ -840,6 +859,7 @@ extension MessagesEngine {
                     )
                 } catch { continue }
             }
+            guard !batchIsStale else { return }
             // Lost, it is applied again at the next start, which sets the same effect again.
             await store.attempt("messages.parkedDone") { db -> Void in try db.execute(sql: "DELETE FROM pending_effect WHERE id = ?", arguments: [id]) }
         }
@@ -923,7 +943,7 @@ extension MessagesEngine {
             for name in marked where !name.contains("..") && !named.contains(name) {
                 if await removeIfUnnamed(name, in: directory) == true, !copying { done.append(name) }
             }
-            if !done.isEmpty {
+            if !done.isEmpty, !batchIsStale {
                 let removed = done
                 // Lost, the next sweep finds the files gone and removes the records then.
                 await store.attempt("messages.fileRemovalDone") { db -> Void in

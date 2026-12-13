@@ -175,6 +175,9 @@ public protocol TabPresenter: AnyObject {
     /// (it is the only owner) and normally shows it at once; sign-in popups talk to `opener` through
     /// `window.opener`.
     func pool(_ pool: WebViewPool, didOpen child: Tab, from opener: Tab)
+    /// `pool(_:didOpen:from:)` carrying the side-pane ticket captured at the popup request (B1).
+    /// Default forwards to `pool(_:didOpen:from:)`.
+    func pool(_ pool: WebViewPool, didOpen child: Tab, from opener: Tab, ticket: IntentGate.Ticket?)
     /// A script called `window.close()` on a tab it opened. The shell closes it and shows the opener.
     func pool(_ pool: WebViewPool, tabRequestsClose tab: Tab)
     /// The visible tab's page crashed again right after automatic reloads. The shell shows a
@@ -183,6 +186,12 @@ public protocol TabPresenter: AnyObject {
     /// A restored tab's page was the result of a form. True sends the form again; false restores
     /// history without loading, and `tab.isAwaitingResubmit` stays true until `tab.reload()`.
     func pool(_ pool: WebViewPool, shouldResubmitFormIn tab: Tab) async -> Bool
+}
+
+extension TabPresenter {
+    public func pool(_ pool: WebViewPool, didOpen child: Tab, from opener: Tab, ticket: IntentGate.Ticket?) {
+        self.pool(pool, didOpen: child, from: opener)
+    }
 }
 
 /// `alert`, `confirm` and `prompt`. Only the visible tab's dialogs reach the shell; background tabs
@@ -287,8 +296,8 @@ extension SystemAccessPresenter {
 /// Where the Downloads list is kept across launches (the shell's database). Finished downloads
 /// from regular tabs only; `DownloadCoordinator` never hands it a private one.
 nonisolated public protocol DownloadListStore: Sendable {
-    /// Oldest first.
-    func entries() async -> [DownloadEntry]
+    /// Oldest first. Throws when the list could not be read (it is then not empty: it is unread).
+    func entries() async throws -> [DownloadEntry]
     func save(_ entry: DownloadEntry) async
     func remove(_ ids: [UUID]) async
     func removeAll() async

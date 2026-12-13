@@ -80,7 +80,9 @@ extension MessagesEngine {
         // The pump runs if it does not: a task started during a round carries the round's mark
         // with it (`Task {}` inherits it) and may call this long after that round and the pump
         // ended. The mark only means "do not wait".
-        if publishPump == nil { publishPump = Task { await self.pumpPublishes() } }
+        if publishPump == nil {
+            publishPump = Task { await MessagesEngine.$batchEpoch.withValue(nil) { await self.pumpPublishes() } }
+        }
         if PublishRound.inside { return }
         await withCheckedContinuation { publishWaiters.append((target: mine, done: $0)) }
     }
@@ -361,8 +363,21 @@ extension MessagesEngine {
         let waits = waitsSQL()
         let page = try? await store.read { db -> (items: [MessageItem], hasEarlier: Bool, latestSeq: Int64) in
             guard let conversation = try Row.fetchOne(
-                db, sql: "SELECT c.id, c.kind, \(waits) AS outgoing_request, max(c.ingest_seq, c.last_seq) AS ingest_seq, c.cleared_seq, c.hides_media FROM conversation c WHERE c.server_id = ?", arguments: [conversationID]
+                db,
+                sql: """
+                    SELECT c.id, c.kind, c.state, \(waits) AS outgoing_request, max(c.ingest_seq, c.last_seq) AS ingest_seq, c.cleared_seq, c.hides_media,
+                      EXISTS (SELECT 1 FROM block b JOIN contact p ON p.account_id = b.account_id WHERE p.id = c.peer_contact_id) AS peer_blocked
+                    FROM conversation c WHERE c.server_id = ?
+                    """,
+                arguments: [conversationID]
             ) else { return ([], false, 0) }
+            // Comment mentions (design §2.1, rule c): a card is a mention card only in an
+            // accepted DM, not a request either way, whose peer is not blocked.
+            let mentionCards = CommentMentionRules.isMentionCard(
+                isDM: (conversation["kind"] as Int64) == 0, isAccepted: (conversation["state"] as Int64) == StoredConversationState.active.rawValue,
+                isRequest: (conversation["outgoing_request"] as Int64) == 1, senderBlocked: (conversation["peer_blocked"] as Int64) == 1
+            )
+            let namesRemoved = mentionCards ? try String.fetchSet(db, sql: "SELECT comment_id FROM comment_mention_removed") : []
             let latest: Int64 = conversation["ingest_seq"]
             let hidesMedia = (conversation["hides_media"] as Int64) == 1
             let hiddenMarks = try String.fetchSet(db, sql: "SELECT message FROM hidden_mark WHERE conversation = ?", arguments: [conversationID])
@@ -554,16 +569,19 @@ extension MessagesEngine {
                             content = .unsupported
                             break
                         }
-                        content = .card(
-                            MessageCard(
-                                url: url, title: r["card_title"], caption: r["card_caption"], authorName: r["card_author"], handle: extras?.handle,
-                                isVideo: extras?.video ?? false, durationSeconds: extras?.durationMs.map { Int($0 / 1000) },
-                                imageAspect: extras?.imageAspect, imageThumb: extras?.thumb,
-                                imageFile: file.flatMap { f in f.state == 2 ? f.name.flatMap { attachments?.appending(path: $0) } : nil },
-                                imageUnavailable: file.map { $0.state == 3 || $0.state == 4 } ?? false
-                            ),
-                            text: body.map { CountdownBody.display($0, line: countdowns[rowID]?.line) }
+                        var card = MessageCard(
+                            url: url, title: r["card_title"], caption: r["card_caption"], authorName: r["card_author"], handle: extras?.handle,
+                            isVideo: extras?.video ?? false, durationSeconds: extras?.durationMs.map { Int($0 / 1000) },
+                            imageAspect: extras?.imageAspect, imageThumb: extras?.thumb,
+                            imageFile: file.flatMap { f in f.state == 2 ? f.name.flatMap { attachments?.appending(path: $0) } : nil },
+                            imageUnavailable: file.map { $0.state == 3 || $0.state == 4 } ?? false
                         )
+                        if mentionCards, let target = CommentMentionRules.target(url: url.absoluteString, mention: extras?.cardMention) {
+                            card.commentMention = CommentMentionCard(
+                                page: target.page, nameRemoved: namesRemoved.contains(target.comment.uuidString.lowercased())
+                            )
+                        }
+                        content = .card(card, text: body.map { CountdownBody.display($0, line: countdowns[rowID]?.line) })
                     case .media:
                         let items = media[rowID] ?? []
                         content = items.isEmpty ? .unsupported : .media(items, text: body)

@@ -67,6 +67,9 @@ type Service struct {
 	// Broadcast manages channels and sends on them. Nil: Push's, when it
 	// implements apns.Broadcaster.
 	Broadcast apns.Broadcaster
+	// OnReplaced runs after an account-key replacement commits (it wakes
+	// the start_fresh_mail job); nil: nothing.
+	OnReplaced func()
 	// ReportStored is called after a report commits (the alert job's
 	// wake). It must not block. Nil: nothing.
 	ReportStored func()
@@ -191,6 +194,7 @@ type publication struct {
 	accountKey []byte // identity and replace
 	list       SignedList
 	prekeys    []SignedPrekey
+	ended      []string // replace: proof for one more (replaceAllowed)
 }
 
 // deviceCountOffset is where DL's device count sits: label, account id,
@@ -225,6 +229,9 @@ func (s *Service) publish(ctx context.Context, tx pgx.Tx, p publication, now tim
 	if id != nil && id.Deleted {
 		return 0, httpx.ErrSessionInvalid
 	}
+
+	// extra: this Start Fresh is the one more a day (replaceAllowed).
+	var extra bool
 
 	// 1. The signing key.
 	switch p.kind {
@@ -357,6 +364,11 @@ func (s *Service) publish(ctx context.Context, tx pgx.Tx, p publication, now tim
 		if len(l.Devices) != 1 || len(added) != 1 || added[0] != p.deviceID {
 			return 0, errBadVersion
 		}
+		// The daily limit is checked before the grant is spent, so a
+		// refusal leaves the re-authentication for tomorrow's try.
+		if extra, err = replaceAllowed(ctx, tx, account, p.ended, now); err != nil {
+			return 0, err
+		}
 		if err := auth.ConsumeReauth(ctx, tx, p.sess.ID, account, now); err != nil {
 			return 0, err
 		}
@@ -419,6 +431,23 @@ func (s *Service) publish(ctx context.Context, tx pgx.Tx, p publication, now tim
 	if err := auth.EndDeviceSessions(ctx, tx, removed, keep, reason, now); err != nil {
 		return 0, err
 	}
+	if p.kind == publishReplace {
+		// A replacement ends every other session of the account, unbound
+		// ones too (a phone still setting up, a sign-in elsewhere), so a
+		// recovery is clean (key-recovery-design §7.1). The account's
+		// address hears of it once (§0.2).
+		if err := auth.EndOtherSessions(ctx, tx, account, p.sess.ID, auth.EndReplaced, now); err != nil {
+			return 0, err
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO start_fresh_mail (account_id, started_at) VALUES ($1, $2)
+			ON CONFLICT DO NOTHING`, account, now); err != nil {
+			return 0, err
+		}
+		// Joins wait for the old key: none can be answered any more.
+		if _, err := tx.Exec(ctx, `DELETE FROM device_joins WHERE account_id = $1`, account); err != nil {
+			return 0, err
+		}
+	}
 	hash := protocol.ListHash(p.list.DL, p.list.Sig)
 	if _, err := tx.Exec(ctx, `INSERT INTO device_lists (account_id, version, dl, sig, published_at) VALUES ($1, $2, $3, $4, $5)`,
 		account, int64(l.Version), []byte(p.list.DL), []byte(p.list.Sig), now); err != nil {
@@ -429,8 +458,8 @@ func (s *Service) publish(ctx context.Context, tx pgx.Tx, p publication, now tim
 			account, l.AccountKey[:], int64(l.Version), hash[:])
 	} else {
 		if p.kind == publishReplace {
-			if _, err := tx.Exec(ctx, `INSERT INTO retired_account_keys (account_key, account_id, retired_at) VALUES ($1, $2, $3)
-				ON CONFLICT DO NOTHING`, id.Key, account, now); err != nil {
+			if _, err := tx.Exec(ctx, `INSERT INTO retired_account_keys (account_key, account_id, retired_at, extra) VALUES ($1, $2, $3, $4)
+				ON CONFLICT DO NOTHING`, id.Key, account, now, extra); err != nil {
 				return 0, err
 			}
 		}
@@ -466,6 +495,10 @@ func (s *Service) publish(ctx context.Context, tx pgx.Tx, p publication, now tim
 	switch {
 	case bindSession:
 		if err := auth.BindSession(ctx, tx, p.sess.ID, p.deviceID, now); err != nil {
+			return 0, err
+		}
+		// A device that came in by a code is in: its joins end.
+		if err := endSessionJoins(ctx, tx, account, p.sess.ID); err != nil {
 			return 0, err
 		}
 	case moveSession:
@@ -839,6 +872,8 @@ func (s *Service) DeleteAccountData(ctx context.Context, tx pgx.Tx, account ids.
 		`DELETE FROM idempotency_keys WHERE account_id = $1`,
 		`DELETE FROM sent_bundles WHERE account_id = $1`,
 		`DELETE FROM account_guard WHERE account_id = $1`,
+		`DELETE FROM start_fresh_mail WHERE account_id = $1`,
+		`DELETE FROM device_joins WHERE account_id = $1`,
 		// Its history log and settings record (wire §4B, §4C).
 		`DELETE FROM history_records WHERE account_id = $1`,
 		`DELETE FROM history_forgotten WHERE account_id = $1`,

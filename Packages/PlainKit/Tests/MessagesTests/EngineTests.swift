@@ -19,18 +19,50 @@ import Testing
     @Test func migrationsApplyInOrderAndOnce() async throws {
         let store = try MessagesStore.inMemory()
         let applied = try await store.read { db in try MessagesStore.migrator.appliedMigrations(db) }
-        #expect(applied == ["m1.initial", "m2.engine", "m3.groups", "m4.pending_prekeys", "m4.trust", "m4.account-data", "m5.key-notice", "m6.history-wait", "m5.key-notice-quiet", "m7.name-versions", "m8.profile-photos", "m9.media-send", "m10.deleted-for-me", "m11.accept-proof", "m12.hidden", "m13.group-photo", "m14.mentions", "m15.list-time", "m16.countdowns"])
+        #expect(applied == ["m1.initial", "m2.engine", "m3.groups", "m4.pending_prekeys", "m4.trust", "m4.account-data", "m5.key-notice", "m6.history-wait", "m5.key-notice-quiet", "m7.name-versions", "m8.profile-photos", "m9.media-send", "m10.deleted-for-me", "m11.accept-proof", "m12.hidden", "m13.group-photo", "m14.mentions", "m15.list-time", "m16.comment-mentions", "m17.comment-mention-client-at-enqueue", "m18.countdowns"])
         // Every table of the spec exists, and the engine's own.
         let tables = try await store.read { db in try String.fetchSet(db, sql: "SELECT name FROM sqlite_master WHERE type = 'table'") }
         for name in ["account", "contact", "contact_list", "contact_device", "own_prekey", "conversation", "member", "membership_change",
                      "message", "message_evidence", "message_edit", "reaction", "pending_effect", "draft", "attachment", "outbox", "replay",
                      "held_envelope", "receive_failure", "report_outbox", "block", "trust_state", "engine_value", "held_commit", "message_exclusion",
-                     "hidden_mark"] {
+                     "hidden_mark", "comment_mention", "comment_retraction", "comment_mention_removed"] {
             #expect(tables.contains(name), "missing table \(name)")
         }
         // Running the migrator again changes nothing.
         try MessagesStore.migrator.migrate(store.writer)
         #expect(try await store.read { db in try MessagesStore.migrator.appliedMigrations(db) } == applied)
+    }
+
+    /// Review C1 item 10: a dev database from m16 keeps every reservation; only rows that never
+    /// had a card lose the id minted at Post (each gets a fresh one at enqueue).
+    @Test func test10d_c1_10_m17KeepsTheRowsAndClearsIdsOfCardsNeverQueued() throws {
+        let db = try InMemoryDatabase()
+        try MessagesStore.migrator.migrate(db, upTo: "m16.comment-mentions")
+        let minted = Identifiers.makeClientID(nowMs: 1_000).bytes
+        try db.bootstrapWrite { db in
+            for (account, state) in [("a", 0), ("b", 1), ("c", 2), ("d", 3), ("e", 4)] {
+                try db.execute(
+                    sql: """
+                        INSERT INTO comment_mention (comment_id, host, page, created_at, last_attempt_at, recipient_account, client_id, state, post_unknown)
+                        VALUES ('x', 'nytimes.com', NULL, 1, 2, ?, ?, ?, 1)
+                        """,
+                    arguments: [account, minted, state]
+                )
+            }
+        }
+        try MessagesStore.migrator.migrate(db)
+        let rows = try db.bootstrapRead { db in
+            try Row.fetchAll(db, sql: "SELECT recipient_account, client_id, state, post_unknown FROM comment_mention ORDER BY recipient_account")
+                .map { (account: $0["recipient_account"] as String, client: $0["client_id"] as Data?, state: $0["state"] as Int64, unknown: $0["post_unknown"] as Int64) }
+        }
+        #expect(rows.map(\.account) == ["a", "b", "c", "d", "e"])
+        #expect(rows.map(\.client) == [nil, nil, minted, nil, minted])
+        #expect(rows.map(\.state) == [0, 1, 2, 3, 4] && rows.allSatisfy { $0.unknown == 1 })
+        // A new reservation has no id; the index is back.
+        try db.bootstrapWrite { db in
+            try db.execute(sql: "INSERT INTO comment_mention (comment_id, host, created_at, last_attempt_at, recipient_account, state) VALUES ('y', 'h', 1, 1, 'a', 0)")
+        }
+        #expect(try db.bootstrapRead { db in try Int.fetchOne(db, sql: "SELECT count(*) FROM sqlite_master WHERE name = 'comment_mention_on_recipient'") } == 1)
     }
 
     /// Storage S4.3: the file is opened with `synchronous = FULL` and `secure_delete = ON`, and
@@ -180,16 +212,21 @@ import Testing
     /// No answer from the server: the outbox waits 0.5, 1, 2 s and sends the same bundle again
     /// until it is taken. One message arrives.
     @Test func outboxRetriesWithBackoff() async throws {
+        #expect((1...3).map { MessagesEngine.outboxDelay(attempts: $0) } == [0.5, 1, 2])
         let pair = try await Pair.make()
         await pair.server.fail("/v1/bundles", times: 3)
         _ = await pair.ana.send("eventually", in: pair.conversation)
         #expect(await pair.ana.item("eventually", in: pair.conversation)?.delivery == .sending)
         try await eventually("delivered after the retries") { await pair.ben.texts(in: pair.conversation) == ["eventually"] }
         try await eventually("sent") { await pair.ana.item("eventually", in: pair.conversation)?.delivery ?? .sending >= .sent }
-        // The outbox's own waits, in order (a few milliseconds pass between scheduling and waiting).
-        let waits = pair.sleeps.all.map { ($0 * 10).rounded() / 10 }.filter { [0.5, 1, 2].contains($0) }
-        #expect(waits.contains(0.5) && waits.contains(1) && waits.contains(2))
-        #expect(waits.firstIndex(of: 0.5)! < waits.firstIndex(of: 2)!)
+        // The outbox's own waits, in order. Real time passing between scheduling and waiting (and the
+        // other device advancing the shared clock) only shortens recorded waits, so each step uses a
+        // downward-tolerant window.
+        let sleeps = pair.sleeps.all
+        let first = try #require(sleeps.firstIndex { $0 > 0.05 && $0 <= 0.55 }, "expected a 0.5s backoff wait in \(sleeps)")
+        let second = try #require(sleeps.firstIndex { $0 > 0.55 && $0 <= 1.05 }, "expected a 1s backoff wait in \(sleeps)")
+        let third = try #require(sleeps.firstIndex { $0 > 1.55 && $0 <= 2.05 }, "expected a 2s backoff wait in \(sleeps)")
+        #expect(first < second && second < third, "expected 0.5s, 1s, 2s backoff waits in order in \(sleeps)")
         #expect(await pair.server.count("POST /v1/bundles") >= 4)
         #expect(await pair.ana.probe.unsent == 0)
         await pair.stop()
@@ -467,7 +504,7 @@ import Testing
         _ = await pair.ana.send("gone soon", in: pair.conversation)
         try await eventually("sent") { await pair.ana.item("gone soon", in: pair.conversation)?.delivery ?? .sending >= .sent }
         let account = try #require(ID16(uuidString: await pair.ana.accountID))
-        await pair.ana.engine.signOut()
+        try await pair.ana.engine.signOut()
         try await eventually("signed out") { await pair.ana.probe.account == .signedOut }
         try await eventually("lists emptied") { await pair.ana.probe.conversations.isEmpty }
         #expect(try pair.ana.secrets.read(.session) == nil)
@@ -507,7 +544,7 @@ import Testing
         // A conversation this device does not know keeps the record.
         #expect(await pair.ana.engine.enqueueHandoff(clientID: Identifiers.makeClientID(nowMs: pair.clock.now).uuidString, message: shared, conversationID: ID16.random().uuidString, createdAt: Date()) == false)
 
-        await pair.ana.engine.signOut()
+        try await pair.ana.engine.signOut()
         let after = try #require(MessagesSessionFile.read(files.session))
         #expect(!after.signedIn && after.generation > session.generation && after.accountID == nil)
         #expect(!FileManager.default.fileExists(atPath: files.trustSnapshot.path))

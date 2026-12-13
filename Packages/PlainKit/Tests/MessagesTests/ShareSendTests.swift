@@ -692,7 +692,7 @@ import Testing
     /// A sign-out while the sheet is open: nothing is sealed, no record is left.
     @Test func aSignOutSendsNothing() async throws {
         let w = try await Self.world()
-        await w.pair.ana.engine.signOut()
+        try await w.pair.ana.engine.signOut()
         let posted = await w.pair.server.count("POST /v1/bundles", by: Self.sheet)
         let result = await w.share.send(Self.link, to: [w.ben])
         #expect(result.isSignedOut)
@@ -951,8 +951,8 @@ import Testing
         let ben = await TestDevice.make(transport: URLSessionTransport(), baseURL: url, secret: secret)
         defer {
             Task {
-                await ana.engine.signOut()
-                await ben.engine.signOut()
+                try? await ana.engine.signOut()
+                try? await ben.engine.signOut()
             }
         }
         try await ana.signUp(name: "sh_ana_\(run)", handle: "shana\(run)")

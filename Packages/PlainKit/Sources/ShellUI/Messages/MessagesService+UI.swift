@@ -4,7 +4,6 @@ import FeatureUI
 import Foundation
 import Messages
 import MessagesCore
-import Network
 import Observation
 import PerfSignposts
 import UniformTypeIdentifiers
@@ -152,8 +151,15 @@ final class MessagesServiceModel: MessagesUIModel {
         }
     }
 
-    /// Whether this phone has a network at all, for the line above (`MessagesNetwork`).
-    @ObservationIgnored private let network = MessagesNetwork()
+    var joinAvailable: Bool { service.joinAvailability != .none }
+    var pendingJoinIsPad: Bool? { service.account.isReady ? service.pendingJoins.first?.isPad : nil }
+    var setupProblemIsOffline: Bool? { service.setupProblem.map { $0 == .offline } }
+    func refreshJoins() {
+        if service.account.isReady { service.refreshLiveJoins() } else { service.refreshJoinAvailability() }
+    }
+
+    /// Whether this phone has a network at all, for the line above: the app's one watcher.
+    @ObservationIgnored private let network = NetworkPath.shared
 
     /// Set by the shell with the app's state: before the first `setActive(true)` the stream is
     /// off by design, and that is no reason to say "You're offline."
@@ -162,6 +168,25 @@ final class MessagesServiceModel: MessagesUIModel {
     let capabilities: ChatCapabilities = .all
 
     func clearFailure() { failure = nil }
+
+    /// Remove My Name from an incoming mention card (comment mentions, design §1.4): Messages
+    /// sends `DELETE /v1/comments/{id}/mention` and, on the server's yes, marks the card, so its
+    /// menu no longer offers it. False on any failure: the menu says so and keeps the item.
+    /// `me`'s account, or the session's while banned (`account` names none then).
+    var removalAccount: UUID {
+        service.sessionAccountID.flatMap { UUID(uuidString: $0) } ?? me.id
+    }
+
+    func removeMyName(fromComment comment: UUID, as account: UUID) async -> Bool {
+        do {
+            // `account` is the tap's (`me.id`, read in the menu action's own turn): Messages
+            // sends the request only while it is still the one signed in.
+            try await service.removeMyName(fromComment: comment, as: account.uuidString.lowercased())
+            return true
+        } catch {
+            return false
+        }
+    }
 
     /// The conversations on screen: their threads are never let go here.
     @ObservationIgnored private var visible: Set<UUID> = []
@@ -704,6 +729,13 @@ final class MessagesServiceModel: MessagesUIModel {
             )
             message.cardImageFile = card.imageFile
             message.cardThumb = card.imageThumb
+            // A mention card: the engine set `commentMention` only where the recipient rules hold
+            // (comment mentions, design §2.1: a DM, accepted, not a request, the sender not
+            // blocked; a `url` naming a comment; `mention` an object). Its menu then offers Remove
+            // My Name until it went through.
+            if let mention = card.commentMention, let named = SiteCommentLink.target(of: card.url) {
+                message.commentMention = ChatCommentMention(comment: named.comment, nameRemoved: mention.nameRemoved)
+            }
         case .media(let items, let text):
             message.text = text ?? ""
             message.media = items.map { media(item.id, $0) }
@@ -786,29 +818,5 @@ final class MessagesServiceModel: MessagesUIModel {
                 : (change.isDevicesOnly ? String(localized: "You accepted \(who)'s devices.") : String(localized: "You accepted \(who)'s new key."))
         }
     }
-}
-/// The phone's network path, followed for Messages' connection line: "You're offline." only when
-/// there is no network; with one, a gone connection means the server can't be reached.
-@Observable
-@MainActor
-final class MessagesNetwork {
-    enum State { case unknown, online, offline, cellularOff }
-    private(set) var state = State.unknown
-    @ObservationIgnored private let monitor = NWPathMonitor()
-
-    init() {
-        // On a queue of its own: the handler is @Sendable and hops to the main actor.
-        monitor.pathUpdateHandler = { @Sendable [weak self] path in
-            let state: State = path.status == .satisfied ? .online
-                : path.unsatisfiedReason == .cellularDenied ? .cellularOff : .offline
-            Task { @MainActor in
-                guard let self, self.state != state else { return }
-                self.state = state
-            }
-        }
-        monitor.start(queue: DispatchQueue(label: "Plain.Messages.path", qos: .utility))
-    }
-
-    isolated deinit { monitor.cancel() }
 }
 #endif

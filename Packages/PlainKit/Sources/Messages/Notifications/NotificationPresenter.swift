@@ -13,7 +13,17 @@ public enum NotificationPresenter {
     /// The whole of the extension's work for one push: read the shared Keychain and the snapshot,
     /// decide, and build what iOS shows.
     public static func process(_ original: UNNotificationContent) async -> UNNotificationContent {
-        guard NotificationProcessor.info(userInfo: original.userInfo) != nil else { return original }
+        guard NotificationProcessor.info(userInfo: original.userInfo) != nil else {
+            if NotificationChoices.isAccountUpdate(category: original.categoryIdentifier, userInfo: original.userInfo) {
+                // Signed out on this device: Plain's quiet signed-out row, as for any push.
+                if let environment = MessagesSharedEnvironment.current(),
+                   let session = MessagesSessionFile.read(environment.files.session), !session.signedIn {
+                    return signedOut(original)
+                }
+                return accountUpdate(original)
+            }
+            return original
+        }
         guard let environment = MessagesSharedEnvironment.current() else { return unopened(original) }
         let secrets = KeychainSecretStore.make(configuration: environment.keychain, process: .appExtension)
         // What a killed extension left behind goes first, whatever this push is.
@@ -48,6 +58,18 @@ public enum NotificationPresenter {
             return signedOut(original)
         }
         return shown
+    }
+
+    /// The moderation push (api §12b) shows only Plain's generic words, whatever came with it:
+    /// no title, subtitle, picture or other text reaches the lock screen. Its key's words, in the
+    /// phone's language, never a body the payload carried beside the key.
+    static func accountUpdate(_ original: UNNotificationContent) -> UNNotificationContent {
+        guard let c = original.mutableCopy() as? UNMutableNotificationContent else { return original }
+        c.title = ""
+        c.subtitle = ""
+        c.body = Bundle.main.localizedString(forKey: NotificationChoices.accountUpdateKey, value: nil, table: nil)
+        c.attachments = []
+        return c
     }
 
     /// What shows when the push cannot be opened in time or at all: "New message", passive and
@@ -199,8 +221,7 @@ public enum NotificationPresenter {
     /// A delivered message row as a sweep reads it; nil for any other row (a friend request's).
     public static func shown(_ n: UNNotification) -> NotificationRows.Shown? {
         let content = n.request.content
-        // A countdown's message row is a message row too (its own category for In, Late, Can't).
-        guard content.categoryIdentifier == NotificationChoices.category || content.categoryIdentifier == CountdownNotifications.category else { return nil }
+        guard NotificationChoices.isMessageCategory(content.categoryIdentifier) else { return nil }
         return NotificationRows.Shown(
             identifier: n.request.identifier,
             conversation: (content.userInfo[NotificationChoices.conversationKey] as? String).flatMap { ID16(uuidString: $0.lowercased()) },
@@ -222,20 +243,30 @@ public enum NotificationPresenter {
 
     static func content(for plan: NotificationPlan, original: UNNotificationContent, files: MessagesSharedFiles) async -> UNNotificationContent {
         guard let c = original.mutableCopy() as? UNMutableNotificationContent else { return original }
+        // A mention row's own category, route and words (comment mentions, design §3); under
+        // hidden previews it is an ordinary `msg` row with its ordinary card body (Codex round
+        // 45, item 3).
+        var previews = false
+        if plan.commentRoute != nil { previews = await previewsShow() }
+        let route = NotificationComposer.route(for: plan, previewsShown: previews)
+        let body = NotificationComposer.shownBody(for: plan, previewsShown: previews)
         c.title = plan.title
-        c.body = plan.body
+        c.body = body
         c.subtitle = plan.subtitle ?? ""
         // Lower, never raise: the plan's sound and level are already at most the server's.
         c.sound = plan.sound ? (original.sound ?? .default) : nil
         c.interruptionLevel = plan.passive ? .passive : .active
-        c.categoryIdentifier = NotificationChoices.category
+        c.categoryIdentifier = route.category
         // A countdown's row gets In, Late, Can't and the time left (chat-timer-plan §5.2).
-        CountdownNotifications.decorate(c, plan: plan, nowMs: UInt64(max(0, Date().timeIntervalSince1970 * 1000)))
+        if plan.commentRoute == nil {
+            CountdownNotifications.decorate(c, plan: plan, nowMs: UInt64(max(0, Date().timeIntervalSince1970 * 1000)))
+        }
         if let conversation = plan.conversation {
             c.userInfo[NotificationChoices.conversationKey] = conversation.uuidString
             // What the row was made with: every later sweep judges it against the chat's hiding.
             c.userInfo[NotificationRows.Made.key] = NotificationRows.Made(plan).userInfo
         }
+        for (key, value) in route.userInfo { c.userInfo[key] = value }
         // A rebuilt row says which message it now shows, so a later read or unsend finds it.
         if let seq = plan.shownSeq, var p = c.userInfo["p"] as? [String: Any] {
             p["s"] = seq
@@ -253,7 +284,7 @@ public enum NotificationPresenter {
         let intent = INSendMessageIntent(
             recipients: group.map { $0.members.map { person($0, files: nil) } + [me] } ?? [me],
             outgoingMessageType: .outgoingMessageText,
-            content: plan.body,
+            content: body,
             speakableGroupName: group?.name.map { INSpeakableString(spokenPhrase: $0) },
             // The opaque per-device ref (wire §13): the conversation's name to nobody else.
             conversationIdentifier: original.threadIdentifier,

@@ -60,6 +60,10 @@ type Hooks interface {
 	// All the devices one operation ends come in one call, so the hook
 	// can take its locks once, in order.
 	DevicesSignedOut(ctx context.Context, tx pgx.Tx, account ids.ID, devices []ids.ID, now time.Time) error
+	// SessionsEnded runs in the transaction that ended the sessions (Sign
+	// Out, an expiry, a replacement), bound or not: what they held that
+	// other devices see (a join code on screen) ends with them.
+	SessionsEnded(ctx context.Context, tx pgx.Tx, account ids.ID, sessions []ids.ID) error
 	// DeleteAccountData is operations 5.1's step: devices, queues, sent
 	// rows, attachments. Auth inserts the deletion_list row itself.
 	DeleteAccountData(ctx context.Context, tx pgx.Tx, account ids.ID, now time.Time) error
@@ -75,6 +79,7 @@ type NoHooks struct{}
 func (NoHooks) DevicesSignedOut(context.Context, pgx.Tx, ids.ID, []ids.ID, time.Time) error {
 	return nil
 }
+func (NoHooks) SessionsEnded(context.Context, pgx.Tx, ids.ID, []ids.ID) error      { return nil }
 func (NoHooks) DeleteAccountData(context.Context, pgx.Tx, ids.ID, time.Time) error { return nil }
 func (NoHooks) PreserveForReports(context.Context, pgx.Tx, ids.ID, [][]byte, []byte, time.Time) error {
 	return nil

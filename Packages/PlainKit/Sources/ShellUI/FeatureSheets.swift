@@ -375,17 +375,34 @@ nonisolated struct LiveBrowsingDataClearer: BrowsingDataClearing {
     /// Every profile but Personal, with its history database: they are cleared too.
     var otherProfiles: @MainActor @Sendable () async -> [(ProfileID, AppDatabase)] = { [] }
     var cleared: @Sendable () async -> Void = {}
+    /// Messages' comment mentions on this phone (docs/research/comment-mentions-design.md §2.2):
+    /// the delivery rows, the take-backs and the Remove My Name marks. Messages' own service.
+    /// False when they could not be removed.
+    var clearCommentMentions: @MainActor @Sendable () async -> Bool = {
+        #if canImport(UIKit)
+        return await MessagesEntry.service?.clearCommentMentions() ?? true
+        #else
+        return true
+        #endif
+    }
+
+    /// The comment mentions Messages keeps could not be removed: the clear did not finish.
+    struct CommentMentionsNotCleared: Error {}
+    /// Where the clear's notices go (`siteSettingsCleared`, the site icons' pair): `.default` in
+    /// the app; a test's own center, so its clear reaches only its own stores and icon services.
+    var notices: NotificationCenter = .default
 
     func clearHistoryAndData() async throws {
+        let notices = notices
         #if os(iOS)
         // Whatever happens, the icon services fetch again afterwards.
         defer {
-            Task { @MainActor in NotificationCenter.default.post(name: FaviconService.storedIconsCleared, object: nil) }
+            Task { @MainActor in notices.post(name: FaviconService.storedIconsCleared, object: nil) }
         }
         #endif
         #if os(iOS)
         // Before the rows go: an icon still being fetched is not written after the clear.
-        await MainActor.run { NotificationCenter.default.post(name: FaviconService.storedIconsWillClear, object: nil) }
+        await MainActor.run { notices.post(name: FaviconService.storedIconsWillClear, object: nil) }
         #endif
         await settle()
         let others = await otherProfiles()
@@ -397,12 +414,15 @@ nonisolated struct LiveBrowsingDataClearer: BrowsingDataClearing {
         try await database.clearSiteSettings()
         // Pop-ups' allowed sites live in the settings table (`SiteSettings.swift`).
         try await database.savePopupsAllowedSites([])
-        await MainActor.run { NotificationCenter.default.post(name: Self.siteSettingsCleared, object: nil) }
+        await MainActor.run { notices.post(name: Self.siteSettingsCleared, object: nil) }
         #if os(iOS)
         await Self.removeWebsiteData(profiles: others.map(\.0))
         #endif
         // The hearts this phone filled in Site Comments.
         await CommentLikes.shared.erase()
+        // The comment mentions Messages keeps for this phone: a failure fails the clear, as any
+        // other part's does, so it is never reported done while they remain.
+        guard await clearCommentMentions() else { throw CommentMentionsNotCleared() }
         await cleared()
     }
 

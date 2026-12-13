@@ -21,13 +21,9 @@ import XCTest
 final class BarScrollMotionTests: XCTestCase {
     private var server: TestServer!
 
-    private struct Sample {
-        let time: Double, offset: Double, tracking: Bool, progress: Double
-        let drawn: CGRect, model: CGRect
-        let barTop: Double, barAlpha: Double, animations: Int, inset: Double, keys: String
-        let host: CGRect, hostAlpha: Double, wideHost: CGRect, wideHostAlpha: Double
-        let hostText: String, wideHostText: String
-    }
+    private typealias Sample = BarMotionCheck.Sample
+    /// The frame rules.
+    private let motion = BarMotionCheck()
 
     private var summaries: [String] = []
 
@@ -48,7 +44,8 @@ final class BarScrollMotionTests: XCTestCase {
         let state = app.descendants(matching: .any)["chrome.probe.state"]
         XCTAssertTrue(probe.waitFor(timeout: 5))
         waitForRest(state)
-        let restingWidth = samples(probe).last?.model.width ?? 0
+        let resting = samples(probe).last?.model ?? .zero
+        let restingWidth = resting.width
 
         func point(_ y: CGFloat) -> XCUICoordinate { webView.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: y)) }
 
@@ -89,24 +86,68 @@ final class BarScrollMotionTests: XCTestCase {
         // A one-step reveal: ⌘L brings a hidden bar back at once and opens the field (the key asked
         // for the field, not for the bar). The frames are checked up to the field's opening: the
         // glass at its resting width and the resting host from the first frame at rest.
-        check("fast flick down for the reveal", probe, state, reaches: 1.9) { webView.swipeUp(velocity: .fast) }
-        let start = CACurrentMediaTime()
-        app.typeKey("l", modifierFlags: .command)
-        XCTAssertTrue(app.textFields["searchField"].waitFor(timeout: 5))
-        let reveal = samples(probe).filter { $0.time >= start }
-        if let first = reveal.firstIndex(where: { $0.progress == 0 }) {
+        // Under load the probe can miss the reveal frame's tick: its first frame at rest is then
+        // already the morph's, which says nothing about the resting model set for the reveal.
+        // Whatever was recorded on any try is always judged (a failure seen once fails the test);
+        // only missing evidence (a late morphing frame or a missing frame after) is retried, up to
+        // four times, and four tries without the full evidence fail. A morph that starts before
+        // the reveal is drawn shows the glass off its resting rect in the reveal's own frame, and
+        // a frame that followed the one before it on time is always judged.
+        let screen = app.windows.firstMatch.frame
+        var judged = false
+        for attempt in 1...4 where !judged {
+            if attempt > 1 {
+                // Room to hide the bar again: the tries before ran the page toward its end, where
+                // the bar comes back by itself.
+                webView.swipeDown(velocity: .fast)
+                webView.swipeDown(velocity: .fast)
+                waitForRest(state)
+            }
+            check(attempt == 1 ? "fast flick down for the reveal" : "fast flick down for reveal \(attempt)", probe, state, reaches: 1.9) {
+                webView.swipeUp(velocity: .fast)
+            }
+            let start = CACurrentMediaTime()
+            app.typeKey("l", modifierFlags: .command)
+            XCTAssertTrue(app.textFields["searchField"].waitFor(timeout: 5))
+            let all = samples(probe)
+            let reveal = all.filter { $0.time >= start }
+            attach(reveal, named: attempt == 1 ? "one-step reveal" : "one-step reveal \(attempt)")
+            defer {
+                app.typeKey(XCUIKeyboardKey.escape.rawValue, modifierFlags: [])
+                if !judged { waitForRest(state) }
+            }
+            guard let first = reveal.firstIndex(where: { $0.progress == 0 }) else {
+                XCTFail("one-step reveal: the bar never came back to rest")
+                judged = true
+                continue
+            }
             let after = reveal[first...].prefix(2)
             // The small pill's drawing is gone with the bar's return, whatever the field does next.
             XCTAssertTrue(after.allSatisfy { $0.wideHostAlpha == 0 }, "one-step reveal: the small pill's host left with the bar")
-            // The glass back at its resting width in the frame the bar is back.
-            XCTAssertLessThan(abs(reveal[first].model.width - restingWidth), 1, "one-step reveal: the glass at its resting width")
+            let revealFrame = reveal[first]
+            let before: Sample? = first > 0 ? reveal[first - 1] : all.last { $0.time < revealFrame.time }
+            let next: Sample? = first + 1 < reveal.count ? reveal[first + 1] : nil
+            let tick = BarMotionCheck.tick(all)
+            let verdict = BarMotionCheck.judgeReveal(before: before, reveal: revealFrame, next: next,
+                                                     resting: resting, screen: screen, tick: tick)
+            for failure in verdict.failures { XCTFail(failure) }
+            if let retry = verdict.retry {
+                if retry == "the reveal's frame was not sampled" {
+                    let gap = before.map { revealFrame.time - $0.time } ?? 0
+                    summaries.append(String(format: "one-step reveal, try %d: from %.2f to 0; %@ (a tick %.0f ms late), tried again", attempt, before?.progress ?? -1, retry, gap * 1000))
+                } else {
+                    summaries.append(String(format: "one-step reveal, try %d: %@, tried again", attempt, retry))
+                }
+                if attempt == 4 { XCTFail("one-step reveal: \(retry) in 4 tries") }
+                continue
+            }
+            judged = true
+            let m = revealFrame.model
             // The glass as set in that frame (the probe's drawn rect is a frame behind, and the
             // next frames are the field opening).
-            summaries.append(String(format: "one-step reveal: from %.2f to 0 in one frame; glass set %.1f wide in the first frame at rest", reveal[max(0, first - 1)].progress, reveal[first].model.width))
-        } else {
-            XCTFail("one-step reveal: the bar never came back to rest")
+            summaries.append(String(format: "one-step reveal, try %d: from %.2f to 0 in one frame; glass set %.1f,%.1f %.1fx%.1f in the first frame at rest (the morph %@)",
+                                    attempt, before?.progress ?? -1, m.minX, m.minY, m.width, m.height, revealFrame.morphing ? "begun at scale 1" : "not begun"))
         }
-        app.typeKey(XCUIKeyboardKey.escape.rawValue, modifierFlags: [])
 
         // "Viewport heights 730 to 778, resizes N", noted, not asserted: the page's inset changes at
         // rest and as a reveal starts (engine rule 4), and with it the layout viewport's height
@@ -182,91 +223,10 @@ final class BarScrollMotionTests: XCTestCase {
             let end = frames.last?.progress ?? -1
             XCTAssertLessThanOrEqual(abs(end - returns), 0.001, "\(name): the bar rests at \(end), not \(returns)")
         }
-        let report = XCTAttachment(string: frames.map { s in
-            String(format: "%.4f off %.1f trk %d p %.3f drawn %.1f %.1f %.1f %.1f model %.1f %.1f %.1f %.1f bar %.1f/%.2f anim %d %@ inset %.1f host %.1f %.1f %.2f wide %.1f %.1f %.2f '%@' '%@'",
-                   s.time, s.offset, s.tracking ? 1 : 0, s.progress, s.drawn.minX, s.drawn.minY, s.drawn.width, s.drawn.height,
-                   s.model.minX, s.model.minY, s.model.width, s.model.height, s.barTop, s.barAlpha, s.animations, s.keys, s.inset,
-                   s.host.minX, s.host.width, s.hostAlpha, s.wideHost.minX, s.wideHost.width, s.wideHostAlpha, s.hostText, s.wideHostText)
-        }.joined(separator: "\n"))
-        report.name = "bar frames: \(name)"
-        report.lifetime = .keepAlways
-        add(report)
+        attach(frames, named: name)
 
-        var steps: [String] = []
-        var largest = 0.0, largestTracking = 0.0, largestFinger = 0.0
-        var pops = 0
-        for (index, s) in frames.enumerated() {
-            if s.animations > 0 { steps.append("frame \(index): animation on the bar (\(s.keys))") }
-            let previousModel = index > 0 ? frames[index - 1].model : s.model
-            // Drawn as set: this frame's model, or the last frame's (the model may move after the
-            // frame's sample, before its commit).
-            if distance(s.drawn, s.model) > 1.5, distance(s.drawn, previousModel) > 1.5 {
-                steps.append(String(format: "frame %d: drawn %.1f,%.1f %.1fx%.1f, set %.1f,%.1f %.1fx%.1f", index,
-                                    s.drawn.minX, s.drawn.minY, s.drawn.width, s.drawn.height,
-                                    s.model.minX, s.model.minY, s.model.width, s.model.height))
-            }
-            guard index > 0 else { continue }
-            let last = frames[index - 1]
-            let step = distance(s.drawn, last.drawn)
-            largest = max(largest, step)
-            // A frame's step: under the finger at most the finger's step times the bar's fastest
-            // edge's travel per point of scroll, and 2 pt. The small pill's widening is the
-            // fastest: about 2.9 pt a point at its peak on the iPhone 17 (90 pt over two thirds of
-            // the 56 pt collapse, eased); 3.5 leaves room for the pill's drop and the rounding.
-            // What is drawn is set a frame earlier (the probe notes the frame being set and the
-            // one on screen): a step may carry the finger's or the progress's last step too.
-            let before = index > 1 ? frames[index - 2] : last
-            let finger = max(abs(s.offset - last.offset), abs(last.offset - before.offset))
-            let moved = max(abs(s.progress - last.progress), abs(last.progress - before.progress))
-            // A reveal from the hidden bar springs while the finger is still down: the progress
-            // then moves faster than the finger can move it (1 per `chromeCollapseDistance`).
-            let underFinger = s.tracking && last.tracking && moved <= finger / 56 + 0.01
-            if underFinger {
-                largestTracking = max(largestTracking, step)
-                largestFinger = max(largestFinger, finger)
-            }
-            // In a spring (snap, hide, reveal) the bar is placed from the progress alone: at most
-            // its fastest edge's travel per unit of progress (the widening's right edge, under
-            // 220 pt) times the progress's step. A freeze and a jump fail "drawn as set" above.
-            let allowed = underFinger ? finger * 3.5 + 2 : moved * 220 + 2
-            if step > allowed {
-                steps.append(String(format: "frame %d: stepped %.1f pt (finger %.1f, allowed %.1f)", index, step, finger, allowed))
-            }
-            // The host's text: never another text in one frame while it shows, never a jump of
-            // its drawn width or place a frame (a refit at the small pill was one).
-            func visible(_ alpha: Double) -> Bool { alpha > 0.05 }
-            let textPop = (s.hostText != last.hostText && visible(s.hostAlpha) && visible(last.hostAlpha))
-                || (s.wideHostText != last.wideHostText && visible(s.wideHostAlpha) && visible(last.wideHostAlpha))
-            let glassStep = abs(s.drawn.width - last.drawn.width) + abs(s.drawn.midX - last.drawn.midX)
-            // The pill's scale (0.75 at the small pill) shrinks the host with it: compared at the
-            // drawn pill's height, its width and its end from the pill's centre.
-            let hostStep: Double = {
-                guard s.drawn.height > 0, last.drawn.height > 0 else { return 0 }
-                let h = s.drawn.height, lh = last.drawn.height
-                return (abs(s.host.width / h - last.host.width / lh)
-                    + abs((s.host.maxX - s.drawn.midX) / h - (last.host.maxX - last.drawn.midX) / lh)) * h
-            }()
-            let sizePop = visible(s.hostAlpha) && visible(last.hostAlpha) && s.wideHostAlpha == 0 && last.wideHostAlpha == 0
-                && hostStep > max(3, glassStep * 1.5 + 2) && abs(s.progress - last.progress) < 0.2
-            if textPop || sizePop {
-                pops += 1
-                steps.append(String(format: "frame %d: the host popped ('%@' %.1f wide to '%@' %.1f wide)", index,
-                                    last.hostText, last.host.width, s.hostText, s.host.width))
-            }
-        }
-        // While the finger moves down the page and the bar is between expanded and the pill, the
-        // drawn width goes one way (it never narrows to widen again).
-        var direction = 0.0
-        for index in frames.indices.dropFirst() {
-            let s = frames[index], last = frames[index - 1]
-            guard s.tracking, last.tracking, s.offset > last.offset, s.progress > last.progress, s.progress <= 1 else { continue }
-            // Under a point is the drawn frame's pixel rounding while the pill holds its width.
-            let change = s.drawn.width - last.drawn.width
-            guard abs(change) > 1 else { continue }
-            if direction == 0 { direction = change } else if direction * change < 0 {
-                steps.append(String(format: "frame %d: the pill's width turned (%.1f to %.1f)", index, last.drawn.width, s.drawn.width))
-            }
-        }
+        let judged = motion.judge(frames)
+        let steps = judged.steps
         let span = (frames.last?.time ?? 0) - (frames.first?.time ?? 0)
         if holdsMidway {
             // The finger held still with the bar between expanded and the pill: the bar holds
@@ -302,15 +262,21 @@ final class BarScrollMotionTests: XCTestCase {
             }
             summaries.append("\(name): the second touch came \(interrupted ? "while the bar or the page moved" : "at rest")")
         }
-        summaries.append(String(format: "%@: %d frames over %.2f s (%.0f Hz); largest edge step %.1f pt/frame (%.1f while tracking, finger up to %.1f pt/frame); host pops %d",
-                                name, frames.count, span, span > 0 ? Double(frames.count - 1) / span : 0, largest, largestTracking, largestFinger, pops))
+        summaries.append(String(format: "%@: %d frames over %.2f s (%.0f Hz); largest edge step %.1f pt/frame (%.1f while tracking, finger up to %.1f pt/frame); host pops %d; drawn on a place set between two samples %d; steps allowed over a missed tick %d",
+                                name, frames.count, span, span > 0 ? Double(frames.count - 1) / span : 0, judged.largest, judged.largestTracking,
+                                judged.largestFinger, judged.pops, judged.unsampled, judged.lateSteps))
         XCTAssertTrue(steps.isEmpty, "\(name): \(steps.prefix(8).joined(separator: "; "))")
     }
 
-    /// The largest move of any edge between two rects.
-    private func distance(_ a: CGRect, _ b: CGRect) -> CGFloat {
-        max(abs(a.minX - b.minX), abs(a.maxX - b.maxX), abs(a.minY - b.minY), abs(a.maxY - b.maxY))
+    /// Every frame noted, attached for reading a failure.
+    private func attach(_ frames: [Sample], named name: String) {
+        let report = XCTAttachment(string: frames.map(BarMotionCheck.report).joined(separator: "\n"))
+        report.name = "bar frames: \(name)"
+        report.lifetime = .keepAlways
+        add(report)
     }
+
+    private func distance(_ a: CGRect, _ b: CGRect) -> CGFloat { BarMotionCheck.distance(a, b) }
 
     /// Waits (at most 8 s) until the bar, the page and the finger have been still for half a
     /// second by the app's clock (`chrome.probe.state`: a few numbers, not the whole record, so the
@@ -321,6 +287,15 @@ final class BarScrollMotionTests: XCTestCase {
             return parts.count >= 2 && parts[1] >= 0.5
         }
         XCTAssertTrue(rested, "the bar did not come to rest")
+    }
+
+    /// The places the bar set since the last sample, as the probe writes them ("time x y w h",
+    /// `|`-separated): the rects.
+    private static func sets(_ field: String) -> [CGRect] {
+        field.split(separator: "|").compactMap { set in
+            let v = set.split(separator: " ").compactMap { Double($0) }
+            return v.count == 5 ? CGRect(x: v[1], y: v[2], width: v[3], height: v[4]) : nil
+        }
     }
 
     private func samples(_ probe: XCUIElement) -> [Sample] {
@@ -335,7 +310,9 @@ final class BarScrollMotionTests: XCTestCase {
                 drawn: rect(4), model: rect(8),
                 barTop: n[12], barAlpha: n[13], animations: Int(n[14]), inset: n[15], keys: parts[16],
                 host: rect(17), hostAlpha: n[21], wideHost: rect(22), wideHostAlpha: n[26],
-                hostText: parts[27], wideHostText: parts.count > 28 ? parts[28] : ""
+                hostText: parts[27], wideHostText: parts.count > 28 ? parts[28] : "",
+                morphing: parts.count > 29 && parts[29] == "1",
+                sets: parts.count > 30 ? Self.sets(parts[30]) : []
             )
         }
     }

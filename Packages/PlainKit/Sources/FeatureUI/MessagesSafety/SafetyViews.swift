@@ -193,7 +193,29 @@ public struct BannedNoticeView: View {
     let line: String?
     let onSignOut: () -> Void
     let onDeleteAccount: () -> Void
+    /// The account's Notices (mod-notices): with them the review link opens the appeal in place,
+    /// and the account's other entries are one row away. Nil keeps the support link, as before.
+    var notices: NoticesCenter?
+    var environment: PassportEnvironment = .current()
+    var onOpenNotices: (() -> Void)?
+
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     let questions: Questions?
+    /// Your Name in Comments above Sign Out (design §1.4a: a banned account can still remove its
+    /// name, and the cards are out of reach behind the notice). Nil: no row.
+    let names: NamesRow?
+
+    /// The row: its value ("None", a count, nil while it loads) and what a tap opens.
+    public struct NamesRow {
+        public var value: String?
+        public var open: () -> Void
+        public init(value: String?, open: @escaping () -> Void) {
+            self.value = value
+            self.open = open
+        }
+    }
 
     /// The confirmations' titles, the sentences that name the loss. Each hangs on the button
     /// that asks, outside its `.disabled` (a dialog takes the enabled state of the view it hangs
@@ -210,13 +232,17 @@ public struct BannedNoticeView: View {
 
     /// The question up, one at a time.
     @State private var asking: Leaving?
+    /// Each question, while up: Plain's own question at the accessibility sizes (`AccessibleQuestion`).
+    @State private var signOutAsAlert: Bool?
+    @State private var deleteAsAlert: Bool?
 
     /// - Parameter supportURL: the build's own server's support page
     ///   (`PassportEnvironment.supportURL`): Plain Dev's never points at production.
     public init(
         rule: Int?, supportURL: URL, leaving: Leaving? = nil, line: String? = nil, questions: Questions? = nil,
-        onSignOut: @escaping () -> Void, onDeleteAccount: @escaping () -> Void
+        names: NamesRow? = nil, onSignOut: @escaping () -> Void, onDeleteAccount: @escaping () -> Void
     ) {
+        self.names = names
         self.rule = rule
         self.supportURL = supportURL
         self.leaving = leaving
@@ -226,37 +252,76 @@ public struct BannedNoticeView: View {
         self.questions = questions
     }
 
+    /// The Passport's own, with Notices.
+    init(
+        rule: Int?, supportURL: URL, leaving: Leaving?, line: String?, notices: NoticesCenter?, environment: PassportEnvironment,
+        questions: Questions?, names: NamesRow? = nil, onOpenNotices: @escaping () -> Void, onSignOut: @escaping () -> Void,
+        onDeleteAccount: @escaping () -> Void
+    ) {
+        self.init(
+            rule: rule, supportURL: supportURL, leaving: leaving, line: line, questions: questions,
+            names: names, onSignOut: onSignOut, onDeleteAccount: onDeleteAccount
+        )
+        self.notices = notices
+        self.environment = environment
+        self.onOpenNotices = onOpenNotices
+    }
+
     public var body: some View {
         ScrollView {
             VStack(spacing: Spacing.l) {
                 // The account is closed: a person, crossed out. Not the hand, which is private
-                // browsing (docs/ui-motion.md §2.1).
-                Image(systemName: "person.crop.circle.badge.xmark")
-                    .font(.largeTitle)
-                    .foregroundStyle(Style.inkSecondary)
-                    .accessibilityHidden(true)
+                // browsing (docs/ui-motion.md §2.1). Left out at the accessibility sizes, where
+                // its room is what keeps the appeal above the fold.
+                if !typeSize.isAccessibilitySize {
+                    Image(systemName: "person.crop.circle.badge.xmark")
+                        .font(.largeTitle)
+                        .foregroundStyle(Style.inkSecondary)
+                        .accessibilityHidden(true)
+                }
                 VStack(spacing: Spacing.s) {
                     Text(String(localized: "Your account was closed"))
                         .font(.title3.weight(.semibold))
                         .foregroundStyle(Style.ink)
-                    Text(reason).font(.body).foregroundStyle(Style.inkSecondary)
+                    // What happened and why in one line: the rule, and what was acted on once
+                    // the ban's entry has come (a crossfade, never a jump).
+                    Text(reason)
+                        .font(.body)
+                        .foregroundStyle(Style.inkSecondary)
+                        .contentTransition(.opacity)
+                        .accessibilityIdentifier("banned.reason")
                 }
                 .accessibilityElement(children: .combine)
-                Link(destination: supportURL) {
-                    Text(String(localized: "Think it's a mistake? Ask for a Review"))
-                        .font(.subheadline)
-                        .foregroundStyle(Style.accent)
-                        .padding(.vertical, Spacing.s)
-                        .contentShape(Rectangle())
+                .animation(reduceMotion ? nil : Motion.content, value: basis)
+                if let notices {
+                    BannedAppealSection(
+                        notices: notices, environment: environment, supportURL: supportURL, onOpenNotices: onOpenNotices
+                    )
+                } else {
+                    supportLink
                 }
-                .tint(Style.accent)
-                .accessibilityIdentifier("banned.support")
                 VStack(spacing: Spacing.s) {
+                    if let names {
+                        Button(action: names.open) {
+                            HStack(spacing: Spacing.s) {
+                                Text(String(localized: "Your Name in Comments")).foregroundStyle(Style.ink)
+                                if let value = names.value { Text(value).foregroundStyle(Style.inkSecondary) }
+                                Image(glyph: .disclosure).font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+                            }
+                            .frame(minHeight: Metrics.tapTarget)
+                        }
+                        .buttonStyle(.borderless)
+                        .disabled(leaving != nil)
+                        .accessibilityIdentifier("banned.names")
+                    }
                     Button { tapped(.signOut) } label: {
                         HStack(spacing: Spacing.s) {
                             if leaving == .signOut { ProgressView().controlSize(.small) }
                             Text(String(localized: "Sign Out"))
                         }
+                        // The wait comes in beside the words on the curve (only here: the
+                        // buttons' disabled look changes at once, as before).
+                        .animation(reduceMotion ? nil : Motion.quick, value: leaving == .signOut)
                         .frame(maxWidth: 320)
                     }
                         .font(.headline)
@@ -264,22 +329,29 @@ public struct BannedNoticeView: View {
                         .tint(Style.ink)
                         .accessibilityIdentifier("banned.signOut")
                         .disabled(leaving != nil)
-                        .confirmationDialog(questions?.signOut ?? "", isPresented: asks(.signOut), titleVisibility: .visible) {
+                        .accessibleQuestion(questions?.signOut ?? "", isPresented: asks(.signOut), asAlert: $signOutAsAlert) {
                             Button(String(localized: "Sign Out"), role: .destructive, action: onSignOut)
                         }
-                    Button(role: .destructive) { tapped(.delete) } label: {
-                        HStack(spacing: Spacing.s) {
-                            if leaving == .delete { ProgressView().controlSize(.small) }
-                            Text(String(localized: "Delete Account")).foregroundStyle(Style.destructive)
-                        }
+                    // Quiet red words apart from Sign Out, as on the signed-in Passport (owner,
+                    // 2026-12-09); the wait shows beside the words, so they never move.
+                    Button { tapped(.delete) } label: {
+                        Text(String(localized: "Delete Account"))
+                            .overlay(alignment: .leading) {
+                                if leaving == .delete {
+                                    ProgressView().controlSize(.small).fixedSize()
+                                        .alignmentGuide(.leading) { $0[.trailing] + Spacing.s }
+                                }
+                            }
+                            .animation(reduceMotion ? nil : Motion.quick, value: leaving == .delete)
                     }
-                        .font(.headline)
-                        .buttonStyle(.borderless)
-                        .tint(Style.destructive)
-                        .frame(minHeight: Metrics.tapTarget)
+                        .buttonStyle(QuietDestructiveButtonStyle())
+                        .accessibilityLabel(Text("Delete Account"))
+                        // 48 pt apart from Sign Out with the stack's spacing, as on the signed-in
+                        // Passport (docs/ui-reference.md, "Quiet destructive actions").
+                        .padding(.top, Spacing.xl * 2 - Spacing.s)
                         .accessibilityIdentifier("banned.deleteAccount")
                         .disabled(leaving != nil)
-                        .confirmationDialog(questions?.deleteAccount ?? "", isPresented: asks(.delete), titleVisibility: .visible) {
+                        .accessibleQuestion(questions?.deleteAccount ?? "", isPresented: asks(.delete), asAlert: $deleteAsAlert) {
                             Button(String(localized: "Delete Account"), role: .destructive, action: onDeleteAccount)
                         }
                     if let line {
@@ -289,11 +361,22 @@ public struct BannedNoticeView: View {
                             .accessibilityIdentifier("banned.line")
                     }
                 }
+                // The line under the buttons comes in on the curve.
+                .animation(reduceMotion ? nil : Motion.quick, value: line)
                 .padding(.top, Spacing.s)
             }
+            // The ban's entry arriving grows what is above the buttons: they move with it, on the
+            // same curve, never in a jump. Under Reduce Motion they take their place at once and
+            // the Passport crossfades from how it was (docs/ui-motion.md §4.4).
+            .animation(reduceMotion ? nil : Motion.content, value: notices?.banShown?.notice)
+            .crossfadesUnderReduceMotion(
+                "\(String(describing: notices?.banShown?.notice.key))|\(String(describing: basis))|\(String(describing: leaving))|\(String(describing: line))"
+            )
+            // The Notices link's own arrival moves them by an explicit animation in
+            // `BannedAppealSection`.
             .multilineTextAlignment(.center)
             .padding(.horizontal, Spacing.xl)
-            .padding(.vertical, 48)
+            .padding(.vertical, typeSize.isAccessibilitySize ? Spacing.l : 48)
             .frame(maxWidth: .infinity)
         }
         .paperSheet()
@@ -315,10 +398,28 @@ public struct BannedNoticeView: View {
         Binding(get: { asking == button }, set: { if !$0, asking == button { asking = nil } })
     }
 
-    /// The rule by its name, never its number: a number means nothing to the person reading it.
-    private var reason: String {
-        if let title = rule.flatMap(MessagesRule.title) { String(localized: "Reason: \(title).") }
-        else { String(localized: "Reason: breaking Plain's rules.") }
+    /// "Think it's a mistake? Ask for a Review" to the support page: a server without Notices.
+    private var supportLink: some View {
+        Link(destination: supportURL) {
+            Text(String(localized: "Think it's a mistake? Ask for a Review"))
+                .font(.subheadline)
+                .foregroundStyle(Style.accent)
+                .padding(.vertical, Spacing.s)
+                .contentShape(Rectangle())
+        }
+        .tint(Style.accent)
+        .accessibilityIdentifier("banned.support")
     }
+
+    /// The rule by its name, never its number: a number means nothing to the person reading it.
+    /// The ban's entry gives the rule and the basis together; the service's rule only without one
+    /// (a cached rule could belong to an earlier ban).
+    private var reason: String {
+        NoticeWording.banReason(rule: (notices?.banShown?.notice.rule ?? rule).flatMap(MessagesRule.title), basis: basis)
+    }
+
+    /// What the ban was for, from its Notices entry (a server with Notices only). Drawn or with its
+    /// acknowledgment owed alike: a failed acknowledgment changes nothing shown (review 122-3).
+    private var basis: ModerationNotice.Basis? { notices?.banShown?.notice.basis }
 }
 #endif

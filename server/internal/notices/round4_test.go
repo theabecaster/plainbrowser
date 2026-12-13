@@ -359,7 +359,7 @@ func TestAppealsReverseBucketOnlyForBans(t *testing.T) {
 	ana, ben := e.user("ana"), e.user("ben")
 	noBucket := func(args ...string) (string, error) {
 		var out bytes.Buffer
-		env := &ops.Env{Pool: e.app.Pool, Bucket: e.bucket, Clock: e.clock, Auth: e.app.Auth, Out: &out, Operator: "owner", Notices: e.mode,
+		env := &ops.Env{Pool: e.app.Pool, Bucket: e.bucket, Clock: e.clock, Auth: e.app.Auth, Out: &out, Operator: "owner",
 			ServerEnv: "prod", Version: "test", NoBucket: true}
 		err := env.Run(context.Background(), args)
 		return out.String(), err

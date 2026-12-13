@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 	"reflect"
 	"strings"
 	"testing"
@@ -90,6 +91,16 @@ func golden(t *testing.T, got, want map[string]any) {
 	var w map[string]any
 	if err := json.Unmarshal(b, &w); err != nil {
 		t.Fatal(err)
+	}
+	// A write's effects are their own tests' (dryrun_test.go): here only
+	// that a success has them.
+	if _, ok := w["effects"]; !ok && got["ok"] == true && got["log_id"] != nil {
+		if got["effects"] == nil || got["effects_digest"] == nil {
+			t.Fatalf("a write's success without its effects: %v", got)
+		}
+		got = maps.Clone(got)
+		delete(got, "effects")
+		delete(got, "effects_digest")
 	}
 	if !reflect.DeepEqual(got, w) {
 		g, _ := json.Marshal(got)
@@ -363,12 +374,11 @@ func TestWriteJSONOpsCancelAndLog(t *testing.T) {
 		"--expect-tells", "email,app,push"); m["changed"] != true {
 		t.Fatalf("matching expectations: %v", m)
 	}
-	// Notices off: no channel.
-	off := newEnvMode(t, "off")
-	bo := off.user("bo")
-	cc := off.post(bo, "x")
-	if m = off.opsJSON("comments", "hold", cc.String(), "--account", "@bo", "--json", "--op", off.tok("off"), "--expect-tells", "none"); len(m["tells"].([]any)) != 0 {
-		t.Fatalf("tells with notices off: %v", m)
+	// Notices are always on: --expect-tells none is refused and changes nothing.
+	f := e.post(ana, "still visible")
+	if m = e.opFails("wrong_tells", "comments", "hold", f.String(), "--account", "@ana", "--json", "--op", e.tok("none"), "--expect-tells", "none"); m["changed"] != false ||
+		e.state(f) != "visible" || e.count(`SELECT count(*) FROM mod_events WHERE comment_id = $1`, f) != 0 {
+		t.Fatalf("expect-tells none: %v", m)
 	}
 	// capabilities.
 	caps := decode(t, e.mustOps("capabilities", "--json"))

@@ -110,7 +110,7 @@ extension MessagesEngine {
     /// The account key that opens and seals the profile: this device's, and only while it is the
     /// key of the account's list as this device pinned it.
     func profileKey(_ account: ID16) -> AccountKey? {
-        guard let key = (try? config.secrets.accountKey(account)).flatMap({ $0 }) else { return nil }
+        guard let key = ownAccountKey(account) else { return nil }
         if let pinned = trust[account]?.head.list.accountKey, pinned != key.publicKey { return nil }
         return key
     }
@@ -132,10 +132,12 @@ extension MessagesEngine {
         }
         profileSyncing = true
         defer { profileSyncing = false }
-        repeat {
-            profileAgain = false
-            await syncProfileOnce()
-        } while profileAgain
+        await MessagesEngine.$batchEpoch.withValue(nil) {
+            repeat {
+                profileAgain = false
+                await syncProfileOnce()
+            } while profileAgain
+        }
     }
 
     private func syncProfileOnce() async {

@@ -84,9 +84,34 @@ final class ChatSendScrollTests: XCTestCase {
         field.typeText(text)
         attachState("state-before-send", app, field: field)
         app.buttons["chat.composer.send"].firstMatch.tap()
-        attachState("state-after-send", app, field: field)
-        let bubble = history.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
+        let bubble = history.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier == %@ AND label CONTAINS %@", "chat.bubble.own", text))
+            .firstMatch
         XCTAssertTrue(bubble.waitFor(timeout: 5), "its bubble is there")
+        // Someone writes every 1.5 s in this group and each arrival lifts the sent bubble a row,
+        // so its place is checked when the send has settled, before the next arrival can lift it
+        // off a short screen.
+        let settleDeadline = Date().addingTimeInterval(2)
+        var previousFrame = bubble.frame
+        while Date() < settleDeadline {
+            pause(0.15)
+            let currentFrame = bubble.frame
+            let settled = abs(currentFrame.minX - previousFrame.minX) <= 0.5
+                && abs(currentFrame.minY - previousFrame.minY) <= 0.5
+                && abs(currentFrame.width - previousFrame.width) <= 0.5
+                && abs(currentFrame.height - previousFrame.height) <= 0.5
+            if settled { break }
+            previousFrame = currentFrame
+        }
+        assertBubbleAboveComposer(bubble, in: history, above: field, label: text)
+        XCTAssertEqual(
+            history.descendants(matching: .any)
+                .matching(NSPredicate(format: "identifier == %@ AND label CONTAINS %@", "chat.bubble.own", text))
+                .count,
+            1,
+            "one bubble for the sent message, no copy left"
+        )
+        attachState("state-after-send", app, field: field)
         pause(0.8)
         shot("send-drag-sent", app)
         print("STATE matches: history frame=\(history.frame)")
@@ -121,7 +146,6 @@ final class ChatSendScrollTests: XCTestCase {
                 }
             }
         }
-        assertBubbleAboveComposer(bubble, in: history, above: field, label: text)
     }
 
     /// A still finger stops the rows where the eye sees them (Codex reviews on 120de01ff and

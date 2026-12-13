@@ -150,14 +150,18 @@ struct HostLabelDrawingTests {
         }
         let before = Dictionary(uniqueKeysWithValues: labels().map { (ObjectIdentifier($0), $0.drawCountForTest) })
         let loadsBefore = pill.hostRevealLoadsForTest
-        let revealLoadsBefore = Dictionary(uniqueKeysWithValues: visibleReveals(content).map { (ObjectIdentifier($0), $0.loadsForTest) })
+        let revealLoadsBefore = Dictionary(
+            uniqueKeysWithValues: content.subviews.compactMap { $0 as? HostReveal }.map { (ObjectIdentifier($0), $0.loadsForTest) }
+        )
         let newScale: CGFloat = startScale == 3 ? 2 : 3
         switch trait {
         case "text size": window.traitOverrides.preferredContentSizeCategory = .extraLarge
         case "bold text": window.traitOverrides.legibilityWeight = .bold
         case "dark": window.traitOverrides.userInterfaceStyle = .dark
         case "increased contrast": window.traitOverrides.accessibilityContrast = .high
-        case "tint": pill.setPrivate(true)
+        case "tint":
+            pill.isPrivateTint = true
+            pill.setPrivate(true)
         default: window.traitOverrides.displayScale = newScale
         }
         display()
@@ -166,10 +170,28 @@ struct HostLabelDrawingTests {
         try #require(pill.wideHostTailView != nil, "\(trait) (\(name)): the shared reveal disappeared after trait change")
         let crossoverAfter = try #require(pill.hostCrossoverForTest, "\(trait) (\(name)): crossover stopped after trait change")
         try #require(crossoverAfter > 0 && crossoverAfter < 1, "\(trait) (\(name)): crossover \(crossoverAfter) left mid-crossover")
-        if notSecure {
-            try #require(pill.restingHostDrawingView !== pill.hostLabelView, "\(trait) (\(name)): resting lead reveal disappeared after trait change")
+        if trait == "tint" {
+            #expect(pill.accessibilityLabel == "Private Address", "\(trait) (\(name)): pill did not enter private mode")
+            var expectedMark: NSTextAttachment?
+            pill.traitCollection.performAsCurrent {
+                expectedMark = AddressPill.privateMarkedForTest("example.com", onPage: false)
+                    .attribute(.attachment, at: 0, effectiveRange: nil) as? NSTextAttachment
+            }
+            let mark = try #require(expectedMark, "\(trait) (\(name)): could not build expected private mark")
+            let restingText = try #require(pill.restingHostText, "\(trait) (\(name)): resting host text missing")
+            let wideText = try #require(pill.wideHostView?.attributedText, "\(trait) (\(name)): wide host text missing")
+            #expect(restingText.string.hasPrefix("\u{FFFC} "), "\(trait) (\(name)): resting text missing private mark: \(restingText.string)")
+            #expect(restingText.attribute(.attachment, at: 0, effectiveRange: nil) is NSTextAttachment,
+                    "\(trait) (\(name)): resting text index 0 has no attachment")
+            #expect(wideText.string.hasPrefix("\u{FFFC} "), "\(trait) (\(name)): wide text missing private mark: \(wideText.string)")
+            #expect((wideText.attribute(.attachment, at: 0, effectiveRange: nil) as? NSTextAttachment) === mark,
+                    "\(trait) (\(name)): wide text index 0 is not the private mark attachment")
+        }
+        let expectsLeads = notSecure || pill.isPrivateTint
+        if expectsLeads {
+            try #require(pill.restingHostDrawingView !== pill.hostLabelView, "\(trait) (\(name)): resting lead reveal not shown after trait change")
             try #require(pill.smallHostDrawingView != nil && pill.smallHostDrawingView !== pill.wideHostView,
-                         "\(trait) (\(name)): small pill lead reveal disappeared after trait change")
+                         "\(trait) (\(name)): small pill lead reveal not shown after trait change")
         }
         var failing: [String] = []
         for label in labels() {
@@ -184,7 +206,7 @@ struct HostLabelDrawingTests {
             failing.append("the shared line at scale \(pill.hostRevealScaleForTest)")
         }
         let activeReveals = visibleReveals(content)
-        let expectedReveals = notSecure ? 3 : 1
+        let expectedReveals = expectsLeads ? 3 : 1
         if activeReveals.count != expectedReveals {
             failing.append("expected \(expectedReveals) visible reveals, found \(activeReveals.count)")
         }
@@ -202,7 +224,10 @@ struct HostLabelDrawingTests {
         let fresh = AddressPill(frame: CGRect(x: 100, y: 80, width: 226, height: ChromeGeometry.pillHeight))
         window.addSubview(fresh)
         defer { fresh.removeFromSuperview() }
-        if trait == "tint" { fresh.setPrivate(true) }
+        if trait == "tint" {
+            fresh.isPrivateTint = true
+            fresh.setPrivate(true)
+        }
         window.updateTraitsIfNeeded()
         fresh.display(url: url, notSecure: notSecure)
         fresh.setReload(.reload)
@@ -214,6 +239,15 @@ struct HostLabelDrawingTests {
         window.layoutIfNeeded()
         try #require(fresh.wideHostTailView != nil, "\(trait) (\(name)): fresh pill has no shared reveal mid-crossover")
         let freshContent = try #require(fresh.hostLabelView.superview)
+        if trait == "tint" {
+            #expect(fresh.accessibilityLabel == "Private Address", "\(trait) (\(name)): fresh pill did not enter private mode")
+            let freshResting = try #require(fresh.restingHostText, "\(trait) (\(name)): fresh resting host text missing")
+            let freshWide = try #require(fresh.wideHostView?.attributedText, "\(trait) (\(name)): fresh wide host text missing")
+            #expect(freshResting.string.hasPrefix("\u{FFFC} "), "\(trait) (\(name)): fresh resting text missing private mark: \(freshResting.string)")
+            #expect(freshWide.string.hasPrefix("\u{FFFC} "), "\(trait) (\(name)): fresh wide text missing private mark: \(freshWide.string)")
+        }
+        #expect(visibleReveals(freshContent).count == expectedReveals,
+                "\(trait) (\(name)): fresh pill had \(visibleReveals(freshContent).count) visible reveals, expected \(expectedReveals)")
         let renderScale = trait == "display scale" ? newScale : startScale
         let lightLetters = trait == "dark" || trait == "tint"
         let ours = Self.renderContent(content, scale: renderScale, lightLetters: lightLetters)

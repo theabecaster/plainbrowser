@@ -391,7 +391,7 @@ struct AddressPillCollapseTests {
     /// with its end within `content - hostInsetForTest` at `e == 1`). Nil where it holds.
     @MainActor
     private static func restMiss(
-        _ pill: AddressPill, _ renderer: Renderer, _ frame: UIImage, widening e: CGFloat, restingOrigin: CGFloat, scale: CGFloat = 3
+        _ pill: AddressPill, _ renderer: Renderer, _ frame: UIImage, widening e: CGFloat, restingOrigin: CGFloat, restingBaseline: CGFloat, scale: CGFloat = 3
     ) -> String? {
         guard e <= 0 || e >= 1 else { return "widening \(e): restMiss called mid-crossover" }
         let reveals = renderer.content.subviews.compactMap { $0 as? HostReveal }
@@ -413,18 +413,36 @@ struct AddressPillCollapseTests {
         if shown.count != 1 || shown.first !== alone {
             return "widening \(e): shows \(shown.count) labels, not the \(e >= 1 ? "small pill's" : "resting") one alone"
         }
+        let transform = alone.transform
+        let isIdentity = abs(transform.a - 1) < 0.000_1 && abs(transform.b) < 0.000_1 && abs(transform.c) < 0.000_1
+            && abs(transform.d - 1) < 0.000_1 && abs(transform.tx) < 0.000_1 && abs(transform.ty) < 0.000_1
+        let halfPixel = 0.5 / min(scale, max(alone.traitCollection.displayScale, 1)) + 0.001
+        let drawnBaseline = alone.center.y + transform.ty + transform.d * alone.drawnBaselineOffset
         if e >= 1 {
+            if !isIdentity {
+                return "widening \(e): small pill's host transform \(transform) is not identity"
+            }
             let content = renderer.content.bounds.width
-            let end = alone.frame.maxX - alone.transform.a * alone.drawnTrailingInset
+            let end = alone.frame.maxX - transform.a * alone.drawnTrailingInset
             if abs(alone.frame.midX - content / 2) >= 0.5 {
                 return "widening \(e): small pill's host midX \(alone.frame.midX) not centred in \(content)"
             }
             if end > content - pill.hostInsetForTest + 0.5 {
                 return "widening \(e): small pill's host end \(end) past \(content - pill.hostInsetForTest)"
             }
+            let expectedBaseline = renderer.content.bounds.midY + alone.drawnBaselineOffset
+            if abs(drawnBaseline - expectedBaseline) > halfPixel {
+                return "widening \(e): small pill's host baseline \(drawnBaseline) differs from spec \(expectedBaseline)"
+            }
         } else {
+            if !isIdentity {
+                return "widening \(e): resting host transform \(transform) is not identity"
+            }
             if abs(alone.frame.minX - restingOrigin) > 1 / scale + 0.001 {
                 return "widening \(e): resting host minX \(alone.frame.minX) differs from resting origin \(restingOrigin)"
+            }
+            if abs(drawnBaseline - restingBaseline) > halfPixel {
+                return "widening \(e): resting host baseline \(drawnBaseline) differs from resting baseline \(restingBaseline)"
             }
         }
         let miss = inkDifference(frame, renderer.render(.only(alone), scale: scale), in: renderer.content.bounds, most: true)
@@ -846,11 +864,12 @@ struct AddressPillCollapseTests {
         let renderer = Renderer(content: content)
         let measureScale = max(host.contentScaleFactor, 1)
         let restingOrigin = try Self.restingOrigin(of: host, in: renderer, scale: measureScale)
+        let restingBaseline = host.center.y + host.drawnBaselineOffset
         for scale: CGFloat in [3, 2] {
             // At widening 0 (before any widening): the resting label alone at the resting origin.
             pill.setCollapseOutset(0)
             content.window?.layoutIfNeeded()
-            #expect(Self.restMiss(pill, renderer, renderer.render(scale: scale), widening: 0, restingOrigin: restingOrigin, scale: scale) == nil,
+            #expect(Self.restMiss(pill, renderer, renderer.render(scale: scale), widening: 0, restingOrigin: restingOrigin, restingBaseline: restingBaseline, scale: scale) == nil,
                     "at widening 0, at \(scale)x")
             // Before the widening (none at all): the resting label alone.
             pill.setCollapseOutset(1, widening: 0, wideWidth: 560)
@@ -885,7 +904,7 @@ struct AddressPillCollapseTests {
                     continue
                 }
                 restsSeen.insert(crossover >= 1)
-                if let miss = Self.restMiss(pill, renderer, renderer.render(scale: scale), widening: e, restingOrigin: restingOrigin, scale: scale) {
+                if let miss = Self.restMiss(pill, renderer, renderer.render(scale: scale), widening: e, restingOrigin: restingOrigin, restingBaseline: restingBaseline, scale: scale) {
                     failing.append("e \(e): \(miss)")
                 }
             }
@@ -895,7 +914,7 @@ struct AddressPillCollapseTests {
         #expect(pill.hostSharedForTest, "the two drawings share a part")
         pill.setCollapseOutset(0)
         content.window?.layoutIfNeeded()
-        #expect(Self.restMiss(pill, renderer, renderer.render(scale: measureScale), widening: 0, restingOrigin: restingOrigin, scale: measureScale) == nil,
+        #expect(Self.restMiss(pill, renderer, renderer.render(scale: measureScale), widening: 0, restingOrigin: restingOrigin, restingBaseline: restingBaseline, scale: measureScale) == nil,
                 "after the widening")
     }
 
@@ -997,6 +1016,7 @@ struct AddressPillCollapseTests {
         let measureScale = max(screenScale, 1)
         // Independent resting origin measured from `.only(host)` at widening 0, before any widening.
         let restingOrigin = try Self.restingOrigin(of: host, in: renderer, scale: measureScale)
+        let restingBaseline = host.center.y + host.drawnBaselineOffset
         // Over the host's last 60 points (its end is shared): the drawings' ink, compared.
         func hostEnd() throws -> CGRect {
             let wide = try #require(pill.wideHostView)
@@ -1025,15 +1045,12 @@ struct AddressPillCollapseTests {
             // The resting glass before any widening (widening 0, outset 0).
             pill.setCollapseOutset(0)
             content.window?.layoutIfNeeded()
-            #expect(Self.restMiss(pill, renderer, renderer.render(scale: scale), widening: 0, restingOrigin: restingOrigin, scale: scale) == nil,
+            #expect(Self.restMiss(pill, renderer, renderer.render(scale: scale), widening: 0, restingOrigin: restingOrigin, restingBaseline: restingBaseline, scale: scale) == nil,
                     "the rest before widening, at \(scale)x")
             // The glass as the bar collapses, before any widening: the resting drawing alone.
             pill.setCollapseOutset(1, widening: 0, wideWidth: 560)
             content.window?.layoutIfNeeded()
             let zeroBefore = renderer.render(scale: scale)
-            let zeroEnd = host.center.x + host.bounds.width / 2 - host.drawnTrailingInset
-            let zeroBase = host.center.y + host.drawnBaselineOffset
-            let zeroLeadStart = host.frame.minX + (host.drawing.map { $0.fades ? 0 : $0.centredOrigin(in: host.bounds.width) } ?? 0)
             if scale == 3 { zeroBefore3x = zeroBefore }
             var checks: [String] = [], failing: [String] = []
             for (index, e) in (es + es.reversed().dropFirst()).enumerated() {
@@ -1043,7 +1060,7 @@ struct AddressPillCollapseTests {
                     Attachment.record(try #require(frame.pngData()), named: String(format: "%@-crossover-e%03d.png", name, Int((e * 100).rounded())))
                 }
                 if e >= 1 {
-                    let miss = Self.restMiss(pill, renderer, frame, widening: e, restingOrigin: restingOrigin, scale: scale)
+                    let miss = Self.restMiss(pill, renderer, frame, widening: e, restingOrigin: restingOrigin, restingBaseline: restingBaseline, scale: scale)
                     checks.append("e \(e): \(miss ?? "at rest, one label alone")")
                     if let miss { failing.append("e \(e): \(miss)") }
                     continue
@@ -1086,20 +1103,64 @@ struct AddressPillCollapseTests {
             // The ends: at widening 0 and widening 1, one specific label alone at its spec placement (`restMiss`).
             pill.setCollapseOutset(0)
             content.window?.layoutIfNeeded()
-            #expect(Self.restMiss(pill, renderer, renderer.render(scale: scale), widening: 0, restingOrigin: restingOrigin, scale: scale) == nil,
+            #expect(Self.restMiss(pill, renderer, renderer.render(scale: scale), widening: 0, restingOrigin: restingOrigin, restingBaseline: restingBaseline, scale: scale) == nil,
                     "the start rest, at \(scale)x")
             pill.setCollapseOutset(161, widening: 1, wideWidth: 560)
             let wide = try #require(pill.wideHostView as? HostLabel)
             // Over the glass as wide as it is now, the whole host inside it.
             let now = content.bounds
             #expect(wide.frame.minX >= now.minX - 0.5 && wide.frame.maxX <= now.maxX + 0.5, "the end's host inside the glass, at \(scale)x")
-            #expect(Self.restMiss(pill, renderer, renderer.render(scale: scale), widening: 1, restingOrigin: restingOrigin, scale: scale) == nil,
+            #expect(Self.restMiss(pill, renderer, renderer.render(scale: scale), widening: 1, restingOrigin: restingOrigin, restingBaseline: restingBaseline, scale: scale) == nil,
                     "the end, at \(scale)x")
-            // The handover into the crossover, its first frame: the shared drawing at the resting
-            // look, the small pill's letters scaled down to the resting size, on the resting
-            // letters. A scaled bitmap, a touch softer: closer to the resting drawing (both
-            // `.only(host)` and `zeroBefore` shifted by the spec's travel) than either moved a
-            // pixel any way (0.011 against 0.021 at 3x).
+            // Endpoint-only mutation: translating the shown label down 2 pt only at e = 1 must fail restMiss.
+            let savedWideTransform = wide.transform
+            let savedWideCenter = wide.center
+            wide.transform = savedWideTransform.concatenating(CGAffineTransform(translationX: 0, y: 2))
+            let badEndTransform = Self.restMiss(
+                pill, renderer, renderer.render(scale: scale), widening: 1,
+                restingOrigin: restingOrigin, restingBaseline: restingBaseline, scale: scale
+            )
+            wide.transform = savedWideTransform
+            #expect(badEndTransform != nil, "restMiss passed a 2 pt downward transform translation at e = 1, at \(scale)x")
+            wide.center.y = savedWideCenter.y + 2
+            let badEndCenter = Self.restMiss(
+                pill, renderer, renderer.render(scale: scale), widening: 1,
+                restingOrigin: restingOrigin, restingBaseline: restingBaseline, scale: scale
+            )
+            wide.center = savedWideCenter
+            #expect(badEndCenter != nil, "restMiss passed a 2 pt downward center translation at e = 1, at \(scale)x")
+            // The handover into the crossover, its first frame: start from collapsed rest
+            // (widening 0), render it there and capture all resting geometry before stepping to
+            // the first positive widening, so the shared drawing is checked from collapsed rest
+            // to 0.002 and the expected displacement never reads post-step label state.
+            pill.setCollapseOutset(1, widening: 0, wideWidth: 560)
+            content.window?.layoutIfNeeded()
+            let zeroBeforeStep = renderer.render(scale: scale)
+            let restCenter0 = host.center
+            let restWidth0 = host.bounds.width
+            let restHalf0 = restWidth0 / 2 - host.drawnTrailingInset
+            let restEnd0 = restCenter0.x + restHalf0
+            let restBaseOffset0 = host.drawnBaselineOffset
+            let restBase0 = restCenter0.y + restBaseOffset0
+            let restGlassWidth0 = content.bounds.width
+            let restScale0 = host.fit?.scale ?? 1
+            let restDrawing0 = host.drawing
+            let restLength0 = host.attributedText?.length ?? 0
+            let restLeadStart0 = restCenter0.x - restWidth0 / 2
+                + (restDrawing0.map { $0.fades ? 0 : $0.centredOrigin(in: restWidth0) } ?? 0)
+            let restInset0 = pill.hostInsetForTest
+            let restHostStart0 = restLength0 - (host.hostLength ?? 0)
+            let restLeadWidthAtHostStart0: CGFloat
+            if let restDrawing0 {
+                if restDrawing0.fades {
+                    restLeadWidthAtHostStart0 = restDrawing0.leadWidth
+                } else {
+                    let s = restDrawing0.centredOrigin(in: restWidth0)
+                    restLeadWidthAtHostStart0 = max(0, (host.caretX(restHostStart0) ?? s) - s)
+                }
+            } else {
+                restLeadWidthAtHostStart0 = 0
+            }
             var first: CGFloat?
             for e in stride(from: CGFloat(0.002), to: 1, by: 0.002) {
                 pill.setCollapseOutset(1 + e * 160, widening: e, wideWidth: 560)
@@ -1109,8 +1170,66 @@ struct AddressPillCollapseTests {
             let frameBounds = content.bounds
             let start = renderer.render(scale: scale), rest = renderer.render(.only(host), scale: scale)
             let check = try #require(HostCheck(pill: pill, renderer: renderer, frame: start, widening: e, restingOrigin: restingOrigin, scale: scale))
-            let expectedHost = Self.shifted(zeroBefore, by: check.end - zeroEnd, y: check.base - zeroBase, in: frameBounds)
-            let expectedBefore = Self.shifted(zeroBefore, by: check.leadStart - zeroLeadStart, y: check.base - zeroBase, in: frameBounds)
+            let wideAtStep = try #require(pill.wideHostView as? HostLabel)
+            // Expected displacement computed only from values captured at widening 0 before the
+            // step (and the wide label's own untransformed layout), never from post-step `host.center`.
+            func expectedStepReferences() throws -> (host: UIImage, before: UIImage) {
+                let glass = restGlassWidth0 + 2 * (e * 160)
+                let restCenterX: CGFloat
+                if abs(restCenter0.x - restGlassWidth0 / 2) <= 0.5 {
+                    restCenterX = glass / 2
+                } else if restCenter0.x > restGlassWidth0 / 2 {
+                    restCenterX = max(glass / 2, restCenter0.x)
+                } else {
+                    restCenterX = min(glass / 2, restCenter0.x + (glass - restGlassWidth0))
+                }
+                let wideHalf = wideAtStep.bounds.width / 2 - wideAtStep.drawnTrailingInset
+                let restEnd = restCenterX + restHalf0
+                let wideEnd = glass / 2 + wideHalf
+                let specEnd = min(restEnd + (wideEnd - restEnd) * e, glass - restInset0)
+                let specBase = restBase0 + (wideAtStep.drawnBaselineOffset - restBaseOffset0) * e
+                let wideScale = wideAtStep.fit?.scale ?? 1
+                let size = restScale0 + (wideScale - restScale0) * e
+                let restScaleNow = size / restScale0
+                let wideScaleNow = size / wideScale
+                let wideLength = wideAtStep.attributedText?.length ?? 0
+                let restIndex = restLength0 - (wideLength - check.index)
+                let restLeadWidth: CGFloat
+                if let restDrawing0 {
+                    if restDrawing0.fades {
+                        restLeadWidth = restDrawing0.leadWidth
+                    } else if restIndex == restHostStart0 {
+                        restLeadWidth = restLeadWidthAtHostStart0
+                    } else {
+                        let s = restDrawing0.centredOrigin(in: restWidth0)
+                        restLeadWidth = max(0, (host.caretX(restIndex) ?? s) - s)
+                    }
+                } else {
+                    restLeadWidth = 0
+                }
+                let wideLeadWidth: CGFloat
+                if let wideFit = wideAtStep.drawing {
+                    if wideFit.fades {
+                        wideLeadWidth = wideFit.leadWidth
+                    } else {
+                        let s = wideFit.centredOrigin(in: wideAtStep.bounds.width)
+                        wideLeadWidth = max(0, (wideAtStep.caretX(check.index) ?? s) - s)
+                    }
+                } else {
+                    wideLeadWidth = 0
+                }
+                let edge = restingOrigin + (restInset0 - restingOrigin) * e
+                let leadWidth = restScaleNow * restLeadWidth * (1 - e) + wideScaleNow * wideLeadWidth * e
+                let wideCaret = try #require(wideAtStep.caretX(check.index))
+                let widePlacedTx = specEnd - (glass / 2 + wideScaleNow * wideHalf)
+                let hostOnGlass = glass / 2 + widePlacedTx + wideScaleNow * (wideCaret - wideAtStep.bounds.width / 2)
+                let specLeadStart = max(edge, hostOnGlass - leadWidth)
+                return (
+                    Self.shifted(zeroBeforeStep, by: specEnd - restEnd0, y: specBase - restBase0, in: frameBounds),
+                    Self.shifted(zeroBeforeStep, by: specLeadStart - restLeadStart0, y: specBase - restBase0, in: frameBounds)
+                )
+            }
+            let (expectedHost, expectedBefore) = try expectedStepReferences()
             var beforeNote = ""
             // Before the shared host the resting drawing itself (its lead, drawn by its stand-in).
             // (Nothing lies before a host shared from its first letter.)
@@ -1183,12 +1302,60 @@ struct AddressPillCollapseTests {
             #expect(moved.allSatisfy { soft < $0 }, "the crossover's first frame, at \(scale)x: \(soft) against a pixel off \(moved)")
             #expect(zeroMoved.allSatisfy { vsZero < $0 },
                     "the crossover's first frame vs shifted zeroBefore, at \(scale)x: \(vsZero) against a pixel off \(zeroMoved)")
+            // Localized check: over the first shared glyph's columns (from check.start to the next
+            // 6 pt), the max-pixel difference against the registered rest must stay within the
+            // one-pixel-move rule computed over that small region.
+            let firstGlyph = CGRect(x: check.start, y: 0, width: min(6, max(0, end - check.start)), height: frameBounds.height)
+            let localMax = Self.inkDifference(start, expectedHost, in: firstGlyph, most: true)
+            let localMoved = [(1, 0), (-1, 0), (0, 1), (0, -1)].map {
+                Self.inkDifference(expectedHost, expectedHost, in: firstGlyph, shift: $0, most: true)
+            }
+            #expect(localMoved.allSatisfy { localMax < $0 },
+                    "the first shared glyph vs shifted zeroBefore, at \(scale)x: \(localMax) against a pixel off \(localMoved)")
+            // Mutation (b): erasing the first shared glyph must fail the localized check.
+            let eraseFormat = UIGraphicsImageRendererFormat()
+            eraseFormat.scale = scale
+            let eraseRect = CGRect(
+                x: floor(firstGlyph.minX * scale) / scale, y: 0,
+                width: ceil(firstGlyph.maxX * scale) / scale - floor(firstGlyph.minX * scale) / scale,
+                height: frameBounds.height
+            )
+            let erasedFirstGlyph = UIGraphicsImageRenderer(bounds: frameBounds, format: eraseFormat).image { context in
+                start.draw(at: .zero)
+                UIColor.white.setFill()
+                context.fill(eraseRect)
+            }
+            let erasedMax = Self.inkDifference(erasedFirstGlyph, expectedHost, in: firstGlyph, most: true, blankAllowed: true)
+            #expect(!localMoved.allSatisfy { erasedMax < $0 },
+                    "the localized first-glyph check passed an erased first shared glyph at \(scale)x: \(erasedMax) vs \(localMoved)")
             // Mutation: translating both the resting label and every reveal by 1 pt together must fail vs zeroBefore.
             let reveals = content.subviews.filter { $0 is HostReveal }
             let shiftedBoth = renderer.render(.moved([host] + reveals, x: 1, y: 0), scale: scale)
             let badVsZero = Self.inkDifference(shiftedBoth, expectedHost, in: region)
             #expect(!zeroMoved.allSatisfy { badVsZero < $0 },
                     "the first-frame zeroBefore check passed a common 1 pt shift of host and reveals at \(scale)x: \(badVsZero) vs \(zeroMoved)")
+            // Mutation (a): moving hostLabel.center and every reveal down 1 pt BEFORE building the
+            // step's reference must fail (expectedHost must not move with post-step host.center.y).
+            let savedHostCenter = host.center
+            let savedRevealCenters = reveals.map(\.center)
+            let mutatedExpectedHost: UIImage
+            let droppedFrame: UIImage
+            do {
+                defer {
+                    host.center = savedHostCenter
+                    for (reveal, center) in zip(reveals, savedRevealCenters) { reveal.center = center }
+                }
+                host.center.y = savedHostCenter.y + 1
+                for reveal in reveals { reveal.center.y += 1 }
+                (mutatedExpectedHost, _) = try expectedStepReferences()
+                droppedFrame = renderer.render(scale: scale)
+            }
+            let badVerticalVsZero = Self.inkDifference(droppedFrame, mutatedExpectedHost, in: region)
+            let mutatedZeroMoved = [(1, 0), (-1, 0), (0, 1), (0, -1)].map {
+                Self.inkDifference(mutatedExpectedHost, mutatedExpectedHost, in: region, shift: $0)
+            }
+            #expect(!mutatedZeroMoved.allSatisfy { badVerticalVsZero < $0 },
+                    "the first-frame zeroBefore check passed host.center and every reveal moved down 1 pt at \(scale)x: \(badVerticalVsZero) vs \(mutatedZeroMoved)")
             // Mutation at a narrow fade (fade < 6 pt), at both 3x and 2x: good holds, every fault fails holds().
             if pill.restingHostFades {
                 let wideLabel = try #require(pill.wideHostView as? HostLabel)
@@ -1648,17 +1815,27 @@ struct AddressPillCollapseTests {
         pill.layoutIfNeeded()
         try #require(pill.restingHostFades, "the narrowed rest fades the host")
         try #require(pill.wideHostView != nil, "narrowing under full collapse starts the crossover")
-        var loadsBefore = 0
+        // Capture the load count after the narrowed pill finishes layout and display at e = 1:
+        // `applyHostWidening` prepares `hostReveal` at full collapse, so it must already be > 0
+        // and stay unchanged after every later expansion frame.
+        pill.setCollapseOutset(161, widening: 1, wideWidth: 560)
+        pill.layoutIfNeeded()
+        _ = renderer.render(scale: scale)
+        let loadsBefore = pill.hostRevealLoadsForTest
+        try #require(loadsBefore > 0, "the host reveal was not loaded at full collapse (e = 1)")
         var failing: [String] = []
         for step in stride(from: 49, through: 0, by: -1) {
             let e = CGFloat(step) / 50
             pill.setCollapseOutset(step == 0 ? 1 : 1 + e * 160, widening: e, wideWidth: 560)
             if step == 0 {
                 pill.layoutIfNeeded()
+                #expect(pill.hostRevealLoadsForTest == loadsBefore,
+                        "hostReveal reloaded at e = 0: \(pill.hostRevealLoadsForTest - loadsBefore) extra loads (from \(loadsBefore) to \(pill.hostRevealLoadsForTest))")
                 continue
             }
             let frame = renderer.render(scale: scale)
-            if step == 49 { loadsBefore = pill.hostRevealLoadsForTest }
+            #expect(pill.hostRevealLoadsForTest == loadsBefore,
+                    "hostReveal reloaded at e = \(e): \(pill.hostRevealLoadsForTest - loadsBefore) extra loads (from \(loadsBefore) to \(pill.hostRevealLoadsForTest))")
             guard let check = HostCheck(pill: pill, renderer: renderer, frame: frame, widening: e, restingOrigin: expectedRest, scale: scale) else {
                 failing.append("e \(e): HostCheck nil")
                 continue
@@ -1670,7 +1847,6 @@ struct AddressPillCollapseTests {
         }
         let measuredRest = try Self.restingOrigin(of: host, in: renderer, scale: scale)
         #expect(abs(measuredRest - expectedRest) <= 1 / scale, "measured rest \(measuredRest) vs \(expectedRest)")
-        #expect(loadsBefore > 0, "the host reveal never loaded")
         #expect(pill.hostRevealLoadsForTest == loadsBefore,
                 "hostReveal reloaded during expansion: \(pill.hostRevealLoadsForTest - loadsBefore) extra loads (from \(loadsBefore) to \(pill.hostRevealLoadsForTest))")
         #expect(failing.isEmpty, "interior frames failed HostCheck on cold-start expansion: \(failing)")
@@ -1821,6 +1997,80 @@ struct AddressPillCollapseTests {
                 "at \(e): frame ink span \(frameSpan) covered less than 90% of query width \(querySpan)")
         #expect(frameSpan >= 0.9 * wideSpan,
                 "at \(e): frame ink span \(frameSpan) covered less than 90% of wide drawing width \(wideSpan)")
+        // Compare the query's region column by column against the small pill's label drawn alone
+        // at its own transform (`.placed`), excluding the private prefix's columns.
+        let crossover = try #require(pill.hostCrossoverForTest)
+        let fallbackAlpha = Double(min(1, 2 * crossover))
+        #expect(abs(wide.alpha - CGFloat(fallbackAlpha)) < 0.000_1,
+                "at \(e): wide alpha \(wide.alpha) differed from fallback spec \(fallbackAlpha)")
+        let wideText = try #require(wide.attributedText)
+        let hostLength = try #require(wide.hostLength)
+        let prefixLength = wideText.length - hostLength
+        try #require(prefixLength > 0, "at \(e): private Hebrew search missing private prefix")
+        try #require(wide.drawing != nil, "at \(e): wide host label has no drawing")
+        let queryRef = renderer.render(
+            .placed(wide, center: wide.center, transform: wide.transform, part: .from(prefixLength), plain: false),
+            scale: scale
+        )
+        let refPixels = Self.gray(queryRef)
+        let refW = queryRef.cgImage!.width, refH = queryRef.cgImage!.height
+        let firstQueryPx = try #require(Self.firstInkedColumn(queryRef), "at \(e): query reference rendered no ink")
+        let lastQueryPx = try #require(
+            (0..<refW).reversed().first { px in (0..<refH).contains { py in 1 - Double(refPixels[py * refW + px]) / 255 > Self.inked } },
+            "at \(e): query reference had no last inked column"
+        )
+        let firstWidePx = try #require(Self.firstInkedColumn(wideAlone), "at \(e): wideAlone rendered no ink")
+        try #require(firstQueryPx > firstWidePx,
+                     "at \(e): query reference did not exclude private prefix (\(firstQueryPx) <= \(firstWidePx))")
+        try #require(Self.inkedSpan(queryRef) >= 0.9 * querySpan,
+                     "at \(e): query reference span \(Self.inkedSpan(queryRef)) covered less than 90% of query width \(querySpan)")
+        func queryBandMisses(in candidate: UIImage) -> (checked: Int, missing: [String]) {
+            let gotPixels = Self.gray(candidate)
+            let bandPx = max(1, Int((2 * scale).rounded()))
+            var checked = 0
+            var missing: [String] = []
+            var x = firstQueryPx
+            while x <= lastQueryPx {
+                let xEnd = min(lastQueryPx + 1, x + bandPx)
+                var refInk = 0.0, gotInk = 0.0
+                for px in x..<xEnd {
+                    for py in 0..<refH {
+                        let idx = py * refW + px
+                        refInk = max(refInk, 1 - Double(refPixels[idx]) / 255)
+                        gotInk = max(gotInk, 1 - Double(gotPixels[idx]) / 255)
+                    }
+                }
+                if refInk > Self.inked {
+                    checked += 1
+                    let required = fallbackAlpha * 0.5 * refInk
+                    if gotInk < required {
+                        missing.append(String(format: "x %.1f..%.1f: got %.3f < %.3f (ref %.3f, alpha %.2f)",
+                                              CGFloat(x) / scale, CGFloat(xEnd) / scale, gotInk, required, refInk, fallbackAlpha))
+                    }
+                }
+                x = xEnd
+            }
+            return (checked, missing)
+        }
+        let bands = queryBandMisses(in: frame)
+        try #require(bands.checked >= 20, "at \(e): too few inked 2-pt query bands checked (\(bands.checked))")
+        #expect(bands.missing.isEmpty,
+                "at \(e): Hebrew query missing ink in \(bands.missing.count) of \(bands.checked) 2-pt bands: \(bands.missing.prefix(5))")
+        // Mutation: whiting out the middle third of the query in the frame must fail.
+        let queryMinX = CGFloat(firstQueryPx) / scale
+        let queryMaxX = CGFloat(lastQueryPx + 1) / scale
+        let queryWidth = queryMaxX - queryMinX
+        let middleThird = CGRect(x: queryMinX + queryWidth / 3, y: 0, width: queryWidth / 3, height: content.bounds.height)
+        let frameFormat = UIGraphicsImageRendererFormat()
+        frameFormat.scale = scale
+        let whitedOut = UIGraphicsImageRenderer(bounds: content.bounds, format: frameFormat).image { context in
+            frame.draw(at: .zero)
+            UIColor.white.setFill()
+            context.fill(middleThird)
+        }
+        let mutatedBands = queryBandMisses(in: whitedOut)
+        #expect(!mutatedBands.missing.isEmpty,
+                "at \(e): column-band check passed a frame with the middle third of the Hebrew query whited out")
     }
 
     /// The widened glass takes taps anywhere on it, and VoiceOver sees it whole.

@@ -104,7 +104,33 @@ struct AddressPillPrivateFitTests {
             for e: CGFloat in [0.2, 0.5, 1] {
                 pill.setCollapseOutset(240 * e, widening: e, wideWidth: 706)
             }
+            // Search words never share (they return before halving and cross over whole).
+            #expect(pill.hostShareComparisonsForTest == 0, "\(pill.hostShareComparisonsForTest) comparisons for search words (private: \(isPrivate))")
+            #expect(!pill.hostSharedForTest, "search words must not share (private: \(isPrivate))")
+        }
+        // A share-eligible fixture: a very long (~3,000-character) LTR host with a lead exercises
+        // the halving algorithm (> 0 comparisons) and stays within the logarithmic bound.
+        let longHost = String(repeating: "subdomain-label-segment-0123456789.", count: 86) + "example.com"
+        try #require(longHost.count >= 3000)
+        let longURL = try #require(URL(string: "http://\(longHost)/"))
+        for isPrivate in [true, false] {
+            let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 266, height: 200))
+            let pill = AddressPill(frame: CGRect(x: 20, y: 80, width: 226, height: ChromeGeometry.pillHeight))
+            window.addSubview(pill)
+            pill.isPrivateTint = isPrivate
+            pill.setPrivate(isPrivate)
+            pill.fitsNarrowRow = true
+            pill.display(url: longURL, notSecure: true)
+            pill.setReload(.reload)
+            pill.setNeedsLayout()
+            pill.layoutIfNeeded()
+            pill.setCollapse(1)
+            for e: CGFloat in [0.2, 0.5, 1] {
+                pill.setCollapseOutset(240 * e, widening: e, wideWidth: 706)
+            }
             // Halving over 3,000 characters: at most a dozen comparisons per widening's width.
+            #expect(pill.hostSharedForTest, "the long LTR host did not share (private: \(isPrivate))")
+            #expect(pill.hostShareComparisonsForTest > 0, "the long LTR host ran zero share comparisons (private: \(isPrivate))")
             #expect(pill.hostShareComparisonsForTest <= 3 * 13, "\(pill.hostShareComparisonsForTest) comparisons (private: \(isPrivate))")
         }
     }

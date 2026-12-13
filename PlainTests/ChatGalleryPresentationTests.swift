@@ -1424,6 +1424,8 @@ final class ChatGalleryPresentationTests: XCTestCase {
             XCTAssertFalse(presentInsideAnimation, "viewer presentation never runs inside an active UIView animation block")
             XCTAssertTrue(snapshotHadPinAtPresent, "dataSource snapshot already applied the pin move before presenting the viewer")
             XCTAssertEqual(controller.wholeListPassesForTest, passesBefore)
+            let deferredOpenLag = try XCTUnwrap(controller.deferredOpenLagForTest, "deferred viewer open ran on the next main turn")
+            XCTAssertLessThanOrEqual(deferredOpenLag, Duration.milliseconds(17), "deferred viewer open lag \(deferredOpenLag) stays within one frame")
         }
     }
 

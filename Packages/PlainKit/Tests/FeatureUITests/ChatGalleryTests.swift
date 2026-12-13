@@ -1198,7 +1198,10 @@ import UIKit
             #expect(!applies.isEmpty)
             let worstHold = holds.max() ?? .zero
             let worstApply = applies.max() ?? .zero
-            let worstHoldCPU = holdsCPU.max() ?? .zero
+            var worstHoldCPU = holdsCPU.max() ?? .zero
+            if let deferredOpenCPU = controller.deferredOpenCPUForTest {
+                worstHoldCPU = max(worstHoldCPU, deferredOpenCPU)
+            }
             let worstApplyCPU = appliesCPU.max() ?? .zero
             print("gallery 3000 list (seed \(seed)): \(bySection.count) section-by-section applies, worst \(bySection.max() ?? .zero); whole-list applies \(listApplies.filter { !$0.bySection }.map(\.cost))")
             print("gallery 3000 gate (seed \(seed)): \(holds.count) held actions, worst hold CPU \(worstHoldCPU) (wall \(worstHold)); \(applies.count) landings (\(controller.pinMovesAppliedForTest) pin moves) over \(listed.count) items, worst landing CPU \(worstApplyCPU) (wall \(worstApply))")
@@ -1458,7 +1461,10 @@ import UIKit
             #expect(controller.pinMoveCPUForTest.count == controller.pinMovesAppliedForTest, "every applied pin move recorded a CPU sample")
             #expect(controller.pinMovesDiscardedForTest == 0)
             #expect(!holdsCPU.isEmpty && !appliesCPU.isEmpty)
-            let worstHoldCPU = holdsCPU.max() ?? .zero
+            var worstHoldCPU = holdsCPU.max() ?? .zero
+            if let deferredOpenCPU = controller.deferredOpenCPUForTest {
+                worstHoldCPU = max(worstHoldCPU, deferredOpenCPU)
+            }
             let worstApplyCPU = appliesCPU.max() ?? .zero
             print("gallery 3000 hide-media bridge: \(holdsCPU.count) holds (worst CPU \(worstHoldCPU)); \(appliesCPU.count) landings (worst CPU \(worstApplyCPU)) over \(conversation.hiddenVisit.mediaElsewhere.count) tracked media")
             printLandingPhases(controller, from: listAppliesStart)
@@ -2489,6 +2495,177 @@ import UIKit
             #expect(ax5.maxHeaderNeeded > 36, "AX5 header (\(ax5.maxHeaderNeeded)) exceeds old 36 pt estimate")
             #expect(ax5.maxHeaderNeeded > large.maxHeaderNeeded, "AX5 header (\(ax5.maxHeaderNeeded)) taller than .large (\(large.maxHeaderNeeded))")
             #expect(ax5.emptyNeeded > large.emptyNeeded, "AX5 empty state (\(ax5.emptyNeeded)) taller than .large (\(large.emptyNeeded))")
+        }
+    }
+
+    /// Off-screen sections (such as new trailing months far below the fold) apply without diff
+    /// animation even on an animated landing, while a change to a visible month keeps animation.
+    @MainActor @Test func anOffScreenSectionAppliesWithoutAnimationAndAnOnScreenOneWithIt() async throws {
+        let model = MessagesFixtureModel(.media)
+        let chat = MessagesFixtureModel.MediaConversation.photos
+        await model.picturesWritten()
+        model.setHidesMedia(false, for: chat)
+        model.update(chat) { $0.hiddenMessageIDs = [] }
+        let sampleFile = try #require(model.messages(in: chat).lazy.flatMap(\.media).compactMap(\.file).first)
+
+        // Build 8 months of ready photos (3 months per page at galleryPageSize = 120, oldest to
+        // newest): page 1 loads Oct/Sep/Aug (Oct visible at top, Aug > 2,000 pt below the fold);
+        // page 2 brings Jul/Jun/May as new trailing months; page 3 brings Apr/Mar.
+        let calendar = Calendar.current
+        let perMonth = max(32, (MessagesFixtureModel.galleryPageSize + 2) / 3)
+        let monthNumbers = [3, 4, 5, 6, 7, 8, 9, 10]
+        var messages = [ChatMessage]()
+        messages.reserveCapacity(monthNumbers.count * perMonth)
+        for monthNumber in monthNumbers {
+            let start = try #require(calendar.date(from: DateComponents(year: 2026, month: monthNumber, day: 2, hour: 0)))
+            for offset in 0..<perMonth {
+                let id = UUID()
+                let date = start.addingTimeInterval(TimeInterval(offset * 3_600))
+                var message = ChatMessage(id: id, sender: model.me, isOwn: true, text: "", date: date, canUnsend: true)
+                message.media = [ChatMedia(id: "\(id.uuidString)/0", index: 0, kind: .photo, aspect: 1, file: sampleFile, state: .ready)]
+                messages.append(message)
+            }
+        }
+        model.replaceHistory(messages, in: chat)
+
+        let oct = ChatGalleryRules.Month(year: 2026, month: 10)
+        let aug = ChatGalleryRules.Month(year: 2026, month: 8)
+        let jul = ChatGalleryRules.Month(year: 2026, month: 7)
+        let jun = ChatGalleryRules.Month(year: 2026, month: 6)
+        let may = ChatGalleryRules.Month(year: 2026, month: 5)
+        let apr = ChatGalleryRules.Month(year: 2026, month: 4)
+        let mar = ChatGalleryRules.Month(year: 2026, month: 3)
+        let clockNow = try #require(calendar.date(from: DateComponents(year: 2026, month: 10, day: 28, hour: 12)))
+
+        let host = StubHost()
+        host.hidesMedia = false
+        try await withEmbeddedInfo(model, chat, host: host, now: { clockNow }) { controller, _ in
+            defer { model.holdsGalleryReads = false }
+            let list = controller.collectionView!
+            try await until(controller, "first page settles", each: {
+                controller.view.layoutIfNeeded()
+                list.layoutIfNeeded()
+            }) {
+                !controller.readingForTest && controller.pageReadsForTest == 0
+                    && controller.sectionIdentifiersForTest.contains(.month(.media, oct))
+                    && controller.sectionIdentifiersForTest.contains(.month(.media, aug))
+            }
+            try #require(!controller.tabAtEndForTest, "more pages remain below the fold")
+            try #require(!controller.sectionIdentifiersForTest.contains(.month(.media, jul)))
+            try #require(!controller.sectionIdentifiersForTest.contains(.month(.media, jun)))
+            try #require(!controller.sectionIdentifiersForTest.contains(.month(.media, may)))
+
+            // Start page 2 while holding reads, scroll back to the top so the list's end (August)
+            // is far below the fold, and mark the tab stale with a change in August so the page
+            // landing applies through `refresh` (`animated: true`).
+            model.holdsGalleryReads = true
+            try await until(controller, "page 2 read starts", each: {
+                controller.view.layoutIfNeeded()
+                list.layoutIfNeeded()
+                list.contentOffset.y = max(0, list.contentSize.height - list.bounds.height)
+                list.layoutIfNeeded()
+            }) {
+                controller.pageReadsForTest > 0
+            }
+            list.contentOffset.y = 0
+            controller.view.layoutIfNeeded()
+            list.layoutIfNeeded()
+
+            let augIndex = try #require(controller.sectionIdentifiersForTest.firstIndex(of: .month(.media, aug)))
+            let augHasVisibleItem = list.indexPathsForVisibleItems.contains { $0.section == augIndex }
+            let augHasVisibleHeader = list.indexPathsForVisibleSupplementaryElements(
+                ofKind: UICollectionView.elementKindSectionHeader
+            ).contains { $0.section == augIndex }
+            try #require(!augHasVisibleItem && !augHasVisibleHeader, "last loaded month starts off screen")
+
+            let augCandidate = controller.listedForTest.first { ChatGalleryRules.month(of: $0.date) == aug && !$0.isPinned }
+            let augItem = try #require(augCandidate)
+            model.setGalleryPinned(true, item: augItem, in: chat)
+            try await until(controller, "controller marks tab stale while page 2 is held") {
+                !controller.changeUnreadForTest
+            }
+
+            let appliesBeforePage = controller.sectionAppliesForTest.count
+            model.holdsGalleryReads = false
+            try await until(controller, "page 2 new trailing months land", each: {
+                controller.view.layoutIfNeeded()
+                list.layoutIfNeeded()
+            }) {
+                !controller.readingForTest && controller.pageReadsForTest == 0
+                    && controller.sectionIdentifiersForTest.contains(.month(.media, jul))
+                    && controller.sectionIdentifiersForTest.contains(.month(.media, jun))
+                    && controller.sectionIdentifiersForTest.contains(.month(.media, may))
+            }
+
+            let pageApplies = Array(controller.sectionAppliesForTest.dropFirst(appliesBeforePage))
+            for month in [jul, jun, may] {
+                let entries = pageApplies.filter { $0.0 == .month(.media, month) }
+                let allUnanimated = entries.allSatisfy { !$0.1 }
+                #expect(!entries.isEmpty, "new trailing month \(month) applied via section step")
+                #expect(allUnanimated, "off-screen new month \(month) applied without animation")
+            }
+            let augEntries = pageApplies.filter { $0.0 == .month(.media, aug) }
+            let augUnanimated = augEntries.allSatisfy { !$0.1 }
+            #expect(!augEntries.isEmpty, "off-screen existing month applied via section step")
+            #expect(augUnanimated, "off-screen existing month applied without animation")
+
+            // A plain (non-stale) page landing whose new trailing months sit far below the fold
+            // also applies without animation.
+            model.holdsGalleryReads = true
+            try await until(controller, "page 3 read starts", each: {
+                controller.view.layoutIfNeeded()
+                list.layoutIfNeeded()
+                list.contentOffset.y = max(0, list.contentSize.height - list.bounds.height)
+                list.layoutIfNeeded()
+            }) {
+                controller.pageReadsForTest > 0
+            }
+            list.contentOffset.y = 0
+            controller.view.layoutIfNeeded()
+            list.layoutIfNeeded()
+
+            let appliesBeforePlainPage = controller.sectionAppliesForTest.count
+            model.holdsGalleryReads = false
+            try await until(controller, "page 3 new trailing months land", each: {
+                controller.view.layoutIfNeeded()
+                list.layoutIfNeeded()
+            }) {
+                !controller.readingForTest && controller.pageReadsForTest == 0
+                    && controller.sectionIdentifiersForTest.contains(.month(.media, apr))
+                    && controller.sectionIdentifiersForTest.contains(.month(.media, mar))
+            }
+
+            let plainPageApplies = Array(controller.sectionAppliesForTest.dropFirst(appliesBeforePlainPage))
+            for month in [apr, mar] {
+                let entries = plainPageApplies.filter { $0.0 == .month(.media, month) }
+                let allUnanimated = entries.allSatisfy { !$0.1 }
+                #expect(!entries.isEmpty, "plain page new month \(month) applied via section step")
+                #expect(allUnanimated, "plain page off-screen new month \(month) applied without animation")
+            }
+
+            // A change to a visible month at the top of the screen still applies with animation.
+            list.contentOffset.y = 0
+            controller.view.layoutIfNeeded()
+            list.layoutIfNeeded()
+            let octCandidate = controller.listedForTest.first {
+                ChatGalleryRules.month(of: $0.date) == oct && !$0.isPinned && controller.cellForTest($0.id) != nil
+            }
+            let octItem = try #require(octCandidate, "visible month has an unpinned on-screen tile")
+            let appliesBeforeVisible = controller.sectionAppliesForTest.count
+            model.setGalleryPinned(true, item: octItem, in: chat)
+            try await until(controller, "visible month change lands", each: {
+                controller.view.layoutIfNeeded()
+                list.layoutIfNeeded()
+            }) {
+                !controller.readingForTest
+                    && controller.listedForTest.contains { $0.id == octItem.id && $0.isPinned }
+            }
+
+            let visibleApplies = Array(controller.sectionAppliesForTest.dropFirst(appliesBeforeVisible))
+            let octEntries = visibleApplies.filter { $0.0 == .month(.media, oct) }
+            let octAnimated = octEntries.allSatisfy { $0.1 }
+            #expect(!octEntries.isEmpty, "visible month applied via section step")
+            #expect(octAnimated, "visible month applied with animation")
         }
     }
 

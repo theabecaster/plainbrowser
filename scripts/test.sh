@@ -155,13 +155,13 @@ swift_complete() {
   python3 $results swift-complete "${skip_args[@]}" "$list" "${filter_pat:-.}" "$log" "$@"
 }
 
-# run_swift_tests <label> <base> <filter pattern> <skip pattern>: one `swift test` invocation
+# run_swift_tests <label> <base> <filter pattern> <skip pattern> [swift test args...]: one `swift test` invocation
 # (output under build/test/<base>.*), completeness check, second try for failures, and summary.
 run_swift_tests() {
-  local label=$1 base=$2 filter_pat=$3 skip_pat=$4
+  local label=$1 base=$2 filter_pat=$3 skip_pat=$4; shift 4
   local log=build/test/$base.log list=build/test/${base}-list.txt list_log=build/test/${base}-list.log
   local rerun_dir=build/test/${base}-rerun rerun_log=build/test/${base}-rerun.log
-  local -a args=() xmls=() skipped=() fails=() again=()
+  local -a args=("$@") xmls=() skipped=() fails=() again=()
   local run bad out= counts total_n kept_n rerun_rc=0
   [[ -n $filter_pat ]] && args+=(--filter "$filter_pat")
   [[ -n $skip_pat ]] && args+=(--skip "$skip_pat")
@@ -216,7 +216,7 @@ run_swift_tests() {
       rerun_rc=0
       # Each id whole: a Swift Testing id goes on with its source location ("/File.swift:12:6"),
       # so the pattern ends at a slash or the end, never at the end alone.
-      (cd Packages/PlainKit && swift test --skip-build --filter "^(${(j:|:)fails})(/|\$)" \
+      (cd Packages/PlainKit && swift test --skip-build "$@" --filter "^(${(j:|:)fails})(/|\$)" \
         --xunit-output "$ROOT/$rerun_dir/$base.xml") > "$rerun_log" 2>&1 || rerun_rc=$?
       # FLAKY only when the second run ended cleanly and every failed test passed in it (not
       # skipped, not missing).
@@ -273,7 +273,7 @@ if [[ $swift != none ]]; then
         && (( cost_listed == 0 )); then
       :
     else
-      run_swift_tests "swift test (cost suites)" swift-cost "$cost_pat" ""
+      run_swift_tests "swift test (cost suites)" swift-cost "$cost_pat" "" --no-parallel
     fi
   fi
 fi
@@ -526,7 +526,7 @@ if [[ $pkg_ios != none ]]; then
   if (( ${#pkg_cost_only} )); then
     run_tests "package tests on $simname (cost suites)" \
       $ROOT/build/test/package-ios-cost.xcresult $ROOT/build/test/package-ios-cost.log \
-      "${pkg_cmd[@]}" "${pkg_cost_only[@]}"
+      "${pkg_cmd[@]}" -parallel-testing-enabled NO "${pkg_cost_only[@]}"
   fi
 fi
 

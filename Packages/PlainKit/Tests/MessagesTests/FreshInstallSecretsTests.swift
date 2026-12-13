@@ -82,7 +82,7 @@ struct FreshInstallSecretsTests {
         #expect(try store.read(.session) == nil)
         #expect(try store.read(.endedSession) == nil)
         let id = try #require(PendingSignOuts.id(of: old))
-        #expect(PendingSignOuts.read(in: directory) == [id])
+        #expect(try PendingSignOuts.readChecked(in: directory) == [id])
         #expect(try base.read(.signOutToken(id)) == old)
     }
 }

@@ -26,6 +26,9 @@ public enum NotificationChoices {
     /// `userInfo` members the extension adds for the app (local only; never sent anywhere):
     /// the conversation id, so a tap or a reply needs no lookup.
     public static let conversationKey = "plain.c"
+    /// The signed-in account id the notification was made for (local only; never sent anywhere),
+    /// so an inline reply after an account switch is refused rather than sent as the new account.
+    public static let originAccountKey = "plain.o"
     /// A friend request's row (docs/decisions.md, "Friend-request notifications"): its own
     /// category, with no actions (a tap opens Add Friends), and one thread for every request.
     public static let requestCategory = "req"

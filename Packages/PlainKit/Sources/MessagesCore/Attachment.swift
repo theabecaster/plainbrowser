@@ -149,7 +149,10 @@ public enum AttachmentCipher {
     /// Opens the object at `source` into `destination`, chunk by chunk. Refuses the object whole,
     /// as `open` does: its length against the ref and the framing first, then its SHA-256 over the
     /// whole object before a byte is written, then each chunk; a failure leaves no `destination`.
-    public static func openFile(from source: URL, to destination: URL, key: Data, expectedSize: Int, expectedSHA256: Bytes32) throws {
+    public static func openFile(
+        from source: URL, to destination: URL, key: Data, expectedSize: Int, expectedSHA256: Bytes32,
+        beforeCreateDestination: (() -> Void)? = nil
+    ) throws {
         let length = try FileManager.default.attributesOfItem(atPath: source.path)[.size] as? Int ?? -1
         guard length == expectedSize, let frame = framing(objectLength: length) else { throw AttachmentError.badLength }
         let input = try FileHandle(forReadingFrom: source)
@@ -159,6 +162,7 @@ public enum AttachmentCipher {
         while let part = try input.read(upToCount: 1 << 20), !part.isEmpty { hash.update(data: part) }
         guard Bytes32(Data(hash.finalize()))! == expectedSHA256 else { throw AttachmentError.badHash }
         try input.seek(toOffset: 0)
+        beforeCreateDestination?()
         FileManager.default.createFile(atPath: destination.path, contents: nil)
         do {
             let output = try FileHandle(forWritingTo: destination)

@@ -114,11 +114,16 @@ extension MessagesEngine {
             }
             return false
         }) ?? false
-        if needsUpload {
-            if !photoUploadQueue.contains(conversation) { photoUploadQueue.append(conversation) }
-            if withMessage { photoUploadsWithMessage.insert(conversation) }
-            if !photoUploading {
-                MessagesEngine.$batchEpoch.withValue(nil) { _ = Task { await self.runPhotoUploads() } }
+        if needsUpload, let s = scope {
+            if !s.photoUploadQueue.contains(conversation) { s.photoUploadQueue.append(conversation) }
+            if withMessage { s.photoUploadsWithMessage.insert(conversation) }
+            if !s.photoUploading {
+                let key = s.key
+                Self.$bound.withValue(key) {
+                    LifecycleGateContext.$heldEngines.withValue([]) {
+                        _ = Task { await self.runPhotoUploads() }
+                    }
+                }
             }
         }
         wakeOutbox()
@@ -146,41 +151,41 @@ extension MessagesEngine {
     }
 
     private func uploadProfilePhoto(_ conversation: ID16, withMessage: Bool) async {
-        let epoch = currentBatchEpoch
-        let startToken = token
-        guard let store else { return }
+        guard let s = scope, let startStore = s.store, let startToken = s.token else { return }
         guard let photo = photoForFriends() else {
             // Removed meanwhile: the plain path says so.
             await sendProfileIfNeeded(conversation)
             return
         }
         // Asked for twice (a message, then the accept) while an upload ran: the first one sent it.
-        let sent = try? await store.read { db in
+        let sent = try? await startStore.read { db in
             try db.int("SELECT profile_sent FROM conversation WHERE server_id = ?", [conversation.uuidString])
         }
-        guard currentBatchEpoch == epoch, self.store === store, self.token == startToken else { return }
+        guard s.live, startStore.sameLease(s.store), s.token == startToken else { return }
         if sent == 1 { return }
+        let sessionKey = s.key
         var uploaded: Uploaded?
         do {
             uploaded = try await uploadSealed(photo.jpeg, conversation: conversation, kind: .image)
         } catch {
+            handleBestEffortSessionError(error, session: sessionKey, token: startToken)
             // A request not yet accepted (`request_pending`), the day's quota, no network: the
             // name goes now and the photo at the next try (`checkProfilePhotos`).
             Self.logFailure("messages.profilePhotoUpload", error)
         }
-        guard currentBatchEpoch == epoch, self.store === store, self.token == startToken else { return }
+        guard s.live, let writeStore = s.store, startStore.sameLease(writeStore), s.token == startToken else { return }
         // Changed while it went up: decide again with the new one.
-        guard photoForFriends()?.hash == photo.hash, let session else {
+        guard photoForFriends()?.hash == photo.hash, let stored = s.stored else {
             await sendProfileIfNeeded(conversation)
             return
         }
-        let name = session.profileName
+        let name = stored.profileName
         let now = nowMs
         let ref = uploaded?.ref(w: photo.w, h: photo.h)
         let expiresAt = uploaded?.expiresAt
         // Decided again, as at the start: the DM may wait now.
         let waits = waitsSQL(), goesWith: Bool? = withMessage ? true : nil
-        await store.attempt("messages.profilePhotoQueue") { db -> Void in
+        await writeStore.attempt("messages.profilePhotoQueue") { db -> Void in
             guard let row = try Row.fetchOne(db, sql: "SELECT c.id, c.profile_sent, c.state, \(waits) AS waits FROM conversation c WHERE c.server_id = ?", arguments: [conversation.uuidString]),
                   (row["state"] as Int64) == StoredConversationState.active.rawValue,
                   withMessage || (row["waits"] as Int64) == 0,
@@ -214,7 +219,7 @@ extension MessagesEngine {
                 try db.execute(sql: "UPDATE conversation SET profile_sent = 2 WHERE id = ?", arguments: [rowID])
             }
         }
-        if currentBatchEpoch == epoch, self.store === store, self.token == startToken { wakeOutbox() }
+        if s.live, startStore.sameLease(s.store), s.token == startToken { wakeOutbox() }
     }
 
     /// At a connect, at most every `messagesProfilePhotoCheck`: photos owed to conversations (a
@@ -317,14 +322,13 @@ extension MessagesEngine {
     /// Fetches, checks and opens a friend's photo, then shows it in place of the one before. A
     /// newer profile that came meanwhile wins: this one is then dropped.
     func fetchProfilePhoto(_ id: Int64) async {
-        guard let store, let token else { return }
-        // Work begun under this sign-in stops before it writes under another.
-        let epoch = sessionEpoch
+        guard let s = scope, let startStore = s.store, let token = s.token else { return }
+        let sessionKey = s.key
         let now = nowMs
         struct Stored: Sendable {
             let server: ID16, key: Data, digest: Bytes32, size: Int, expires: UInt64, mime: String
         }
-        guard let row = (try? await store.read({ db -> Stored? in
+        guard let row = (try? await startStore.read({ db -> Stored? in
             guard let r = try Row.fetchOne(
                 db, sql: "SELECT server_id, byte_size, sha256, key, expires_at, mime FROM attachment WHERE id = ? AND kind = 3 AND state = 0", arguments: [id]
             ), let server = ID16(uuidString: r["server_id"]), let key: Data = r["key"], let digest = (r["sha256"] as Data?).flatMap(Bytes32.init)
@@ -333,15 +337,15 @@ extension MessagesEngine {
                 server: server, key: key, digest: digest, size: Int(r["byte_size"] as Int64), expires: UInt64(max(0, r["expires_at"] as Int64)),
                 mime: r["mime"] ?? ""
             )
-        })) ?? nil, sessionEpoch == epoch
+        })) ?? nil, s.live
         else { return }
         // A row id can be used again after a delete: every step names the attachment's own id too.
         let server = row.server, key = row.key, digest = row.digest, size = row.size
-        guard photoFetches.insert(server).inserted else { return }
-        defer { photoFetches.remove(server) }
+        guard s.photoFetches.insert(server).inserted else { return }
+        defer { s.photoFetches.remove(server) }
         func mark(_ state: Int64) async {
-            guard sessionEpoch == epoch else { return }
-            let cleared = await store.attempt("messages.friendPhoto") { db -> Bool in
+            guard s.live, let writeStore = s.store, startStore.sameLease(writeStore) else { return }
+            let cleared = await writeStore.attempt("messages.friendPhoto") { db -> Bool in
                 try db.execute(
                     sql: "UPDATE attachment SET state = ?, updated_at = ? WHERE id = ? AND server_id = ? AND state = 0",
                     arguments: [state, Int64(now), id, server.uuidString]
@@ -356,7 +360,7 @@ extension MessagesEngine {
                 try db.execute(sql: "DELETE FROM attachment WHERE id = ? AND kind = 3", arguments: [group["avatar_attachment_id"] as Int64])
                 return true
             }
-            if cleared == true {
+            if cleared == true, s.live {
                 await publishAll()
                 await sweepAttachmentFiles()
             }
@@ -367,14 +371,21 @@ extension MessagesEngine {
         // holds exactly the avatars the store names now: a copy made a moment before the chat
         // was deleted, or for a photo no longer wanted, does not stay. Forced: the snapshot's
         // inputs may not have changed.
-        defer { if isGroup { Task { await self.writeTrustSnapshotIfNeeded(force: true) } } }
+        defer { if isGroup, s.live { _ = Self.$bound.withValue(sessionKey) { Task { await self.writeTrustSnapshotIfNeeded(force: true) } } } }
+        // Signed object-storage URL responses stay distinct from authenticated Messages API errors:
+        // a bucket 401/403 is never a Messages session refusal (C3/A3).
+        enum BucketError: Error {
+            case transient
+            case http(Int)
+        }
         do {
+            guard s.live, let readStore = s.store, startStore.sameLease(readStore) else { return }
             // A group's photo is the one its `group_meta` named by hash, or it is dropped for
             // good (`mark(3)` below): a ref never shows another picture than the one it promised.
             let named: Data?
             let group: (hash: Data?, state: Int64)?
             do {
-                group = try await store.read { db in
+                group = try await readStore.read { db in
                     try Row.fetchOne(db, sql: "SELECT photo_hash, state FROM conversation WHERE photo_pending_id = ?", arguments: [id])
                         .map { (hash: $0["photo_hash"] as Data?, state: $0["state"] as Int64) }
                 }
@@ -388,20 +399,22 @@ extension MessagesEngine {
             // Nothing of a group is fetched before this account accepted it (its picture comes
             // at Accept, `fetchPendingGroupPhotos`), and nothing for a chat that is gone.
             if let group, group.state != StoredConversationState.active.rawValue { return }
-            guard sessionEpoch == epoch, let directory = attachmentsDirectory() else { return }
+            guard s.live, let directory = attachmentsDirectory() else { return }
             // This device set this photo: its own copy is under the picture's name, and the ref
             // is its own upload, so nothing is downloaded. Anyone else's ref is downloaded and
             // opened: one that does not hold the picture is never kept or sent on.
             var plain: Data?
-            if let named, let hash = Bytes32(named), groupPhotoUploads.removeValue(forKey: server) == hash, let held = try? Data(contentsOf: directory.appending(path: Self.avatarFile(hash))), Crypto.sha256(held) == hash {
+            if let named, let hash = Bytes32(named), s.groupPhotoUploads.removeValue(forKey: server) == hash, let held = try? Data(contentsOf: directory.appending(path: Self.avatarFile(hash))), Crypto.sha256(held) == hash {
                 plain = held
             }
             if plain == nil {
                 let answer: Wire.AttachmentDownloadResponse = try await api.call("GET", "/v1/attachments/\(server.uuidString)", token: token)
-                guard let url = URL(string: answer.url) else { throw APIError.transport }
+                guard s.live else { return }
+                guard let url = URL(string: answer.url) else { throw BucketError.transient }
                 // No further than the sealed size the ref states (round 2 security minor).
                 let (object, response) = try await config.transport.data(for: URLRequest(url: url), limit: size)
-                guard response.statusCode == 200 else { throw APIError.http(status: response.statusCode, code: "gone", body: Data(), retryAfter: nil) }
+                guard s.live else { return }
+                guard response.statusCode == 200 else { throw BucketError.http(response.statusCode) }
                 plain = try AttachmentCipher.open(object, key: key, expectedSize: size, expectedSHA256: digest)
             }
             // Never trusted as an image until ImageIO reads its size and its format is the one
@@ -409,7 +422,7 @@ extension MessagesEngine {
             guard let plain, plain.count <= MessagesRules.profilePhotoMaxBytes, Self.imageType(plain) == row.mime,
                   let px = Self.pixelSize(plain), px.w <= 4096, px.h <= 4096
             else { throw MessagesError.notAllowed }
-            guard sessionEpoch == epoch else { return }
+            guard s.live, let writeStore = s.store, startStore.sameLease(writeStore) else { return }
             let plainHash = Crypto.sha256(plain)
             let hex = plainHash.hex
             if let named, named != plainHash.raw { throw MessagesError.notAllowed }
@@ -425,7 +438,7 @@ extension MessagesEngine {
                 if (try? Data(contentsOf: path)).map({ Crypto.sha256($0) }) != plainHash {
                     try plain.write(to: path, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
                 }
-                shown = try await store.write { db -> Bool in
+                shown = try await writeStore.write { db -> Bool in
                     guard try db.int("SELECT 1 FROM attachment WHERE id = ? AND server_id = ?", [id, server.uuidString]) != nil else { return false }
                     // A group's photo (`MessagesEngine+GroupPhoto.swift`): the same steps on its row.
                     if let group = try Row.fetchOne(
@@ -465,6 +478,7 @@ extension MessagesEngine {
                 await writeTrustSnapshotIfNeeded(force: true)
                 return
             }
+            guard s.live else { return }
             // The row names the file from now on. A sweep that ran while the write above waited
             // may have removed it (the same picture's file had just been left by a group or a
             // friend, and no row named it yet): written again, so what the row names is there.
@@ -488,9 +502,24 @@ extension MessagesEngine {
                 await dropUnusedPhotoFile(file)
                 await writeTrustSnapshotIfNeeded(force: true)
             }
+        } catch BucketError.transient {
+            // Tried again at the next check.
+            Self.logFailure("messages.profilePhotoFetch", APIError.transport)
+        } catch BucketError.http(let status) where status == 410 || status == 404 {
+            await mark(4)
+        } catch BucketError.http(let status) where status == 403 && isGroup {
+            await mark(4)
+        } catch BucketError.http(let status) where status >= 500 || status == 429 || status == 401 || status == 403 {
+            // Bucket response, never a Messages session refusal: tried again at the next check.
+            Self.logFailure("messages.profilePhotoFetchRefused", APIError.transport)
+        } catch is BucketError {
+            await mark(3)
         } catch let error as APIError where error.isUnknownOutcome {
             // Tried again at the next check.
             Self.logFailure("messages.profilePhotoFetch", error)
+        } catch let error as APIError where error.status == 401 || error.code == "session_invalid" || error.code == "account_banned" || error.code == "upgrade_required" {
+            handleBestEffortSessionError(error, session: sessionKey, token: token)
+            Self.logFailure("messages.profilePhotoFetchRefused", error)
         } catch let error as APIError where error.status == 410 || error.status == 404 {
             await mark(4)
         } catch let error as APIError where error.status == 403 && isGroup {
@@ -587,7 +616,7 @@ extension MessagesEngine {
     /// A small copy in the App Group for the notification's sender picture, named by its
     /// SHA-256 (a reader checks the name against the bytes).
     func copyAvatarForExtensions(_ bytes: Data, name: String) {
-        guard let files = config.shared, bytes.count <= MessagesRules.snapshotAvatarMaxBytes else { return }
+        guard scope != nil, let files = config.shared, bytes.count <= MessagesRules.snapshotAvatarMaxBytes else { return }
         let fm = FileManager.default
         try? fm.createDirectory(at: files.avatars, withIntermediateDirectories: true)
         let url = files.avatars.appending(path: name)
@@ -601,9 +630,9 @@ extension MessagesEngine {
     /// The App Group's avatars become exactly `names`: a missing copy is made again from the
     /// stored photo, and a photo no friend shows any more leaves.
     func keepExtensionAvatars(_ names: [String: String]) {
-        guard let files = config.shared else { return }
+        guard let s = scope, let files = config.shared else { return }
         let fm = FileManager.default
-        let attachments = store?.directory?.appending(path: "Attachments")
+        let attachments = s.store?.directory?.appending(path: "Attachments")
         for (name, file) in names where !fm.fileExists(atPath: files.avatars.appending(path: name).path) {
             if let bytes = attachments.flatMap({ try? Data(contentsOf: $0.appending(path: file)) }) { copyAvatarForExtensions(bytes, name: name) }
         }

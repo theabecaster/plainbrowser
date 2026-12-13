@@ -16332,7 +16332,10 @@ Replaces the "whole rows only" rule on the search sheet:
   coordinates, and `contentOffset` resets to the top only when the first suggestion's identity
   changes (without animation on keystrokes). Scrolling emits `Signposts.suggestionsScroll` once per
   drag begin. On a keystroke the header change waits for the new list so both change in one
-  crossfade; a change no list follows (the on-device model coming or going) applies at once.
+  crossfade; a change no list follows (the on-device model coming or going) applies at once. Browse
+  for Me's reserved place was dropped (owner, 2026-12-13, third note): keeping its height after the
+  row faded out left a blank top row above the suggestions, so it now holds space only while shown
+  and closes up like a regular suggestion row leaving.
 - **Why:** with "whole rows only" hiding rows cut by the keyboard, the owner saw only about three
   suggestions while typing and could not reach the rest.
 - **Chosen (Messages in search):** `ControlRules.messagesInSearch` shows a 44 pt Messages button

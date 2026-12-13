@@ -288,8 +288,19 @@ import UIKit
         var parts: [Int: Parts] = [:]
     }
 
-    private func measureSends(state: SideState, recordWalks: Bool) async throws -> SendRun {
+    private func measureSends(state: SideState, recordWalks: Bool, hideMedia: Bool = false) async throws -> SendRun {
         let screens = [60: try await open(size: 60, state: state), 3000: try await open(size: 3000, state: state)]
+        if hideMedia {
+            for screen in screens.values {
+                screen.model.setHidesMedia(true, for: screen.chat)
+                try await until("hide media") {
+                    screen.controller.hiddenState.hidesMedia
+                        && screen.model.service.hidesMediaAhead[Self.chatID] == nil
+                        && screen.others.allSatisfy { $0.0.hiddenState.hidesMedia && !$0.0.measureInFlight }
+                }
+                try await quiet(screen)
+            }
+        }
         if state == .plain {
             // Hold the loaded pages without a second screen so every send at 3,000 stays at 3,000
             // instead of dropping earlier pages on the first send.
@@ -461,6 +472,19 @@ import UIKit
             "a send", key: "state.send.cpu", small: twoScreens.costs[60] ?? [],
             large: twoScreens.costs[3000] ?? [], walks: twoScreens.walks
         )
+    }
+
+    /// The user's own text message sent at 60 and 3,000 loaded with Hide Media on: print only, no
+    /// bound.
+    @Test(.timeLimit(.minutes(5))) func aSendShowsUnderHideMedia() async throws {
+        let run = try await measureSends(state: .twoScreens, recordWalks: false, hideMedia: true)
+        for size in Self.sizes {
+            print(
+                "COST state.send.hideMedia n=\(size) cpu=\(String(format: "%.2f", Self.median(run.costs[size] ?? [])))"
+            )
+        }
+        let low = Self.median(run.costs[60] ?? []), high = Self.median(run.costs[3000] ?? [])
+        print("COST state.send.hideMedia ratio=\(String(format: "%.2f", high / max(low, Self.floorMs)))")
     }
 
     /// Back at the newest message after reading up: the earlier pages are let go. What that

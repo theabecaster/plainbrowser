@@ -15946,7 +15946,82 @@ and from 75% to full size in one frame. Basement's pill moved at most 5.5 px a f
   drawn smaller or faded) a second drawing, fitted once to the wide glass, crosses over the
   widening, their ends together and the letters the same size, and ends centred and whole: the
   host stays whole in the small pill (the owner's behaviour; 028883046 cut it and was reverted).
-  The widened glass takes taps and is VoiceOver's frame. When the pill's resting place changes
+  A host drawn smaller is the full-size text scaled as a whole, not text set at a smaller size,
+  and every host label draws its own text, so the two drawings' ends and baselines are exact to
+  the fraction of a point and they lie on each other letter for letter (a long host read doubled
+  mid-crossover when the smaller size set its own spacing, 2026-12-10). Two drawings of the same
+  letters on each other read about a fifth bolder however well they lie, so mid-crossover what
+  the two share is drawn once, by the small pill's drawing: the whole host (all of the line where
+  both texts are the same and neither fades) wherever both lines set it alike, which a host
+  behind a left-to-right lead always is. Only what differs, the leads, crosses over. Where a
+  line sets the host's first letters differently (a right-to-left lead), only the end set alike
+  is shared: the letters before it are not drawn alike, so they never lie on each other, and
+  they cross over with the leads. The text always fills the pill as it widens (the lead's
+  ruling of 2026-12-11, from strips beside dev's: the head of a host cut at rest stayed blank
+  until late in the widening, half the pill empty while the text hugged its end). The shared
+  host's head is revealed at the glass's leading edge behind the same 18 pt fade it has at rest,
+  so the text's leading edge follows the glass's on every frame (from where the resting label
+  starts, past Page Appearance's room, to the small pill's inset): the leads (the resting
+  one's symbol, the small pill's words) sit at that edge and cross over with the widening, the
+  host is cut after the lead's width as far as the crossover has gone and faded there, the
+  wider lead revealed from its start and faded at its end where the host's head fades in (so
+  the words never lie over the host), and each fade narrows to nothing as its text comes whole
+  into the glass. Neither a mask nor a drawing per frame: the shared host is one image of the
+  small pill's line drawn plain (`HostLabel.snapshot`, on the label backing's own pixels),
+  and each lead likewise, shown through strips a point wide (`HostReveal`,
+  `FixedChoices.pillHostRevealStrip`)
+  whose opacities make the fade, so it moves with only opacities changing. A strip's opacity is
+  the ramp at its middle, at most a thirty-sixth off a smooth ramp; the strips tile the image's
+  pixels (no edge antialiasing), so each pixel is drawn once. About 150 small layers for the
+  longest head, one image made as the widening starts (again only on a new text, width or
+  trait). This replaced (2026-12-11) a head that unwound from the resting fade to the small
+  pill's own by two drawings made once, with the crossover held back until the small pill's
+  line fitted in the glass: right at each end, but the head stayed where it rested while the
+  glass widened past it. One rasterizer draws all of it: a host label draws its whole line, at
+  rest and in motion, and the shared line's image too, by `drawLine` into a
+  bitmap of the target context's own pixels (`HostLabel.Canvas`, through that context's mapping
+  from points to pixels), copied back one for one. Two rasterizers (the label's drawing by UIKit,
+  a head's looks by Plain) disagreed by a fraction of a pixel at some scales and sizes; with one,
+  no two drawings of a line can. It costs nothing per frame (opacities only); each drawing, on a
+  new text, width or trait and once at the widening's start, makes one line bitmap (about 200 KB
+  at 3x) and copies it. The label draws again on every trait that changes its pixels, the
+  shared line's image with it, and its pixels at rest are a stock label's in every script and
+  direction (`HostLabelDrawingTests`), within rounding, except where a residual below perception
+  is bounded, not chased (the lead's ruling of 2026-12-11: the bar must look and move right, not
+  match UILabel byte for byte; strips beside dev's, at 2x and 3x, light and dark, Latin, Arabic
+  and emoji hosts, went to the lead to judge by eye). The bounds are each test's worst in run 16
+  plus a margin: an emoji's color glyph image resampled (0.27 at a pixel, its place equal) and
+  one Arabic mark's pixels (0.79) at rest. Mid-crossover the frame is checked against the small pill's line placed plain with the
+  fade where the spec puts it, within the rounding plus half a strip's share of the fade (the
+  earlier two-layer head's residual, 0.11 to 0.17 at a column, is gone with it); at either rest
+  the rounding tolerance holds. The shared drawing and the leads that stand in for the
+  two labels (`restingLead`, `wideLead`) show only while a crossover runs: at either rest (no
+  widening, the crossover not yet begun, or all of it done, the collapsed bar) one label alone
+  shows, whole, the resting one or the small pill's, so a resting bar is the plain label by
+  construction (`eachRestShowsOneLabelAlone`). The stand-ins are drawn once as the widening starts,
+  hidden, so showing them draws nothing. Before, the collapsed bar kept the composite, and a
+  composite of drawings made at the same pixels still differed from the label alone by up to 0.22
+  at a glyph edge (run 12, a warning's host at 3x). The two split a line between them by
+  character: each draws the whole line, set the same way, with the other's characters clear (a
+  colour does not change how the line is set), so every glyph is drawn once and whole. A split
+  is only between whole glyphs, never inside a composed character or a ligature ("fi" set as one
+  glyph), and only where both lines set the shared end alike from their ends (the same glyphs at
+  the same places, read from the lines as Core Text sets them): a right-to-left host behind a
+  left-to-right lead is shared; a host behind a right-to-left lead, which that line sets at its
+  other end, is not, and the two cross over whole (no right-to-left language ships). Earlier
+  designs (2026-12-10/11) split inside the host, at a set distance, then at a measured gap
+  between letters, then past the faded head: a point can run through a letter, two halves of
+  a letter at different scales leave a seam, a ligature cannot be split by colour, and the
+  faded head was still drawn by both drawings.
+  Known cost: through the widening a host drawn smaller at rest is the full-size drawing scaled
+  down, a touch softer than text set at that size (ink difference 0.011 against 0.02 for a
+  pixel's shift); it takes over in the widening's first frame. Any transform-only motion
+  resamples the drawings from its first frame; the small pill's is the one that ends whole, so
+  the end is crisp, and the rest's own drawing scaled up would be softer there. A faded head fades in the drawing itself, not through a layer mask. The small pill's words are never cut at the glass's start ("ot Secure"
+  for a frame): its lead is placed at the glass's leading edge, never before it. Where the two
+  lines share nothing (a right-to-left lead, a search's words), the two drawings cross over
+  whole, the small pill's held back while its start is outside the glass. Opacity, not a mask:
+  masks on moving content are off limits (`docs/ui-motion.md`). The widened glass takes taps and is VoiceOver's frame. When the pill's resting place changes
   under a collapsed bar (Forward's slot, a new width), the same layout pass places it again.
 - **The widening, two designs compared (2026-12-10).** The first fix widened over the last 40% of
   the collapse on a smoothstep: 6.4 times the finger, about 30 pt a frame on a slow drag, and the

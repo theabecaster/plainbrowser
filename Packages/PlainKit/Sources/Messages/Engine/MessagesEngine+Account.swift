@@ -232,6 +232,8 @@ extension MessagesEngine {
                     try await AccountLifecycle.run(event, on: driver)
                 } catch let error as MessagesError {
                     throw error
+                } catch let error as CountdownAccountEffectsStore.PersistenceError {
+                    throw error
                 } catch {
                     throw MessagesError.server(code: "keychain")
                 }
@@ -288,6 +290,7 @@ extension MessagesEngine {
     /// Messages data for the old account is erased first.
     func confirmAccountSwitch() async throws {
         guard let pending = pendingSwitch else { throw MessagesError.notSignedIn }
+        await reconcileCountdownsBeforeSignOut()
         try await adopt(pending.signedIn, method: pending.method, switchConfirmed: true)
         await lastCountdownSignOutTask?.value
     }
@@ -1494,6 +1497,9 @@ extension MessagesEngine {
             await flushBeforeSignOut()
             leftovers = await accountDataLeftovers()
         }
+        // Reconcile armed countdown records against what rang while Plain was away while the
+        // account store is still open, BEFORE destructive lifecycle steps remove it (L2 r1 #5).
+        await reconcileCountdownsBeforeSignOut()
         // The epoch check, removal capture, planning, and erase all run atomically inside the
         // lifecycle gate so a sign-in overtaking Sign Out never has its new session erased
         // (review rx-adv9, round 25 blocking 1).
@@ -1514,10 +1520,17 @@ extension MessagesEngine {
             }
         } catch let error as MessagesError {
             throw error
+        } catch let error as CountdownAccountEffectsStore.PersistenceError {
+            throw error
         } catch is AccountLifecycle.StaleError {
             throw MessagesError.server(code: "superseded")
         } catch {
             throw MessagesError.server(code: "keychain")
+        }
+        // Propagate durable countdown sign-out intent write failures while leaving `.keepPending`
+        // recovery work queued on disk/Keychain and before removing store files or secrets (L2 r1 #5).
+        if let eraseError = driver.eraseError() {
+            throw eraseError
         }
         let removal = driver.capturedDeviceRemoval()
         var joined: JoinedLeftovers?
@@ -1954,8 +1967,11 @@ extension MessagesEngine {
             // Only the server's yes deletes the account key: an ended session proves nothing.
             throw surfaced(error)
         }
+        await reconcileCountdownsBeforeSignOut()
         do {
             try await runLifecycle(.deleteAccount)
+        } catch let error as CountdownAccountEffectsStore.PersistenceError {
+            throw error
         } catch {
             throw surfaced(error)
         }
@@ -2209,6 +2225,7 @@ extension MessagesEngine {
             let driver = LifecycleDriver(engine: self, eraseNotice: notice, endedToken: endedToken)
             do {
                 _ = try executeLifecycleLocalPrefixSync(event, driver: driver)
+                if driver.eraseError() != nil { return false }
                 return true
             } catch {
                 let site: StaticString = event == .deleteAccount ? "messages.deleteAccount" : "messages.resetProof"
@@ -2396,10 +2413,15 @@ extension MessagesEngine {
             try revalidateErase(expected, deleteAccountKey: false, checkSessionItem: true)
 
         case .erase(let deleteAccountKey, let expected, let checkSessionItem):
-            try revalidateErase(expected, deleteAccountKey: deleteAccountKey, checkSessionItem: checkSessionItem)
-            // Only an account-deletion erase carries a session-end notice (e.g. `.accountDeleted`);
-            // non-deletion erases (interrupted Sign Out, account switch, local erase) never inherit it.
-            performEraseLocal(deleteAccountKey: deleteAccountKey, notice: deleteAccountKey ? driver.eraseNotice : nil)
+            do {
+                try revalidateErase(expected, deleteAccountKey: deleteAccountKey, checkSessionItem: checkSessionItem)
+                // Only an account-deletion erase carries a session-end notice (e.g. `.accountDeleted`);
+                // non-deletion erases (interrupted Sign Out, account switch, local erase) never inherit it.
+                try performEraseLocal(deleteAccountKey: deleteAccountKey, notice: deleteAccountKey ? driver.eraseNotice : nil)
+            } catch {
+                driver.recordEraseError(error)
+                throw error
+            }
 
         case .deleteEverything(let account, let scope):
             let effectiveScope: AccountLifecycle.DeletionScope =
@@ -2711,10 +2733,30 @@ extension MessagesEngine {
         runLifecycleSync(deleteAccountKey ? .deleteAccount : .endLocal, notice: notice)
     }
 
-    /// Executes the `.erase(deleteAccountKey:expected:)` step: clears local Messages state, store,
-    /// and device items. Vault checks, pending-delete recording, check-credential release and
-    /// `deleteEverything` are separate planned steps in `AccountLifecycle`.
-    private func performEraseLocal(deleteAccountKey: Bool, notice: MessagesSessionEnd? = nil) {
+    /// Reconciles armed countdown records against what rang while Plain was away while the store
+    /// is still open, before destructive lifecycle steps remove it (L2 r1 #5).
+    private func reconcileCountdownsBeforeSignOut() async {
+        guard let runner = countdownEffectsRunner,
+              let account = session.flatMap({ ID16(uuidString: $0.accountID) }),
+              let signOutTag = CountdownAccountTag.make(account: account, readingFrom: config.secrets),
+              !signOutTag.isEmpty
+        else { return }
+        await runner.reconcileArmedBeforeSignOut(accountTag: signOutTag)
+    }
+
+    /// Executes the `.erase(deleteAccountKey:expected:)` step: durably persists and verifies the
+    /// countdown sign-out intent BEFORE any destructive step, then clears local Messages state,
+    /// store, and device items. Vault checks, pending-delete recording, check-credential release
+    /// and `deleteEverything` are separate planned steps in `AccountLifecycle`.
+    private func performEraseLocal(deleteAccountKey: Bool, notice: MessagesSessionEnd? = nil) throws {
+        let account = session.flatMap { ID16(uuidString: $0.accountID) }
+        // Capture the accountTag BEFORE deleteDeviceItems() removes `.countdownTagKey`.
+        let signOutTag = account.flatMap { CountdownAccountTag.make(account: $0, readingFrom: config.secrets) }
+        // Durably write and read back the open sign-out intent (erasing prior consumed, goneBoot,
+        // and any legacy file) BEFORE any destructive lifecycle step (L2 r1 #5; Ruling A, 2026-12-13).
+        if let signOutTag, !signOutTag.isEmpty {
+            try countdownEffectsStore.openSignOutSync(for: signOutTag)
+        }
         // The next account registers its push token afresh (Neon review C #2).
         pushSentKey = nil
         stopLoops()
@@ -2725,9 +2767,6 @@ extension MessagesEngine {
         groupChangesRefused = []
         groupChangesWaiting = []
         groupPhotoUploads = [:]
-        let account = session.flatMap { ID16(uuidString: $0.accountID) }
-        // Capture the accountTag BEFORE deleteDeviceItems() removes `.countdownTagKey`.
-        let signOutTag = account.flatMap { CountdownAccountTag.make(account: $0, readingFrom: config.secrets) }
         closeStore()
         removeStoreFiles()
         if deleteAccountKey, account != nil {
@@ -2885,6 +2924,9 @@ extension MessagesEngine {
             let signOutTag = becameBanned
                 ? session.flatMap { ID16(uuidString: $0.accountID) }.flatMap { CountdownAccountTag.make(account: $0, readingFrom: config.secrets) }
                 : nil
+            if let signOutTag, !signOutTag.isEmpty {
+                try? countdownEffectsStore.openSignOutSync(for: signOutTag)
+            }
             session?.banned = banned
             session?.bannedRule = banned ? status.rule : nil
             saveSession()
@@ -2945,6 +2987,7 @@ final class LifecycleDriver: AccountLifecycleExecutor, Sendable {
         var startFreshTokens: [Data]?
         var signOutUnsaved: MessagesEngine.SignOutLeftovers?
         var capturedDeviceRemoval: MessagesEngine.DeviceRemoval?
+        var eraseError: (any Error)?
     }
 
     let engine: MessagesEngine
@@ -3062,6 +3105,16 @@ final class LifecycleDriver: AccountLifecycleExecutor, Sendable {
 
     func capturedDeviceRemoval() -> MessagesEngine.DeviceRemoval? {
         runState.withLock { $0.capturedDeviceRemoval }
+    }
+
+    func recordEraseError(_ error: any Error) {
+        runState.withLock {
+            if $0.eraseError == nil { $0.eraseError = error }
+        }
+    }
+
+    func eraseError() -> (any Error)? {
+        runState.withLock { $0.eraseError }
     }
 
     func saveSignOutLeftoversIfNeeded(id: ID16, engine: isolated MessagesEngine) {

@@ -247,6 +247,91 @@ import Testing
         #expect(stats.toleranceChecks == samples.count * 2)
     }
 
+    /// L2 r1 F2: `mapPhoneAsOtherAccount` keeps R's foreign App Group record, open sign-out,
+    /// pending request, delivered row, and live cards alongside `"other"`'s own real held fold and
+    /// local state on the SAME key `mainKey`, so any leak or same-key collision fails immediately.
+    @Test("L2 r1 F2: other-account isolation preserves foreign record, open sign-out, and second-account state")
+    func otherAccountMappingKeepsForeignArtifactsAndRealSecondAccountState() {
+        var cfg = Config()
+        cfg.strayStart = true
+        cfg.budget = ExplorerTests.walkBudget
+        let (_, seed, _) = Explorer.seeds(cfg)[2] // "p0 in": armed reminder + live local card + App Group record
+        var w = seed
+        w.phones[0].account = .other
+        w.phones[0].signOutOpen = true
+        w.phones[0].deliveredRow = .full
+
+        let otherBundle = ProductMapping.mapPhoneAsOtherAccount(w, phone: 0, cfg)
+        #expect(otherBundle.ctx.signedInAccountTag == ProductMapping.accountTagOther)
+        #expect(otherBundle.ctx.signOutOpenForAccountTag == ProductMapping.accountTagR)
+        #expect(otherBundle.main.record?.accountTag == ProductMapping.accountTagR)
+        #expect(otherBundle.main.pendingRequest?.accountTag == ProductMapping.accountTagR)
+        #expect(otherBundle.main.deliveredRow?.accountTag == ProductMapping.accountTagR)
+        #expect(!otherBundle.main.liveCards.isEmpty)
+        #expect(otherBundle.main.fold?.key == ProductMapping.mainKey)
+        #expect(otherBundle.main.fold?.label == "OtherL")
+        #expect(otherBundle.main.fold?.held == true)
+
+        var stats = Stats()
+        let mismatch = compareState(
+            w, phone: 0, cfg: cfg, label: "F2-other-account", rngSeed: 0,
+            walkIndex: 0, stepIndex: 0, trace: [], checkTolerance: false, stats: &stats
+        )
+        #expect(mismatch == nil, "\(mismatch?.description ?? "")")
+    }
+
+    /// L2 r1 F3: product `recordResult` checks derive `pending`, `fired`, and `rang` strictly from
+    /// product state (`CountdownEffects.isPending`, `firedEvidence`, `hasOwnDeliveredRow`), never
+    /// from the model's computed `World.CallResult`.
+    @Test("L2 r1 F3: product call results derive pending, fired, and rang independently from product state")
+    func productCallResultsDeriveIndependentlyFromProductState() {
+        var cfg = Config()
+        cfg.budget = ExplorerTests.walkBudget
+        let (_, seed, _) = Explorer.seeds(cfg)[2] // "p0 in"
+        var w = seed
+        w.phones[0].deliveredRow = .full
+        let clockShift = w.now(0).map { $0 - w.server.now } ?? 0
+        var bundle = ProductMapping.mapPhone(w, phone: 0, cfg)
+
+        // With R's own pending request & delivered row, product independently derives pending=true,
+        // fired=true, rang=true -> `.added` arms and `.removed(.rang)` consumes.
+        #expect(CountdownEffects.isPending(bundle.main) == true)
+        #expect(CountdownEffects.firedEvidence(bundle.main, bundle.ctx) == true)
+        #expect(CountdownEffects.hasOwnDeliveredRow(bundle.main, bundle.ctx) == true)
+        let ownAdded = ProductMapping.runProductRecordResult(
+            bundle,
+            result: .added(
+                pending: CountdownEffects.isPending(bundle.main),
+                failed: false,
+                fired: CountdownEffects.firedEvidence(bundle.main, bundle.ctx)
+            ),
+            byOp: true,
+            clockShift: clockShift
+        )
+        #expect(ownAdded == .armed)
+
+        // Mutating product state alone (foreign delivered row + removal in flight + future fire)
+        // changes the independently derived product call result to pending=false, fired=false, rang=false.
+        bundle.main.inFlightNotifications.hasRemovalInFlight = true
+        bundle.main.deliveredRow?.accountTag = ProductMapping.accountTagOther
+        bundle.main.local.remFireServerMs = (bundle.ctx.serverNowMs ?? ProductMapping.epochMs) + 60_000
+        bundle.main.local.rem = .armed
+        #expect(CountdownEffects.isPending(bundle.main) == false)
+        #expect(CountdownEffects.firedEvidence(bundle.main, bundle.ctx) == false)
+        #expect(CountdownEffects.hasOwnDeliveredRow(bundle.main, bundle.ctx) == false)
+        let foreignRemoved = ProductMapping.runProductRecordResult(
+            bundle,
+            result: .removed(
+                .rang,
+                fired: CountdownEffects.firedEvidence(bundle.main, bundle.ctx),
+                rang: CountdownEffects.hasOwnDeliveredRow(bundle.main, bundle.ctx)
+            ),
+            byOp: false,
+            clockShift: clockShift
+        )
+        #expect(foreignRemoved == .none)
+    }
+
     // MARK: Walk Driver
 
     private func runDifferentialWalks(
@@ -442,11 +527,22 @@ import Testing
                     return fail("2sTolerance.owedAtOnce(\(reach))", model: String(describing: pAtOnce), product: String(describing: tAtOnce))
                 }
             }
-            if let a = pAtOnce {
-                stats.productRulesHit.insert(a.why.rule)
-                let res: World.CallResult = .removed(a.why.readback, fired: w.firedEvidence(p), rang: ph.deliveredRow != nil)
-                let mRem = ProductMapping.runModelRecordResult(w, phone: p, result: res, byOp: false, cfg)
-                let pRem = ProductMapping.runProductRecordResult(bundle, result: res, byOp: false, clockShift: clockShift)
+            if let mAtOnce,
+               let pRawAtOnce = CountdownEffects.owedAtOnce(
+                   bundle.main, bundle.ctx, bundle.cfg, reach: ProductMapping.mapReach(reach)
+               ) {
+                stats.productRulesHit.insert(pRawAtOnce.why.rule)
+                // L2 r1 F3: derive fired/rang independently on each side from its own state.
+                let mRes: World.CallResult = .removed(
+                    mAtOnce.why.readback, fired: w.firedEvidence(p), rang: ph.deliveredRow != nil
+                )
+                let pRes: CountdownCallResult = .removed(
+                    pRawAtOnce.why.readback,
+                    fired: CountdownEffects.firedEvidence(bundle.main, bundle.ctx),
+                    rang: CountdownEffects.hasOwnDeliveredRow(bundle.main, bundle.ctx)
+                )
+                let mRem = ProductMapping.runModelRecordResult(w, phone: p, result: mRes, byOp: false, cfg)
+                let pRem = ProductMapping.runProductRecordResult(bundle, result: pRes, byOp: false, clockShift: clockShift)
                 stats.resultChecks += 1
                 if mRem != pRem {
                     return fail("recordResult(atOnce \(reach))", model: "\(mRem)", product: "\(pRem)")
@@ -511,25 +607,134 @@ import Testing
         }
         for rule in pRec.rulesHit { stats.productRulesHit.insert(rule) }
 
-        // 6. Multi-account isolation check whenever `ph.account == .other`
+        // 6. Multi-account isolation check whenever `ph.account == .other` (L2 r1 F2):
+        //    keep ALL foreign artifacts (R's record, open sign-out, notifications, cards) alongside
+        //    `"other"`'s own real fold and local state on the SAME key `mainKey`.
         if ph.account == .other {
-            let otherBundle = ProductMapping.mapPhoneAsOtherAccount(w, phone: p, cfg, tickMs: ProductMapping.defaultTickMs)
-            let otherDes = ProductMapping.productDesired(otherBundle, cardOrder: cardOrder)
-            if ph.request != nil && otherDes.request != .none(.notSignedIn, atOnce: false) {
-                return fail("otherAccount.desired.request", model: "none(.notSignedIn)", product: "\(otherDes.request)")
-            }
-            if ph.deliveredRow != nil && otherDes.rowGoes != CountdownEffectsRule.signOutRowRemoved {
-                return fail("otherAccount.desired.rowGoes", model: CountdownEffectsRule.signOutRowRemoved, product: String(describing: otherDes.rowGoes))
-            }
-            for c in ph.cards where !otherDes.ends.contains(where: { $0.id == c.id && $0.rule == CountdownEffectsRule.cardWrongAccountOrStop }) {
-                return fail("otherAccount.desired.ends", model: "card \(c.id) ends via 13.4#8a", product: "\(otherDes.ends)")
-            }
-            let otherRec = CountdownEffects.reconciled(otherBundle.main, otherBundle.ctx)
-            if otherRec.local.rem != .none {
-                return fail("otherAccount.reconciled.rem", model: ".none (G12 isolated)", product: "\(otherRec.local.rem)")
+            for foreignSignOutOpen in [ph.signOutOpen, true] {
+                if let m = checkOtherAccountIsolation(
+                    w, phone: p, cfg: cfg, cardOrder: cardOrder,
+                    foreignSignOutOpen: foreignSignOutOpen, fail: fail
+                ) {
+                    return m
+                }
             }
         }
 
+        return nil
+    }
+
+    private func checkOtherAccountIsolation(
+        _ w: World, phone p: Int, cfg: Config, cardOrder: [Int],
+        foreignSignOutOpen: Bool,
+        fail: (String, String, String) -> Mismatch
+    ) -> Mismatch? {
+        let ph = w.phones[p]
+        let otherBundle = ProductMapping.mapPhoneAsOtherAccount(
+            w, phone: p, cfg, tickMs: ProductMapping.defaultTickMs,
+            foreignSignOutOpen: foreignSignOutOpen
+        )
+        let tag = foreignSignOutOpen ? "otherAccount(foreignSignOutOpen)" : "otherAccount"
+        let otherDes = ProductMapping.productDesired(otherBundle, cardOrder: cardOrder)
+        let otherMainD = CountdownEffects.desired(
+            otherBundle.main, otherBundle.ctx, totalLiveCards: otherBundle.totalLiveCards, otherBundle.cfg
+        )
+
+        // Foreign pending request must be removed via `.notSignedIn` (not treated as `"other"`'s);
+        // absent a foreign pending request, `"other"`'s own held running fold decides normally.
+        if ph.request != nil {
+            if otherDes.request != .none(.notSignedIn, atOnce: false) || otherDes.add {
+                return fail("\(tag).desired.request", "none(.notSignedIn), add=false", "\(otherDes.request), add=\(otherDes.add)")
+            }
+        } else if w.now(p) != nil {
+            if otherDes.request != .ring(redacted: false, late: false) || otherDes.add != ph.notifAuth {
+                return fail("\(tag).desired.ownRequest", "ring(false,false), add=\(ph.notifAuth)", "\(otherDes.request), add=\(otherDes.add)")
+            }
+        } else {
+            if otherDes.request != .unknown(redacted: false) || otherDes.add {
+                return fail("\(tag).desired.unsampledRequest", "unknown(false), add=false", "\(otherDes.request), add=\(otherDes.add)")
+            }
+        }
+
+        // Foreign delivered row goes via `signOut.rowRemoved`; absent one, nothing goes.
+        if ph.deliveredRow != nil {
+            if otherDes.rowGoes != CountdownEffectsRule.signOutRowRemoved {
+                return fail("\(tag).desired.rowGoes", CountdownEffectsRule.signOutRowRemoved, String(describing: otherDes.rowGoes))
+            }
+        } else if otherDes.rowGoes != nil {
+            return fail("\(tag).desired.rowGoes", "nil", String(describing: otherDes.rowGoes))
+        }
+
+        // Every foreign live card of R ends via `13.4#8a`.
+        for c in ph.cards where !otherDes.ends.contains(where: { $0.id == c.id && $0.rule == CountdownEffectsRule.cardWrongAccountOrStop }) {
+            return fail("\(tag).desired.ends", "card \(c.id) ends via 13.4#8a", "\(otherDes.ends)")
+        }
+
+        // R's foreign App Group record on the same key must never match `"other"`, never render
+        // into `"other"`'s card, and must be overwritten (when needed) or deleted by `cardStep`.
+        if ph.record != nil {
+            if CountdownEffects.recordMatches(otherBundle.main, otherBundle.ctx) {
+                return fail("\(tag).recordMatches", "false (foreign record on same key)", "true")
+            }
+            let probeOtherCard = CountdownCardSnapshot(
+                id: "other-probe", key: ProductMapping.mainKey, accountTag: ProductMapping.accountTagOther,
+                isPushed: false,
+                content: CountdownCardContent(endServerMs: otherBundle.main.fold?.endServerMs ?? ProductMapping.epochMs, zero: false, stamp: ProductMapping.epochSec),
+                appliedStamp: ProductMapping.epochSec, staleWallMs: nil, drawn: nil
+            )
+            if !CountdownEffects.cardDrawsCurrentRecord(probeOtherCard, otherBundle.main, otherBundle.ctx) {
+                return fail("\(tag).cardDrawsCurrentRecord", "true (generic, ignoring foreign record)", "false")
+            }
+            if otherMainD.ends.isEmpty {
+                let step = CountdownEffects.cardStep(otherBundle.main, otherMainD, otherBundle.ctx, otherBundle.cfg)
+                if otherMainD.needRecord {
+                    guard case .writeRecord(let k, let content)? = step,
+                          k == ProductMapping.mainKey,
+                          content.accountTag == ProductMapping.accountTagOther,
+                          content.label == "OtherL"
+                    else {
+                        return fail("\(tag).cardStep.overwriteForeignRecord", "writeRecord(other)", String(describing: step))
+                    }
+                } else {
+                    guard case .deleteRecord(let k)? = step, k == ProductMapping.mainKey else {
+                        return fail("\(tag).cardStep.deleteForeignRecord", "deleteRecord(c)", String(describing: step))
+                    }
+                }
+            }
+        }
+
+        // Foreign open sign-out for R must not trigger sign-out `.first` work against `"other"`.
+        let firstWork = CountdownEffects.effectWork(
+            otherBundle.main, otherBundle.ctx, totalLiveCards: otherBundle.totalLiveCards,
+            otherBundle.cfg, scope: .first, reach: .pending
+        )
+        if firstWork != nil {
+            return fail("\(tag).effectWork.first", "nil (foreign signOutOpen isolated)", String(describing: firstWork))
+        }
+
+        // Reconcile isolation (G12): foreign request, delivered row, and live cards on the same key
+        // must never mutate `"other"`'s `rem`, `seenCardIDs`, `seenDrainByCardID`, or `goneBoot`.
+        let otherRec = CountdownEffects.reconciled(otherBundle.main, otherBundle.ctx)
+        if otherRec.local.rem != .none {
+            return fail("\(tag).reconciled.rem", ".none (G12 isolated)", "\(otherRec.local.rem)")
+        }
+        if !otherRec.local.seenCardIDs.isEmpty || !otherRec.local.seenDrainByCardID.isEmpty || otherRec.local.goneBoot != nil {
+            return fail(
+                "\(tag).reconciled.cards",
+                "seen=[], seenDrain=[:], goneBoot=nil",
+                "seen=\(otherRec.local.seenCardIDs), seenDrain=\(otherRec.local.seenDrainByCardID), goneBoot=\(String(describing: otherRec.local.goneBoot))"
+            )
+        }
+        // Conversely, if `"other"` had `.armed` locally while only R's foreign request sits on the
+        // same key, `"other"` must NOT mistake R's request for its own pending request.
+        if ph.request != nil {
+            var armedOther = otherBundle.main
+            armedOther.local.rem = .armed
+            let armedRec = CountdownEffects.reconciled(armedOther, otherBundle.ctx)
+            if armedRec.local.rem != .consumed {
+                return fail("\(tag).reconciled.armedWithForeignRequest", ".consumed", "\(armedRec.local.rem)")
+            }
+        }
         return nil
     }
 
@@ -597,9 +802,13 @@ import Testing
                 if mRec != pRec { return fail(p, "event.reconciled", model: "\(mRec)", product: "\(pRec)") }
                 for r in pRec.rulesHit { stats.productRulesHit.insert(r) }
             case .signOutFinish:
-                let res: World.CallResult = .removed(.fired, fired: w.firedEvidence(p), rang: false)
-                let mRem = ProductMapping.runModelRecordResult(w, phone: p, result: res, byOp: false, cfg)
-                let pRem = ProductMapping.runProductRecordResult(bundle, result: res, byOp: false, clockShift: clockShift)
+                // L2 r1 F3: derive fired independently on each side from its own state.
+                let mRes: World.CallResult = .removed(.fired, fired: w.firedEvidence(p), rang: false)
+                let pRes: CountdownCallResult = .removed(
+                    .fired, fired: CountdownEffects.firedEvidence(bundle.main, bundle.ctx), rang: false
+                )
+                let mRem = ProductMapping.runModelRecordResult(w, phone: p, result: mRes, byOp: false, cfg)
+                let pRem = ProductMapping.runProductRecordResult(bundle, result: pRes, byOp: false, clockShift: clockShift)
                 stats.resultChecks += 1
                 if mRem != pRem { return fail(p, "event.signOutFinish.recordResult", model: "\(mRem)", product: "\(pRem)") }
             case .begin(let kind, _):
@@ -640,14 +849,26 @@ import Testing
             guard w.signedInR(p), !(cfg.cantWaitsForStarts && (!ph.waiting.isEmpty || w.startInFlight(p))) else { return nil }
             let clockShift = w.now(p).map { $0 - w.server.now } ?? 0
             let bundle = ProductMapping.mapPhone(w, phone: p, cfg)
-            var stopped = w
-            stopped.phones[p].stopMark = true
-            let hasFirstRemoval: Bool = if case .now? = stopped.effectWork(p, cfg, .atOnce, reach: .owned) { true } else { false }
-            let fired = hasFirstRemoval ? w.firedEvidence(p) : false
-            let rang = fromRow || ph.deliveredRow != nil
-            let res: World.CallResult = .removed(.fired, fired: fired, rang: rang)
-            let mRem = ProductMapping.runModelRecordResult(w, phone: p, result: res, byOp: false, cfg)
-            let pRem = ProductMapping.runProductRecordResult(bundle, result: res, byOp: false, clockShift: clockShift)
+
+            // L2 r1 F3: derive first-removal, fired, and rang independently on each side.
+            var stoppedModel = w
+            stoppedModel.phones[p].stopMark = true
+            let mHasFirstRemoval: Bool = if case .now? = stoppedModel.effectWork(p, cfg, .atOnce, reach: .owned) { true } else { false }
+            let mFired = mHasFirstRemoval ? w.firedEvidence(p) : false
+            let mRang = fromRow || ph.deliveredRow != nil
+            let mRes: World.CallResult = .removed(.fired, fired: mFired, rang: mRang)
+            let mRem = ProductMapping.runModelRecordResult(w, phone: p, result: mRes, byOp: false, cfg)
+
+            var stoppedInput = bundle.main
+            stoppedInput.local.stopMark = true
+            let pHasFirstRemoval: Bool = if case .now? = CountdownEffects.effectWork(
+                stoppedInput, bundle.ctx, totalLiveCards: 0, bundle.cfg, scope: .atOnce, reach: .owned
+            ) { true } else { false }
+            let pFired = pHasFirstRemoval ? CountdownEffects.firedEvidence(bundle.main, bundle.ctx) : false
+            let pRang = fromRow || CountdownEffects.hasOwnDeliveredRow(bundle.main, bundle.ctx)
+            let pRes: CountdownCallResult = .removed(.fired, fired: pFired, rang: pRang)
+            let pRem = ProductMapping.runProductRecordResult(bundle, result: pRes, byOp: false, clockShift: clockShift)
+
             stats.resultChecks += 1
             if mRem != pRem { return fail(p, "event.cant.recordResult", model: "\(mRem)", product: "\(pRem)") }
 
@@ -656,14 +877,26 @@ import Testing
             let ph = w.phones[p]
             let clockShift = w.now(p).map { $0 - w.server.now } ?? 0
             let bundle = ProductMapping.mapPhone(w, phone: p, cfg)
-            var stopped = w
-            stopped.phones[p].stopMark = true
-            let hasFirstRemoval: Bool = if case .now? = stopped.effectWork(p, cfg, .atOnce, reach: .owned) { true } else { false }
-            let fired = waiting.fired || (hasFirstRemoval && w.firedEvidence(p))
-            let rang = waiting.fromRow || waiting.rang || ph.deliveredRow != nil
-            let res: World.CallResult = .removed(.fired, fired: fired, rang: rang)
-            let mRem = ProductMapping.runModelRecordResult(w, phone: p, result: res, byOp: false, cfg)
-            let pRem = ProductMapping.runProductRecordResult(bundle, result: res, byOp: false, clockShift: clockShift)
+
+            // L2 r1 F3: derive first-removal, fired, and rang independently on each side.
+            var stoppedModel = w
+            stoppedModel.phones[p].stopMark = true
+            let mHasFirstRemoval: Bool = if case .now? = stoppedModel.effectWork(p, cfg, .atOnce, reach: .owned) { true } else { false }
+            let mFired = waiting.fired || (mHasFirstRemoval && w.firedEvidence(p))
+            let mRang = waiting.fromRow || waiting.rang || ph.deliveredRow != nil
+            let mRes: World.CallResult = .removed(.fired, fired: mFired, rang: mRang)
+            let mRem = ProductMapping.runModelRecordResult(w, phone: p, result: mRes, byOp: false, cfg)
+
+            var stoppedInput = bundle.main
+            stoppedInput.local.stopMark = true
+            let pHasFirstRemoval: Bool = if case .now? = CountdownEffects.effectWork(
+                stoppedInput, bundle.ctx, totalLiveCards: 0, bundle.cfg, scope: .atOnce, reach: .owned
+            ) { true } else { false }
+            let pFired = waiting.fired || (pHasFirstRemoval && CountdownEffects.firedEvidence(bundle.main, bundle.ctx))
+            let pRang = waiting.fromRow || waiting.rang || CountdownEffects.hasOwnDeliveredRow(bundle.main, bundle.ctx)
+            let pRes: CountdownCallResult = .removed(.fired, fired: pFired, rang: pRang)
+            let pRem = ProductMapping.runProductRecordResult(bundle, result: pRes, byOp: false, clockShift: clockShift)
+
             stats.resultChecks += 1
             if mRem != pRem { return fail(p, "event.takeTapCant.recordResult", model: "\(mRem)", product: "\(pRem)") }
 
@@ -682,30 +915,40 @@ import Testing
         let ph = w.phones[p]
         switch op.kind {
         case .remAdd:
-            let landed = w.pending(p)
-            let res: World.CallResult = .added(pending: landed, failed: op.failed, fired: op.sawFire || w.firedEvidence(p))
-            let mRem = ProductMapping.runModelRecordResult(w, phone: p, result: res, byOp: true, cfg)
-            let pRem = ProductMapping.runProductRecordResult(bundle, result: res, byOp: true, clockShift: clockShift)
+            // L2 r1 F3: derive pending and fired independently on each side from its own state.
+            let mLanded = w.pending(p)
+            let mRes: World.CallResult = .added(
+                pending: mLanded, failed: op.failed, fired: op.sawFire || w.firedEvidence(p)
+            )
+            let pLanded = CountdownEffects.isPending(bundle.main)
+            let pRes: CountdownCallResult = .added(
+                pending: pLanded, failed: op.failed,
+                fired: op.sawFire || CountdownEffects.firedEvidence(bundle.main, bundle.ctx)
+            )
+            let mRem = ProductMapping.runModelRecordResult(w, phone: p, result: mRes, byOp: true, cfg)
+            let pRem = ProductMapping.runProductRecordResult(bundle, result: pRes, byOp: true, clockShift: clockShift)
             stats.resultChecks += 1
             if mRem != pRem { return fail(p, "event.remAdd.recordResult", "\(mRem)", "\(pRem)") }
-            if landed && pRem == .armed {
+            if pLanded && pRem == .armed {
                 stats.productRulesHit.insert(CountdownEffectsRule.armed)
                 if ph.everArmed { stats.productRulesHit.insert(CountdownEffectsRule.rearmed) }
             }
         case .remRemove(let rb, _, _, let andThen):
-            let res: World.CallResult = .removed(rb, fired: op.sawFire, rang: ph.deliveredRow != nil)
-            let mRem = ProductMapping.runModelRecordResult(w, phone: p, result: res, byOp: true, cfg)
-            let pRem = ProductMapping.runProductRecordResult(bundle, result: res, byOp: true, clockShift: clockShift)
+            // L2 r1 F3: derive rang independently on each side from its own state.
+            let mRes: World.CallResult = .removed(rb, fired: op.sawFire, rang: ph.deliveredRow != nil)
+            let pRes: CountdownCallResult = .removed(
+                ProductMapping.mapReadback(rb), fired: op.sawFire,
+                rang: CountdownEffects.hasOwnDeliveredRow(bundle.main, bundle.ctx)
+            )
+            let mRem = ProductMapping.runModelRecordResult(w, phone: p, result: mRes, byOp: true, cfg)
+            let pRem = ProductMapping.runProductRecordResult(bundle, result: pRes, byOp: true, clockShift: clockShift)
             stats.resultChecks += 1
             if mRem != pRem { return fail(p, "event.remRemove.recordResult", "\(mRem)", "\(pRem)") }
             if let t = andThen, mRem == .none, !ph.stopMark, !ph.nseMark {
                 var afterModel = w
-                afterModel.recordResult(p, res, byOp: true, cfg)
+                afterModel.recordResult(p, mRes, byOp: true, cfg)
                 var afterBundle = bundle
-                CountdownEffects.recordResult(&afterBundle.main.local, result: .removed(
-                    rb == .consumed ? .consumed : rb == .rang ? .rang : .fired,
-                    fired: op.sawFire, rang: ph.deliveredRow != nil
-                ), byOp: true)
+                CountdownEffects.recordResult(&afterBundle.main.local, result: pRes, byOp: true)
                 let addKind: Op.Kind = .remAdd(fire: t.fire, redacted: t.redacted)
                 let mInt = ProductMapping.runModelRecordIntent(afterModel, phone: p, kind: addKind, cfg)
                 let pInt = ProductMapping.runProductRecordIntent(afterBundle, kind: addKind, clockShift: clockShift)

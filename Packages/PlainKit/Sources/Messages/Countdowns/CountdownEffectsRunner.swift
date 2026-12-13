@@ -50,8 +50,8 @@ public struct CountdownFactsSnapshot: Hashable, Sendable {
 public protocol CountdownFactsSource: Sendable {
     func snapshot() async -> CountdownFactsSnapshot
     func saveLocalState(_ state: CountdownLocalState, for key: String, accountTag: String?) async
-    func setSignOutOpen(for accountTag: String) async
-    func completeSignOut(for accountTag: String) async
+    func setSignOutOpen(for accountTag: String) async throws
+    func completeSignOut(for accountTag: String) async throws
     func recordAnswer(_ answer: CountdownAnswer?, for key: String, fromRow: Bool) async -> CountdownAnswerOutcome
     /// Requests a queue drain; returns `true` only when a drain that started after this request
     /// completed by reaching the queue's head (§13.4 row 8).
@@ -158,6 +158,13 @@ public actor CountdownEffectsRunner {
     /// Per-key FIFO async fence serializing durable local-state read-modify-writes (L2 r1 #6).
     private var keyStateFenceHeld = Set<String>()
     private var keyStateFenceWaiters: [String: [CheckedContinuation<Void, Never>]] = [:]
+    /// Sign-out account tags whose durable open/close write failed and must be retried on the next
+    /// trigger without dropping recovery work (L2 r1 #5).
+    private var pendingSignOutRecoveryTags = Set<String>()
+    /// Test-only gate pausing scheduled background passes so tests can observe lock-free triggers
+    /// (`hide.atOnce`, leave's `removeFirst`) before any pass runs (L2 r1 F5).
+    private var passesHeld = false
+    private(set) var passesRunCount = 0
 
     public init(
         notifications: any NotificationCenterLike, activityKit: any ActivityKitLike,
@@ -178,6 +185,17 @@ public actor CountdownEffectsRunner {
     public func isLocalStartInFlight(for key: String) -> Bool { localStartInFlightKeys.contains(key) }
     public var scheduledBoundaryServerMs: UInt64? { scheduledBoundary }
     public var isStartRefused: Bool { startRefused }
+    var pendingSignOutRecoveryCount: Int { pendingSignOutRecoveryTags.count }
+
+    /// Test-only gate: holds or resumes scheduled background passes without blocking lock-free
+    /// triggers (`handleHide`, `handleLeave`, `handleCant`; L2 r1 F5).
+    func setPassesHeld(_ held: Bool) {
+        passesHeld = held
+        if !held, dirty, !isLoopRunning, !isStopped {
+            isLoopRunning = true
+            loopTask = Task { await self.runLoop() }
+        }
+    }
 
     public func startObservingActivityEvents() {
         eventsTask?.cancel()
@@ -213,7 +231,7 @@ public actor CountdownEffectsRunner {
     public func schedulePass() {
         guard !isStopped else { return }
         dirty = true
-        guard !isLoopRunning else { return }
+        guard !passesHeld, !isLoopRunning else { return }
         isLoopRunning = true
         loopTask = Task { await self.runLoop() }
     }
@@ -420,10 +438,32 @@ public actor CountdownEffectsRunner {
         resetPassGuards(); await removeFirst(keys: [key], reach: .hide); await syncRecordAndFastRedraw(for: key); schedulePass()
     }
 
+    /// Reconciles armed countdown records against what rang while Plain was away while the account
+    /// store is still open, BEFORE destructive sign-out steps remove it (L2 r1 #5).
+    public func reconcileArmedBeforeSignOut(accountTag: String) async {
+        guard !isStopped, !accountTag.isEmpty else { return }
+        let snap = await captureSnapshot()
+        guard !isStopped, snap.ctx.signedInAccountTag == accountTag else { return }
+        _ = await reconcileAll(snap)
+    }
+
     public func handleSignOut(accountTag: String) async {
         resetPassGuards()
         if signOutInterval == nil { signOutInterval = Signposts.signposter.beginInterval(Signposts.messagesCountdownSignOut) }
-        await facts.setSignOutOpen(for: accountTag)
+        // Reconcile any still-readable armed records against what rang while Plain was away
+        // BEFORE deleting App Group records or removing notifications (L2 r1 #5).
+        let preSnap = await captureSnapshot()
+        if !isStopped, preSnap.ctx.signedInAccountTag == accountTag {
+            _ = await reconcileAll(preSnap)
+        }
+        do {
+            try await facts.setSignOutOpen(for: accountTag)
+            pendingSignOutRecoveryTags.remove(accountTag)
+        } catch {
+            // Persistence failed: keep recovery work queued for retry rather than dropping it (L2 r1 #5).
+            pendingSignOutRecoveryTags.insert(accountTag)
+            return
+        }
         _ = await recordStore.removeRecords(forAccountTag: accountTag)
         await removeFirst(keys: nil, reach: .owned)
         schedulePass()
@@ -477,11 +517,12 @@ public actor CountdownEffectsRunner {
     // MARK: Serial Non-Reentrant Pass Loop (plan §5.2 steps 1–6)
 
     private func runLoop() async {
-        while dirty {
+        while dirty && !passesHeld {
             if Task.isCancelled || isStopped { break }
             dirty = false
+            passesRunCount += 1
             await runOnePass()
-            if dirty && !Task.isCancelled && !isStopped {
+            if dirty && !passesHeld && !Task.isCancelled && !isStopped {
                 await Task.yield()
             }
         }
@@ -494,6 +535,17 @@ public actor CountdownEffectsRunner {
             failedOpCountsThisPass.removeAll()
             lockDeferredKeysThisPass.removeAll()
             attemptedCatchUpThisPass = false
+        }
+
+        // Retry persisting any queued sign-out recovery intents that previously hit a write failure
+        // (L2 r1 #5); failures stay queued for the next trigger without spinning in this pass.
+        if !pendingSignOutRecoveryTags.isEmpty {
+            for tag in pendingSignOutRecoveryTags.sorted() {
+                do {
+                    try await facts.setSignOutOpen(for: tag)
+                    pendingSignOutRecoveryTags.remove(tag)
+                } catch {}
+            }
         }
 
         // Step 1: drain R5 waiting taps first (never overtaken by a queue step).
@@ -677,8 +729,9 @@ public actor CountdownEffectsRunner {
         let (revCounter, records) = await recordStore.readAll()
         let unlocked = await recordStore.isUnlocked()
 
+        let effectiveSignOutOpen = factsSnap.signOutOpenForAccountTag ?? pendingSignOutRecoveryTags.sorted().first
         let ctx = CountdownPhoneContext(
-            signedInAccountTag: factsSnap.signedInAccountTag, signOutOpenForAccountTag: factsSnap.signOutOpenForAccountTag,
+            signedInAccountTag: factsSnap.signedInAccountTag, signOutOpenForAccountTag: effectiveSignOutOpen,
             serverNowMs: clock.sampledServerNowMs(), wallNowMs: clock.wallNowMs(), bootSession: clock.bootSession,
             isForeground: factsSnap.isForeground, unlocked: unlocked, notifAuth: notifSettings.authorizationAllowed,
             laAuth: laEnabled, showPreviewsAlways: notifSettings.showPreviewsAlways, startRefused: startRefused,
@@ -801,7 +854,15 @@ public actor CountdownEffectsRunner {
                 }
             }
         }
-        await facts.completeSignOut(for: signOutTag)
+        guard !pendingSignOutRecoveryTags.contains(signOutTag) else { return initial }
+        do {
+            try await facts.completeSignOut(for: signOutTag)
+            pendingSignOutRecoveryTags.remove(signOutTag)
+        } catch {
+            // Keep recovery work queued if durable completion fails (L2 r1 #5).
+            pendingSignOutRecoveryTags.insert(signOutTag)
+            return initial
+        }
         endSignOutInterval(emitFallback: true)
         onRuleHit?("signOut")
         let fresh = await captureSnapshot()

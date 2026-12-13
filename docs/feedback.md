@@ -34,6 +34,17 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   a build with `0039` but not `0040` ever reaches production. The stale start stamp Codex round 2
   found is not a note here: it is item 3 of step 7a in the plan's build table (chat-timer-plan.md §8),
   with its failing test.
+- **Synced consumed countdown state across Sign Out (owner option, 2026-12-13):** Sign Out leaves
+  nothing of the account on the device (docs/decisions.md, "Sign Out leaves nothing of the
+  account"), with the accepted consequence that a reminder whose moment has not passed may ring
+  once more after the same account signs in again. Option (not a plan step): consumed countdown
+  state could follow the account in its synced data so a re-sign-in never rings a consumed reminder
+  again.
+- **Countdowns model note — sticky `requestDropped` (Part B, minor, no product effect, 2026-12-13):**
+  `requestDropped` in `Packages/PlainKit/Tests/CountdownModelTests/Model/Reducer.swift` (~609, 992)
+  and `Properties.swift` (~775–777) is sticky across later successful adds and could excuse an
+  unrelated consumed transition; scope it to the request generation with a mutation test in the
+  next model round.
 
 - **Site Comments: empty-page paging budget stops before a visible page (lead, comment-mentions
   review round 55, 2026-12-12):** Automatic top-level paging stops after its page budget when the

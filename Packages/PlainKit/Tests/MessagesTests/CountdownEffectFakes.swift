@@ -558,6 +558,7 @@ final class FakeFactsSource: CountdownFactsSource, @unchecked Sendable {
         var beforeCatchUpHook: BeforeCatchUpHook? = nil
         var recordedAnswers: [(answer: CountdownAnswer?, key: String, fromRow: Bool)] = []
         var catchUpRequests = 0, signOutCompletions: [String] = []
+        var failSignOutPersist = false
     }
 
     private let state: Locked<State>
@@ -566,14 +567,26 @@ final class FakeFactsSource: CountdownFactsSource, @unchecked Sendable {
     var recordedAnswers: [(answer: CountdownAnswer?, key: String, fromRow: Bool)] { state.withLock { $0.recordedAnswers } }
     var catchUpRequests: Int { state.withLock { $0.catchUpRequests } }
     var signOutCompletions: [String] { state.withLock { $0.signOutCompletions } }
+    var failSignOutPersist: Bool {
+        get { state.withLock { $0.failSignOutPersist } }
+        set { state.withLock { $0.failSignOutPersist = newValue } }
+    }
 
     func snapshot() async -> CountdownFactsSnapshot { currentSnapshot() }
     func saveLocalState(_ local: CountdownLocalState, for key: String, accountTag: String?) async { setLocalState(local, for: key) }
-    func setSignOutOpen(for accountTag: String) async {
-        state.withLock { $0.snapshot.signOutOpenForAccountTag = accountTag; if $0.snapshot.signedInAccountTag == accountTag { $0.snapshot.signedInAccountTag = nil } }
+    func setSignOutOpen(for accountTag: String) async throws {
+        try state.withLock { s in
+            if s.failSignOutPersist { throw CountdownAccountEffectsStore.PersistenceError.writeFailed }
+            s.snapshot.signOutOpenForAccountTag = accountTag
+            if s.snapshot.signedInAccountTag == accountTag { s.snapshot.signedInAccountTag = nil }
+        }
     }
-    func completeSignOut(for accountTag: String) async {
-        state.withLock { if $0.snapshot.signOutOpenForAccountTag == accountTag { $0.snapshot.signOutOpenForAccountTag = nil }; $0.signOutCompletions.append(accountTag) }
+    func completeSignOut(for accountTag: String) async throws {
+        try state.withLock { s in
+            if s.failSignOutPersist { throw CountdownAccountEffectsStore.PersistenceError.writeFailed }
+            if s.snapshot.signOutOpenForAccountTag == accountTag { s.snapshot.signOutOpenForAccountTag = nil }
+            s.signOutCompletions.append(accountTag)
+        }
     }
     func recordAnswer(_ answer: CountdownAnswer?, for key: String, fromRow: Bool) async -> CountdownAnswerOutcome {
         let hook = state.withLock { $0.beforeAnswerHook }

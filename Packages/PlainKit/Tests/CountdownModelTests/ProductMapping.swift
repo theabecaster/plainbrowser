@@ -306,17 +306,65 @@ enum ProductMapping {
     }
 
     /// Maps a phone with `ph.account == .other` from account `"other"`'s own store perspective
-    /// (`fold = nil`, empty `local`) while keeping account `"R"`'s leftover system notifications
-    /// and cards, to verify multi-account cleanup and G12 isolation.
+    /// while preserving EVERY foreign artifact from account `"R"` (R's App Group record, R's open
+    /// sign-out intent, R's pending request, R's delivered row, and R's live cards) AND supplying
+    /// a real second-account fold and local state on the SAME key `mainKey`, so any cross-account
+    /// leak or same-key collision surfaces as a mismatch (L2 r1 F2).
     static func mapPhoneAsOtherAccount(
-        _ w: World, phone p: Int, _ cfg: Config, tickMs: UInt64 = defaultTickMs
+        _ w: World, phone p: Int, _ cfg: Config, tickMs: UInt64 = defaultTickMs,
+        foreignSignOutOpen: Bool? = nil
     ) -> ProductBundle {
         var b = mapPhone(w, phone: p, cfg, tickMs: tickMs, dueWindowMs: 0)
+        let ph = w.phones[p]
+        let startMs = toMs(w.server.log[0].at, tickMs: tickMs)
+        let baseNow = w.now(p) ?? w.server.now
+        let otherEndMs = toMs(baseNow + max(cfg.minLeadCard, cfg.minLeadReminder) + 2, tickMs: tickMs)
         b.ctx.signedInAccountTag = accountTagOther
-        b.ctx.signOutOpenForAccountTag = nil
-        b.main.fold = nil
-        b.main.local = CountdownLocalState()
-        b.main.record = nil
+        // Preserve R's open sign-out intent instead of wiping it.
+        b.ctx.signOutOpenForAccountTag = (foreignSignOutOpen ?? ph.signOutOpen) ? accountTagR : nil
+        // Keep R's foreign App Group record (`b.main.record`), pendingRequest, deliveredRow, and
+        // liveCards intact, while giving `"other"` its own real held running fold and local state
+        // on the SAME `mainKey` (`"c"`).
+        b.main.fold = CountdownFoldSnapshot(
+            key: mainKey,
+            conversationID: "conv-other",
+            messageID: "msg-other",
+            thread: nil,
+            title: "OtherT",
+            senderName: "OtherS",
+            senderAccountID: "other-s",
+            isGroup: false,
+            label: "OtherL",
+            seq: 1,
+            startServerMs: startMs,
+            endServerMs: otherEndMs,
+            state: .running,
+            held: true,
+            void: false,
+            member: true,
+            deleted: false,
+            isMine: false,
+            provisional: false,
+            senderLeft: false,
+            goingNames: [],
+            effectiveAnswer: .going,
+            selectionAnswer: .going,
+            isHidden: false,
+            isMuted: false,
+            senderBlocked: false,
+            isSuppressed: false,
+            historyIncomplete: false
+        )
+        b.main.local = CountdownLocalState(
+            rem: .none,
+            remFireServerMs: nil,
+            remRedacted: false,
+            verificationEndServerMs: otherEndMs,
+            seenCardIDs: [],
+            seenBoot: Int64(ph.boot),
+            seenDrainByCardID: [:],
+            goneBoot: nil
+        )
         b.main.conversationLeft = false
         b.stray?.conversationLeft = false
         return b
@@ -592,10 +640,10 @@ enum ProductMapping {
     }
 
     static func runProductRecordResult(
-        _ bundle: ProductBundle, result: World.CallResult, byOp: Bool, clockShift: Int
+        _ bundle: ProductBundle, result: CountdownCallResult, byOp: Bool, clockShift: Int
     ) -> Rem {
         var loc = bundle.main.local
-        CountdownEffects.recordResult(&loc, result: mapCallResult(result), byOp: byOp)
+        CountdownEffects.recordResult(&loc, result: result, byOp: byOp)
         return unmapRem(loc.rem, clockShift: clockShift, tickMs: bundle.tickMs)
     }
 
@@ -789,7 +837,7 @@ enum ProductMapping {
         }
     }
 
-    private static func mapReach(_ r: Reach) -> CountdownReach {
+    static func mapReach(_ r: Reach) -> CountdownReach {
         switch r {
         case .pending: .pending
         case .owned: .owned
@@ -797,7 +845,7 @@ enum ProductMapping {
         }
     }
 
-    private static func mapReadback(_ rb: Readback) -> CountdownReadback {
+    static func mapReadback(_ rb: Readback) -> CountdownReadback {
         switch rb {
         case .fired: .fired
         case .consumed: .consumed
@@ -841,15 +889,6 @@ enum ProductMapping {
 
     private static func unmapAtOnce(_ a: CountdownAtOnce) -> AtOnce {
         AtOnce(why: unmapRemoval(a.why), request: a.request, row: a.row)
-    }
-
-    private static func mapCallResult(_ r: World.CallResult) -> CountdownCallResult {
-        switch r {
-        case .added(let pending, let failed, let fired):
-            .added(pending: pending, failed: failed, fired: fired)
-        case .removed(let rb, let fired, let rang):
-            .removed(mapReadback(rb), fired: fired, rang: rang)
-        }
     }
 
     private static func mapOpKindForIntent(

@@ -161,6 +161,7 @@ actor MessagesEngine: MessagesBackend {
     let api: MessagesAPI
     nonisolated let apiBaseURL: URL
     nonisolated let clientHeader: String
+    nonisolated let countdownEffectsStore: CountdownAccountEffectsStore
 
     var session: StoredSession?
     private var tokenStorage: String?
@@ -401,6 +402,9 @@ actor MessagesEngine: MessagesBackend {
     /// Tests only: called in `applyBody` right after its committing write returns.
     var applyAfterWrite: (@Sendable () async -> Void)?
     func setApplyAfterWrite(_ hook: (@Sendable () async -> Void)?) { applyAfterWrite = hook }
+    /// Tests only: called in `removeStoreFiles` right before removing store files on disk (L2 r1 #5).
+    var beforeRemoveStoreFiles: (@Sendable () -> Void)?
+    func setBeforeRemoveStoreFiles(_ hook: (@Sendable () -> Void)?) { beforeRemoveStoreFiles = hook }
     /// The photos last published to the interface, by account id.
     var photosPublished: [String: ProfilePhotoFile]?
     /// When the last pass over expiring and owed photos ran.
@@ -679,6 +683,7 @@ actor MessagesEngine: MessagesBackend {
         apiBaseURL = config.baseURL ?? config.server.apiBaseURL
         clientHeader = config.clientHeader
         api = MessagesAPI(baseURL: config.baseURL ?? config.server.apiBaseURL, clientHeader: config.clientHeader, transport: config.transport)
+        countdownEffectsStore = CountdownAccountEffectsStore(storeDirectory: config.directory)
     }
 
     var nowMs: UInt64 { config.now() }
@@ -890,6 +895,7 @@ actor MessagesEngine: MessagesBackend {
     }
 
     func removeStoreFiles() {
+        beforeRemoveStoreFiles?()
         guard let directory = config.directory else { return }
         for name in ["messages.sqlite", "messages.sqlite-wal", "messages.sqlite-shm", "Attachments"] {
             try? FileManager.default.removeItem(at: directory.appending(path: name))
@@ -1051,6 +1057,9 @@ actor MessagesEngine: MessagesBackend {
             if reason == .replaced || reason == .removed { session?.dropJoinCheckpoint() }
             let signOutTag = session.flatMap { ID16(uuidString: $0.accountID) }
                 .flatMap { CountdownAccountTag.make(account: $0, readingFrom: config.secrets) }
+            if let signOutTag, !signOutTag.isEmpty {
+                try? countdownEffectsStore.openSignOutSync(for: signOutTag)
+            }
             session?.invalid = true
             session?.ended = reason
             endNotice = reason
@@ -1087,6 +1096,9 @@ actor MessagesEngine: MessagesBackend {
             }
             let signOutTag = session.flatMap { ID16(uuidString: $0.accountID) }
                 .flatMap { CountdownAccountTag.make(account: $0, readingFrom: config.secrets) }
+            if let signOutTag, !signOutTag.isEmpty {
+                try? countdownEffectsStore.openSignOutSync(for: signOutTag)
+            }
             session?.banned = true
             saveSession()
             stopLoops()

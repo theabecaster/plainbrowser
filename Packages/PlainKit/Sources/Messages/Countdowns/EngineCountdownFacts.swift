@@ -26,7 +26,7 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
         openConversationID: (@Sendable () async -> String?)? = nil
     ) {
         self.engine = engine
-        self.effectsStore = effectsStore ?? CountdownAccountEffectsStore(storeDirectory: engine.config.directory)
+        self.effectsStore = effectsStore ?? engine.countdownEffectsStore
         self.clock = clock
         self.ensureTagSecret = ensureTagSecret
         self.foregroundProvider = isForeground
@@ -152,12 +152,12 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
         }
     }
 
-    public func setSignOutOpen(for accountTag: String) async {
-        await effectsStore.setSignOutOpen(for: accountTag)
+    public func setSignOutOpen(for accountTag: String) async throws {
+        try await effectsStore.setSignOutOpen(for: accountTag)
     }
 
-    public func completeSignOut(for accountTag: String) async {
-        await effectsStore.completeSignOut(for: accountTag)
+    public func completeSignOut(for accountTag: String) async throws {
+        try await effectsStore.completeSignOut(for: accountTag)
     }
 
     public func recordAnswer(_ answer: CountdownAnswer?, for key: String, fromRow: Bool) async -> CountdownAnswerOutcome {

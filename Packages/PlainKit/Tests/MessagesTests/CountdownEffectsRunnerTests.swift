@@ -1270,4 +1270,94 @@ import Testing
             #expect(env.facts.localState(for: "k\(i)").rem == .armed)
         }
     }
+
+    /// Lead Ruling B (2026-12-13): a pushed card for an unknown key with no fold and no known row
+    /// (never seen on this phone, even while `leftKeys` holds other seen keys from a left chat)
+    /// stays live until a qualifying queue read completes, and then ends with `13.4#8end` (not
+    /// `13.4#8left`).
+    @Test func neverSeenStrayPushedCardKeptUntilQualifyingReadThenEndsWithRow8End() async {
+        let env = FakeCountdownEnvironment(accountTag: Self.account, serverNowMs: Self.nowMs)
+        env.facts.mutate { s in
+            s.leftKeys.insert("k-seen-left")
+            s.drainStartGeneration = 3
+            s.drainsCompleted = 2
+        }
+        // Catch-up fails initially so no qualifying drain completes yet.
+        env.facts.setCatchUpHandler { _ in false }
+
+        let stray = env.activityKit.deliverPushToStart(
+            accountTag: Self.account, key: "k-never-seen-unknown",
+            content: CountdownCardContent(endServerMs: Self.nowMs + 600_000, zero: false, stamp: 15),
+            staleWallMs: Self.nowMs + 600_000
+        )
+        await env.runner.handleActivityEvent(.started(stray))
+        await env.runner.waitUntilIdle()
+
+        // Kept live while no qualifying read has completed; neither 8left nor 8end fired.
+        #expect(env.activityKit.liveSnapshot().map(\.id) == [stray.id])
+        #expect(env.facts.localState(for: "k-never-seen-unknown").seenDrainByCardID[stray.id] == 3)
+        #expect(!env.rulesHit.contains(CountdownEffectsRule.cardConversationLeft))
+        #expect(!env.rulesHit.contains(CountdownEffectsRule.cardUnmatchedEnded))
+
+        // Completing the already-in-progress drain (gen 3 == seenDrain 3) still keeps it live.
+        env.facts.mutate { s in s.drainsCompleted = 3 }
+        await env.runner.handleDrained()
+        await env.runner.waitUntilIdle()
+        #expect(env.activityKit.liveSnapshot().map(\.id) == [stray.id])
+        #expect(!env.rulesHit.contains(CountdownEffectsRule.cardUnmatchedEnded))
+
+        // Once a qualifying read started after sighting completes (gen 4 > seenDrain 3), it ends
+        // specifically under row 8 (`13.4#8end`), never `13.4#8left`.
+        env.facts.mutate { s in
+            s.drainStartGeneration = 4
+            s.drainsCompleted = 4
+        }
+        await env.runner.handleDrained()
+        await env.runner.waitUntilIdle()
+
+        #expect(env.activityKit.liveSnapshot().isEmpty)
+        #expect(env.rulesHit.contains(CountdownEffectsRule.cardUnmatchedEnded))
+        #expect(!env.rulesHit.contains(CountdownEffectsRule.cardConversationLeft))
+    }
+
+    /// L2 r1 #5 (runner): sign-out reconciles armed records against a ring that occurred while
+    /// Plain was away before deleting, and a persistence failure on `setSignOutOpen` keeps the
+    /// sign-out recovery work queued so a later pass finishes cleanup once writes succeed.
+    @Test func signOutReconcilesArmedRingBeforeDeletingAndQueuesRecoveryOnPersistFailure() async {
+        let env = Self.makeEnv()
+        await env.runner.runPassAndWait()
+        let reqID = CountdownEffects.reminderID(accountTag: Self.account, key: "k1")
+        #expect(env.facts.localState(for: "k1").rem == .armed)
+        #expect(env.activityKit.liveSnapshot().count == 1)
+
+        // Reminder rings while Plain is away; runner has not reconciled yet.
+        #expect(env.notifications.fire(id: reqID))
+        #expect(env.notifications.pendingSnapshot().isEmpty)
+        #expect(env.notifications.deliveredSnapshot().count == 1)
+        env.clearRulesHit()
+
+        // Inject persistence failure for sign-out intent write.
+        env.facts.failSignOutPersist = true
+        await env.runner.handleSignOut(accountTag: Self.account)
+
+        // Armed record was reconciled against the ring (`13.3#5`) BEFORE sign-out failed, and
+        // recovery work stayed queued on the runner.
+        #expect(env.facts.localState(for: "k1").rem == .consumed)
+        #expect(env.rulesHit.contains(CountdownEffectsRule.consumedReadback))
+        let queuedCount = await env.runner.pendingSignOutRecoveryCount
+        #expect(queuedCount == 1)
+        #expect(env.facts.signOutCompletions.isEmpty)
+
+        // Once persistence recovers, the next pass completes sign-out cleanup cleanly.
+        env.facts.failSignOutPersist = false
+        await env.runner.runPassAndWait()
+
+        let queuedAfter = await env.runner.pendingSignOutRecoveryCount
+        #expect(queuedAfter == 0)
+        #expect(env.notifications.pendingSnapshot().isEmpty)
+        #expect(env.notifications.deliveredSnapshot().isEmpty)
+        #expect(env.activityKit.liveSnapshot().isEmpty)
+        #expect(env.recordStore.snapshot().records.isEmpty)
+        #expect(env.facts.signOutCompletions == [Self.account])
+    }
 }

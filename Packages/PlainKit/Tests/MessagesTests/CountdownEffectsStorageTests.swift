@@ -210,7 +210,7 @@ import Testing
 
     // MARK: 3. CountdownAccountEffectsStore
 
-    @Test func effectsStoreSurvivesStoreRemovalEnforcesTTLMigratesLegacyAndScopesAccounts() async throws {
+    @Test func effectsStoreSignOutErasesAccountEnforcesTTLMigratesSignedInLegacyAndPropagatesFailures() async throws {
         let base = FileManager.default.temporaryDirectory.appending(path: "plain-cd-effects-\(UUID().uuidString)")
         let storeDir = base.appending(path: "store")
         try FileManager.default.createDirectory(at: storeDir, withIntermediateDirectories: true)
@@ -218,8 +218,9 @@ import Testing
 
         let t0: UInt64 = 10_000_000
 
-        // Seed legacy <dir>.countdowns.json before first read.
+        // Seed legacy <dir>.countdowns.json before first read while signed-in SQLite store exists.
         let legacyURL = CountdownAccountEffectsStore.legacyTombstonesURL(forStoreDirectory: storeDir)
+        let effectsURL = CountdownAccountEffectsStore.fileURL(forStoreDirectory: storeDir)
         let legacyJSON = """
             {"consumed":{"k_legacy_live":\(t0 + 60_000),"k_legacy_expired":\(t0 - 1)},"dismissed":{"k_legacy_dismissed":\(t0 + 60_000)}}
             """
@@ -229,21 +230,37 @@ import Testing
         let sqlStore = try MessagesStore.open(directory: storeDir)
         let effectsStore = CountdownAccountEffectsStore(storeDirectory: storeDir)
 
-        // First read for acctA migrates unexpired legacy consumed keys once, dropping expired & dismissed.
+        // First read for signed-in acctA migrates unexpired legacy consumed keys once, dropping
+        // expired & dismissed keys, and deletes the legacy file so another account can never import it.
         let migratedA = await effectsStore.entry(for: "acctA", nowMs: t0)
         #expect(migratedA.consumed.keys.sorted() == ["k_legacy_live"])
         #expect(migratedA.goneBoot.isEmpty)
         #expect(migratedA.signOutOpen == false)
+        #expect(!FileManager.default.fileExists(atPath: legacyURL.path))
 
         // acctB never inherits acctA's migrated legacy keys or acctA's entries.
         let initialB = await effectsStore.entry(for: "acctB", nowMs: t0)
         #expect(initialB.consumed.isEmpty && initialB.goneBoot.isEmpty && !initialB.signOutOpen)
 
-        // Record consumed, goneBoot, and signOutOpen across two accounts.
+        // Record consumed & goneBoot while signed in; check TTL expiry for active entries.
         await effectsStore.recordConsumed(key: "k_a", accountTag: "acctA", nowMs: t0)
         await effectsStore.recordGoneBoot(key: "k_gone_a", boot: 77, accountTag: "acctA", nowMs: t0)
-        await effectsStore.setSignOutOpen(for: "acctA")
         await effectsStore.recordConsumed(key: "k_b", accountTag: "acctB", nowMs: t0)
+
+        let beforeExpiry = t0 + CountdownChoices.effectsRecordTTLMs - 1
+        let activeA = await effectsStore.entry(for: "acctA", nowMs: beforeExpiry)
+        #expect(activeA.consumed["k_a"] == t0 + CountdownChoices.effectsRecordTTLMs)
+        #expect(activeA.goneBoot["k_gone_a"] == CountdownGoneBootRecord(boot: 77, untilMs: t0 + CountdownChoices.effectsRecordTTLMs))
+        let atExpiry = t0 + CountdownChoices.effectsRecordTTLMs
+        let expiredA = await effectsStore.entry(for: "acctA", nowMs: atExpiry)
+        #expect(expiredA.consumed.isEmpty && expiredA.goneBoot.isEmpty)
+
+        // Lead Ruling A: opening Sign Out erases consumed & goneBoot immediately, leaving ONLY the
+        // open sign-out intent across store removal for crash safety.
+        try await effectsStore.setSignOutOpen(for: "acctA")
+        // Writing consumed/goneBoot while signOutOpen is true is ignored.
+        await effectsStore.recordConsumed(key: "k_during_signout", accountTag: "acctA", nowMs: t0)
+        await effectsStore.recordGoneBoot(key: "k_gone_during_signout", boot: 77, accountTag: "acctA", nowMs: t0)
 
         let openTagBefore = await effectsStore.openSignOutAccountTag()
         #expect(openTagBefore == "acctA")
@@ -255,33 +272,94 @@ import Testing
         }
         #expect(!FileManager.default.fileExists(atPath: storeDir.appending(path: "messages.sqlite").path))
 
-        // Fresh store instance reading from disk sees everything intact after store removal.
+        // Fresh store instance reading from disk sees ONLY signOutOpen == true for acctA (no
+        // consumed or goneBoot), while acctB stays isolated.
         let reloaded = CountdownAccountEffectsStore(storeDirectory: storeDir)
-        let beforeExpiry = t0 + CountdownChoices.effectsRecordTTLMs - 1
         let reloadedA = await reloaded.entry(for: "acctA", nowMs: beforeExpiry)
         #expect(reloadedA.signOutOpen == true)
-        #expect(reloadedA.consumed["k_a"] == t0 + CountdownChoices.effectsRecordTTLMs)
-        #expect(reloadedA.goneBoot["k_gone_a"] == CountdownGoneBootRecord(boot: 77, untilMs: t0 + CountdownChoices.effectsRecordTTLMs))
+        #expect(reloadedA.consumed.isEmpty)
+        #expect(reloadedA.goneBoot.isEmpty)
 
         let reloadedB = await reloaded.entry(for: "acctB", nowMs: beforeExpiry)
         #expect(reloadedB.signOutOpen == false)
         #expect(reloadedB.consumed.keys.sorted() == ["k_b"])
         #expect(reloadedB.goneBoot.isEmpty)
 
-        // TTL expiry at exactly t0 + effectsRecordTTLMs drops consumed and goneBoot, keeps signOutOpen.
-        let atExpiry = t0 + CountdownChoices.effectsRecordTTLMs
-        let expiredA = await reloaded.entry(for: "acctA", nowMs: atExpiry)
-        #expect(expiredA.consumed.isEmpty)
-        #expect(expiredA.goneBoot.isEmpty)
-        #expect(expiredA.signOutOpen == true)
-
-        // Closing signOutOpen clears it durably.
-        await reloaded.completeSignOut(for: "acctA")
+        // Closing signOutOpen removes acctA's entire entry durably.
+        try await reloaded.completeSignOut(for: "acctA")
         let reloadedAfterClose = CountdownAccountEffectsStore(storeDirectory: storeDir)
         let closedTag = await reloadedAfterClose.openSignOutAccountTag()
         #expect(closedTag == nil)
-        let finalA = await reloadedAfterClose.entry(for: "acctA", nowMs: atExpiry)
-        #expect(finalA.signOutOpen == false)
+        let hasEntryA = await reloadedAfterClose.hasEntry(for: "acctA")
+        #expect(hasEntryA == false)
+        let finalA = await reloadedAfterClose.entry(for: "acctA", nowMs: beforeExpiry)
+        #expect(finalA == CountdownAccountEffectsEntry())
+
+        // Once the last account finishes Sign Out, the sibling file itself is deleted from disk.
+        try await reloadedAfterClose.completeSignOut(for: "acctB")
+        let hasEntryB = await reloadedAfterClose.hasEntry(for: "acctB")
+        #expect(hasEntryB == false)
+        #expect(!FileManager.default.fileExists(atPath: effectsURL.path))
+    }
+
+    @Test func effectsStoreDeletesLegacyFileOnSignOutAndPropagatesPersistenceFailures() async throws {
+        let base = FileManager.default.temporaryDirectory.appending(path: "plain-cd-legacy-fail-\(UUID().uuidString)")
+        let storeDir = base.appending(path: "store")
+        try FileManager.default.createDirectory(at: storeDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: base) }
+
+        let t0: UInt64 = 10_000_000
+        let legacyURL = CountdownAccountEffectsStore.legacyTombstonesURL(forStoreDirectory: storeDir)
+        let legacyJSON = """
+            {"consumed":{"k_old_acct":\(t0 + 60_000)}}
+            """
+        try Data(legacyJSON.utf8).write(to: legacyURL, options: .atomic)
+
+        // Account A signs out BEFORE ever reading `entry(for:)`: legacy file must be deleted so a
+        // later Account B signing in NEVER imports Account A's consumed keys (Lead Ruling A).
+        let effectsStore = CountdownAccountEffectsStore(storeDirectory: storeDir)
+        try await effectsStore.setSignOutOpen(for: "acctA")
+        #expect(!FileManager.default.fileExists(atPath: legacyURL.path))
+        try await effectsStore.completeSignOut(for: "acctA")
+
+        let sqlStoreB = try MessagesStore.open(directory: storeDir)
+        defer { sqlStoreB.close() }
+        let entryB = await effectsStore.entry(for: "acctB", nowMs: t0)
+        #expect(entryB.consumed.isEmpty && entryB.goneBoot.isEmpty && !entryB.signOutOpen)
+
+        // Write failure must propagate rather than being swallowed (L2 r1 #5).
+        effectsStore.setFailWrites(true)
+        var openThrew = false
+        do {
+            try await effectsStore.setSignOutOpen(for: "acctB")
+        } catch let err as CountdownAccountEffectsStore.PersistenceError {
+            openThrew = (err == .writeFailed)
+        }
+        #expect(openThrew == true)
+        let openTagWhileFailed = await effectsStore.openSignOutAccountTag()
+        #expect(openTagWhileFailed == nil)
+
+        effectsStore.setFailWrites(false)
+        try await effectsStore.setSignOutOpen(for: "acctB")
+        let openTagAfterRecover = await effectsStore.openSignOutAccountTag()
+        #expect(openTagAfterRecover == "acctB")
+
+        effectsStore.setFailWrites(true)
+        var closeThrew = false
+        do {
+            try await effectsStore.completeSignOut(for: "acctB")
+        } catch let err as CountdownAccountEffectsStore.PersistenceError {
+            closeThrew = (err == .writeFailed)
+        }
+        #expect(closeThrew == true)
+        // Open intent remains intact when closing persistence fails.
+        let stillOpen = await effectsStore.openSignOutAccountTag()
+        #expect(stillOpen == "acctB")
+
+        effectsStore.setFailWrites(false)
+        try await effectsStore.completeSignOut(for: "acctB")
+        let closedFinal = await effectsStore.openSignOutAccountTag()
+        #expect(closedFinal == nil)
     }
 
     // MARK: 4. ServerTime & SystemCountdownClock

@@ -94,11 +94,18 @@ public enum CountdownEffects {
         input.pendingRequest != nil && !input.inFlightNotifications.hasRemovalInFlight
     }
 
+    /// True when a delivered reminder row belongs to the current account (or legacy untagged) and
+    /// not to another signed-in account.
+    static func hasOwnDeliveredRow(_ input: CountdownKeyInput, _ ctx: CountdownPhoneContext) -> Bool {
+        guard let row = input.deliveredRow else { return false }
+        return !isForeignAccount(row.accountTag, ctx)
+    }
+
     /// Read-back evidence that the reminder fired: a delivered row belonging to this account (or
     /// legacy), or a recorded fire moment already at or past server now (ports `Reducer.firedEvidence`,
     /// §13.3 step 1).
     static func firedEvidence(_ input: CountdownKeyInput, _ ctx: CountdownPhoneContext) -> Bool {
-        if let row = input.deliveredRow, !isForeignAccount(row.accountTag, ctx) { return true }
+        if hasOwnDeliveredRow(input, ctx) { return true }
         guard let n = ctx.serverNowMs, let fire = input.local.remFireServerMs else { return false }
         return fire <= n
     }
@@ -950,8 +957,12 @@ public enum CountdownEffects {
         }
 
         // A card Plain was ending (its own end or a stop's) that is no longer live is Plain's own
-        // end, never gone (G13: final fact wins over the unfinished intent).
-        let liveIDs = input.liveCards.filter { $0.key == input.key }.map(\.id)
+        // end, never gone (G13: final fact wins over the unfinished intent). Ignore foreign-account
+        // cards on the same key so another account's leftover card never pollutes `seenCardIDs`,
+        // `seenDrainByCardID`, or `goneBoot` (G12, L2 r1 F2).
+        let liveIDs = input.liveCards
+            .filter { $0.key == input.key && !isForeignAccount($0.accountTag, ctx) }
+            .map(\.id)
         let liveSet = Set(liveIDs)
         let ownEnded = Set((local.endingCardIDs + local.stopEndOpen).filter { !liveSet.contains($0) })
         local.seenCardIDs.removeAll { ownEnded.contains($0) }

@@ -773,4 +773,38 @@ import Testing
                 == [CountdownDesired.CardEnd(id: pushed.id, rule: CountdownEffectsRule.cardUnmatchedEnded)]
         )
     }
+
+    /// L2 r1 F2: a foreign account's leftover live card on the same key must never enter the
+    /// signed-in account's `seenCardIDs` / `seenDrainByCardID` or poison `goneBoot` if it vanishes.
+    @Test func reconciledIgnoresForeignAccountCardsOnSameKey() {
+        let foreignCard = Self.card(id: "card-acctA", key: "k1", accountTag: "acctA", isPushed: true)
+        let ctxB = Self.context(signedInAccountTag: "acctB", signOutOpenForAccountTag: "acctA")
+        let foldB = Self.fold(key: "k1", label: "AcctB fold")
+        let foreignRecord = CountdownEffects.computeRecord(
+            Self.fold(key: "k1", label: "AcctA secret"),
+            Self.context(signedInAccountTag: "acctA"),
+            rev: 1
+        )
+        let inputWithForeign = CountdownKeyInput(
+            key: "k1",
+            fold: foldB,
+            local: CountdownLocalState(seenBoot: ctxB.bootSession),
+            liveCards: [foreignCard],
+            record: foreignRecord
+        )
+
+        let rec1 = CountdownEffects.reconciled(inputWithForeign, ctxB)
+        #expect(rec1.local.seenCardIDs.isEmpty)
+        #expect(rec1.local.seenDrainByCardID.isEmpty)
+        #expect(rec1.local.goneBoot == nil)
+        #expect(CountdownEffects.recordMatches(inputWithForeign, ctxB) == false)
+
+        // Even after the foreign card disappears without acctB ending it, acctB's goneBoot stays nil.
+        let inputAfterVanish = CountdownKeyInput(
+            key: "k1", fold: foldB, local: rec1.local, liveCards: [], record: nil
+        )
+        let rec2 = CountdownEffects.reconciled(inputAfterVanish, ctxB)
+        #expect(rec2.local.goneBoot == nil)
+        #expect(rec2.rulesHit.isEmpty)
+    }
 }

@@ -15445,6 +15445,22 @@ edge-case table with its three review rounds: docs/research/chat-timer-plan.md.
     left (iOS may start it before Plain runs) is ended at the next launch or wake, rule 13.4#8left,
     instead of waiting for a read under row 8. A user who left never keeps a live card for that
     chat.
+  - **Sign Out leaves nothing of the account (lead, 2026-12-13):** nothing about the account may
+    survive Sign Out on the device, hashed or not. Sign Out erases all entries for that account in
+    `CountdownAccountEffectsStore` (`consumed`, `goneBoot`, and any legacy consumed file), removes
+    `countdown_local`, `countdown_card_local`, and `countdown_known` with the rest of the account
+    store, ends or cancels every card and pending reminder of that account, and deletes its App
+    Group records. Only the open sign-out intent itself may persist across the sign-out steps for
+    crash safety until cleanup finishes, and then it goes too. Why: the Sign Out promise and the
+    account-data rule (account data follows the account, never the device). Accepted consequence:
+    a reminder whose moment has not passed may ring once more after the same account signs in
+    again. If consumed state should ever follow the account across Sign Out, it belongs in the
+    account's synced data, never in device-local files.
+  - **Never-seen stray cards end under row 8 (lead, 2026-12-13):** `13.4#8left` covers countdowns
+    this phone has seen; a stray pushed card whose countdown never reached this phone needs no new
+    data path and is ended by row 8 (`13.4#8end`) at the first qualifying queue read. Since L2.5
+    the server sends no push-to-start to a member who left, checked both at accept and at the
+    send-time claim, so a never-seen card is cleaned up by row 8 at the first qualifying read.
 - **Countdown account tag: keyed per install (lead, 2026-12-13).**
   - **Chosen:** `accountTag` is `base64url(HMAC-SHA256(key: secret, message: accountTagDomain || accountID)[0..<16])`,
     keyed by a 32-byte random per-install secret (`SecretItem.countdownTagKey`, account

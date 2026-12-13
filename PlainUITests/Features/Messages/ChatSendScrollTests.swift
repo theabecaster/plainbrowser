@@ -89,26 +89,10 @@ final class ChatSendScrollTests: XCTestCase {
             .firstMatch
         XCTAssertTrue(bubble.waitFor(timeout: 5), "its bubble is there")
         // Arrivals stop at the send in this world, so a settled bubble is where the send put it.
-        let settleDeadline = Date().addingTimeInterval(3)
-        var frame = bubble.frame
-        var settledFrame: CGRect?
-        while Date() < settleDeadline {
-            pause(0.15)
-            let currentFrame = bubble.frame
-            let settled = abs(currentFrame.minX - frame.minX) <= 0.5
-                && abs(currentFrame.minY - frame.minY) <= 0.5
-                && abs(currentFrame.width - frame.width) <= 0.5
-                && abs(currentFrame.height - frame.height) <= 0.5
-            frame = currentFrame
-            if settled {
-                settledFrame = currentFrame
-                break
-            }
-        }
-        if let settledFrame {
-            assertBubbleAboveComposer(settledFrame, in: history, above: field, label: text)
+        if let frame = settledFrame(of: bubble, within: 3) {
+            assertBubbleAboveComposer(frame, in: history, above: field, label: text)
         } else {
-            XCTFail("the sent bubble never settled: last frame \(frame)")
+            XCTFail("the sent bubble never settled: last frame \(bubble.frame)")
         }
         XCTAssertEqual(
             history.descendants(matching: .any)
@@ -116,6 +100,37 @@ final class ChatSendScrollTests: XCTestCase {
                 .count,
             1,
             "one bubble for the sent message, no copy left"
+        )
+        // The fixture marks the sent message Sent at ~600 ms and Delivered at ~1,200 ms, which
+        // adds the delivery footer and can change the row's height.
+        let deliveredDeadline = Date().addingTimeInterval(4)
+        var lastLabel = ""
+        var delivered = false
+        while Date() < deliveredDeadline {
+            let label = bubble.label
+            lastLabel = label
+            if Date() >= deliveredDeadline { break }
+            if label.contains("Delivered") {
+                delivered = true
+                break
+            }
+            pause(0.15)
+        }
+        if delivered {
+            if let deliveredFrame = settledFrame(of: bubble, within: 3) {
+                assertBubbleAboveComposer(deliveredFrame, in: history, above: field, label: "\(text) (delivered)")
+            } else {
+                XCTFail("the delivered bubble never settled: last frame \(bubble.frame)")
+            }
+        } else {
+            XCTFail("the sent bubble never reached Delivered: last label \(String(reflecting: lastLabel))")
+        }
+        XCTAssertEqual(
+            history.descendants(matching: .any)
+                .matching(NSPredicate(format: "identifier == %@ AND label CONTAINS %@", "chat.bubble.own", text))
+                .count,
+            1,
+            "one bubble for the sent message after delivery, no copy left"
         )
         attachState("state-after-send", app, field: field)
         pause(0.8)
@@ -361,6 +376,25 @@ final class ChatSendScrollTests: XCTestCase {
             "\(label): bubble sits above the visible history (\(bubbleFrame), history top at \(historyFrame.minY))",
             file: file, line: line
         )
+    }
+
+    /// Waits for `element`'s frame to hold steady across two reads 0.15 s apart (within 0.5 pt on
+    /// every edge), returning that frame if both reads finish before `seconds` elapse, or `nil`.
+    private func settledFrame(of element: XCUIElement, within seconds: TimeInterval) -> CGRect? {
+        let settleDeadline = Date().addingTimeInterval(seconds)
+        var frame = element.frame
+        while Date() < settleDeadline {
+            pause(0.15)
+            let currentFrame = element.frame
+            if Date() >= settleDeadline { return nil }
+            let settled = abs(currentFrame.minX - frame.minX) <= 0.5
+                && abs(currentFrame.minY - frame.minY) <= 0.5
+                && abs(currentFrame.width - frame.width) <= 0.5
+                && abs(currentFrame.height - frame.height) <= 0.5
+            frame = currentFrame
+            if settled { return currentFrame }
+        }
+        return nil
     }
 
     /// Gives the composer field keyboard focus, retrying up to four coordinate taps. On a wide

@@ -11032,6 +11032,96 @@ import UserNotifications
         #expect(keptRows.first?.plain == recordPlain)
     }
 
+    /// A history flush scheduled after a remembered Sign Out's quarantine starts must clear
+    /// `historyFlushScheduled` before `inSession` refuses it so later flushes and `closeForTest()`
+    /// never stick, while performing zero history uploads during quarantine.
+    @Test(.timeLimit(.minutes(2)))
+    func aHistoryFlushScheduledDuringQuarantineNeverSticks() async throws {
+        defer {
+            FileRead.FaultSeam.clearAll()
+            SecretRead.FaultSeam.clearAll()
+            MessagesEngine.historyRecordSealerOverride = nil
+        }
+
+        let phaseServer = FakeServer()
+        let directory = FileManager.default.temporaryDirectory
+            .appending(path: "plain-r15-history-flush-quarantine-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let secrets = InMemorySecretStore()
+        let cloud = InMemorySecretStore()
+        let phone = await TestDevice.make(
+            transport: phaseServer, baseURL: Self.base, secret: "x", secrets: secrets,
+            directory: directory, cloud: cloud, keyWait: 0.1
+        )
+        try await phone.signUp(name: "ana", handle: "ana")
+        let accountIDString = await phone.accountID
+        let accountA = try #require(ID16(uuidString: accountIDString))
+        let keysOpt = await phone.engine.accountDataKeys()
+        let keys = try #require(keysOpt)
+        let storeOpt = await phone.engine.store
+        let store = try #require(storeOpt)
+        try await phone.engine.closeForTest()
+
+        await phaseServer.fail("/v1/history", times: 1000)
+
+        let record = HistoryRecord.snapshot(.init(
+            conversation: ID16.random(),
+            seq: 1,
+            at: 1_750_000_000_000,
+            author: accountA,
+            client: ID16.random(),
+            json: Data(#"{"text":"KEEP_DURING_QUARANTINE_FLUSH"}"#.utf8)
+        ))
+        let recordPlain = try record.plaintext()
+        let recordID = keys.recordID(of: record)
+
+        try await store.write { db in
+            try db.execute(
+                sql: "INSERT INTO history_out (record_id, record, created_at) VALUES (?, ?, 1)",
+                arguments: [recordID, recordPlain]
+            )
+        }
+
+        MessagesEngine.historyRecordSealerOverride = { candidate in
+            if candidate == record {
+                throw CryptoKitError.underlyingCoreCryptoError(error: 1)
+            }
+            return try keys.sealRecord(candidate)
+        }
+
+        try await within("signOut defers into quarantine") {
+            try await phone.engine.signOut()
+        }
+
+        let quarantined = await phone.engine.signOutQuarantined
+        #expect(quarantined == true)
+
+        // Make /v1/history healthy so any unrefused flush would upload to the server.
+        await phaseServer.fail("/v1/history", times: 0)
+        let historyBefore = await phaseServer.historyCount("ana")
+        let historyPostsBefore = await phaseServer.exact("POST /v1/history/records")
+        let scheduledBefore = await phone.engine.historyFlushScheduled
+        #expect(scheduledBefore == false)
+
+        await phone.engine.scheduleHistoryFlush()
+
+        try await eventually("the refused scheduled flush clears its flag") {
+            let scheduled = await phone.engine.historyFlushScheduled
+            return !scheduled
+        }
+
+        try await phone.engine.closeForTest()
+
+        let historyAfter = await phaseServer.historyCount("ana")
+        let historyPostsAfter = await phaseServer.exact("POST /v1/history/records")
+        #expect(historyAfter == historyBefore)
+        #expect(historyPostsAfter == historyPostsBefore)
+
+        await phone.engine.closeStore()
+        await phone.probe.stop()
+    }
+
     /// Round 15, item 2: remembering or cold-booting a matching Sign Out intent invalidates
     /// extension access (`Messages/session` signed out, trust snapshot removed), clears badges and
     /// delivered notifications, blocks NSE fetches/content and Share targets/sends, and publishes

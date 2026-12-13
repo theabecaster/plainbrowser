@@ -4,6 +4,17 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **Engine: a new tab's address does not load on the warm web view (lead, fix-mention-link-blank-tab,
+  2026-12-13):** `newTab(url:)` makes a saved tab whose address is only the restore's fallback.
+  The new tab takes the warm web view, which has loaded an empty page and so reports
+  `about:blank`. `WebViewPool.apply` loads the fallback only when `webView.url == nil`, so it skips
+  the load and the tab stays white. This was the cause of two TestFlight bugs: a chat's link
+  (89fd7c240, 2026-12-09) and a comment mention or link from Messages (owner, 2026-12-13: "the new
+  tab just stays white"). Each was fixed at its caller with `tab.load(url)` before `show`. Proposed
+  fix: in `apply`, treat a web view whose only page is the warm-up page (`about:blank`, no
+  back/forward item) as having no address, so every `newTab(url:)` caller loads. Kept out of the
+  hotfix: it changes every restore, so it needs the perf A/B and the restore tests.
+
 - **Pending-key settlement can still run from an existing forget-local-key entry while the sign-out list is unreadable (account-session-object Codex review round 5, minor, 2026-12-13):** C5: when an account is already present in `forget-local-key` from an earlier interrupted sign-out, `.retryPending` falls back to enumerated Keychain pending items and calls `settleUnresolvedKeys`, which can promote a serving key and delete its pending item while `signouts.json` is unreadable. Fix: require a successful checked `signouts.json` read before destructive key settlement, including for previously recorded waiting accounts, and add a regression test.
 
 - **In-process enrollment wedge after a transient store-open failure (account-session-object Codex review round 5, minor, 2026-12-13):** C6/A7: a transient store-open failure sets `storeOpenUnreadable = true`, and if a later retry reaches a definitive missing device key or store/key mismatch and marks the session unenrolled without clearing the flag, `resume`, `enroll`, and Start Fresh stay blocked until a process restart clears it. Fix: clear `storeOpenUnreadable` once a retry reaches a definitive missing-key or mismatch result before transitioning to ordinary unenrolled recovery, and test both outcomes.

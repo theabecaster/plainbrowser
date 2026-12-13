@@ -240,7 +240,7 @@ public struct ResetProofVault: Sendable {
             }
             for name in ordered {
                 do {
-                    if let raw = try secrets.read(.resetProof(name)), ResetProofName.id(of: raw) == id {
+                    if let raw = try secrets.readThreeWay(.resetProof(name)).valueOrAbsent(), ResetProofName.id(of: raw) == id {
                         return raw
                     }
                 } catch {
@@ -268,11 +268,11 @@ public struct ResetProofVault: Sendable {
     public func sweep(holder: (Data) -> Holder, liveSession: Bool, nowMs: UInt64) throws {
         var found: [Data] = []
         for id in try secrets.signOutTokenIDs() {
-            if let raw = try secrets.read(.signOutToken(id)) { found.append(raw) }
+            if let raw = try secrets.readThreeWay(.signOutToken(id)).valueOrAbsent() { found.append(raw) }
         }
         // The places a step is about to destroy go last, so the newest in the room: a sweep that
         // finds more than the room holds never pushes out the very token its step checks for.
-        if !liveSession, let raw = try secrets.read(.session) { found.append(raw) }
+        if !liveSession, let raw = try secrets.readThreeWay(.session).valueOrAbsent() { found.append(raw) }
         if let raw = try check() { found.append(raw) }
         // Only a session's token (32 bytes) can be one: anything else is nothing to keep.
         for raw in found where raw.count == 32 {
@@ -284,12 +284,17 @@ public struct ResetProofVault: Sendable {
 
     /// The ended session's token that asks, at each start, whether the account was deleted since.
     /// Its caller sweeps first: another token kept there goes only once the vault holds it, and
-    /// throws otherwise, leaving it.
+    /// throws otherwise, leaving it. Reads back the written item to verify the check credential
+    /// matches `token`'s id before returning (design §7 F4, r1-12).
     public func keepCheck(_ token: Data) throws {
+        guard token.count == 32, let id = ResetProofName.id(of: token) else { throw SecretStoreError.badLength }
         if let older = try check(), older != token { try ensureHeld(older) }
         try secrets.write(.endedSession, token)
+        guard let verified = try check(), ResetProofName.id(of: verified) == id else {
+            throw SecretStoreError.notKept
+        }
     }
-    public func check() throws -> Data? { try secrets.read(.endedSession) }
+    public func check() throws -> Data? { try secrets.readThreeWay(.endedSession).valueOrAbsent() }
     /// The server answered about it (a session that just expired), or Delete Account: nothing
     /// left to ask.
     public func dropCheck() throws { try secrets.delete(.endedSession) }
@@ -454,7 +459,7 @@ public struct ResetProofVault: Sendable {
     /// Each name's token, newest first, checked against its name.
     private func read(_ names: [ResetProofName]) throws -> [Data] {
         try names.sorted { ($0.keptAtMs, $0.id.hex) > ($1.keptAtMs, $1.id.hex) }.compactMap { name in
-            guard let token = try secrets.read(.resetProof(name)), ResetProofName.id(of: token) == name.id else { return nil }
+            guard let token = try secrets.readThreeWay(.resetProof(name)).valueOrAbsent(), ResetProofName.id(of: token) == name.id else { return nil }
             return token
         }
     }

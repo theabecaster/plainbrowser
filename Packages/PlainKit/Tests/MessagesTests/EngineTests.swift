@@ -535,14 +535,14 @@ import Testing
         // The record's id is the message's id; a second import of it adds nothing.
         let id = Identifiers.makeClientID(nowMs: pair.clock.now).uuidString
         let shared = OutgoingMessage(text: "from the share sheet", card: MessageCard(url: URL(string: "https://example.com/a")!, title: "A"))
-        #expect(await pair.ana.engine.enqueueHandoff(clientID: id, message: shared, conversationID: pair.conversation, createdAt: Date()))
-        #expect(await pair.ana.engine.enqueueHandoff(clientID: id, message: shared, conversationID: pair.conversation, createdAt: Date()))
+        #expect(await pair.ana.engine.enqueueHandoff(clientID: id, message: shared, conversationID: pair.conversation, createdAt: Date(), generation: session.generation, accountID: session.accountID?.uuidString, deviceID: session.deviceID?.uuidString))
+        #expect(await pair.ana.engine.enqueueHandoff(clientID: id, message: shared, conversationID: pair.conversation, createdAt: Date(), generation: session.generation, accountID: session.accountID?.uuidString, deviceID: session.deviceID?.uuidString))
         try await eventually("Ben gets it once") { await pair.ben.texts(in: pair.conversation) == ["card:https://example.com/a:from the share sheet"] }
-        #expect(await pair.ana.engine.enqueueHandoff(clientID: id, message: shared, conversationID: pair.conversation, createdAt: Date()))
+        #expect(await pair.ana.engine.enqueueHandoff(clientID: id, message: shared, conversationID: pair.conversation, createdAt: Date(), generation: session.generation, accountID: session.accountID?.uuidString, deviceID: session.deviceID?.uuidString))
         #expect(await pair.ana.texts(in: pair.conversation).count == 1)
         #expect(await pair.ana.engine.messages(conversationID: pair.conversation, limit: 10).items.first?.id == id)
         // A conversation this device does not know keeps the record.
-        #expect(await pair.ana.engine.enqueueHandoff(clientID: Identifiers.makeClientID(nowMs: pair.clock.now).uuidString, message: shared, conversationID: ID16.random().uuidString, createdAt: Date()) == false)
+        #expect(await pair.ana.engine.enqueueHandoff(clientID: Identifiers.makeClientID(nowMs: pair.clock.now).uuidString, message: shared, conversationID: ID16.random().uuidString, createdAt: Date(), generation: session.generation, accountID: session.accountID?.uuidString, deviceID: session.deviceID?.uuidString) == false)
 
         try await pair.ana.engine.signOut()
         let after = try #require(MessagesSessionFile.read(files.session))

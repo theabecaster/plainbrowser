@@ -117,10 +117,14 @@ extension MessagesEngine {
         (try? JSONSerialization.data(withJSONObject: record, options: [.sortedKeys, .withoutEscapingSlashes])) ?? Data("{}".utf8)
     }
 
-    func pendingSettings() async -> [SettingsOp] {
+    func readPendingSettings() async throws -> [SettingsOp] {
         guard let store else { return [] }
-        let data = try? await store.read { db in try db.engineValue("settings.pending") }
-        return (data ?? nil).flatMap { try? JSONDecoder().decode([SettingsOp].self, from: $0) } ?? []
+        guard let data = try await store.read({ db in try db.engineValue("settings.pending") }) else { return [] }
+        return try JSONDecoder().decode([SettingsOp].self, from: data)
+    }
+
+    func pendingSettings() async -> [SettingsOp] {
+        (try? await readPendingSettings()) ?? []
     }
 
     // MARK: Local changes
@@ -134,12 +138,14 @@ extension MessagesEngine {
     func noteSettings(_ ops: [SettingsOp]) async -> Bool {
         guard !ops.isEmpty else { return true }
         // No store (signed out, or not open yet): nothing was kept, so nothing reports success.
-        guard let store else { return false }
+        guard let s = scope, let store = s.store else { return false }
+        let key = s.key
         guard await store.attempt("messages.noteSettings", { db -> Void in try Self.keepSettings(ops, in: db) }) != nil else { return false }
+        guard s.live else { return false }
         // A hidden-messages change: the chat's open thread reads its messages again.
         for conversation in Set(ops.compactMap(\.hiddenConversation)) { emit(.messagesChanged(conversationID: conversation)) }
         await publishAll()
-        MessagesEngine.$batchEpoch.withValue(nil) { _ = Task { await self.syncSettings() } }
+        _ = Self.$bound.withValue(key) { Task { await self.syncSettings() } }
         return true
     }
 
@@ -188,14 +194,22 @@ extension MessagesEngine {
 
     /// Hide Media for a chat: every photo, video, file and link in it is covered until shown.
     func setHidesMedia(_ on: Bool, conversationID: String) async -> Bool {
-        // The ids' one spelling (`ID16.uuidString`), as the store and the record keep them.
-        guard let conversation = ID16(uuidString: conversationID) else { return false }
-        return await noteSettings([.hideMedia(conversation.uuidString, on)])
+        await withSession(orElse: false) {
+            // The ids' one spelling (`ID16.uuidString`), as the store and the record keep them.
+            guard let conversation = ID16(uuidString: conversationID) else { return false }
+            return await noteSettings([.hideMedia(conversation.uuidString, on)])
+        }
     }
 
     /// Marks a message hidden, or takes the mark away. Past the account record's limit a new mark
     /// is kept on this phone only (`local_only`), never dropped.
     func setHidden(_ hidden: Bool, messageID rawMessage: String, conversationID rawConversation: String) async -> Bool {
+        await withSession(orElse: false) {
+            await performSetHidden(hidden, messageID: rawMessage, conversationID: rawConversation)
+        }
+    }
+
+    private func performSetHidden(_ hidden: Bool, messageID rawMessage: String, conversationID rawConversation: String) async -> Bool {
         guard let conversation = ID16(uuidString: rawConversation), let message = ID16(uuidString: rawMessage), let store else { return false }
         let conversationID = conversation.uuidString, messageID = message.uuidString
         if hidden {
@@ -229,17 +243,21 @@ extension MessagesEngine {
     }
 
     func setPinned(_ pinned: Bool, conversationID: String) async {
-        guard ID16(uuidString: conversationID) != nil else { return }
-        await noteSettings([.pin(conversationID, pinned)])
+        await withSession(orElse: ()) {
+            guard ID16(uuidString: conversationID) != nil else { return }
+            await noteSettings([.pin(conversationID, pinned)])
+        }
     }
 
     func setMarkedUnread(_ unread: Bool, conversationID: String) async {
-        guard ID16(uuidString: conversationID) != nil else { return }
-        let current = (try? await store?.read { db in
-            try db.int("SELECT marked_unread FROM conversation WHERE server_id = ?", [conversationID])
-        }) ?? nil
-        guard current.map({ ($0 == 1) != unread }) ?? false else { return }
-        await noteSettings([.mark(conversationID, unread)])
+        await withSession(orElse: ()) {
+            guard ID16(uuidString: conversationID) != nil else { return }
+            let current = (try? await store?.read { db in
+                try db.int("SELECT marked_unread FROM conversation WHERE server_id = ?", [conversationID])
+            }) ?? nil
+            guard current.map({ ($0 == 1) != unread }) ?? false else { return }
+            await noteSettings([.mark(conversationID, unread)])
+        }
     }
 
     /// The account's choice about a contact's key, after the person verified it or accepted a
@@ -273,24 +291,28 @@ extension MessagesEngine {
     /// applied it (a mention row's tap waits for it, design §3 step 2).
     @discardableResult
     func syncSettings() async -> Bool {
-        guard !settingsSyncing else {
-            settingsAgain = true
-            let pass = settingsPasses &+ 1
-            return await withCheckedContinuation { settingsWaiters.append((pass: pass, done: $0)) }
+        guard let s = scope else { return false }
+        let key = s.key
+        guard !s.settingsSyncing else {
+            s.settingsAgain = true
+            let pass = s.settingsPasses &+ 1
+            return await withCheckedContinuation { s.settingsWaiters.append((pass: pass, done: $0)) }
         }
-        settingsSyncing = true
-        defer { settingsSyncing = false }
-        return await MessagesEngine.$batchEpoch.withValue(nil) {
+        s.settingsSyncing = true
+        defer { s.settingsSyncing = false }
+        return await Self.$bound.withValue(key) {
             var read = false
             repeat {
-                settingsAgain = false
-                settingsPasses &+= 1
+                guard let s = scope else { return false }
+                s.settingsAgain = false
+                s.settingsPasses &+= 1
                 read = await syncSettingsOnce()
-                let pass = settingsPasses
-                let ended = settingsWaiters.filter { $0.pass <= pass }
-                settingsWaiters.removeAll { $0.pass <= pass }
+                guard let s = scope else { return false }
+                let pass = s.settingsPasses
+                let ended = s.settingsWaiters.filter { $0.pass <= pass }
+                s.settingsWaiters.removeAll { $0.pass <= pass }
                 for waiter in ended { waiter.done.resume(returning: read) }
-            } while settingsAgain
+            } while scope?.settingsAgain == true
             return read
         }
     }
@@ -298,14 +320,16 @@ extension MessagesEngine {
     /// True when the record was read and applied (a record left alone, a conflict that never
     /// settled or a failure: false).
     private func syncSettingsOnce() async -> Bool {
+        guard let s = scope else { return false }
         for _ in 0..<3 {
-            guard let store, let token, let keys = accountDataKeys() else { return false }
+            guard s.live, let startStore = s.store, let token = s.token, let keys = accountDataKeys() else { return false }
             let persisted = await pendingSettings()
+            guard s.live, let readStore = s.store, startStore.sameLease(readStore) else { return false }
             // A device that held its Read Receipts switch Off before the account kept it: Off
             // becomes the account's (On is the default and needs no write).
-            let receiptsOff = (try? await store.read({ db in try db.int("SELECT read_receipts FROM account WHERE id = 1") })) == 0
+            let receiptsOff = (try? await readStore.read({ db in try db.int("SELECT read_receipts FROM account WHERE id = 1") })) == 0
             let outcome = await settingsRound(pending: persisted, known: await knownSettings(), keys: keys, token: token, receiptsOff: receiptsOff)
-            guard self.token == token else { return false }
+            guard s.live, s.token == token, let writeStore = s.store, startStore.sameLease(writeStore) else { return false }
             switch outcome {
             case .read(let record, let revision):
                 // Read but not applied (a write that failed, a newer record applied meanwhile):
@@ -316,12 +340,13 @@ extension MessagesEngine {
                 // pending list (review round 1: the mirror would drop it). Not kept: everything
                 // stays pending and goes again (each operation is idempotent).
                 guard await keepOverflow(persisted, missingFrom: record) else { return false }
+                guard s.live, let pendingStore = s.store, startStore.sameLease(pendingStore) else { return false }
                 // Only operations that were stored count; one added for an older device's switch
                 // was not. Only what was written leaves the pending list; a change made meanwhile
                 // stays.
                 let count = persisted.count
                 // Lost, they stay pending and are written again on top (each is idempotent).
-                await store.attempt("messages.settingsWritten") { db -> Void in
+                await pendingStore.attempt("messages.settingsWritten") { db -> Void in
                     var now = (try db.engineValue("settings.pending")).flatMap { try? JSONDecoder().decode([SettingsOp].self, from: $0) } ?? []
                     now.removeFirst(min(count, now.count))
                     try db.setEngineValue("settings.pending", now.isEmpty ? nil : try JSONEncoder().encode(now))
@@ -413,6 +438,20 @@ extension MessagesEngine {
     private func knownGeneration() async -> UInt64 {
         guard let last = await knownSettings() else { return 0 }
         return Self.generation(last)
+    }
+
+    /// The record as this device last applied it, throwing on store read or JSON decode failure
+    /// so destructive callers (such as Sign Out leftovers capture) never treat an unreadable record
+    /// as absent.
+    func readKnownSettings() async throws -> [String: Any]? {
+        if let lastSettings { return lastSettings }
+        guard let store else { return nil }
+        guard let data = try await store.read({ db in try db.engineValue("settings.record") }) else { return nil }
+        guard let record = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        lastSettings = record
+        return record
     }
 
     /// The record as this device last applied it.

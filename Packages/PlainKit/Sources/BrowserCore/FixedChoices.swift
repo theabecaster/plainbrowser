@@ -49,6 +49,12 @@ public enum FixedChoices {
     public static let motionFollowsReduceMotion = true
     /// Page zoom and desktop/mobile site are remembered per site, automatically.
     public static let perSiteChoicesRemembered = true
+    /// A seal error CryptoKit cannot explain when preparing Messages' `history_out` leftovers for
+    /// Sign Out is retried at the next activations in case it was passing, but a row that fails the
+    /// same way this many activations in a row will not seal, and Sign Out must not wait forever on
+    /// a row that can never be sent; it is then dropped like any unsendable row with a content-free
+    /// log line.
+    public static let unsendableHistoryRowSealAttempts = 3
 
     // MARK: Haptics (docs/ui-reference.md, "Haptics"; docs/research/haptics.md)
 

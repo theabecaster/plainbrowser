@@ -418,6 +418,43 @@ import Testing
         try store.deleteEverything(account: account)
         #expect(try store.accountKeys(account).isEmpty && store.syncedAccountKeyIDs(account).isEmpty)
     }
+
+    @Test(.timeLimit(.minutes(2)))
+    func storeDoesNotOverwriteUnreadableLegacyAccountKey() throws {
+        let store = InMemorySecretStore()
+        let account = id(3)
+        let newer = AccountKey()
+        let older = AccountKey()
+        try store.store(newer, account: account)
+        #expect(try store.read(.accountKey(account)) == newer.signing.seed)
+
+        final class FailOnce: @unchecked Sendable {
+            private let lock = NSLock()
+            private var remaining = 1
+            func take() -> Bool {
+                lock.lock()
+                defer { lock.unlock() }
+                guard remaining > 0 else { return false }
+                remaining -= 1
+                return true
+            }
+        }
+        let failOnce = FailOnce()
+        store.refusesRead = { item in
+            if case .accountKey(let id) = item, id == account {
+                return failOnce.take()
+            }
+            return false
+        }
+
+        // Reading legacy `.accountKey(account)` fails once: must write the synced key
+        // without overwriting the existing legacy `.accountKey(account)`.
+        try store.store(older, account: account)
+        store.refusesRead = nil
+
+        #expect(try store.accountKey(account, signing: older.publicKey) == older)
+        #expect(try store.read(.accountKey(account)) == newer.signing.seed)
+    }
 }
 
 extension JSONValue {

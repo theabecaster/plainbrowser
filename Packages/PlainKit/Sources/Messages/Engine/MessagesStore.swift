@@ -426,6 +426,13 @@ final class MessagesStore: Sendable {
     }
 
     func close() { try? writer.close() }
+
+    /// Reads `account.account_id` synchronously during store opening (construction only, C6/A5).
+    func storedAccountID() throws -> String? {
+        try writer.bootstrapRead { db in
+            try String.fetchOne(db, sql: "SELECT account_id FROM account WHERE id = 1")
+        }
+    }
 }
 
 /// A write that had to commit did not (its error was reported where it failed): the work that

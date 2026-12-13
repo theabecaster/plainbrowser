@@ -143,6 +143,9 @@ actor FakeServer: MessagesTransport {
     /// The account, by name, of each session another device ended: a later deletion turns its
     /// reason into `account_deleted` (auth §7.7, review N15).
     private var endedAccount: [String: String] = [:]
+    /// Every issued or registered Bearer token's account name, kept after sign-out, expiry, or
+    /// deletion so `requests(forAccount:)` still attributes requests carrying an ended token.
+    private var tokenAccounts: [String: String] = [:]
     /// Sessions a Start Fresh ends get "proof" (auth §7.8) while this is on: the
     /// tests choose which Start Fresh starts a run.
     private(set) var proofOnReplace = false
@@ -166,6 +169,7 @@ actor FakeServer: MessagesTransport {
         ended[token] = "device_replaced"
         proofTokens.insert(token)
         endedAccount[token] = name
+        tokenAccounts[token] = name
     }
     /// Tokens whose session_invalid answer says "proof": true.
     private(set) var proofTokens: Set<String> = [] {
@@ -241,7 +245,10 @@ actor FakeServer: MessagesTransport {
     /// A refusal's `retry_after_s`, by the refusal's key (any number, as a server could send).
     var refusalWaits: [String: Double] = [:]
     private(set) var requests: [String] = []
+    /// Bearer tokens carried on `POST /v1/auth/sign-out`, in order.
+    private(set) var signOutTokens: [String] = []
     private var requestsBy: [String: [String]] = [:]
+    private var requestsByAccount: [String: [String]] = [:]
     private(set) var streamConnects = 0
     private(set) var acceptedBundles = 0
     private(set) var duplicateBundles = 0
@@ -304,6 +311,13 @@ actor FakeServer: MessagesTransport {
         heldPaths[path] = nil
         for c in waiting.removeValue(forKey: path) ?? [] { c.resume() }
     }
+    /// Resumes the oldest held request matching `path` while keeping the hold active for later ones.
+    func releaseNext(_ path: String) {
+        guard var list = waiting[path], !list.isEmpty else { return }
+        let first = list.removeFirst()
+        waiting[path] = list.isEmpty ? nil : list
+        first.resume()
+    }
     func waitingCount(_ path: String) -> Int { waiting[path]?.count ?? 0 }
     /// Envelope rows still queued for an account's devices: none once its devices acknowledged them.
     func queuedEnvelopes(_ account: String) -> Int {
@@ -333,6 +347,8 @@ actor FakeServer: MessagesTransport {
     func count(_ path: String, by client: String) -> Int { (requestsBy[client] ?? []).filter { $0.contains(path) }.count }
     /// Requests that are exactly "METHOD /path".
     func exact(_ request: String) -> Int { requests.filter { $0 == request }.count }
+    /// Requests carrying a Bearer token belonging to `name` (live or ended), in order.
+    func requests(forAccount name: String) -> [String] { requestsByAccount[name] ?? [] }
 
     /// Closes every open stream as a dropped connection.
     func dropStreams() {
@@ -677,6 +693,14 @@ actor FakeServer: MessagesTransport {
         let path = request.url?.path ?? ""
         let method = request.httpMethod ?? "GET"
         requests.append("\(method) \(path)")
+        if let name = accountName(for: request) {
+            requestsByAccount[name, default: []].append("\(method) \(path)")
+        }
+        if method == "POST", path == "/v1/auth/sign-out",
+           let header = request.value(forHTTPHeaderField: "Authorization"), header.hasPrefix("Bearer ")
+        {
+            signOutTokens.append(String(header.dropFirst(7)))
+        }
         if let raw = rawAnswers[path] {
             return (raw, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: nil)!)
         }
@@ -690,6 +714,12 @@ actor FakeServer: MessagesTransport {
             for (key, left) in failures where left > 0 && "\(method) \(path)".contains(key) {
                 failures[key] = left - 1
                 throw URLError(.notConnectedToInternet)
+            }
+            for (key, r) in refusals where r.count > 0 && "\(method) \(path)".contains(key) {
+                refusals[key] = (r.count - 1, r.status, r.code)
+                var body: [String: Any] = ["error": r.code, "message": r.code]
+                if r.status == 401, r.code == "session_invalid" { body["reason"] = "device_removed" }
+                return respond(request, r.status, body)
             }
             if method == "PUT" {
                 guard var a = attachments[id], let body = request.httpBody, body.count == a.size,
@@ -755,6 +785,9 @@ actor FakeServer: MessagesTransport {
     func stream(for request: URLRequest) async throws -> (HTTPURLResponse, AsyncThrowingStream<Data, any Error>) {
         let path = request.url?.path ?? ""
         requests.append("STREAM \(path)")
+        if let name = accountName(for: request) {
+            requestsByAccount[name, default: []].append("STREAM \(path)")
+        }
         // A held stream opens only once released: what is published meanwhile does not reach it.
         if let key = heldPaths.first(where: { "GET \(path)".contains($0.key) && ($0.value == nil || $0.value == session(request)?.name) })?.key {
             await withCheckedContinuation { waiting[key, default: []].append($0) }
@@ -796,6 +829,14 @@ actor FakeServer: MessagesTransport {
     private func session(_ request: URLRequest) -> (name: String, device: ID16?)? {
         guard let header = request.value(forHTTPHeaderField: "Authorization"), header.hasPrefix("Bearer ") else { return nil }
         return sessions[String(header.dropFirst(7))]
+    }
+
+    /// Account name for a request's Bearer token, whether the session is live or already ended.
+    private func accountName(for request: URLRequest) -> String? {
+        if let name = session(request)?.name { return name }
+        guard let header = request.value(forHTTPHeaderField: "Authorization"), header.hasPrefix("Bearer ") else { return nil }
+        let token = String(header.dropFirst(7))
+        return endedAccount[token] ?? tokenAccounts[token]
     }
 
     /// Ends `me`'s request in `id`, if it has one (api §8): it accepts the account that asked,
@@ -854,6 +895,7 @@ actor FakeServer: MessagesTransport {
             }
             let token = Base64URL.encode(Crypto.random32())
             sessions[token] = (name, nil)
+            tokenAccounts[token] = name
             return (created ? 201 : 200, [
                 "session_token": token, "session_expires_at": 1_896_464_800_000, "created": created, "account": accountJSON(accounts[name]!),
             ])
@@ -1486,6 +1528,20 @@ extension FakeServer {
                     c.finish()
                 }
                 streams[d] = nil
+            }
+        }
+    }
+
+    /// Ends the sessions bound to `devices` with `reason` without closing or emitting `revoked` on
+    /// any open stream, so tests can isolate an HTTP `device_removed` refusal on a single endpoint
+    /// without racing stream-driven revocation.
+    func endSessionsSilently(of devices: Set<ID16>, reason: String) {
+        for (token, s) in sessions {
+            if let d = s.device, devices.contains(d) {
+                ended[token] = reason
+                if reason == "device_replaced", proofOnReplace { proofTokens.insert(token) }
+                endedAccount[token] = s.name
+                sessions[token] = nil
             }
         }
     }

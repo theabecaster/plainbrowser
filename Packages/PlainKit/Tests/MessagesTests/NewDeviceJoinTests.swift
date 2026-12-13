@@ -209,7 +209,8 @@ struct NewDeviceJoinTests {
         try await eventually("the row on the old phone") { await old.probe.pendingJoins.first?.isPad == true }
         await server.releaseAnswers(live)
         await early.value
-        #expect(await old.engine.joins.pending.values.first?.isPad == true)
+        let pendingIsPad = await old.engine.joins.pending.values.first?.isPad
+        #expect(pendingIsPad == true)
 
         // Read now (one code), delivered after the stream's `join_ended`.
         await server.holdAnswers(live)
@@ -243,7 +244,8 @@ struct NewDeviceJoinTests {
         try await eventually("the row from the newer read") { await old.probe.pendingJoins.first?.isPad == true }
         await server.releaseAnswers(live)
         await older.value
-        #expect(await old.engine.joins.pending.values.first?.isPad == true)
+        let pendingIsPad = await old.engine.joins.pending.values.first?.isPad
+        #expect(pendingIsPad == true)
     }
 
     /// A phone on the account's current key, whose iCloud Keychain still holds a retired key too
@@ -267,7 +269,8 @@ struct NewDeviceJoinTests {
         try await eventually("signed out") { await phone.probe.account == .signedOut }
         for path in ["/v1/account/settings", "/v1/auth", "/v1/devices"] { await server.fail(path, times: 0) }
         await phone.engine.retryPendingSignOut()
-        #expect(await phone.engine.pendingSignOutIDs().isEmpty)
+        let pending = try await phone.engine.readPendingSignOutIDs()
+        #expect(pending.isEmpty)
         let blob = try #require(await server.settings["ana"]?.blob)
         guard case .plaintext(let json) = AccountData.Keys(current, account: account).openSettings(blob) else {
             Issue.record("the change went up under a retired key")
@@ -313,7 +316,8 @@ struct NewDeviceJoinTests {
         let event = try Wire.decode(Wire.JoinEvent.self, from: Data(#"{"join_id":"AAECAwQFBgcICQoLDA0ODw","kind":2,"expires_in_s":1}"#.utf8))
         await old.engine.noteJoinEvent(event)
         // The row is there at once (its second may be over before a look sees it on a busy Mac).
-        #expect(await old.engine.joins.pending.values.first?.isPad == true)
+        let pendingIsPad = await old.engine.joins.pending.values.first?.isPad
+        #expect(pendingIsPad == true)
         try await eventually("the row gone at its expiry") { await old.engine.joins.pending.isEmpty }
     }
 
@@ -472,30 +476,76 @@ struct NewDeviceJoinTests {
         #expect(try newCloud.accountKey(account, signing: replaced) == nil, "the retired key stays in iCloud Keychain")
     }
 
-    /// Start Fresh's answer lost, and the sign-out cannot keep its list on disk (a full disk):
-    /// the session ends without the pass that settles keys, and the key stays on this phone for
-    /// the next sign-in to the account, which sets up with it and syncs it.
+    /// Start Fresh's answer lost, and the sign-out cannot read its list on disk (a folder at
+    /// `signouts.json`): Sign Out defers with `.loading`, remembers its intent, keeps the session
+    /// and pending key intact, and sends no server sign-out. Once the blocker clears and Plain
+    /// activates, Sign Out completes with one server sign-out, the key survives, and the next
+    /// sign-in sets up with it and syncs it.
     @Test func anUnsettledKeyOutlivesASignOutThatCouldNotBeKept() async throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: "join-unkept-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: directory) }
         let server = FakeServer()
         let newCloud = InMemorySecretStore()
         let (_, new) = try await phoneWithoutTheKey(server, oldCloud: InMemorySecretStore(), newCloud: newCloud, directory: directory)
-        let account = try #require(ID16(uuidString: await new.accountID))
+        let accountIDString = await new.accountID
+        let account = try #require(ID16(uuidString: accountIDString))
         await server.loseAnswer("/v1/account/identity/replace", times: 1)
         await #expect(throws: (any Error).self) { try await new.engine.replaceAccountKey() }
         let pending = try #require(try new.secrets.read(.pendingAccountKey(account)))
-        // A folder where the list goes: writing it fails.
+        let sessionURL = directory.appending(path: "session.json")
+        // A folder where the list goes: reading it fails, so Sign Out defers before erasing.
         let blocker = directory.appending(path: "signouts.json")
         try FileManager.default.createDirectory(at: blocker, withIntermediateDirectories: true)
         try Data("x".utf8).write(to: blocker.appending(path: "x"))
         try await new.engine.signOut()
-        await new.engine.leavingTask?.value
+
+        try await eventually("probe shows loading after deferred Sign Out") {
+            let probeState = await new.probe.account
+            return probeState == .loading
+        }
+        let engineDeferred = await new.engine.accountState
+        let probeDeferred = await new.probe.account
+        let intentDeferred = await new.engine.cachedPendingSignOutIntent
+        let signOutsBefore = await server.exact("POST /v1/auth/sign-out")
+        #expect(engineDeferred == .loading)
+        #expect(probeDeferred == .loading)
+        #expect(intentDeferred != nil)
+        #expect(FileManager.default.fileExists(atPath: sessionURL.path))
+        #expect(try new.secrets.read(.pendingAccountKey(account)) == pending, "the account's only key went with the deferred sign-out")
+        #expect(signOutsBefore == 0)
+
         try FileManager.default.removeItem(at: blocker)
-        #expect(try new.secrets.read(.pendingAccountKey(account)) == pending, "the account's only key went with the sign-out")
+        await new.engine.setActive(true)
+        try await eventually("signed out after removing signouts.json blocker") {
+            let engineState = await new.engine.accountState
+            let probeState = await new.probe.account
+            return engineState == .signedOut && probeState == .signedOut
+        }
+        let leaving = await new.engine.leavingTask
+        await leaving?.value
+        let signOutTask = await new.engine.signOutTask
+        await signOutTask?.value
+        try await eventually("server sign-out completed") {
+            let signOuts = await server.exact("POST /v1/auth/sign-out")
+            let pendingIDs: [ID16]
+            do {
+                pendingIDs = try await new.engine.readPendingSignOutIDs()
+            } catch {
+                return false
+            }
+            return signOuts == 1 && pendingIDs.isEmpty
+        }
+        let signOutsAfter = await server.exact("POST /v1/auth/sign-out")
+        #expect(signOutsAfter == 1)
+        let pendingAfter = try new.secrets.read(.pendingAccountKey(account))
+        let cloudAfter = try newCloud.accountKey(account)?.signing.seed
+        #expect(pendingAfter == pending || cloudAfter == pending, "the account's only key went with the sign-out")
 
         try await new.engine.signInForDevelopment(name: "ana")
-        try await eventually("ready with the kept key") { await new.probe.account.isReady }
+        try await eventually("ready with the kept key") {
+            let ready = await new.probe.account.isReady
+            return ready
+        }
         #expect(try newCloud.accountKey(account)?.signing.seed == pending)
     }
 
@@ -1405,7 +1455,8 @@ struct NewDeviceJoinTests {
         await server.hideList(of: "ana")
         await new.engine.retryPendingSignOut()
         #expect(await server.history["ana"]?.isEmpty == false, "a hidden list cost the history")
-        #expect(await new.engine.pendingSignOutIDs().isEmpty)
+        let pendingAfterHidden = try await new.engine.readPendingSignOutIDs()
+        #expect(pendingAfterHidden.isEmpty)
     }
 
     /// Allow's answer is lost after the server took it: the new phone sets up all the same. Try
@@ -1602,7 +1653,8 @@ struct NewDeviceJoinTests {
         let new = try await joinedPhoneSignedOutOffline(server, directory: directory)
         await new.engine.retryPendingSignOut()
         #expect(await server.history["ana"]?.isEmpty == false, "the history went with the key")
-        #expect(await new.engine.pendingSignOutIDs().isEmpty)
+        let pendingJoined = try await new.engine.readPendingSignOutIDs()
+        #expect(pendingJoined.isEmpty)
     }
 
     /// The same offline sign-out, then the upload's answer cannot be read (a 200 whose body is
@@ -1615,10 +1667,12 @@ struct NewDeviceJoinTests {
         let new = try await joinedPhoneSignedOutOffline(server, directory: directory)
         await server.garble("POST /v1/history/records", times: 1)
         await new.engine.retryPendingSignOut()
-        #expect(await new.engine.pendingSignOutIDs().isEmpty == false, "the sign-out ended on an unreadable answer, its records dropped")
+        let pendingAfterGarble = try await new.engine.readPendingSignOutIDs()
+        #expect(pendingAfterGarble.isEmpty == false, "the sign-out ended on an unreadable answer, its records dropped")
         await new.engine.retryPendingSignOut()
         #expect(await server.history["ana"]?.isEmpty == false, "the history went with the key")
-        #expect(await new.engine.pendingSignOutIDs().isEmpty)
+        let pendingAfterRecovery = try await new.engine.readPendingSignOutIDs()
+        #expect(pendingAfterRecovery.isEmpty)
     }
 
     /// The same offline sign-out, then the server wants a newer build (426, review final24): no
@@ -1631,7 +1685,8 @@ struct NewDeviceJoinTests {
         await server.refuse("POST /v1/history/records", times: 1, status: 426, code: "upgrade_required")
         await new.engine.retryPendingSignOut()
         #expect(await server.history["ana"]?.isEmpty ?? true)
-        #expect(await new.engine.pendingSignOutIDs().isEmpty == false, "a 426 ended the sign-out, its records dropped")
+        let pendingAfter426 = try await new.engine.readPendingSignOutIDs()
+        #expect(pendingAfter426.isEmpty == false, "a 426 ended the sign-out, its records dropped")
         // Plain updated: a new process on the same folder and Keychain.
         await new.engine.setActive(false)
         await new.probe.stop()
@@ -1640,7 +1695,8 @@ struct NewDeviceJoinTests {
         )
         await updated.engine.retryPendingSignOut()
         #expect(await server.history["ana"]?.isEmpty == false, "the history went with the key")
-        #expect(await updated.engine.pendingSignOutIDs().isEmpty)
+        let pendingUpdated = try await updated.engine.readPendingSignOutIDs()
+        #expect(pendingUpdated.isEmpty)
         await updated.probe.stop()
     }
 
@@ -1687,7 +1743,8 @@ struct NewDeviceJoinTests {
         #expect(try new.secrets.read(.localAccountKey(account)) == nil)
         for path in ["/v1/history", "/v1/account/settings", "/v1/devices", "/v1/auth"] { await server.fail(path, times: 0) }
         // A newer list, signed by a key the server made up.
-        let head = try #require(await starter.engine.trust[account]?.head)
+        let trustHead = await starter.engine.trust[account]?.head
+        let head = try #require(trustHead)
         let madeUp = AccountKey()
         let forged = try SignedDeviceList(
             signing: try DeviceListBuilder.replacement(
@@ -1699,7 +1756,8 @@ struct NewDeviceJoinTests {
         await server.showList(of: "ana", shown)
         await new.engine.retryPendingSignOut()
         #expect(await server.history["ana"]?.isEmpty == false, "a made-up list dropped the history")
-        #expect(await new.engine.pendingSignOutIDs().isEmpty)
+        let pendingMadeUp = try await new.engine.readPendingSignOutIDs()
+        #expect(pendingMadeUp.isEmpty)
     }
 
     /// A phone that made the account's second key signs out offline with a setting still to go
@@ -1728,10 +1786,12 @@ struct NewDeviceJoinTests {
         // The first key's list, shown again.
         await server.restoreList(of: "ana", shown: true)
         await starter.engine.retryPendingSignOut()
-        #expect(await starter.engine.pendingSignOutIDs().isEmpty == false, "a replayed list ended the sign-out, its setting dropped")
+        let pendingReplayed = try await starter.engine.readPendingSignOutIDs()
+        #expect(pendingReplayed.isEmpty == false, "a replayed list ended the sign-out, its setting dropped")
         await server.showRealList(of: "ana")
         await starter.engine.retryPendingSignOut()
-        #expect(await starter.engine.pendingSignOutIDs().isEmpty)
+        let pendingReal = try await starter.engine.readPendingSignOutIDs()
+        #expect(pendingReal.isEmpty)
     }
 
     /// Records a phone accepted and has not sent up yet.
@@ -1933,11 +1993,17 @@ struct NewDeviceJoinTests {
         try await eventually("ready") { await new.probe.account.isReady }
         let account = try #require(ID16(uuidString: await new.accountID))
         let item = SecretItem.localAccountKey(account)
+        // While `.localAccountKey` cannot be read, Sign Out aborts before erasing (round 12).
         new.secrets.refusesRead = { $0 == item }
         new.secrets.refusesDelete = { $0 == item }
+        await #expect(throws: MessagesError.server(code: "keychain")) {
+            try await new.engine.signOut()
+        }
+        #expect(try new.secrets.read(.session) != nil, "unreadable local key must not commit sign-out")
+        // Once readable, a refused delete still writes `forget-joined-key` and keeps the key until unlock.
+        new.secrets.refusesRead = nil
         try await new.engine.signOut()
         await new.engine.leavingTask?.value
-        new.secrets.refusesRead = nil
         new.secrets.refusesDelete = nil
         #expect(try new.secrets.read(.session) == nil, "the token stayed")
         #expect(try new.secrets.read(item) != nil, "a locked phone deleted the key")
@@ -1957,7 +2023,8 @@ struct NewDeviceJoinTests {
         if noteStuck {
             #expect(await again.engine.forgetNotedJoinedKeys() == [account], "a note that stayed on disk let its account go")
             try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: directory.path)
-            #expect(await again.engine.forgetNotedJoinedKeys()?.isEmpty == true, "the note stayed once it could go")
+            let remainingNoted = await again.engine.forgetNotedJoinedKeys()
+            #expect(remainingNoted?.isEmpty == true, "the note stayed once it could go")
         }
         await again.probe.stop()
     }

@@ -4,6 +4,7 @@ import Foundation
 import PlainSQLite
 @testable import Messages
 import MessagesCore
+import Synchronization
 import Testing
 
 /// Collects what an engine publishes, so a test can wait for a state.
@@ -92,6 +93,34 @@ func eventually(_ what: String, seconds: Double = 30, _ condition: @Sendable () 
     throw TimedOut(what: what)
 }
 
+private final class WithinBox<T: Sendable>: Sendable {
+    let result = Mutex<Result<T, any Error>?>(nil)
+}
+
+/// Runs `operation` in an unstructured `Task` and waits up to `seconds` for its result. On
+/// timeout, throws `TimedOut(what: what)` and leaves the stuck task running instead of awaiting it.
+func within<T: Sendable>(
+    _ what: String, seconds: Double = 20, _ operation: @escaping @Sendable () async throws -> T
+) async throws -> T {
+    let box = WithinBox<T>()
+    Task {
+        let outcome: Result<T, any Error>
+        do {
+            outcome = .success(try await operation())
+        } catch {
+            outcome = .failure(error)
+        }
+        box.result.withLock { $0 = outcome }
+    }
+    try await eventually(what, seconds: seconds) {
+        box.result.withLock { $0 != nil }
+    }
+    guard let outcome = box.result.withLock({ $0 }) else {
+        throw TimedOut(what: what)
+    }
+    return try outcome.get()
+}
+
 extension MessagesEngine {
     /// Plain closed, for a test that needs it so: sign-up starts the loops by itself
     /// (`setHandle`), so `Pair.make(activate: false)` alone leaves both phones connected, sending,
@@ -137,9 +166,12 @@ struct TestDevice: Sendable {
 
     static func make(
         transport: any MessagesTransport, baseURL: URL, secret: String?, secrets: InMemorySecretStore = InMemorySecretStore(),
-        directory: URL? = nil, sleep: (@Sendable (TimeInterval) async -> Void)? = nil, now: (@Sendable () -> UInt64)? = nil,
+        directory: URL? = nil, sleep: (@Sendable (TimeInterval) async -> Void)? = nil,
+        revocationSleep: (@Sendable (TimeInterval) async -> Void)? = nil,
+        now: (@Sendable () -> UInt64)? = nil,
         shared: MessagesSharedFiles? = nil, cloud: InMemorySecretStore? = nil, keyWait: TimeInterval = 0.4,
-        enrollRetry: TimeInterval? = nil, bootHold: (@Sendable () async -> Void)? = nil
+        enrollRetry: TimeInterval? = nil, bootHold: (@Sendable () async -> Void)? = nil,
+        signOutFlushWait: TimeInterval = FixedChoices.messagesSignOutFlushWait
     ) async -> TestDevice {
         // With `cloud`, the account key lives in a store the person's devices share (iCloud
         // Keychain); everything else stays in `secrets`.
@@ -152,11 +184,13 @@ struct TestDevice: Sendable {
         // Tests count requests: setup retries by itself only where a test asks for it.
         config.enrollRetryDelay = enrollRetry
         config.historyUploadDelay = 0.02
+        config.signOutFlushWait = signOutFlushWait
         config.baseURL = baseURL
         config.shared = shared
         // Typing's waits poll: a test moves the clock, and the wait ends within a few milliseconds.
         config.typingWait = { _ in try? await Task.sleep(for: .milliseconds(10)) }
         if let sleep { config.sleep = sleep }
+        if let revocationSleep { config.revocationSleep = revocationSleep }
         if let now { config.now = now }
         let engine = MessagesEngine(config)
         // Before anything boots it: the store of an enrolled phone opens only once this returns.
